@@ -259,13 +259,13 @@ it('uses the joined Team for an online tab and clears it on a switch to an unlin
       return remoteFetchResponse(200, { project: 'joined', agent: 'agent-1' })
     }
     if (route.endsWith('/connections/conn-1/api/crew-teams/joined/tab')) {
-      return remoteFetchResponse(200, { team: { on: true, folder: { id: 'f' } }, agents: [{ mine: true, id: 'agent-1' }], shared_in: 'Team A' })
+      return remoteFetchResponse(200, { team: { on: true, name: 'Team A', folder: { id: 'f' } }, agents: [{ mine: true, id: 'agent-1' }] })
     }
     return remoteFetchResponse(200, {})
   })
   function Probe({ chat }: { chat: string }) {
     const { state, agent } = useChatTeam('online', chat, 'conn-1')
-    return React.createElement('span', null, agent ? [state.target?.project, agent.id, state.view?.shared_in].join('/') : '')
+    return React.createElement('span', null, agent ? [state.target?.project, agent.id, state.view?.team.name].join('/') : '')
   }
   const host = document.createElement('div')
   const root = createRoot(host)

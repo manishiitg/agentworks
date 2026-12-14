@@ -1,3 +1,4 @@
+import { hasTeamPanel } from '../../products/work/teamPanelKind'
 import { useHeaderTeam } from '../../products/work/useHeaderTeam'
 import { TeamBox } from '../../products/work/TeamBox'
 import {
@@ -296,7 +297,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   const teamState = useTeamTab(placeProject)
   const team = teamState.view
   // Agents here are shared with a Team: this project's own, or (its own off) the Team that has this server project.
-  const sharesWithTeam = Boolean(team?.team.on || team?.shared_in)
+  const sharesWithTeam = hasTeamPanel(team)
   // This Mac's own project: paired with its Team (localProject) or the Mac app's Crew before pairing (unbound).
   const macProject = teamState.target?.localProject || (teamState.unbound ? placeProject : undefined)
   const crewOwner = team && !team.can_switch && !team.team.change_on_mac ? team.people.find(person => person.note === 'owner')?.name : undefined

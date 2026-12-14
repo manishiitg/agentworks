@@ -24,7 +24,7 @@ export function TeamHubToday({
   onTeamSent?: () => void
   initialPeople?: string[]
 }) {
-  const teamName = view.team.name || view.shared_in || 'This Team'
+  const teamName = view.team.name || 'This Team'
 
   const current = { id: target.project, name: teamName }
   return (

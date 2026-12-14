@@ -675,6 +675,7 @@ type TeamReachableAgent struct {
 // TeamPanelReachableAgent decorates a TeamReachableAgent with runtime labels, message preview,
 // live work context, and active overlaps for the Team tab and panel.
 type TeamPanelReachableAgent struct {
+	ProjectTab string `json:"project_tab,omitempty"`
 	TeamPanelRuntime
 	TeamReachableAgent
 	SidebarMessagePreview
@@ -704,7 +705,6 @@ type TeamTabPresence struct {
 
 // TeamTabPerson is one person row in TeamTabView.
 type TeamTabPerson struct {
-	ProjectAgents map[string]string `json:"project_agents,omitempty"`
 	UserAvatarFields
 	Activity    TeamActivityStatus `json:"activity,omitempty"`
 	UserID      string             `json:"user_id"`
@@ -886,7 +886,6 @@ type TeamTabView struct {
 	NewTeam         bool                      `json:"new_team,omitempty"`
 	Help            []TeamHelpLine            `json:"help"`
 	HelpAsk         string                    `json:"help_ask,omitempty"`
-	SharedIn        string                    `json:"shared_in,omitempty"`
 	PairRequests    []TeamPairRequest `json:"pair_requests,omitempty"`
 	Trackers        []TeamTracker     `json:"trackers,omitempty"`
 	PendingForks    []TeamPendingFork `json:"pending_forks,omitempty"`

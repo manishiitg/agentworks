@@ -148,15 +148,15 @@ it('coalesces slow Team notice storms and stops automatic reads while hidden', a
 it('routes useTeamTab for an in-place remote server project in the Mac app to its server connection', async () => {
   mode.local = true
   registerRemoteProject('remote-server-proj', 'server')
-  const remote = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ team: { folder: { id: 'folder' } }, agents: [], shared_in: 'Co-owners' }) })
+  const remote = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ team: { folder: { id: 'folder' } }, agents: [], panel_kind: 'online_team' }) })
   vi.stubGlobal('fetch', remote)
   const host = document.createElement('div'), root = createRoot(host)
-  function Probe() { const state = useTeamTab('remote-server-proj'); return <span>{state.view?.shared_in || state.error}</span> }
+  function Probe() { const state = useTeamTab('remote-server-proj'); return <span>{state.view?.panel_kind || state.error}</span> }
   try {
     await act(async () => root.render(<Probe />))
     expect(api.get).not.toHaveBeenCalled()
     expect(remote).toHaveBeenCalledWith('/api/connections/server/api/crew-teams/remote-server-proj/tab', expect.anything())
-    expect(host.textContent).toBe('Co-owners')
+    expect(host.textContent).toBe('online_team')
   } finally {
     unregisterRemoteProject('remote-server-proj')
     await act(async () => root.unmount())

@@ -1,3 +1,4 @@
+import { hasTeamPanel } from './teamPanelKind'
 import { memo, useCallback, useContext, useEffect, useState } from 'react'
 import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
@@ -91,7 +92,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const readCollapsed = () => { try { return localStorage.getItem(collapseKey) === '1' } catch { return false } }
   const [collapse, setCollapse] = useState<{ key: string; value: boolean }>(() => ({ key: collapseKey, value: readCollapsed() }))
   const collapsed = collapse.key === collapseKey ? collapse.value : readCollapsed()
-  const teamActive = Boolean(teamState.view?.panel_kind === 'online_team' || teamState.view?.team.on || teamState.view?.shared_in)
+  const teamActive = hasTeamPanel(teamState.view)
   const showTeam = !teamActive || !collapsed
   const saveCollapsed = (value: boolean) => {
     setCollapse({ key: collapseKey, value })
@@ -416,9 +417,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
 
-  const inlineTeam = teamState.view?.panel_kind === 'online_team' || (!!teamState.view?.team.on && !teamState.view.new_team)
   const teamMenu = showAccessFooter && <WorkContextAccessFooter
-      inline={inlineTeam}
       projectId={mainProjectId}
       scope={teamScope}
       access={access}
@@ -450,9 +449,9 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
         : !onThisMac && !macElsewhere && browserRow && <WorkContextBrowser detail={browser.label} note={section('browser')?.detail} hint={browser.name} onClick={byId.has('browser') ? () => openID('browser') : undefined} />}
       <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />
     </>}
-    footerContent={!inlineTeam && teamMenu}
+    footerContent={!teamActive && teamMenu}
   >
-    {inlineTeam && teamMenu && <div className="mb-2 border-b border-border pb-2">{teamMenu}</div>}
+    {teamActive && teamMenu && <div className="mb-2 border-b border-border pb-2">{teamMenu}</div>}
     {activitySection}
     {macElsewhere ? <div role="note" className="space-y-1.5 px-1 py-1 text-xs text-muted-foreground">
       <p>This project lives on your Mac. Its changes, connections and automations are set on your Mac.</p>

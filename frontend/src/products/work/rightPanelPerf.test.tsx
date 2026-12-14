@@ -67,7 +67,7 @@ function makeTab(tabId: string, overrides: Partial<ChatTab> = {}): ChatTab {
 function makeTeamState(): { target: TeamTarget; view: TeamTabView; state: TeamTabState } {
   const target: TeamTarget = { project: 'proj-1' }
   const view = {
-    team: { on: true, name: 'Engineering', folder: { id: 'f1', folders: [] }, folder_access: false },
+    panel_kind: 'mac_team', team: { on: true, name: 'Engineering', folder: { id: 'f1', folders: [] }, folder_access: false },
     people: [],
     agents: [
       {

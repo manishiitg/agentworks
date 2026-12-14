@@ -2131,6 +2131,9 @@
         "place": {
           "type": "string"
         },
+        "project_tab": {
+          "type": "string"
+        },
         "purpose": {
           "type": "string"
         },
@@ -2818,12 +2821,6 @@
         "presence": {
           "$ref": "#/$defs/TeamTabPresence"
         },
-        "project_agents": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
         "user_id": {
           "type": "string"
         },
@@ -3049,9 +3046,6 @@
             "$ref": "#/$defs/TeamPanelReachableAgent"
           },
           "type": "array"
-        },
-        "shared_in": {
-          "type": "string"
         },
         "stop_confirm": {
           "$ref": "#/$defs/TeamConfirm"

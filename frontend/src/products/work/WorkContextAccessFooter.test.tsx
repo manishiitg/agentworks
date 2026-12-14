@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { Globe } from 'lucide-react'
 
+vi.mock('./TeamTab', () => ({ TeamTab: () => <div>Inline tabs</div> }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
 vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: () => <div>Team header</div> }))
 vi.mock('../../components/chat/PendingAgentForks', () => ({ PendingAgentForks: () => null }))
@@ -61,6 +62,15 @@ describe('WorkContextAccessFooter hook order', () => {
         root.render(<WorkContextAccessFooter {...baseProps} accessItems={[sampleItem]} />)
       })
       expect(host.textContent).toContain('Team')
+
+      // #7971: a server Team has team.on=false, but must never drop to the old roster-only footer.
+      for (const kind of ['mac_team', 'online_team', 'own_space']) {
+        const teamState = { ...emptyTeamState, view: { panel_kind: kind, team: { on: kind === 'mac_team' } } } as TeamTabState
+        await act(async () => root.render(<WorkContextAccessFooter {...baseProps} showTeam teamState={teamState} accessItems={[sampleItem]} />))
+        if (kind === 'own_space') expect(host.textContent).toContain('Only you')
+        else expect(host.textContent).toContain('Inline tabs')
+        expect(host.textContent).not.toContain('Team panel')
+      }
 
       await act(async () => {
         root.render(<WorkContextAccessFooter {...baseProps} accessItems={[]} />)

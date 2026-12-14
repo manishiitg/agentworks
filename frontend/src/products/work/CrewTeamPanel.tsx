@@ -1,3 +1,4 @@
+import { hasTeamPanel } from './teamPanelKind'
 import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
@@ -18,7 +19,7 @@ import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnection
 
 export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView='live', onPanelView, selectedPerson, onPersonSelect, collapsed=false, onCatchUp, setupsToDo }: {inline?:boolean;collapsed?:boolean;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onCatchUp?:(users?:string[])=>void;setupsToDo?:number;scope:string; projectId:string; team:TeamTabState; panelView?:TeamPanelView; onPanelView:(view:TeamPanelView,agent?:string)=>void}) {
  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
- const triggerCatchUp = team.view?.team.on ? onCatchUp ?? ((users?: string[]) => setCatchUp({ users })) : undefined
+ const triggerCatchUp = hasTeamPanel(team.view) ? onCatchUp ?? ((users?: string[]) => setCatchUp({ users })) : undefined
  const user = useAuthStore(state => state.user?.id)
  // Subscribe only to the static tab metadata fields used below so draft typing,
  // streaming toggles, and unread counters never re-render the Team panel (#7901).
@@ -36,7 +37,7 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
  }))
  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
  const target = team.target
- const enabled = !!target && Boolean(team.view?.panel_kind==='online_team' || team.view?.team.on || team.view?.shared_in) && !team.error
+ const enabled = !!target && hasTeamPanel(team.view) && !team.error
  if(collapsed)return null
  if(team.error) return <p role="alert" className="px-1 text-[11px] text-muted-foreground">Could not load this Team. Try again.</p>
  if(!enabled || !team.view) return null
@@ -50,16 +51,11 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
    (!match.owner_id || activeTabMeta.ownerId===match.owner_id) &&
    (activeTabMeta.conversationKey===watchKey || activeTabMeta.conversationKey?.endsWith(`:team:${watchKey}`))
   )
-  return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,address:row.address||match?.address,in_team:match?Boolean(match.in_team):true,terminal:Boolean(row.terminal||match?.kind==='terminal'),can_fork:Boolean(match?.can_fork),pair_request:match?.pair_request,pair_joined:Boolean(match?.pair?.joined),in_chat:inChat,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps,purpose:row.purpose||match?.purpose,examples:row.examples||match?.examples,features:match?.features,responsibilities:match?.responsibilities,when_others_ask:match?.when_others_ask}
+  return {...row,projectTab:row.project_tab,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,address:row.address||match?.address,in_team:match?Boolean(match.in_team):true,terminal:Boolean(row.terminal||match?.kind==='terminal'),can_fork:Boolean(match?.can_fork),pair_request:match?.pair_request,pair_joined:Boolean(match?.pair?.joined),in_chat:inChat,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps,purpose:row.purpose||match?.purpose,examples:row.examples||match?.examples,features:match?.features,responsibilities:match?.responsibilities,when_others_ask:match?.when_others_ask}
  })
  // Own rows come only from the own-agent Team projection, and remain out of the default teammate list.
  for(const agent of team.view.agents.filter(row=>row.mine)) rows.push({...agent,id:agent.id||agent.key,person_id:agent.owner_id,person:agent.owner_name,mine:true,in_team:Boolean(agent.in_team),online:Boolean(agent.online)||Boolean(agent.online_project)||agent.activity==='running'||agent.activity==='waiting',activity:agent.activity,place:agent.place})
  const clickLog = (id:string,outcome:string,reason?:string) => console.info('[TEAM_AGENT_CLICK]', {project:projectId,agent:id,outcome,...(reason ? {reason} : {})})
- for(const person of team.view.people ?? []) {
-  for(const [tab,title] of Object.entries(person.project_agents ?? {})) {
-   rows.push({id:'project:'+tab,projectTab:tab,name:title,person_id:person.user_id,person:person.name,mine:false,in_team:true,online:true,place:'server'})
-  }
- }
  const ask=(row:TeamPanelAgent)=>{
   if(useAuthStore.getState().user?.id!==user || useWorkspaceConnectionStore.getState().activeWorkspaceId!==server) {clickLog(row.id,'refused','scope_changed');return}
   if(row.projectTab && target) {openTerminalConversation(projectId,target,{id:row.projectTab,name:row.name},false,'project');return}
@@ -92,8 +88,8 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
  const current=activeTabMeta.hasActiveTab ? openChatTeamAgent(team,projectId) : undefined
  return <>
   <TeamPanel inline={inline} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={team.view.panel_kind!=='online_team' && (team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} panelKind={team.view.panel_kind} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
-  {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} here={team.view.team.name || team.view.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
-   teams={[{ name: team.view.team.name || team.view.shared_in || 'This Team', people: (team.view.people || []).filter(p => p.note !== 'invited') }]}
+  {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} here={team.view.team.name || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
+   teams={[{ name: team.view.team.name || 'This Team', people: (team.view.people || []).filter(p => p.note !== 'invited') }]}
    isShared={tab => teamCanReadChat(team, tab)} sharedWith={team.view.team.name} />}
  </>
 }
