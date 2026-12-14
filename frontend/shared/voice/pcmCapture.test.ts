@@ -42,6 +42,7 @@ function makeFakeAudioEnv() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -82,4 +83,48 @@ it('discards buffered samples when stop(false) is called on cancel', async () =>
 
   capture.stop(false)
   expect(chunks).toHaveLength(1)
+})
+
+it('holds capture.ready during all-zero warmup quantums and resolves on the first non-zero sample without dropping audio', async () => {
+  vi.useFakeTimers()
+  const { ctx, emitQuantum } = makeFakeAudioEnv()
+  const chunks: ArrayBuffer[] = []
+
+  const capture = await startPcmCapture(ctx, {} as MediaStream, (pcm) => {
+    chunks.push(pcm)
+  }, { readyTimeoutMs: 700 })
+
+  let isReady = false
+  void capture.ready.then(() => { isReady = true })
+
+  // Leading all-zero CoreAudio warmup frames must not mark capture ready yet.
+  emitQuantum(new Float32Array(256).fill(0))
+  await Promise.resolve()
+  expect(isReady).toBe(false)
+
+  // First live (non-zero) audio quantum immediately resolves ready and stays buffered.
+  emitQuantum(new Float32Array(256).fill(0.02))
+  await Promise.resolve()
+  expect(isReady).toBe(true)
+
+  capture.stop(true)
+  expect(chunks).toHaveLength(1)
+  expect(chunks[0].byteLength).toBe(512 * 2)
+})
+
+it('resolves capture.ready after readyTimeoutMs if the mic only emits zeros (muted device)', async () => {
+  vi.useFakeTimers()
+  const { ctx, emitQuantum } = makeFakeAudioEnv()
+
+  const capture = await startPcmCapture(ctx, {} as MediaStream, () => {}, { readyTimeoutMs: 500 })
+  let isReady = false
+  void capture.ready.then(() => { isReady = true })
+
+  emitQuantum(new Float32Array(128).fill(0))
+  await vi.advanceTimersByTimeAsync(499)
+  expect(isReady).toBe(false)
+
+  await vi.advanceTimersByTimeAsync(1)
+  expect(isReady).toBe(true)
+  capture.stop(false)
 })

@@ -7,14 +7,25 @@ import { useVoiceDictation } from './useVoiceDictation'
 const pcmFixture = vi.hoisted(() => ({
   onChunk: null as ((pcm16: ArrayBuffer) => void) | null,
   captureStop: vi.fn(),
+  deferReady: false,
+  resolveReady: null as (() => void) | null,
 }))
 
 vi.mock('./pcmCapture', () => ({
   ensurePcmWorklet: vi.fn(async () => {}),
   startPcmCapture: vi.fn(async (_ctx: unknown, _stream: unknown, onChunk: (pcm16: ArrayBuffer) => void) => {
     pcmFixture.onChunk = onChunk
+    let ready = Promise.resolve()
+    if (pcmFixture.deferReady) {
+      ready = new Promise<void>((resolve) => {
+        pcmFixture.resolveReady = resolve
+      })
+    }
     return {
+      ready,
       stop: (flush = true) => {
+        pcmFixture.resolveReady?.()
+        pcmFixture.resolveReady = null
         pcmFixture.captureStop(flush)
         if (flush) onChunk(new Uint8Array([1, 2, 3, 4]).buffer)
       },
@@ -28,6 +39,7 @@ class FakeWebSocket {
   static CLOSING = 2
   static CLOSED = 3
   static instances: FakeWebSocket[] = []
+  static manualOpen = false
 
   readyState = FakeWebSocket.CONNECTING
   binaryType = 'blob'
@@ -39,10 +51,15 @@ class FakeWebSocket {
 
   constructor(public url: string) {
     FakeWebSocket.instances.push(this)
-    queueMicrotask(() => {
-      this.readyState = FakeWebSocket.OPEN
-      this.onopen?.()
-    })
+    if (!FakeWebSocket.manualOpen) {
+      queueMicrotask(() => this.open())
+    }
+  }
+
+  open() {
+    if (this.readyState !== FakeWebSocket.CONNECTING) return
+    this.readyState = FakeWebSocket.OPEN
+    this.onopen?.()
   }
 
   send(data: string | ArrayBuffer) {
@@ -61,7 +78,11 @@ class FakeWebSocket {
 }
 
 class FakeAudioContext {
+  static instances: FakeAudioContext[] = []
   state = 'running'
+  constructor() {
+    FakeAudioContext.instances.push(this)
+  }
   createAnalyser() {
     return {
       fftSize: 512,
@@ -70,8 +91,10 @@ class FakeAudioContext {
     }
   }
   createMediaStreamSource() {
-    return { connect: vi.fn() }
+    return { connect: vi.fn(), disconnect: vi.fn() }
   }
+  suspend = vi.fn(async () => { this.state = 'suspended' })
+  resume = vi.fn(async () => { this.state = 'running' })
   close = vi.fn(async () => { this.state = 'closed' })
 }
 
@@ -86,7 +109,11 @@ function Harness() {
 
 beforeEach(async () => {
   FakeWebSocket.instances = []
+  FakeWebSocket.manualOpen = false
+  FakeAudioContext.instances = []
   pcmFixture.onChunk = null
+  pcmFixture.deferReady = false
+  pcmFixture.resolveReady = null
   pcmFixture.captureStop.mockReset()
 
   vi.stubGlobal('WebSocket', FakeWebSocket)
@@ -228,4 +255,58 @@ it('streams 60Hz mic level updates via onLevel without re-rendering React (#7574
 
   expect(levels.length).toBeGreaterThanOrEqual(60)
   expect(renders).toBe(rendersAfterStart)
+})
+
+it('stays in starting until capture.ready resolves and flushes pre-open chunks once WebSocket opens', async () => {
+  FakeWebSocket.manualOpen = true
+  pcmFixture.deferReady = true
+
+  let startPromise!: Promise<void>
+  await act(async () => {
+    startPromise = latest.start()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  // Capture has started, but neither WS nor mic ready has settled -> still "starting".
+  expect(latest.state).toBe('starting')
+  expect(pcmFixture.onChunk).not.toBeNull()
+
+  // Audio arriving while WS is still CONNECTING is buffered instead of dropped.
+  const earlyChunk = new Uint8Array([7, 8, 9, 10]).buffer
+  pcmFixture.onChunk?.(earlyChunk)
+  const ws = FakeWebSocket.instances[0]
+  expect(ws.sent).toHaveLength(0)
+
+  // Opening the socket alone isn't enough while capture.ready is still pending.
+  await act(async () => {
+    ws.open()
+    await Promise.resolve()
+  })
+  expect(latest.state).toBe('starting')
+
+  // Once live audio arrives (capture.ready resolves), early chunks flush and state enters listening.
+  await act(async () => {
+    pcmFixture.resolveReady?.()
+    await startPromise
+  })
+  expect(latest.state).toBe('listening')
+  expect(ws.sent).toEqual([earlyChunk])
+})
+
+it('reuses a warm suspended AudioContext across sessions and closes it on unmount', async () => {
+  await act(async () => { await latest.start() })
+  expect(FakeAudioContext.instances).toHaveLength(1)
+  const ctx = FakeAudioContext.instances[0]
+
+  await act(async () => { latest.cancel() })
+  expect(ctx.suspend).toHaveBeenCalledTimes(1)
+  expect(ctx.close).not.toHaveBeenCalled()
+
+  // Second press reuses the same AudioContext instead of paying cold AudioContext + worklet setup.
+  await act(async () => { await latest.start() })
+  expect(FakeAudioContext.instances).toHaveLength(1)
+
+  await act(async () => { root.unmount() })
+  expect(ctx.close).toHaveBeenCalledTimes(1)
 })

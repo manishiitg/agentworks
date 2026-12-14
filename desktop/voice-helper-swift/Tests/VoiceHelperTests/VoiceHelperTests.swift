@@ -191,4 +191,48 @@ final class VoiceHelperTests: XCTestCase {
         }
         wsTask.cancel(with: .normalClosure, reason: nil)
     }
+
+    private static func makeConstantPCM16(amplitude: Float, sampleCount: Int) -> Data {
+        let clamped = max(-1.0, min(1.0, amplitude))
+        let int16Val = Int16(clamped * 32767.0).littleEndian
+        var out = Data(capacity: sampleCount * 2)
+        withUnsafeBytes(of: int16Val) { bytes in
+            for _ in 0..<sampleCount {
+                out.append(contentsOf: bytes)
+            }
+        }
+        return out
+    }
+
+    func testRollingStreamPreservesSoftStartAndOneSecondPreRoll() async {
+        actor SampleRecorder {
+            var lastCount = 0
+            func record(_ count: Int) { lastCount = count }
+        }
+        let recorder = SampleRecorder()
+        let session = RollingStreamSession(
+            transcribeWindow: { samples, _, _ in
+                await recorder.record(samples.count)
+                return "ok(\(samples.count))"
+            }
+        )
+
+        // 0.7 s of quiet leading audio (rms=0.002, below 0.004 threshold) — previously
+        // truncated at 0.35 s, now kept intact inside the 1.0 s pre-roll.
+        let quietLeadSamples = Int(0.7 * Double(AudioPCM.sampleRate))
+        let quietChunk = Self.makeConstantPCM16(amplitude: 0.002, sampleCount: quietLeadSamples)
+        await session.accept(pcm16: quietChunk, emit: { _ in })
+
+        // 0.3 s of soft opening speech (rms=0.005) — previously below 0.008 threshold,
+        // now triggers speech detection immediately.
+        let softSpeechSamples = Int(0.3 * Double(AudioPCM.sampleRate))
+        let softChunk = Self.makeConstantPCM16(amplitude: 0.005, sampleCount: softSpeechSamples)
+        await session.accept(pcm16: softChunk, emit: { _ in })
+
+        let finalMsg = await session.finish()
+        let transcribedCount = await recorder.lastCount
+        XCTAssertEqual(transcribedCount, quietLeadSamples + softSpeechSamples)
+        XCTAssertEqual(finalMsg.text, "ok(\(quietLeadSamples + softSpeechSamples))")
+        await session.close()
+    }
 }
