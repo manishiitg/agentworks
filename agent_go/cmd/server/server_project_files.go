@@ -259,6 +259,13 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 					}
 					pick = &continuePick{place: continuePlace{Kind: "ssh", Connection: c.ID, Project: project}}
 				}
+				if pick == nil {
+					space := stringToolArg(args, "space")
+					if space != "team" && space != "mine" {
+						return "", fmt.Errorf("ask Just me or Team first, then pass space=mine or space=team")
+					}
+					pick = &continuePick{place: continuePlace{Kind: "server", Space: space}}
+				}
 				if pick != nil {
 					ctx = context.WithValue(ctx, continuePickKey{}, pick)
 				}
@@ -378,7 +385,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 	}
 	parameters := map[string]interface{}{
 		"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
-			"space":                 map[string]interface{}{"type": "string", "enum": []string{"mine", "team"}, "description": "Required for create_project. Ask Just me (mine) or Team (team). Never infer consent to share."},
+			"space":                 map[string]interface{}{"type": "string", "enum": []string{"mine", "team"}, "description": "Required for create_project and continue_online_plan/propose without a picker reference. Use the same space for both calls. Ask Just me (mine) or Team (team). Never infer consent to share."},
 			"action":                map[string]interface{}{"type": "string", "enum": []string{"projects", "mine_space", "create_project", "create_agent", "prepare_agent", "continue_on_machine", "continue_online_plan", "continue_online_propose", "continue_online_answer", "move_chat_timer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; mine_space checks for your Just me project without creating it; create_project with space=mine creates or reuses it, space=team creates a Team project (name); continue_on_machine: only when the person explicitly asks to continue this chat in a project linked to this Mac project on a specific personal SSH machine, after prepare_agent. Pass the machine_id from projects as server, the project ID and handoff_note. Uses the same plan and review as continue_online_propose. For a machine, pass the same server and project to continue_online_plan first. Branches, setup and files are reviewed before sending; history is recent conversation text. Credentials, accounts and automations stay put. Never use a device link as the connection. prepare_agent compares this chat with project before create_agent or after setup. Use project=here for this computer, a linked machine workspace_path for a machine, or a server project ID. A device link checks agent reach only; run here on that device to check its own setup. Missing apps and keys are project-only comparisons, not permission to copy personal credentials. Unknown checks are not readiness. create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes and handoff note (changes, handoff_note) and starts the move by itself when you changed nothing and no GitHub key is missing, else shows the plan card for the person to check; continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
 			"install_company_skill": map[string]interface{}{"type": "string", "description": "prepare_agent only: on explicit request, install and enable one missing Company skill slug in the destination project and verify it. Omit for checks only."},
 			"schedule_id":           map[string]interface{}{"type": "string", "description": "move_chat_timer: only after this chat has continued online and the person requests the move. Choose one movable_timer_ids or movable_pr_watch_ids entry from continue_online_plan. A reporting PR Watcher starts a new history and requires the same GitHub login and PR head. The Mac timer stays disabled for its history. Paused timers stay paused online. Never for Watchers or workflow timers."},

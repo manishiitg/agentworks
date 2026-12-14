@@ -5,7 +5,7 @@ import { sendToTab } from '../../utils/agentPurposeDraft'
 import { CONTINUE_ONLINE_ASK } from './ContinueOnline'
 
 type Place = {
-  kind: 'server' | 'ssh'; connection: string; team?: string; project: string
+  kind: 'server' | 'ssh'; space?: 'mine' | 'team'; connection: string; team?: string; project: string
   name: string; project_name: string; problem?: string
 }
 const route = '/continue-online/destinations'
@@ -64,15 +64,15 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
         ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
-        : 'Your agent reviews recent work and selected files before continuing on the organization server. You can close your Mac once the chat moves.'}</p>
+        : choice.space === 'mine' ? 'Continue in your own online space. Only you can open this chat.' : 'Continue in the shared online project. Team members will be able to see the conversation.'}</p>
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
-        <span className="truncate">{busy ? 'Checking…' : 'Continue on ' + choice.name}</span><ArrowRight size={15} />
+        <span className="truncate">{busy ? 'Checking…' : choice.kind === 'ssh' ? 'Continue on ' + choice.name : 'Continue · ' + choice.name}</span><ArrowRight size={15} />
       </button>
     </> : <div className="max-h-[55vh] overflow-y-auto">
       {!places && !error && <p role="status">Checking destinations…</p>}
       {places?.map(row => {
         const Icon = row.kind === 'ssh' ? Terminal : Cloud
-        return <button key={[row.kind, row.connection, row.project].join(':')} disabled={!!row.problem} onClick={() => choose(row)}
+        return <button key={[row.kind, row.space, row.connection, row.project].join(':')} disabled={!!row.problem} onClick={() => choose(row)}
           className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted disabled:opacity-60">
           <Icon size={18} className="shrink-0" />
           <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>

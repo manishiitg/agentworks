@@ -270,6 +270,12 @@ func TestHandOffDiscoverReposAndStore(t *testing.T) {
 
 // #7535: an old prompt must never send to a newer selection or another chat.
 func TestContinuePickBoundToChatAndTarget(t *testing.T) {
+	mine := continuePlace{Kind: "server", Connection: "company", Team: "team", Space: "mine"}
+	shared := mine
+	shared.Space = "team"
+	if mine.matches(shared) {
+		t.Fatal("first use conflated Mine and Team")
+	}
 	src := continueSource{"owner", "source", "chat"}
 	p := &continuePick{continuePlace{Kind: "server", Connection: "company", Team: "team", Project: "target"}, "pick:current"}
 	continuePicks.Store(src, p)
