@@ -198,6 +198,19 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	}
 	checkGuide(a, "available")
 	edited := filepath.Join(dir, ".plugin-packages", b.Skills[0].Hash)
+	original, err = os.ReadFile(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Block one cleanup with a symlink to matching bytes outside the store.
+	blocked := filepath.Join(dir, ".plugin-packages", b.Skills[0].GuideHash)
+	external := filepath.Join(dir, "user-guide")
+	if err := os.Rename(blocked, external); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(external, blocked); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(edited, []byte("user edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +228,35 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".plugin-packages", a.Skills[0].GuideHash)); !os.IsNotExist(err) {
 		t.Fatal("unreferenced guide retained")
+	}
+	list := pluginbundle.Request{Action: "list"}
+	if !change(list).CleanupIncomplete {
+		t.Fatal("pending cleanup lost after reopening")
+	}
+	if info, err := os.Lstat(blocked); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("removed symlink")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(external, blocked); err != nil {
+		t.Fatal(err)
+	}
+	if !change(list).CleanupIncomplete {
+		t.Fatal("forgot edited file")
+	}
+	if _, err := os.Stat(blocked); !os.IsNotExist(err) {
+		t.Fatal("did not retry recovered blob")
+	}
+	// A reinstall can reclaim a pending blob before another retry.
+	if err := os.WriteFile(edited, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if change(r).CleanupIncomplete || change(list).CleanupIncomplete {
+		t.Fatal("reinstall did not settle cleanup")
+	}
+	if raw, err := os.ReadFile(edited); err != nil || !bytes.Equal(raw, original) {
+		t.Fatal("reinstalled file removed")
 	}
 }
 
