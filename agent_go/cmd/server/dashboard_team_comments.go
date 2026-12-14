@@ -183,6 +183,9 @@ func answerCrewTeamArtifactComments(w http.ResponseWriter, r *http.Request, proj
 		return
 	}
 	for i := range comments {
+		if !made || comments[i].Status != artifactCommentNew {
+			omitPinPreview(&comments[i])
+		}
 		comments[i].CanResolve = made || comments[i].By == claims.UserID
 	}
 	logOnChange("artifact_team_comments|"+project+"|"+id+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=listed team_project=%s copy=%s user=%s comments=%d maker=%t", project, rel, claims.UserID, len(comments), made)
