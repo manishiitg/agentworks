@@ -44,7 +44,10 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. The machine uses its own accounts. Never send credentials. Tell me what to review on the card.'
         : CONTINUE_ONLINE_ASK
       const prompt = task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
-      if (sendToTab(tabId, prompt)) close()
+      if (sendToTab(tabId, prompt)) {
+        if (place.kind === 'server') window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
+        close()
+      }
       else setError('This chat closed. Reopen it and try again.')
     } catch (e) {
       setError(teamFailure(e).message)
@@ -66,10 +69,10 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
         : choice.space === 'mine' ? 'Continue in your own online space. Only you can open this chat.' : 'Continue in the shared online project. Team members will be able to see the conversation.'}</p>
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
-        <span className="truncate">{busy ? 'Checking…' : choice.kind === 'ssh' ? 'Continue on ' + choice.name : 'Continue · ' + choice.name}</span><ArrowRight size={15} />
+        <span className="truncate">{busy ? 'Getting ready to move…' : choice.kind === 'ssh' ? 'Continue on ' + choice.name : 'Continue · ' + choice.name}</span><ArrowRight size={15} />
       </button>
     </> : <div className="max-h-[55vh] overflow-y-auto">
-      {!places && !error && <p role="status">Checking destinations…</p>}
+      {!places && !error && <p role="status">Getting ready to move… Checking destinations.</p>}
       {places?.map(row => {
         const Icon = row.kind === 'ssh' ? Terminal : Cloud
         return <button key={[row.kind, row.space, row.connection, row.project].join(':')} disabled={!!row.problem} onClick={() => choose(row)}
@@ -81,7 +84,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         </button>
       })}
     </div>}
-    {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mt-2 text-xs text-destructive">{error} Nothing moved. This chat keeps working on your Mac.</p>}
     {!choice && (!!error || places?.some(row => row.problem)) && <button className="mt-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>}
   </dialog>
 }
