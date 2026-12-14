@@ -3272,6 +3272,17 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     void submitQueryWithQueryRef.current(content, undefined, { sourceTabId: activeTab?.tabId })
   }, [activeTab?.tabId])
 
+  // Goal bar / Mode menu control commands (/goal pause, resume, clear) must never pick up draft composer
+  // attachments or skill selections, which would turn `/goal clear` into a `/goal set` prompt.
+  const sendGoalCommand = useCallback((content: string) => {
+    if (!content.trim()) return
+    void submitQueryWithQueryRef.current(content, undefined, {
+      sourceTabId: activeTab?.tabId,
+      fileContext: [],
+      pendingAttachments: [],
+    })
+  }, [activeTab?.tabId])
+
   // Edit and resend (#3134): only the person's own writable chat. Reverting
   // later file changes reuses each reply's undo, newest first, before the
   // server takes the chat back; the edited text then goes as a normal message.
@@ -3794,7 +3805,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onForkFromMessage={canForkFromMessage ? handleForkFromMessage : undefined}
                     forkingFromMessage={Boolean(forkFeedback?.pending)}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
-                    onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
+                    onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : sendGoalCommand}
                     liveStreamSessionId={activeSessionId ?? undefined}
                     hasStreamingText={hasActiveStreamingText}
                     streamingGeneration={streamingGeneration}
@@ -3866,7 +3877,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onForkFromMessage={canForkFromMessage ? handleForkFromMessage : undefined}
                     forkingFromMessage={Boolean(forkFeedback?.pending)}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
-                    onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
+                    onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : sendGoalCommand}
                     liveStreamSessionId={activeSessionId ?? undefined}
                     hasStreamingText={hasActiveStreamingText}
                     streamingGeneration={streamingGeneration}
@@ -3959,7 +3970,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           pendingNativeChoice={pendingCodingAgentChoice && !typedAnswerPrompt}
           typedAnswer={typedAnswerPrompt ? { send: sendTypedAnswer, plan: typedAnswerPrompt.requestKind === 'plan_approval' } : undefined}
           chatGoal={chatGoal}
-          onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
+          onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : sendGoalCommand}
         />
         </PerfProfiler>
       )}

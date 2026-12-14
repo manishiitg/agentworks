@@ -93,6 +93,10 @@ func (api *StreamingAPI) projectNativeGoal(sessionID string, update llmtypes.Nat
 	return nil
 }
 
+func isPersonGoalClearReason(reason string) bool {
+	return reason == "person_clear" || reason == "person_clear_other_program"
+}
+
 // Stop/clear are durable intent: late native frames cannot revive a stopped
 // goal. An explicitly admitted set/resume releases this guard before launch.
 func (api *StreamingAPI) prepareNativeGoalEvent(sessionID string, event *storeevents.Event) {
@@ -107,7 +111,7 @@ func (api *StreamingAPI) prepareNativeGoalEvent(sessionID string, event *storeev
 	if !ok {
 		return
 	}
-	if update.Reason == "person_stop" || update.Reason == "person_clear" || update.Reason == "intent_set" || update.Reason == "intent_resume" || update.Reason == "intent_message" {
+	if update.Reason == "person_stop" || isPersonGoalClearReason(update.Reason) || update.Reason == "intent_set" || update.Reason == "intent_resume" || update.Reason == "intent_message" {
 		return
 	}
 	previous, err := api.latestNativeGoal(context.Background(), sessionID)
@@ -122,7 +126,7 @@ func (api *StreamingAPI) prepareNativeGoalEvent(sessionID string, event *storeev
 		event.Data = unifiedevents.NewAgentEvent(&unifiedevents.NativeGoalEvent{Update: *update})
 		return
 	}
-	if previous.Reason != "person_stop" && previous.Reason != "person_clear" {
+	if previous.Reason != "person_stop" && !isPersonGoalClearReason(previous.Reason) {
 		return
 	}
 	// Keep the confirmed counters when they still describe this exact goal.
