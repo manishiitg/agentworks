@@ -14,49 +14,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
-type workspaceLayout struct {
-	ChatOpen        bool    `json:"chat_open"`
-	PanelOpen       bool    `json:"panel_open"`
-	SplitRatio      float64 `json:"split_ratio"`
-	NavigationMode  string  `json:"navigation_mode"`
-	PreviewDevice   string  `json:"preview_device,omitempty"`
-	FocusedPane     string  `json:"focused_pane,omitempty"`
-	MobilePaneWidth float64 `json:"mobile_pane_width,omitempty"`
-}
-type workspaceChat struct {
-	Name             string `json:"name,omitempty"`
-	ReadOnly         bool   `json:"read_only,omitempty"`
-	ExecutionRun     bool   `json:"execution_run,omitempty"`
-	ScheduledRun     bool   `json:"scheduled_run,omitempty"`
-	ScheduledJobName string `json:"scheduled_job_name,omitempty"`
-	BotPlatform      string `json:"bot_platform,omitempty"`
-	ViewMode         string `json:"view_mode,omitempty"`
-	WorkshopMode     string `json:"workshop_mode,omitempty"`
-	ConversationKey  string `json:"conversation_key,omitempty"`
-}
-
-type workspaceDestination struct {
-	WorkspacePath string           `json:"workspace_path,omitempty"`
-	Surface       string           `json:"surface"`
-	ID            string           `json:"id,omitempty"`
-	View          string           `json:"view,omitempty"`
-	SessionID     string           `json:"session_id,omitempty"`
-	Chat          *workspaceChat   `json:"chat,omitempty"`
-	Layout        *workspaceLayout `json:"layout,omitempty"`
-}
-type workspaceReturnState struct {
-	Version     int                    `json:"version"`
-	Revision    uint64                 `json:"revision"`
-	Last        *workspaceDestination  `json:"last"`
-	Recent      []workspaceDestination `json:"recent"`
-	UpdatedAt   string                 `json:"updated_at,omitempty"`
-	Note        string                 `json:"note,omitempty"`        // response only
-	Destination *workspaceDestination  `json:"destination,omitempty"` // response only
-}
+// The wire shapes live in pkg/apicontract (workspace-return.schema.json).
+type (
+	workspaceLayout      = apicontract.WorkspaceLayout
+	workspaceChat        = apicontract.WorkspaceChat
+	workspaceDestination = apicontract.WorkspaceDestination
+	workspaceReturnState = apicontract.WorkspaceReturnState
+)
 
 var workspaceReturnLocks workspaceReturnLockSet
 var workspaceReturnID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$`)
@@ -272,11 +241,7 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 	}
 	var state workspaceReturnState
 	if r.Method == http.MethodPut {
-		var incoming struct {
-			Version  int                   `json:"version"`
-			Revision uint64                `json:"revision"`
-			Last     *workspaceDestination `json:"last"`
-		}
+		var incoming apicontract.WorkspaceReturnSaveRequest
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&incoming); err != nil || incoming.Version != 1 || incoming.Last == nil || !validWorkspaceDestination(incoming.Last) {

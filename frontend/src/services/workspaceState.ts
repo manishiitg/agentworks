@@ -1,14 +1,9 @@
 import { captureChatIdentity } from '../utils/chatIdentity'
 import api, { getApiBaseUrl, getAuthToken } from './api'
-import type { ProductRoute } from '../utils/productRoutes'
-export type WorkspaceLayout = { chat_open: boolean; panel_open: boolean; split_ratio: number; navigation_mode: 'fixed' | 'auto-hide'; preview_device?: 'mobile' | 'tablet' | 'desktop'; focused_pane?: 'chat' | 'preview'; mobile_pane_width?: number }
-export type WorkspaceDestination = ProductRoute & {
-  session_id?: string
-  workspace_path?: string
-  chat?: { name: string; read_only?: boolean; execution_run?: boolean; scheduled_run?: boolean; scheduled_job_name?: string; bot_platform?: string; view_mode?: 'formatted' | 'terminal' | 'tree'; workshop_mode?: 'workshop' | 'run'; conversation_key?: string }
-  layout?: WorkspaceLayout
-}
-export type WorkspaceState = { version: 1; revision: number; last: WorkspaceDestination | null; recent: WorkspaceDestination[]; updated_at?: string; note?: string; destination?: WorkspaceDestination }
+import type { WorkspaceReturnState } from '../generated/workspace-return'
+// Wire types are generated from agent_go/pkg/apicontract/workspace_return.go.
+export type { WorkspaceChat, WorkspaceDestination, WorkspaceLayout } from '../generated/workspace-return'
+export type WorkspaceState = WorkspaceReturnState
 export const workspaceStateApi = {
   get: async (signal?: AbortSignal): Promise<WorkspaceState> => (await api.get('/api/workspace-state', { signal, skipSessionContext: true, chatIdentityGeneration: captureChatIdentity() })).data,
   save: async (state: WorkspaceState, signal?: AbortSignal): Promise<WorkspaceState> => (await api.put('/api/workspace-state', { version: 1, revision: state.revision, last: state.last }, { signal, skipSessionContext: true, chatIdentityGeneration: captureChatIdentity() })).data,

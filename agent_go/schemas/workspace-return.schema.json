@@ -1,0 +1,227 @@
+{
+  "$defs": {
+    "WorkspaceChat": {
+      "additionalProperties": false,
+      "properties": {
+        "bot_platform": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "execution_run": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "scheduled_job_name": {
+          "type": "string"
+        },
+        "scheduled_run": {
+          "type": "boolean"
+        },
+        "view_mode": {
+          "enum": [
+            "formatted",
+            "terminal",
+            "tree"
+          ],
+          "type": "string"
+        },
+        "workshop_mode": {
+          "enum": [
+            "workshop",
+            "run"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WorkspaceDestination": {
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "$ref": "#/$defs/WorkspaceChat"
+        },
+        "id": {
+          "type": "string"
+        },
+        "layout": {
+          "$ref": "#/$defs/WorkspaceLayout"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "surface": {
+          "enum": [
+            "agentworks",
+            "work",
+            "mcp-gateway",
+            "llm-gateway",
+            "knowledgebase",
+            "bullpen"
+          ],
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface"
+      ],
+      "type": "object"
+    },
+    "WorkspaceLayout": {
+      "additionalProperties": false,
+      "properties": {
+        "chat_open": {
+          "type": "boolean"
+        },
+        "focused_pane": {
+          "enum": [
+            "chat",
+            "preview"
+          ],
+          "type": "string"
+        },
+        "mobile_pane_width": {
+          "type": "number"
+        },
+        "navigation_mode": {
+          "enum": [
+            "fixed",
+            "auto-hide"
+          ],
+          "type": "string"
+        },
+        "panel_open": {
+          "type": "boolean"
+        },
+        "preview_device": {
+          "enum": [
+            "mobile",
+            "tablet",
+            "desktop"
+          ],
+          "type": "string"
+        },
+        "split_ratio": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "chat_open",
+        "panel_open",
+        "split_ratio",
+        "navigation_mode"
+      ],
+      "type": "object"
+    },
+    "WorkspaceReturnSaveRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "last": {
+          "$ref": "#/$defs/WorkspaceDestination"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "version": {
+          "enum": [
+            1
+          ],
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "revision",
+        "last"
+      ],
+      "type": "object"
+    },
+    "WorkspaceReturnState": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "#/$defs/WorkspaceDestination"
+        },
+        "last": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/WorkspaceDestination"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceDestination"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "enum": [
+            1
+          ],
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "revision",
+        "last",
+        "recent"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "chat": {
+      "$ref": "#/$defs/WorkspaceChat"
+    },
+    "destination": {
+      "$ref": "#/$defs/WorkspaceDestination"
+    },
+    "layout": {
+      "$ref": "#/$defs/WorkspaceLayout"
+    },
+    "save_request": {
+      "$ref": "#/$defs/WorkspaceReturnSaveRequest"
+    },
+    "state": {
+      "$ref": "#/$defs/WorkspaceReturnState"
+    }
+  },
+  "required": [
+    "chat",
+    "destination",
+    "layout",
+    "save_request",
+    "state"
+  ],
+  "title": "WorkspaceReturnSchema",
+  "type": "object"
+}
