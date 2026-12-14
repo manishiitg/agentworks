@@ -92,7 +92,8 @@ func (api *StreamingAPI) githubToolToken(ctx context.Context) (string, error) {
 }
 
 func (api *StreamingAPI) githubFromTool(ctx context.Context, args map[string]interface{}) (string, error) {
-	action, repo := stringFromRequestMap(args, "action"), stringFromRequestMap(args, "repo")
+	// operation, not action: inside the merged integrations tool, action=github picks this tool (#7989).
+	action, repo := stringFromRequestMap(args, "operation"), stringFromRequestMap(args, "repo")
 	if !githubRepoPattern.MatchString(repo) {
 		return "", fmt.Errorf("repo must be owner/name")
 	}
@@ -223,11 +224,11 @@ func (api *StreamingAPI) githubFromTool(ctx context.Context, args map[string]int
 			return "", err
 		}
 		if len(diff) > githubToolReadLimit {
-			return string(diff[:githubToolReadLimit]) + "\n[diff cut at 200 KB; read changed files with action=read]", nil
+			return string(diff[:githubToolReadLimit]) + "\n[diff cut at 200 KB; read changed files with operation=read]", nil
 		}
 		return string(diff), nil
 	}
-	return "", fmt.Errorf("action must be files, read, issues, issue_create, comment, prs, pr_create or pr_diff")
+	return "", fmt.Errorf("operation must be files, read, issues, issue_create, comment, prs, pr_create or pr_diff")
 }
 
 func githubQuery(values url.Values) string {

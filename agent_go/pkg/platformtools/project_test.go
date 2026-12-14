@@ -172,3 +172,30 @@ func TestEveryToolGroupSaysWhatItIsFor(t *testing.T) {
 		}
 	}
 }
+
+// #7989: integrations action=github always failed "missing property 'action'": the group's action picked the github
+// member and was dropped, and the member also required its own action. The member now takes operation instead.
+func TestIntegrationsGitHubReachesTheMemberWithItsOperation(t *testing.T) {
+	var got map[string]any
+	schema := map[string]any{"type": "object", "additionalProperties": false, "required": []any{"operation", "repo"}, "properties": map[string]any{
+		"operation": map[string]any{"type": "string", "enum": []any{"files", "read"}}, "repo": map[string]any{"type": "string"},
+		"path": map[string]any{"type": "string"}, "ref": map[string]any{"type": "string"}}}
+	jobs, err := Project([]mcpagent.ToolDefinition{{Name: "github", InputSchema: schema,
+		Execute: func(_ context.Context, args map[string]any) (string, error) { got = args; return "ok", nil }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range jobs {
+		if job.Name != "integrations" {
+			continue
+		}
+		if _, err := job.Execute(t.Context(), map[string]any{"action": "github", "operation": "read", "repo": "example/project", "path": "README.md", "ref": "main"}); err != nil {
+			t.Fatal(err)
+		}
+		if got["operation"] != "read" || got["repo"] != "example/project" || got["action"] != nil {
+			t.Fatalf("github got %v", got)
+		}
+		return
+	}
+	t.Fatal("no integrations group")
+}
