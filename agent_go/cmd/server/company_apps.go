@@ -661,7 +661,7 @@ func logCompanyAppsShown(person, workspace, source string, view personCompanyApp
 	for _, app := range view.Apps {
 		states = append(states, app.Name+":"+app.State)
 	}
-	logOnChange("company_apps_shown|"+person+"|"+workspace, "[COMPANY_APPS] event=shown person=%s workspace=%q source=%s apps=%d to_connect=%d panel_row=%t states=%s", logUsernameForUserID(person), workspace, source, len(view.Apps), view.ToConnect, view.ToConnect > 0 && !view.PanelHidden, strings.Join(states, ","))
+	logOnChange("company_apps_shown|"+person+"|"+workspace, "[COMPANY_APPS] event=shown person=%s workspace=%q project_id=%s source=%s apps=%d to_connect=%d panel_row=%t states=%s", logUsernameForUserID(person), workspace, crewProjectIDOfRoot(workspace), source, len(view.Apps), view.ToConnect, view.ToConnect > 0 && !view.PanelHidden, strings.Join(states, ","))
 }
 
 // POST /api/company-apps/view {name?, hidden?, collapsed?}: the person's own minimize choices.

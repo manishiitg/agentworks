@@ -74,7 +74,7 @@ func (api *StreamingAPI) withMacBuiltins(ctx context.Context, person, workspace 
 	}
 	inventory, err := api.projectVaultInventory(ctx, person, workspace)
 	if err != nil {
-		logOnChange("company_apps_mac_vault|"+person+"|"+workspace, "[COMPANY_APPS] event=mac_accounts_skipped person=%s project=%q reason=mac_vault_unavailable", logUsernameForUserID(person), workspace)
+		logOnChange("company_apps_mac_vault|"+person+"|"+workspace, "[COMPANY_APPS] event=mac_accounts_skipped person=%s project=%q project_id=%s reason=mac_vault_unavailable", logUsernameForUserID(person), workspace, crewProjectIDOfRoot(workspace))
 		return view
 	}
 	view, reasons := macBuiltinOverlay(view, inventory)
@@ -85,12 +85,13 @@ func (api *StreamingAPI) withMacBuiltins(ctx context.Context, person, workspace 
 // logCompanyAppStates records, when it changes, each app's state and whether the panel and the chat's Organization
 // notice offer it (needs_you), with why.
 func logCompanyAppStates(person, workspace string, view personCompanyAppsView, reasons map[string]string) {
+	projectID := crewProjectIDOfRoot(workspace) // stable across a folder rename; matches the server's project
 	for _, app := range view.Apps {
 		reason := reasons[app.Name]
 		if reason == "" {
 			reason = "server_state"
 		}
-		logOnChange("company_app_state|"+person+"|"+workspace+"|"+strings.ToLower(app.Name), "[COMPANY_APPS] event=app_state app=%s person=%s project=%q state=%s needs_you=%t hidden=%t reason=%s", app.Name, logUsernameForUserID(person), workspace, app.State, app.NeedsYou, app.Hidden, reason)
+		logOnChange("company_app_state|"+person+"|"+workspace+"|"+strings.ToLower(app.Name), "[COMPANY_APPS] event=app_state app=%s person=%s project=%q project_id=%s state=%s needs_you=%t hidden=%t reason=%s", app.Name, logUsernameForUserID(person), workspace, projectID, app.State, app.NeedsYou, app.Hidden, reason)
 	}
 }
 
@@ -107,14 +108,14 @@ func (api *StreamingAPI) connectMacBuiltin(w http.ResponseWriter, r *http.Reques
 	}
 	inventory, err := api.projectVaultInventory(r.Context(), person, workspace)
 	if err != nil {
-		log.Printf("[COMPANY_APPS] event=connect_mac_skipped name=%s person=%s project=%q reason=mac_vault_unavailable", b.Name, logUsernameForUserID(person), workspace)
+		log.Printf("[COMPANY_APPS] event=connect_mac_skipped name=%s person=%s project=%q project_id=%s reason=mac_vault_unavailable", b.Name, logUsernameForUserID(person), workspace, crewProjectIDOfRoot(workspace))
 		return false
 	}
 	local, _ := b.row(r.Context(), person, workspace, inventory)
 	if local.State == "connect" {
 		return false
 	}
-	log.Printf("[COMPANY_APPS] event=connect_on_mac name=%s person=%s project=%q state=%s", b.Name, logUsernameForUserID(person), workspace, local.State)
+	log.Printf("[COMPANY_APPS] event=connect_on_mac name=%s person=%s project=%q project_id=%s state=%s", b.Name, logUsernameForUserID(person), workspace, crewProjectIDOfRoot(workspace), local.State)
 	api.connectCompanyBuiltin(w, r, person, workspace, *b, local)
 	return true
 }
