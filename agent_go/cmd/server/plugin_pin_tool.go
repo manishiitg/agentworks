@@ -66,7 +66,7 @@ func (p portablePluginPin) inspect(ctx context.Context, api *StreamingAPI, root 
 		return r, errors.New("personal plugin preview unavailable")
 	}
 	got, err := pinForRelease(r, p.Selected)
-	if err != nil || got.Fingerprint != p.Fingerprint {
+	if err != nil || got.Fingerprint != p.Fingerprint || p.Version != "" && got.Version != p.Version {
 		return r, errors.New("source differs from saved release; inspect it separately before updating")
 	}
 	return r, nil
@@ -127,7 +127,7 @@ func (api *StreamingAPI) syncPlugin(ctx context.Context, root string, args map[s
 	if err != nil {
 		return "", err
 	}
-	if !valid() {
+	if !valid() || !dest.matches(ctx, root, "") {
 		return "", errPinChanged
 	}
 	if action == "sync_list" {
@@ -173,7 +173,7 @@ func (api *StreamingAPI) syncPlugin(ctx context.Context, root string, args map[s
 			}
 			change.Save = &p
 			label = "Save selection"
-			prompt = "Save the source, guide names and fingerprint for my other computers? No files, credentials or grants are transferred. Nothing installs automatically."
+			prompt = "Save the source, version, guide names and fingerprint for my other computers? No files, credentials or grants are transferred. Nothing installs automatically."
 			if i >= 0 {
 				prompt += " This replaces the previous saved selection."
 			}
@@ -207,6 +207,9 @@ func (api *StreamingAPI) syncPlugin(ctx context.Context, root string, args map[s
 		}
 	default:
 		return "", errors.New("unknown sync action")
+	}
+	if p.Version != "" {
+		prompt += fmt.Sprintf(" Version: %s.", p.Version)
 	}
 	prompt += fmt.Sprintf(" Account: %s. Source: %s %s. Guides: %s. Fingerprint: %.12s.", homeName, p.Source, p.Choice, strings.Join(p.Selected, ", "), p.Fingerprint)
 	if !valid() || !api.confirmPluginPin(ctx, turn, action, label, prompt) || !valid() || !dest.matches(ctx, root, p.Source) {
@@ -245,6 +248,9 @@ func (api *StreamingAPI) syncPlugin(ctx context.Context, root string, args map[s
 	list, err = dest.exchange(ctx, &change)
 	if err != nil {
 		return "", err
+	}
+	if !valid() || !dest.matches(ctx, root, "") {
+		return "", errPinChanged
 	}
 	raw, err := json.Marshal(list)
 	return string(raw), err

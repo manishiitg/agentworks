@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -52,7 +53,11 @@ func TestPluginPinIsolation(t *testing.T) {
 		return list
 	}
 	save := pluginPinChange{ID: p.ID, Save: &p}
+	put(pluginPinChange{ID: p.ID, Save: &p, Account: "bob"}, 403)
 	first := put(save, 200).Pins[0]
+	if first.Version != "1.2.3" {
+		t.Fatal("personal release version missing from pin")
+	}
 	put(save, 409)
 	for _, who := range []*UserClaims{bob, token} {
 		w := call(who, "GET", pluginPinRoute, "", "")
@@ -88,7 +93,7 @@ func TestPluginPinIsolation(t *testing.T) {
 }
 
 func pinFixtureRelease() pluginbundle.Release {
-	return pluginbundle.Release{ID: strings.Repeat("a", 64), Source: "example/guides", Digest: strings.Repeat("b", 64), Skills: []pluginbundle.Skill{{Name: "notes", Alias: "fixture-local", Description: "fixture-local", Hash: strings.Repeat("c", 64), GuideHash: strings.Repeat("d", 64)}}}
+	return pluginbundle.Release{ID: strings.Repeat("a", 64), Source: "example/guides", Version: "1.2.3", Digest: strings.Repeat("b", 64), Skills: []pluginbundle.Skill{{Name: "notes", Alias: "fixture-local", Description: "fixture-local", Hash: strings.Repeat("c", 64), GuideHash: strings.Repeat("d", 64)}}}
 }
 func TestPluginPinFingerprint(t *testing.T) {
 	r := pinFixtureRelease()
@@ -96,6 +101,11 @@ func TestPluginPinFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.Version = "1.2.4"
+	if got, e := pinForRelease(r, p.Selected); e != nil || got.Fingerprint == p.Fingerprint {
+		t.Fatal("version drift ignored")
+	}
+	r.Version = "1.2.3"
 	r.Digest = strings.Repeat("e", 64)
 	r.Skills[0].Alias = "other"
 	r.Skills = append(r.Skills, pluginbundle.Skill{Name: "unused"})
@@ -146,5 +156,30 @@ func TestPluginPinConsent(t *testing.T) {
 	}
 	if _, e := personalPinRelease(result, r.ID, r.Digest); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestPluginPinHomeAccount(t *testing.T) {
+	home := desktopConnection{ID: "home", Server: "https://example.com", User: UserInfo{ID: "alice"}, Token: "fixture"}
+	dest := pinDestination{person: "local", remote: &home}
+	ctx := context.WithValue(context.Background(), crewTeamTransportKey{}, releaseTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Scheme != "https" {
+			t.Fatal("sent pins over insecure transport")
+		}
+		w := httptest.NewRecorder()
+		w.WriteString(`{"account":"alice","pins":[]}`)
+		return w.Result(), nil
+	}))
+	if _, err := dest.exchange(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	home.User.ID = "bob"
+	if _, err := dest.exchange(ctx, nil); err == nil {
+		t.Fatal("accepted another account's pins")
+	}
+	home.User.ID = "alice"
+	home.Server = "http://example.com"
+	if _, err := dest.exchange(ctx, nil); err == nil {
+		t.Fatal("accepted insecure home")
 	}
 }
