@@ -60,6 +60,27 @@ async function remove(batch: Batch, previews: Preview[], choices: Choices) {
     : `Removed ${removed} archived agent${removed === 1 ? '' : 's'}.`, skipped ? 'error' : 'success')
 }
 
+// Preview order isn't a contract. Show shared consequences once and name the
+// affected agents when a consequence (e.g. a schedule move) applies to a subset.
+function RemovalEffects({ plans }: { plans: Preview[] }) {
+  const affected = new Map<string, string[]>()
+  for (const plan of plans) {
+    for (const effect of new Set(plan.effects)) {
+      const names = affected.get(effect) ?? []
+      names.push(plan.name)
+      affected.set(effect, names)
+    }
+  }
+  return <>
+    <p className="mt-3">This can’t be undone. Removing an agent will:</p>
+    <ul className="my-2 list-inside list-disc text-muted-foreground">
+      {Array.from(affected, ([effect, names]) => <li key={effect} className="break-words">
+        {names.length < plans.length && <strong>{names.join(', ')}: </strong>}{effect}
+      </li>)}
+    </ul>
+  </>
+}
+
 function Confirmation({ batch, close }: { batch: Batch; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const started = useRef(false)
@@ -91,12 +112,11 @@ function Confirmation({ batch, close }: { batch: Batch; close: () => void }) {
   return createPortal(<dialog ref={ref} aria-labelledby="archive-remove-title" onCancel={event => { event.preventDefault(); if (!busy) close() }}
     className="m-auto max-h-[85vh] w-[min(440px,94vw)] overflow-auto rounded-xl border border-border bg-popover p-5 text-sm text-foreground shadow-xl backdrop:bg-overlay/50">
     <h2 id="archive-remove-title" className="text-base font-semibold">{count ? `Remove ${count} archived agent${count === 1 ? '' : 's'}?` : 'No agents ready to remove'}</h2>
-    <p className="my-3 text-muted-foreground">This permanently deletes these agents, their saved chats and queued messages. Project files and other agents stay. This can’t be undone.</p>
     {!plans ? <p role="status">Checking linked work…</p> : <>
-      {count < batch.agents.length && <p role="alert">Couldn’t check {batch.agents.length - count} agents. They won’t be removed. Refresh and try again.</p>}
+      {count < batch.agents.length && <p role="alert">Couldn’t check {batch.agents.length - count} of {batch.agents.length} agents. Unchecked agents won’t be removed. Refresh and try again.</p>}
+      {count > 0 && <RemovalEffects plans={plans} />}
       {count > 0 && <details open={count < batch.agents.length}><summary className="cursor-pointer">Review agents</summary>
-        <ul className="my-2 max-h-40 overflow-auto">{plans.map(plan => <li key={plan.key} className="break-words">{plan.name}
-          {plan.effects.slice(3).map(effect => <p key={effect} className="text-xs text-muted-foreground">{effect}</p>)}</li>)}</ul>
+        <ul className="my-2 max-h-40 overflow-auto">{plans.map(plan => <li key={plan.key} className="break-words">{plan.name}</li>)}</ul>
       </details>}
       {linked.map(({ plan, dep }) => <label key={JSON.stringify([plan.key, dep.id])} className="mt-3 block break-words rounded-lg border border-border p-3">
         {plan.name} · {dep.name} ({dep.kind})
