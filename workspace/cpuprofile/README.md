@@ -31,6 +31,7 @@ snapshot, rather than interpreting the cumulative after snapshot as the window:
 go tool pprof -top <service>-cpu.pprof
 go tool pprof -top -alloc_space -base <service>-allocs-before.pprof <service>-allocs-after.pprof
 go tool pprof -top -alloc_objects -base <service>-allocs-before.pprof <service>-allocs-after.pprof
+go tool pprof -top <service>-goroutines.pprof   # goroutines by stack, taken at the start of the capture
 ```
 
 A capture already running in the process makes the new attempt log a failure;

@@ -102,13 +102,19 @@ func capture(root *os.Root, service string, duration time.Duration) error {
 	// Exclusive creation refuses pre-existing files and symlinks. os.Root anchors
 	// all outputs within the admitted private directory.
 	prefix := fmt.Sprintf("%s-%d-%s", service, os.Getpid(), time.Now().UTC().Format("20060102T150405.000000000Z"))
-	writeAllocs := func(suffix string) error {
+	writeProfile := func(name, suffix string) error {
 		f, err := root.OpenFile(prefix+suffix, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		return pprof.Lookup("allocs").WriteTo(f, 0)
+		return pprof.Lookup(name).WriteTo(f, 0)
+	}
+	writeAllocs := func(suffix string) error { return writeProfile("allocs", suffix) }
+	// Goroutine stacks (function names and lines, no values) explain a rising [MEM] goroutines= count (14 Dec: 95 -> 529).
+	goroutines := runtime.NumGoroutine()
+	if err := writeProfile("goroutine", "-goroutines.pprof"); err != nil {
+		return err
 	}
 	if err := writeAllocs("-allocs-before.pprof"); err != nil {
 		return err
@@ -138,6 +144,6 @@ func capture(root *os.Root, service string, duration time.Duration) error {
 	cpuSeconds := func(r syscall.Rusage) float64 {
 		return float64(r.Utime.Sec+r.Stime.Sec) + float64(r.Utime.Usec+r.Stime.Usec)/1e6
 	}
-	log.Printf("[CPU_PROFILE] service=%s event=done profile=%s window_seconds=%.3f cpu_percent=%.2f gc_per_minute=%.2f alloc_bytes=%d mallocs=%d", service, prefix, seconds, 100*(cpuSeconds(cpuAfter)-cpuSeconds(cpuBefore))/seconds, 60*float64(after.NumGC-before.NumGC)/seconds, after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs)
+	log.Printf("[CPU_PROFILE] service=%s event=done profile=%s window_seconds=%.3f cpu_percent=%.2f gc_per_minute=%.2f alloc_bytes=%d mallocs=%d goroutines=%d", service, prefix, seconds, 100*(cpuSeconds(cpuAfter)-cpuSeconds(cpuBefore))/seconds, 60*float64(after.NumGC-before.NumGC)/seconds, after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs, goroutines)
 	return nil
 }
