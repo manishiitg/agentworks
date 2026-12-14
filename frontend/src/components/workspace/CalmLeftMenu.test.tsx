@@ -193,6 +193,31 @@ describe('Calm left menu (#4797)', () => {
     expect(mocks.apiGet.mock.calls.length).toBe(apiCallsBeforeCollapse)
   })
 
+  it('restores Apps after activation without opening the same project ID on another connection', async () => {
+    mocks.crewDashboardsTab.mockResolvedValue({
+      filter: 'sidebar', workspace: 'Crew/demo',
+      items: [{ kind: 'dashboard', path: 'reports/demo.html', title: 'Example', workspace: 'Crew/demo' }],
+    })
+    mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
+    const render = async (connection: string, active = false) => {
+      await act(async () => root.render(<SidebarProjectDashboards projectId="demo"
+        connection={active ? undefined : connection} preferences={{ account: 'owner', connection }} />))
+      return host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    }
+    // Prior explicit connection choices already have the right scope. An
+    // empty connection meant whichever workspace was active, not necessarily local.
+    localStorage.setItem('agentworks.sidebar.section.["owner","remote","demo","apps"]', 'open')
+    localStorage.setItem('agentworks.sidebar.section.["owner","","demo","apps"]', 'open')
+    localStorage.setItem('agentworks.sidebar.section.["other","local","demo","apps"]', 'open')
+    expect((await render('remote')).getAttribute('aria-expanded')).toBe('true')
+    expect((await render('local', true)).getAttribute('aria-expanded')).toBe('false')
+    const active = await render('remote', true)
+    expect(active.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => active.click())
+    await act(async () => root.render(null))
+    expect((await render('remote')).getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('SidebarProjectDashboards uses one kind=sidebar request on updated servers and renders both live and motion rows', async () => {
     mocks.crewDashboardsTab.mockResolvedValue({
       filter: 'sidebar',

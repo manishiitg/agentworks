@@ -1,6 +1,6 @@
 import { crewSidebarWorkflows, crewTerminalTarget } from '../../products/work/teamApi'
 import { SidebarPlace } from './SidebarPlace'
-import { useProjectDisclosure } from './useProjectDisclosure'
+import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Plus, Workflow } from 'lucide-react'
 import api from '../../services/api'
@@ -219,8 +219,8 @@ function matchesExecution(row: SidebarWorkflowRow, exec: ActiveWorkflowExecution
  * capped to 5 inline rows with an "All N workflows…" toggle. When collapsed, any running or failed workflow
  * auto-surfaces right underneath with its active step or failure line; clicking opens it full width on its live/latest run.
  */
-export function SidebarProjectWorkflows({ projectId, connection }: { projectId: string; connection?: string }) {
-  const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, connection)
+export function SidebarProjectWorkflows({ projectId, connection, preferences = sidebarPreferenceScope(connection) }: { projectId: string; connection?: string; preferences?: SidebarPreferenceScope }) {
+  const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, preferences)
   const [showAll, setShowAll] = useState(false)
   const [ownRows, setRows] = useState<SidebarWorkflowRow[]>([])
   const [loadedFor, setLoadedFor] = useState('')

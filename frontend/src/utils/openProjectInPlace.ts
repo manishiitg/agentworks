@@ -10,7 +10,10 @@ import { registerRemoteProject, unregisterRemoteProject } from './remoteSessions
  * project (the left menu, the quick switcher, Home, the Team monitor, notifications) uses this one.
  * from says which, for the server's log (#6751). */
 export function openProjectInPlace(connectionId: string, route: ProductRoute & { id: string }, from: string) {
-  reportClientEvent('project_opened', { project: route.id, detail: from })
+  // Only include desktop connection IDs, never an address or a display name.
+  const source = /^[a-z0-9_.-]{1,64}$/.test(from) ? from : 'unknown'
+  const detail = /^(local|[a-f0-9]{32})$/.test(connectionId) ? `${source},conn=${connectionId}` : source
+  reportClientEvent('project_opened', { project: route.id, detail: detail.length <= 64 ? detail : source })
   if (connectionId !== getRawActiveWorkspaceId()) registerRemoteProject(route.id, connectionId)
   else unregisterRemoteProject(route.id)
   window.dispatchEvent(new Event('close-app-sidebar'))

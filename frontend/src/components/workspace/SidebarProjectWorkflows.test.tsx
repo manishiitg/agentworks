@@ -190,14 +190,16 @@ describe('SidebarProjectWorkflows (#7543)', () => {
       ? { executables: [{ id: 'wf', kind: 'script', workspace_path: 'Workflow/wf', manifest: { label: 'Build' } }] }
       : { executions: [] } }))
     mocks.workflowRunsList.mockResolvedValue({ folders: [] })
-    const mount = async (id: string) => {
+    const mount = async (id: string, connection?: string, account = 'owner') => {
       await act(async () => root.render(null))
-      await act(async () => root.render(<SidebarProjectWorkflows projectId={id} />))
+      await act(async () => root.render(<SidebarProjectWorkflows projectId={id} connection={connection} preferences={{ account, connection: 'remote' }} />))
       return host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
     }
-    const first = await mount('fold-test')
+    const first = await mount('fold-test', 'remote')
     await act(async () => first.click())
     expect((await mount('other')).getAttribute('aria-expanded')).toBe('false')
+    expect((await mount('fold-test', 'remote', 'other')).getAttribute('aria-expanded')).toBe('false')
+    // Activating this connection drops the API override, not its sidebar preference.
     const reopened = await mount('fold-test')
     expect(reopened.getAttribute('aria-expanded')).toBe('true')
     await act(async () => reopened.click())
@@ -245,8 +247,16 @@ describe('SidebarProjectWorkflows (#7543)', () => {
       return Promise.resolve({ folders: [], matched: 0, summary: { week_runs: 0, week_failed: 0, running: 0, failed: 0, total: 0 }, tasks: [] })
     })
 
-    await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
+    // A previously explicit close still suppresses automatic surfacing when
+    // this connection becomes active. A different owner keeps the default.
+    localStorage.setItem('agentworks.sidebar.section.["owner","remote","demo","workflows"]', 'closed')
+    const renderFor = (account: string) => act(async () => root.render(
+      <SidebarProjectWorkflows projectId="demo" preferences={{ account, connection: 'remote' }} />,
+    ))
+    await renderFor('owner')
     expect(host.textContent).toContain('Workflows · 2')
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(0)
+    await renderFor('other')
     expect(host.textContent).toContain('1 running')
     // Running row auto-surfaced while collapsed; idle row stays hidden.
     const rows = host.querySelectorAll('[role="listitem"]')
