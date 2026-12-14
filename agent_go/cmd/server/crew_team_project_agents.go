@@ -149,18 +149,26 @@ var crewTeamsJoinedByRecordScans atomic.Int64
 // Use this for membership-only checks; callers needing agent rules or online
 // records must call crewTeamsJoinedBy (#6932).
 func crewTeamsJoinedByRecord(project string) []crewTeam {
+	teams, _ := scanProjectTeamLinks(project, false)
+	return teams
+}
+
+// Membership reads use active Teams only. Before treating a workspace as
+// personal, also check dormant links and distinguish a partial scan from none.
+func scanProjectTeamLinks(project string, includeOff bool) ([]crewTeam, bool) {
 	if project == "" {
-		return nil
+		return nil, false
 	}
 	crewTeamsJoinedByRecordScans.Add(1)
 	state, err := crewroot.StateRoot()
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	entries, err := os.ReadDir(filepath.Join(state, "team-folders"))
 	if err != nil {
-		return nil
+		return nil, os.IsNotExist(err)
 	}
+	complete := true
 	out := []crewTeam{}
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == project {
@@ -169,16 +177,17 @@ func crewTeamsJoinedByRecord(project string) []crewTeam {
 		file := filepath.Join(state, "team-folders", entry.Name(), "team.json")
 		t, ok := readCrewTeamRecordUnchanged(file, entry.Name())
 		if !ok {
-			if _, statErr := os.Stat(file); statErr == nil {
+			if _, statErr := os.Stat(file); !os.IsNotExist(statErr) {
+				complete = false
 				logOnChange("crew_team_membership_read_failed|"+entry.Name(), "[CREW_TEAM] project=%s event=membership_scan_skipped reason=team_read_failed", entry.Name())
 			}
 			continue
 		}
-		if t.On && t.hasProject(project) {
+		if (t.On || includeOff) && t.hasProject(project) {
 			out = append(out, t)
 		}
 	}
-	return out
+	return out, complete
 }
 
 // crewTeamsJoinedBy are the Teams on this server that have the online project as a member now.

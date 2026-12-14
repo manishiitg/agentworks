@@ -29,7 +29,7 @@ func validateMineSpaces(records map[string]projectOwnerRecord) error {
 		}
 		if reason != "" {
 			log.Printf("[ONLINE_SPACE] event=refused project=%q actor=%q reason=%s", rec.ProjectID, rec.OwnerID, reason)
-			return errors.New("Keep one Just me project per person and Mac project. Move shared items to Team instead.")
+			return errors.New("Keep one Just me project per person and project. Move shared items to Team instead.")
 		}
 		seen[key] = true
 	}
@@ -42,8 +42,49 @@ type mineSpaceView struct {
 	Created bool   `json:"created"`
 }
 
-// The Mac ID is an opaque key within this account. It grants no access to
-// the source project, its files or its Team.
+// Resolve both entry points to the server project's identity. A Mac relay
+// is a Team directory, never the online workspace. Never pick the first of
+// several legacy links, or mistake a failed lookup for an unlinked project.
+func mineSource(c *UserClaims, source, via string) (key, own, reason string) {
+	switch via {
+	case "mac":
+		return "mac:" + source, "", ""
+	case "team":
+		t, err := readCrewTeam(source)
+		if err != nil || !t.On || !t.member(c.UserID) {
+			return "", "", "team_unavailable"
+		}
+		if len(t.Projects) == 0 {
+			return "team:" + source, "", ""
+		}
+		if len(t.Projects) != 1 {
+			return "", "", "multiple_links"
+		}
+		source = t.Projects[0].ProjectID
+		if why := teamSpaceRefusal(t, c, source); why != "" {
+			return "", "", why
+		}
+		return source, "", ""
+	case "online":
+		rec, ok := crewOwnerRecord(source)
+		if !ok || !crewServerProjectMaker(source, c.UserID) {
+			return "", "", "project_unavailable"
+		}
+		if rec.OwnerID == c.UserID && len(rec.CoOwners) == 0 && len(rec.Users) == 0 {
+			links, complete := scanProjectTeamLinks(source, true)
+			if !complete {
+				return "", "", "links_unavailable"
+			}
+			if len(links) == 0 {
+				return "", source, ""
+			}
+		}
+		return source, "", ""
+	default:
+		return "", "", "unknown_source"
+	}
+}
+
 func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	source := strings.TrimSpace(mux.Vars(r)["project"])
@@ -58,9 +99,24 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		externalError(w, status, reason, msg)
 	}
 	if IsLocalMode() || !websiteDeviceClaims(c) || !validDirectRemoteProjectID(source) || !crewTeamClaims(c, source, create) {
-		refuse(403, "account_required", "Use your own signed-in server account and Mac project.")
+		refuse(403, "account_required", "Use your own signed-in server account and project.")
 		return
 	}
+	key, own, why := mineSource(c, source, r.URL.Query().Get("via"))
+	if why != "" {
+		if why == "multiple_links" {
+			refuse(409, why, "Ask the Team owner to keep one linked online project.")
+			return
+		}
+		refuse(403, why, "Check your project access and server connection.")
+		return
+	}
+	if own != "" {
+		logOnChange("mine_native|"+actor+"|"+own, "[ONLINE_SPACE] event=linked actor=%q project=%q reason=owner_only", actor, own)
+		externalJSON(w, mineSpaceView{Project: own, Name: crewTeamProjectName(own)})
+		return
+	}
+	source = key
 	if create {
 		defer lockPublication("mine:" + actor + ":" + source)()
 	}

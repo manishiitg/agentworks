@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // A Mac project's agent reads and writes the files of a project on a server the
@@ -202,8 +204,20 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 					method = http.MethodPost
 					input = map[string]string{"name": stringToolArg(args, "name")}
 				}
+				source, via := roots.ID, "mac"
+				binding, readErr := crewroot.ReadSync(roots.ID)
+				if readErr != nil {
+					return "", fmt.Errorf("check this project’s server connection before choosing Just me")
+				}
+				if binding != nil {
+					_, pair, linked, bindErr := api.desktopCrewChatBinding(ctx, roots.ID)
+					if bindErr != nil || linked.ID != c.ID || pair.PeerProjectID == "" {
+						return "", fmt.Errorf("use this project's signed-in Team server for Just me")
+					}
+					source, via = pair.PeerProjectID, "team"
+				}
 				var result mineSpaceView
-				if err := crewTeamRemoteJSON(ctx, userID, c, method, "/api/online-spaces/mine/"+url.PathEscape(roots.ID), input, &result); err != nil {
+				if err := crewTeamRemoteJSON(ctx, userID, c, method, "/api/online-spaces/mine/"+url.PathEscape(source)+"?via="+via, input, &result); err != nil {
 					return "", err
 				}
 				return out(result)
