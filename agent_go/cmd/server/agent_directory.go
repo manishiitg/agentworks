@@ -83,6 +83,7 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 	}
 	view := r.URL.Query().Get("view")
 	query := r.URL.Query().Get("query")
+	currentChat := strings.TrimSpace(r.URL.Query().Get("current_chat"))
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	if scope == "local" {
 		ctx = withDirectoryLocalOnly(ctx)
@@ -92,7 +93,7 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		ctx = withDirectoryNetworkRowsOnly(ctx)
 	}
 	rWithCtx := r.WithContext(ctx)
-	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query, scope, strconv.FormatBool(networkRows)}, "\x00")
+	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query, currentChat, scope, strconv.FormatBool(networkRows)}, "\x00")
 	writeSharedRead(w, rWithCtx, sharedKey, func(outW http.ResponseWriter, req *http.Request) {
 		out, err := listAgentDirectory(req.Context(), claims, api)
 		if err != nil {
@@ -100,7 +101,11 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 			return
 		}
 		outW.Header().Set("Cache-Control", "no-store")
-		applyAgentDirectoryViewAndQuery(out, view, query)
+		if view == "mention" && project != "" {
+			out["mention_picker"] = buildMentionPickerPayload(req.Context(), claims, project, crewProjectRootByID(project), currentChat, query, out)
+		} else {
+			applyAgentDirectoryViewAndQuery(out, view, query)
+		}
 		externalJSON(outW, out)
 	})
 }

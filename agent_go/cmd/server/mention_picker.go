@@ -1,0 +1,436 @@
+package server
+
+import (
+	"context"
+	"log"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// mentionPickerItem is a single server-decided row in the composer's # picker (#7862).
+type mentionPickerItem struct {
+	ID           string `json:"id"`
+	Target       string `json:"target"`
+	Kind         string `json:"kind"` // "own_agent" | "team_member" | "team_agent" | "linked_agent"
+	Name         string `json:"name"`
+	Purpose      string `json:"purpose,omitempty"`
+	Owner        string `json:"owner,omitempty"`
+	OwnerID      string `json:"owner_id,omitempty"`
+	ProjectID    string `json:"project_id,omitempty"`
+	ProjectName  string `json:"project_name,omitempty"`
+	DeviceID     string `json:"device_id,omitempty"`
+	MachineName  string `json:"machine_name,omitempty"`
+	ChatID       string `json:"chat_id,omitempty"`
+	AgentID      string `json:"agent_id,omitempty"`
+	Online       bool   `json:"online,omitempty"`
+	IsMain       bool   `json:"is_main,omitempty"`
+	SharedAgents int    `json:"shared_agents,omitempty"`
+}
+
+// mentionPickerLinkedGroup is a separate # picker group for one explicitly linked project.
+// Linked groups contain specific agents only (Main first); never people from another project.
+type mentionPickerLinkedGroup struct {
+	ProjectID   string              `json:"project_id"`
+	ProjectName string              `json:"project_name"`
+	DeviceID    string              `json:"device_id,omitempty"`
+	MachineName string              `json:"machine_name,omitempty"`
+	Agents      []mentionPickerItem `json:"agents"`
+}
+
+// mentionPickerPayload is the server-decided ordered structure rendered verbatim by the # picker.
+type mentionPickerPayload struct {
+	ProjectID      string                     `json:"project_id"`
+	OwnAgents      []mentionPickerItem        `json:"own_agents"`
+	TeamMembers    []mentionPickerItem        `json:"team_members"`
+	TeamAgents     []mentionPickerItem        `json:"team_agents"`
+	LinkedProjects []mentionPickerLinkedGroup `json:"linked_projects"`
+}
+
+func isMentionableAgentRow(row map[string]interface{}) bool {
+	if row == nil {
+		return false
+	}
+	kind := stringField(row["kind"])
+	if kind == "crew" || kind == "goal" || kind == "crew_agent" {
+		return false
+	}
+	if row["hidden"] == true || row["function_agent"] == true {
+		return false
+	}
+	return firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])) != ""
+}
+
+func isMainChatMentionRow(row map[string]interface{}) bool {
+	chatID := strings.ToLower(strings.TrimSpace(stringField(row["chat_id"])))
+	if chatID == "main" || strings.HasSuffix(chatID, ":main") || chatID == "default" {
+		return true
+	}
+	name := strings.ToLower(strings.TrimSpace(firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]))))
+	return name == "main" || strings.HasSuffix(name, " (default)") || strings.HasSuffix(name, " (main)")
+}
+
+func mentionRowToItem(row map[string]interface{}, kind, projectID, projectName, deviceID, machineName string) mentionPickerItem {
+	target := firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"]))
+	id := firstNonEmptyTrimmed(stringField(row["id"]), target)
+	name := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]), "Agent")
+	online, _ := row["online"].(bool)
+	return mentionPickerItem{
+		ID:          id,
+		Target:      target,
+		Kind:        kind,
+		Name:        name,
+		Purpose:     stringField(row["purpose"]),
+		Owner:       stringField(row["owner"]),
+		OwnerID:     stringField(row["owner_id"]),
+		ProjectID:   firstNonEmptyTrimmed(projectID, stringField(row["crew_id"]), stringField(row["team_project_id"])),
+		ProjectName: firstNonEmptyTrimmed(projectName, stringField(row["crew_name"]), stringField(row["team_name"])),
+		DeviceID:    firstNonEmptyTrimmed(deviceID, stringField(row["device_id"])),
+		MachineName: firstNonEmptyTrimmed(machineName, stringField(row["machine_name"])),
+		ChatID:      stringField(row["chat_id"]),
+		AgentID:     stringField(row["agent_id"]),
+		Online:      online,
+		IsMain:      isMainChatMentionRow(row),
+	}
+}
+
+func sortMentionAgentItems(items []mentionPickerItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].IsMain != items[j].IsMain {
+			return items[i].IsMain
+		}
+		if items[i].Online != items[j].Online {
+			return items[i].Online
+		}
+		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+	})
+}
+
+func mentionItemMatchesQuery(item mentionPickerItem, q string) bool {
+	if q == "" {
+		return true
+	}
+	hay := strings.ToLower(strings.Join([]string{
+		item.Name,
+		item.Purpose,
+		item.Owner,
+		item.ProjectName,
+		item.MachineName,
+	}, " "))
+	return strings.Contains(hay, q)
+}
+
+func mentionRowMatchesCurrentChat(row map[string]interface{}, currentChat string) bool {
+	if currentChat == "" {
+		return false
+	}
+	c := strings.ToLower(strings.TrimSpace(currentChat))
+	if c == "" {
+		return false
+	}
+	for _, field := range []string{
+		stringField(row["chat_id"]),
+		stringField(row["target"]),
+		stringField(row["id"]),
+		stringField(row["conversation_id"]),
+	} {
+		if strings.ToLower(strings.TrimSpace(field)) == c {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionRowBelongsToProjectIDs(row map[string]interface{}, ids []string) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	crewID := strings.TrimSpace(stringField(row["crew_id"]))
+	teamID := strings.TrimSpace(stringField(row["team_project_id"]))
+	return (crewID != "" && slices.Contains(ids, crewID)) || (teamID != "" && slices.Contains(ids, teamID))
+}
+
+func mentionRowMatchesMachineLink(row map[string]interface{}, saved savedLinkedMachineProject) bool {
+	if !isMentionableAgentRow(row) {
+		return false
+	}
+	target := firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"]))
+	if saved.Side == linkedMachineSideSSH {
+		connID, inner, ok := splitDesktopAgentNetworkAddress(target)
+		if !ok || connID != saved.ConnectionID || stringField(row["crew_id"]) != saved.ProjectID {
+			return false
+		}
+		if len(saved.Agents) == 0 {
+			return true
+		}
+		allow := make(map[string]bool, len(saved.Agents))
+		for _, a := range saved.Agents {
+			if clean := strings.ToLower(strings.TrimSpace(a)); clean != "" {
+				allow[clean] = true
+			}
+		}
+		return machineSelectorMatchesAllowSet(allow, saved.ProjectID, append(directoryRowAgentCandidates(row), inner))
+	}
+	if saved.Side == linkedMachineSideDevice {
+		if stringField(row["device_id"]) != saved.DeviceID || stringField(row["crew_id"]) != saved.ProjectID {
+			return false
+		}
+		if len(saved.Agents) == 0 {
+			return true
+		}
+		allow := make(map[string]bool, len(saved.Agents))
+		for _, a := range saved.Agents {
+			if clean := strings.ToLower(strings.TrimSpace(a)); clean != "" {
+				allow[clean] = true
+			}
+		}
+		extra := machineDeviceAgentCandidates(stringField(row["owner_id"]), saved.ProjectID, stringField(row["device_tab"]), stringField(row["conversation_id"]))
+		if _, inner, ok := splitDesktopAgentNetworkAddress(target); ok {
+			extra = append(extra, inner)
+		}
+		return machineSelectorMatchesAllowSet(allow, saved.ProjectID, append(directoryRowAgentCandidates(row), extra...))
+	}
+	return false
+}
+
+// buildMentionPickerPayload builds the server-decided, strictly scoped # picker payload (#7862):
+//  1. Own agents in this project (chats + attached CLIs; excludes current chat and unattached/other-project CLIs).
+//  2. Members of this project's Team by name (#person:<user_id>, excluding caller).
+//  3. Teammates' shared agents in this project (flat).
+//  4. One group per explicitly linked project (specific agents only, Main first, never people, filtered by viewer access).
+//
+// Other Teams and unlinked projects are completely excluded, even when query is non-empty.
+func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, projectID, projectRoot, currentChat, query string, directory map[string]interface{}) mentionPickerPayload {
+	mp := mentionPickerPayload{
+		ProjectID:      projectID,
+		OwnAgents:      []mentionPickerItem{},
+		TeamMembers:    []mentionPickerItem{},
+		TeamAgents:     []mentionPickerItem{},
+		LinkedProjects: []mentionPickerLinkedGroup{},
+	}
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || strings.TrimSpace(projectID) == "" {
+		return mp
+	}
+
+	thisProjectIDs := crewProjectMatchIDs(projectID)
+	thisProjectName := readProjectDisplayName(ctx, projectRoot, projectID)
+	rows, _ := directory["agents"].([]map[string]interface{})
+	teamPeopleRows, _ := directory["team_people"].([]map[string]interface{})
+	q := strings.ToLower(strings.TrimSpace(query))
+
+	seenOwn := map[string]bool{}
+	seenTeamAgents := map[string]bool{}
+	teamAgentCountByOwner := map[string]int{}
+
+	for _, row := range rows {
+		if !isMentionableAgentRow(row) {
+			continue
+		}
+		if !mentionRowBelongsToProjectIDs(row, thisProjectIDs) {
+			continue
+		}
+		// Never leak a remote device's chat into Group 1 on a local Mac/SSH machine.
+		if devID := stringField(row["device_id"]); devID != "" && IsLocalMode() && devID != desktopMachineID() {
+			continue
+		}
+		targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
+		if row["yours"] == true {
+			if mentionRowMatchesCurrentChat(row, currentChat) || seenOwn[targetKey] {
+				continue
+			}
+			seenOwn[targetKey] = true
+			item := mentionRowToItem(row, "own_agent", projectID, thisProjectName, "", "")
+			if mentionItemMatchesQuery(item, q) {
+				mp.OwnAgents = append(mp.OwnAgents, item)
+			}
+		} else {
+			if seenTeamAgents[targetKey] {
+				continue
+			}
+			seenTeamAgents[targetKey] = true
+			if oid := stringField(row["owner_id"]); oid != "" {
+				teamAgentCountByOwner[oid]++
+			}
+			item := mentionRowToItem(row, "team_agent", projectID, thisProjectName, "", "")
+			if mentionItemMatchesQuery(item, q) {
+				mp.TeamAgents = append(mp.TeamAgents, item)
+			}
+		}
+	}
+	sortMentionAgentItems(mp.OwnAgents)
+	sortMentionAgentItems(mp.TeamAgents)
+
+	// Group 2: Current project's Team members only (never other Teams or linked projects).
+	seenMembers := map[string]bool{}
+	addTeamMember := func(userID, name string, online bool) {
+		userID = strings.TrimSpace(userID)
+		if userID == "" || userID == claims.UserID || seenMembers[userID] {
+			return
+		}
+		seenMembers[userID] = true
+		display := firstNonEmptyTrimmed(strings.TrimSpace(name), crewOwnerDisplayName(userID), userID)
+		item := mentionPickerItem{
+			ID:           "person:" + userID,
+			Target:       "person:" + userID,
+			Kind:         "team_member",
+			Name:         display,
+			OwnerID:      userID,
+			ProjectID:    projectID,
+			ProjectName:  thisProjectName,
+			Online:       online,
+			SharedAgents: teamAgentCountByOwner[userID],
+		}
+		if mentionItemMatchesQuery(item, q) {
+			mp.TeamMembers = append(mp.TeamMembers, item)
+		}
+	}
+
+	for _, p := range teamPeopleRows {
+		teamID := strings.TrimSpace(stringField(p["team_project_id"]))
+		if teamID == "" || !slices.Contains(thisProjectIDs, teamID) {
+			continue
+		}
+		uid := firstNonEmptyTrimmed(stringField(p["user_id"]), stringField(p["id"]))
+		online, _ := p["online"].(bool)
+		addTeamMember(uid, stringField(p["name"]), online)
+	}
+	if team, err := readCrewTeam(projectID); err == nil && team.On && crewTeamAgentsVisible(team, claims.UserID) {
+		if team.OwnerID != "" && team.OwnerID != claims.UserID {
+			addTeamMember(team.OwnerID, firstNonEmptyTrimmed(crewPersonShortName(team.OwnerID), crewOwnerDisplayName(team.OwnerID)), false)
+		}
+		for _, m := range team.People {
+			if !m.Invited && m.UserID != "" && m.UserID != claims.UserID {
+				addTeamMember(m.UserID, firstNonEmptyTrimmed(crewPersonShortName(m.UserID), crewOwnerDisplayName(m.UserID)), false)
+			}
+		}
+	}
+	sort.SliceStable(mp.TeamMembers, func(i, j int) bool {
+		if mp.TeamMembers[i].Online != mp.TeamMembers[j].Online {
+			return mp.TeamMembers[i].Online
+		}
+		return strings.ToLower(mp.TeamMembers[i].Name) < strings.ToLower(mp.TeamMembers[j].Name)
+	})
+
+	// Group 4+: Explicitly linked projects (specific agents only, Main first, never people, viewer access filtered).
+	if strings.TrimSpace(projectRoot) != "" {
+		seenLinkedGroup := map[string]bool{}
+
+		// 4a. Same-server saved linked projects.
+		savedLinks, _ := readSavedLinkedProjectConfigs(ctx, projectRoot)
+		for _, cfg := range savedLinks {
+			resolvedRoot, allowed, _ := savedLinkedProjectAccessible(ctx, projectRoot, cfg.Root)
+			if !allowed {
+				continue
+			}
+			linkedID := crewProjectIDOfRoot(resolvedRoot)
+			if linkedID == "" || slices.Contains(thisProjectIDs, linkedID) || seenLinkedGroup["project:"+linkedID] {
+				continue
+			}
+			seenLinkedGroup["project:"+linkedID] = true
+			linkedMatchIDs := crewProjectMatchIDs(linkedID)
+			linkedName := readProjectDisplayName(ctx, resolvedRoot, linkedID)
+			var allow map[string]bool
+			if len(cfg.Agents) > 0 {
+				allow = make(map[string]bool, len(cfg.Agents))
+				for _, a := range cfg.Agents {
+					if clean := strings.ToLower(strings.TrimSpace(a)); clean != "" {
+						allow[clean] = true
+					}
+				}
+			}
+			seenAgents := map[string]bool{}
+			var groupAgents []mentionPickerItem
+			for _, row := range rows {
+				if !isMentionableAgentRow(row) {
+					continue
+				}
+				if !mentionRowBelongsToProjectIDs(row, linkedMatchIDs) {
+					continue
+				}
+				if len(allow) > 0 && !directoryRowMatchesAnyAgentID(row, allow) {
+					continue
+				}
+				targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
+				if seenAgents[targetKey] {
+					continue
+				}
+				seenAgents[targetKey] = true
+				item := mentionRowToItem(row, "linked_agent", linkedID, linkedName, "", "")
+				if mentionItemMatchesQuery(item, q) {
+					groupAgents = append(groupAgents, item)
+				}
+			}
+			sortMentionAgentItems(groupAgents)
+			if len(groupAgents) > 0 {
+				mp.LinkedProjects = append(mp.LinkedProjects, mentionPickerLinkedGroup{
+					ProjectID:   linkedID,
+					ProjectName: linkedName,
+					Agents:      groupAgents,
+				})
+			}
+		}
+
+		// 4b. Cross-device saved & mirrored machine links (personal same-user, agents-only).
+		savedMachines, _ := readSavedLinkedMachineProjects(ctx, projectRoot)
+		if IsLocalMode() {
+			if mirrored := mirroredUnifiedMachineLinksFor(ctx, claims.UserID, projectID); len(mirrored) > 0 {
+				seenKeys := make(map[string]bool, len(savedMachines))
+				for _, m := range savedMachines {
+					seenKeys[m.reachKey()] = true
+				}
+				for _, m := range mirrored {
+					if !seenKeys[m.reachKey()] {
+						seenKeys[m.reachKey()] = true
+						savedMachines = append(savedMachines, m)
+					}
+				}
+			}
+		}
+		for _, saved := range savedMachines {
+			if allowed, _ := savedLinkedMachineProjectAccessible(ctx, projectRoot, saved); !allowed {
+				continue
+			}
+			groupKey := "machine:" + saved.reachKey()
+			if seenLinkedGroup[groupKey] {
+				continue
+			}
+			seenLinkedGroup[groupKey] = true
+			linkedName := firstNonEmptyTrimmed(saved.ProjectName, saved.ProjectID)
+			seenAgents := map[string]bool{}
+			var groupAgents []mentionPickerItem
+			for _, row := range rows {
+				if !mentionRowMatchesMachineLink(row, saved) {
+					continue
+				}
+				targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
+				if seenAgents[targetKey] {
+					continue
+				}
+				seenAgents[targetKey] = true
+				item := mentionRowToItem(row, "linked_agent", saved.ProjectID, linkedName, saved.DeviceID, saved.MachineName)
+				if mentionItemMatchesQuery(item, q) {
+					groupAgents = append(groupAgents, item)
+				}
+			}
+			sortMentionAgentItems(groupAgents)
+			if len(groupAgents) > 0 {
+				mp.LinkedProjects = append(mp.LinkedProjects, mentionPickerLinkedGroup{
+					ProjectID:   saved.ProjectID,
+					ProjectName: linkedName,
+					DeviceID:    saved.DeviceID,
+					MachineName: saved.MachineName,
+					Agents:      groupAgents,
+				})
+			}
+		}
+	}
+
+	linkedRows := 0
+	for _, g := range mp.LinkedProjects {
+		linkedRows += len(g.Agents)
+	}
+	totalRows := len(mp.OwnAgents) + len(mp.TeamMembers) + len(mp.TeamAgents) + linkedRows
+	log.Printf("[MENTION_PICKER] event=listed project=%s own=%d members=%d member_agents=%d linked_projects=%d rows=%d",
+		projectID, len(mp.OwnAgents), len(mp.TeamMembers), len(mp.TeamAgents), len(mp.LinkedProjects), totalRows)
+	return mp
+}

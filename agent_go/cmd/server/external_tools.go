@@ -891,7 +891,14 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if isExternalSettingsTool(tool.Name) {
-
+		if isExternalLinkedProjectsTool(tool.Name) {
+			if externalArg(call.Arguments, "crew_id") == "" {
+				externalError(w, 400, "invalid_arguments", "Linked projects apply to projects; pass crew_id.")
+				return
+			}
+			api.externalCrewSettingsCall(w, r, tool.Name, call.Arguments)
+			return
+		}
 		hasCrew, hasWorkflow := externalArg(call.Arguments, "crew_id") != "", externalArg(call.Arguments, "workflow_id") != ""
 		if hasCrew == hasWorkflow {
 			externalError(w, 400, "invalid_arguments", "Pass exactly one of workflow_id or crew_id.")
