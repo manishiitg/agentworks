@@ -116,6 +116,37 @@ it('shows a newly opened transcript only once it rests at its starting position'
 // #4255: raw scrollTo(bottom) must not fight Virtuoso's initialTopMostItemIndex
 // while mounting, blank recovery must not be starved by streaming updates, and
 // a timed-out blank reveal must kick scrollToIndex('LAST') immediately.
+it('loads one earlier page on upward scroll, not opening, layout changes or an in-flight burst', async () => {
+  const actual = await vi.importActual<typeof import('./useTranscriptScroll')>('./useTranscriptScroll')
+  const saved: TranscriptReadingState = { following: true, disclosures: new Map() }
+  const load = vi.fn()
+  const keys = ['first']
+  function Reader({ enabled }: { enabled: boolean }) {
+    const ref = useRef<VirtuosoHandle | null>(null)
+    const view = actual.useTranscriptScroll(keys, saved, ref, 'chat', enabled ? load : undefined)
+    return <div ref={view.scrollerRef}><div data-transcript-key="first" /></div>
+  }
+  await act(async () => root.render(<Reader enabled />))
+  const el = host.firstElementChild as HTMLElement
+  Object.defineProperties(el, { scrollHeight: { value: 1400 }, clientHeight: { value: 400 } })
+  el.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, 0, 400, 100)
+  const move = (top: number) => { el.scrollTop = top; el.dispatchEvent(new Event('scroll')) }
+  const up = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+  await act(async () => { move(1000); await new Promise(resolve => setTimeout(resolve, 160)) })
+  await act(async () => { move(10); move(500); up(); move(350) })
+  expect(load).not.toHaveBeenCalled()
+  await act(async () => { move(80); move(0); up() })
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(saved.following).toBe(false)
+  await act(async () => root.render(<Reader enabled={false} />))
+  await act(async () => { up() })
+  expect(load).toHaveBeenCalledTimes(1)
+  await act(async () => root.render(<Reader enabled />))
+  expect(load).toHaveBeenCalledTimes(1)
+  await act(async () => { up() })
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
 it('does not interrupt initial positioning with scrollTo and recovers if reveal times out blank', async () => {
   const actual = await vi.importActual<typeof import('./useTranscriptScroll')>('./useTranscriptScroll')
   if (!('ResizeObserver' in window)) vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

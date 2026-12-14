@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { VirtuosoHandle } from 'react-virtuoso'
 
 export interface ReadingAnchor { key: string; offset: number }
@@ -162,6 +162,7 @@ export function useTranscriptScroll(
   saved: TranscriptReadingState,
   virtuoso: RefObject<VirtuosoHandle | null>,
   readingKey?: string,
+  loadEarlier?: () => void,
 ) {
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const scrollerElement = useRef<HTMLElement | null>(null)
@@ -316,6 +317,11 @@ export function useTranscriptScroll(
     saved.anchor = anchor
   }, [pause, saved, scroller])
 
+  // Keep the native listeners stable when pagination changes. Consume the
+  // callback synchronously: a wheel burst can beat the loading render.
+  const earlier = useRef(loadEarlier)
+  useLayoutEffect(() => { earlier.current = loadEarlier }, [loadEarlier, readingKey])
+
   // Callback refs attach on late hydration as well as the initial render.
   const scrollerRef = useCallback((node: HTMLElement | Window | null) => {
     scrollerElement.current = node instanceof HTMLElement ? node : null
@@ -334,11 +340,25 @@ export function useTranscriptScroll(
     // a stale flag that later read a layout shrink (e.g. a sent message being
     // replaced) as the user scrolling up, and the transcript stopped following.
     const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1
+    const requestEarlier = () => {
+      if (!positionedRef.current || !earlier.current) return
+      const load = earlier.current
+      earlier.current = undefined
+      manual = false
+      console.info('[CHAT_HISTORY] event=load_earlier trigger=scroll', { top: Math.round(scroller.scrollTop), rows: currentKeys.current.length })
+      preserveReadingPosition()
+      load()
+    }
+    const upwardGesture = () => {
+      pause()
+      // Already at the boundary (including a short page): no scroll event.
+      if (scroller.scrollTop <= 0) requestEarlier()
+    }
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || nestedScroller(event.target, scroller, event.deltaY)) return
       if (event.deltaY >= 0 && atEnd()) return
       manual = true
-      if (event.deltaY < 0) pause()
+      if (event.deltaY < 0) upwardGesture()
     }
     const pointer = (event: PointerEvent) => {
       // Scrollbar drags target the scroller itself. Content controls are handled
@@ -349,7 +369,7 @@ export function useTranscriptScroll(
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
       if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) {
-        manual = true; pause()
+        manual = true; upwardGesture()
       } else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key) && !atEnd()) manual = true
     }
     const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? 0 }
@@ -360,7 +380,7 @@ export function useTranscriptScroll(
       if (nestedScroller(event.target, scroller, delta)) return
       if (delta >= 0 && atEnd()) return
       manual = true
-      if (delta < 0) pause()
+      if (delta < 0) upwardGesture()
     }
     let rememberFrame: number | null = null
     const scheduleRemember = () => {
@@ -372,7 +392,10 @@ export function useTranscriptScroll(
     }
     const scroll = () => {
       const top = scroller.scrollTop
-      if (manual && top < lastTop - 1) pause()
+      if (manual && top < lastTop) {
+        pause()
+        if (top <= 160) requestEarlier()
+      }
       if (manual && top > lastTop && scroller.scrollHeight - top - scroller.clientHeight < 24) {
         manual = false
         jumpToLatest()
@@ -428,7 +451,7 @@ export function useTranscriptScroll(
       scroller.removeEventListener('touchmove', touchMove)
       scroller.removeEventListener('scroll', scroll)
     }
-  }, [scroller, controller, saved, pause, jumpToLatest, layoutChanged, remember, cancelRestore])
+  }, [scroller, controller, saved, pause, jumpToLatest, layoutChanged, remember, cancelRestore, preserveReadingPosition])
   useEffect(() => { if (mounted.current) layoutChanged() }, [keys, layoutChanged])
   useEffect(() => {
     if (!readingKey) return

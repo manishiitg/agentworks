@@ -2252,7 +2252,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   useLayoutEffect(() => {
     paginationRef.current = { keys, first: firstItemIndex }
   }, [keys, firstItemIndex])
-  const scroll = useTranscriptScroll(keys, readingState, virtuosoRef, readingKey)
+  const scroll = useTranscriptScroll(keys, readingState, virtuosoRef, readingKey,
+    hasOlder && !loadingOlder && !error ? onLoadOlder : undefined)
   const selectSearchMatch = useCallback((key: string | null, query: string) => {
     setSearchMatch(key ? { key, query } : null)
     if (key) scroll.jumpToKey(key)
