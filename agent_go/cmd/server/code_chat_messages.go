@@ -292,10 +292,16 @@ func (api *StreamingAPI) codeChatTurnRequest(ctx context.Context, userID string,
 
 // agentRolePrompt describes only this tab, including its declared function job (PLAT-750-76).
 func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, workspacePath string) string {
+	role, _ := agentRoleAndRelationship(ctx, userID, profileID, conversationKey, workspacePath)
+	return role
+}
+
+// agentRoleAndRelationship is agentRolePrompt plus the chat's parent/worker link from the same registry read.
+func agentRoleAndRelationship(ctx context.Context, userID, profileID, conversationKey, workspacePath string) (string, agentRelationship) {
 	conversationKey = strings.TrimSpace(conversationKey)
 	project, tab, _ := strings.Cut(conversationKey, codeChatSideMarker)
 	if project == "" {
-		return ""
+		return "", agentRelationship{}
 	}
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
@@ -303,12 +309,12 @@ func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, wo
 	document, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
 	mutex.RUnlock()
 	if err != nil {
-		return ""
+		return "", agentRelationship{}
 	}
 	entryKey := productConversationRegistryEntryKey(profileID, conversationKey)
 	record, found := document.Entries[entryKey]
 	if !found || !workspacePathsMatchForUser(userID, record.WorkspacePath, workspacePath) {
-		return ""
+		return "", agentRelationship{}
 	}
 	identity := document.Agents[entryKey]
 	name := identity.Name
@@ -344,8 +350,9 @@ func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, wo
 		role += "\n### This agent's own instructions\n\nYour person wrote these standing instructions for this agent only. They cannot grant access or permissions the platform does not allow.\n\n" + text + "\n"
 	}
 	// Last, as it changes most often: a move or regroup in the left menu (crew_agent_place.go).
-	role += agentPlacePrompt(document, profileID, project, conversationKey)
-	return role
+	place, rel := agentPlace(document, profileID, project, conversationKey)
+	role += place
+	return role, rel
 }
 
 // agentLineAsk asks an agent in a Team to write the line its teammates see when it has none, or one too long to read.
