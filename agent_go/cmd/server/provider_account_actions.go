@@ -610,8 +610,12 @@ func (api *StreamingAPI) handleProviderAccountStatus(w http.ResponseWriter, r *h
 	verify := r.URL.Query().Get("verify") == "1" && manager
 	status := checkProviderAccountStatus(r.Context(), target, verify)
 	rememberProviderAccountStatus(target.ID, status)
+	signInCleared := false
 	if verify && status.State == "signed_in" {
-		accountSignIns.clear(target.Provider, target.ID, "status_verified")
+		signInCleared = accountSignIns.clear(target.Provider, target.ID, "status_verified")
+	}
+	if verify || status.State != "signed_in" {
+		log.Printf("[PROVIDER_ACCOUNT] event=status_check account=%s provider=%s verify=%t state=%s sign_in_cleared=%t", target.ID, target.Provider, verify, status.State, signInCleared)
 	}
 	_ = json.NewEncoder(w).Encode(status)
 }

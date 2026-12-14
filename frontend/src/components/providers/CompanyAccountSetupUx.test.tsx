@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AvailabilityFields, resetShareTargetsCache } from './SharingEditor'
+import { AvailabilityFields, SharingFields, resetShareTargetsCache } from './SharingEditor'
 import AccountManageDrawer, { accountDisplayName } from './AccountManageDrawer'
 import ProviderAccounts from './ProviderAccounts'
 import { filterReasoningLevelsByMaxEffort, resolveEffortForLevels } from '../../products/work/useWorkModelChoices'
@@ -210,5 +210,73 @@ describe('CompanyAccountSetupUx (#7305, #7306, #7307)', () => {
     expect(resolveEffortForLevels(capped, undefined, 'high')).toBe('medium')
     // Requested effort below the lowest offered level picks the lowest offered level.
     expect(resolveEffortForLevels(levels, 'minimal', 'medium')).toBe('low')
+  })
+
+  it('SharingFields shows Only me / Chosen people with no workflow or project picklists', async () => {
+    resetShareTargetsCache()
+    vi.spyOn(llmConfigService, 'getProviderShareTargets').mockResolvedValue({
+      workflows: [{ id: 'wf-1', name: 'Old workflow' }],
+      crews: [{ id: 'crew-1', name: 'Old project', owner: 'alice' }],
+      users: [{ id: 'u1', name: 'Alice', email: 'alice@example.com' }],
+    })
+    const onChange = vi.fn()
+    await act(async () => {
+      root.render(<SharingFields value={{ mode: 'shared', users: [] }} onChange={onChange} />)
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Only me')
+    expect(container.textContent).toContain('Chosen people')
+    expect(container.textContent).not.toContain('Chosen workflows, projects and people')
+    expect(container.textContent).not.toContain('Old workflow')
+    expect(container.textContent).not.toContain('Old project')
+    expect(container.textContent).toContain('Alice')
+  })
+
+  it('AccountManageDrawer Check now verifies status inline and triggers onChanged', async () => {
+    const company: ProviderConnection = {
+      id: 'global:cursor-cli',
+      provider: 'cursor-cli',
+      display_name: 'Organization Cursor',
+      scope: 'global',
+      auth_method: 'server',
+      relation: 'server',
+      can_manage: true,
+      configured: true,
+      updated_at: '',
+    }
+    const statusSpy = vi.spyOn(llmConfigService, 'getProviderAccountStatus').mockResolvedValue({
+      state: 'signed_in',
+      identity: 'team@example.com',
+      checked_at: '2026-12-14T07:16:39Z',
+      verified: true,
+    })
+    vi.spyOn(llmConfigService, 'getMacAppLending').mockResolvedValue({ available: false })
+    const onChanged = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <AccountManageDrawer
+          record={company}
+          initialTab="overview"
+          onThisMac={false}
+          isAdmin
+          connectedServers={[]}
+          onClose={vi.fn()}
+          onChanged={onChanged}
+        />,
+      )
+      await Promise.resolve()
+    })
+
+    const checkBtn = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Check now'))
+    expect(checkBtn).toBeDefined()
+    await act(async () => {
+      checkBtn!.click()
+      await Promise.resolve()
+    })
+
+    expect(statusSpy).toHaveBeenCalledWith('global:cursor-cli', true)
+    expect(onChanged).toHaveBeenCalledWith({ refreshRemote: false })
+    expect(document.body.querySelector('[data-testid="account-check-status"]')?.textContent).toContain('Verified as team@example.com.')
   })
 })

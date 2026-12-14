@@ -348,6 +348,10 @@ export default function AccountManageDrawer({
         : await llmConfigService.getProviderAccountStatus(effectiveAccountId, verify)
       setStatus(next)
       setNotice(next.state === 'signed_in' ? 'Account verified and ready.' : next.detail || 'Checked account status.')
+      if (verify) {
+        if (isViaServer) setRemoteReloadKey(v => v + 1)
+        onChanged({ refreshRemote: isViaServer })
+      }
     } catch (err) {
       setStatus(null)
       setError(providerApiErrorText(err, 'Could not check account status.'))
@@ -1006,6 +1010,19 @@ export default function AccountManageDrawer({
                         </button>
                       )}
                     </div>
+
+                    {status === 'loading' ? (
+                      <p className="text-xs text-muted-foreground" data-testid="account-check-status">Checking account status…</p>
+                    ) : status && (
+                      <p
+                        className={`text-xs ${status.state === 'signed_in' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}
+                        data-testid="account-check-status"
+                      >
+                        {status.state === 'signed_in'
+                          ? `${status.verified ? 'Verified' : 'Signed in'}${status.identity ? ` as ${status.identity}` : ''}.`
+                          : status.detail || (status.state === 'key_rejected' ? 'API key was rejected.' : status.state === 'signed_out' ? 'Signed out.' : 'Status unknown.')}
+                      </p>
+                    )}
 
                     {replacingKey && (
                       <div className="pt-1">

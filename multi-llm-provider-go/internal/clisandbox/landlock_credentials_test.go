@@ -66,30 +66,72 @@ func TestLinkCredentialFilesServerAccountUsesProcessEnvironment(t *testing.T) {
 	}
 }
 
-// PLAT-872-64: SDK login belongs to the selected account, not the service or Crew.
+// PLAT-872-64 / #7930: SDK login belongs to the selected account, not the service or Crew,
+// and is copied (not symlinked) into the private home so @cursor/sdk chmod 0600 on status
+// checks cannot reset POSIX ACL masks on the canonical file and lock out slot processes.
 func TestCursorSDKCredentialProjectionUsesSelectedAccount(t *testing.T) {
 	root := t.TempDir()
 	account, other, private := filepath.Join(root, "selected"), filepath.Join(root, "other"), filepath.Join(root, "runtime")
 	rel := ".cursor/sdk/auth.json"
-	for _, home := range []string{account, other} {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(home, rel)), 0700); err != nil {
+	for path, body := range map[string]string{
+		filepath.Join(account, rel): `{"apiKey":"fixture-selected"}`,
+		filepath.Join(other, rel):   `{"apiKey":"fixture-other"}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(home, rel), []byte(`{"apiKey":"fixture"}`), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// Pre-existing symlink from an earlier release must be replaced by an isolated copy.
+	dst := filepath.Join(private, rel)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(other, rel), dst); err != nil {
+		t.Fatal(err)
+	}
+
 	t.Setenv("HOME", other)
-	granted, err := linkCredentialFiles(&llmtypes.CLISecurityPolicy{Provider: "cursor-cli", CredentialHome: account}, private)
+	policy := &llmtypes.CLISecurityPolicy{Provider: "cursor-cli", CredentialHome: account}
+	granted, err := linkCredentialFiles(policy, private)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(granted) != 1 || granted[0] != filepath.Join(account, rel) {
-		t.Fatalf("wrong account grant: %v", granted)
+	if len(granted) != 0 {
+		t.Fatalf("copied SDK login should not need external grant: %v", granted)
 	}
-	target, err := os.Readlink(filepath.Join(private, rel))
-	if err != nil || target != filepath.Join(account, rel) {
-		t.Fatalf("wrong SDK login link: %q %v", target, err)
+	info, err := os.Lstat(dst)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("expected regular copied SDK auth file, got mode=%v err=%v", info.Mode(), err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != `{"apiKey":"fixture-selected"}` {
+		t.Fatalf("copied SDK auth = %q, %v", got, err)
+	}
+
+	// Updating the account login refreshes the isolated copy on the next launch.
+	if err := os.WriteFile(filepath.Join(account, rel), []byte(`{"apiKey":"fixture-refreshed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := linkCredentialFiles(policy, private); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(dst)
+	if err != nil || string(got) != `{"apiKey":"fixture-refreshed"}` {
+		t.Fatalf("refreshed SDK auth = %q, %v", got, err)
+	}
+
+	// Signing out removes the canonical file; next launch clears the stale copy.
+	if err := os.Remove(filepath.Join(account, rel)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := linkCredentialFiles(policy, private); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("expected stale SDK auth copy to be removed after sign-out, err=%v", err)
 	}
 }
 
