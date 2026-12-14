@@ -345,7 +345,7 @@ func TestCrewTeamMemberBuildsLikeCoOwnerOnlyWhileJoined(t *testing.T) {
 	if crewSetupLockExternalRefusal("cara", "install_skill", "install", map[string]any{"crew_id": "team-proj"}) == "" {
 		t.Fatal("a user installed a skill over MCP")
 	}
-	if crewSetupLockExternalRefusal("cara", "crew_owners", "list", map[string]any{"crew_id": "team-proj"}) != "" || crewSetupLockExternalRefusal("ann", "install_skill", "install", map[string]any{"crew_id": "team-proj"}) != "" || crewSetupLockExternalRefusal("owner", "install_skill", "install", map[string]any{"crew_id": "team-proj"}) != "" {
+	if crewSetupLockExternalRefusal("cara", "install_skill", "list", map[string]any{"crew_id": "team-proj"}) != "" || crewSetupLockExternalRefusal("ann", "install_skill", "install", map[string]any{"crew_id": "team-proj"}) != "" || crewSetupLockExternalRefusal("owner", "install_skill", "install", map[string]any{"crew_id": "team-proj"}) != "" {
 		t.Fatal("the lock refused a read, a co-owner or the owner")
 	}
 	proxyPut := func(user, rel string) *httptest.ResponseRecorder {

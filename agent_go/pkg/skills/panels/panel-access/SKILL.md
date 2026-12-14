@@ -2,7 +2,7 @@
 name: panel-access
 description: "Share projects, Bots, Team (kit, asks, Needs-you, fast teammate work lookups), accounts, secrets, MCP connections, and agents."
 metadata:
-  version: 2.0.2
+  version: 2.0.3
   panel-tools:
     work:
     - share
@@ -12,7 +12,6 @@ metadata:
     - manage_slack_account
     - manage_laptop_access
     - manage_crew_sync
-    - crew_owners
     - bots
     - list_secrets
     - set_workflow_secret
@@ -80,7 +79,7 @@ Start with the person's request and the current product. Read only the relevant 
 
 - For app, Artifact or workflow sharing and URLs, read `references/sharing/SKILL.md`. Check the online audience before changing access; a link alone grants none.
 - Bots (an agent of a project on the server whose functions others call without joining it; make one, choose who uses it and which functions it offers, or use and add someone else's): read `references/bots/SKILL.md`; the tool is `bots`.
-- Who builds or works in a project on the server (co-owners, Users who work through chat with your setup, a User's locked files, the project's welcome page `WELCOME.md`): read `references/owners/SKILL.md`; the tool is `crew_owners`.
+- Who builds or works in a project on the server (co-owners, Users who work through chat with your setup, a User's locked files, the project's welcome page `WELCOME.md`): read `references/owners/SKILL.md`; the tool is `team_sync action=people`.
 - A project on this Mac (Remote Control — **Just this Mac** direct QR-only tunnel vs **Via server**, links, who can message its agents, what keeps running while the Mac is off): read `references/crew-on-mac/SKILL.md` when needed.
 - Team (checking what a teammate worked on or updated, catching up across all your Teams, the Team kit, asks and Needs-you cards, offline agents, people, shared folders): read `references/team/SKILL.md` when needed. For "what did X work on?" or "did X update Y?", start with one `team_sync action=search` call (pass `project="all"` to catch up or search across all your Teams in one call).
 - MCP access (including SEP-2640 MCP Server Skills discovery via `skills/list`, `skills/get`, and `skill://` resource reads on `/api/external/v1/mcp`): read `references/mcp-access/SKILL.md` when needed.

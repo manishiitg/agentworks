@@ -45,7 +45,7 @@ const (
 	crewSpecMaxFilesBytes = 4 << 20
 	crewSpecMaxFunctions  = 50
 	crewSpecMaxSchedules  = 20
-	crewSharingModel      = "A project has one main owner (its creator). A project on the server has co-owners who build it too (crew_owners; only the owner adds or removes them); a project on a Mac has its Team instead. New projects start Only me. Use Share (Only me / Chosen people / Everyone) to let others open it, ask it and call its functions; only its owner and co-owners or Team members edit it."
+	crewSharingModel      = "A project has one main owner (its creator). A project on the server has co-owners who build it too (one People list: team_sync action=people; only the owner makes or unmakes a co-owner); a project on a Mac has its Team instead. New projects start Only me. Use Share (Only me / Chosen people / Everyone) to let others open it, ask it and call its functions; only its owner and co-owners or Team members edit it."
 )
 
 // crewSpec is the portable Crew definition: create_crew's input, export_crew's

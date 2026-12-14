@@ -22,7 +22,7 @@ import (
 )
 
 // An online project a Mac project's Team uses (#3664; since 26 Nov, #4087, the Team is in the project's Users and is
-// added from the project's side: crew_team_projects_view.go, crew_owners.go). Inside the Team it is a member of its own
+// added from the project's side: crew_team_projects_view.go, crew_project_people.go). Inside the Team it is a member of its own
 // kind, "Project: <name>", identified by its project ID. While it is a member, the Team's shared folders (and
 // the Team instructions) sync into the project's own folder with the same protocol a member's server copy uses, run in
 // process as the project; the Team's setup and skills never enter it, so the project keeps its own. Removing it, or

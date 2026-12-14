@@ -240,16 +240,12 @@ func dashboardOwnersAction(action string) bool {
 }
 
 func dashboardOwnersWrite(action string) bool {
-	return action == "owner_add" || action == "owner_remove" || action == "user_add" || action == "user_remove" || action == "user_files" || action == "team_add" || action == "team_remove"
+	return action == "owner_add" || action == "owner_remove"
 }
 
-func (api *StreamingAPI) handleDashboardOwners(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, action string, emails []string, lockedPaths []string) {
+func (api *StreamingAPI) handleDashboardOwners(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, action string, emails []string) {
 	if target.Kind == "crew" {
-		api.handleDashboardCrewOwners(w, r, claims, target, action, emails, lockedPaths)
-		return
-	}
-	if strings.HasPrefix(action, "user_") {
-		externalError(w, http.StatusConflict, "unsupported", crewOwnersServerOnly)
+		externalError(w, http.StatusConflict, "use_people", "A project's people are in its Team tab's People list (team_sync action=people).")
 		return
 	}
 	if target.Kind != "workflow" {
