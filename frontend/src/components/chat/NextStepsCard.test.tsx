@@ -172,3 +172,34 @@ it('falls back to tabEvents on paired-mac or legacy next_card_waiting sessions, 
     resetDismissedNextStepsForTest()
   }
 })
+
+it('omits Dismiss when onDismiss is not provided and clears locally without calling forwardWorkerQuestion', () => {
+  resetDismissedNextStepsForTest()
+  const forwardSpy = vi.spyOn(agentApi, 'forwardWorkerQuestion').mockResolvedValue(undefined)
+  const card = { event_id: 'ev-pair', summary: 'Ready.', question: 'Ship?', options: [{ text: 'Yes' }, { text: 'Wait' }] }
+  useChatStore.setState({
+    activeSessionsCache: [
+      { session_id: 'sess-pair', runtime_state: { next_card: card, next_card_waiting: true, observed_at: '2026-12-14T06:00:00Z' } } as never,
+    ],
+    sessionRuntimeStates: {},
+  })
+  const picked: string[] = []
+  function PairHarness() {
+    const { steps, clear } = useNextSteps('sess-pair', true)
+    return steps ? <NextStepsCard steps={steps} modes={{}} onPick={option => { clear(); picked.push(option.text) }} /> : <div data-testid="empty" />
+  }
+  try {
+    const { el } = mount(<PairHarness />)
+    expect(el.querySelector('[data-testid="next-steps-card"]')?.textContent).toContain('Ship?')
+    expect(el.querySelector('button[aria-label="Dismiss"]')).toBeNull()
+    expect(el.querySelector('[data-testid="next-steps-turn-off"]')).toBeNull()
+    const opt = el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option"]')!
+    act(() => opt.click())
+    expect(picked).toEqual(['Yes'])
+    expect(el.querySelector('[data-testid="next-steps-card"]')).toBeNull()
+    expect(forwardSpy).not.toHaveBeenCalled()
+  } finally {
+    forwardSpy.mockRestore()
+    resetDismissedNextStepsForTest()
+  }
+})
