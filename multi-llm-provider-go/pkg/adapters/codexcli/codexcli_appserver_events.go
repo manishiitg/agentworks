@@ -634,7 +634,7 @@ func codexAppToolItem(raw json.RawMessage) *codexExecItem {
 		delete(fields, "result")
 	}
 	fields["type"], _ = json.Marshal(converted)
-	for camel, snake := range map[string]string{"aggregatedOutput": "aggregated_output", "exitCode": "exit_code", "receiverThreadIds": "receiver_thread_ids", "senderThreadId": "sender_thread_id", "agentsStates": "agents_states", "revisedPrompt": "revised_prompt", "savedPath": "saved_path"} {
+	for camel, snake := range map[string]string{"aggregatedOutput": "aggregated_output", "exitCode": "exit_code", "receiverThreadIds": "receiver_thread_ids", "senderThreadId": "sender_thread_id", "agentPath": "agent_path", "agentsStates": "agents_states", "revisedPrompt": "revised_prompt", "savedPath": "saved_path"} {
 		if v, ok := fields[camel]; ok {
 			fields[snake] = v
 		}

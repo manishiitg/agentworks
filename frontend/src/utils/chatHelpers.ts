@@ -129,6 +129,11 @@ function mergeHelper(previous: ChatHelper, helper: ChatHelper): ChatHelper {
   }
 }
 
+function codexAgentPathName(raw: unknown): string {
+  const path = text(raw).replace(/^\/root\//, '').replace(/^\/+|\/+$/g, '')
+  return path === 'root' ? '' : path
+}
+
 export function collectChatHelpers(events: PollingEvent[]): ChatHelper[] {
   const helpers: Array<ChatHelper | undefined> = []
   const nativeKeys = new Map<string, number>()
@@ -181,9 +186,11 @@ export function collectChatHelpers(events: PollingEvent[]): ChatHelper[] {
     if (pair.name === 'spawnAgent' && pair.callId) {
       // Already listed: from an earlier step, or from the helper's own records.
       if (list.some(helper => helper.key === `codex:${pair.callId}` || helper.toolCallId === pair.callId)) continue
-      const prompt = text(json(pair.args)?.prompt)
+      const args = json(pair.args)
+      const prompt = text(args?.prompt)
+      const agentName = codexAgentPathName(args?.agent_path ?? args?.agentPath)
       list.push({
-        key: `codex:${pair.callId}`, provider: 'codex-cli', name: firstLine(prompt, 80) || 'Helper agent', task: prompt,
+        key: `codex:${pair.callId}`, provider: 'codex-cli', name: firstLine(prompt || agentName, 80) || 'Helper agent', task: prompt,
         state: 'unknown', stateFromServer: true, startedAt, toolCallId: pair.callId,
       })
       continue

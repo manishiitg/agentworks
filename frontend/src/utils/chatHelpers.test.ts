@@ -105,4 +105,18 @@ describe('collectChatHelpers (#3245)', () => {
     expect(finished.endedAt).toBe(Date.parse('2026-11-19T10:05:00Z'))
     expect(waiting).toMatchObject({ state: 'waiting', result: 'Which brand colour?' })
   })
+
+  // #7945: Codex 0.170+ subAgentActivity carries agent_path without a prompt.
+  it('uses agent_path for Codex spawnAgent helpers when prompt is empty', () => {
+    const helpers = collectChatHelpers([
+      event('tool_call_start', { tool_call_id: 'call-path', tool_name: 'spawnAgent', tool_params: { arguments: '{"receiver_thread_ids":["t1"],"prompt":"","agent_path":"/root/integrate1"}' } }),
+      event('tool_call_start', { tool_call_id: 'call-prompt', tool_name: 'spawnAgent', tool_params: { arguments: '{"receiver_thread_ids":["t2"],"prompt":"Audit sidebar prefs","agent_path":"/root/audit1"}' } }),
+      event('tool_call_start', { tool_call_id: 'call-empty', tool_name: 'spawnAgent', tool_params: { arguments: '{"receiver_thread_ids":["t3"],"prompt":""}' } }),
+    ])
+    expect(helpers.map(item => [item.toolCallId, item.name])).toEqual([
+      ['call-path', 'integrate1'],
+      ['call-prompt', 'Audit sidebar prefs'],
+      ['call-empty', 'Helper agent'],
+    ])
+  })
 })

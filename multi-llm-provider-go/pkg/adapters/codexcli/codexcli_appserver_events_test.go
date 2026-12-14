@@ -3,6 +3,8 @@ package codexcli
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -313,5 +315,38 @@ func TestCodexShowsFailedMCPStartAndHookStopAsRows(t *testing.T) {
 	if len(rows) != 4 || !strings.Contains(got, "docs didn't start: connection refused") || !strings.Contains(got, "stopped the turn (stop): tests must pass first") ||
 		!strings.Contains(got, "settings: unknown key sandbox_mod") || !strings.Contains(got, "from m1 to m2") || strings.Contains(got, "not ours") {
 		t.Fatalf("rows %q", got)
+	}
+}
+
+// #7945: Codex 0.170+ emits subAgentActivity (agentPath, no prompt) instead of
+// collabAgentToolCall; forward agent_path in spawnAgent args and fall back to
+// agent_path in readCodexChildMeta when agent_nickname is empty.
+func TestCodexSubAgentActivityForwardsAgentPathAndMetaFallback(t *testing.T) {
+	item := codexAppToolItem(json.RawMessage(`{"id":"call_1","type":"subAgentActivity","kind":"started","agentThreadId":"child-1","agentPath":"/root/integrate1"}`))
+	if item == nil || item.Tool != "spawnAgent" || item.AgentPath != "/root/integrate1" {
+		t.Fatalf("item = %+v", item)
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(codexToolItemArgs(item)), &args); err != nil {
+		t.Fatal(err)
+	}
+	if args["agent_path"] != "/root/integrate1" {
+		t.Fatalf("spawnAgent args = %v, want agent_path=/root/integrate1", args)
+	}
+
+	dir := t.TempDir()
+	pathOnly := filepath.Join(dir, "path-only.jsonl")
+	if err := os.WriteFile(pathOnly, []byte(`{"type":"session_meta","timestamp":"2026-12-14T05:57:00Z","payload":{"agent_path":"/root/integrate1"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if meta := readCodexChildMeta(pathOnly); meta.name != "integrate1" {
+		t.Fatalf("path-only meta.name = %q, want integrate1", meta.name)
+	}
+	withNick := filepath.Join(dir, "with-nick.jsonl")
+	if err := os.WriteFile(withNick, []byte(`{"type":"session_meta","timestamp":"2026-12-14T05:57:00Z","payload":{"agent_nickname":"Averroes","agent_path":"/root/integrate1"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if meta := readCodexChildMeta(withNick); meta.name != "Averroes" {
+		t.Fatalf("with-nick meta.name = %q, want Averroes", meta.name)
 	}
 }

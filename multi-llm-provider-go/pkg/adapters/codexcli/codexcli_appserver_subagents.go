@@ -109,10 +109,12 @@ func readCodexChildMeta(path string) codexChildMeta {
 		Timestamp time.Time `json:"timestamp"`
 		Payload   struct {
 			AgentNickname string `json:"agent_nickname"`
+			AgentPath     string `json:"agent_path"`
 			Source        struct {
 				Subagent struct {
 					ThreadSpawn struct {
 						Name string `json:"agent_nickname"`
+						Path string `json:"agent_path"`
 					} `json:"thread_spawn"`
 				} `json:"subagent"`
 			} `json:"source"`
@@ -125,5 +127,21 @@ func readCodexChildMeta(path string) codexChildMeta {
 	if name == "" {
 		name = row.Payload.Source.Subagent.ThreadSpawn.Name
 	}
+	if name == "" {
+		name = codexAgentPathName(row.Payload.AgentPath)
+	}
+	if name == "" {
+		name = codexAgentPathName(row.Payload.Source.Subagent.ThreadSpawn.Path)
+	}
 	return codexChildMeta{name: name, started: row.Timestamp}
+}
+
+func codexAgentPathName(path string) string {
+	path = strings.TrimSpace(path)
+	path = strings.TrimPrefix(path, "/root/")
+	path = strings.Trim(path, "/")
+	if path == "root" {
+		return ""
+	}
+	return path
 }
