@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gorilla/mux"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
@@ -134,5 +136,131 @@ func TestOAuthCallbackHandsGmailSignInToGmail(t *testing.T) {
 	}
 	if _, err := takeOAuthReturn(nonce, "alice"); err == nil {
 		t.Fatal("held code was not discarded after cross-user mismatch")
+	}
+}
+
+// #8095: Google connect supports Copy link into another browser profile (no aw_oauth_bind
+// cookie), a second Connect click keeps an already-open sign-in valid, and every callback
+// refusal logs [GMAIL_OAUTH] event=callback_refused without leaking code, state, or token.
+func TestGmailOAuthAllowsAnyBrowserLogsRefusalsAndKeepsPriorTabValid(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AUTH_SECRET", "test-auth-secret-with-enough-entropy")
+	t.Setenv("GMAIL_OAUTH_CLIENTS_DIR", t.TempDir())
+	t.Setenv("GMAIL_OAUTH_TOKEN_DIR", t.TempDir())
+	t.Setenv("GOG_HOME", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMCPConnectionsRoot(t)
+	restore := services.SetGogClientStore(services.StoreGogClientForTest)
+	t.Cleanup(restore)
+	prevSvc := services.GetGmailService()
+	services.SetGmailService(nil)
+	t.Cleanup(func() { services.SetGmailService(prevSvc) })
+	api, _ := newCodePrivacyFixture(t)
+	api.logger = loggerv2.NewNoop()
+	if err := writeMCPApp("google", mcpApp{ClientID: "cid.apps.googleusercontent.com", ClientSecret: "shh"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services.EnsurePlatformOAuthClient(context.Background(), "cid.apps.googleusercontent.com", "shh"); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := ensureGmailService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := svc.CreateConnection(context.Background(), services.GmailConnectionInput{
+		Personal:    true,
+		OwnerID:     "owner",
+		DisplayName: "Owner Gmail",
+		ClientName:  services.PlatformGoogleClientName,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	// Start two sign-ins via startGmailOAuthHandler (the same path personalGoogleOperation uses).
+	startSignIn := func() string {
+		t.Helper()
+		req := mux.SetURLVars(googleAppRequest(http.MethodPost, "/api/human-feedback/gmail/connections/"+conn.ID+"/auth/start", "", "owner"), map[string]string{"id": conn.ID})
+		rec := httptest.NewRecorder()
+		startGmailOAuthHandler(api)(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("startGmailOAuthHandler: %d %s", rec.Code, rec.Body.String())
+		}
+		if cookies := rec.Result().Cookies(); len(cookies) != 0 {
+			t.Fatalf("Gmail OAuth start unexpectedly set browser-bind cookie: %+v", cookies)
+		}
+		var out GmailOAuthStartResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		st := oauthURLStateParam(out.AuthURL)
+		if !strings.HasPrefix(st, services.GmailOAuthStatePrefix) {
+			t.Fatalf("expected %q prefix on state, got %q", services.GmailOAuthStatePrefix, st)
+		}
+		return st
+	}
+
+	state1 := startSignIn()
+	state2 := startSignIn()
+	t.Cleanup(func() {
+		services.DiscardGmailOAuthState(state1)
+		services.DiscardGmailOAuthState(state2)
+	})
+
+	// 1. Finishing state1 from a DIFFERENT browser (no cookies) succeeds even after a second Connect click.
+	cbRec := httptest.NewRecorder()
+	api.handleOAuthCallback(cbRec, httptest.NewRequest(http.MethodGet, "/api/oauth/callback?state="+state1+"&code=secret-code-tab1", nil))
+	loc := cbRec.Header().Get("Location")
+	if cbRec.Code != http.StatusFound || !strings.Contains(loc, oauthReturnParam+"=") {
+		t.Fatalf("cross-browser callback for state1 failed: %d %q %s", cbRec.Code, loc, cbRec.Body.String())
+	}
+	nonce := loc[strings.Index(loc, oauthReturnParam+"=")+len(oauthReturnParam+"="):]
+	t.Cleanup(func() { oauthReturns.Lock(); delete(oauthReturns.m, nonce); oauthReturns.Unlock() })
+	if _, stillLive := services.GmailOAuthPendingConnection(state2); !stillLive {
+		t.Fatal("state2 was unexpectedly invalidated by state1")
+	}
+
+	// 2. Cancelled callback logs reason=cancelled with connection id and no secret values.
+	cancelRec := httptest.NewRecorder()
+	api.handleOAuthCallback(cancelRec, httptest.NewRequest(http.MethodGet, "/api/oauth/callback?state="+state2+"&error=access_denied", nil))
+	if cancelRec.Code != http.StatusBadRequest {
+		t.Fatalf("cancelled callback: %d", cancelRec.Code)
+	}
+
+	// 3. Reused/expired gmail_ state routes to Gmail callback and logs reason=no_pending_state.
+	expiredState := services.GmailOAuthStatePrefix + "expired-secret-state"
+	expiredRec := httptest.NewRecorder()
+	api.handleOAuthCallback(expiredRec, httptest.NewRequest(http.MethodGet, "/api/oauth/callback?state="+expiredState+"&code=secret-code-expired", nil))
+	if expiredRec.Code != http.StatusBadRequest {
+		t.Fatalf("expired gmail state callback: %d", expiredRec.Code)
+	}
+
+	// 4. Exchange failure logs reason=exchange_failed with connection id and no code/state.
+	state3 := startSignIn()
+	t.Cleanup(func() { services.DiscardGmailOAuthState(state3) })
+	failReq := googleAppRequest(http.MethodPost, "/api/oauth/complete", "", "other")
+	if _, err := api.finishGmailOAuth(failReq.Context(), failReq, state3, "secret-code-other"); err == nil {
+		t.Fatal("expected finishGmailOAuth failure for non-owner")
+	}
+
+	logs := logBuf.String()
+	for _, want := range []string{
+		"[GMAIL_OAUTH] event=callback_refused reason=cancelled connection=" + conn.ID,
+		"[GMAIL_OAUTH] event=callback_refused reason=no_pending_state connection=",
+		"[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=" + conn.ID,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("missing log line %q in:\n%s", want, logs)
+		}
+	}
+	for _, secret := range []string{state1, state2, state3, expiredState, "secret-code-tab1", "secret-code-expired", "secret-code-other"} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("sensitive OAuth value %q leaked into logs:\n%s", secret, logs)
+		}
 	}
 }

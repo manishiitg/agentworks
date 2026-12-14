@@ -188,8 +188,10 @@ func (api *StreamingAPI) handleOAuthCallback(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// A Google account sign-in through the deployment's Google app returns here too (one
-	// redirect URI registered on the client); hand it to the Gmail completion.
-	if services.HasPendingGmailOAuthState(state) {
+	// redirect URI registered on the client); hand it to the Gmail completion. Routing by
+	// prefix as well as live state ensures expired/reused Gmail callbacks are logged and
+	// handled as Gmail refusals (#8095).
+	if strings.HasPrefix(state, services.GmailOAuthStatePrefix) || services.HasPendingGmailOAuthState(state) {
 		gmailOAuthCallbackHandler(api)(w, r)
 		return
 	}

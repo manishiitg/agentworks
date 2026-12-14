@@ -124,9 +124,12 @@ func startGmailOAuthHandler(api *StreamingAPI) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if st := oauthURLStateParam(authURL); st != "" {
-			bindOAuthStartBrowser(w, r, st)
-		}
+		// Do not bind Google/Gmail OAuth to a browser cookie (#8095): users copy
+		// the sign-in link into another browser profile where their Google Workspace
+		// account is signed in, and personalGoogleOperation invokes this handler via
+		// an internal ResponseRecorder. The one-time server state (and holdOAuthReturn
+		// on multi-user servers) already ties completion to the starting person.
+		log.Printf("[GMAIL_OAUTH] event=start connection=%s pending_for_connection=%d", id, services.GmailOAuthPendingCountForConnection(id))
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(GmailOAuthStartResponse{AuthURL: authURL, RedirectURI: redirectURI})
 	}
@@ -143,20 +146,30 @@ func startGmailOAuthHandler(api *StreamingAPI) http.HandlerFunc {
 func gmailOAuthCallbackHandler(api *StreamingAPI) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+		state, code := query.Get("state"), query.Get("code")
+		connID, hasPending := services.GmailOAuthPendingConnection(state)
 		if authErr := strings.TrimSpace(query.Get("error")); authErr != "" {
 			// A user who clicks Cancel is not an error condition worth a stack
-			// trace — say what happened and let them close the tab.
+			// trace — log the refusal without code/state/token and let them close the tab.
+			if state != "" {
+				services.DiscardGmailOAuthState(state)
+			}
+			log.Printf("[GMAIL_OAUTH] event=callback_refused reason=cancelled connection=%s", connID)
 			writeGmailOAuthPage(w, false, "Sign-in cancelled", html.EscapeString(authErr))
 			return
 		}
-		state, code := query.Get("state"), query.Get("code")
-		if state == "" || code == "" {
-			writeGmailOAuthPage(w, false, "Sign-in failed", "Google did not return an authorization code.")
+		if state == "" || !hasPending {
+			log.Printf("[GMAIL_OAUTH] event=callback_refused reason=no_pending_state connection=%s", connID)
+			if state == "" || code == "" {
+				writeGmailOAuthPage(w, false, "Sign-in failed", "Google did not return an authorization code.")
+			} else {
+				writeGmailOAuthPage(w, false, "Sign-in failed", "This sign-in link has expired or was already used — start again from Google apps.")
+			}
 			return
 		}
-		if !verifyOAuthCallbackBrowser(r, state) {
-			services.DiscardGmailOAuthState(state)
-			writeGmailOAuthPage(w, false, "Sign-in started in another browser", "Start again from the same browser.")
+		if code == "" {
+			log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connID)
+			writeGmailOAuthPage(w, false, "Sign-in failed", "Google did not return an authorization code.")
 			return
 		}
 		if person := services.GmailOAuthPendingPerson(state); oauthReturnBound(person) {
@@ -180,35 +193,41 @@ func gmailOAuthCallbackHandler(api *StreamingAPI) http.HandlerFunc {
 // When r carries an authenticated completing user, live authorization on the target connection
 // is re-checked before exchanging the code so a demoted admin or non-owner cannot overwrite it.
 func (api *StreamingAPI) finishGmailOAuth(ctx context.Context, r *http.Request, state, code string) (string, error) {
+	connID, hasPending := services.GmailOAuthPendingConnection(state)
+	if !hasPending {
+		log.Printf("[GMAIL_OAUTH] event=callback_refused reason=no_pending_state connection=")
+		return "", errors.New("this sign-in link has expired or was already used — start again from the Gmail settings")
+	}
 	if r != nil && GetUserFromContext(r.Context()) != nil {
-		connID, ok := services.GmailOAuthPendingConnection(state)
-		if !ok {
-			return "", errors.New("this sign-in link has expired or was already used — start again from the Gmail settings")
-		}
 		svc, err := ensureGmailService()
 		if err != nil {
+			log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connID)
 			return "", err
 		}
 		conn, found := svc.GetConnection(connID)
 		if !found {
 			services.DiscardGmailOAuthState(state)
+			log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connID)
 			return "", fmt.Errorf("gmail connection %q not found", connID)
 		}
 		if !canManageGoogleAccount(r, conn) || (conn.IsPrivate() && conn.OwnerID != personalConnectionActor(r.Context())) {
 			services.DiscardGmailOAuthState(state)
+			log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connID)
 			return "", errors.New("you are no longer allowed to manage this Google account")
 		}
 	}
 	connectionID, email, scopes, err := services.CompleteGmailOAuth(ctx, state, code)
 	if err != nil {
-		log.Printf("[GMAIL] OAuth callback failed: %v", err)
+		log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connID)
 		return "", err
 	}
 	svc, err := ensureGmailService()
 	if err != nil {
+		log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connectionID)
 		return "", err
 	}
 	if err := svc.CompleteGogConnection(ctx, connectionID, email, scopes); err != nil {
+		log.Printf("[GMAIL_OAUTH] event=callback_refused reason=exchange_failed connection=%s", connectionID)
 		return "", err
 	}
 	completeMCPURLSignIn(state, connectionID)
