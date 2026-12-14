@@ -28,8 +28,7 @@ async function openInBrowser(workspace: string, path?: string) {
   }
 }
 
-/** A project's app full width in the main area, opened from the left menu. Its own header carries the title,
- * Open in browser, Refresh and × (back to the agent); no second header on top. */
+/** A project's full-width app. Actions float over the page; Close returns to the agent. */
 export default function ProjectDashboardPage() {
   const page = useProjectDashboardPage(state => state.page)
   if (!page) return null

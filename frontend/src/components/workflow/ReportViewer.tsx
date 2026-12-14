@@ -337,22 +337,24 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const runtime = useMemo(() => ({ data: dataApi }), [dataApi])
   const comments = useArtifactComments(report?.published?.artifact ? `/api/dashboards/${encodeURIComponent(report.published.resourceId)}/comments` : undefined, report?.refresh)
 
+  const actions = <>
+    {report && (shareAction ?? <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />)}
+    {headerActions}
+    <button type="button" onClick={reload} aria-label="Refresh page" title="Refresh page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
+      <RefreshCw className="h-3.5 w-3.5" />
+    </button>
+    {onClose && <button type="button" onClick={onClose} aria-label="Close page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
+  </>
+
   return (
     <ReportEmbedProvider value={runtime}>
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-        {hideToolbar && comments.buttons && <WorkspaceViewHeader local icon={LayoutDashboard} title={dashboardTitle} actions={comments.buttons} className="border-b border-border" />}
-        {!hideToolbar && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={<>
-          {/* Share is the main action on a page people pass around (PLAT-750), full width too (owner, 8 Dec); the server
-              shows it only to whoever may change who opens it. */}
-          {comments.buttons}
-          {report && (shareAction ?? <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />)}
-          {headerActions}
-          <button type="button" onClick={reload} aria-label="Refresh page" title="Refresh page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-          {onClose && <button type="button" onClick={onClose} aria-label="Close page" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
-        </>} />}
+        {!hideToolbar && !publishedView && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={actions} />}
         <div ref={comments.container} className="relative flex min-h-0 flex-1">
+        {!hideToolbar && publishedView && <div role="group" aria-label="Page actions" className={`absolute top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-xl border border-border bg-popover p-1 shadow-lg ${comments.sidebar ? 'right-[312px]' : 'right-3'}`}>
+          {typeof title === 'string' ? <span className="sr-only">{title}</span> : title}
+          {actions}
+        </div>}
         <div
           tabIndex={0}
           aria-label="Page content"

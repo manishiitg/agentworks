@@ -69,7 +69,7 @@ export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocum
 
   return (
     <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      {backLink && <nav aria-label="App navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">{backLink}</nav>}
+      {backLink && <nav aria-label="App navigation" className="absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 rounded-lg border border-border bg-popover shadow-lg">{backLink}</nav>}
       <div className="min-h-0 flex-1">
         <ReportView workspacePath={workspacePath!} documentPath={documentPath} macProject={macProject} publishedView hideToolbar />
       </div>
