@@ -69,3 +69,41 @@ func TestTeamContextGitHubSkipsLocalAndForeignOrigins(t *testing.T) {
 		t.Fatalf("wrong GitHub references: %+v", sources)
 	}
 }
+
+// #7831: a Team has one Team brain, always listed first; saving another replaces it, and a Brain page is kept once.
+func TestTeamContextOneTeamBrainFirst(t *testing.T) {
+	var b teamSourceBook
+	save := func(args map[string]any) error {
+		args["context_version"] = float64(b.Version)
+		return b.change("context_save", args)
+	}
+	if err := save(map[string]any{"source_title": "Decisions", "source_url": "https://docs.google.com/document/d/example/edit", "source_purpose": "Launch"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"Shared/Teams/team", "/Shared/Teams/other/"} {
+		if err := save(map[string]any{"team_brain": true, "source_path": path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := save(map[string]any{"source_path": "Shared/Company/pricing.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(map[string]any{"source_path": "Shared/Company/pricing.md"}); err == nil {
+		t.Fatal("the same Brain page was added twice")
+	}
+	if err := save(map[string]any{"source_path": "Shared/../secret.md"}); err == nil {
+		t.Fatal("a path leaving the folder was accepted")
+	}
+	brains := 0
+	for _, s := range b.Sources {
+		if s.Kind == teamBrainKind {
+			brains++
+		}
+	}
+	if len(b.Sources) != 3 || brains != 1 || b.Sources[0].Kind != teamBrainKind || b.Sources[0].Path != "Shared/Teams/other" || b.Sources[2].Title != "pricing" {
+		t.Fatalf("bad sources: %+v", b.Sources)
+	}
+	if !strings.Contains(teamBrainGuide(b.Sources), "folder_path=Shared/Teams/other") {
+		t.Fatal("guide does not point at the Team brain")
+	}
+}
