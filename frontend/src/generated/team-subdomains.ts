@@ -102,6 +102,7 @@ export interface CrewPeopleView {
 }
 export interface CrewPeopleTeam {
   can_remove?: boolean;
+  invited?: number;
   name: string;
   owner: string;
   people: number;

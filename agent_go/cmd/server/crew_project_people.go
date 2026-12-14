@@ -117,9 +117,20 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 			}
 		}
 	}
+	// A Team's open invites are not Members until they accept, so they are not rows; the Team row counts them so an
+	// owner who expected them sees why they are missing.
+	invited, invitedTotal := map[string]int{}, 0
+	for _, t := range crewTeamsJoinedByRecord(project) {
+		for _, person := range t.People {
+			if person.Invited && person.UserID != "" {
+				invited[t.ProjectID]++
+				invitedTotal++
+			}
+		}
+	}
 	names := []string{}
 	for _, t := range p.teams {
-		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: t.TeamID, Name: t.Name, Owner: t.Owner, People: t.People, CanRemove: t.CanRemove})
+		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: t.TeamID, Name: t.Name, Owner: t.Owner, People: t.People, Invited: invited[t.TeamID], CanRemove: t.CanRemove})
 		names = append(names, t.Name)
 	}
 	for _, t := range crewProjectTeamChoices(project, viewer) {
@@ -140,7 +151,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 			viaTeam++
 		}
 	}
-	logOnChange("project_people_shown|"+project+"|"+viewer, "[PROJECT_PEOPLE] event=people_shown project=%s viewer=%s viewer_role=%s co_owners=%d members=%d via_team=%d teams=%d", project, logUsernameForUserID(viewer), in, len(p.coOwners), len(view.People)-len(p.coOwners), viaTeam, len(view.Teams))
+	logOnChange("project_people_shown|"+project+"|"+viewer, "[PROJECT_PEOPLE] event=people_shown project=%s viewer=%s viewer_role=%s co_owners=%d members=%d via_team=%d teams=%d team_invited=%d", project, logUsernameForUserID(viewer), in, len(p.coOwners), len(view.People)-len(p.coOwners), viaTeam, len(view.Teams), invitedTotal)
 	return view, true
 }
 

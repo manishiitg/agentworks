@@ -227,11 +227,13 @@ type CrewPeopleAction struct {
 
 // CrewPeopleTeam is a Team used by an online project: everyone in it is a Member (#7981).
 type CrewPeopleTeam struct {
-	TeamID    string `json:"team_id"`
-	Name      string `json:"name"`
-	Owner     string `json:"owner"`
-	People    int    `json:"people"`
-	CanRemove bool   `json:"can_remove,omitempty"`
+	TeamID string `json:"team_id"`
+	Name   string `json:"name"`
+	Owner  string `json:"owner"`
+	People int    `json:"people"`
+	// Invited are the Team's open invites: not Members of the project until they accept (#7981).
+	Invited   int  `json:"invited,omitempty"`
+	CanRemove bool `json:"can_remove,omitempty"`
 }
 
 type CrewPeopleView struct {
