@@ -377,18 +377,29 @@ func (api *StreamingAPI) addNewProjectPeople(claims *UserClaims, project string,
 // the team_sync / crew_team_sync tools.
 
 type companyTeamPersonView struct {
+	apicontract.UserAvatarFields
 	UserID string `json:"user_id"`
 	Name   string `json:"name"`
 	Email  string `json:"email,omitempty"`
 	You    bool   `json:"you,omitempty"`
 }
 
+// companyTeamProjectView is one online project a Team is in (its People holds the Team). Everyone who sees the Team
+// sees the names (one company per server); can_open says whether this viewer works there and so may open it.
+type companyTeamProjectView struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	CanOpen bool   `json:"can_open,omitempty"`
+}
+
 type companyTeamView struct {
-	ID        string                  `json:"id"`
-	Name      string                  `json:"name"`
-	People    []companyTeamPersonView `json:"people"`
-	CreatedBy string                  `json:"created_by"`
-	CreatedAt string                  `json:"created_at"`
+	ID     string                  `json:"id"`
+	Name   string                  `json:"name"`
+	People []companyTeamPersonView `json:"people"`
+	// Projects are the online projects whose People hold this Team, by name.
+	Projects  []companyTeamProjectView `json:"projects"`
+	CreatedBy string                   `json:"created_by"`
+	CreatedAt string                   `json:"created_at"`
 	// CanManage: the viewer renames and deletes it (its creator or an admin). Everyone adds and removes people.
 	CanManage bool `json:"can_manage,omitempty"`
 }
@@ -401,6 +412,8 @@ type companyTeamsView struct {
 	Changed   *bool             `json:"changed,omitempty"`
 	Note      string            `json:"note,omitempty"`
 	Team      *companyTeamView  `json:"team,omitempty"`
+	// UnassignedPeople (admins only) counts the people who can use projects here and are in no Team.
+	UnassignedPeople *int `json:"unassigned_people,omitempty"`
 }
 
 type companyTeamsRefusal struct {
@@ -421,15 +434,18 @@ func companyTeamMaker(t companyTeam) string {
 	return crewPersonShortName(t.CreatedBy)
 }
 
-func companyTeamViewFor(t companyTeam, viewer string, admin bool) companyTeamView {
+func companyTeamViewFor(t companyTeam, viewer string, admin bool, projects []companyTeamProjectView) companyTeamView {
 	directory, _ := loadUserDirectory()
-	view := companyTeamView{ID: t.ID, Name: t.Name, People: []companyTeamPersonView{}, CreatedBy: companyTeamMaker(t), CreatedAt: t.CreatedAt,
+	if projects == nil {
+		projects = []companyTeamProjectView{}
+	}
+	view := companyTeamView{ID: t.ID, Name: t.Name, People: []companyTeamPersonView{}, Projects: projects, CreatedBy: companyTeamMaker(t), CreatedAt: t.CreatedAt,
 		CanManage: admin || (t.CreatedBy != "" && t.CreatedBy == viewer)}
 	for _, id := range t.Members {
 		if !crewTeamAccountActive(id) {
 			continue
 		}
-		person := companyTeamPersonView{UserID: id, Name: crewPersonShortName(id), You: id == viewer}
+		person := companyTeamPersonView{UserAvatarFields: avatarFieldsFor(id, ""), UserID: id, Name: crewPersonShortName(id), You: id == viewer}
 		if directory != nil {
 			if record := directory.byID(id); record != nil {
 				person.Email = record.Email
@@ -448,11 +464,66 @@ func companyTeamsListView(claims *UserClaims) companyTeamsView {
 	sort.SliceStable(teams, func(i, j int) bool { return strings.ToLower(teams[i].Name) < strings.ToLower(teams[j].Name) })
 	admin := claimsIsAdmin(claims)
 	view := companyTeamsView{On: true, CanCreate: companyTeamsCanUse(claims), Teams: []companyTeamView{},
-		Intro: "A Team is a group of people who work on many projects. Add a whole Team to a project's People and everyone in it works there."}
+		Intro: "Add a Team to a project's People and everyone in it works there. A Team doesn't open anyone's private projects."}
+	projects := companyTeamsProjects(claims.UserID)
 	for _, t := range teams {
-		view.Teams = append(view.Teams, companyTeamViewFor(t, claims.UserID, admin))
+		view.Teams = append(view.Teams, companyTeamViewFor(t, claims.UserID, admin, projects[t.ID]))
 	}
+	unassigned := "-" // only admins get the count
+	if admin {
+		n := companyTeamsUnassignedPeople(teams)
+		view.UnassignedPeople, unassigned = &n, fmt.Sprint(n)
+	}
+	logOnChange("company_teams_list_view|"+claims.UserID, "[COMPANY_TEAMS] event=list_view viewer=%s teams=%d unassigned=%s", logUsernameForUserID(claims.UserID), len(teams), unassigned)
 	return view
+}
+
+// companyTeamsProjects are, by Team ID, the online projects whose People hold that Team, sorted by name. can_open is
+// whether viewer works in the project (its People, read live), so the screen opens only what the viewer can.
+func companyTeamsProjects(viewer string) map[string][]companyTeamProjectView {
+	all, err := defaultProjectOwners().All()
+	if err != nil {
+		logOnChange("company_teams_projects_failed", "[COMPANY_TEAMS] event=refused op=list_projects reason=read_failed err=%q", err.Error())
+		return nil
+	}
+	out := map[string][]companyTeamProjectView{}
+	for _, rec := range all {
+		if len(rec.CompanyTeams) == 0 || rec.Product != crewProfileID || rec.ProjectID == "" || !crewLivesOnServer(rec.ProjectID) {
+			continue
+		}
+		_, name := crewOwnerAndTitle(rec.ProjectID)
+		row := companyTeamProjectView{ID: rec.ProjectID, Name: name, CanOpen: crewProjectPeopleHas(rec.ProjectID, viewer)}
+		for _, id := range rec.CompanyTeams {
+			if !slices.ContainsFunc(out[id], func(p companyTeamProjectView) bool { return p.ID == row.ID }) {
+				out[id] = append(out[id], row)
+			}
+		}
+	}
+	for id := range out {
+		sort.SliceStable(out[id], func(i, j int) bool { return strings.ToLower(out[id][i].Name) < strings.ToLower(out[id][j].Name) })
+	}
+	return out
+}
+
+// companyTeamsUnassignedPeople counts the people who can use projects here (active, not disabled) and are in no Team.
+func companyTeamsUnassignedPeople(teams []companyTeam) int {
+	directory, err := loadUserDirectory()
+	if err != nil || directory == nil {
+		return 0
+	}
+	inTeam := map[string]bool{}
+	for _, t := range teams {
+		for _, id := range t.Members {
+			inTeam[id] = true
+		}
+	}
+	n := 0
+	for _, rec := range directory.Users {
+		if rec.ID != "" && !rec.Disabled && !inTeam[rec.ID] && crewTeamAccountActive(rec.ID) {
+			n++
+		}
+	}
+	return n
 }
 
 // companyTeamsDo runs one Team operation for claims: list, create (name), rename (team, name), delete (team),
@@ -594,8 +665,10 @@ func (api *StreamingAPI) companyTeamsDo(claims *UserClaims, op, teamID, name, pe
 	view := companyTeamsListView(claims)
 	view.Changed, view.Note = &changed, note
 	if event != "deleted" {
-		one := companyTeamViewFor(saved, actor, admin)
-		view.Team = &one
+		if at := slices.IndexFunc(view.Teams, func(t companyTeamView) bool { return t.ID == saved.ID }); at >= 0 {
+			one := view.Teams[at]
+			view.Team = &one
+		}
 	}
 	return view, nil
 }
