@@ -16,6 +16,7 @@ export type SidebarActionRow = {
   terminal?: boolean
   purpose?: string
   can_pair_write?: boolean
+  pair_active?: boolean
   pair_joined?: boolean
   in_chat?: boolean
   can_fork?: boolean
@@ -32,13 +33,18 @@ export function TeamSidebarRowActions({
   target: TeamTarget
   row: SidebarActionRow
   onAsk: () => void
-  /** Icons only, over the row's right end while it is pointed at or focused (the people list). */
+  /** Single non-wrapping row of icons with full labels on hover. */
   icons?: boolean
 }) {
   const person = teamAgentPerson(row.person, row.online_project)
   const showAsk = Boolean(row.address)
   const showCatchUp = Boolean(row.address)
-  const showPair = Boolean(row.in_team && !row.terminal)
+  // Shared agents take teammates' messages with no Pair (#7998), so Join pair only shows during a live Pair.
+  const showPair = Boolean(
+    row.in_team &&
+    !row.terminal &&
+    (!row.can_pair_write || row.in_chat || row.pair_joined || row.pair_active),
+  )
   const showFork = Boolean(row.can_fork)
   if (!showAsk && !showCatchUp && !showPair && !showFork) return null
 
@@ -63,7 +69,7 @@ export function TeamSidebarRowActions({
   return (
     <div
       className={icons
-        ? 'absolute right-1 top-1/2 flex -translate-y-1/2 items-center rounded-md border border-border/60 bg-surface-panel opacity-0 shadow-sm pointer-events-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 [&_button>span]:hidden'
+        ? 'flex flex-nowrap items-center gap-1 pl-3 pt-0.5 [&_button>span]:hidden [&_span>span]:hidden'
         : 'flex flex-wrap items-center gap-0.5 pl-3 pt-0.5'}
       aria-label={`Actions for ${row.name}`}
     >
@@ -72,7 +78,7 @@ export function TeamSidebarRowActions({
           type="button"
           onClick={askThroughOwnAgent}
           aria-label={`Ask ${row.name}`}
-          title={`Draft in your own agent — it knows your context and asks ${person}'s ${row.name} better questions`}
+          title={`Ask — draft in your own agent to ask ${person}'s ${row.name}`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -84,7 +90,7 @@ export function TeamSidebarRowActions({
           type="button"
           onClick={summarizeThroughOwnAgent}
           aria-label={`Summarize ${row.name}`}
-          title={`Your open agent summarizes ${person}'s ${row.name} in its chat, without disturbing it`}
+          title={`Summarize — your open agent summarizes ${person}'s ${row.name} without disturbing it`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -96,7 +102,7 @@ export function TeamSidebarRowActions({
           row.in_chat ? (
             <span
               aria-label={`In chat with ${row.name}`}
-              title={`You are already pairing in ${row.name}`}
+              title={`In chat — you are already pairing in ${row.name}`}
               className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
             >
               <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -118,7 +124,7 @@ export function TeamSidebarRowActions({
               type="button"
               onClick={onAsk}
               aria-label={`Join pair in ${row.name}`}
-              title={`Join live Pair session in ${row.name}`}
+              title={`Join pair — join live Pair session in ${row.name}`}
               className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400"
             >
               <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
