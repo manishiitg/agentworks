@@ -129,7 +129,7 @@ export function ProjectAgents({ project, connection, label, reportRows, parentPr
     {others.map(([tab,title]) => {
       const active = shown?.kind === 'project' && shown.target.project === project && shown.target.connection === connection && shown.agent.id === tab
       return <div key={tab} {...agentRowThemeProps(null, active)} className="group relative rounded-md">
-        <AgentRowLine agentId={tab} name={title} continuedFromMac={origins[tab]} place="server" placeLabel={label} inTeam={{on:true}} state={null} active={active} onClick={() => show(tab,title)} />
+        <AgentRowLine agentId={tab} connection={connection} name={title} continuedFromMac={origins[tab]} place="server" placeLabel={label} inTeam={{on:true}} state={null} active={active} onClick={() => show(tab,title)} />
       </div>
     })}
   </>
