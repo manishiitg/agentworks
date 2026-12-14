@@ -100,19 +100,16 @@ export function useSessionReplyDrafts(sessionId: string, refreshSignal = 0) {
       void load().then(items => { if (live) applyDrafts(items) }).catch(() => undefined)
     }
     tick()
-    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') tick() }, 30_000)
+    // Every draft write publishes Needs-you and a reconnect resyncs the feed: no timer or focus reads.
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
       if (!detail?.projectId || detail.projectId === projectId) tick()
     }
-    const unsubscribeFeed = liveFeedForProject(projectId).subscribe(['needs_you'], null, tick, projectId)
-    window.addEventListener('focus', tick)
+    const unsubscribeFeed = liveFeedForProject(projectId).subscribe(['needs_you'], null, () => tick(), projectId)
     window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     return () => {
       live = false
-      window.clearInterval(timer)
       unsubscribeFeed()
-      window.removeEventListener('focus', tick)
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
   }, [applyDrafts, load, projectId, sessionId])

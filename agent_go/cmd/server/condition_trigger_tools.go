@@ -770,6 +770,7 @@ func (s *ProjectActionDispatcher) conditionHTTP(w http.ResponseWriter, r *http.R
 	if r.Method != http.MethodGet {
 		r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
 		if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+			log.Printf("[WATCHER] event=request_refused user=%s reason=invalid_body", claims.UserID)
 			http.Error(w, "invalid watcher request", 400)
 			return
 		}
@@ -799,6 +800,8 @@ func (s *ProjectActionDispatcher) conditionHTTP(w http.ResponseWriter, r *http.R
 	}
 	out, err := s.conditionService().manage(ctx, claims.UserID, profile, project, args)
 	if err != nil {
+		// The 400s were blind in the [API] lines (only status=400): say which action was refused and why.
+		log.Printf("[WATCHER] event=request_refused user=%s project=%s profile=%s action=%s reason=%q", claims.UserID, project, profile, action, truncateForLog(err.Error(), 120))
 		http.Error(w, err.Error(), 400)
 		return
 	}
