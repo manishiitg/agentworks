@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // #8041: the left menu's app groups come from each app's saved links, and only people with the project see them.
 func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 	svc, _, ctx := newCrewCreationTestEnv(t)
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 	crew, err := svc.CreateCrewProject(ctx, CreateCrewRequest{UserID: "owner", WorkflowPath: "Workflow/build", Title: "Shop", Purpose: "Orders", IdempotencyKey: "app-uses"})
 	if err != nil {
 		t.Fatal(err)
@@ -55,4 +58,8 @@ func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 		t.Fatal("an invalid app id was read")
 	}
 	call("stranger", 403)
+	t.Setenv(featureflags.RingEnv, "")
+	if apps := call("owner", 200); len(apps) != 0 {
+		t.Fatalf("with app_groups off a customer install shows no groups: %+v", apps)
+	}
 }

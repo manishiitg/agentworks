@@ -43,6 +43,7 @@ type Flag struct {
 // flags is every feature flag. Add new features at StageTest.
 var flags = []Flag{
 	{Name: "voice_vocabulary", Description: "Voice names and terms: fix misheard names and project words while dictating.", Issue: "#7978", Stage: StageTest},
+	{Name: "app_groups", Description: "Apps in the left menu as one group each: page, agent and linked workflows together.", Issue: "#8041", Stage: StageTest},
 	{Name: "team_brain", Description: "Team brain in Team Context, and Team tabs chosen by the server (Requests, Onboarding, Context).", Issue: "#7831", Stage: StageTest},
 }
 
