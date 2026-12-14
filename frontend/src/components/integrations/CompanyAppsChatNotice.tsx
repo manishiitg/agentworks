@@ -3,6 +3,7 @@ import { Building2, X } from 'lucide-react'
 import type { PersonCompanyApp } from '../../api/companyApps'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
+import { usePanelSwitcherStore } from '../../stores/usePanelSwitcherStore'
 import { useCompanyApps } from './useCompanyApps'
 
 /** Asks the project panel to open an app's setup screen (Google apps, Slack as me). The panel sets handled when it can. */
@@ -12,7 +13,15 @@ export type CompanyAppSetupRequest = { screen: string; handled: boolean }
 export function openCompanyAppSetup(screen: string): boolean {
   const detail: CompanyAppSetupRequest = { screen, handled: false }
   window.dispatchEvent(new CustomEvent(OPEN_COMPANY_APP_SETUP_EVENT, { detail }))
-  return detail.handled
+  if (detail.handled) return true
+  // The project panel isn't showing (another screen is open on the right): open the setup screen the way ⌘K does.
+  const entry = usePanelSwitcherStore.getState().entries.work
+  const opened = !!entry?.panels.some(panel => panel.id === screen)
+  console.info('[COMPANY_APPS]', { event: 'chat_notice_open_setup', screen, via: opened ? 'toolbar' : 'none', reason: opened ? undefined : 'screen_not_in_project' })
+  if (!opened) return false
+  usePanelSwitcherStore.getState().setToolbarMinimized(false)
+  entry!.open(screen)
+  return true
 }
 
 const MAX_BUTTONS = 3
@@ -69,7 +78,7 @@ export function CompanyAppsChatNotice({ workspacePath, children }: { workspacePa
         : 'Connect so agents in this project can use them.'}</p>
     </div>
     <div className="flex flex-wrap items-center gap-2">
-      {offer.slice(0, MAX_BUTTONS).map(app => <button key={app.name} type="button" disabled={!!pending[app.name]} onClick={() => void connect(app)}
+      {offer.slice(0, MAX_BUTTONS).map(app => <button key={app.name} type="button" disabled={pending[app.name] === 'working'} onClick={() => void connect(app)}
         className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-70">
         {label(app)}
       </button>)}

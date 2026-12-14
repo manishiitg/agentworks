@@ -7,11 +7,15 @@ const { apiGet, apiPost } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(
 vi.mock('../../services/api', () => ({ default: { get: apiGet, post: apiPost } }))
 
 import { CompanyAppsChatNotice, OPEN_COMPANY_APP_SETUP_EVENT, type CompanyAppSetupRequest } from './CompanyAppsChatNotice'
+import { usePanelSwitcherStore } from '../../stores/usePanelSwitcherStore'
+import { SIGN_IN_WAIT_MS } from './useCompanyApps'
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   apiGet.mockReset(); apiPost.mockReset()
   localStorage.clear()
+  usePanelSwitcherStore.setState({ entries: {} })
+  vi.useRealTimers()
 })
 
 async function render() {
@@ -80,4 +84,35 @@ it('shows the next notice when nothing needs the person', async () => {
   const host = await render()
   expect(host.querySelector('[data-testid="company-apps-chat-notice"]')).toBeNull()
   expect(host.querySelector('[data-testid="next-notice"]')).toBeTruthy()
+})
+
+// Gap from the MCP install review (14 Dec): with another screen open on the right, Connect opened nothing.
+it('opens the setup screen from the toolbar when the project panel is not showing', async () => {
+  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 1, apps: [{ name: 'Slack', state: 'connect', needs_you: true }] } })
+  apiPost.mockResolvedValue({ data: { name: 'Slack', open: 'mcp:slack-account' } })
+  const open = vi.fn()
+  usePanelSwitcherStore.getState().register('work', { panels: [{ id: 'mcp:slack-account', label: 'Slack' }], open })
+  usePanelSwitcherStore.getState().setToolbarMinimized(true)
+  const host = await render()
+  await act(async () => { button(host, 'Connect Slack').click() })
+  expect(open).toHaveBeenCalledWith('mcp:slack-account')
+  expect(usePanelSwitcherStore.getState().toolbarMinimized).toBe(false)
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+})
+
+// Gap from the MCP install review (14 Dec): a sign-in left unfinished said "Finish signing in…" for good.
+it('goes back to Connect when a sign-in is left unfinished', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 1, apps: [{ name: 'Notion', state: 'connect', needs_you: true }] } })
+  apiPost.mockResolvedValue({ data: { name: 'Notion', auth_url: 'https://example.com/sign-in' } })
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+  const host = await render()
+  await act(async () => { button(host, 'Connect Notion').click() })
+  expect(button(host, 'Finish signing in…')).toBeTruthy()
+  // Still open: the button can start a new sign-in.
+  expect(button(host, 'Finish signing in…').disabled).toBe(false)
+  await act(async () => { vi.advanceTimersByTime(SIGN_IN_WAIT_MS + 10_000) })
+  expect(button(host, 'Connect Notion')).toBeTruthy()
+  expect(host.textContent).toContain('Sign-in wasn’t finished')
+  opened.mockRestore()
 })

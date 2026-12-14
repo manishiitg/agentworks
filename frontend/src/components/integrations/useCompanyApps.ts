@@ -9,6 +9,9 @@ export const COMPANY_APPS_CHANGED_EVENT = 'agentworks:company-apps-changed'
 export type CompanyAppsChange = { name?: string; hidden?: boolean; collapsed?: boolean; panel_hidden?: boolean }
 export type CompanyAppsStep = 'working' | 'signing_in'
 
+/** How long the screen keeps checking an open sign-in before it offers Connect again. */
+export const SIGN_IN_WAIT_MS = 180_000
+
 /**
  * The company's apps as the signed-in person sees them in one project (#6340). The server decides each app's state,
  * which need the person and how many (to_connect). Read when the screen opens, after any change here, and when the
@@ -59,9 +62,18 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
     // The sign-in can end in another app (the Mac's browser) without this window losing focus: check a few times while
     // it is open, for at most three minutes.
     const started = Date.now()
-    const timer = window.setInterval(() => { if (Date.now() - started > 180_000) window.clearInterval(timer); else refresh() }, 5_000)
+    // A sign-in left unfinished goes back to Connect after the three minutes instead of "Finish signing in…" for good.
+    const giveUp = () => {
+      window.clearInterval(timer)
+      if (!alive.current) return
+      setPending(current => Object.fromEntries(Object.entries(current).filter(([, step]) => step !== 'signing_in')))
+      setSignInUrls({})
+      setNote('Sign-in wasn’t finished. Connect again any time.')
+      console.info('[COMPANY_APPS]', { event: 'sign_in_expired', workspace: workspacePath })
+    }
+    const timer = window.setInterval(() => { if (Date.now() - started > SIGN_IN_WAIT_MS) giveUp(); else refresh() }, 5_000)
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); window.clearInterval(timer) }
-  }, [signingIn, load])
+  }, [signingIn, load, workspacePath])
 
   const saveView = useCallback(async (change: CompanyAppsChange) => {
     setData(current => current && {
