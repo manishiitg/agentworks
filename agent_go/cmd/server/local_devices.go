@@ -306,6 +306,7 @@ func (api *StreamingAPI) localDeviceCallForOwner(ctx context.Context, claims *Us
 	}
 	value, ok := api.localDevices.Load(claims.UserID + "/" + deviceID)
 	if !ok {
+		logOnChange("device_offline|"+claims.UserID+"|"+deviceID, "[LOCAL-DEVICE] event=offline_refused user=%s device=%s reason=not_connected", claims.UserID, deviceID)
 		return localfiles.Response{}, &wf.FileError{Status: 404, Message: "Your computer is offline, so its folders cannot be reached right now. Open the AgentWorks app on it (or run agentworks start); work on the project's server files continues."}
 	}
 	device := value.(*localDeviceConnection)

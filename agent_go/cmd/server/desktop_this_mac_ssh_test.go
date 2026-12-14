@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
@@ -97,5 +98,80 @@ func TestThisMacSkipsSSHConnectionsAndClearsStaleDeviceToken(t *testing.T) {
 	}
 	if reloaded.DeviceToken != "" {
 		t.Fatalf("stale DeviceToken on SSH connection was not cleared: %q", reloaded.DeviceToken)
+	}
+}
+
+// #8114: the CLI and desktop used different IDs for the same Mac. A second
+// laptop with the same hostname must keep its own folder selection.
+func TestThisMacReconnectsAndRepairsOnlyOwnCLISelection(t *testing.T) {
+	desktopTestEnvironment(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	config, err := agentworksclient.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(config), "computer-id"), []byte("laptop-11111111"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const owner, id = "owner", "test-server-8114"
+	writes := make(chan crewLaptopSettings, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/access-tokens":
+			var in struct{ Scopes []string }
+			if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Scopes) != 1 || in.Scopes[0] != "devices:connect" {
+				t.Error("unexpected device scope")
+			}
+			json.NewEncoder(w).Encode(map[string]string{"token": "test-device"})
+		case "/api/agent-profiles/work/projects/same/laptop", "/api/agent-profiles/work/projects/other/laptop":
+			if r.Method == http.MethodPut {
+				var settings crewLaptopSettings
+				if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+					t.Error(err)
+				}
+				writes <- settings
+				json.NewEncoder(w).Encode(settings)
+				return
+			}
+			device := "laptop-11111111"
+			if r.URL.Path == "/api/agent-profiles/work/projects/other/laptop" {
+				device = "laptop-22222222"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"device_id": device, "commands": true, "folders": []map[string]string{{"id": "src", "path": "/project", "access": "write"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if err := writeDesktopConnections(owner, []desktopConnection{{ID: id, Server: srv.URL, Token: "test-login", User: UserInfo{ID: owner}}}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	api.reconnectSavedThisMacConnections(owner)
+	defer stopThisMac(id)
+	c, err := desktopConnectionFor(owner, id)
+	if err != nil || c.DeviceToken == "" {
+		t.Fatal("startup did not save the computer connection")
+	}
+	setThisMacStatus(id, "online")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, project := range []string{"other", "same"} {
+		linked, err := api.linkThisMacDownloads(ctx, owner, id, project)
+		if err != nil || linked != (project == "same") {
+			t.Fatalf("%s: linked=%t err=%v", project, linked, err)
+		}
+	}
+	if len(writes) != 1 {
+		t.Fatal("expected one device change")
+	}
+	got := <-writes
+	device, err := thisMacDeviceID()
+	if err != nil || got.DeviceID != device || !got.Commands || len(got.Folders) != 1 || got.Folders[0].ID != "src" || got.Folders[0].Path != "/project" || got.Folders[0].Access != "write" {
+		t.Fatal("did not preserve existing folder and command selection")
 	}
 }
