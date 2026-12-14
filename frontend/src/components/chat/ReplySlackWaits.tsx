@@ -136,9 +136,9 @@ export function useSessionSlackWaits(sessionId: string) {
     }).catch(() => undefined)
   }, [load, sessionId])
   useEffect(() => {
-    setWaits([])
-    setSessionWatches([])
-    setProjectTriggers([])
+    setWaits(prev => (prev.length === 0 ? prev : []))
+    setSessionWatches(prev => (prev.length === 0 ? prev : []))
+    setProjectTriggers(prev => (prev.length === 0 ? prev : []))
     if (!projectId || !sessionId) return
     let live = true
     const tick = () => {
