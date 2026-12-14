@@ -11,6 +11,8 @@ export interface LiveRefetchOptions {
   connection?: string | null
   // Ignore global `sessions` notices with an empty project so unrelated chat chatter does not wake every panel.
   ignoreUnscopedSessions?: boolean
+  // Multi-project readers can limit a burst to the affected projects.
+  refetchProjects?: (projects: ReadonlySet<string>) => void
   scopeKey?: string
   // Refresh after external edits when the person returns to this view.
   refreshOnFocus?: boolean
@@ -48,6 +50,8 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
   const { kinds, workflow = null, project = null, connection = null, ignoreUnscopedSessions = false, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, enabled = true } = options
   const refetchRef = useRef(refetch)
   refetchRef.current = refetch
+  const scoped = useRef(options.refetchProjects)
+  scoped.current = options.refetchProjects
   const status = useLiveFeedStatus(project, enabled, connection)
   const statusRef = useRef(status)
   statusRef.current = status
@@ -56,6 +60,8 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
   useEffect(() => {
     if (!enabled) return
     let dirtyWhileHidden = false
+    // undefined: no notices yet; null: one notice invalidates the whole list.
+    let pending: Set<string> | null | undefined
     let lastRun = 0
     let trailing: ReturnType<typeof setTimeout> | null = null
 
@@ -69,12 +75,21 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
         trailing ??= setTimeout(() => { trailing = null; run() }, wait)
         return
       }
+      // A due trailing timer can still be queued when visibility returns.
+      if (trailing) { clearTimeout(trailing); trailing = null }
       lastRun = Date.now()
-      refetchRef.current()
+      const projects = pending
+      pending = undefined
+      if (projects && scoped.current) scoped.current(projects)
+      else refetchRef.current()
     }
 
     const onNotice = (notice?: LiveFeedNotice) => {
       if (ignoreUnscopedSessions && notice?.kind === 'sessions' && !notice.project) return
+      if (scoped.current && notice?.project && pending !== null) {
+        pending ??= new Set()
+        pending.add(notice.project)
+      } else pending = null
       run()
     }
     const feed = liveFeed.forConnection?.(connection, project) ?? liveFeed
@@ -84,6 +99,7 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
       if (document.hidden) return
       if (dirtyWhileHidden || refreshOnFocus || statusRef.current !== 'live') {
         dirtyWhileHidden = false
+        if (refreshOnFocus || statusRef.current !== 'live') pending = null
         lastVisibleRunAt = Date.now()
         run()
       }
@@ -91,6 +107,7 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
     const onFocus = () => {
       // Returning to a tab fires visibilitychange immediately followed by window focus; avoid double-fetching (#5776).
       if (Date.now() - lastVisibleRunAt < 500) return
+      pending = null
       run()
     }
     if (refreshOnFocus) window.addEventListener('focus', onFocus)

@@ -1,3 +1,4 @@
+import { carryWorkTabPins } from './workTabPins'
 import { getChatAccessNotice } from '../services/chatAccess'
 import { remoteSessionConnection, setRemoteSessionProjectLookup } from '../utils/remoteSessions'
 import { randomUUID } from '../utils/randomUUID'
@@ -3417,19 +3418,19 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const freshTab = state.chatTabs[tabId]
           if (!freshTab) return state
-          return {
-            chatTabs: {
-              ...state.chatTabs,
-              [tabId]: {
-                ...freshTab,
-                config: {
-                  ...freshTab.config,
-                  ...configUpdate,
-                  composerRevision: (['inputText', 'fileContext', 'requestedSkillId'] as const).some(key => key in configUpdate && configUpdate[key] !== freshTab.config[key]) ? (freshTab.config.composerRevision ?? 0) + 1 : (freshTab.config.composerRevision ?? 0)
-                }
+          const chatTabs = {
+            ...state.chatTabs,
+            [tabId]: {
+              ...freshTab,
+              config: {
+                ...freshTab.config,
+                ...configUpdate,
+                composerRevision: (['inputText', 'fileContext', 'requestedSkillId'] as const).some(key => key in configUpdate && configUpdate[key] !== freshTab.config[key]) ? (freshTab.config.composerRevision ?? 0) + 1 : (freshTab.config.composerRevision ?? 0)
               }
             }
           }
+          carryWorkTabPins(state.chatTabs, chatTabs)
+          return { chatTabs }
         })
 
         // Sync last-used settings to AppStore so new tabs inherit them.

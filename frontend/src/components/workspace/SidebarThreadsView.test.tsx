@@ -5,11 +5,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SidebarThreadsView } from './SidebarThreadsView'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 import { clearSideChatListCache } from '../../products/work/sideChatListCache'
+import { reportClientEvent } from '../../services/clientEvents'
 import { agentApi } from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 
 const f = vi.hoisted(() => ({
+  scoped: undefined as undefined | ((projects: ReadonlySet<string>) => void),
   openProductWorkspace: vi.fn(),
   openAppProduct: vi.fn(),
   openAgentTab: vi.fn(),
@@ -17,7 +19,7 @@ const f = vi.hoisted(() => ({
 }))
 
 vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
-vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
+vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: (_: unknown, options: { refetchProjects?: typeof f.scoped }) => { f.scoped = options.refetchProjects } }))
 vi.mock('../../products/work/teamApi', async actual => {
   const real = await actual<typeof import('../../products/work/teamApi')>()
   return { ...real, useTeamTabs: () => f.teamByProject }
@@ -261,6 +263,26 @@ it('keeps only admitted threads on a partial refresh and never reuses them for a
     await act(async () => invalidateChatIdentity())
     expect(host.textContent).not.toContain('Kept')
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+it('does not relist unchanged projects on reorder, addition or another project’s notice', async () => {
+  const spy = vi.spyOn(agentApi, 'listAgentProfileSideChats').mockResolvedValue([])
+  const root = createRoot(document.createElement('div'))
+  const show = (...ids: string[]) => root.render(<SidebarThreadsView projects={ids.map(id => ({ id, name: id }))} scope="one" />)
+  try {
+    await act(async () => show('a', 'b'))
+    clearSideChatListCache() // prove no reads, even outside the fresh window
+    await act(async () => show('b', 'a'))
+    await act(async () => show('b', 'a', 'c'))
+    expect(spy.mock.calls.map(call => call[1])).toEqual(['a', 'b', 'c'])
+    await act(async () => f.scoped!(new Set(['b', 'elsewhere'])))
+    expect(spy.mock.calls.map(call => call[1])).toEqual(['a', 'b', 'c', 'b'])
+    expect(reportClientEvent).toHaveBeenCalledWith('project_menu_listed', {
+      detail: expect.stringMatching(/^lists_before=3,after=1,ms=\d+$/),
+    })
   } finally {
     await act(async () => root.unmount())
   }

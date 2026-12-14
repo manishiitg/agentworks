@@ -117,6 +117,30 @@ describe('useLiveRefetch (#4732)', () => {
     }
   })
 
+  it('coalesces scoped notices without turning a burst into a global reload', async () => {
+    const stream = makeStream()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(stream.response)
+    const all = vi.fn(), scoped = vi.fn()
+    function Probe() {
+      useLiveRefetch(all, { kinds: ['sessions'], refetchProjects: scoped, fallbackMs: 0, minIntervalMs: 1000, ignoreUnscopedSessions: true })
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    try {
+      await act(async () => { root.render(<Probe />) })
+      await vi.advanceTimersByTimeAsync(0)
+      for (const project of ['a', '', 'b', 'c', 'b']) {
+        stream.push('event: change\ndata: ' + JSON.stringify({ kind: 'sessions', project }) + '\n\n')
+      }
+      await vi.advanceTimersByTimeAsync(1001)
+      expect(scoped.mock.calls.map(([ids]) => [...ids])).toEqual([['a'], ['b', 'c']])
+      expect(all).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => root.unmount())
+      stream.close()
+    }
+  })
+
   it('subscribes to explicit connection feed and ignores unscoped sessions notices when configured (#7913)', async () => {
     const localStream = makeStream()
     const sshStream = makeStream()
