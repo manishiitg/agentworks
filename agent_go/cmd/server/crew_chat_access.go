@@ -53,6 +53,7 @@ func (t *crewTeam) editChatAccess(id, owner, action, scope string, people []stri
 	if a.Kind == "terminal" {
 		return errCrewPairTerminal
 	}
+	before := a.InTeam
 	whole := scope == crewTeamAudienceWholeTeam
 	user := ""
 	if action != "stop_chat" {
@@ -114,6 +115,6 @@ func (t *crewTeam) editChatAccess(id, owner, action, scope string, people []stri
 	t.PairRequests = slices.DeleteFunc(t.PairRequests, func(r crewTeamPairRequest) bool {
 		return r.AgentID == id && (action == "stop_chat" || r.RequesterID == user || (whole && action == "participate"))
 	})
-	log.Printf("[CREW_TEAM] event=chat_access project=%s agent=%s owner=%s action=%s scope=%s person=%s views=%d participants=%d", t.ProjectID, id, owner, action, scope, user, len(a.ChatPeople), len(p.People))
+	log.Printf("[CREW_TEAM] event=chat_access project=%s agent=%s owner=%s action=%s scope=%s person=%s views=%d participants=%d in_team_before=%t in_team_after=%t effective_in_team=%t", t.ProjectID, id, owner, action, scope, user, len(a.ChatPeople), len(p.People), before, a.InTeam, t.withProjectRecord(a).InTeam)
 	return nil
 }

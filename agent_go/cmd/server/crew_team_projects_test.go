@@ -378,12 +378,27 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 		t.Fatalf("expected private agent refusal, got %v", err)
 	}
 	// Sharing it is saved once, on the online project's own record (PLAT-746-2191), not on the Team's copy.
-	annSrvID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000003"
-	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "srv", OwnerID: "bob", Agents: map[string]crewTeamRegisteredAgent{
-		srvID:    {ID: srvID, OwnerID: "bob", Tab: "t1", ChatKey: row.ChatKey, Name: "Builder", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()},
-		annSrvID: {ID: annSrvID, OwnerID: "ann", Tab: "t2", ChatKey: sender.ChatKey, Name: "Helper", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()},
-	}}); err != nil {
+	// #8018: continue into Team, then start a chosen Pair from the linked Mac.
+	// Make the copy say Team too, as on creation. Check both records after the Pair write.
+	copyRow := withOwn.Agents[ownID]
+	copyRow.InTeam = true
+	withOwn.Agents[ownID] = copyRow
+	if err := writeCrewTeamAgentFixture(withOwn); err != nil {
 		t.Fatal(err)
+	}
+	if !registerContinuedAgent(t.Context(), "srv", "ann", sender.ChatKey, "Helper", onlineSpaceTeam) {
+		t.Fatal("continued agent missing from the online project")
+	}
+	if _, _, pair, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}, nil); err != nil || pair == nil {
+		t.Fatalf("starting Pair on continued agent: pair=%v err=%v", pair != nil, err)
+	}
+	raw, err := readCrewTeamRecord("mac")
+	if err != nil || !raw.Agents[ownID].InTeam || !raw.pairAllows(ownID, "owner", time.Now().UTC()) {
+		t.Fatalf("Pair did not preserve the linked copy: %v", err)
+	}
+	canonical, registered := crewTeamProjectRecordAgent("srv", "ann", sender.ChatKey)
+	if !registered || !canonical.InTeam || !raw.withProjectRecord(raw.Agents[ownID]).InTeam {
+		t.Fatal("Pair lost the continued agent's Team visibility")
 	}
 	joined, _, endpoint, err = api.agentTeamOfCaller(t.Context(), "ann", caller)
 	if got, ok := agentTeamAskerRow(joined, endpoint); err != nil || !ok || got.ID != ownID || endpoint.TeamAgentID != ownID || endpoint.TeamProjectID != "mac" {
