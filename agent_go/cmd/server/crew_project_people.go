@@ -23,6 +23,7 @@ type crewServerPeopleRoles struct {
 	coOwners []string
 	users    []string            // direct Members
 	viaTeam  map[string]string   // person -> the first Team name they are here through
+	viaID    map[string]string   // person -> that Team's ID
 	teams    []crewProjectInTeam // Teams used by the project
 	// companyTeams are the company Teams in the project's People (#8127), read live; none while the flag is off.
 	companyTeams []companyTeam
@@ -34,7 +35,7 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 	if root == "" || !ok {
 		return crewServerPeopleRoles{}, ""
 	}
-	roles := crewServerPeopleRoles{owner: rec.OwnerID, coOwners: crewCoOwnersOnly(root), viaTeam: map[string]string{}, teams: crewProjectInTeams(project, viewer)}
+	roles := crewServerPeopleRoles{owner: rec.OwnerID, coOwners: crewCoOwnersOnly(root), viaTeam: map[string]string{}, viaID: map[string]string{}, teams: crewProjectInTeams(project, viewer)}
 	for _, id := range rec.Users {
 		if id != rec.OwnerID && crewTeamAccountActive(id) && !containsID(roles.users, id) {
 			roles.users = append(roles.users, id)
@@ -44,7 +45,7 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 		name := crewTeamProjectName(t.ProjectID)
 		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
 			if _, seen := roles.viaTeam[id]; id != "" && !seen && crewTeamAccountActive(id) {
-				roles.viaTeam[id] = name
+				roles.viaTeam[id], roles.viaID[id] = name, t.ProjectID
 			}
 		}
 	}
@@ -53,7 +54,7 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 	for _, t := range roles.companyTeams {
 		for _, id := range t.Members {
 			if _, seen := roles.viaTeam[id]; id != "" && !seen && crewTeamAccountActive(id) {
-				roles.viaTeam[id] = t.Name
+				roles.viaTeam[id], roles.viaID[id] = t.Name, t.ID
 			}
 		}
 	}
@@ -99,8 +100,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 		case person.Role == crewPeopleRoleCoOwner:
 			person.Note = "Can change the setup"
 		case person.Role == crewPeopleRoleMember && !p.direct(id):
-			person.Note = "Member via the " + team + " Team"
-			person.ViaTeam = team
+			person.Note, person.ViaTeam = "Member via the "+team+" Team", p.viaID[id]
 		}
 		if person.Role == crewPeopleRoleMember && containsID(p.users, id) && isBuilder {
 			_, person.LockedPaths = crewSetupLockFor(root, id)

@@ -212,12 +212,13 @@ type CrewPeoplePerson struct {
 	You     bool   `json:"you,omitempty"`
 	// Role is owner, co_owner (online projects only) or member (#7981).
 	Role string `json:"role" jsonschema:"enum=owner,enum=co_owner,enum=member"`
+	// ViaTeam is the Team (its team_id in teams: a project's Team or a company Team) a Member is here through when not
+	// added directly; the People list shows them inside that Team's row (#8102), not as a row of their own.
+	ViaTeam string `json:"via_team,omitempty"`
 	// Actions are the row's menu, as the server allows them for this viewer; none when the viewer can't change the row.
 	Actions []CrewPeopleAction `json:"actions,omitempty"`
 	// LockedPaths are the extra files this Member can't change (online projects; shown to the owner and co-owners).
 	LockedPaths []string `json:"locked_paths,omitempty"`
-	// ViaTeam is the Team a Member is here through, for the row's tag (not set for someone added directly).
-	ViaTeam string `json:"via_team,omitempty"`
 }
 
 // CrewPeopleAction is one item of a People row's menu: the level it sends and its label.

@@ -719,7 +719,7 @@ function PersonLine({ connection, person, activity, pending, closed, onAction, o
     <span className="min-w-0 flex-1">
       <span className="block [overflow-wrap:anywhere]">{onPerson && activity && activity.note !== 'invited'
         ? <button type="button" aria-label={`Show ${person.name}'s agents`} className="text-left font-medium hover:text-primary hover:underline" onClick={() => onPerson(person.user_id)}>{person.name}<ChevronRight aria-hidden="true" className="inline h-3 w-3" /></button>
-        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{person.via_team && <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{person.via_team}</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
+        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
       {person.note && <span className="block text-xs text-muted-foreground">{person.note}</span>}
       {/* Where they are and when (owner, 13 Nov): shown as text, not only as the dot's tooltip. */}
       {activity?.active_label && <span className="block [overflow-wrap:anywhere] text-xs text-muted-foreground">{activity.active_label}</span>}
@@ -747,6 +747,33 @@ function PersonMenu({ person, connection, pending, closed, onAction }: { person:
     </DropdownMenu.Root>}
     {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
   </>
+}
+
+/** A person's actions inside their open row in the People list (#8102): the changes the server offers on them, and
+ * Change photo on your own row. The row click opens them, so there is no second ••• button. */
+function PersonActions({ person, connection, pending, closed, onAction }: { person: CrewPeoplePerson; connection?: string; pending: string; closed: boolean; onAction: (action: CrewPeopleAction) => void }) {
+  const [photo, setPhoto] = useState(false)
+  const actions = closed ? [] : person.actions || []
+  if (!person.you && !actions.length) return null
+  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 pt-1 text-[11px]">
+    {person.you && <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" onClick={() => setPhoto(true)}>Change photo</button>}
+    {actions.map(action => <button key={action.level} type="button" disabled={Boolean(pending)} onClick={() => onAction(action)}
+      className={`hover:underline disabled:opacity-50 ${action.danger ? 'text-destructive' : 'text-muted-foreground hover:text-foreground'}`}>{action.label}</button>)}
+    {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
+  </div>
+}
+
+/** A Team's ••• in the People list: Remove the Team, when the server allows it. */
+function TeamRowMenu({ team, pending, onRemove }: { team: CrewPeopleTeam; pending: string; onRemove: () => void }) {
+  if (!team.can_remove) return null
+  return <DropdownMenu.Root>
+    <DropdownMenu.Trigger aria-label={`Actions for the ${team.name} Team`} className="shrink-0 whitespace-nowrap rounded-md px-1 py-1 text-xs leading-none hover:bg-muted">•••</DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className="z-[9999] rounded-lg border border-border bg-background p-1 text-sm text-foreground shadow-lg">
+        <DropdownMenu.Item disabled={Boolean(pending)} onSelect={onRemove} className="cursor-pointer rounded-md px-3 py-2 text-destructive outline-none focus:bg-muted data-[disabled]:opacity-50">Remove the {team.name} Team</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
 }
 
 function ProfilePhotoDialog({ connection, onClose }: { connection?: string; onClose: () => void }) {
@@ -826,18 +853,13 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
   const known = new Set(everyone.map(person => person.user_id))
   const closed = Boolean(people?.blocked)
   const onAction = (person: CrewPeoplePerson) => (action: CrewPeopleAction) => { if (action.level === 'files') setFilesFor(person); else void propose(person.user_id, action.level) }
-  const menu = (person: CrewPeoplePerson) => <PersonMenu person={person} connection={at.connection} pending={pending} closed={closed} onAction={onAction(person)} />
+  const menu = (person: CrewPeoplePerson) => <PersonActions person={person} connection={at.connection} pending={pending} closed={closed} onAction={onAction(person)} />
+  const teamMenu = (team: CrewPeopleTeam) => <TeamRowMenu team={team} pending={pending} onRemove={() => void propose('', 'team_remove', team.team_id)} />
   const footer = <div className="space-y-2">
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
     {people?.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
     {/* The approved Team panel (#8102): + Add a person right under the people and Always-on agents, then the Teams. */}
     {people?.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} teams={(people.team_choices || []).filter(item => item.company)} onPickTeam={id => void propose('', 'team_add', id)} />}
-    {!!people?.teams?.length && <ul aria-label="Teams in this project" className="space-y-1.5">
-      {people.teams.map(item => <li key={item.team_id} className="flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
-        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.company ? 'Company Team' : `${item.owner}'s Team`} · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}{item.invited ? ` · ${item.invited} invited, not joined yet` : ''}</span></span>
-        {item.can_remove && <button type="button" aria-label={`Remove the ${item.name} Team`} disabled={Boolean(pending)} onClick={() => void propose('', 'team_remove', item.team_id)} className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
-      </li>)}
-    </ul>}
     {!!people?.team_choices?.some(item => !item.company) && <div className="flex flex-wrap items-center gap-2">
       <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
         className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
@@ -851,7 +873,7 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
       {ask.level === 'works' && !online && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
     </TeamConfirmDialog>}
   </div>
-  const slot: PeopleListSlot | undefined = people ? { people: everyone, menu, footer } : undefined
+  const slot: PeopleListSlot | undefined = people ? { people: everyone, menu, teams: people.teams || [], teamMenu, footer } : undefined
   return { slot, people, change, online, everyone, closed, onAction }
 }
 
@@ -878,7 +900,10 @@ function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: stri
     </div>}
     {people && <>
       {people.intro && <p className="text-xs text-muted-foreground">{people.intro}</p>}
-      <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{everyone.map(person => <PersonLine onPerson={team?.on ? onPerson : undefined} connection={target.connection} key={person.user_id} person={person} activity={live(person.user_id)} pending={pending} closed={closed}
+      <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{list.slot?.teams.map(item => <div key={item.team_id} className="flex items-center gap-2 py-2 text-xs">
+        <span className="min-w-0 flex-1 truncate"><span className="font-medium">{item.name} Team</span><span className="text-muted-foreground"> · {item.people} {item.people === 1 ? 'person' : 'people'}</span></span>
+        {list.slot?.teamMenu(item)}
+      </div>)}{everyone.map(person => <PersonLine onPerson={team?.on ? onPerson : undefined} connection={target.connection} key={person.user_id} person={person} activity={live(person.user_id)} pending={pending} closed={closed}
         onAction={onAction(person)} />)}</div>
     </>}
     {list.slot?.footer}

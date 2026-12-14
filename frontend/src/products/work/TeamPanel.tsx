@@ -1,6 +1,6 @@
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
-import type { CrewPeoplePerson, TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
+import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
 import { TeamSidebarRowActions } from './TeamSidebarRowActions'
 import type { TeamFeedItem } from '../../generated/team'
 import { WorkContextChip } from './WorkContextChip'
@@ -41,7 +41,9 @@ const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.pl
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
 /** The one People list (#7981) the roster shows: everyone in the project with their role, each person's ••• menu, and
  * the list's end (the Teams in it, Add a person, Add a Team you're in). TeamTab reads it; the roster only lays it out. */
-export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; footer: ReactNode }
+/** The People list's rows from the server's /people: each person's actions (shown when their row is open), the Teams in
+ * the project (one row each, with their people inside, #8102) and the end of the list (Add a person and its boxes). */
+export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; teams: CrewPeopleTeam[]; teamMenu: (team: CrewPeopleTeam) => ReactNode; footer: ReactNode }
 
 export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
  inline?:boolean
@@ -64,6 +66,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  list?:PeopleListSlot
 }) {
  const [query,setQuery]=useState('')
+ const [openTeam,setOpenTeam]=useState('')
  useEffect(()=>{setQuery('')},[scope,view,inline ? undefined : selectedPerson])
 
  const rows=agents.filter(row=>!row.mine)
@@ -140,7 +143,9 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
   const needle=query.trim().toLowerCase()
   // One list (#7981), laid out as the approved Team panel (#8102): people, not agents. Each row is photo, name, what they
   // did today (or "Quiet today") and when; their agents show only after a click. Always-on agents is the last row.
-  const listed=list?.people.length?list.people:undefined
+  // A Team in the project is one row with its people inside (#8102), so its Members are not rows of their own.
+  const teamIds=new Set((list?.teams||[]).map(team=>team.team_id))
+  const listed=list?.people.length?list.people.filter(person=>!person.via_team||!teamIds.has(person.via_team)):undefined
   const personGroups=(listed
    ?listed.map(person=>({id:person.user_id,label:person.you?person.name+' (you)':person.name,item:people.find(item=>item.user_id===person.user_id&&item.note!=='invited'),person:person as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined}))
    :teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item:item as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined})))
@@ -157,15 +162,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
   const sorted=[...active.sort((a,b)=>String(b.at).localeCompare(String(a.at))),...everyone.filter(g=>!g.invited&&!g.at),...everyone.filter(g=>g.invited)]
   const groups=[...sorted,...projectGroups.map(withAgents)]
   const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
-  return <section data-testid={TID.TEAM_PANEL} data-view="live" aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-    <span>People</span><span>{active.length} of {everyone.length} active today</span>
-   </div>
-   {everyone.length>=8&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
-    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
-   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
-   {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
-   {shown.map(({id,label,item,person,project,members,day,when,invited})=>{
+  const groupRow=({id,label,item,person,project,members,day,when,invited}:typeof shown[number])=>{
     const open=selectedPerson===id
     const face=item||person
     const sub=invited?'Invited, not joined yet':project?project.line:day||'Quiet today'
@@ -178,22 +175,59 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
        <Avatar {...face} name={face.name} connection={avatarConnection} className="h-7 w-7 rounded-full text-[10px]"/>
        {item?.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
       </span>:globeBadge}
-      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>{person?.via_team&&<span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{person.via_team}</span>}</span>
+      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span></span>
        {sub&&<span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
       </span>
       {time&&<span className="shrink-0 text-[10.5px] text-muted-foreground">{time}</span>}
       <ChevronRight aria-hidden className={open?'h-3 w-3 shrink-0 rotate-90':'h-3 w-3 shrink-0'}/>
      </button>
-     {person&&list?.menu(person)}
      </div>
      {open&&<div className="ml-5 space-y-1">
       {item&&onCatchUp&&<button type="button" className="flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-muted" onClick={()=>onCatchUp([id])}><Sparkles aria-hidden className="h-3 w-3"/>Catch me up on {item.you?'yourself':face?.name||label}</button>}
       {members.map(compactAgent)}
       {!members.length&&!invited&&<p className="px-1.5 text-muted-foreground">No agents here yet.</p>}
       {project&&onOpenProject&&<button type="button" className="text-primary hover:underline" onClick={()=>onOpenProject(id)}>Open project ↗</button>}
+      {/* What the row click doesn't do (role, remove, locked files, your photo) sits here, not in a second ••• button. */}
+      {person&&list?.menu(person)}
      </div>}
     </div>
-   })}
+   }
+  const teamRow=(team:CrewPeopleTeam)=>{
+    const open=openTeam===team.team_id
+    const members=(list?.people||[]).filter(person=>person.via_team===team.team_id)
+    return <div key={'team:'+team.team_id} className="border-b border-border/60 pb-1">
+     <div className="flex min-w-0 items-center gap-0.5">
+      <button type="button" aria-expanded={open} onClick={()=>setOpenTeam(open?'':team.team_id)} className={personRow}>
+       <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"><Users aria-hidden className="h-3.5 w-3.5"/></span>
+       <span className="min-w-0 flex-1"><span className="block truncate font-medium">{team.name} Team</span>
+        <span className="block truncate text-[11px] text-muted-foreground">{team.people} {team.people===1?'person':'people'}{team.invited?` · ${team.invited} invited`:''}</span></span>
+       <ChevronRight aria-hidden className={open?'h-3 w-3 shrink-0 rotate-90':'h-3 w-3 shrink-0'}/>
+      </button>
+      {list?.teamMenu(team)}
+     </div>
+     {open&&<div className="ml-5 space-y-0.5">
+      {members.map(member=>{
+       const item=people.find(row=>row.user_id===member.user_id)
+       return <div key={member.user_id} className="flex min-w-0 items-center gap-2 px-1.5 py-1">
+        <Avatar {...(item||member)} name={member.name} connection={avatarConnection} className="h-5 w-5 rounded-full text-[9px]"/>
+        <span className="min-w-0 flex-1"><span className="block truncate">{member.name}</span>
+         <span className="block truncate text-[11px] text-muted-foreground">{item?.today||'Quiet today'}</span></span>
+       </div>})}
+      {!members.length&&<p className="px-1.5 text-muted-foreground">No one has joined this Team yet.</p>}
+     </div>}
+    </div>
+   }
+  return <section data-testid={TID.TEAM_PANEL} data-view="live" aria-label="Team people" className="min-w-0 space-y-2 text-xs">
+   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+    <span>People</span><span>{active.length} of {everyone.length} active today</span>
+   </div>
+   {everyone.length>=8&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
+    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
+   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
+   {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
+   {shown.filter(g=>!g.project).map(groupRow)}
+   {!needle&&(list?.teams||[]).map(teamRow)}
+   {shown.filter(g=>g.project).map(groupRow)}
    {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
        way to create it here, never a second row after the files. */}
    {!projectGroups.length&&onlineRow}

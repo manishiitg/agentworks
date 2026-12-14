@@ -105,7 +105,7 @@ it('shows the Team panel without tabs when the server sends team_panel', async (
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.textContent).toContain('2 online')
     expect(host.textContent).toContain('1 step left')
-    const notNow = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Not now')!
+    const notNow = host.querySelector<HTMLButtonElement>('button[aria-label="Not now"]')!
     await act(async () => notNow.click())
     expect(teamRequest).toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
   } finally { await act(async () => root.unmount()); host.remove() }
