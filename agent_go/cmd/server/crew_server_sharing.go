@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -152,7 +153,8 @@ func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, na
 		Place:   "server",
 		ChatKey: chatKey,
 	}
-	_ = assignCrewTeamAgentIDsWithDefault(t, []crewTeamAgentsPerson{{UserID: maker, Agents: []crewTeamAgent{agent}}}, crewOwnerDefaultAgentKey(project))
+	err = assignCrewTeamAgentIDsWithDefault(t, []crewTeamAgentsPerson{{UserID: maker, Agents: []crewTeamAgent{agent}}}, crewOwnerDefaultAgentKey(project))
+	log.Printf("[ONLINE_SPACE] event=new_agent project=%s chat=%q maker=%s space=%s in_team=%t saved=%t", project, chatKey, maker, onlineProjectSpace(project), crewServerNewAgentInTeam(project, maker), err == nil)
 }
 
 // crewServerEnsureOwnAgent ensures a server-project builder's agent is registered in the project's team.json
