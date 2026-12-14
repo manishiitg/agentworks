@@ -28,7 +28,6 @@ const BESIDE_MIN = 720
 const BOX_GAP = 12
 
 const pen = 'bg-[hsl(42_94%_54%)] text-[hsl(40_80%_10%)]'
-const headerButton = 'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted md:h-auto'
 const mainButton = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60'
 const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60'
 const linkButton = 'text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground disabled:opacity-60'
@@ -236,7 +235,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
     ],
   } : undefined, [view, live, picking, voice, reveal, active, draft])
 
-  if (!url || (!view && !failed)) return { container: setContainer, buttons: null, panel: null, frame: {} }
+  if (!url || (!view && !failed)) return { container: setContainer, sidebar: false, panel: null, frame: {} }
 
   const name = (by: string | undefined, byName: string) => by && by === view?.me ? 'You' : byName
   const ready = live.filter(comment => comment.status === 'new')
@@ -283,15 +282,21 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
     </>
   }
 
+  const add = view && <button type="button" aria-label="Add comment" title="Add comment" onClick={() => { close(); setPicking(true) }} className="inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-muted"><MessageSquarePlus className="h-4 w-4" aria-hidden="true" /></button>
+
   return {
     /** The element the page and the list share. */
     container: setContainer,
+    sidebar: open && beside,
     frame: { comments, onComment },
-    buttons: <>
-      {view && <button type="button" aria-pressed={picking} onClick={() => { close(); setPicking(value => !value) }} className={`${headerButton} ${picking ? 'bg-muted' : ''}`}><MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />Add comment</button>}
-      <button type="button" aria-expanded={open} onClick={() => { setOpen(value => !value); setPicking(false) }} className={`${headerButton} ${open ? 'bg-muted' : ''}`}><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />Comments{live.length > 0 && <b className={`min-w-4 rounded-full px-1 text-center text-[11px] leading-4 ${pen}`}>{live.length}</b>}</button>
-    </>,
     panel: <>
+      {!open && !picking && !draft && !shown && <div role="group" aria-label="Page comments" className={`absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-10 flex items-center rounded-full p-1 ${floating}`}>
+        {add}
+        <button type="button" title="Comments" aria-label={live.length ? `Comments (${live.length})` : 'Comments'} onClick={() => setOpen(true)} className="inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2 hover:bg-muted">
+          <MessageSquare className="h-4 w-4" aria-hidden="true" />
+          {live.length > 0 && <b className={`min-w-4 rounded-full px-1 text-center text-[11px] leading-4 ${pen}`}>{live.length}</b>}
+        </button>
+      </div>}
       {picking && <div role="status" className="absolute bottom-4 left-1/2 z-30 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 items-center gap-1 rounded-lg bg-foreground py-2 pl-3.5 pr-2 text-xs text-background shadow-lg">
         Click what you want to comment on
         <button type="button" className="shrink-0 px-2 py-1 underline" onClick={() => start({ quote: '' })}>Whole page</button>
@@ -304,7 +309,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
           {alert}
         </div> : shown && thread(shown)}
       </PageBox></div>}
-      {view?.can_send && ready.length > 0 && !picking && !draft && <div className={`absolute bottom-4 z-20 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 flex-col items-center gap-2 ${open && beside ? 'left-[calc(50%-150px)]' : 'left-1/2'}`}>
+      {view?.can_send && ready.length > 0 && !picking && !draft && <div className={`absolute ${beside ? 'bottom-4' : 'bottom-20'} z-20 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 flex-col items-center gap-2 ${open && beside ? 'left-[calc(50%-150px)]' : 'left-1/2'}`}>
         {error && !shown && <p role="alert" className={`rounded-lg px-3 py-1.5 text-xs text-destructive ${floating}`}>{error}</p>}
         <div className={`flex items-center gap-2.5 rounded-full py-1.5 pl-3.5 pr-1.5 text-xs ${floating}`}>
           {ready.length > 1 ? `${ready.length} comments ready` : '1 comment ready'}
@@ -314,6 +319,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
       {open && !(picking && !beside) && <aside aria-label="Comments" className={`flex min-h-0 flex-col bg-background ${beside ? 'w-[300px] shrink-0 border-l border-border' : 'absolute inset-x-0 bottom-0 z-20 h-3/5 border-t border-border shadow-xl'}`}>
         <header className="flex shrink-0 items-center py-2 pl-4 pr-2">
           <h3 className="flex-1 text-sm font-semibold">Comments</h3>
+          {!picking && add}
           <button type="button" aria-label="Hide comments" onClick={() => setOpen(false)} className={iconButton}><X className="h-4 w-4" aria-hidden="true" /></button>
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3">

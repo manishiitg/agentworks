@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Users } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import api from '../services/api'
 import { useMobileViewport } from '../hooks/useMobileViewport'
 import { openAppPage } from '../utils/appNavigation'
@@ -58,21 +58,19 @@ export function DashboardShortLink({ code }: { code: string }) {
     openAppPage('/')
   }
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-background text-foreground">
+    <div className="relative flex h-[100dvh] flex-col bg-background text-foreground">
       {phone && (
-        <nav aria-label="Page navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">
+        <nav aria-label="Page navigation" className="absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 rounded-lg border border-border bg-popover shadow-lg">
           <button type="button" data-testid="mobile-report-back" onClick={goBackMobile} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </button>
         </nav>
       )}
-      {copy && <TeamArtifactCopy code={code} html={copy.html} header={buttons =>
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm">
-          <h1 className="min-w-0 truncate font-semibold">{copy.title}</h1>
-          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><Users aria-hidden="true" className="h-3.5 w-3.5" />{copy.shared_by ? `Shared with the Team by ${copy.shared_by}` : 'Shared with the Team'}</span>
-          {buttons && <span className="ml-auto flex shrink-0 items-center gap-2">{buttons}</span>}
-        </div>} />}
+      {copy && <>
+        <h1 className="sr-only">{copy.title} · Shared with the Team{copy.shared_by && ` by ${copy.shared_by}`}</h1>
+        <TeamArtifactCopy code={code} html={copy.html} />
+      </>}
       {copy ? null : failed
         ? <div role="alert" className="grid flex-1 place-items-center p-6 text-center text-sm">{removed ? 'This page was removed. Ask the person who shared it.' : owner ? `This artifact isn't shared with the Team. Ask ${owner} to press Share with Team next to its link.` : 'This link does not open a page you can use. It may have been removed, or you may need access.'}</div>
         : <div role="status" className="grid flex-1 place-items-center text-sm">Opening page…</div>}

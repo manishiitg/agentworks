@@ -113,12 +113,9 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
   const shown = items.filter(item => (kind === 'all' || item.kind === kind) && item.title.toLowerCase().includes(query.trim().toLowerCase()))
   const chosen = filters.find(filter => filter.key === kind)
   let group = ''
-  if (viewing) return <section aria-label={viewing.title} className={`${teamCard} flex h-full min-h-[70vh] flex-col`}>
-    <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Opening…</p>}><TeamArtifactCopy code={viewing.code} html={viewing.html} header={buttons => <div className="flex items-center gap-2">
-      <button type="button" aria-label="Back to Artifacts" onClick={() => setViewing(undefined)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4" /></button>
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{viewing.title}</h2>
-      {buttons}
-    </div>} /></Suspense>
+  if (viewing) return <section aria-label={viewing.title} className={`${teamCard} relative flex h-full min-h-[70vh] flex-col`}>
+    <button type="button" title="Back to Artifacts" aria-label="Back to Artifacts" onClick={() => setViewing(undefined)} className="absolute left-3 top-3 z-10 rounded-full border border-border bg-popover p-2 shadow-lg hover:bg-muted"><ArrowLeft className="h-4 w-4" /></button>
+    <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Opening…</p>}><TeamArtifactCopy code={viewing.code} html={viewing.html} /></Suspense>
   </section>
   return <div className="space-y-3">
     <section aria-label="Artifacts" className={teamCard}>

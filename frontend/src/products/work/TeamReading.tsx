@@ -89,7 +89,7 @@ export function ReadingStep({target,row}: {target:TeamTarget;row:TeamSetupSummar
           {problem}
           {row.for_you && row.done<row.total && <button type="button" className={primary} disabled={busy} onClick={()=>void request(true)}>Mark as read</button>}
         </header>
-        <Suspense fallback={<p role="status">Opening…</p>}><TeamArtifactCopy html={html} header={()=>null} /></Suspense>
+        <Suspense fallback={<p role="status">Opening…</p>}><TeamArtifactCopy html={html} /></Suspense>
       </div>
     </ModalPortal>}
   </>
