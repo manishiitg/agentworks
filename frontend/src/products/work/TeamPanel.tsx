@@ -194,9 +194,11 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      </div>}
     </div>
    })}
+   {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
+       way to create it here, never a second row after the files. */}
+   {!projectGroups.length&&onlineRow}
    {list?.footer}
    {files}
-   {onlineRow}
   </section>
  }
  return <section data-testid={TID.TEAM_PANEL} data-view={view} aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-2.5 text-[11px]':'space-y-2 text-sm'}`}>
