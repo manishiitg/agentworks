@@ -69,6 +69,8 @@ describe('WorkContextAccessFooter hook order', () => {
         await act(async () => root.render(<WorkContextAccessFooter {...baseProps} showTeam teamState={teamState} accessItems={[sampleItem]} />))
         if (kind === 'own_space') expect(host.textContent).toContain('Only you')
         else expect(host.textContent).toContain('Inline tabs')
+        // An older Team server sends no team_panel: the open Team row still has the ⚙ menu (owner, 19:43).
+        if (kind !== 'own_space') expect(host.querySelector('[aria-label="Team menu"]')).not.toBeNull()
         expect(host.textContent).not.toContain('Team panel')
       }
 
