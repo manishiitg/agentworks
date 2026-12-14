@@ -22,6 +22,8 @@ interface CommandSelectionDialogProps extends ComposerPickerProps, ComposerCatal
   onCreateCommand?: () => void
   onEditCommand?: (command: CommandDefinition) => void
   onDeleteCommand?: (command: CommandDefinition) => void
+  skillsOnly?: boolean
+  skillStatus?: string
   skillCommands?: CommandDefinition[]
 }
 
@@ -29,7 +31,7 @@ const EMPTY_SKILL_COMMANDS: CommandDefinition[] = []
 
 // Keep the picker flat: headings never consume a keyboard index and each
 // option retains its original command (including opaque skill selectors).
-function groupCommands(commands: CommandDefinition[], skills: CommandDefinition[]) {
+function groupCommands(commands: CommandDefinition[], skills: CommandDefinition[], skillsOnly = false) {
   const controls: CommandDefinition[] = []
   const personal: CommandDefinition[] = []
   const plugins = new Map<string, CommandDefinition[]>()
@@ -55,7 +57,7 @@ function groupCommands(commands: CommandDefinition[], skills: CommandDefinition[
     for (const cmd of items) rows.push({ cmd, heading })
   }
   append(controls, 'AgentWorks')
-  append(personal, 'Your commands')
+  append(personal, skillsOnly ? 'Your skills' : 'Your commands')
   for (const items of plugins.values()) append(items, items[0].skillGroup?.name)
   append(browse)
   return rows
@@ -75,8 +77,9 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   onCreateCommand,
   onEditCommand,
   onDeleteCommand, inputRef, listId, onActiveOptionChange,
-  nativeGoalSupported = false, nativePlanSupported = false, standalone = false, onSearchQueryChange, triggerRef, commands, skillCommands = EMPTY_SKILL_COMMANDS
+  nativeGoalSupported = false, nativePlanSupported = false, standalone = false, onSearchQueryChange, triggerRef, commands: suppliedCommands, skillsOnly, skillStatus, skillCommands = EMPTY_SKILL_COMMANDS
 }) => {
+  const commands = skillsOnly ? EMPTY_SKILL_COMMANDS : suppliedCommands
   const [selectedIndex, setSelectedIndex] = useState(0)
   const revision = useSyncExternalStore(subscribeCommands, getCommandRevision)
   const generatedId = useId()
@@ -101,7 +104,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
     const allCommands = getComposerCommands({ commands, nativeGoalSupported, nativePlanSupported, agentProfileId, modeCategory, workshopMode, canWriteWorkflow })
 
     if (!searchQuery.trim()) {
-      return { filteredCommands: groupCommands(allCommands, skillCommands), initialIndex: 0 }
+      return { filteredCommands: groupCommands(allCommands, skillCommands, skillsOnly), initialIndex: 0 }
     }
 
     const query = searchQuery.toLowerCase().trim()
@@ -128,10 +131,10 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
     })
 
     // Keep Enter on the best search match even when its section comes later.
-    const rows = groupCommands(filtered, skillCommands)
+    const rows = groupCommands(filtered, skillCommands, skillsOnly)
     const initialIndex = filtered.length ? rows.findIndex(row => row.cmd === filtered[0]) : 0
     return { filteredCommands: rows, initialIndex }
-  }, [nativeGoalSupported, nativePlanSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands])
+  }, [nativeGoalSupported, nativePlanSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands, skillsOnly])
 
   useEffect(() => { setSelectedIndex(initialIndex) }, [searchQuery, isOpen, filteredCommands, initialIndex])
   useEffect(() => {
@@ -221,12 +224,12 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
         ref={listRef}
         id={optionListId}
         role="listbox"
-        aria-label="Commands"
+        aria-label={skillsOnly ? 'Skills' : 'Commands'}
         className="overflow-y-auto max-h-96"
       >
         {filteredCommands.length === 0 ? (
           <div className="px-3 py-4 text-center text-muted-foreground text-sm">
-            {searchQuery ? 'No commands found' : 'No commands available'}
+            {skillsOnly ? skillStatus || (searchQuery ? 'No skills found' : 'No skills available') : searchQuery ? 'No commands found' : 'No commands available'}
           </div>
         ) : (
           filteredCommands.map(({ cmd, heading }, index) => (
