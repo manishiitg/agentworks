@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "CrewPeopleAction": {
+      "additionalProperties": false,
+      "properties": {
+        "danger": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/CrewPeopleMoveLevel"
+        }
+      },
+      "required": [
+        "level",
+        "label"
+      ],
+      "type": "object"
+    },
     "CrewPeopleChange": {
       "additionalProperties": false,
       "properties": {
@@ -9,7 +28,16 @@
         "level": {
           "$ref": "#/$defs/CrewPeopleMoveLevel"
         },
+        "locked_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "person": {
+          "type": "string"
+        },
+        "team": {
           "type": "string"
         }
       },
@@ -22,7 +50,12 @@
     "CrewPeopleMoveLevel": {
       "enum": [
         "works",
-        "none"
+        "none",
+        "co_owner",
+        "member",
+        "team_add",
+        "team_remove",
+        "files"
       ],
       "title": "CrewPeopleMoveLevel",
       "type": "string"
@@ -30,8 +63,11 @@
     "CrewPeoplePerson": {
       "additionalProperties": false,
       "properties": {
-        "action": {
-          "type": "string"
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/CrewPeopleAction"
+          },
+          "type": "array"
         },
         "avatar_color": {
           "type": "string"
@@ -48,6 +84,12 @@
         "invited": {
           "type": "boolean"
         },
+        "locked_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "name": {
           "type": "string"
         },
@@ -56,6 +98,14 @@
         },
         "owner": {
           "type": "boolean"
+        },
+        "role": {
+          "enum": [
+            "owner",
+            "co_owner",
+            "member"
+          ],
+          "type": "string"
         },
         "user_id": {
           "type": "string"
@@ -66,7 +116,8 @@
       },
       "required": [
         "user_id",
-        "name"
+        "name",
+        "role"
       ],
       "type": "object"
     },
@@ -94,9 +145,42 @@
       },
       "type": "object"
     },
+    "CrewPeopleTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "can_remove": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "people": {
+          "type": "integer"
+        },
+        "team_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "team_id",
+        "name",
+        "owner",
+        "people"
+      ],
+      "type": "object"
+    },
     "CrewPeopleView": {
       "additionalProperties": false,
       "properties": {
+        "always_locked": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "blocked": {
           "type": "string"
         },
@@ -126,8 +210,20 @@
           },
           "type": "array"
         },
+        "team_choices": {
+          "items": {
+            "$ref": "#/$defs/CrewPeopleTeam"
+          },
+          "type": "array"
+        },
         "team_on": {
           "type": "boolean"
+        },
+        "teams": {
+          "items": {
+            "$ref": "#/$defs/CrewPeopleTeam"
+          },
+          "type": "array"
         }
       },
       "required": [

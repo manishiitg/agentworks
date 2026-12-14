@@ -15,7 +15,7 @@ import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { useLocalFileDevices } from './codeLocalFiles'
 import { ConnectServerForm } from '../../components/providers/ProvidersOverview'
 import { MachineServerPicker } from './MachineServerPicker'
-import { AskButton, teamCard } from './TeamTab'
+import { AskButton, OnlinePeople, teamCard } from './TeamTab'
 import { ShareCrew } from './ShareCrew'
 import { CrewDashboardsTab } from './CrewDashboardsTab'
 import { RemoteControlPhoneQr } from './RemoteControlPhoneQr'
@@ -594,7 +594,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
         turns the Team on through the Mac while Mac online is off. */}
     {!(here && needsServer) && shown === 'team' && <section role="tabpanel" id={`crew-access-panel-${projectId}-team`} aria-labelledby={`crew-access-${projectId}-team`} className={flushTeamPage ? '' : 'space-y-3'}>
       {/* An online project opens the regular Team page (owner, 11 Dec); its People tab is who can use and change it. */}
-      <ShareCrew projectId={projectId} workspacePath={workspacePath} people={status.access_co_owners && workspacePath ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly /> : undefined} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />
+      <ShareCrew projectId={projectId} workspacePath={workspacePath} people={status.access_co_owners ? <OnlinePeople projectId={projectId} /> : undefined} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />
     </section>}
     {status.access_laptop && shown !== 'mac' && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}

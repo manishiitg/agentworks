@@ -135,7 +135,7 @@ func (out *crewTeamTabReply) changeOnMac(project string) {
 func setCrewPeopleViewChangeOnMac(view *crewPeopleView, project string) {
 	view.ChangeOnMac, view.CanAdd = crewChangeOnMacLine(project), false
 	for i := range view.People {
-		view.People[i].Action = ""
+		view.People[i].Actions = nil
 	}
 }
 
