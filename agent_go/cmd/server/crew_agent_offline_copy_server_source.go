@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -174,7 +175,7 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
+	f, base, size, err := openCrewOfflineJournal(path)
 	if err != nil {
 		return err
 	}
@@ -182,22 +183,31 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	rewind := crewOfflineRewindPending(record)
 	for _, target := range copies {
 		stage = "delta_commit"
-		if err := target.write(ctx, f, crewOfflineBinding{Provider: "agentworks", Session: record.SessionID, Attachment: record.ConversationID}, rewind); err != nil {
+		if err := target.write(ctx, f, base, size, crewOfflineBinding{Provider: "agentworks", Session: record.SessionID, Attachment: record.ConversationID}, rewind); err != nil {
+			var behind crewOfflineBehindError
+			if errors.As(err, &behind) {
+				// A copy needs bytes the server no longer keeps (#7895): every copy resets on the next turn.
+				log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=copy_behind reason=%s base=%d journal_end=%d", target.project, target.agent, session, behind.reason, base, size)
+				if e := markCrewOfflineReset(record, behind.reason); e != nil {
+					return e
+				}
+			}
 			return fmt.Errorf("copy for team %s: %w", target.project, err)
 		}
 	}
 	if rewind {
 		clearCrewOfflineRewind(record)
 	}
+	f.Close()
+	// Every copy now has the whole journal: keep only the tail (#7895).
+	if e := trimCrewOfflineJournal(path, size, record.ConversationKey, "confirmed"); e != nil {
+		log.Printf("[AGENT_OFFLINE_COPY] project=%s session=%s event=journal_trim_failed reason=%s", project, session, crewOfflineErrorReason(e))
+	}
 	return nil
 }
 
 // write brings this copy up to the journal, checking before every commit that it may still be kept.
-func (c crewOfflineServerCopy) write(ctx context.Context, f *os.File, b crewOfflineBinding, reset bool) error {
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
+func (c crewOfflineServerCopy) write(ctx context.Context, f *os.File, base, size int64, b crewOfflineBinding, reset bool) error {
 	dir, err := crewOfflineWritableDirectory(c.project, c.agent)
 	if err != nil {
 		return err
@@ -239,21 +249,28 @@ func (c crewOfflineServerCopy) write(ctx context.Context, f *os.File, b crewOffl
 			mu.Unlock()
 			return e
 		}
-		if h.Offset > st.Size() {
+		behind := ""
+		switch got, e := crewOfflineTailHashAt(f, base, h.Offset); {
+		case h.Offset > size:
+			behind = "server_ahead_of_journal"
+		case errors.Is(e, errCrewOfflineCopyBehind):
+			behind = "server_behind_local_tail"
+		case e != nil:
 			mu.Unlock()
-			return fmt.Errorf("source journal shrank")
+			return e
+		case got != h.TailHash:
+			behind = "tail_mismatch"
 		}
-		got, e := crewOfflineFileTailHash(f, h.Offset)
-		if e != nil || got != h.TailHash {
+		if behind != "" {
 			mu.Unlock()
-			return fmt.Errorf("source journal prefix changed")
+			return crewOfflineBehindError{behind}
 		}
-		if h.Offset == st.Size() {
+		if h.Offset == size {
 			mu.Unlock()
 			break
 		}
-		data := make([]byte, min(int64(crewOfflineDeltaLimit), st.Size()-h.Offset))
-		_, e = f.ReadAt(data, h.Offset)
+		data := make([]byte, min(int64(crewOfflineDeltaLimit), size-h.Offset))
+		_, e = f.ReadAt(data, h.Offset-base)
 		if e != nil {
 			mu.Unlock()
 			return e
@@ -266,7 +283,7 @@ func (c crewOfflineServerCopy) write(ctx context.Context, f *os.File, b crewOffl
 		data = data[:end]
 		version, e := chunkReader(bytes.NewReader(data), int64(len(data)), false, func(id string, data []byte) error { return putChunk(filepath.Join(dir, "chunks"), id, data) })
 		if e == nil {
-			_, e = commitCrewOfflineDelta(c.project, c.agent, dir, h, crewOfflineDelta{crewOfflineBinding: b, BaseRevision: h.Revision, Offset: h.Offset, PreviousTailHash: h.TailHash, Delta: version, SourceSize: st.Size()})
+			_, e = commitCrewOfflineDelta(c.project, c.agent, dir, h, crewOfflineDelta{crewOfflineBinding: b, BaseRevision: h.Revision, Offset: h.Offset, PreviousTailHash: h.TailHash, Delta: version, SourceSize: size})
 		}
 		mu.Unlock()
 		if e != nil {

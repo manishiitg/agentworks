@@ -674,6 +674,9 @@ func crewOfflineAppJournalWithStampAndRawSliceDigest(roots crewroot.Roots, recor
 }
 
 func crewOfflineAppAppendTail(path, conversationKey string, tail []byte) error {
+	lock := crewOfflineJournalLock(filepath.Dir(path)) // a trim must not drop bytes appended meanwhile (#7895)
+	lock.Lock()
+	defer lock.Unlock()
 	f, err := openCrewOfflineAppAppend(path)
 	if err != nil {
 		return err
@@ -694,7 +697,7 @@ func crewOfflineAppAppendTail(path, conversationKey string, tail []byte) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("[AGENT_OFFLINE_COPY] key=%s event=append bytes=%d journal_bytes=%d", conversationKey, len(tail), st.Size())
+	log.Printf("[AGENT_OFFLINE_COPY] key=%s event=append bytes=%d kept_bytes=%d", conversationKey, len(tail), st.Size())
 	return nil
 }
 

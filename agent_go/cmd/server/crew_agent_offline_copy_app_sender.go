@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -424,22 +422,31 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 			return err
 		}
 	}
-	file, err := os.Open(path)
+	file, journalBase, sourceSize, err := openCrewOfflineJournal(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	sourceSize := info.Size()
 	stage = "cursor_prefix"
-	if status.Offset < 0 || status.Offset > sourceSize {
-		return fmt.Errorf("source cursor exceeds its journal")
+	// The Mac keeps only the 4 KB before the server's cursor plus unsent bytes (#7895). A cursor outside that, or a
+	// copy that no longer matches, resets the server's copy on the next sync, the same way edit-and-resend does.
+	behind := ""
+	switch got, e := crewOfflineTailHashAt(file, journalBase, status.Offset); {
+	case status.Offset > sourceSize:
+		behind = "server_ahead_of_journal"
+	case errors.Is(e, errCrewOfflineCopyBehind):
+		behind = "server_behind_local_tail"
+	case e != nil:
+		return e
+	case got != status.TailHash:
+		behind = "tail_mismatch"
 	}
-	if got, err := crewOfflineFileTailHash(file, status.Offset); err != nil || got != status.TailHash {
-		return fmt.Errorf("source journal prefix changed")
+	if behind != "" {
+		log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=copy_behind reason=%s server_offset=%d base=%d journal_end=%d", pair.PeerProjectID, status.Agent, session, behind, status.Offset, journalBase, sourceSize)
+		if err = markCrewOfflineReset(record, behind); err != nil {
+			return err
+		}
+		return errCrewOfflineCopyBehind
 	}
 	cursor := status.crewOfflineCursor
 	route := base + "/agents/" + url.PathEscape(status.Agent) + "/offline-copy/"
@@ -449,7 +456,7 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 		}
 		n := min(int64(crewOfflineDeltaLimit), sourceSize-cursor.Offset)
 		data := make([]byte, n)
-		if _, err = file.ReadAt(data, cursor.Offset); err != nil {
+		if _, err = file.ReadAt(data, cursor.Offset-journalBase); err != nil {
 			return err
 		}
 		// The portable writer always emits whole rows. Never split a JSON object.
@@ -464,7 +471,7 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 			return e
 		}
 		stage = "delta_receipt"
-		wantHash, e := crewOfflineFileTailHash(file, cursor.Offset+int64(len(data)))
+		wantHash, e := crewOfflineTailHashAt(file, journalBase, cursor.Offset+int64(len(data)))
 		if e != nil || ack.Offset != cursor.Offset+int64(len(data)) || ack.Revision != cursor.Revision+1 || ack.TailHash != wantHash {
 			return fmt.Errorf("source acknowledgement changed")
 		}
@@ -474,24 +481,16 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 			return err
 		}
 	}
+	file.Close()
+	if e := trimCrewOfflineJournal(path, cursor.Offset, record.ConversationKey, "confirmed"); e != nil {
+		log.Printf("[AGENT_OFFLINE_COPY] session=%s event=journal_trim_failed reason=%s", session, crewOfflineErrorReason(e))
+	}
 	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=synced revision=%d offset=%d unchanged=%t", pair.PeerProjectID, status.Agent, session, cursor.Revision, cursor.Offset, unchanged)
 	if source.machine {
 		return nil // answers given to the copy are not brought back to a machine's chat
 	}
 	stage = "handback"
 	return syncCrewOfflineAppReturnsLazy(ctx, user, connection, route, record, loadHistory)
-}
-
-func crewOfflineFileTailHash(file *os.File, offset int64) (string, error) {
-	start := max(int64(0), offset-4096)
-	raw := make([]byte, offset-start)
-	if len(raw) > 0 {
-		if _, err := file.ReadAt(raw, start); err != nil {
-			return "", err
-		}
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 func sendCrewOfflineAppDelta(ctx context.Context, user string, c desktopConnection, route string, b crewOfflineBinding, cursor crewOfflineCursor, sourceSize int64, data []byte) (crewOfflineCursor, error) {

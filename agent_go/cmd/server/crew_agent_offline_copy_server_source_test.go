@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,47 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	if err != nil || appended.Revision != first.Revision+1 || appended.Offset <= first.Offset || appended.Batches[0].Hash != first.Batches[0].Hash {
 		t.Fatal("not an appended delta", err)
 	}
+	// #7895: once every copy has the journal, the source keeps only the 4 KB before the confirmed offset.
+	journal := crewOfflineSourceJournalDir(record)
+	history = append(history, message(llmtypes.ChatMessageTypeAI, strings.Repeat("long answer ", 1200)))
+	persist("owner")
+	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err != nil {
+		t.Fatal("large append", err)
+	}
+	long, err := readCrewOfflineHistory(dir, binding)
+	kept, _ := os.Stat(filepath.Join(journal, "messages.jsonl"))
+	base, _ := crewOfflineJournalBase(journal)
+	if err != nil || kept == nil || kept.Size() != crewOfflineTailKeep || base != long.Offset-crewOfflineTailKeep {
+		t.Fatal("journal not trimmed to the confirmed tail", err, base)
+	}
+	history = append(history, message(llmtypes.ChatMessageTypeHuman, "after trim"))
+	persist("owner")
+	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err != nil {
+		t.Fatal("append after trim", err)
+	}
+	if after, err := readCrewOfflineHistory(dir, binding); err != nil || after.Revision != long.Revision+1 || after.Offset != after.SourceSize {
+		t.Fatal("trimmed journal did not keep appending", err)
+	}
+	// A copy that needs bytes before the kept tail (restored from a backup) resets and gets the chat again.
+	if err := resetCrewOfflineCopy("alpha", id, dir, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); !errors.Is(err, errCrewOfflineCopyBehind) || !crewOfflineRewindPending(record) {
+		t.Fatal("server behind the kept tail must mark a reset", err)
+	}
+	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err != nil {
+		t.Fatal("reset upload", err)
+	}
+	appended, err = readCrewOfflineHistory(dir, binding)
+	projected.Reset()
+	for _, batch := range appended.Batches {
+		if err := assembleChunked(filepath.Join(dir, "chunks"), batch, &projected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err != nil || appended.Offset != appended.SourceSize || crewOfflineRewindPending(record) || !bytes.Contains(projected.Bytes(), []byte("source question")) || !bytes.Contains(projected.Bytes(), []byte("after trim")) {
+		t.Fatal("reset did not upload the whole chat again", err)
+	}
 	persist("other")
 	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err == nil {
 		t.Fatal("foreign history imported")
@@ -169,6 +211,24 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	afterReceipt, err := readCrewOfflineHistory(dir, binding)
 	if err != nil || afterReceipt.Revision != appended.Revision {
 		t.Fatal("handback required upload selection", err)
+	}
+	// A deleted chat's journal goes with it; a week-old folder of a conversation no chat has is swept.
+	orphan := filepath.Join(filepath.Dir(filepath.Dir(journal)), "conversation-deleted-earlier", "0123456789abcdef")
+	if err := os.MkdirAll(orphan, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, "messages.jsonl"), []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _, _ := sweepCrewOfflineSourceJournals(ctx, "alpha", time.Now().Add(crewOfflineOrphanAge+time.Hour)); removed != 1 {
+		t.Fatal("orphan journal not swept", removed)
+	}
+	if _, err := os.Stat(filepath.Dir(orphan)); !os.IsNotExist(err) || !crewChatHasTeamCopy(record) {
+		t.Fatal("sweep removed the wrong folder", err)
+	}
+	removeCrewOfflineSourceJournals([]ProductConversationRecord{record})
+	if crewChatHasTeamCopy(record) {
+		t.Fatal("deleted chat kept its journal")
 	}
 
 }

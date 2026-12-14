@@ -880,6 +880,30 @@ func (store productConversationRegistryStore) removeSlot(ctx context.Context, us
 	return records, nil
 }
 
+// conversationIDs is every conversation the person's saved chats hold, live or earlier (#7895: a source journal
+// folder whose conversation is in none of them belongs to a deleted chat).
+func (store productConversationRegistryStore) conversationIDs(ctx context.Context, userID string) (map[string]bool, error) {
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	defer mutex.RUnlock()
+	document, err := store.sharedDocument(ctx, path) // read only: no clone
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
+	for _, record := range document.Entries {
+		ids[record.ConversationID] = true
+	}
+	for _, records := range document.Previous {
+		for _, record := range records {
+			ids[record.ConversationID] = true
+		}
+	}
+	delete(ids, "")
+	return ids, nil
+}
+
 // liveSessionIDs is every session a profile's slots currently point at — its
 // main chat and any isolated ones (a check-in, a second phone).
 func (store productConversationRegistryStore) liveSessionIDs(ctx context.Context, userID, profileID string) (map[string]bool, error) {
