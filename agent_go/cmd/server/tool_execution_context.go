@@ -193,6 +193,11 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 			}
 			api.lastQueryMu.RUnlock()
 		}
+		// A warm session can receive a teammate's message after registration.
+		if IsLocalMode() && macBrainTool(tool) && (readOnly || dataCaller != copy.UserID || !macBrainOwnerTurn(activeReq)) {
+			log.Printf("[BRAIN_PROXY] event=refused tool=%s reason=not_owner_turn", tool)
+			return nil, fmt.Errorf("Use Brain from your own project chat")
+		}
 		turnRefs := activeReq.authorizedWorkflowContextReadPaths
 		if len(turnRefs) == 0 {
 			turnRefs = activeReq.WorkflowContextPaths
