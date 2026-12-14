@@ -356,7 +356,7 @@ trim_gocache "$GOCACHE" "${NIGHTLY_GOCACHE_MAX_MIB:-2048}" "${NIGHTLY_GOCACHE_TA
 cd "$WORK/repo/agent_go"
 
 # One package split into NIGHTLY_SHARDS test processes that run side by side (#7986): the package is compiled once,
-# its top-level tests are split by the previous run's times, and each shard gets its own HOME, TMPDIR and test root.
+# its top-level tests are split by the previous run's times, and each shard gets its own HOME and test root.
 # The shard outputs are joined into one go test -json stream, so the report and diff are unchanged.
 run_sharded() {
   local pkg="$1" shards="$2" import_path short i pids=() rc
@@ -372,11 +372,13 @@ run_sharded() {
   : >"$WORK/shards.tsv"
   for ((i = 0; i < shards; i++)); do
     [[ -s "$WORK/shards/shard-$i.run" ]] || continue
-    mkdir -p "$WORK/shard-$i/home" "$WORK/shard-$i/tmp" "$WORK/shard-$i/linux-test-root"
+    # TMPDIR stays the system /tmp, as in an unsharded run: tests that bind Unix sockets under t.TempDir() (SSH
+    # tunnels, agent sockets, tmux) need its short paths, and every t.TempDir() is unique anyway.
+    mkdir -p "$WORK/shard-$i/home" "$WORK/shard-$i/linux-test-root"
     (
       start="$(date +%s)" shard_rc=0
       cd "$pkg"
-      HOME="$WORK/shard-$i/home" TMPDIR="$WORK/shard-$i/tmp" AGENTWORKS_LINUX_TEST_ROOT="$WORK/shard-$i/linux-test-root" \
+      HOME="$WORK/shard-$i/home" AGENTWORKS_LINUX_TEST_ROOT="$WORK/shard-$i/linux-test-root" \
         go tool test2json -t -p "$import_path" "$WORK/pkg.test" -test.v=test2json -test.count=1 -test.timeout "$TIMEOUT" \
         -test.parallel "${NIGHTLY_GO_TEST_PARALLEL:-2}" -test.run "$(cat "$WORK/shards/shard-$i.run")" \
         >"$WORK/shard-$i.jsonl" 2>"$WORK/shard-$i.stderr" || shard_rc=$?
