@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { reportClientEvent } from '../../services/clientEvents'
+import { sidebarStatus } from '../../products/work/sidebarRead'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Cog, Pin } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentProfileSideChat } from '../../services/api-types'
-import { listProjectSideChats } from '../../products/work/sideChatListCache'
+import { sidebarChats } from './sidebarChats'
+import { admitted, reading, unavailable, SidebarListNotice, useSidebarIdentity, type SidebarList } from './sidebarData'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { agentSetupForTab, useTeamTabs } from '../../products/work/teamApi'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useChatStore } from '../../stores/useChatStore'
@@ -31,6 +37,7 @@ type ThreadItem = {
   id: string
   projectId: string
   projectName: string
+  connection?: string
   chat: AgentProfileSideChat
   name: string
   relation?: ThreadRelation
@@ -85,30 +92,37 @@ function writePinnedThreads(scope: string, ids: string[]) {
   } catch { /* ignore storage quota errors */ }
 }
 
-export function SidebarThreadsView({
-  projects,
-  scope,
-  switchControl,
-}: {
-  projects: ReadonlyArray<{ id: string; name: string; connection?: { id: string } }>
-  scope: string
-  switchControl?: ReactNode
-}) {
+type ThreadProject = { id: string; name: string; connection?: { id: string } }
+type ThreadsProps = { projects: ReadonlyArray<ThreadProject>; scope: string; switchControl?: ReactNode }
+const sourceKey = (project: ThreadProject) => JSON.stringify([project.id, project.connection?.id])
+
+export function SidebarThreadsView(props: ThreadsProps) {
+  const identity = useSidebarIdentity()
+  return <ThreadLists key={JSON.stringify([identity, props.scope, getRawActiveWorkspaceId()])} {...props} />
+}
+
+function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
   const teamByProject = useTeamTabs(projects.map(project => ({ id: project.id, connectionId: project.connection?.id })))
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => readPinnedThreads(scope))
   const [reload, setReload] = useState(0)
-  const [loaded, setLoaded] = useState<{ identity: number; byProject: Record<string, AgentProfileSideChat[]>; loading: boolean; error: boolean }>(() => ({
-    identity: captureChatIdentity(),
-    byProject: {},
-    loading: projects.length > 0,
-    error: false,
-  }))
+  type Threads = SidebarList<AgentProfileSideChat>
+  const [loaded, setLoaded] = useState<Record<string, Threads>>({})
+  const lastFailure = useRef(new Map<string, string>())
+  const projectKey = JSON.stringify(projects.map(sourceKey))
+  const ambiguous = useMemo(() => {
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const { id } of projects) {
+      if (seen.has(id)) duplicates.add(id)
+      seen.add(id)
+    }
+    return duplicates
+  }, [projects])
+  const lists = projects.map(project => loaded[sourceKey(project)] ?? reading<AgentProfileSideChat>())
+  const loading = lists.some(list => list.state === 'loading')
+  const failed = lists.some(list => list.state === 'failed' || list.state === 'revoked')
+  const revoked = lists.some(list => list.state === 'revoked')
 
-  useEffect(() => {
-    setPinnedIds(readPinnedThreads(scope))
-  }, [scope])
-
-  const projectKey = projects.map(project => project.id).join(',')
   useLiveRefetch(() => setReload(value => value + 1), {
     kinds: ['sessions', 'crew_panel'],
     fallbackMs: 60_000,
@@ -117,34 +131,28 @@ export function SidebarThreadsView({
   })
 
   useEffect(() => {
-    const ids = projectKey ? projectKey.split(',') : []
+    const keys: string[] = JSON.parse(projectKey)
     const identity = captureChatIdentity()
-    if (ids.length === 0) {
-      setLoaded({ identity, byProject: {}, loading: false, error: false })
-      return
-    }
     let cancelled = false
-    setLoaded(previous => ({
-      identity,
-      byProject: previous.identity === identity ? previous.byProject : {},
-      loading: previous.identity !== identity || Object.keys(previous.byProject).length === 0,
-      error: false,
-    }))
-    void Promise.allSettled(ids.map(async id => ({ id, rows: await listProjectSideChats('work', id, true, reload > 0) }))).then(results => {
-      if (cancelled || !isChatIdentityCurrent(identity)) return
-      const next: Record<string, AgentProfileSideChat[]> = {}
-      let okCount = 0
-      for (const result of results) {
-        if (result.status === 'fulfilled') {
-          next[result.value.id] = result.value.rows
-          okCount += 1
+    // Settle each project independently: a slow connection cannot delay a
+    // refusal or clear a successful result from another project.
+    setLoaded(previous => Object.fromEntries(keys.map(key => [key, reading(previous[key])])))
+    for (const key of keys) {
+      const [id, connection] = JSON.parse(key) as [string, string | null]
+      const finish = (update: (previous: Threads) => Threads, reason = '') => {
+        if (cancelled || !isChatIdentityCurrent(identity)) return
+        if ((lastFailure.current.get(key) ?? '') !== reason) {
+          if (reason) lastFailure.current.set(key, reason)
+          else lastFailure.current.delete(key)
+          reportClientEvent('project_menu_listed', { project: id, detail: reason ? `threads=failed,reason=${reason}` : 'threads=recovered' })
         }
+        setLoaded(previous => ({ ...previous, [key]: update(previous[key]) }))
       }
-      setLoaded(previous => {
-        const merged = okCount > 0 ? next : previous.identity === identity ? previous.byProject : {}
-        return { identity, byProject: merged, loading: false, error: okCount === 0 && Object.keys(merged).length === 0 }
-      })
-    })
+      void sidebarChats(id, connection ?? undefined, reload > 0).then(
+        rows => finish(() => admitted(rows)),
+        error => finish(previous => unavailable(previous, error), String(sidebarStatus(error) || 'network')),
+      )
+    }
     return () => { cancelled = true }
   }, [projectKey, reload])
 
@@ -168,16 +176,17 @@ export function SidebarThreadsView({
   }
 
   const threads = useMemo<ThreadItem[]>(() => {
-    const currentByProject = isChatIdentityCurrent(loaded.identity) ? loaded.byProject : {}
     const sessionById = new Map(sessions.map(session => [session.session_id, session]))
     const list: ThreadItem[] = []
     for (const project of projects) {
-      const rows = currentByProject[project.id] || []
+      const connection = project.connection?.id
+      const here = !connection || connection === getRawActiveWorkspaceId()
+      const rows = loaded[sourceKey(project)]?.rows ?? []
       const byKey = new Map(rows.map(chat => [chat.conversation_key, chat]))
       for (const chat of rows) {
         if (chat.can_write === false) continue
-        const id = `${project.id}:${chat.conversation_key}`
-        const session = chat.session_id ? sessionById.get(chat.session_id) : undefined
+        const id = here ? `${project.id}:${chat.conversation_key}` : JSON.stringify([connection, project.id, chat.conversation_key])
+        const session = here && chat.session_id ? sessionById.get(chat.session_id) : undefined
         const status: ThreadStatus = session && runtimeNeedsUserInput(session)
           ? 'waiting'
           : session && hasActiveSessionWork(session)
@@ -191,6 +200,7 @@ export function SidebarThreadsView({
           id,
           projectId: project.id,
           projectName: project.name,
+          connection,
           chat,
           name: chat.name || 'Agent',
           relation: resolveThreadRelation(chat, byKey),
@@ -204,6 +214,11 @@ export function SidebarThreadsView({
   }, [loaded, projects, sessions, pinnedSet])
 
   const openThread = (item: ThreadItem) => {
+    if (item.connection && (item.connection !== getRawActiveWorkspaceId() || remoteProjectConnection(item.projectId))) {
+      const agent = item.chat.is_default_agent ? undefined : workConversationAgent(item.chat.conversation_key)
+      openProjectInPlace(item.connection, { surface: 'work', id: item.projectId, agent }, 'left_menu_chat')
+      return
+    }
     const existing = Object.values(useChatStore.getState().chatTabs).find(tab =>
       matchesWorkConversation(tab, 'work', item.projectId, item.chat.conversation_key),
     )
@@ -217,7 +232,7 @@ export function SidebarThreadsView({
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
 
-  if (loaded.loading) {
+  if (loading && !failed && !threads.length) {
     return <div aria-label="Loading threads" className="space-y-1.5 px-1 py-2">
       {switchControl && <div className="flex items-center justify-between px-1 pb-0.5"><span className="text-[11px] font-medium text-muted-foreground">Threads</span>{switchControl}</div>}
       <div className="h-10 animate-pulse rounded-lg bg-muted" />
@@ -226,11 +241,11 @@ export function SidebarThreadsView({
     </div>
   }
 
-  if (loaded.error) {
+  if (failed && !threads.length) {
     return <div className="space-y-1.5">
       {switchControl && <div className="flex items-center justify-between px-2 pt-2"><span className="text-[11px] font-medium text-muted-foreground">Threads</span>{switchControl}</div>}
       <div role="alert" className="mx-1 my-2 rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
-        <p className="font-medium text-foreground">Couldn’t load recent threads</p>
+        <p className="font-medium text-foreground">{revoked ? 'Access unavailable for some threads' : 'Couldn’t load recent threads'}</p>
         <p className="mt-0.5">Try again or switch back to Projects.</p>
         <button type="button" onClick={() => setReload(value => value + 1)}
           className="mt-2 rounded-md border border-border bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -259,7 +274,8 @@ export function SidebarThreadsView({
 
   const renderRow = (item: ThreadItem) => {
     const isPinned = pinnedSet.has(item.id)
-    const isActive = selectedProjectId === item.projectId && activeTabMeta.projectId === item.projectId && activeTabMeta.conversationKey === item.chat.conversation_key
+    const samePlace = !item.connection || item.connection === (remoteProjectConnection(item.projectId) ?? getRawActiveWorkspaceId())
+    const isActive = samePlace && selectedProjectId === item.projectId && activeTabMeta.projectId === item.projectId && activeTabMeta.conversationKey === item.chat.conversation_key
     const age = shortAgo(item.lastMessageAt)
     const statusSuffix = item.status === 'waiting' ? ' · Needs you' : ''
     const relationTooltip = item.relation
@@ -268,7 +284,7 @@ export function SidebarThreadsView({
         : (item.relation.parentName ? ` · Child of ${item.relation.parentName}` : ' · Child')
       : ''
     const subtitleTitle = `${item.projectName}${relationTooltip}${statusSuffix}`
-    const team = teamByProject[item.projectId]
+    const team = ambiguous.has(item.projectId) ? undefined : teamByProject[item.projectId]
     const rawSetup = team ? agentSetupForTab(team, item.chat.conversation_key, !!item.chat.is_default_agent, item.chat.can_write !== false) : undefined
     const setup = rawSetup ? { ...rawSetup, reach: '' as const } : undefined
     return <div key={item.id} {...agentRowThemeProps(item.status === 'idle' ? null : item.status, isActive)} className={`group/thread relative flex items-start gap-0.5 rounded-lg py-0.5 ${isActive ? 'bg-card shadow-[0_1px_2px_hsl(var(--shadow-color)/0.08)] ring-1 ring-inset ring-border/75' : 'hover:bg-muted'}`}>
@@ -313,6 +329,7 @@ export function SidebarThreadsView({
   }
 
   return <div aria-label="Threads" className="space-y-2">
+    {failed && <SidebarListNotice lists={lists} retry={() => setReload(value => value + 1)} />}
     {pinned.length > 0 && <section aria-label="Pinned threads" className="space-y-0.5">
       <div className="flex items-center justify-between px-2 pb-0.5 pt-2">
         <h2 className="text-[11px] font-medium text-muted-foreground">Pinned</h2>

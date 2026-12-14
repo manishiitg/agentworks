@@ -1,3 +1,4 @@
+import { sidebarTransient } from './sidebarRead'
 import type { AvatarFields } from '../../components/ui/Avatar'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
@@ -880,7 +881,7 @@ export async function linkedAgentProjects(projectId: string, workspace = getRawA
   return seen.projects.map(online => ({ online, connection: binding.connection }))
 }
 
-export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
+export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId(), previous: AgentProfileSideChat[] = []): Promise<AgentProfileSideChat[]> {
   const projects = await linkedAgentProjects(projectId, workspace)
   const headers = { Authorization: `Bearer ${getAuthToken() || ''}` }
   const out: AgentProfileSideChat[] = []
@@ -888,14 +889,25 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connection)}`
     // The project's own requests (attaching a file, listing its files for @) go to that server too (#4504).
     registerRemoteProject(online.project_id, connection)
-    const response = await fetch(`${base}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(online.project_id)}`, { headers })
-    if (response.status >= 500) throw new Error('This project’s server can’t be reached.')
-    if (!response.ok) continue
-    const rows = await response.json() as AgentProfileSideChat[]
+    // A refusal for one project must survive a later project's outage.
+    // Retain only rows still admitted by this exact binding and project.
+    if (!online.can_make_agents) continue
+    let rows: AgentProfileSideChat[]
+    try {
+      const response = await fetch(`${base}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(online.project_id)}`, { headers })
+      if (!response.ok) throw response
+      rows = await response.json()
+      if (!Array.isArray(rows)) throw new Error('Invalid chat list')
+    } catch (error) {
+      if (sidebarTransient(error)) {
+        out.push(...previous.filter(row => row.online_project?.id === online.project_id && row.online_project?.connection === connection))
+      }
+      continue
+    }
     for (const row of rows || []) {
       if (!row.session_id || !row.conversation_key) continue
       // Teammates' chats there come with the Team's own list (teamSideChats).
-      if (row.can_write === false || !online.can_make_agents) continue
+      if (row.can_write === false) continue
       registerRemoteSession(row.session_id, connection)
       out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
         online_project: { id: online.project_id, name: online.name, connection: connection, space: online.space } })

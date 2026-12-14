@@ -1,7 +1,8 @@
+import { SidebarListNotice, useSidebarList, useSidebarSectionKey, type SidebarSectionProps } from './sidebarData'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ChevronRight, CirclePlay, LayoutGrid, Plus } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
@@ -18,8 +19,7 @@ async function loadSidebarDashboardsTab(target: Parameters<typeof crewDashboards
   const combined = await crewDashboardsTab(target, 'sidebar')
   if (combined.filter === 'sidebar') return [combined]
   // Backwards-compatible fallback for older servers that map unknown kind=sidebar to "all" (artifacts).
-  const legacy = await Promise.allSettled([crewDashboardsTab(target, 'dashboard'), crewDashboardsTab(target, 'motion')])
-  return legacy.flatMap(res => res.status === 'fulfilled' ? [res.value] : [])
+  return Promise.all([crewDashboardsTab(target, 'dashboard'), crewDashboardsTab(target, 'motion')])
 }
 
 /** A project's dashboards in the left menu (owner, 29 Nov): a quiet footer disclosure matching Archived/Offline,
@@ -27,63 +27,49 @@ async function loadSidebarDashboardsTab(target: Parameters<typeof crewDashboards
  * dashboards both count. A project on another connection (an online project seen from the Mac, owner 4 Dec: "online
  * same as mac") is listed through that connection and opens full width the same way. */
 export function SidebarProjectDashboards({ projectId, connection, preferences = sidebarPreferenceScope(connection) }: { projectId: string; connection?: string; preferences?: SidebarPreferenceScope }) {
+  const props = { projectId, connection, preferences }
+  return <ProjectDashboards key={useSidebarSectionKey(props)} {...props} />
+}
+
+function ProjectDashboards({ projectId, connection, preferences }: SidebarSectionProps) {
+  const [refresh, setRefresh] = useState(0)
+  const retry = () => setRefresh(n => n + 1)
   const { open, toggle } = useProjectDisclosure('apps', projectId, preferences)
   const [showAll, setShowAll] = useState(false)
-  const [rows, setRows] = useState<Row[]>([])
-  const [loadedFor, setLoadedFor] = useState('')
-  const [refresh, setRefresh] = useState(0)
-  useLiveRefetch(() => setRefresh(n => n + 1), {
-    kinds: ['report'], enabled: open, refreshOnFocus: true,
+  useLiveRefetch(retry, {
+    kinds: ['report'], connection, enabled: open, refreshOnFocus: true,
     fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000,
   })
-  const loadedProjectRef = useRef('')
-  const scopeKey = JSON.stringify([connection, projectId])
-  const loaded = loadedFor === scopeKey
   const current = useProjectDashboardPage(state => state.page ? projectDashboardKey(state.page) : undefined)
-  useEffect(() => {
-    // Load on mount / project switch and refresh when opening, but never refetch on collapse.
-    if (!open && loadedProjectRef.current === scopeKey) return
-    const switched = loadedProjectRef.current !== scopeKey
-    loadedProjectRef.current = scopeKey
-    if (switched) setRows([])
-    let active = true
-    const target = { project: projectId, connection }
-    // A Mac project whose Team lives online (owner, 4 Dec): the Team's online projects and their dashboards are on that
-    // server, so they are read there, through the Mac's binding, and open through it.
-    const teamProjects = connection ? Promise.resolve<Row[]>([]) : crewTerminalTarget(projectId).then(async team => {
-      if (!team.connection || !team.localProject || team.sshConnection) return []
-      const lists = await loadSidebarDashboardsTab(team)
-      const out: Row[] = []
-      for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
-      return out
-    }).catch(() => [] as Row[])
-    void Promise.allSettled([
-      loadSidebarDashboardsTab(target),
-      // A workflow's dashboards are read from this window's server only.
-      connection ? Promise.reject(new Error('another connection')) : api.get<{ dashboards: { workspace_path: string; name: string }[] }>('/api/crew-dashboards', { params: { crew_id: projectId } }),
-      teamProjects,
-    ]).then(([ownLists, workflows, team]) => {
-      if (!active) return
-      const next: Row[] = []
-      if (ownLists.status === 'fulfilled') {
-        for (const list of ownLists.value) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
-          // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
-          const workspace = item.workspace || list.workspace
-          next.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion' })
-        }
-      }
-      if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ projectId, connection, title: item.name, workspace: item.workspace_path })
-      if (team.status === 'fulfilled') next.push(...team.value)
-      const unique = new Map<string, Row>()
-      for (const row of next) {
-        const key = projectDashboardKey(row)
-        if (!unique.has(key)) unique.set(key, row)
-      }
-      setRows([...unique.values()])
-      setLoadedFor(scopeKey)
-    })
-    return () => { active = false }
-  }, [projectId, connection, open, scopeKey, refresh])
+  const own = useSidebarList<Row>(projectId, 'apps', refresh, async () => {
+    const lists = await loadSidebarDashboardsTab({ project: projectId, connection })
+    const out: Row[] = []
+    for (const list of lists) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
+      const workspace = item.workspace || list.workspace
+      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion' })
+    }
+    return out
+  })
+  const workflows = useSidebarList<Row>(projectId, 'apps-workflows', connection ? null : refresh, async () => {
+    const result = await api.get<{ dashboards: { workspace_path: string; name: string }[] }>('/api/crew-dashboards', { params: { crew_id: projectId } })
+    return (result.data.dashboards || []).map(item => ({ projectId, connection, title: item.name, workspace: item.workspace_path }))
+  })
+  const online = useSidebarList<Row>(projectId, 'apps-linked', connection ? null : refresh, async bind => {
+    const team = await crewTerminalTarget(projectId)
+    if (!team.connection || !team.localProject || team.sshConnection || !bind(team.connection, team.project)) return []
+    const lists = await loadSidebarDashboardsTab(team)
+    const out: Row[] = []
+    for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
+    return out
+  })
+  const lists = connection ? [own] : [own, workflows, online]
+  const unique = new Map<string, Row>()
+  for (const list of lists) for (const row of list.rows) {
+    const key = projectDashboardKey(row)
+    if (!unique.has(key)) unique.set(key, row)
+  }
+  const rows = [...unique.values()]
+  const loaded = lists.every(list => list.state === 'ready' || list.state === 'empty' || list.state === 'refreshing')
   const show = (row: Row) => {
     const closing = current === projectDashboardKey(row)
     console.info('[APPS] event=sidebar_app', { project: row.projectId, connection: row.connection ?? 'here', closing })
@@ -98,7 +84,7 @@ export function SidebarProjectDashboards({ projectId, connection, preferences = 
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
   const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
   return <div role="group" aria-label="Apps" className="-mt-1 mb-2">
-    <button type="button" aria-expanded={open} onClick={toggle} className={sidebarAgentDisclosureClass}>
+    <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
       <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">{rows.length > 0 ? `Apps · ${rows.length}` : 'Apps'}</span>
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -115,9 +101,7 @@ export function SidebarProjectDashboards({ projectId, connection, preferences = 
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
       </button>}
-      {!loaded && rows.length === 0 && (
-        <div className={`${sidebarNestedAgentRowClass} text-xs text-muted-foreground/70`}>Loading…</div>
-      )}
+      <SidebarListNotice lists={lists} retry={retry} />
       {loaded && (
         <button
           type="button"

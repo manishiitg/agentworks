@@ -71,3 +71,29 @@ it('keeps distinct new chats through a stale sidebar read and honors a confirmed
   const hidden = { ...first, pinned: false }
   expect(withCreatedChats([hidden, ...oldRows], confirmed)).toEqual([second, hidden, ...oldRows])
 })
+
+it('does not return a warm agent list after a refused refresh', async () => {
+  vi.spyOn(agentApi, 'listAgentProfileSideChats')
+    .mockResolvedValueOnce([chat('before')])
+    .mockRejectedValueOnce({ response: { status: 403 } })
+    .mockResolvedValueOnce([])
+  await listProjectSideChats('work', 'proj', true)
+  await expect(listProjectSideChats('work', 'proj', true, true)).rejects.toBeTruthy()
+  expect(peekProjectSideChats('work', 'proj', true)).toBeNull()
+  expect(await listProjectSideChats('work', 'proj', true)).toEqual([])
+})
+
+it('rejects superseded reads and their subscribers after a forced refresh refuses access', async () => {
+  let finish!: (rows: AgentProfileSideChat[]) => void
+  const refused = { response: { status: 403 } }
+  vi.spyOn(agentApi, 'listAgentProfileSideChats')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockRejectedValueOnce(refused)
+  const older = listProjectSideChats('work', 'proj', true)
+  const shared = listProjectSideChats('work', 'proj', true)
+  await expect(listProjectSideChats('work', 'proj', true, true)).rejects.toBe(refused)
+  finish([chat('revoked')])
+  await expect(older).rejects.toBe(refused)
+  await expect(shared).rejects.toBe(refused)
+  expect(peekProjectSideChats('work', 'proj', true)).toBeNull()
+})

@@ -34,6 +34,7 @@ vi.mock('../../products/work/projectWorkflowOpen', () => ({
 vi.mock('../../products/work/company/companyPageStore', () => ({
   useCompanyPageStore: { getState: () => ({ setOpen: mocks.setCompanyOpen }) },
 }))
+vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 vi.mock('../../hooks/useLiveRefetch', () => ({
   useLiveRefetch: (...args: unknown[]) => mocks.useLiveRefetch(...args),
 }))
@@ -289,6 +290,14 @@ it('opens a linked workflow through its own project and connection even with a m
   await act(async () => remote.click())
   expect(mocks.openWorkflow).toHaveBeenCalledWith(expect.objectContaining({projectId:'online',workflowId:'same',connection:'cloud',workspacePath:'Workflow/remote'}))
   expect(mocks.workflowRunsList).toHaveBeenCalledWith('Workflow/remote', expect.objectContaining({connection:'cloud'}))
+
+  // A newly linked server failing must not leave the former server's rows.
+  mocks.target.mockResolvedValue({ project: 'other', localProject: 'demo', connection: 'other' })
+  mocks.linked.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { mocks.useLiveRefetch.mock.calls.at(-1)![0]() })
+  expect(host.querySelector('button[title="Shared"]')).toBeNull()
+  expect(host.querySelector('button[title="Local"]')).not.toBeNull()
+  expect(host.querySelector('[role="alert"]')).not.toBeNull()
 })
 
 describe('SidebarProjectWorkflows polling reduction (#7918)', () => {
@@ -376,4 +385,25 @@ describe('SidebarProjectWorkflows polling reduction (#7918)', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('retains admitted workflows offline, drops them on refusal, and ignores a superseded refresh', async () => {
+  const list = (id: string) => ({ data: { executables: [{ id, workspace_path: id }] } })
+  mocks.apiGet.mockImplementation(async (url: string) => url.endsWith('executables') ? list('Current') : { data: { executions: [] } })
+  mocks.workflowRunsList.mockResolvedValue({ folders: [] })
+  await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" connection="remote" />))
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+  const refresh = () => mocks.useLiveRefetch.mock.calls.at(-1)![0]()
+  mocks.apiGet.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { refresh() })
+  expect(host.textContent).toContain('Current')
+  let late!: (result: ReturnType<typeof list>) => void
+  mocks.apiGet.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click())
+  mocks.apiGet.mockRejectedValueOnce({ response: { status: 403 } })
+  await act(async () => { refresh() })
+  await act(async () => late(list('Old')))
+  expect(host.querySelector('[role="listitem"]')).toBeNull()
+  expect(host.querySelector('[role="alert"]')).not.toBeNull()
+  expect(host.textContent).not.toContain('Add a new workflow')
 })
