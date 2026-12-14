@@ -32,7 +32,7 @@ it('says when a run started, how long it took and what it cost, or that it cost 
   expect(await text(<CrewRunSummary facts={['Started 09:00']} costKnown={false} steps={[]} />)).toBe('Started 09:00')
 })
 
-const step = (id: string, name: string, file: string): RunPythonStep => ({ execution_id: id, id, name, source_call: `${file}:fn@${file}:1`, status: 'completed', started_at: '2026-01-01T00:00:00Z' })
+const step = (id: string, name: string, file: string): RunPythonStep => ({ execution_id: id, id, name, source_call: `${file}:fn@${file}:1`, status: 'completed', started_at: '2026-01-01T00:00:00Z', duration_ms: 0, log_note: '' })
 const inspection = (id: string) => ({ status: 'completed', inspection: { session_id: 's', execution_id: id, name: 'Agent step', step_id: id } }) as never
 
 it('marks a step the script labelled as scripted and one an agent ran as an agent', () => {

@@ -94,8 +94,8 @@ describe('workflowRowLiveSummary', () => {
         created_at: '2026-12-13T09:00:00Z',
         status: 'running',
         python_steps: {
-          s1: { execution_id: 's1', id: 's1', name: 'Fetch logs', started_at: '2026-12-13T09:00:00Z', status: 'completed' },
-          s2: { execution_id: 's2', id: 's2', name: 'Analyze anomalies', started_at: '2026-12-13T09:00:10Z', status: 'running' },
+          s1: { execution_id: 's1', id: 's1', name: 'Fetch logs', started_at: '2026-12-13T09:00:00Z', status: 'completed', source_call: '', duration_ms: 0, log_note: '' },
+          s2: { execution_id: 's2', id: 's2', name: 'Analyze anomalies', started_at: '2026-12-13T09:00:10Z', status: 'running', source_call: '', duration_ms: 0, log_note: '' },
         },
       },
     })
@@ -108,12 +108,12 @@ describe('workflowRowLiveSummary', () => {
         created_at: '2026-12-13T09:00:00Z',
         status: 'running',
         python_steps: {
-          a: { execution_id: 'a', id: 'a', name: 'API', started_at: '2026-12-13T09:00:00Z', status: 'running', parallel_group: 'g1' },
-          b: { execution_id: 'b', id: 'b', name: 'Worker', started_at: '2026-12-13T09:00:00Z', status: 'running', parallel_group: 'g1' },
+          a: { execution_id: 'a', id: 'a', name: 'API', started_at: '2026-12-13T09:00:00Z', status: 'running', parallel_group: 'g1', source_call: '', duration_ms: 0, log_note: '' },
+          b: { execution_id: 'b', id: 'b', name: 'Worker', started_at: '2026-12-13T09:00:00Z', status: 'running', parallel_group: 'g1', source_call: '', duration_ms: 0, log_note: '' },
         },
         python_agents: {
-          ag1: { id: 'ag1', name: 'API analyst', started_at: '2026-12-13T09:00:01Z', status: 'running' },
-          ag2: { id: 'ag2', name: 'Worker analyst', started_at: '2026-12-13T09:00:01Z', status: 'running' },
+          ag1: { id: 'ag1', name: 'API analyst', started_at: '2026-12-13T09:00:01Z', status: 'running', duration_ms: 0 },
+          ag2: { id: 'ag2', name: 'Worker analyst', started_at: '2026-12-13T09:00:01Z', status: 'running', duration_ms: 0 },
         },
       },
     })

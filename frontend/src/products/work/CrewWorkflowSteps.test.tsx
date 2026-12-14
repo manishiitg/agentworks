@@ -15,8 +15,8 @@ it('shows the decorated step failure and checks after collapsing its agent row',
   const root = createRoot(host)
   try {
     await act(async () => root.render(<CrewWorkflowSteps workspacePath="Workflow/example" title="Example" onCode={() => {}} onAsk={() => {}} latestSteps={[
-      { execution_id: 'failed', id: 'failed', name: 'Review', source_call: 'main.py:review@main.py:6', status: 'failed', started_at: '2026-01-01T00:00:00Z', detail: 'Receipt failure evidence' },
-      { execution_id: 'other', id: 'other', name: 'Review', source_call: 'main.py:review@main.py:12', status: 'completed', started_at: '2026-01-01T00:00:00Z', detail: 'Other receipt' },
+      { execution_id: 'failed', id: 'failed', name: 'Review', source_call: 'main.py:review@main.py:6', status: 'failed', started_at: '2026-01-01T00:00:00Z', detail: 'Receipt failure evidence', duration_ms: 0, log_note: '' },
+      { execution_id: 'other', id: 'other', name: 'Review', source_call: 'main.py:review@main.py:12', status: 'completed', started_at: '2026-01-01T00:00:00Z', detail: 'Other receipt', duration_ms: 0, log_note: '' },
     ]} latestEvidence={[{ id: 'check-failed', at: '2026-01-01T00:00:00Z', kind: 'check', step_execution_id: 'failed', ok: false, detail: 'Failed check' }]} />))
     // Flow is the default view (6e9fb3d256); step checks are listed in the List view.
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'List')!.click())
@@ -37,7 +37,7 @@ it('keeps a shared helper receipt off duplicated outline rows', async () => {
   const root = createRoot(host)
   try {
     await act(async () => root.render(<CrewWorkflowSteps workspacePath="Workflow/example" title="Example" onCode={() => {}} onAsk={() => {}} latestSteps={[
-      { execution_id: 'only-run', id: 'only-run', name: 'Inner', source_call: 'helpers.py:inner@helpers.py:4', status: 'failed', started_at: '2026-01-01T00:00:00Z', detail: 'Ambiguous branch receipt' },
+      { execution_id: 'only-run', id: 'only-run', name: 'Inner', source_call: 'helpers.py:inner@helpers.py:4', status: 'failed', started_at: '2026-01-01T00:00:00Z', detail: 'Ambiguous branch receipt', duration_ms: 0, log_note: '' },
     ]} latestEvidence={[{ id: 'check', at: '2026-01-01T00:00:00Z', kind: 'check', step_execution_id: 'only-run', ok: false, detail: 'Failed' }]} />))
     expect(host.textContent).not.toContain('Ambiguous branch receipt')
     expect(host.textContent).not.toContain('check failed')
