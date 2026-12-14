@@ -25,6 +25,7 @@ type skillCommandGroup struct {
 }
 
 type nativeSkillChoice struct {
+	Shortcut     string             `json:"shortcut,omitempty"`
 	Group        *skillCommandGroup `json:"group,omitempty"`
 	ArgumentHint string             `json:"argument_hint,omitempty"`
 	pluginPath   string
@@ -37,14 +38,16 @@ type nativeSkillChoice struct {
 }
 
 type nativeSkillCatalog struct {
-	guidesOnly int
-	projected  map[string]preparedPlugin
-	adapter    pluginAdapter
-	Skills     []nativeSkillChoice `json:"skills"`
-	Provider   string              `json:"provider"`
-	Prepared   bool                `json:"prepared"`
-	Supported  bool                `json:"supported"`
-	Message    string              `json:"message"`
+	Shortcuts     map[string]*shortcutRow `json:"shortcuts,omitempty"`
+	ShortcutError bool                    `json:"shortcut_error,omitempty"`
+	guidesOnly    int
+	projected     map[string]preparedPlugin
+	adapter       pluginAdapter
+	Skills        []nativeSkillChoice `json:"skills"`
+	Provider      string              `json:"provider"`
+	Prepared      bool                `json:"prepared"`
+	Supported     bool                `json:"supported"`
+	Message       string              `json:"message"`
 }
 
 // Program/transport support is a server fact. Import discovery is broader and
@@ -192,13 +195,15 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 			}
 			listed[skill.Name] = true
 			var group *skillCommandGroup
+			var shortcut string
 			source := "Your skills"
 			if skill.Plugin != "" {
+				shortcut = strings.TrimPrefix(skill.Name, skill.Plugin+":")
 				source = "From plugin: " + skill.Plugin
 				group = &skillCommandGroup{ID: "native:" + skill.PluginKey, Name: skill.Plugin}
 			}
 			hash := sha256.Sum256([]byte(snapshot.SessionID + "\x00" + snapshot.Provider + "\x00personal\x00" + skill.Path))
-			out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: skill.Name, Description: skill.Description, Source: source, Group: group, Provider: snapshot.Provider, NativePath: skill.Path})
+			out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Shortcut: shortcut, Name: skill.Name, Description: skill.Description, Source: source, Group: group, Provider: snapshot.Provider, NativePath: skill.Path})
 		}
 	}
 	appendMCPSkills()
@@ -343,6 +348,14 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 
 func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	api.invocationWithShortcuts(w, r, false)
+}
+
+func (api *StreamingAPI) saveShortcutHandler(w http.ResponseWriter, r *http.Request) {
+	api.invocationWithShortcuts(w, r, true)
+}
+
+func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.Request, change bool) {
 	snapshot, status, err := api.loadRuntimeSkillInventory(r)
 	if err != nil {
 		http.Error(w, err.Error(), status)
@@ -352,6 +365,14 @@ func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *htt
 	catalog := currentNativeSkillChoices(snapshot, requestedProvider)
 	appendCompanySkillChoices(r, &catalog, requestedProvider)
 	appendProjectSkillChoices(r, &catalog, requestedProvider)
+	if err := catalog.shortcuts(r, change); err != nil {
+		log.Printf("[PLUGINS] event=shortcut_refused session=%s reason=%q", snapshot.SessionID, err)
+		if change {
+			http.Error(w, "Refresh your commands and choose an available plugin.", 409)
+			return
+		}
+		catalog.ShortcutError = true
+	}
 	plugins, hints := 0, 0
 	for _, choice := range catalog.Skills {
 		if choice.pluginPath != "" {

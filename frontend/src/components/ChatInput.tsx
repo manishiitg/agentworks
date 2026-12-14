@@ -56,6 +56,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
 import { skillArguments, skillDraft, slashSkills } from '../utils/inlineSkills'
+import { PluginShortcut } from './skills/PluginShortcut'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
 import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
 import { findCommand, findProductOrUserCommand, findCommandAnyMode, loadAndRegisterUserCommands, type CommandContext, type CommandDefinition } from '../commands'
@@ -1643,8 +1644,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [showSkillPopup, setShowSkillPopup] = useState(false)
   const [showNativeSkillPicker, setShowNativeSkillPicker] = useState(false)
   useEffect(() => { setShowNativeSkillPicker(false) }, [activeTabId])
+  const typedShortcut = agentProfileId === 'work' && !slashCommands && tabSessionId && customCommandWorkspacePath
+    ? inputText.match(/^\/([^\s/]+)(?=\s|$)/)?.[1] : undefined
   const nativeSkillCatalog = useNativeSkillCatalog(customCommandWorkspacePath, tabSessionId || undefined, effectiveProviderForSteer || undefined,
-    activeTab?.metadata?.agentProfileId === 'work' && !slashCommands && (showNativeSkillPicker || Boolean(requestedSkillId) || showCommandDialog))
+    activeTab?.metadata?.agentProfileId === 'work' && !slashCommands && (!!typedShortcut || showNativeSkillPicker || Boolean(requestedSkillId) || showCommandDialog))
   const requestedSkill = nativeSkillCatalog.catalog.skills.find(skill => skill.id === requestedSkillId)
   const insertSkill = useCallback((skill: { id: string; name: string }, text: string) => {
     const draft = skillDraft(skill, text, inlineSkillName)
@@ -1655,6 +1658,56 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       textareaRef.current?.setSelectionRange(draft.inputText.length, draft.inputText.length)
     })
   }, [activeTabId, inlineSkillName, writeComposerText])
+
+  const shortcut = requestedSkill ? requestedSkill.shortcut : typedShortcut
+  const shortcutRows = nativeSkillCatalog.catalog.shortcuts
+  const shortcutRow = shortcut && shortcutRows && Object.hasOwn(shortcutRows, shortcut) ? shortcutRows[shortcut] : undefined
+  const shortcutKey = JSON.stringify([activeTabId, nativeSkillCatalog.scope, shortcut])
+  const [openShortcut, setOpenShortcut] = useState('')
+  const [builtinChoice, setBuiltinChoice] = useState('')
+  const [savingShortcut, setSavingShortcut] = useState(false)
+  useEffect(() => { setOpenShortcut(''); setBuiltinChoice('') }, [shortcutKey])
+  const builtinID = 'agentworks.' + shortcut
+  const selectedShortcut = requestedSkillId || (builtinChoice === shortcutKey ? builtinID : shortcutRow?.selected)
+  const chosen = shortcutRow?.choices.find(choice => choice.id === selectedShortcut)
+  const choosingShortcut = Boolean(shortcutRow && (!chosen || openShortcut === shortcutKey))
+  const shortcutError = !!typedShortcut && !requestedSkillId && (nativeSkillCatalog.error || nativeSkillCatalog.catalog.shortcut_error)
+  const checkingShortcut = !!typedShortcut && !requestedSkillId && !nativeSkillCatalog.ready
+  const shortcutBlocked = Boolean(checkingShortcut || shortcutError || choosingShortcut || savingShortcut ||
+    (chosen && chosen.id !== builtinID && !requestedSkillId) || (requestedSkillId && !requestedSkill && inlineSkillName))
+
+  // Bind the exact opaque selector to the draft, never re-resolve a selection by name on send.
+  const chooseShortcut = (id: string, remember: boolean) => {
+    if (!shortcut || !activeTabId || inputOwnerTabIdRef.current !== activeTabId) return
+    if (id) {
+      const args = skillArguments(latestInputTextRef.current, inlineSkillName || shortcut) ?? ''
+      if (id === builtinID) {
+        setBuiltinChoice(shortcutKey)
+        writeComposerText('/' + shortcut + ' ' + args, { requestedSkillId: undefined, inlineSkillName: undefined })
+      } else {
+        const skill = nativeSkillCatalog.catalog.skills.find(item => item.id === id)
+        if (!skill) return
+        setBuiltinChoice('')
+        const draft = skillDraft({ id, name: shortcut }, args)
+        writeComposerText(draft.inputText, draft)
+      }
+      setOpenShortcut('')
+      textareaRef.current?.focus()
+    } else {
+      setOpenShortcut(shortcutKey)
+    }
+    if (remember) {
+      setSavingShortcut(true)
+      void nativeSkillCatalog.saveShortcut(shortcut, id)
+        .catch(() => addToast('Could not save the shortcut. Refresh your commands and try again.', 'error'))
+        .finally(() => setSavingShortcut(false))
+    }
+  }
+  useEffect(() => {
+    if (showCommandDialog || requestedSkillId || !typedShortcut || !chosen || chosen.id === builtinID || choosingShortcut) return
+    if (inputOwnerTabIdRef.current !== activeTabId || latestInputTextRef.current !== inputText) return
+    insertSkill({ id: chosen.id, name: typedShortcut }, skillArguments(inputText, typedShortcut) ?? '')
+  }, [activeTabId, builtinID, chosen, choosingShortcut, inputText, insertSkill, requestedSkillId, showCommandDialog, typedShortcut])
 
   // Queued edits and pre-inline drafts carry the ID and arguments separately.
   useEffect(() => {
@@ -1667,7 +1720,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (activeTab?.metadata?.agentProfileId !== 'work' || slashCommands) return []
     const matches: CommandDefinition[] = showCommandDialog
       ? slashSkills(nativeSkillCatalog.catalog.skills, commandSearchQuery).map(skill => ({
-        command: '__native_skill:' + skill.id, label: '/' + skill.name, description: skill.description,
+        command: '__native_skill:' + skill.id, label: '/' + (skill.shortcut || skill.name), description: skill.description,
         skillGroup: skill.group, icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
       })) : []
     return [...matches, { command: '__skills__', label: 'Skills…', description: 'Browse and refresh skills', icon: <Wand2 size={16} />, source: 'builtin', execute: () => {} }]
@@ -2001,6 +2054,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     closeComposerPickers()
   }, [activeTabId, closeComposerPickers])
 
+  // Do not let Enter accept the first matching palette row for an ambiguous shortcut.
+  useLayoutEffect(() => {
+    if (showCommandDialog && shortcutRow && commandSearchQuery === typedShortcut &&
+        composerTriggerRef.current?.start === 0 && !commandPaletteRef.current) closeComposerPickers()
+  }, [showCommandDialog, shortcutRow, commandSearchQuery, typedShortcut, closeComposerPickers])
+
   const updateComposerPicker = useCallback((textarea: HTMLTextAreaElement) => {
     // A key can send or replace the draft before React commits the textarea.
     // Ignore selection events on that old value so they cannot reopen its picker.
@@ -2202,6 +2261,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [buildCommandContext])
 
   const executeSlashCommandFromQuery = useCallback((trimmedQuery: string) => {
+    if (shortcutBlocked) { closeComposerPickers(); return true }
     if (requestedSkillId || !trimmedQuery.startsWith('/')) return false
 
     const withoutSlash = trimmedQuery.slice(1).trim()
@@ -2219,6 +2279,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const commandName = resolved?.name ?? withoutSlash.split(/\s+/)[0]
     const commandArgs = resolved?.args ?? ''
     const cmd = resolved?.command
+    if (chosen && (cmd?.source !== 'builtin' || cmd.command !== shortcut)) {
+      addToast('This plugin is no longer available. Choose another plugin.', 'info')
+      return true
+    }
     if (!cmd && !useProductCommandCatalog && !slashCommands) {
       const modeScopedCommand = findCommandAnyMode(commandName)
       if (modeScopedCommand && commandModeCategory) {
@@ -2251,7 +2315,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     clearInputState()
     cmd.execute(ctx)
     return true
-  }, [activeTabId, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId])
+  }, [activeTabId, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId, shortcutBlocked, chosen, shortcut, closeComposerPickers])
 
   const getSubmitBlockReason = useCallback((): string | null => {
     if (!hasComposerContent) return null
@@ -2703,11 +2767,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         setShowNativeSkillPicker(true)
       } else {
         const skill = nativeSkillCatalog.catalog.skills.find(item => '__native_skill:' + item.id === command)
-        if (skill) insertSkill(skill, beforeSlash)
+        if (skill) insertSkill({ id: skill.id, name: skill.shortcut || skill.name }, beforeSlash)
       }
       return
     }
 
+    // Enter on an exact shortcut must not run the first command before
+    // the picker has checked for a collision (including built-in plugins).
+    if (command === typedShortcut && (checkingShortcut || shortcutError || shortcutRow)) {
+      writeComposerText('/' + command + ' ' + beforeSlash, { requestedSkillId: undefined, inlineSkillName: undefined })
+      return
+    }
     // Look up and execute the command from the registry
     const cmd = slashCommands
       ? slashCommands.find(c => c.command === command)
@@ -2748,7 +2818,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (cmd?.command !== 'theme' && (cmd?.command !== 'btw' || beforeSlash.trim())) {
       setTimeout(() => textareaRef.current?.focus(), 0)
     }
-  }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, insertSkill, setTabConfig])
+  }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, insertSkill, setTabConfig, typedShortcut, checkingShortcut, shortcutError, shortcutRow])
 
   // Command management callbacks
   const handleEditCommand = useCallback((cmd: CommandDefinition) => {
@@ -3245,7 +3315,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const inputDisabled = pendingNativeChoice || isViewOnly || (!tabSessionId && !canBootstrapMultiAgentTab && !canBootstrapWorkflowPhaseTab)
   // Product follow-ups are queued while a structured turn is working, including
   // the short interval before the backend has attached the live session.
-  const submitButtonDisabled = pendingNativeChoice || !hasValidQuery || !hasSubmitTarget || isViewOnly || isCdpDisconnected || (isUploadingFiles && !uploadingFiles?.canSend && !pendingUploadBatchRef.current?.submitted)
+  const submitButtonDisabled = shortcutBlocked || pendingNativeChoice || !hasValidQuery || !hasSubmitTarget || isViewOnly || isCdpDisconnected || (isUploadingFiles && !uploadingFiles?.canSend && !pendingUploadBatchRef.current?.submitted)
   const sendButtonLabel = isStreaming || transcriptTurnActive ? 'Steer' : 'Send'
 
   const latestPlanEvent = useChatStore(state => (tabConfig?.planAwaitingStart && tabSessionId) ? latestPlanReplyEvent(state.tabEvents[tabSessionId]) : undefined)
@@ -3526,6 +3596,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId} sessionId={tabSessionId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} footer={tabSessionId && <NextCardForwardLine forwardAt={sessionRuntimeState?.waiting_for_user ? undefined : sessionRuntimeState?.forward_at} parent={sessionRuntimeState?.forward_parent} awaitingFrom={sessionRuntimeState?.awaiting_from} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} />} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
+          {!showCommandDialog && !isViewOnly && (shortcutError
+            ? <button type="button" className="mx-3 text-xs" onClick={nativeSkillCatalog.refresh}>Could not check your commands. Try again</button>
+            : checkingShortcut ? <span role="status" className="mx-3 text-xs">Checking available commands…</span>
+              : shortcut && shortcutRow && <PluginShortcut key={shortcutKey} name={shortcut} project={activeTab?.metadata?.agentProfileProjectTitle || onlineProject?.name} row={shortcutRow} selected={chosen?.id}
+                open={choosingShortcut} onOpen={() => setOpenShortcut(choosingShortcut ? '' : shortcutKey)}
+                choose={chooseShortcut} refresh={nativeSkillCatalog.refresh} saving={savingShortcut} />)}
           {inlineSkillName && requestedSkill?.argument_hint && skillArguments(inputText, inlineSkillName) === '' && (
             <div className="mx-3 my-1 truncate text-xs text-muted-foreground">{requestedSkill.argument_hint}</div>
           )}
@@ -4027,7 +4103,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     const query = latestInputTextRef.current
                     if (!query.trim() || !await changeChatContext(tabSessionId, { next_message_limit: limit })) return
                     // While work runs it goes as its own queued message, so the limit is that message's alone.
-                    await routeSubmit(query, isTurnInFlight ? 'queue' : undefined)
+                    if (!executeSlashCommandFromQuery(query.trim())) await routeSubmit(query, isTurnInFlight ? 'queue' : undefined)
                   })() }} />}
                 {developerMode && (nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}

@@ -66,6 +66,7 @@ func (out *nativeSkillCatalog) pluginChoice(sk skills.Skill, provider string) na
 	// Workspace documents have a canonical plugins/<id>/<digest>/<alias>/SKILL.md path.
 	if rest, ok := strings.CutPrefix(sk.FilePath, "plugins/"); ok {
 		id, _, _ := strings.Cut(rest, "/")
+		choice.Shortcut = firstNonEmptyTrimmed(sk.CatalogGuide, sk.FolderName)
 		choice.Group = &skillCommandGroup{ID: "plugin:" + id, Name: firstNonEmptyTrimmed(sk.Source, id)}
 	}
 	mode := "reader"

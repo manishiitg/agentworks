@@ -46,6 +46,21 @@
   },
   {
     "family": "skills",
+    "name": "shortcut",
+    "member": "set_plugin_shortcut",
+    "description": "Set or forget your plugin shortcut preference in this project only.",
+    "external_members": "set_plugin_shortcut|crew_skills__shortcut"
+  },
+  {
+    "family": "skills",
+    "name": "shortcut",
+    "member": "crew_skills__shortcut",
+    "description": "Set or forget your plugin shortcut preference in this project only.",
+    "source": "crew_skills",
+    "source_action": "shortcut"
+  },
+  {
+    "family": "skills",
     "name": "list",
     "member": "list_skills",
     "description": "List skills available in this chat or project.",

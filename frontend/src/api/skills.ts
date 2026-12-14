@@ -98,6 +98,9 @@ export const skillsApi = {
     const config = { params: { workspace_path: workspacePath } }
     return (change ? await api.put(url, change, config) : await api.get(url, config)).data
   },
+  shortcut: async (workspace: string, session: string, provider: string | undefined, shortcut: string, id: string): Promise<NativeSkillCatalog> => {
+    return (await api.put('/api/skills/invocation', { shortcut, id }, { params: { workspace_path: workspace, session_id: session, provider } })).data
+  },
   invocation: async (workspacePath: string, sessionId: string, provider?: string): Promise<NativeSkillCatalog> => {
     return (await api.get('/api/skills/invocation', { params: { workspace_path: workspacePath, session_id: sessionId, provider } })).data
   },
@@ -188,7 +191,8 @@ export interface DiscoveredSkill {
   document?: string; files?: string[]
 }
 export interface NativeSkillDiscovery { skills: DiscoveredSkill[]; message: string }
-export interface NativeSkillChoice { group?: { id: string; name: string }; argument_hint?: string; id: string; name: string; description: string; source: string; provider: string }
-export interface NativeSkillCatalog { skills: NativeSkillChoice[]; provider: string; prepared: boolean; supported: boolean; message: string }
+export interface NativeSkillChoice { shortcut?: string; group?: { id: string; name: string }; argument_hint?: string; id: string; name: string; description: string; source: string; provider: string }
+export interface PluginShortcut { choices: { id: string; name: string; description: string }[]; selected?: string; saved: boolean }
+export interface NativeSkillCatalog { shortcuts?: Record<string, PluginShortcut>; shortcut_error?: boolean; skills: NativeSkillChoice[]; provider: string; prepared: boolean; supported: boolean; message: string }
 
 export default skillsApi;

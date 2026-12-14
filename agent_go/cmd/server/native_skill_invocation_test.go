@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -332,6 +333,30 @@ func TestProjectSkillsAppearInSlashPickerAndDispatch(t *testing.T) {
 	}
 	if len(catalog.Skills) != 2 || !strings.HasPrefix(catalog.Skills[0].ID, "plugin:") || catalog.Skills[0].Name != "pack-release-check" || catalog.Skills[1].ID != "project:release-check" || catalog.Skills[1].Name != "release-check" || catalog.Skills[1].Source != "Project skill" {
 		t.Fatalf("unexpected project skill catalog: %+v", catalog.Skills)
+	}
+
+	// Preferences refer to the original command even when its runtime folder
+	// has an alias. Verify a fresh GET, not the PUT response.
+	save := func(user, id string) int {
+		req := makeReq(user)
+		body, _ := json.Marshal(map[string]string{"shortcut": "release-check", "id": id})
+		req.Method, req.Body = http.MethodPut, io.NopCloser(strings.NewReader(string(body)))
+		out := httptest.NewRecorder()
+		f.api.ownNativeSkillRoute(true, f.api.saveShortcutHandler)(out, req)
+		return out.Code
+	}
+	id := catalog.Skills[0].ID
+	if save("other", id) == 200 || save("owner", "project:release-check") == 200 {
+		t.Fatal("accepted a foreign or unqualified choice")
+	}
+	if status := save("owner", id); status != 200 {
+		t.Fatalf("save shortcut: %d", status)
+	}
+	out := httptest.NewRecorder()
+	f.api.ownNativeSkillRoute(false, f.api.nativeSkillCatalogHandler)(out, makeReq("owner"))
+	var fresh nativeSkillCatalog
+	if json.Unmarshal(out.Body.Bytes(), &fresh) != nil || fresh.Shortcuts["release-check"] == nil || fresh.Shortcuts["release-check"].Selected != id {
+		t.Fatal("project default did not survive a fresh catalog request")
 	}
 
 	guide := QueryRequest{Query: "Run checks", SelectedFolder: workspace, RequestedSkillID: "project:hidden-helper"}
