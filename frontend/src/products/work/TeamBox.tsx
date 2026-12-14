@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, GitFork, Hash, Plus, Sun, Users } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
-import { useChatShareWord } from '../../components/chat/chatShareWord'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendAgentSetup } from '../../utils/agentPurposeDraft'
@@ -30,18 +29,59 @@ function askTeammate(tabId: string, text = '#') {
   window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 30)
 }
 
+/** A Shared agent's card (approved mockup, #8179): the agent fills it from its own chat, so it is read only here; the
+ * owner changes it by telling the agent, or Redo asks the agent again. */
+function SharedCard({ ask, onMac, busy, redo, continueOnline }: { ask?: CrewShareAgent['ask']; onMac: boolean; busy: boolean; redo: () => void; continueOnline?: () => void }) {
+  const field = 'mt-0.5 rounded-lg border border-border bg-background px-2 py-1.5 text-xs'
+  // Where it answers from (owner, 15 Dec 00:12): This Mac is ready now; Online starts the existing Continue online move.
+  // Agents already online (bots, Always-on) skip the question.
+  const [where, setWhere] = useState<'mac' | 'online'>('mac')
+  const place = (value: 'mac' | 'online', label: string, line: string) => <button type="button" role="radio" aria-checked={where === value} onClick={() => setWhere(value)}
+    className={`flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left ${where === value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
+    <span aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 rounded-full ${where === value ? 'border-[5px] border-primary' : 'border-2 border-border'}`} />
+    <span className="min-w-0"><span className="block text-sm font-semibold">{label}</span><span className={sub}>{line}</span></span>
+  </button>
+  return <div className="mt-2 space-y-1.5 text-xs">
+    <div className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
+      <p className="font-medium text-foreground">✨ The agent filled this in from its chat</p>
+      <p className="mt-0.5 text-muted-foreground">Nothing to type. To change it, tell the agent, e.g. "don't let others open pull requests".</p>
+      <p className="mt-2 text-muted-foreground">What people can ask it</p>
+      <p className={field}>{ask?.purpose?.trim() || <span className="text-muted-foreground">Filling in…</span>}</p>
+      <p className="mt-2 text-muted-foreground">When others ask (goes with every message)</p>
+      <p className={field}>{ask?.limits?.trim() || <span className="text-muted-foreground">Filling in…</span>}</p>
+      <button type="button" disabled={busy || !ask?.fill_ask} onClick={redo} className="mt-2 rounded-md border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-50">Redo</button>
+    </div>
+    <p className="px-1 text-muted-foreground">🔒 Always locked: secret values, your private chats, access and approvals.</p>
+    {onMac && continueOnline ? <>
+      <p className="px-1 pt-1 text-[11px] uppercase tracking-wide text-muted-foreground">Where should it answer from?</p>
+      <div role="radiogroup" aria-label="Where should it answer from?" className="space-y-1.5">
+        {place('mac', 'This Mac', 'Ready now. Answers while your Mac is on.')}
+        {place('online', 'Online', 'Always answers, even when your Mac is off.')}
+      </div>
+      {where === 'online' ? <div className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
+        <p className="font-medium text-foreground">Move it online</p>
+        <p className="mt-0.5 text-muted-foreground">Its chat, files and logins go with it. Review what goes, then Move.</p>
+        <button type="button" disabled={busy} onClick={continueOnline} className="mt-2 rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50">Review and move</button>
+      </div> : <p className="px-1 text-muted-foreground">Runs on your Mac with your logins. Cost is recorded to whoever asks.</p>}
+    </> : <p className="px-1 text-muted-foreground">{onMac ? 'Runs on your Mac with your logins. Cost is recorded to whoever asks.' : 'Cost is recorded to whoever asks.'}</p>}
+  </div>
+}
+
 /**
  * The Team box (owner, 12 Dec, #7449 / #7533): one button in an own chat's top bar for everything done with the Team
  * from this chat: fork/hand off this chat to a teammate, catch up, ask a teammate, and choose whether this chat is
  * Team or Private.
  */
-export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
+export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnline }: {
   state: TeamTabState
   /** This chat's own Team row; without one the box has no Team/Private choice. */
   agent?: TeamTabAgent
   projectId: string
   tabId: string
   sessionId?: string
+  /** Continue online for this Mac chat (the chat name menu's own action), offered when a Shared agent should answer
+   *  from online. Absent for agents already online. */
+  continueOnline?: () => void
 }) {
   const { view, target } = state
   const [open, setOpen] = useState(false)
@@ -61,9 +101,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
   const inTeam = Boolean(agent?.in_team)
-  // Where company Teams are on, a chat teammates read is Shared, not Team (#8127); the keys stay team / only_me.
-  const shareWord = useChatShareWord(target?.connection)
-  const shared = shareWord === 'Shared'
+  // Agent sharing (#8179): Team reads it, Shared also takes people's and agents' messages. The server reports both.
+  const sharedAgent = Boolean(agent?.shared)
   // Paired state (#7538): active Pair session or persistent Pair grant, shown clearly even when the teammate is offline.
   const grants = agent?.chat_access || {}
   const pairEveryone = Boolean((agent?.pair?.active && agent.pair.scope === 'whole_team') || grants['*'] === 'participate')
@@ -119,7 +158,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       setCard(cards.find(entry => !entry.team || entry.team === target.project) || cards[0])
     }).catch(() => {}).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
-  }, [open, target, mine, agentKey, inTeam])
+  }, [open, target, mine, agentKey, inTeam, sharedAgent, agent?.purpose, agent?.when_others_ask])
 
   useEffect(() => { if (!open) { setPage('menu'); setSetupAsk(''); setError('') } }, [open])
 
@@ -167,30 +206,40 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const close = () => { setOpen(false); trigger.current?.focus() }
   const openSheet = (which: 'catchup' | 'fork') => { setOpen(false); setSheet(which) }
 
-  // Team or Private is the agent's Share (POST /agent-rule share), the same call as its Share card.
-  const share = async (value: 'team' | 'only_me') => {
-    if (!target || !agent || busy || (value === 'team') === inTeam) return
+  // Team, Private or Shared is the agent's Share (POST /agent-rule share), the same call as its Share card.
+  const current = card?.ask?.share || (!inTeam ? 'only_me' : sharedAgent ? 'shared' : 'team')
+  const share = async (value: string) => {
+    if (!target || !agent || busy || value === current) return
     const option = card?.ask?.share_options.find(choice => choice.value === value)
     if (option?.setup_ask) { setSetupAsk(option.setup_ask); return }
     setBusy(true); setError('')
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      await teamRequest(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, share: value })
+      const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, share: value })
+      // Shared with no card yet: the agent fills it in this chat by itself (owner, 15 Dec: nothing to type).
+      if (saved?.fill_ask) sendAgentSetup(tabId, saved.fill_ask)
       teamChanged()
     } catch (cause) { setError(teamFailure(cause).message) } finally { setBusy(false) }
+  }
+  const redo = () => {
+    if (card?.ask?.fill_ask && sendAgentSetup(tabId, card.ask.fill_ask)) { setOpen(false); return }
+    useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to fill in its card.`, 'info')
   }
   const setUpInChat = () => {
     if (sendAgentSetup(tabId, setupAsk)) { setOpen(false); return }
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
-  const fixedLine = agent?.online_project && inTeam ? (shared ? 'This chat is shared with everyone in this project.' : 'This chat belongs to the Team project.') : !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
+  const fixedLine = agent?.online_project && inTeam ? 'This chat belongs to the Team project.' : !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const shareLine = inTeam
-    ? (shared ? 'Everyone in this project can read this chat and ask its agent.' : 'Teammates can read this chat and ask its agent.')
-    : 'Only you see this chat. You can still fork it to a teammate when needed.'
+    ? 'Teammates can read this chat and ask its agent.'
+    : 'Only you see this chat. You can still hand it off to a teammate when needed.'
+  // With agent sharing on the server offers three choices (Team / Private / Shared, approved mockup #8179).
+  const options = card?.ask?.share_options || []
+  const threeWay = options.some(choice => choice.value === 'shared')
 
-  // The pill's word: Team, or with company Teams Shared while the chat is shared (a Private chat shows only Private).
-  const pillWord = !shared ? 'Team' : inTeam || !mine ? 'Shared' : ''
+  // The pill's word: Shared or Team (a Private chat shows only Private).
+  const pillWord = sharedAgent ? 'Shared' : inTeam || !mine ? 'Team' : ''
   const label = `${pillWord || 'Who sees this chat'}${pairedLine ? `, ${pairedLine}` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`
   const segment = (on: boolean) => `rounded-md px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'bg-background font-semibold text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`
 
@@ -209,7 +258,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     {here.size > 0 && <p className="px-2.5 pb-1 text-xs text-muted-foreground">Here now · {faces.filter(person => here.has(person.user_id)).map(person => person.name).join(', ')}</p>}
     {mine && agent?.id && <button type="button" className={item} onClick={() => openSheet('fork')}>
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <span>Fork this chat to a teammate<span className={sub}>They get a copy with its history to continue</span></span>
+      <span>Hand off to a teammate<span className={sub}>They get a copy with its history to continue</span></span>
     </button>}
     {/* Where a forked chat came from (#7525): one line here instead of a bar above the composer that never went away.
         Ask only while the original is still a Team agent you can reach; otherwise the line just says where it came from. */}
@@ -238,11 +287,24 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
         </div>
       </div> : <>
         {/* An online agent has no switch: its project decides, and the server says how (#7878). */}
-        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : <>
+        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : threeWay ? <section aria-label={`Who can use ${agent.name}`} className="px-1 pt-1">
+          <p className="px-1.5 text-sm font-semibold">Who can use {agent.name}</p>
+          <p className="px-1.5 text-xs text-muted-foreground">Also from chat: "make this agent Shared".</p>
+          <div role="radiogroup" aria-label={`Who can use ${agent.name}`} className="mt-1 space-y-1.5">
+            {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
+              disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead)} onClick={() => void share(choice.value)}
+              className={`flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left disabled:cursor-not-allowed disabled:opacity-60 ${current === choice.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
+              <span aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 rounded-full ${current === choice.value ? 'border-[5px] border-primary' : 'border-2 border-border'}`} />
+              <span className="min-w-0"><span className="block text-sm font-semibold">{choice.label}</span><span className={sub}>{choice.line}</span></span>
+            </button>)}
+          </div>
+          {current === 'shared' && <SharedCard ask={card?.ask} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={redo}
+            continueOnline={continueOnline ? () => { setOpen(false); continueOnline() } : undefined} />}
+        </section> : <>
           <div className="flex items-center gap-2 px-2.5 pt-1 text-sm">
             <span>This chat</span>
             <div role="radiogroup" aria-label="Who sees this chat" title={!canChange ? card?.ask?.fixed || undefined : undefined} className="ml-auto inline-flex rounded-lg bg-muted p-0.5">
-              <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>{shareWord}</button>
+              <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>Team</button>
               <button type="button" role="radio" aria-checked={!inTeam} disabled={!canChange || busy} onClick={() => void share('only_me')} className={segment(!inTeam)}>Private</button>
             </div>
           </div>

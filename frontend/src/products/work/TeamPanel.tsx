@@ -18,11 +18,27 @@ import { TID } from '../../testids'
 const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : 'full-chat'
 const needsPurpose = (row: TeamPanelAgent) => row.mine && row.in_team !== false && !row.purpose?.trim()
 
+/** Top card (approved mockup, #8179): the teammates' agents you can message, until you dismiss it. Got it is remembered
+ *  on this device; a new Shared agent brings the card back. */
+function MeetSharedAgents({ agents, scope }: { agents: TeamPanelAgent[]; scope?: string }) {
+ const names=agents.filter(row=>!row.mine&&row.can_message&&!row.worker).map(row=>row.name)
+ const key='team-meet-shared:'+(scope||'')
+ const seen=names.join('\n')
+ const [dismissed,setDismissed]=useState(()=>{try{return localStorage.getItem(key)||''}catch{return ''}})
+ if(!names.length||dismissed===seen)return null
+ const done=()=>{setDismissed(seen);try{localStorage.setItem(key,seen)}catch{/* per-device convenience only */}}
+ return <div role="note" className="rounded-lg border border-primary/40 bg-primary/5 px-2.5 py-2">
+  <p className="font-semibold text-foreground">Meet the team's shared agents</p>
+  <p className="mt-0.5 text-muted-foreground">{names.join(', ')}: message any of them.</p>
+  <button type="button" onClick={done} className="mt-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted">Got it</button>
+ </div>
+}
+
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
  projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ address?: string; in_team?: boolean; can_message?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; offline_line?: string; can_pair_write?: boolean; presence_count?: number; worker?: boolean
@@ -109,7 +125,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     <CodingCliIcon provider={row.cli||row.engine} className="inline-flex h-3.5 w-3.5 shrink-0 items-center"/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
-    <span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{row.mine?'Open':'Message'}</span>
+    <span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{!row.mine&&row.can_message?'Message':'Open'}</span>
 
    </span>
    {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">A purpose helps teammates find this agent</span>}
@@ -228,6 +244,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     </div>
    }
   return <section data-testid={TID.TEAM_PANEL} data-view="live" aria-label="Team people" className="min-w-0 space-y-2 text-xs">
+   <MeetSharedAgents key={scope} agents={agents} scope={scope}/>
    <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
     <span>People</span><span>{active.length} of {everyone.length} active today</span>
    </div>
