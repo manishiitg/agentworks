@@ -151,6 +151,9 @@
         "can_remove": {
           "type": "boolean"
         },
+        "invited": {
+          "type": "integer"
+        },
         "name": {
           "type": "string"
         },

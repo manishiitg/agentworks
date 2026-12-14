@@ -8,7 +8,7 @@ import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
-import type { TeamPanelView } from './TeamPanel'
+import type { PeopleListSlot, TeamPanelView } from './TeamPanel'
 import { TeamTab } from './TeamTab'
 import { TeamPanelHeader } from './TeamPanelHeader'
 import type { CrewMenuItem } from './crewProjectMenu'
@@ -121,9 +121,9 @@ export function WorkContextAccessFooter({
     </div>
   })
 
-  const roster = (onCatchUp: (users?: string[]) => void) => <CrewTeamPanel inline projectId={projectId}
+  const roster = (onCatchUp: (users?: string[]) => void, list?: PeopleListSlot) => <CrewTeamPanel inline projectId={projectId}
     scope={scope} team={teamState} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson}
-    onPanelView={onOpenTeamPane} onCatchUp={onCatchUp} />
+    onPanelView={onOpenTeamPane} onCatchUp={onCatchUp} list={list} />
 
   const renderAccessRow = (item: CrewMenuItem) => noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}

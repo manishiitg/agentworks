@@ -1,6 +1,6 @@
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
-import type { TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
+import type { CrewPeoplePerson, TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
 import { TeamSidebarRowActions } from './TeamSidebarRowActions'
 import type { TeamFeedItem } from '../../generated/team'
 import { WorkContextChip } from './WorkContextChip'
@@ -39,7 +39,13 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp}: {
+/** The one People list (#7981) the roster shows: everyone in the project with their role, each person's ••• menu, and
+ * the list's end (the Teams in it, Add a person, Add a Team you're in). TeamTab reads it; the roster only lays it out. */
+export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; footer: ReactNode }
+
+const roleBadge: Record<string, string> = { owner: 'Owner', co_owner: 'Co-owner', member: 'Member' }
+
+export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
  inline?:boolean
  connection?:string
  target?:TeamTarget
@@ -57,6 +63,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  files?:ReactNode
  teamName?:string
  panelKind?:string
+ list?:PeopleListSlot
 }) {
  const [query,setQuery]=useState('')
  const [onlyWorking,setOnlyWorking]=useState(false)
@@ -133,9 +140,14 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
   <OnlineProjectRow key={JSON.stringify(target)} target={target} teamName={teamName||'Team'} current={onlineProjects.find(p=>p.space!=='mine')} onOpen={onOpenProject}/>
  if(inline && view==='live'){
   const needle=query.trim().toLowerCase()
+  // One list (#7981): with the People list, every person in it is a row (role badge, how they are here, their menu);
+  // a person with a roster entry also gets their agents and presence.
+  const listed=list?.people.length?list.people:undefined
   const groups=[
-   ...teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item,project:undefined})),
-   ...onlineProjects.map(project=>({id:project.id,label:'Always-on agents · '+project.name,item:undefined,project})),
+   ...(listed
+    ?listed.map(person=>({id:person.user_id,label:person.you?person.name+' (you)':person.name,item:people.find(item=>item.user_id===person.user_id&&item.note!=='invited'),person:person as CrewPeoplePerson|undefined,project:undefined}))
+    :teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item:item as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project:undefined}))),
+   ...onlineProjects.map(project=>({id:project.id,label:'Always-on agents · '+project.name,item:undefined,person:undefined,project})),
   ].map(group=>{
    const members=agents.filter(row=>!row.worker && (panelKind!=='online_team'||row.in_team) && (group.project ? row.online_project===group.project.project_id : row.person_id===group.id))
    const visible=members.filter(row=>(!onlyWorking||working(row)) &&
@@ -148,27 +160,33 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
    <input type="search" aria-label="Search people or agents" placeholder="Search people or agents" value={query}
     onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>
    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-    <span>{teammates.length} {panelKind==='online_team'?(teammates.length===1?'person':'people'):(teammates.length===1?'teammate':'teammates')}</span>
+    <span>{listed?`${listed.length} ${listed.length===1?'person':'people'}`:`${teammates.length} ${panelKind==='online_team'?(teammates.length===1?'person':'people'):(teammates.length===1?'teammate':'teammates')}`}</span>
     <button type="button" aria-pressed={onlyWorking} onClick={()=>setOnlyWorking(!onlyWorking)}
      className="rounded-md px-2 py-1 hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary">Working now · {activeCount}</button>
    </div>
    {!needle&&!onlyWorking&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
    {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':onlyWorking?'No agents working now.':'No teammates yet. Invite someone from More → Team settings.'}</p>}
-   {shown.map(({id,label,item,project,visible})=>{
+   {shown.map(({id,label,item,person,project,visible})=>{
     const open=selectedPerson===id
-    const line=item?.doing||item?.presence?.line||project?.line
+    const face=item||person
+    const line=item?.doing||item?.presence?.line||person?.note||project?.line
+    const badge=person?.role?roleBadge[person.role]:undefined
     return <div key={id} className="border-b border-border/60 pb-1">
+     <div className="flex min-w-0 items-center gap-0.5">
      <button type="button" data-testid={TID.TEAM_MEMBER} data-id={id} aria-expanded={open}
       onClick={()=>onPersonSelect?.(open?undefined:id)} className={personRow}>
-      {item?<span className="relative shrink-0">
-       <Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 rounded-full text-[10px]"/>
-       {item.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
+      {face?<span className="relative shrink-0">
+       <Avatar {...face} name={face.name} connection={avatarConnection} className="h-6 w-6 rounded-full text-[10px]"/>
+       {item?.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
       </span>:globeBadge}
-      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{label}</span>
+      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-medium">{label}</span>
+       {badge&&<span className={`shrink-0 rounded-full border px-1.5 py-px text-[10px] ${person?.role==='co_owner'?'border-primary/40 text-primary':'border-border text-muted-foreground'}`}>{badge}</span>}</span>
        {line&&<span className="block truncate text-[11px] text-muted-foreground" title={line}>{line}</span>}
       </span>
       {countLabel(visible.length)}<ChevronRight aria-hidden className={open?'h-3 w-3 rotate-90':'h-3 w-3'}/>
      </button>
+     {person&&list?.menu(person)}
+     </div>
      {open&&<div className="ml-5 space-y-1">
       {visible.map(compactAgent)}
       {!visible.length&&<p className="text-muted-foreground">No agents here yet.</p>}
@@ -177,6 +195,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      </div>}
     </div>
    })}
+   {list?.footer}
    {files}
    {onlineRow}
   </section>

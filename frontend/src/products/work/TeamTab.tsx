@@ -27,6 +27,7 @@ import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { useCatchUpActivity } from './useCatchUpActivity'
 import { TeamHubToday } from './TeamHubToday'
 import { CrewTeamPanel } from './CrewTeamPanel'
+import type { PeopleListSlot } from './TeamPanel'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import { TeamRequests } from './TeamRequests'
@@ -140,7 +141,7 @@ type TeamDestination = CrewTeamSection | 'more' | 'settings' | 'context'
 // Sections inside a tab: Working now and Search agents open People.
 const insidePeople: TeamDestination[] = ['live', 'agents']
 
-export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
+export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void, list?: PeopleListSlot) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
   const tabId = useId()
   const [section, setSection] = useState<{ project: string; tab: TeamDestination } | undefined>(() => {
@@ -189,6 +190,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const [starting, setStarting] = useState(false) // the Team switch was flipped on a Mac project not yet online
   // The way back to the workspace: beside the tabs, or above the People card before Mac online (owner, 18 Nov).
   const back = onBack && <ProjectBackButton onClick={onBack}/>
+  // The one People list (#7981) is read wherever this Team has people: the roster shows its rows, roles and menus.
+  const peopleList = usePeopleList(target, view || undefined, Boolean(view && target && (view.team.on || view.panel_kind === 'online_team'))).slot
   // The Mac app's own Crew before Mac online pairs it: the Team is off, and turning it on turns Mac online on too.
   if (state.unbound) return <div>
     {back && <ProjectPageHeader title="Team" onBack={onBack}/>}
@@ -277,16 +280,13 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {underMore && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
         {selected === 'requests' && <TeamRequests view={view} target={target} />}
         {selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
-        {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
-        {/* An online project's one People list (roles, Make co-owner, Teams) sits under the roster in the side panel, so the
-            website reaches it too (#7981). */}
-        {current === 'people' && inline && view.panel_kind === 'online_team' && <PeopleCard target={target} projectId={projectId} onPerson={id => inline.select(id)} />}
+        {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) }, peopleList)}
         {current === 'people' && !inline && <>
-          {online ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} /> : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
-            ? <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
-                onPersonSelect={setPersonId} onPanelView={() => choose('people')} />
+          {/* One list (#7981): the roster with each person's role and menu, then the Teams and Add a person. */}
+          {!online && (team.on || view.panel_kind === 'online_team') ? <CrewTeamPanel inline scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
+              onPersonSelect={setPersonId} onPanelView={() => choose('people')} onCatchUp={users => { choose('today'); setCatchUpPeople(users) }} list={peopleList} />
             : <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />}
-          {macTeam && <details key={'activity-' + selected} open={selected === 'live'} className={card}>
+          {online && macTeam && <details key={'activity-' + selected} open={selected === 'live'} className={card}>
             <summary className="cursor-pointer font-medium">Working now · {working}</summary>
           <div className="space-y-3">
             {liveRefusalNote && (
@@ -307,7 +307,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             />
           </div>
           </details>}
-          {(team.on || online) && <details key={'search-' + selected} open={selected === 'agents' || online && requested === 'agents'} className={card}>
+          {online && <details key={'search-' + selected} open={selected === 'agents' || online && requested === 'agents'} className={card}>
             <summary className="cursor-pointer font-medium">Search agents</summary>
             <section aria-label="Agents" className="pt-2">{agents}</section>
           </details>}
@@ -682,17 +682,18 @@ function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplie
 
 /** The People list the server writes, re-read whenever the Team changes, including a teammate's change made
  * elsewhere (an accepted invite, #3111): the same live refresh and fallback read as the Team panel. */
-function usePeopleView(target: TeamTarget, onError: (message: string) => void) {
+function usePeopleView(target: TeamTarget, onError: (message: string) => void, enabled = true) {
   const [people, setPeople] = useState<CrewPeopleView>()
   const reload = useRef(() => {})
   useEffect(() => {
+    if (!enabled || !target.project) return
     let active = true
     const load = () => void crewPeople(target).then(data => { if (active) setPeople(data) }).catch(e => { if (active) onError(teamFailure(e).message) })
     reload.current = load
     load()
     window.addEventListener('agentworks:team-updated', load)
     return () => { active = false; reload.current = () => {}; window.removeEventListener('agentworks:team-updated', load) }
-  }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [target.project, target.connection, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
   useLiveRefetch(() => reload.current(), { kinds: ['crew_panel'], project: target.project, scopeKey: `${target.connection || ''}:${target.project}`, fallbackMs: 15000, safetyMs: 60000, minIntervalMs: 3000 })
   return people
 }
@@ -718,7 +719,6 @@ function useCompanyDirectory(target: TeamTarget, open: boolean, onError: (messag
 /** One person: name, note, whether they are active, and the row's one button (Remove or Cancel invite) when the server offers it. */
 function PersonLine({ connection, person, activity, pending, closed, onAction, onPerson }: { onPerson?: (id: string) => void; connection?: string; person: CrewPeoplePerson; activity?: TeamTabPerson; pending: string; closed: boolean; onAction: (action: CrewPeopleAction) => void }) {
   const saving = pending === `change:${person.user_id}`
-  const [photo, setPhoto] = useState(false)
   return <div className={`flex items-center gap-2 py-2 ${saving ? 'opacity-60' : ''}`}>
     <Avatar {...person} name={person.name} connection={connection} className="h-[22px] w-[22px] text-[11px]" />
     <span className="min-w-0 flex-1">
@@ -731,6 +731,14 @@ function PersonLine({ connection, person, activity, pending, closed, onAction, o
     </span>
     {activity && <Dot on={activity.active} />}
     <Saving on={saving}>{null}</Saving>
+    <PersonMenu person={person} connection={connection} pending={pending} closed={closed} onAction={onAction} />
+  </div>
+}
+
+/** A person's ••• menu: the changes the server offers on them, and Change photo on your own row. */
+function PersonMenu({ person, connection, pending, closed, onAction }: { person: CrewPeoplePerson; connection?: string; pending: string; closed: boolean; onAction: (action: CrewPeopleAction) => void }) {
+  const [photo, setPhoto] = useState(false)
+  return <>
     {(person.you || (!!person.actions?.length && !closed)) && <DropdownMenu.Root>
       <DropdownMenu.Trigger aria-label={`Actions for ${person.name}`} className="rounded-md px-1.5 py-1 text-xs hover:bg-muted">•••</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -743,7 +751,7 @@ function PersonLine({ connection, person, activity, pending, closed, onAction, o
       </DropdownMenu.Portal>
     </DropdownMenu.Root>}
     {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
-  </div>
+  </>
 }
 
 function ProfilePhotoDialog({ connection, onClose }: { connection?: string; onClose: () => void }) {
@@ -802,65 +810,79 @@ export function OnlinePeople({ projectId }: { projectId: string }) {
   return <PeopleCard target={onlineTeamTarget(projectId)} projectId={projectId} onPerson={() => undefined} />
 }
 
-/** The People card (owner, 8 Dec, approved mockup "team-people-simple-mockup"): the Team's people as the server's
- * /people writes them, each with one button (Remove or Cancel invite), and Add a person. Every change first shows the
- * server's box of what happens and what stays. Stopping or leaving the Team is its own button at the end of the page.
- * While the Team is stopped the owner gets Start Team here. */
-function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: string) => void; view?: TeamTabView; target: TeamTarget; projectId: string }) {
-  const team = view?.team
+/** The one People list (#7981): its rows as the server's /people writes them, each person's ••• menu, and its end (the
+ * Teams in the project, Add a person, Add a Team you're in, and the boxes a change opens). The Team panel's roster
+ * shows these rows in the side panel and the Team tab; the People card shows them where there is no roster. */
+function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView | undefined, enabled: boolean) {
+  const at: TeamTarget = target || { project: '' }
   // Inviting someone lists the inviter's agents here, all ticked (owner, 12 Dec, #7510). An online project's agents
   // follow the project (#7878), so there is nothing to tick there.
   const shares = useInviteShareTicks(shareableAgents(view?.agents || []))
   const [online, setOnline] = useState(false)
-  const change = usePeopleChange(target, () => undefined, ask => ask.level === 'works' && !online ? applyInviteShares(target, shares.agents, shares.ticked) : Promise.resolve(''))
-  const { pending, error, setError, run, note, setNote, ask, askError, propose, setFiles, apply, cancel } = change
-  const people = usePeopleView(target, setError)
+  const change = usePeopleChange(at, () => undefined, ask => ask.level === 'works' && !online ? applyInviteShares(at, shares.agents, shares.ticked) : Promise.resolve(''))
+  const { pending, error, setError, note, ask, askError, propose, setFiles, apply, cancel } = change
+  const people = usePeopleView(at, setError, enabled && !!target)
   useEffect(() => setOnline(people?.kind === 'server'), [people?.kind])
   const [files, setFilesFor] = useState<CrewPeoplePerson>()
+  const everyone = people ? [people.owner, ...people.people] : []
+  const known = new Set(everyone.map(person => person.user_id))
+  const closed = Boolean(people?.blocked)
+  const onAction = (person: CrewPeoplePerson) => (action: CrewPeopleAction) => { if (action.level === 'files') setFilesFor(person); else void propose(person.user_id, action.level) }
+  const menu = (person: CrewPeoplePerson) => <PersonMenu person={person} connection={at.connection} pending={pending} closed={closed} onAction={onAction(person)} />
+  const footer = <div className="space-y-2">
+    {note && <p className="text-xs text-muted-foreground">{note}</p>}
+    {people?.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
+    {!!people?.teams?.length && <ul aria-label="Teams in this project" className="space-y-1.5">
+      {people.teams.map(item => <li key={item.team_id} className="flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.owner}'s Team · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}{item.invited ? ` · ${item.invited} invited, not joined yet` : ''}</span></span>
+        {item.can_remove && <button type="button" aria-label={`Remove the ${item.name} Team`} disabled={Boolean(pending)} onClick={() => void propose('', 'team_remove', item.team_id)} className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
+      </li>)}
+    </ul>}
+    {people && <div className="flex flex-wrap items-center gap-2">
+      {people.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
+      {!!people.team_choices?.length && <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
+        className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
+        <option value="">+ Add a Team you're in</option>
+        {people.team_choices.map(item => <option key={item.team_id} value={item.team_id}>{item.name} · {item.owner}'s Team · {item.people} {item.people === 1 ? 'person' : 'people'}</option>)}
+      </select>}
+    </div>}
+    {files && <LockedFilesDialog person={files} alwaysLocked={people?.always_locked || []} saving={pending === `change:${files.user_id}`} onCancel={() => setFilesFor(undefined)} onSave={paths => { void setFiles(files.user_id, paths); setFilesFor(undefined) }} />}
+    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    {ask && <TeamConfirmDialog confirm={ask.preview} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={() => void apply()}>
+      {ask.level === 'works' && !online && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
+    </TeamConfirmDialog>}
+  </div>
+  const slot: PeopleListSlot | undefined = people ? { people: everyone, menu, footer } : undefined
+  return { slot, people, change, online, everyone, closed, onAction }
+}
+
+/** The People card where there is no roster (a stopped Team, or an online project's own page): the same rows and end. */
+function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: string) => void; view?: TeamTabView; target: TeamTarget; projectId: string }) {
+  const team = view?.team
+  const list = usePeopleList(target, view, true)
+  const { people, online, everyone, closed, onAction } = list
+  const { pending, run, setNote } = list.change
   const start = () => run('team', async () => {
     setNote('')
     // The owner's own Mac app switches through its Mac, which applies the record at once.
     await switchTeam(target, true, Boolean(view?.can_switch && target.localProject))
   })
-  const everyone = people ? [people.owner, ...people.people] : []
-  const known = new Set(everyone.map(person => person.user_id))
   const live = (id: string) => view?.people.find(person => person.user_id === id)
-  const closed = Boolean(people?.blocked)
   return <section aria-label="People" className={card}>
     <div className="flex items-center gap-2">
       <h3 className="flex-1 font-semibold">People</h3>
       <AskButton projectId={projectId} card="team" />
     </div>
-    {note && <p className="text-xs text-muted-foreground">{note}</p>}
     {team && !team.on && !online && <div className="space-y-2">
       <p className="text-xs text-muted-foreground">The Team is stopped. Only you work here.</p>
       {view?.can_switch && <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={() => void start()}><Saving on={pending === 'team'}>{null}</Saving>Start Team</Button>}
     </div>}
     {people && <>
       {people.intro && <p className="text-xs text-muted-foreground">{people.intro}</p>}
-      {people.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
       <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{everyone.map(person => <PersonLine onPerson={team?.on ? onPerson : undefined} connection={target.connection} key={person.user_id} person={person} activity={live(person.user_id)} pending={pending} closed={closed}
-        onAction={action => { if (action.level === 'files') setFilesFor(person); else void propose(person.user_id, action.level) }} />)}</div>
-      {!!people.teams?.length && <ul aria-label="Teams in this project" className="space-y-1.5">
-        {people.teams.map(item => <li key={item.team_id} className="flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
-          <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.owner}'s Team · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}</span></span>
-          {item.can_remove && <button type="button" aria-label={`Remove the ${item.name} Team`} disabled={Boolean(pending)} onClick={() => void propose('', 'team_remove', item.team_id)} className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
-        </li>)}
-      </ul>}
-      <div className="flex flex-wrap items-center gap-2">
-        {people.can_add && !closed && <AddPerson target={target} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
-        {!!people.team_choices?.length && <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
-          className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
-          <option value="">+ Add a Team you're in</option>
-          {people.team_choices.map(item => <option key={item.team_id} value={item.team_id}>{item.name} · {item.owner}'s Team · {item.people} {item.people === 1 ? 'person' : 'people'}</option>)}
-        </select>}
-      </div>
+        onAction={onAction(person)} />)}</div>
     </>}
-    {files && <LockedFilesDialog person={files} alwaysLocked={people?.always_locked || []} saving={pending === `change:${files.user_id}`} onCancel={() => setFilesFor(undefined)} onSave={paths => { void setFiles(files.user_id, paths); setFilesFor(undefined) }} />}
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {ask && <TeamConfirmDialog confirm={ask.preview} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={() => void apply()}>
-      {ask.level === 'works' && !online && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
-    </TeamConfirmDialog>}
+    {list.slot?.footer}
   </section>
 }
 
