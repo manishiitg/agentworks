@@ -142,5 +142,11 @@
     "kind": "api",
     "schemaPath": "../agent_go/schemas/workspace-git.schema.json",
     "outputPath": "src/generated/workspace-git.ts"
+  },
+  {
+    "name": "workspace-return",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/workspace-return.schema.json",
+    "outputPath": "src/generated/workspace-return.ts"
   }
 ]
