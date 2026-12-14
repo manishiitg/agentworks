@@ -8,7 +8,7 @@ import { teamChanged, teamError, type TeamTabState } from '../../products/work/t
  * chat; it stays nested under this one. No Pair is started (Pair is its own action), no note, no history switch (owner, 14 Dec: "why do we have so many options?"):
  * anything else they need, say in the chat.
  */
-export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTabState; agentId: string; name: string; close: () => void }) {
+export function ForkToTeammate({ state, agentId, tab, name, close }: { state: TeamTabState; agentId: string; tab?: string; name: string; close: () => void }) {
   const people = state.view?.people.filter(person => !person.you && person.note !== 'invited') || []
   const [busy, setBusy] = useState('')
   const [sent, setSent] = useState('')
@@ -24,7 +24,7 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
     if (!state.target || busy) return
     setBusy(recipient); setError('')
     try {
-      const result = await actOnAgentFork<{ note?: string }>(state.target, 'send', { agent_id: agentId, recipient_id: recipient })
+      const result = await actOnAgentFork<{ note?: string }>(state.target, 'send', { agent_id: agentId, tab, recipient_id: recipient })
       teamChanged()
       setNote(result?.note || '')
       setSent(recipientName)

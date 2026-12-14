@@ -43,6 +43,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 	var in struct {
 		Operation      string `json:"operation"`
 		Agent          string `json:"agent_id"`
+		Tab            string `json:"tab"` // the forked chat's Team tab, so only that chat is brought up to date first
 		Recipient      string `json:"recipient_id"`
 		Fork           string `json:"fork_id"`
 		Name           string `json:"name"`
@@ -63,10 +64,17 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		if !in.NoteOnly {
 			// The copy comes from the chat the server keeps for this shared agent (#3218). Bring it up to date first,
 			// so sharing and sending straight away still copies the whole chat.
+			// Only the forked chat (#8147): another chat that can't be sent must not delay or fail this fork.
 			syncCtx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
-			err = api.syncCrewOfflineAppProjectNow(syncCtx, claims.UserID, project)
+			found, syncErr := api.syncCrewOfflineAppChatNow(syncCtx, claims.UserID, project, in.Tab)
+			scope := "chat"
+			if !found && syncErr == nil {
+				scope = "project"
+				syncErr = api.syncCrewOfflineAppProjectNow(syncCtx, claims.UserID, project)
+			}
 			cancel()
-			stale = crewForkSyncStale(project, in.Agent, err)
+			log.Printf("[AGENT_FORK] project=%s event=send_sync agent=%s tab=%s scope=%s failed=%t", project, in.Agent, in.Tab, scope, syncErr != nil)
+			stale = crewForkSyncStale(project, in.Agent, syncErr)
 		}
 		var offer crewAgentFork
 		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]any{"agent_id": in.Agent, "recipient_id": in.Recipient, "pair_with_sender": in.PairWithSender, "note_only": in.NoteOnly, "note": in.Note}, &offer)

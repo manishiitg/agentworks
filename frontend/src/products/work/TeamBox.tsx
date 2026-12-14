@@ -55,6 +55,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const me = view?.people?.find(person => person.you)
+  // The original of a forked chat is askable only while the server still lists it as a teammate's Team agent.
+  const parentReachable = Boolean(agent?.forked_from_agent_id && view?.agents?.some(row => row.id === agent.forked_from_agent_id && !row.mine && row.in_team))
   const teammates = (view?.people || []).filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
   const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
@@ -209,11 +211,14 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
       <span>Fork this chat to a teammate<span className={sub}>Hand off this chat (full history or note only) and stay paired</span></span>
     </button>}
-    {/* Where a forked chat came from (#7525): one line here instead of a bar above the composer that never went away. */}
-    {mine && agent?.forked_from_agent_id && <button type="button" className={item} onClick={() => { setOpen(false); askTeammate(tabId, `#${agent.forked_from_name || 'parent chat'} `) }}>
-      <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <span>Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}<span className={sub}>Ask that chat's agent</span></span>
-    </button>}
+    {/* Where a forked chat came from (#7525): one line here instead of a bar above the composer that never went away.
+        Ask only while the original is still a Team agent you can reach; otherwise the line just says where it came from. */}
+    {mine && agent?.forked_from_agent_id && (parentReachable
+      ? <button type="button" className={item} onClick={() => { setOpen(false); askTeammate(tabId, `#${agent.forked_from_name || 'parent chat'} `) }}>
+        <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+        <span>Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}<span className={sub}>Ask that chat's agent</span></span>
+      </button>
+      : <p className="flex items-start gap-2 px-2.5 py-1.5 text-xs text-muted-foreground"><GitFork aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}</p>)}
     <button type="button" className={item} onClick={() => openSheet('catchup')}>
       <Sun aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
       <span>Catch up<span className={sub}>What needs you, what others did</span></span>
@@ -272,7 +277,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
         {page === 'nudge' && me ? <div className="p-2"><Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense></div>
           : menu}
       </div>, document.body)}
-    {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} name={agent.name} close={() => setSheet(null)} />}
+    {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} tab={agent.tab} name={agent.name} close={() => setSheet(null)} />}
     {sheet === 'catchup' && <CatchUpSheet projectId={projectId} here={teamName} initialKind="me" onClose={() => setSheet(null)}
       teams={[{ name: teamName, people: (view?.people || []).filter(person => person.note !== 'invited') }]}
       isShared={tab => teamCanReadChat(state, tab)} sharedWith={view?.team?.name} />}

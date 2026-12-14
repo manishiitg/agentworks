@@ -79,6 +79,33 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 	if err != nil {
 		return err
 	}
+	return api.syncCrewOfflineAppRecordsNow(ctx, user, project, records, true)
+}
+
+// syncCrewOfflineAppChatNow brings one chat of this Mac Crew up to date before a fork (#8147): the chat whose tab is
+// tab. Another chat that can't be sent no longer delays or fails the fork. found is false when no own chat on this
+// Mac has that tab (a linked machine's chat, say); the caller then syncs the whole project.
+func (api *StreamingAPI) syncCrewOfflineAppChatNow(ctx context.Context, user, project, tab string) (found bool, err error) {
+	if tab == "" {
+		return false, nil
+	}
+	records, err := defaultProductConversationRegistryStore().projectChats(ctx, user, crewProfileID, project)
+	if err != nil {
+		return false, err
+	}
+	var mine []ProductConversationRecord
+	for _, r := range records {
+		if _, t := crewOfflineRecordTab(r); t == tab {
+			mine = append(mine, r)
+		}
+	}
+	if len(mine) == 0 {
+		return false, nil
+	}
+	return true, api.syncCrewOfflineAppRecordsNow(ctx, user, project, mine, false)
+}
+
+func (api *StreamingAPI) syncCrewOfflineAppRecordsNow(ctx context.Context, user, project string, records []ProductConversationRecord, machines bool) (err error) {
 	for _, r := range records {
 		if r.SessionID == "" || r.WorkspacePath == "" {
 			continue
@@ -88,6 +115,9 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 		if e := api.syncCrewOfflineAppNow(ctx, user, r.SessionID, r.WorkspacePath); e != nil {
 			err = errors.Join(err, e)
 		}
+	}
+	if !machines {
+		return err
 	}
 	// A machine that is off must not hold back this Mac's own chats: its failure is logged where it happens.
 	for _, machine := range api.crewMachineProjects(ctx, user, project) {
@@ -229,11 +259,7 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 	if record.ConversationKey == "" {
 		return nil
 	}
-	project := crewResourceProjectID(record.ConversationKey)
-	tab := strings.TrimPrefix(record.ConversationKey, project+codeChatSideMarker)
-	if record.ConversationKey == project || record.ConversationKey == crewOwnerDefaultAgentKey(project) {
-		tab = macDefaultTab
-	}
+	project, tab := crewOfflineRecordTab(record)
 	return sendCrewOfflineMacCopy(ctx, user, crewOfflineMacSource{project: project, tab: tab, record: record,
 		stamp: func() string {
 			stamp, _ := StatChatHistoryConversation(user, session, workspace)
@@ -246,6 +272,16 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 			}
 			return crewOfflineSavedHistory(raw, user, session)
 		}})
+}
+
+// crewOfflineRecordTab is the Team tab an own Mac chat is copied as: the same source_tab its Team agent row keeps.
+func crewOfflineRecordTab(record ProductConversationRecord) (project, tab string) {
+	project = crewResourceProjectID(record.ConversationKey)
+	tab = strings.TrimPrefix(record.ConversationKey, project+codeChatSideMarker)
+	if record.ConversationKey == project || record.ConversationKey == crewOwnerDefaultAgentKey(project) {
+		tab = macDefaultTab
+	}
+	return project, tab
 }
 
 // syncCrewOfflineMachineChat does the same for a chat on a linked machine (#6791): only this Mac holds both the Team
@@ -287,7 +323,12 @@ func crewOfflineSavedHistory(raw []byte, user, session string) ([]json.RawMessag
 		Session string            `json:"session_id"`
 		History []json.RawMessage `json:"conversation_history"`
 	}
-	if json.Unmarshal(raw, &saved) != nil || user != "" && saved.UserID != user || saved.Session != session {
+	decoded := json.Unmarshal(raw, &saved) == nil
+	userOK, sessionOK := user == "" || saved.UserID == user, saved.Session == session
+	if !decoded || !userOK || !sessionOK {
+		// Which check failed (#8147: one chat failed at saved_history on every sync and the log could not say why).
+		// Only booleans and sizes, never the file's content.
+		logOnChange("offline_history_mismatch|"+session, "[AGENT_OFFLINE_COPY] session=%s event=history_mismatch decoded=%t user_match=%t session_match=%t saved_user_set=%t saved_session_set=%t bytes=%d", session, decoded, userOK, sessionOK, saved.UserID != "", saved.Session != "", len(raw))
 		return nil, fmt.Errorf("source history owner changed")
 	}
 	return saved.History, nil
