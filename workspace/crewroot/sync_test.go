@@ -90,8 +90,15 @@ func TestReadSyncCacheRefreshesOnWriteAndRemove(t *testing.T) {
 	if got, err := ReadSync(id); err != nil || got != nil {
 		t.Fatalf("missing sync read: got=%+v err=%v", got, err)
 	}
+	// #8001: every write tells the server, which wakes crew-sync readers instead of their 5 s polling.
+	var written []string
+	OnSyncWritten = func(project string) { written = append(written, project) }
+	t.Cleanup(func() { OnSyncWritten = nil })
 	if err := WriteSync(id, SyncBinding{PairID: "pair-1", PeerProjectID: "peer-1", Side: "local", Editing: "local"}); err != nil {
 		t.Fatal(err)
+	}
+	if len(written) != 1 || written[0] != id {
+		t.Fatalf("OnSyncWritten calls = %v, want [%s]", written, id)
 	}
 	first, err := ReadSync(id)
 	if err != nil || first == nil || first.PairID != "pair-1" {

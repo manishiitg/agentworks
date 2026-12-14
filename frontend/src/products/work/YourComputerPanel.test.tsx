@@ -16,6 +16,16 @@ vi.mock('../../stores/useConnectedWorkStore', () => ({
 }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
 vi.mock('./teamApi', () => ({ teamChanged: vi.fn() }))
+const live = vi.hoisted(() => ({ notices: new Set<() => void>() }))
+vi.mock('../../services/liveFeed', () => {
+  const feed = {
+    subscribe: (_kinds: string[], _workflow: string | null, onChange: () => void) => { live.notices.add(onChange); return () => { live.notices.delete(onChange) } },
+    forProject: () => feed,
+    getStatus: () => 'live',
+    onStatus: () => () => {},
+  }
+  return { liveFeed: feed }
+})
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -49,6 +59,30 @@ it('stops polling crew-sync status after a 403 refusal across remounts and team-
   } finally {
     await act(async () => root.unmount())
   }
+})
+
+// #8001: crew-sync was polled every 5 s per panel (~1,600 req/h on a Mac). It is read on mount, after a
+// crew_panel notice for the project (one read per burst), and otherwise once a minute.
+it('reads crew-sync status on crew_panel notices instead of every 5 s', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { place: 'mac' } })
+  const host = document.createElement('div'), root = createRoot(host)
+  function Probe() {
+    const place = useYourComputerSummary(true, 'woken-proj')
+    return <span>{place || 'none'}</span>
+  }
+  try {
+    await act(async () => { root.render(<Probe />); await Promise.resolve() })
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await act(async () => { vi.advanceTimersByTime(55_000); await Promise.resolve() })
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await act(async () => { live.notices.forEach(notify => { notify(); notify(); notify() }); vi.advanceTimersByTime(1_000); await Promise.resolve() })
+    expect(api.get).toHaveBeenCalledTimes(2)
+    await act(async () => { vi.advanceTimersByTime(5_000); await Promise.resolve() })
+    expect(api.get).toHaveBeenCalledTimes(3) // the 60 s fallback
+  } finally {
+    await act(async () => root.unmount())
+  }
+  expect(live.notices.size).toBe(0)
 })
 
 // Remote Control, a task's page and Artifacts stay in the side pane next to the chat; only Autopilot opened wide takes the full width (owner, 8 Dec).

@@ -3,6 +3,7 @@ import api from '../../services/api'
 import { hasDesktopConnections } from '../../stores/useConnectedWorkStore'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
+import { wakeOnCrewSyncChange } from './crewSyncWake'
 
 export type MacCrewBinding = { connection_id?: string; peer_server?: string; peer_project_id: string; editing: 'local' | 'server'; pending_action?: 'update' | 'local' | 'download' }
 
@@ -18,7 +19,7 @@ if (typeof window !== 'undefined') {
 }
 
 /** The Mac app's own copy of where this Crew lives (owner, 3 Nov): the server's pair says it; this only reads it. */
-export function useMacCrew(projectId?: string, pollMs = 5000) {
+export function useMacCrew(projectId?: string) {
   const [binding, setBinding] = useState<MacCrewBinding | null>()
   const [reload, setReload] = useState(0)
   const enabled = Boolean(projectId) && hasDesktopConnections() && getRawActiveWorkspaceId() === 'local'
@@ -28,15 +29,13 @@ export function useMacCrew(projectId?: string, pollMs = 5000) {
     const abort = new AbortController()
     const identity = captureChatIdentity()
     const key = `${identity}:${projectId}`
-    let timer: number | undefined
+    let stopWake: (() => void) | undefined
     let inFlight = false
     let stopped = refusedMacCrewProjects.has(key)
     const stopPolling = () => {
       stopped = true
-      if (timer !== undefined) {
-        window.clearInterval(timer)
-        timer = undefined
-      }
+      stopWake?.()
+      stopWake = undefined
     }
     const load = () => {
       if (inFlight || stopped || !isChatIdentityCurrent(identity)) return
@@ -61,11 +60,11 @@ export function useMacCrew(projectId?: string, pollMs = 5000) {
     if (!stopped) {
       load()
       if (!stopped) {
-        timer = window.setInterval(() => { if (!document.hidden) load() }, pollMs)
+        stopWake = wakeOnCrewSyncChange(projectId, load)
       }
     }
     return () => { stopPolling(); abort.abort() }
-  }, [enabled, projectId, pollMs, reload])
+  }, [enabled, projectId, reload])
   const online = binding?.editing === 'server'
   return { enabled, binding, loaded: binding !== undefined, livesOnMac: enabled && binding !== undefined && !online, online, refresh: () => { if (projectId) refusedMacCrewProjects.delete(`${captureChatIdentity()}:${projectId}`); setReload(value => value + 1) } }
 }
@@ -73,7 +72,7 @@ export function useMacCrew(projectId?: string, pollMs = 5000) {
 /** Functions, webhooks and dashboard links work only online (owner, 3 Nov). The whole-Crew move is removed (owner, 13 Nov), so
  * they need a Crew that lives on the server. */
 export function OnlineOnlyNote({ projectId }: { projectId?: string }) {
-  const { livesOnMac } = useMacCrew(projectId, 15000)
+  const { livesOnMac } = useMacCrew(projectId)
   if (!livesOnMac) return null
   return <div role="note" className="flex items-center gap-2 rounded-md border border-border bg-muted/40 p-2 text-xs">
     <span className="flex-1">Works only in a project on the server, not in a project on this Mac.</span>
