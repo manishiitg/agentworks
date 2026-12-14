@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -398,6 +399,140 @@ func TestSweepProviderConnectionPackageCaches(t *testing.T) {
 	wantLog := "[DISK_CLEANUP] kind=provider_pkg_caches removed=2 bytes_freed=2000 kept_recent=1"
 	if !strings.Contains(buf.String(), wantLog) {
 		t.Fatalf("expected log containing %q, got:\n%s", wantLog, buf.String())
+	}
+}
+
+func TestSweepOrphanedOfflineSourceJournalsOnce(t *testing.T) {
+	docsRoot := t.TempDir()
+	stateRoot := t.TempDir()
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	// Seed product-conversations.json with 1 live Entry and 1 live Previous conversation.
+	regDir := filepath.Join(docsRoot, "_users", "owner", "chat_history")
+	if err := os.MkdirAll(regDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	regDoc := productConversationRegistryDocument{
+		Version: 1,
+		Entries: map[string]ProductConversationRecord{
+			"work::alpha:chat:live": {ConversationID: "conversation-live-entry", SessionID: "s-live"},
+		},
+		Previous: map[string][]ProductConversationRecord{
+			"work::alpha:chat:live": {{ConversationID: "conversation-live-prev", SessionID: "s-prev"}},
+		},
+	}
+	regRaw, _ := json.Marshal(regDoc)
+	if err := os.WriteFile(filepath.Join(regDir, productConversationRegistryFile), regRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed saved machine-chats list with 1 live linked-machine conversation.
+	syncDir := filepath.Join(stateRoot, "crew-sync")
+	if err := os.MkdirAll(syncDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mcRaw, _ := json.Marshal([]crewMachineProject{{
+		ConnectionID: "conn-1",
+		ProjectID:    "remote-1",
+		Chats:        []crewMachineChat{{ConversationID: "conversation-live-machine", SessionID: "s-mach"}},
+	}})
+	if err := os.WriteFile(filepath.Join(syncDir, "proj-1-machine-chats.json"), mcRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	journalsRoot := filepath.Join(docsRoot, "_system", "crew-data", "proj-1", "offline-source-journals")
+	makeConv := func(conv string, files map[string][]byte) string {
+		t.Helper()
+		hDir := filepath.Join(journalsRoot, conv, "0123456789abcdef")
+		if err := os.MkdirAll(hDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(hDir, name), content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return filepath.Join(journalsRoot, conv)
+	}
+
+	liveEntryDir := makeConv("conversation-live-entry", map[string][]byte{"tail.bin": bytes.Repeat([]byte("a"), 100)})
+	livePrevDir := makeConv("conversation-live-prev", map[string][]byte{"messages.jsonl": bytes.Repeat([]byte("b"), 200)})
+	liveMachineDir := makeConv("conversation-live-machine", map[string][]byte{"tail.bin": bytes.Repeat([]byte("m"), 150)})
+	orphanPlainDir := makeConv("conversation-orphan-plain", map[string][]byte{"messages.jsonl": bytes.Repeat([]byte("o"), 500), "source.json": []byte(`{}`)})
+	emptyHB, _ := json.Marshal(crewOfflineAppReturns{Records: nil})
+	orphanEmptyHBDir := makeConv("conversation-orphan-empty-hb", map[string][]byte{"messages.jsonl": bytes.Repeat([]byte("e"), 300), "handback.json": emptyHB})
+	liveHB, _ := json.Marshal(crewOfflineAppReturns{Records: []crewOfflineReturnedAnswer{{ID: "r1", Answer: "keep me"}}})
+	orphanLiveHBDir := makeConv("conversation-orphan-live-hb", map[string][]byte{"messages.jsonl": bytes.Repeat([]byte("h"), 400), "source.json": []byte(`{}`), "handback.json": liveHB})
+
+	// Symlinked orphan must never be followed or deleted.
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(outsideFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symOrphan := filepath.Join(journalsRoot, "conversation-orphan-sym")
+	if err := os.Symlink(outside, symOrphan); err != nil {
+		t.Fatal(err)
+	}
+
+	// Corrupt registry must fail closed: delete nothing and write no marker.
+	badUserDir := filepath.Join(docsRoot, "_users", "broken", "chat_history")
+	if err := os.MkdirAll(badUserDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	badRegPath := filepath.Join(badUserDir, productConversationRegistryFile)
+	if err := os.WriteFile(badRegPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if aborted := sweepOrphanedOfflineSourceJournalsOnceAt(docsRoot, stateRoot, now); aborted.Ran || aborted.RemovedFolders != 0 {
+		t.Fatalf("corrupt registry must fail closed, got %+v", aborted)
+	}
+	if _, err := os.Lstat(orphanPlainDir); err != nil {
+		t.Fatal("fail-closed abort still removed an orphan")
+	}
+	if err := os.Remove(badRegPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	res := sweepOrphanedOfflineSourceJournalsOnceAt(docsRoot, stateRoot, now)
+	if !res.Ran || res.RemovedFolders != 2 || res.PreservedHandback != 1 || res.Scanned != 6 || res.BytesFreed <= 1200 {
+		t.Fatalf("unexpected sweep result: %+v", res)
+	}
+	for _, kept := range []string{liveEntryDir, livePrevDir, liveMachineDir, outsideFile, symOrphan} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Fatalf("expected %s preserved, err=%v", kept, err)
+		}
+	}
+	for _, gone := range []string{orphanPlainDir, orphanEmptyHBDir} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed, err=%v", gone, err)
+		}
+	}
+	// Orphan with live handback.json: messages.jsonl/source.json stripped, handback.json preserved!
+	liveHBHashDir := filepath.Join(orphanLiveHBDir, "0123456789abcdef")
+	if _, err := os.Lstat(filepath.Join(liveHBHashDir, "handback.json")); err != nil {
+		t.Fatalf("live handback.json must be preserved: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(liveHBHashDir, "messages.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("orphan messages.jsonl alongside live handback.json must be removed")
+	}
+	if !strings.Contains(buf.String(), "[DISK_CLEANUP] kind=offline_journal_orphans removed_folders=2") || !strings.Contains(buf.String(), "preserved_handback=1") {
+		t.Fatalf("unexpected sweep log:\n%s", buf.String())
+	}
+
+	// Second call must be a no-op because the one-time marker exists.
+	laterOrphan := makeConv("conversation-later-orphan", map[string][]byte{"tail.bin": []byte("x")})
+	res2 := sweepOrphanedOfflineSourceJournalsOnceAt(docsRoot, stateRoot, now.Add(time.Hour))
+	if res2.Ran || res2.RemovedFolders != 0 {
+		t.Fatalf("second run should skip due to one-time marker, got %+v", res2)
+	}
+	if _, err := os.Lstat(laterOrphan); err != nil {
+		t.Fatal("one-time sweep ran a second time")
 	}
 }
 

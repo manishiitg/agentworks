@@ -104,7 +104,7 @@ func TestCrewOfflineAppHandbackOnlyExactOwnerTurn(t *testing.T) {
 		t.Fatal("source roots", err)
 	}
 	record := ProductConversationRecord{ProfileID: crewProfileID, ConversationID: "conversation-handback", ConversationKey: "alpha:chat:source", SessionID: "source-session", WorkspacePath: roots.Virtual}
-	if _, err := crewOfflineAppJournal(roots, record, nil); err != nil {
+	if _, _, err := crewOfflineAppJournalDir(roots, record); err != nil {
 		t.Fatal(err)
 	}
 	path, err := crewOfflineAppReturnsPath("owner", record)

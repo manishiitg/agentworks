@@ -65,8 +65,9 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 	var in struct {
 		crewOfflineBinding
 		SourceTab string `json:"source_tab"`
-		// Reset drops this source's copy first (an Edit and resend on the Mac, #3707).
-		Reset bool `json:"reset,omitempty"`
+		// Reset drops this source's copy first (an Edit and resend on the Mac, #3707, or server_behind_local_tail, #7895).
+		Reset       bool   `json:"reset,omitempty"`
+		ResetReason string `json:"reset_reason,omitempty"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in) != nil || in.Provider != "agentworks" || !in.crewOfflineBinding.valid() {
 		externalError(w, 400, "invalid_source", "Choose a current source app conversation.")
@@ -127,7 +128,7 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 	}
 	dir, err = crewOfflineWritableDirectory(project, source.ID)
 	if err == nil && in.Reset {
-		err = resetCrewOfflineCopy(project, source.ID, dir, in.crewOfflineBinding)
+		err = resetCrewOfflineCopyWithReason(project, source.ID, dir, in.crewOfflineBinding, in.ResetReason)
 	}
 	var h crewOfflineHistory
 	if err == nil {

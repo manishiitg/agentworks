@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
@@ -20,6 +22,7 @@ const (
 	diskCleanupInterval               = 6 * time.Hour
 	offlineJournalTempSweepMaxAge     = 1 * time.Hour
 	offlineJournalTempFilePrefix      = ".journal-"
+	offlineJournalOrphanSweepMarker   = ".offline-source-journals-orphan-sweep-v1"
 	workspaceRotatedLogPrefix         = "workspace_debug.log.rotate."
 	workspaceRotatedLogKeepNewest     = 3
 	workspaceRotatedLogActiveGrace    = 5 * time.Minute
@@ -78,6 +81,8 @@ func (api *StreamingAPI) runDiskCleanupLoop() {
 func (api *StreamingAPI) runDiskCleanupPass(now time.Time) {
 	if docsRoot := strings.TrimSpace(fsutil.WorkspaceDocsRoot()); docsRoot != "" {
 		sweepOrphanedOfflineJournalTempFiles(docsRoot, now, offlineJournalTempSweepMaxAge)
+		stateRoot, _ := crewroot.StateRoot()
+		sweepOrphanedOfflineSourceJournalsOnceAt(docsRoot, stateRoot, now)
 	}
 	logDir, pprofDir := resolveDiskCleanupLogAndPprofDirs()
 	if logDir != "" {
@@ -217,31 +222,48 @@ func sweepOrphanedOfflineJournalTempFiles(docsRoot string, now time.Time, maxAge
 				if !isRealDirNoSymlink(hashDir) {
 					continue
 				}
-				files, err := os.ReadDir(hashDir)
-				if err != nil {
-					continue
+				sweepDirs := []string{hashDir}
+				targetsDir := filepath.Join(hashDir, "targets")
+				if isRealDirNoSymlink(targetsDir) {
+					if targetEntries, tErr := os.ReadDir(targetsDir); tErr == nil {
+						for _, te := range targetEntries {
+							if te.Type()&os.ModeSymlink != 0 || !te.IsDir() {
+								continue
+							}
+							td := filepath.Join(targetsDir, te.Name())
+							if isRealDirNoSymlink(td) {
+								sweepDirs = append(sweepDirs, td)
+							}
+						}
+					}
 				}
-				for _, entry := range files {
-					name := entry.Name()
-					if !strings.HasPrefix(name, offlineJournalTempFilePrefix) {
+				for _, scanDir := range sweepDirs {
+					files, err := os.ReadDir(scanDir)
+					if err != nil {
 						continue
 					}
-					scanned++
-					full := filepath.Join(hashDir, name)
-					st, err := os.Lstat(full)
-					if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
-						continue
+					for _, entry := range files {
+						name := entry.Name()
+						if !strings.HasPrefix(name, offlineJournalTempFilePrefix) {
+							continue
+						}
+						scanned++
+						full := filepath.Join(scanDir, name)
+						st, err := os.Lstat(full)
+						if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+							continue
+						}
+						if now.Sub(st.ModTime()) < maxAge {
+							continue
+						}
+						size := st.Size()
+						if err := os.Remove(full); err != nil {
+							log.Printf("[DISK_CLEANUP] kind=offline_journal_tmp event=error file=%q reason=%q", name, err.Error())
+							continue
+						}
+						removed++
+						bytesFreed += size
 					}
-					if now.Sub(st.ModTime()) < maxAge {
-						continue
-					}
-					size := st.Size()
-					if err := os.Remove(full); err != nil {
-						log.Printf("[DISK_CLEANUP] kind=offline_journal_tmp event=error file=%q reason=%q", name, err.Error())
-						continue
-					}
-					removed++
-					bytesFreed += size
 				}
 			}
 		}
@@ -249,6 +271,251 @@ func sweepOrphanedOfflineJournalTempFiles(docsRoot string, now time.Time, maxAge
 	log.Printf("[DISK_CLEANUP] kind=offline_journal_tmp removed=%d bytes_freed=%d scanned=%d elapsed_ms=%d",
 		removed, bytesFreed, scanned, time.Since(started).Milliseconds())
 	return removed, bytesFreed
+}
+
+type offlineJournalOrphanSweepResult struct {
+	Ran               bool
+	RemovedFolders    int
+	BytesFreed        int64
+	PreservedHandback int
+	Scanned           int
+}
+
+func offlineJournalHasLiveHandback(handbackPath string) bool {
+	st, err := os.Lstat(handbackPath)
+	if err != nil {
+		return !os.IsNotExist(err) // fail closed on unreadable stat
+	}
+	if !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	raw, err := os.ReadFile(handbackPath)
+	if err != nil {
+		return true
+	}
+	var state crewOfflineAppReturns
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return true
+	}
+	return len(state.Records) > 0
+}
+
+func stripOrphanJournalFilesKeepHandback(hashDir string) int64 {
+	var freed int64
+	entries, err := os.ReadDir(hashDir)
+	if err != nil {
+		return 0
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "handback.json" {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		full := filepath.Join(hashDir, name)
+		st, err := os.Lstat(full)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		switch {
+		case name == "targets" && st.IsDir():
+			sz, _ := dirSizeAndNewestNoSymlink(full)
+			if os.RemoveAll(full) == nil {
+				freed += sz
+			}
+		case st.Mode().IsRegular() && (name == "messages.jsonl" || name == "source.json" || name == "ack.json" || name == crewOfflineTailFile || name == crewOfflinePendingBinFile || name == crewOfflinePendingMetaFile || name == crewOfflineRewindMarker || strings.HasPrefix(name, offlineJournalTempFilePrefix)):
+			sz := st.Size()
+			if os.Remove(full) == nil {
+				freed += sz
+			}
+		}
+	}
+	return freed
+}
+
+// sweepOrphanedOfflineSourceJournalsOnceAt runs a one-time sweep removing
+// offline-source-journals/<conversation> folders whose conversation no longer
+// exists in any user's product-conversations.json or saved machine-chats list,
+// while preserving any live handback.json (#7895). Fails closed on unreadable
+// registries without deleting anything or writing its completion marker.
+func sweepOrphanedOfflineSourceJournalsOnceAt(docsRoot, stateRoot string, now time.Time) offlineJournalOrphanSweepResult {
+	var res offlineJournalOrphanSweepResult
+	started := time.Now()
+	if strings.TrimSpace(docsRoot) == "" {
+		return res
+	}
+	crewDataRoot := filepath.Join(docsRoot, "_system", "crew-data")
+	if !isRealDirNoSymlink(crewDataRoot) {
+		return res
+	}
+	markerPath := filepath.Join(crewDataRoot, offlineJournalOrphanSweepMarker)
+	if _, err := os.Lstat(markerPath); err == nil {
+		return res
+	}
+
+	live := map[string]bool{}
+	usersRoot := filepath.Join(docsRoot, "_users")
+	if isRealDirNoSymlink(usersRoot) {
+		users, err := os.ReadDir(usersRoot)
+		if err != nil {
+			log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=users_dir_unreadable")
+			return res
+		}
+		for _, u := range users {
+			if u.Type()&os.ModeSymlink != 0 || !u.IsDir() {
+				continue
+			}
+			regPath := filepath.Join(usersRoot, u.Name(), "chat_history", productConversationRegistryFile)
+			st, err := os.Lstat(regPath)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+				log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=registry_unreadable")
+				return res
+			}
+			raw, err := os.ReadFile(regPath)
+			if err != nil {
+				log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=registry_unreadable")
+				return res
+			}
+			var doc productConversationRegistryDocument
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=registry_corrupt")
+				return res
+			}
+			for _, rec := range doc.Entries {
+				if rec.ConversationID != "" {
+					live[rec.ConversationID] = true
+				}
+			}
+			for _, prevList := range doc.Previous {
+				for _, rec := range prevList {
+					if rec.ConversationID != "" {
+						live[rec.ConversationID] = true
+					}
+				}
+			}
+		}
+	}
+
+	if strings.TrimSpace(stateRoot) != "" {
+		syncDir := filepath.Join(stateRoot, "crew-sync")
+		if isRealDirNoSymlink(syncDir) {
+			entries, err := os.ReadDir(syncDir)
+			if err != nil {
+				log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=machine_chats_unreadable")
+				return res
+			}
+			for _, entry := range entries {
+				if entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(entry.Name(), "-machine-chats.json") {
+					continue
+				}
+				full := filepath.Join(syncDir, entry.Name())
+				st, err := os.Lstat(full)
+				if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+					log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=machine_chats_unreadable")
+					return res
+				}
+				raw, err := os.ReadFile(full)
+				if err != nil {
+					log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=machine_chats_unreadable")
+					return res
+				}
+				var projects []crewMachineProject
+				if err := json.Unmarshal(raw, &projects); err != nil {
+					log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans event=aborted reason=machine_chats_corrupt")
+					return res
+				}
+				for _, mp := range projects {
+					for _, chat := range mp.Chats {
+						if chat.ConversationID != "" {
+							live[chat.ConversationID] = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	projects, err := os.ReadDir(crewDataRoot)
+	if err != nil {
+		return res
+	}
+	res.Ran = true
+	for _, proj := range projects {
+		if proj.Type()&os.ModeSymlink != 0 || !proj.IsDir() {
+			continue
+		}
+		journalsRoot := filepath.Join(crewDataRoot, proj.Name(), "offline-source-journals")
+		if !isRealDirNoSymlink(journalsRoot) {
+			continue
+		}
+		convs, err := os.ReadDir(journalsRoot)
+		if err != nil {
+			continue
+		}
+		for _, conv := range convs {
+			name := conv.Name()
+			if conv.Type()&os.ModeSymlink != 0 || !conv.IsDir() || !strings.HasPrefix(name, "conversation-") || !productConversationKeyPattern.MatchString(name) {
+				continue
+			}
+			convDir := filepath.Join(journalsRoot, name)
+			if !isRealDirNoSymlink(convDir) {
+				continue
+			}
+			res.Scanned++
+			if live[name] {
+				continue
+			}
+			hashes, err := os.ReadDir(convDir)
+			if err != nil {
+				continue
+			}
+			convKept := false
+			for _, hashEntry := range hashes {
+				if hashEntry.Type()&os.ModeSymlink != 0 || !hashEntry.IsDir() {
+					convKept = true
+					continue
+				}
+				hashDir := filepath.Join(convDir, hashEntry.Name())
+				if !isRealDirNoSymlink(hashDir) {
+					convKept = true
+					continue
+				}
+				if offlineJournalHasLiveHandback(filepath.Join(hashDir, "handback.json")) {
+					res.PreservedHandback++
+					res.BytesFreed += stripOrphanJournalFilesKeepHandback(hashDir)
+					convKept = true
+					continue
+				}
+				sz, _ := dirSizeAndNewestNoSymlink(hashDir)
+				if err := os.RemoveAll(hashDir); err != nil {
+					convKept = true
+					continue
+				}
+				res.BytesFreed += sz
+			}
+			if !convKept {
+				if err := os.Remove(convDir); err == nil {
+					res.RemovedFolders++
+				}
+			}
+		}
+	}
+
+	_ = fsutil.WriteJSONAtomic(markerPath, map[string]any{
+		"completed_at":       now.UTC().Format(time.RFC3339),
+		"removed_folders":    res.RemovedFolders,
+		"bytes_freed":        res.BytesFreed,
+		"preserved_handback": res.PreservedHandback,
+		"scanned":            res.Scanned,
+	}, 0600)
+	log.Printf("[DISK_CLEANUP] kind=offline_journal_orphans removed_folders=%d bytes_freed=%d preserved_handback=%d scanned=%d elapsed_ms=%d",
+		res.RemovedFolders, res.BytesFreed, res.PreservedHandback, res.Scanned, time.Since(started).Milliseconds())
+	return res
 }
 
 // sweepRotatedWorkspaceLogs caps leftover workspace_debug.log.rotate.<pid>

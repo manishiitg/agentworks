@@ -1327,6 +1327,9 @@ func deleteChatHistorySessionHandler(api *StreamingAPI) http.HandlerFunc {
 			}
 		}
 		deleteOwnCodeSessionPin(codeSessionPinCaller(r.Context()), sessionID)
+		if workspacePath != "" && isCrewProjectPath(workspacePath) {
+			deleteCrewOfflineSourceJournalsBySession(workspacePath, sessionID, "chat_deleted")
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{

@@ -353,6 +353,9 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 	}
 	skipKey := "offline_copy_app_skip|" + project + "|" + session
 	if !status.Wanted {
+		if dir := crewOfflineSourceJournalDir(record); dir != "" {
+			crewOfflineMigrateUnsharedLegacyIfConfirmed(dir, filepath.Join(dir, "messages.jsonl"), record.ConversationKey, session)
+		}
 		logOnChangeEvery(skipKey, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s session=%s event=skipped reason=app_not_shared", project, session)
 		return nil
 	}
@@ -402,79 +405,122 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 		historyLoaded = true
 		return cachedHistory, nil
 	}
-	sourceStamp := source.stamp()
 	stage = "portable_journal"
-	var path string
-	var unchanged bool
-	if !reset && sourceStamp != "" {
-		path, unchanged, err = crewOfflineAppJournalIfUnchanged(roots, record, sourceStamp)
-		if err != nil {
-			return err
-		}
-	}
-	if !unchanged {
-		stage = "saved_history"
-		rawHistory, hErr := loadRawHistory()
-		if hErr != nil {
-			return hErr
-		}
-		stage = "portable_journal"
-		path, err = crewOfflineAppJournalFromRawHistory(roots, record, rawHistory, sourceStamp)
-		if err != nil {
-			return err
-		}
-	}
-	file, err := os.Open(path)
+	dir, legacyPath, err := crewOfflineAppJournalDir(roots, record)
 	if err != nil {
 		return err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	sourceSize := info.Size()
-	stage = "cursor_prefix"
-	if status.Offset < 0 || status.Offset > sourceSize {
-		return fmt.Errorf("source cursor exceeds its journal")
-	}
-	if got, err := crewOfflineFileTailHash(file, status.Offset); err != nil || got != status.TailHash {
-		return fmt.Errorf("source journal prefix changed")
 	}
 	cursor := status.crewOfflineCursor
 	route := base + "/agents/" + url.PathEscape(status.Agent) + "/offline-copy/"
-	for cursor.Offset < sourceSize {
-		if err = ctx.Err(); err != nil {
+	// Legacy messages.jsonl migration (#7895): finish syncing any unsynced bytes
+	// already in messages.jsonl first; once server offset == local size, replace
+	// messages.jsonl with the 4 KB tail.bin and delete messages.jsonl.
+	if st, lErr := os.Lstat(legacyPath); lErr == nil {
+		if !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("private source journal changed")
+		}
+		file, oErr := os.Open(legacyPath)
+		if oErr != nil {
+			return oErr
+		}
+		sourceSize := st.Size()
+		stage = "cursor_prefix"
+		if cursor.Offset < 0 || cursor.Offset > sourceSize {
+			file.Close()
+			return fmt.Errorf("source cursor exceeds its journal")
+		}
+		if got, hErr := crewOfflineFileTailHash(file, cursor.Offset); hErr != nil || got != cursor.TailHash {
+			file.Close()
+			return fmt.Errorf("source journal prefix changed")
+		}
+		for cursor.Offset < sourceSize {
+			if err = ctx.Err(); err != nil {
+				file.Close()
+				return err
+			}
+			n := min(int64(crewOfflineDeltaLimit), sourceSize-cursor.Offset)
+			data := make([]byte, n)
+			if _, err = file.ReadAt(data, cursor.Offset); err != nil {
+				file.Close()
+				return err
+			}
+			end := bytes.LastIndexByte(data, '\n') + 1
+			if end == 0 {
+				file.Close()
+				return fmt.Errorf("one source message exceeds delta capacity")
+			}
+			data = data[:end]
+			stage = "delta_upload"
+			ack, e := sendCrewOfflineAppDelta(ctx, user, connection, route, binding, cursor, sourceSize, data)
+			if e != nil {
+				file.Close()
+				return e
+			}
+			stage = "delta_receipt"
+			wantHash, e := crewOfflineFileTailHash(file, cursor.Offset+int64(len(data)))
+			if e != nil || ack.Offset != cursor.Offset+int64(len(data)) || ack.Revision != cursor.Revision+1 || ack.TailHash != wantHash {
+				file.Close()
+				return fmt.Errorf("source acknowledgement changed")
+			}
+			cursor = ack
+			stage = "save_cursor"
+			if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "ack.json"), cursor, 0600); err != nil {
+				file.Close()
+				return err
+			}
+		}
+		file.Close()
+		stage = "legacy_migration"
+		if _, _, err = crewOfflineMigrateLegacyJournal(dir, legacyPath, record.ConversationKey, session, cursor.Offset, cursor.TailHash, loadHistory, nil, "fully_synced"); err != nil {
 			return err
 		}
-		n := min(int64(crewOfflineDeltaLimit), sourceSize-cursor.Offset)
-		data := make([]byte, n)
-		if _, err = file.ReadAt(data, cursor.Offset); err != nil {
-			return err
-		}
-		// The portable writer always emits whole rows. Never split a JSON object.
-		end := bytes.LastIndexByte(data, '\n') + 1
-		if end == 0 {
-			return fmt.Errorf("one source message exceeds delta capacity")
-		}
-		data = data[:end]
-		stage = "delta_upload"
-		ack, e := sendCrewOfflineAppDelta(ctx, user, connection, route, binding, cursor, sourceSize, data)
-		if e != nil {
-			return e
-		}
-		stage = "delta_receipt"
-		wantHash, e := crewOfflineFileTailHash(file, cursor.Offset+int64(len(data)))
-		if e != nil || ack.Offset != cursor.Offset+int64(len(data)) || ack.Revision != cursor.Revision+1 || ack.TailHash != wantHash {
-			return fmt.Errorf("source acknowledgement changed")
-		}
-		cursor = ack
-		stage = "save_cursor"
-		if err = fsutil.WriteJSONAtomic(filepath.Join(filepath.Dir(path), "ack.json"), cursor, 0600); err != nil {
-			return err
-		}
+	} else if !os.IsNotExist(lErr) {
+		return lErr
 	}
-	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=synced revision=%d offset=%d unchanged=%t", pair.PeerProjectID, status.Agent, session, cursor.Revision, cursor.Offset, unchanged)
+
+	sourceStamp := source.stamp()
+	stage = "tail_sync"
+	cursor, _, err = syncCrewOfflineTailTarget(ctx, cursor, crewOfflineTailTarget{
+		project:         pair.PeerProjectID,
+		agent:           status.Agent,
+		session:         session,
+		conversationKey: record.ConversationKey,
+		stateDir:        dir,
+		writeAckFile:    true,
+		sourceStamp:     sourceStamp,
+		justReset:       reset,
+		loadRawHistory:  loadRawHistory,
+		commitBatch: func(ctx context.Context, cur crewOfflineCursor, sourceSize int64, data []byte) (crewOfflineCursor, error) {
+			return sendCrewOfflineAppDelta(ctx, user, connection, route, binding, cur, sourceSize, data)
+		},
+		resetServer: func(ctx context.Context, reason string) (crewOfflineCursor, error) {
+			var refreshed struct {
+				crewOfflineCursor
+				Wanted bool   `json:"wanted"`
+				Agent  string `json:"agent"`
+				Reset  bool   `json:"reset"`
+			}
+			if e := crewTeamRemoteJSON(ctx, user, connection, http.MethodPost, base+"/offline-copy-status", map[string]any{
+				"provider":     binding.Provider,
+				"session":      binding.Session,
+				"attachment":   binding.Attachment,
+				"source_tab":   source.tab,
+				"reset":        true,
+				"reset_reason": reason,
+			}, &refreshed); e != nil {
+				return crewOfflineCursor{}, e
+			}
+			if !refreshed.Wanted || !refreshed.Reset || refreshed.Agent == "" {
+				return crewOfflineCursor{}, fmt.Errorf("source reset unavailable")
+			}
+			status.Agent = refreshed.Agent
+			route = base + "/agents/" + url.PathEscape(status.Agent) + "/offline-copy/"
+			return refreshed.crewOfflineCursor, nil
+		},
+	})
+	if err != nil {
+		return err
+	}
 	if source.machine {
 		return nil // answers given to the copy are not brought back to a machine's chat
 	}

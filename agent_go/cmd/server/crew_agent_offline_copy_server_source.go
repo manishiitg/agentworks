@@ -161,39 +161,94 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	if err != nil {
 		return err
 	}
-	var saved struct {
-		UserID  string                    `json:"user_id"`
-		Session string                    `json:"session_id"`
-		History []llmtypes.MessageContent `json:"conversation_history"`
+	rawHistory, err := crewOfflineSavedHistory(raw, user, session)
+	if err != nil {
+		return err
 	}
-	if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != session {
-		return fmt.Errorf("source history owner changed")
+	loadHistory := func() ([]llmtypes.MessageContent, error) {
+		decoded := make([]llmtypes.MessageContent, 0, len(rawHistory))
+		for _, item := range rawHistory {
+			var msg llmtypes.MessageContent
+			if uErr := json.Unmarshal(item, &msg); uErr != nil {
+				return nil, fmt.Errorf("source history owner changed")
+			}
+			decoded = append(decoded, msg)
+		}
+		return decoded, nil
 	}
 	stage = "journal"
-	path, err := crewOfflineAppJournal(roots, record, saved.History)
+	dir, legacyPath, err := crewOfflineAppJournalDir(roots, record)
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+	binding := crewOfflineBinding{Provider: "agentworks", Session: record.SessionID, Attachment: record.ConversationID}
 	rewind := crewOfflineRewindPending(record)
+	targetStateDir := func(target crewOfflineServerCopy) (string, error) {
+		if target.project == project {
+			return dir, nil
+		}
+		return crewOfflineEnsureNoSymlinkSubdir(dir, "targets", crewTransferDigest(target.project+"/"+target.agent)[:16])
+	}
+
+	// Legacy messages.jsonl migration (#7895): finish syncing existing messages.jsonl
+	// bytes to every target copy first, then replace messages.jsonl with the 4 KB tail.
+	if st, lErr := os.Lstat(legacyPath); lErr == nil {
+		if !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("private source journal changed")
+		}
+		f, oErr := os.Open(legacyPath)
+		if oErr != nil {
+			return oErr
+		}
+		var extraDirs []string
+		for _, target := range copies {
+			stage = "delta_commit"
+			if err := target.writeLegacyFile(ctx, f, binding, rewind); err != nil {
+				f.Close()
+				return fmt.Errorf("copy for team %s: %w", target.project, err)
+			}
+			td, tdErr := targetStateDir(target)
+			if tdErr != nil {
+				f.Close()
+				return tdErr
+			}
+			if td != dir {
+				extraDirs = append(extraDirs, td)
+			}
+		}
+		tailHash, hErr := crewOfflineFileTailHash(f, st.Size())
+		f.Close()
+		if hErr != nil {
+			return hErr
+		}
+		stage = "legacy_migration"
+		if _, _, err := crewOfflineMigrateLegacyJournal(dir, legacyPath, record.ConversationKey, session, st.Size(), tailHash, loadHistory, extraDirs, "fully_synced"); err != nil {
+			return err
+		}
+		rewind = false
+	} else if !os.IsNotExist(lErr) {
+		return lErr
+	}
+
 	for _, target := range copies {
 		stage = "delta_commit"
-		if err := target.write(ctx, f, crewOfflineBinding{Provider: "agentworks", Session: record.SessionID, Attachment: record.ConversationID}, rewind); err != nil {
+		stateDir, tdErr := targetStateDir(target)
+		if tdErr != nil {
+			return tdErr
+		}
+		if err := target.syncTail(ctx, stateDir, record, binding, rewind, rawHistory); err != nil {
 			return fmt.Errorf("copy for team %s: %w", target.project, err)
 		}
 	}
-	if rewind {
+	if crewOfflineRewindPending(record) {
 		clearCrewOfflineRewind(record)
 	}
 	return nil
 }
 
-// write brings this copy up to the journal, checking before every commit that it may still be kept.
-func (c crewOfflineServerCopy) write(ctx context.Context, f *os.File, b crewOfflineBinding, reset bool) error {
+// writeLegacyFile brings this copy up to an existing legacy messages.jsonl before migration,
+// checking before every commit that it may still be kept.
+func (c crewOfflineServerCopy) writeLegacyFile(ctx context.Context, f *os.File, b crewOfflineBinding, reset bool) error {
 	st, err := f.Stat()
 	if err != nil {
 		return err
@@ -274,4 +329,104 @@ func (c crewOfflineServerCopy) write(ctx context.Context, f *os.File, b crewOffl
 		}
 	}
 	return nil
+}
+
+// syncTail brings this server-hosted copy up to date using the shared 4 KB tail + pending-batch engine (#7895).
+func (c crewOfflineServerCopy) syncTail(ctx context.Context, stateDir string, record ProductConversationRecord, b crewOfflineBinding, reset bool, rawHistory []json.RawMessage) error {
+	copyDir, err := crewOfflineWritableDirectory(c.project, c.agent)
+	if err != nil {
+		return err
+	}
+	teamDir, err := crewTeamDir(c.project)
+	if err != nil {
+		return err
+	}
+	mu := crewTeamRecordMutex(teamDir)
+	current := func() error {
+		t, err := readCrewTeam(c.project)
+		if err == nil {
+			err = c.allowed(t)
+		}
+		return err
+	}
+	resetLocked := func(reason string) (crewOfflineCursor, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if e := current(); e != nil {
+			return crewOfflineCursor{}, e
+		}
+		if e := resetCrewOfflineCopyWithReason(c.project, c.agent, copyDir, b, reason); e != nil {
+			return crewOfflineCursor{}, e
+		}
+		h, e := readCrewOfflineHistory(copyDir, b)
+		if e != nil {
+			return crewOfflineCursor{}, e
+		}
+		return h.crewOfflineCursor, nil
+	}
+	var cursor crewOfflineCursor
+	if reset {
+		cursor, err = resetLocked("rewind")
+		if err != nil {
+			return err
+		}
+	} else {
+		mu.Lock()
+		err = current()
+		var h crewOfflineHistory
+		if err == nil {
+			h, err = readCrewOfflineHistory(copyDir, b)
+		}
+		mu.Unlock()
+		if err != nil {
+			return err
+		}
+		cursor = h.crewOfflineCursor
+	}
+	_, _, err = syncCrewOfflineTailTarget(ctx, cursor, crewOfflineTailTarget{
+		project:         c.project,
+		agent:           c.agent,
+		session:         record.SessionID,
+		conversationKey: record.ConversationKey,
+		stateDir:        stateDir,
+		justReset:       reset,
+		loadRawHistory: func() ([]json.RawMessage, error) {
+			return rawHistory, nil
+		},
+		commitBatch: func(ctx context.Context, cur crewOfflineCursor, sourceSize int64, data []byte) (crewOfflineCursor, error) {
+			if err := ctx.Err(); err != nil {
+				return cur, err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if e := current(); e != nil {
+				return cur, e
+			}
+			h, e := readCrewOfflineHistory(copyDir, b)
+			if e != nil {
+				return cur, e
+			}
+			version, e := chunkReader(bytes.NewReader(data), int64(len(data)), false, func(id string, chunk []byte) error {
+				return putChunk(filepath.Join(copyDir, "chunks"), id, chunk)
+			})
+			if e != nil {
+				return cur, e
+			}
+			return commitCrewOfflineDelta(c.project, c.agent, copyDir, h, crewOfflineDelta{
+				crewOfflineBinding: b,
+				BaseRevision:       cur.Revision,
+				Offset:             cur.Offset,
+				PreviousTailHash:   cur.TailHash,
+				Delta:              version,
+				SourceSize:         sourceSize,
+			})
+		},
+		resetServer: func(ctx context.Context, reason string) (crewOfflineCursor, error) {
+			if err := ctx.Err(); err != nil {
+				return crewOfflineCursor{}, err
+			}
+			return resetLocked(reason)
+		},
+	})
+	return err
 }

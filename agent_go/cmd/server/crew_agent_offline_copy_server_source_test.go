@@ -122,10 +122,17 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	if err := appendCrewOfflineReturn("alpha", id, dir, binding, firstReturn); err != nil {
 		t.Fatal(err)
 	}
-	// Unsharing stops capture; the handback still reaches the owner.
+	// Unsharing stops capture; the handback still reaches the owner. Write team.json directly
+	// (matching crew_agent_offline_copy_app_http_test.go) so the async pruneCrewSyncedChats
+	// goroutine triggered by writeCrewTeam does not race and delete offline-copies/<id> mid-test.
 	source.InTeam = false
 	team.Agents[id] = source
-	if err := writeCrewTeamAgentFixture(team); err != nil {
+	teamDir, err := crewTeamDir("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamRaw, _ := json.Marshal(team)
+	if err := os.WriteFile(filepath.Join(teamDir, "team.json"), teamRaw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	literal := crewOfflineAppHandbackInput(ctx, "owner", record, "owner's next request")

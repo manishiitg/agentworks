@@ -1617,6 +1617,7 @@ func (api *StreamingAPI) handleCloseAgentProfileSideChat(w http.ResponseWriter, 
 		writeAgentProfileError(w, http.StatusInternalServerError, "close side chat: "+err.Error())
 		return
 	}
+	deleteCrewOfflineSourceJournals(records, "chat_deleted")
 	if tellRemoval {
 		go api.afterAgentRemoved(context.WithoutCancel(r.Context()), removal)
 	}

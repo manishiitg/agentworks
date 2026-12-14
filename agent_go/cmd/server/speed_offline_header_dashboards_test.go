@@ -37,24 +37,52 @@ func TestCrewOfflineAppJournalStatGateAndIncrementalAppend(t *testing.T) {
 	msg := func(role llmtypes.ChatMessageType, text string) llmtypes.MessageContent {
 		return llmtypes.MessageContent{Role: role, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}}}
 	}
+	dir, _, err := crewOfflineAppJournalDir(roots, record)
+	if err != nil {
+		t.Fatalf("crewOfflineAppJournalDir: %v", err)
+	}
+
+	var uploaded bytes.Buffer
+	syncTyped := func(history []llmtypes.MessageContent, stamp string) {
+		t.Helper()
+		seen, hasState, tailBytes, err := crewOfflineTailReadState(dir)
+		if err != nil {
+			t.Fatalf("crewOfflineTailReadState: %v", err)
+		}
+		plan, err := planCrewOfflineUncovered(record.ConversationKey, seen, hasState, nil, history, stamp)
+		if err != nil {
+			t.Fatalf("planCrewOfflineUncovered: %v", err)
+		}
+		if len(plan.Uncovered) == 0 {
+			return
+		}
+		var batch bytes.Buffer
+		for _, line := range plan.Uncovered {
+			batch.Write(crewOfflineAppStamp(line, time.Now().UTC()))
+		}
+		uploaded.Write(batch.Bytes())
+		newOffset := seen.TailOffset + int64(batch.Len())
+		newTail := crewOfflineTailBytes(tailBytes, batch.Bytes())
+		next := plan.BuildNextSource(len(plan.Uncovered), newOffset, crewOfflineTailHash(newTail))
+		if err := crewOfflineCommitTailLocal(dir, newTail, next, nil); err != nil {
+			t.Fatalf("crewOfflineCommitTailLocal: %v", err)
+		}
+	}
 
 	history := []llmtypes.MessageContent{
 		msg(llmtypes.ChatMessageTypeSystem, "SECRET SYSTEM"),
 		msg(llmtypes.ChatMessageTypeHuman, "hello-1"),
 		msg(llmtypes.ChatMessageTypeAI, "reply-1"),
 	}
-	path, err := crewOfflineAppJournalWithStamp(roots, record, history, "stamp-v1")
-	if err != nil {
-		t.Fatalf("initial crewOfflineAppJournalWithStamp: %v", err)
-	}
+	syncTyped(history, "stamp-v1")
 
 	// Same source stamp hits the stat gate without reading or re-encoding history.
-	if gotPath, unchanged, err := crewOfflineAppJournalIfUnchanged(roots, record, "stamp-v1"); err != nil || !unchanged || gotPath != path {
-		t.Fatalf("crewOfflineAppJournalIfUnchanged(same) = (%q, %v, %v), want (%q, true, nil)", gotPath, unchanged, err, path)
+	if _, _, unchanged, err := crewOfflineTailIfUnchanged(dir, "stamp-v1"); err != nil || !unchanged {
+		t.Fatalf("crewOfflineTailIfUnchanged(same) = (unchanged=%v, err=%v), want (true, nil)", unchanged, err)
 	}
 	// Changed source stamp misses the stat gate.
-	if _, unchanged, err := crewOfflineAppJournalIfUnchanged(roots, record, "stamp-v2"); err != nil || unchanged {
-		t.Fatalf("crewOfflineAppJournalIfUnchanged(changed) = (unchanged=%v, err=%v), want (false, nil)", unchanged, err)
+	if _, _, unchanged, err := crewOfflineTailIfUnchanged(dir, "stamp-v2"); err != nil || unchanged {
+		t.Fatalf("crewOfflineTailIfUnchanged(changed) = (unchanged=%v, err=%v), want (false, nil)", unchanged, err)
 	}
 
 	// Clear redaction cache so we can prove incremental append only redacts the newly added message.
@@ -65,9 +93,7 @@ func TestCrewOfflineAppJournalStatGateAndIncrementalAppend(t *testing.T) {
 	crewOfflineRedacted.Unlock()
 
 	history = append(history, msg(llmtypes.ChatMessageTypeHuman, "hello-2"))
-	if _, err := crewOfflineAppJournalWithStamp(roots, record, history, "stamp-v2"); err != nil {
-		t.Fatalf("incremental crewOfflineAppJournalWithStamp: %v", err)
-	}
+	syncTyped(history, "stamp-v2")
 	crewOfflineRedacted.Lock()
 	cachedCount := len(crewOfflineRedacted.lines)
 	crewOfflineRedacted.Unlock()
@@ -75,12 +101,9 @@ func TestCrewOfflineAppJournalStatGateAndIncrementalAppend(t *testing.T) {
 		t.Fatalf("expected incremental append to redact only 1 new message, cache has %d entries", cachedCount)
 	}
 
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := uploaded.Bytes()
 	if bytes.Count(data, []byte("hello-1")) != 1 || bytes.Count(data, []byte("reply-1")) != 1 || bytes.Count(data, []byte("hello-2")) != 1 {
-		t.Fatalf("unexpected journal contents after incremental append:\n%s", string(data))
+		t.Fatalf("unexpected uploaded contents after incremental append:\n%s", string(data))
 	}
 
 	// Trimmed window after incremental append must still detect covered lines via seen.Lines
@@ -89,23 +112,18 @@ func TestCrewOfflineAppJournalStatGateAndIncrementalAppend(t *testing.T) {
 		msg(llmtypes.ChatMessageTypeHuman, "hello-2"),
 		msg(llmtypes.ChatMessageTypeAI, "reply-2"),
 	}
-	if _, err := crewOfflineAppJournalWithStamp(roots, record, trimmed, "stamp-v3"); err != nil {
-		t.Fatalf("trimmed window crewOfflineAppJournalWithStamp: %v", err)
-	}
-	afterTrim, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	syncTyped(trimmed, "stamp-v3")
+	afterTrim := uploaded.Bytes()
 	if bytes.Count(afterTrim, []byte("hello-2")) != 1 || bytes.Count(afterTrim, []byte("reply-2")) != 1 {
 		t.Fatalf("trimmed window duplicated covered message or missed new one:\n%s", string(afterTrim))
 	}
 
-	// Removing messages.jsonl (rewind) invalidates the stat gate.
-	if err := os.Remove(path); err != nil {
+	// Removing source.json/tail.bin (rewind) invalidates the stat gate.
+	if err := crewOfflineClearTailState(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, unchanged, err := crewOfflineAppJournalIfUnchanged(roots, record, "stamp-v3"); err != nil || unchanged {
-		t.Fatalf("stat gate must miss after journal removal: unchanged=%v err=%v", unchanged, err)
+	if _, _, unchanged, err := crewOfflineTailIfUnchanged(dir, "stamp-v3"); err != nil || unchanged {
+		t.Fatalf("stat gate must miss after tail state removal: unchanged=%v err=%v", unchanged, err)
 	}
 }
 
@@ -132,16 +150,44 @@ func TestCrewOfflineAppJournalFromRawHistoryIncrementalAndTypedRedaction(t *test
 		mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "first"}}}),
 		mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "second"}}}),
 	}
+	dir, _, err := crewOfflineAppJournalDir(roots, record)
+	if err != nil {
+		t.Fatalf("crewOfflineAppJournalDir: %v", err)
+	}
+
+	var uploaded bytes.Buffer
+	syncRaw := func(rawHist []json.RawMessage, stamp string) {
+		t.Helper()
+		seen, hasState, tailBytes, err := crewOfflineTailReadState(dir)
+		if err != nil {
+			t.Fatalf("crewOfflineTailReadState: %v", err)
+		}
+		plan, err := planCrewOfflineUncovered(record.ConversationKey, seen, hasState, rawHist, nil, stamp)
+		if err != nil {
+			t.Fatalf("planCrewOfflineUncovered: %v", err)
+		}
+		if len(plan.Uncovered) == 0 {
+			return
+		}
+		var batch bytes.Buffer
+		for _, line := range plan.Uncovered {
+			batch.Write(crewOfflineAppStamp(line, time.Now().UTC()))
+		}
+		uploaded.Write(batch.Bytes())
+		newOffset := seen.TailOffset + int64(batch.Len())
+		newTail := crewOfflineTailBytes(tailBytes, batch.Bytes())
+		next := plan.BuildNextSource(len(plan.Uncovered), newOffset, crewOfflineTailHash(newTail))
+		if err := crewOfflineCommitTailLocal(dir, newTail, next, nil); err != nil {
+			t.Fatalf("crewOfflineCommitTailLocal: %v", err)
+		}
+	}
 
 	var logBuf bytes.Buffer
 	origOut := log.Writer()
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(origOut) })
 
-	path, err := crewOfflineAppJournalFromRawHistory(roots, record, raw1, "stamp-1")
-	if err != nil {
-		t.Fatalf("cold raw history: %v", err)
-	}
+	syncRaw(raw1, "stamp-1")
 	if !strings.Contains(logBuf.String(), "event=journal_sync mode=full reason=cold total=2 reused=0") {
 		t.Fatalf("expected cold full sync log, got:\n%s", logBuf.String())
 	}
@@ -162,9 +208,7 @@ func TestCrewOfflineAppJournalFromRawHistoryIncrementalAndTypedRedaction(t *test
 		},
 	}))
 	logBuf.Reset()
-	if _, err := crewOfflineAppJournalFromRawHistory(roots, record, raw2, "stamp-2"); err != nil {
-		t.Fatalf("incremental raw history: %v", err)
-	}
+	syncRaw(raw2, "stamp-2")
 	if !strings.Contains(logBuf.String(), "event=journal_sync mode=incremental total=3 reused=2 appended=1") {
 		t.Fatalf("expected incremental raw sync log, got:\n%s", logBuf.String())
 	}
@@ -174,21 +218,15 @@ func TestCrewOfflineAppJournalFromRawHistoryIncrementalAndTypedRedaction(t *test
 	if cachedCount != 1 {
 		t.Fatalf("expected only 1 newly appended message redacted, got %d", cachedCount)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(data, []byte(fakeSecret)) {
-		t.Fatalf("typed redaction leaked secret into journal:\n%s", string(data))
+	if bytes.Contains(uploaded.Bytes(), []byte(fakeSecret)) {
+		t.Fatalf("typed redaction leaked secret into uploaded batch:\n%s", uploaded.String())
 	}
 
 	// Editing an earlier message in the prefix triggers prefix_changed fallback cleanly.
 	rawEdited := append([]json.RawMessage(nil), raw2...)
 	rawEdited[1] = mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "edited-first"}}})
 	logBuf.Reset()
-	if _, err := crewOfflineAppJournalFromRawHistory(roots, record, rawEdited, "stamp-3"); err != nil {
-		t.Fatalf("edited prefix raw history: %v", err)
-	}
+	syncRaw(rawEdited, "stamp-3")
 	if !strings.Contains(logBuf.String(), "event=journal_sync mode=full reason=prefix_changed") {
 		t.Fatalf("expected prefix_changed fallback log, got:\n%s", logBuf.String())
 	}
