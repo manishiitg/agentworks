@@ -24,21 +24,22 @@ type crewTeamLiveAgent = apicontract.TeamLiveAgent
 type crewTeamLivePerson = apicontract.TeamLivePerson
 type crewTeamLiveView struct {
 	lastWorkedAt   time.Time
-	Work           *crewTeamMonitorWork      `json:"work,omitempty"`
-	Overview       *crewTeamOverview         `json:"overview,omitempty"`
-	ProjectID      string                    `json:"project_id"`
-	LocalProjectID string                    `json:"local_project_id,omitempty"`
-	Connection     string                    `json:"connection,omitempty"`
-	Name           string                    `json:"name"`
-	Needs          []*crewWorkNeed           `json:"needs,omitempty"`
-	PairRequests   []crewTeamPairRequestView `json:"pair_requests,omitempty"`
-	Recent         *crewTeamFeedItem         `json:"recent,omitempty"`
-	Network        string                    `json:"network,omitempty"`
-	NetworkID      string                    `json:"network_id,omitempty"`
-	Agents         []crewTeamLiveAgent       `json:"agents"`
-	Idle           []crewTeamLiveAgent       `json:"idle"`
-	People         []crewTeamLivePerson      `json:"people"`
-	Summary        string                    `json:"summary"`
+	Work           *crewTeamMonitorWork        `json:"work,omitempty"`
+	Overview       *crewTeamOverview           `json:"overview,omitempty"`
+	ProjectID      string                      `json:"project_id"`
+	LocalProjectID string                      `json:"local_project_id,omitempty"`
+	Connection     string                      `json:"connection,omitempty"`
+	Name           string                      `json:"name"`
+	Needs          []*crewWorkNeed             `json:"needs,omitempty"`
+	PairRequests   []crewTeamPairRequestView   `json:"pair_requests,omitempty"`
+	ForkOffers     []apicontract.TeamForkOffer `json:"fork_offers,omitempty"`
+	Recent         *crewTeamFeedItem           `json:"recent,omitempty"`
+	Network        string                      `json:"network,omitempty"`
+	NetworkID      string                      `json:"network_id,omitempty"`
+	Agents         []crewTeamLiveAgent         `json:"agents"`
+	Idle           []crewTeamLiveAgent         `json:"idle"`
+	People         []crewTeamLivePerson        `json:"people"`
+	Summary        string                      `json:"summary"`
 }
 
 func (item *crewTeamFeedItem) toWire() *apicontract.TeamFeedItem {
@@ -78,6 +79,7 @@ func (v crewTeamLiveView) toWire() *apicontract.TeamLiveView {
 		Name:           v.Name,
 		Needs:          v.Needs,
 		PairRequests:   v.PairRequests,
+		ForkOffers:     v.ForkOffers,
 		Recent:         v.Recent.toWire(),
 		Network:        v.Network,
 		NetworkID:      v.NetworkID,
@@ -124,6 +126,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 	out.Needs = activity.Needs
 	pairNow := time.Now().UTC()
 	out.PairRequests = t.pendingPairRequestsForOwner(viewer, pairNow)
+	out.ForkOffers = crewTeamForkOffersFor(t, viewer, pairNow)
 	doing := posts.Doing
 	preview := crewTeamAgentMessagePreviews(ctx, t, posts)
 	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
@@ -522,4 +525,25 @@ func (e *crewTeamNavLiveEntry) refresh(owner string, connection desktopConnectio
 		}
 	}
 	e.rows, e.at = rows, time.Now()
+}
+
+// crewTeamForkOffersFor is the viewer's ready copies of chats in this Team, so the Team monitor pops each one up
+// wherever they are, like a Pair request (#8148). The same list as Agent copies (listCrewAgentForks), kept to the
+// copies sent to the viewer. Each offer is logged once when it is first shown.
+func crewTeamForkOffersFor(t crewTeam, viewer string, now time.Time) []apicontract.TeamForkOffer {
+	project := t.ProjectID
+	offers, err := listCrewAgentForksOf(t, viewer, now)
+	if err != nil {
+		logOnChange("agent_fork_offers|"+project+"|"+viewer, "[AGENT_FORK] project=%s viewer=%s event=offers_unavailable reason=list_failed", project, viewer)
+		return nil
+	}
+	var out []apicontract.TeamForkOffer
+	for _, offer := range offers {
+		if !offer.Ready || offer.Recipient != viewer {
+			continue
+		}
+		out = append(out, apicontract.TeamForkOffer{ID: offer.ID, SenderID: offer.Sender, SenderName: shareOwnerLabel(offer.Sender), AgentName: offer.Agent.Name, SelfFork: offer.SelfFork})
+		logOnChange("agent_fork_offer_shown|"+offer.ID+"|"+viewer, "[AGENT_FORK] project=%s fork=%s viewer=%s sender=%s self_fork=%t event=offer_shown", project, offer.ID, viewer, offer.Sender, offer.SelfFork)
+	}
+	return out
 }

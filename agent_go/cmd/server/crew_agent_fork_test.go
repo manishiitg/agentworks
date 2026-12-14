@@ -897,6 +897,15 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	if otherList, err := listCrewAgentForks("team", "other", now); err != nil || len(otherList) != 0 {
 		t.Fatalf("uninvolved teammate saw pending fork: %+v err=%v", otherList, err)
 	}
+	// #8148: the Team monitor pops the copy up for its recipient only; the sender sees it in Agent copies, not as a pop-up.
+	if got := crewTeamForkOffersFor(team, "recipient", now); len(got) != 1 || got[0].ID != offer.ID || got[0].AgentName != "Auth refactor" {
+		t.Fatalf("recipient's monitor offers = %+v", got)
+	}
+	for _, viewer := range []string{"owner", "other"} {
+		if got := crewTeamForkOffersFor(team, viewer, now); len(got) != 0 {
+			t.Fatalf("%s's monitor offers = %+v, want none", viewer, got)
+		}
+	}
 
 	// Prepare reserves the recipient-owned copy with the parent link while staying InTeam=false until import finishes.
 	prepared, err := prepareCrewAgentForkCopy(team, offer, "recipient", "mac", now)
