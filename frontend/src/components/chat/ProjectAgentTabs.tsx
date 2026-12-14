@@ -63,10 +63,10 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 }
 
 /** One tab-management view; each product supplies its existing server operations. */
-export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
+export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringTabs = false, canonicalTabId, projectName, allowSideChats, opening, surface,
   onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
-  tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
+  tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; restoringTabs?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
   /** A project with no chats shows its start page; its header needs no New agent (#4439). */
   hideAddAgent?: boolean
@@ -560,9 +560,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     if (!placeProject) return
     // Don't overwrite the sidebar's already-loaded renamed agent row with a placeholder 'Agent' while listed is still loading.
     if (!listedLoaded && crewAgents.some(agent => agent.isDefault && agent.name === 'Agent')) return
-    useCrewAgentsStore.getState().set(placeProject, projectName, crewAgents, sideChatsHere && !opening, closedAgents, { chat: canImportChat, skills: canDiscoverSkills })
+    useCrewAgentsStore.getState().set(placeProject, projectName, crewAgents, sideChatsHere && !opening, closedAgents, { chat: canImportChat, skills: canDiscoverSkills }, restoringTabs)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crewKey, listedLoaded])
+  }, [crewKey, listedLoaded, restoringTabs])
   // The open tab's details, for the purpose line at the top of its chat.
   const openTab = activeTab && tabs.some(tab => tab.tabId === activeTab.tabId) ? activeTab : undefined
   const openInfo = openTab ? agentFace(openTab)?.info : undefined

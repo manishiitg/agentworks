@@ -6,6 +6,7 @@ import { BookOpen } from 'lucide-react'
 import { WorkContextPanel } from './WorkContextPanel'
 import { WorkSkillsPanel } from './WorkSkillsPanel'
 import { PinnedCrewOrderMenu } from '../../components/workspace/PinnedCrewOrderMenu'
+import { sidebarAgentSource } from '../../components/workspace/sidebarAgentSource'
 import { ProjectAgentTabs } from '../../components/chat/ProjectAgentTabs'
 import { useCrewAgentsStore, useOpenAgentStore } from '../../components/chat/AgentCard'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
@@ -249,6 +250,32 @@ it('bounds and centers the agent creation shell across its modes without changin
  // The named agent replaces the empty chat it was started from.
  expect(f.closed).toHaveBeenCalledWith('empty')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('keeps the listed worker tree through connection activation and partial tab restoration (#7923)', async () => {
+ const names = ['main', 'one', 'two']
+ const listed = names.map(name => ({ conversation_key: name, name, can_write: true, pinned: true,
+   is_default_agent: name === 'main', forked_from: name === 'main' ? undefined : 'main' }))
+ const source = (here: boolean) => {
+   const crew = useCrewAgentsStore.getState()
+   return sidebarAgentSource(true, here, crew.projectId === 'example', crew.restoringTabs, true)
+ }
+ useCrewAgentsStore.getState().set('other', 'Other', [], false)
+ expect(source(false)).toBe('listed')
+ expect(source(true)).toBe('listed')
+ for (const count of [1, 2, 3]) {
+   const tabs = names.slice(0, count).map(name => ({ tabId: name, name, metadata: {
+     agentProfileId: 'work', agentProfileProjectId: 'example', agentProfileConversationKey: name, agentProfileTabCanWrite: true,
+   } }))
+   Object.assign(f.state, { activeTabId: 'main', chatTabs: Object.fromEntries(tabs.map(tab => [tab.tabId, tab])) })
+   await act(async () => root.render(<ProjectAgentTabs restoringTabs={count < 3}
+     tabs={tabs as React.ComponentProps<typeof ProjectAgentTabs>['tabs']}
+     listed={listed as React.ComponentProps<typeof ProjectAgentTabs>['listed']}
+     canonicalTabId="main" projectName="Example" projectId="example" allowSideChats opening={false}
+     surface="work" onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={()=>{}} onSelectTab={()=>{}}/>))
+   expect(source(true)).toBe(count < 3 ? 'listed' : 'live')
+ }
+ expect(useCrewAgentsStore.getState().agents.filter(a => a.forkedFrom === 'main').map(a => a.key)).toEqual(['one','two'])
 })
 
 // #3092: hiding is a sidebar preference for owned agents, not a change to the tab or its saved order.

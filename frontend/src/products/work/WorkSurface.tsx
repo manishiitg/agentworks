@@ -921,6 +921,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const userId = useAuthStore(state => state.user?.id ?? 'local')
   const workspaceId = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const listCacheKey = JSON.stringify([workspaceId, userId, profileId, projectId])
+  // A warm list can precede its tabs. Only the first completed reconciliation
+  // for this account/connection/project can distinguish missing tabs from closed ones.
+  const [restoredList, setRestoredList] = useState<string | null>(null)
   const [listed, setListed] = useState<AgentProfileSideChat[] | null>(() => {
     ensureCurrentWorkAgentCaches()
     const first = workAgentLists.get(listCacheKey)?.listed
@@ -1222,8 +1225,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         }
         // Publish the complete strip without waiting for each conversation's
         // transcript. ChatArea loads history only when that tab is selected.
-        if (cancelled) return
+        if (cancelled || !isChatIdentityCurrent(identity)) return
         setListed(listed)
+        setRestoredList(listCacheKey)
         const currentState = useChatStore.getState()
         const active = currentState.activeTabId ? currentState.chatTabs[currentState.activeTabId] : undefined
         const destination = currentProductRoute()
@@ -1324,7 +1328,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('popstate', onHistory)
     }
-  }, [allowSideChats, canonicalTabId, profileId, projectId, projectSession])
+  }, [allowSideChats, canonicalTabId, profileId, projectId, projectSession, listCacheKey])
   // An agent here that saved its name or purpose (set_my_agent_identity): list again so every place shows it now.
   const watchedSessions = [canonicalSessionId, ...(listed || []).map(chat => chat.session_id)].filter((id): id is string => !!id).join(' ')
   useEffect(() => {
@@ -1392,7 +1396,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     window.addEventListener(FOLDER_CHAT_IMPORTED_EVENT, opened)
     return () => window.removeEventListener(FOLDER_CHAT_IMPORTED_EVENT, opened)
   }, [projectId])
-  return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
+  return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} restoringTabs={allowSideChats && restoredList !== listCacheKey} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
     onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
