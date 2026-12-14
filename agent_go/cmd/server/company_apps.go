@@ -631,6 +631,8 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 			writeUsersError(w, http.StatusBadGateway, "Your company server could not be reached")
 			return
 		}
+		// The server can't see Google or Slack accounts on this Mac; they count here (company_apps_mac_builtins.go).
+		view = api.withMacBuiltins(r.Context(), claims.UserID, workspace, view)
 		logCompanyAppsShown(claims.UserID, workspace, "paired_server", view)
 		w.Header().Set("Cache-Control", "no-store")
 		writeUsersJSON(w, http.StatusOK, view)
@@ -639,6 +641,7 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 	view, inventory, err := api.personCompanyApps(r.Context(), claims.UserID, workspace)
 	if err == nil {
 		logCompanyAppsShown(claims.UserID, workspace, "local", view)
+		logCompanyAppStates(claims.UserID, workspace, view, nil)
 		view.VaultShared = api.vaultSharedFor(r.Context(), claims.UserID, workspace, inventory)
 	}
 	if err != nil {
@@ -732,6 +735,10 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 		return
 	}
 	body.WorkspacePath = workspace
+	// Google or Slack already on this Mac: use it here on the Mac instead of a new sign-in on the server.
+	if api.connectMacBuiltin(w, r, person, workspace, body.Name) {
+		return
+	}
 	if api.forwardCompanyAppConnect(w, r.Context(), person, workspace, body.Name) {
 		return
 	}
