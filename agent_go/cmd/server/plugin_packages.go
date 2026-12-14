@@ -26,6 +26,16 @@ func personalPluginActor(ctx context.Context, root string) string {
 }
 
 func projectPluginRequest(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
+	result, err := workspacePluginRequest(ctx, root, input)
+	if err == nil {
+		markPluginShares(ctx, root, result)
+	}
+	return result, err
+}
+
+// Catalog discovery already has the authoritative visible list. Avoid
+// another network lookup when matching only those previously checked rows.
+func workspacePluginRequest(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
 	user := GetUserFromContext(ctx)
 	if user == nil {
 		return nil, fmt.Errorf("sign in to manage plugins")
@@ -136,6 +146,54 @@ func (api *StreamingAPI) pluginTool(ctx context.Context, root string, args map[s
 // requestPluginSource is the public ingress. A native reference is only a
 // lookup key: it cannot supply a path, package bytes, or an account grant.
 func (api *StreamingAPI) requestPluginSource(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
+	// Transport-only fields and prefixes must never be supplied by clients.
+	input.CatalogBinding = ""
+	if strings.Contains(input.Action, ":") {
+		return nil, fmt.Errorf("invalid package action")
+	}
+	result, err := api.applyPluginRequest(ctx, root, input)
+	if err == nil {
+		actor := personalPluginActor(ctx, root)
+		if actor != "" {
+			switch input.Action {
+			case "keep", "rollback", "remove", "install", "hide", "show":
+				scope, _ := result["resolved_scope"].(string)
+				if scope == "" {
+					scope = input.Scope
+				}
+				if input.ID != "" {
+					api.pluginReadService().revokeScope(actor, input.ID, root, scope)
+				}
+			}
+			api.revokeInactiveShares(actor, root, result)
+		}
+	}
+	return result, err
+}
+func (api *StreamingAPI) applyPluginRequest(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
+	if input.Action == "rollback" {
+		records, err := projectPluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
+		if err != nil {
+			return nil, err
+		}
+		key := "installed"
+		if input.Scope == "personal" {
+			key = "personal"
+		}
+		rows, _ := records[key].([]any)
+		for _, item := range rows {
+			record, _ := item.(map[string]any)
+			current, _ := record["current"].(map[string]any)
+			source, _ := current["source"].(string)
+			if current["id"] == input.ID && strings.HasPrefix(source, catalogBundlePrefix) && record["can_rollback"] != true {
+				log.Printf("[PLUGINS] event=rollback_refused project=%q reason=previous_release_unavailable", root)
+				return nil, fmt.Errorf("the previous release is not shared with you")
+			}
+		}
+	}
+	if input.Action == "keep" {
+		return keepWithdrawnPlugin(ctx, root, input)
+	}
 	if input.Action == "resolve" {
 		var refs []catalogPluginRef
 		if input.ID != "" {

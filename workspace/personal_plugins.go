@@ -60,7 +60,7 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 	blocked := policy.blocked(project, false)
 	var out []effectivePackage
 	for id, p := range project {
-		if blocked[id] {
+		if blocked[id] || p.Archived {
 			continue
 		}
 		out = append(out, effectivePackage{p, w})
@@ -75,7 +75,7 @@ func (w skillWorkspace) effectivePackages(actor string) ([]effectivePackage, err
 	}
 	taken := projectAliases(project)
 	for id, p := range idx {
-		if _, pinned := project[id]; pinned || policy.Required[id] != "" || p.HiddenIn[visibilityKey(w.crew.ID)] {
+		if _, pinned := project[id]; pinned || p.Archived || policy.Required[id] != "" || p.HiddenIn[visibilityKey(w.crew.ID)] {
 			continue
 		}
 		skills := p.Current.Skills
@@ -163,6 +163,7 @@ func (w skillWorkspace) managePackages(actor string, r pluginbundle.Request, b p
 			own, err = personal.changePlugin(personalReq, b, policy)
 		}
 		project.Preview = own.Preview
+		project.CleanupIncomplete = own.CleanupIncomplete
 	} else {
 		own, err = personal.changePlugin(personalReq, b, policy)
 		if err != nil {

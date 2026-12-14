@@ -1156,6 +1156,8 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 	}
 	externalJSON(w, map[string]any{
 		"skills":              items,
+		"plugin_catalog_complete": r.URL.Query().Get("query") == "",
+		"allow_withdrawn_plugin_copy": os.Getenv("AGENTWORKS_ALLOW_WITHDRAWN_PLUGIN_COPY") == "true",
 		"available":           true,
 		"can_publish":         true,
 		"can_publish_scripts": actor.IsAdmin,

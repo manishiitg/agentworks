@@ -16,12 +16,14 @@ export function InstalledPlugins({ skills, packages, catalog, openSkill, openPac
 }) {
   const [query, setQuery] = useState('')
   const entries: Entry[] = []
-  for (const { current, scope, hidden } of packages) {
+  for (const { current, scope, hidden, share_state, archived } of packages) {
     const count = current.skills.length
-    const source = current.source === 'zip' ? 'ZIP' : current.source.startsWith('native:') ? 'Local' : 'GitHub'
+    const status = archived ? 'Local copy · Off' : share_state === 'withdrawn' ? 'No longer shared · Off' :
+      share_state === 'unverified' ? 'Check access' : share_state === 'update' ? 'Review update' : ''
+    const source = current.source.startsWith('company-plugin:') ? 'Organization' : current.source === 'zip' ? 'ZIP' : current.source.startsWith('native:') ? 'Local' : 'GitHub'
     entries.push({
-      key: current.id, title: current.name, icon: Puzzle,
-      detail: [count + (count === 1 ? ' skill' : ' skills'), source, current.version, hidden ? 'Hidden here' : scope === 'personal' ? 'For me' : 'This project only'].filter(Boolean).join(' · '),
+      key: (scope ?? 'project') + ':' + current.id, title: current.name, icon: Puzzle,
+      detail: [status, count + (count === 1 ? ' skill' : ' skills'), source, current.version, hidden ? 'Hidden here' : scope === 'personal' ? 'For me' : 'This project only'].filter(Boolean).join(' · '),
       open: () => openPackage(current.id),
     })
   }

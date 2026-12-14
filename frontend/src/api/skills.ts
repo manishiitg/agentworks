@@ -45,6 +45,8 @@ export interface PackageSkill {
 }
 
 export interface PackageRelease {
+  component_digest?: string
+  pull_read?: boolean
   format?: string
   unavailable?: string[]
   adapters?: { provider: string; version?: string; host: string; transport: string; native_if_prepared: boolean; reason: string }[]
@@ -62,11 +64,21 @@ export interface PluginInventory {
   digest: string
   guides: Record<string, 'available' | 'local_override' | 'project_override' | 'hidden' | 'content_unavailable'>
 }
-export interface PluginRecord { hidden?: boolean; scope?: PluginInventory['scope']; inventory?: PluginInventory; current: PackageRelease; previous?: PackageRelease }
+export interface PluginRecord {
+  archived?: boolean
+  share_state?: 'active' | 'update' | 'withdrawn' | 'unverified'
+  can_keep?: boolean
+  can_rollback?: boolean
+  hidden?: boolean
+  scope?: PluginInventory['scope']
+  inventory?: PluginInventory
+  current: PackageRelease
+  previous?: PackageRelease
+}
 export interface PackageAction {
   scope?: PluginInventory['scope']
   include_inventory?: boolean
-  action: 'resolve' | 'list' | 'inspect' | 'install' | 'remove' | 'rollback' | 'hide' | 'show'
+  action: 'resolve' | 'list' | 'inspect' | 'install' | 'keep' | 'remove' | 'rollback' | 'hide' | 'show'
   source?: string
   archive?: string
   choice?: string
@@ -75,7 +87,7 @@ export interface PackageAction {
   digest?: string
   selected?: string[]
 }
-export interface PackageResponse { resolved_scope?: PluginInventory['scope']; plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
+export interface PackageResponse { cleanup_incomplete?: boolean; resolved_scope?: PluginInventory['scope']; plugins?: { id: string; digest: string; state: string }[]; personal_available?: boolean; personal?: PluginRecord[]; inventory?: Record<string, PluginInventory>; installed: PluginRecord[]; preview?: PackageRelease & { choices?: string[] } }
 
 export const skillsApi = {
   packages: async (workspacePath: string, request: PackageAction): Promise<PackageResponse> => {

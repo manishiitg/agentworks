@@ -39,6 +39,8 @@ const (
 )
 
 type remoteCompanySkillsListResponse struct {
+	PluginCatalogComplete bool `json:"plugin_catalog_complete"`
+	AllowWithdrawnPluginCopy bool `json:"allow_withdrawn_plugin_copy"`
 	Skills            []companyskills.SkillSummary `json:"skills"`
 	CanPublish        bool                         `json:"can_publish"`
 	CanPublishScripts bool                         `json:"can_publish_scripts"`
@@ -297,6 +299,7 @@ func remoteCompanySkillsListFresh(ctx context.Context, person string, conn deskt
 		return remoteCompanySkillsListResponse{}, "refused", &companyskills.Error{Code: "BUSY", Message: "Invalid Company Skills response from " + conn.Name + "."}
 	}
 	if out.Skills == nil {
+		out.PluginCatalogComplete = false
 		out.Skills = []companyskills.SkillSummary{}
 	}
 	if strings.TrimSpace(query) == "" {
@@ -357,6 +360,10 @@ func remoteCompanySkillGet(ctx context.Context, person, workspace, slug string) 
 		logOnChange("company_skills_get|"+person+"|"+workspace, "[COMPANY_SKILLS] event=remote_sync_skipped owner=%s workspace=%q op=get reason=%s", logUsernameForUserID(person), workspace, reason)
 		return nil, remoteCompanySkillsNotLinkedError(reason)
 	}
+	return remoteCompanySkillGetFrom(ctx, person, conn, slug)
+}
+
+func remoteCompanySkillGetFrom(ctx context.Context, person string, conn desktopConnection, slug string) (*companyskills.SkillPackage, error) {
 	norm := companyskills.NormalizeSlug(slug)
 	if norm == "" {
 		return nil, &companyskills.Error{Code: "INVALID_ARGUMENT", Message: "Skill slug is required."}
