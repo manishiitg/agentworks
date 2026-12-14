@@ -44,7 +44,7 @@ type Flag struct {
 var flags = []Flag{
 	{Name: "voice_vocabulary", Description: "Voice names and terms: fix misheard names and project words while dictating.", Issue: "#7978", Stage: StageTest},
 	{Name: "app_groups", Description: "Apps in the left menu as one group each: page, agent and linked workflows together.", Issue: "#8041", Stage: StageTest},
-	{Name: "native_team_join", Description: "A new Claude Code or Codex chat joins its person's Team by itself, Team-visible by default; /agentworks private opts it out.", Issue: "#8077", Stage: StageTest},
+	{Name: "native_team_join", Description: "A new Claude Code chat joins its person's Team by itself (Codex later), Team-visible by default; /agentworks private opts it out.", Issue: "#8077", Stage: StageTest},
 	{Name: "update_nudge", Description: "Mac app update nudge: the ready card comes back daily, a banner after 7 days or 3 releases behind, and a server's minimum app version.", Issue: "#8071", Stage: StageTest},
 	{Name: "team_brain", Description: "Team brain in Team Context, and Team tabs chosen by the server (Requests, Onboarding, Context).", Issue: "#7831", Stage: StageTest},
 }
