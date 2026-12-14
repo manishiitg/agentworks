@@ -2818,6 +2818,12 @@
         "presence": {
           "$ref": "#/$defs/TeamTabPresence"
         },
+        "project_agents": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "user_id": {
           "type": "string"
         },
@@ -3022,6 +3028,9 @@
             "$ref": "#/$defs/TeamPairRequest"
           },
           "type": "array"
+        },
+        "panel_kind": {
+          "type": "string"
         },
         "pending_forks": {
           "items": {

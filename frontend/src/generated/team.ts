@@ -234,6 +234,9 @@ export interface TeamTabPerson {
   name: string;
   note?: TeamTabPersonNote;
   presence?: TeamTabPresence;
+  project_agents?: {
+    [k: string]: string;
+  };
   user_id: string;
   you: boolean;
 }
@@ -817,6 +820,7 @@ export interface TeamTabView {
   new_team?: boolean;
   online_projects?: TeamOnlineProject[];
   pair_requests?: TeamPairRequest[];
+  panel_kind?: string;
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
   reachable: TeamPanelReachableAgent[];

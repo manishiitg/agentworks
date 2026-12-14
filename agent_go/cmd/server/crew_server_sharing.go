@@ -213,7 +213,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	if root == "" {
 		return
 	}
-	audienceIDs := crewServerProjectAudiencePeople(t.ProjectID)
+	// The panel shows the full project audience, not just the people eligible for Pair.
+	audienceIDs := projectAgentAudience(t.ProjectID)
 	for _, id := range audienceIDs {
 		note := ""
 		switch {
@@ -233,6 +234,24 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Note:             apicontract.TeamTabPersonNote(note),
 			You:              id == viewer,
 		})
+	}
+	// Users' Team chats open through Project agents, not the builders' Pair directory.
+	for _, reg := range t.Agents {
+		if !reg.InTeam || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
+			continue
+		}
+		if binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey); ok {
+			for i := range out.People {
+				person := &out.People[i]
+				if person.UserID == binding.StorageUser {
+					if person.ProjectAgents == nil {
+						person.ProjectAgents = make(map[string]string)
+					}
+					person.ProjectAgents[crewAgentKeyTab(reg.ChatKey)] = binding.Title
+					break
+				}
+			}
+		}
 	}
 	out.SharedIn = crewServerProjectSharedInLabel(t.ProjectID)
 

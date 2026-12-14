@@ -20,7 +20,7 @@ const needsPurpose = (row: TeamPanelAgent) => row.mine && row.in_team !== false 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
- connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
+ projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
  address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
@@ -39,7 +39,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,linkedProjects,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,onlineProjects=[],onOpenProject,onCatchUp}: {
  inline?:boolean
  connection?:string
  target?:TeamTarget
@@ -56,7 +56,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
  files?:ReactNode
  /** Compact linked-projects section for one-action linking in the Team panel (#7862). */
- linkedProjects?:ReactNode
+ panelKind?:string
 }) {
  const [query,setQuery]=useState('')
  const [onlyWorking,setOnlyWorking]=useState(false)
@@ -111,7 +111,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  }
  const selected=selectedUser||selectedProject
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
- const teammates=people.filter(item=>!item.you&&item.note!=='you'&&item.note!=='invited')
+ const teammates=people.filter(item=>item.note!=='invited'&&(panelKind==='online_team'||(!item.you&&item.note!=='you')))
  const countLabel=(count:number)=> <span className="shrink-0 text-[11px] text-muted-foreground">{count} {count===1?'agent':'agents'}</span>
  const arrow=<ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground"/>
  const matches=personal.filter(row=>[row.name,row.purpose,row.features].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
@@ -132,10 +132,10 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  if(inline && view==='live'){
   const needle=query.trim().toLowerCase()
   const groups=[
-   ...teammates.map(item=>({id:item.user_id,label:item.name,item,project:undefined})),
+   ...teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item,project:undefined})),
    ...onlineProjects.map(project=>({id:project.id,label:'Always-on agents · '+project.name,item:undefined,project})),
   ].map(group=>{
-   const members=agents.filter(row=>!row.worker && (group.project ? row.online_project===group.project.project_id : row.person_id===group.id))
+   const members=agents.filter(row=>!row.worker && (panelKind!=='online_team'||row.in_team) && (group.project ? row.online_project===group.project.project_id : row.person_id===group.id))
    const visible=members.filter(row=>(!onlyWorking||working(row)) &&
     [group.label,name(row),row.purpose,row.features].join(' ').toLowerCase().includes(needle))
    return {...group,members,visible}
@@ -146,7 +146,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
    <input type="search" aria-label="Search people or agents" placeholder="Search people or agents" value={query}
     onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>
    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-    <span>{teammates.length} {teammates.length===1?'teammate':'teammates'}</span>
+    <span>{teammates.length} {panelKind==='online_team'?(teammates.length===1?'person':'people'):(teammates.length===1?'teammate':'teammates')}</span>
     <button type="button" aria-pressed={onlyWorking} onClick={()=>setOnlyWorking(!onlyWorking)}
      className="rounded-md px-2 py-1 hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary">Working now · {activeCount}</button>
    </div>
@@ -176,8 +176,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     </div>
    })}
    {files}
-   {target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
-   {linkedProjects}
+   {panelKind==='mac_team'&&target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
   </section>
  }
  return <section data-testid={TID.TEAM_PANEL} data-view={view} aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-2.5 text-[11px]':'space-y-2 text-sm'}`}>
@@ -222,8 +221,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      </div>})}
    </>}
    {!selected&&files&&<div className={teammates.length+onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
-   {!selected&&target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
-   {!selected&&linkedProjects}
+   {!selected&&panelKind==='mac_team'&&target&&!target.sshConnection&&<OnlineProjectRow key={JSON.stringify(target)} target={target} current={onlineProjects.map(p=>p.name).join(", ")} />}
   </>}
   {view==='agents'&&<><input type="search" name="team-agents-search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
   {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">Whole team</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}

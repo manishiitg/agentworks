@@ -126,7 +126,7 @@ export function WorkContextAccessFooter({
     </div>
   })
 
-  const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
+  const teamActive = Boolean(teamState.view?.panel_kind === 'online_team' || teamState.view?.team.on || teamState.view?.shared_in)
   // Catch me up reads a Team that is on; an online project's own people have none, so no button that only refuses.
   const canCatchUp = Boolean(teamState.target && teamState.view?.team.on)
   // Catch up drafts a request in the person's own open agent (#7405); a person's Catch up names them in it.
@@ -153,8 +153,10 @@ export function WorkContextAccessFooter({
 
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>
-      {renderAccessRow(item)}
-      {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{showTeam && renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
+      {item.id === 'mcp:team' && teamState.view?.panel_kind === 'own_space'
+        ? <p className="px-2 py-1 text-xs text-muted-foreground">Only you: this is your own online space.</p>
+        : renderAccessRow(item)}
+      {item.id === 'mcp:team' && teamState.view?.panel_kind !== 'own_space' ? (teamActive ? <>{teamTree}{showTeam && teamState.view?.panel_kind !== 'online_team' && renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
     </div>)}
     {catchUp && <CatchUpSheet projectId={projectId} here={teamState.view?.team.name || teamState.view?.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}
       teams={[{ name: teamState.view?.team.name || teamState.view?.shared_in || 'This Team', people: (teamState.view?.people || []).filter(p => p.note !== 'invited') }]}

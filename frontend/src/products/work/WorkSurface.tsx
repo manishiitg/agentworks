@@ -2180,12 +2180,16 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   useEffect(() => {
     const open = (event: Event) => {
       if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId !== selected?.id || isShared || !isWorkWorkspaceViewEnabled('mcp', workspacePanels)) return
-      setWorkspaceViewTarget('mcp', 'mac-folders')
+      setWorkspaceViewTarget('mcp', event.type === 'agentworks:open-team-linked-projects' ? 'linked-projects' : 'mac-folders')
       setPanelOpen(true)
       selectWorkspaceView('mcp')
     }
     window.addEventListener(openCrewMacFoldersEvent, open)
-    return () => window.removeEventListener(openCrewMacFoldersEvent, open)
+    window.addEventListener('agentworks:open-team-linked-projects', open)
+    return () => {
+      window.removeEventListener(openCrewMacFoldersEvent, open)
+      window.removeEventListener('agentworks:open-team-linked-projects', open)
+    }
   }, [selected?.id, isShared, workspacePanels, setPanelOpen, selectWorkspaceView])
   // openCrewAccess (an agent's "Sharing…", the side panel's Access lines) open the one Access page, the
   // same workspace pane in the Mac app and on the website; it then opens the asked tab (and scrolls to Sync).

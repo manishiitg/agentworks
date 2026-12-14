@@ -14,7 +14,8 @@ const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[]
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
-    team: { on: project !== 'off', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
+    panel_kind: project === 'server-team' ? 'online_team' : undefined,
+    team: { on: project !== 'off' && project !== 'server-team', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
   } }),
   crewPeople: vi.fn(() => new Promise(() => {})),
   changeCrewPerson: vi.fn(),
@@ -54,13 +55,13 @@ it('ignores own and unreadable chat activity and keeps the sparkle on tab open (
 })
 
 // #7594: a project shortcut must not steal the default sidebar's tab.
-it('keeps the inline roster independent of full-page shortcuts and switches in place', async () => {
+it.each(['inline', 'server-team'])('keeps the %s roster independent of full-page shortcuts and switches in place', async project => {
   const host = document.createElement('div')
   const root = createRoot(host)
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.startsWith(name))!
   try {
-    await act(async () => root.render(<TeamTab projectId="inline" inline={{ roster: () => <span>Roster</span>, select: vi.fn() }} />))
-    await act(async () => openCrewAccess('inline', '', 'team', 'sync'))
+    await act(async () => root.render(<TeamTab projectId={project} inline={{ roster: () => <span>Roster</span>, select: vi.fn() }} />))
+    await act(async () => openCrewAccess(project, '', 'team', 'sync'))
     expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
     await act(async () => tab('People').click())
     expect(tab('People').getAttribute('aria-selected')).toBe('true')
@@ -73,6 +74,11 @@ it('keeps the inline roster independent of full-page shortcuts and switches in p
     expect(host.querySelector('select[aria-label="Send to"]')).not.toBeNull()
     await act(async () => tab('More').click())
     expect(host.textContent).not.toContain('Roster')
+    if (project === 'server-team') {
+      expect(host.textContent).not.toContain('Team settings')
+      await act(async () => tab('Setup').click())
+      expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain('Mac')
+    }
     await act(async () => tab('People').click())
     expect(host.textContent).toContain('Roster')
   } finally { await act(async () => root.unmount()) }
