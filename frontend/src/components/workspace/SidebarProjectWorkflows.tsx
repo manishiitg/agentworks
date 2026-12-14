@@ -11,11 +11,14 @@ import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { runState } from '../../products/work/runDescriptions'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
+import { liveFeed } from '../../services/liveFeed'
 import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
 const INLINE_WORKFLOW_LIMIT = 5
 const ACTIVE_POLL_MS = 5_000
+const IDLE_POLL_MS = 60_000
+const IDLE_LIVE_MIN_MS = 5_000
 const RUNNING_STEP_POLL_MS = 4_000
 
 export type SidebarWorkflowRow = {
@@ -30,6 +33,40 @@ export type SidebarWorkflowRow = {
 
 function rowKey(row: SidebarWorkflowRow) {
   return JSON.stringify([row.connection, row.projectId, row.id])
+}
+
+function sameWorkflowRows(a: SidebarWorkflowRow[], b: SidebarWorkflowRow[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (
+      x.id !== y.id
+      || x.title !== y.title
+      || x.workspacePath !== y.workspacePath
+      || x.projectId !== y.projectId
+      || x.connection !== y.connection
+      || x.space !== y.space
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function sameActiveExecutions(a: ActiveWorkflowExecution[], b: ActiveWorkflowExecution[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].query_id !== b[i].query_id
+      || a[i].run_folder !== b[i].run_folder
+      || a[i].workspace_path !== b[i].workspace_path
+      || a[i].preset_query_id !== b[i].preset_query_id
+    ) {
+      return false
+    }
+  }
+  return true
 }
 
 export type WorkflowRowStatus = {
@@ -75,29 +112,52 @@ export function workflowRowLiveSummary(run: RunFolderInfo | undefined, activeExe
 }
 
 // One shared poller per connection key so expanding several projects never multiplies /api/workflow/active-executions requests.
+// Polls at 5s ONLY while an execution is active; when idle, wakes on plan/schedules live notices with a quiet 60s fallback (#7918).
 type ActiveListener = (executions: ActiveWorkflowExecution[]) => void
 type ActiveChannel = {
   executions: ActiveWorkflowExecution[]
   listeners: Set<ActiveListener>
-  timer: ReturnType<typeof setInterval> | null
+  timer: ReturnType<typeof setTimeout> | null
+  unlive: (() => void) | null
   inflight: boolean
+  lastFetchAt: number
 }
 const activeChannels = new Map<string, ActiveChannel>()
+
+function scheduleActiveChannel(connectionKey: string, connection?: string) {
+  const channel = activeChannels.get(connectionKey)
+  if (!channel || channel.listeners.size === 0) return
+  if (channel.timer) clearTimeout(channel.timer)
+  const delay = channel.executions.length > 0 ? ACTIVE_POLL_MS : IDLE_POLL_MS
+  channel.timer = setTimeout(() => {
+    channel.timer = null
+    fetchActiveChannel(connectionKey, connection)
+  }, delay)
+}
 
 function fetchActiveChannel(connectionKey: string, connection?: string) {
   const channel = activeChannels.get(connectionKey)
   if (!channel || channel.inflight) return
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    scheduleActiveChannel(connectionKey, connection)
+    return
+  }
   channel.inflight = true
+  channel.lastFetchAt = Date.now()
   const config = connection ? { connection } : undefined
   void api.get<{ executions?: ActiveWorkflowExecution[] }>('/api/workflow/active-executions', config)
     .then(res => {
       const next = Array.isArray(res.data?.executions) ? res.data.executions : []
-      channel.executions = next
-      for (const listener of channel.listeners) listener(next)
+      if (!sameActiveExecutions(channel.executions, next)) {
+        channel.executions = next
+        for (const listener of channel.listeners) listener(next)
+      }
     })
     .catch(() => { /* Active status is advisory: keep last known state on transient failure. */ })
-    .finally(() => { channel.inflight = false })
+    .finally(() => {
+      channel.inflight = false
+      scheduleActiveChannel(connectionKey, connection)
+    })
 }
 
 function useSharedActiveExecutions(enabled: boolean, connection?: string): ActiveWorkflowExecution[] {
@@ -106,23 +166,31 @@ function useSharedActiveExecutions(enabled: boolean, connection?: string): Activ
   useEffect(() => {
     if (!enabled) return
     let channel = activeChannels.get(key)
+    let created = false
     if (!channel) {
-      channel = { executions: [], listeners: new Set(), timer: null, inflight: false }
+      channel = { executions: [], listeners: new Set(), timer: null, unlive: null, inflight: false, lastFetchAt: 0 }
       activeChannels.set(key, channel)
+      created = true
     }
     const listener: ActiveListener = next => setExecutions(next)
     channel.listeners.add(listener)
     setExecutions(channel.executions)
-    fetchActiveChannel(key, connection)
-    if (!channel.timer) {
-      channel.timer = setInterval(() => fetchActiveChannel(key, connection), ACTIVE_POLL_MS)
+    if (created) {
+      const feed = liveFeed.forConnection?.(connection) ?? liveFeed
+      channel.unlive = feed.subscribe(['plan', 'schedules'], null, () => {
+        const current = activeChannels.get(key)
+        if (!current || Date.now() - current.lastFetchAt < IDLE_LIVE_MIN_MS) return
+        fetchActiveChannel(key, connection)
+      })
+      fetchActiveChannel(key, connection)
     }
     return () => {
       const current = activeChannels.get(key)
       if (!current) return
       current.listeners.delete(listener)
       if (current.listeners.size === 0) {
-        if (current.timer) clearInterval(current.timer)
+        if (current.timer) clearTimeout(current.timer)
+        current.unlive?.()
         activeChannels.delete(key)
       }
     }
@@ -133,7 +201,8 @@ function useSharedActiveExecutions(enabled: boolean, connection?: string): Activ
 /** Reset shared active-execution channels (tests only). */
 export function resetSidebarWorkflowChannelsForTests() {
   for (const channel of activeChannels.values()) {
-    if (channel.timer) clearInterval(channel.timer)
+    if (channel.timer) clearTimeout(channel.timer)
+    channel.unlive?.()
   }
   activeChannels.clear()
 }
@@ -157,6 +226,8 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
   const [loadedFor, setLoadedFor] = useState('')
   const [latestRuns, setLatestRuns] = useState<Record<string, RunFolderInfo | undefined>>({})
   const loadedProjectRef = useRef('')
+  const fetchedRunsRef = useRef<Set<string>>(new Set())
+  const prevRunningRef = useRef<Map<string, SidebarWorkflowRow>>(new Map())
   const scopeKey = `${connection || ''}|${projectId}`
   const loaded = loadedFor === scopeKey
   const current = useProjectWorkflowPage(state => state.page)
@@ -173,7 +244,9 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
       return (await crewSidebarWorkflows(team)).map(row => ({ ...row, connection: team.connection }))
     }
     void load().catch(() => []).then(next => {
-      if (active) setOnline({ scope: scopeKey, rows: next })
+      if (active) {
+        setOnline(prev => (prev && prev.scope === scopeKey && sameWorkflowRows(prev.rows, next) ? prev : { scope: scopeKey, rows: next }))
+      }
     })
     return () => { active = false }
   }, [projectId, connection, open, scopeKey, refresh])
@@ -197,44 +270,60 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
     if (!open && loadedProjectRef.current === scopeKey) return
     const switched = loadedProjectRef.current !== scopeKey
     loadedProjectRef.current = scopeKey
-    if (switched) setRows([])
+    if (switched) {
+      fetchedRunsRef.current.clear()
+      prevRunningRef.current.clear()
+      setRows([])
+      setLatestRuns({})
+    }
     let active = true
     void loadWorkflows(projectId, connection).then(next => {
       if (!active) return
-      setRows(next)
+      setRows(prev => (sameWorkflowRows(prev, next) ? prev : next))
       setLoadedFor(scopeKey)
     })
     return () => { active = false }
   }, [projectId, connection, open, scopeKey])
 
+  const initialSlice = useMemo(() => rows.slice(0, INLINE_WORKFLOW_LIMIT), [rows])
+  const initialSliceKey = initialSlice.map(row => `${rowKey(row)}|${row.workspacePath}`).join('\x00')
   useEffect(() => {
     let active = true
-    // Check latest run once for the initial visible slice so recently failed or running workflows surface immediately.
-    const slice = rows.slice(0, INLINE_WORKFLOW_LIMIT)
-    if (!slice.length) return
+    // Check latest run once per newly seen row in the initial visible slice so unchanged list refreshes
+    // never re-trigger 5x GET /api/workflow/runs?limit=1 (#7918).
+    const pending = initialSlice.filter(row => !fetchedRunsRef.current.has(rowKey(row)))
+    if (!pending.length) return
     void Promise.allSettled(
-      slice.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection: row.connection }).then(page => [rowKey(row), page.folders[0]] as const)),
+      pending.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection: row.connection }).then(page => [rowKey(row), page.folders[0]] as const)),
     ).then(results => {
       if (!active) return
       setLatestRuns(prev => {
+        let changed = false
         const updated = { ...prev }
         for (const res of results) {
-          if (res.status === 'fulfilled') updated[res.value[0]] = res.value[1]
+          if (res.status === 'fulfilled') {
+            fetchedRunsRef.current.add(res.value[0])
+            updated[res.value[0]] = res.value[1]
+            changed = true
+          }
         }
-        return updated
+        return changed ? updated : prev
       })
     })
     return () => { active = false }
-  }, [rows])
+  }, [scopeKey, initialSliceKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Refresh list when workflows are created, renamed, or deleted from chat.
+  // Refresh list on plan changes for this connection (not every chat sessions event); keep previous
+  // array references when the workflow list did not change (#7918).
   useLiveRefetch(
     () => {
       if (!projectId) return
-      setRefresh(n => n + 1)
-      void loadWorkflows(projectId, connection).then(next => setRows(next))
+      if (open) setRefresh(n => n + 1)
+      void loadWorkflows(projectId, connection).then(next =>
+        setRows(prev => (sameWorkflowRows(prev, next) ? prev : next)),
+      )
     },
-    { kinds: ['sessions', 'plan'], refreshOnFocus: false, fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000 },
+    { kinds: ['plan'], connection, refreshOnFocus: false, fallbackMs: 60_000, safetyMs: 300_000, minIntervalMs: 15_000 },
   )
 
   const activeExecutions = useSharedActiveExecutions(ownRows.length > 0, connection)
@@ -254,11 +343,36 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
     [rows, executionById, latestRuns],
   )
 
-  // Poll live step metadata ONLY for workflows that are currently running so the sidebar shows the active step.
+  // Poll live step metadata ONLY for workflows that are currently running so the sidebar shows the active step,
+  // and do one final latest-run check when a running workflow settles so Done/Failed updates immediately.
   const runningKey = runningRows.map(row => rowKey(row)).join(',')
   useEffect(() => {
-    if (!runningKey) return
+    const currentRunning = new Map(runningRows.map(row => [rowKey(row), row] as const))
+    const rowByKey = new Map(rows.map(row => [rowKey(row), row] as const))
+    const settled: SidebarWorkflowRow[] = []
+    for (const [prevKey] of prevRunningRef.current) {
+      if (!currentRunning.has(prevKey)) {
+        const existing = rowByKey.get(prevKey)
+        if (existing) settled.push(existing)
+      }
+    }
+    prevRunningRef.current = currentRunning
     let active = true
+    if (settled.length > 0) {
+      void Promise.allSettled(
+        settled.map(row => workflowRunsApi.list(row.workspacePath, { limit: 1, connection: row.connection }).then(page => [rowKey(row), page.folders[0]] as const)),
+      ).then(results => {
+        if (!active) return
+        setLatestRuns(prev => {
+          const updated = { ...prev }
+          for (const res of results) {
+            if (res.status === 'fulfilled') updated[res.value[0]] = res.value[1]
+          }
+          return updated
+        })
+      })
+    }
+    if (!runningKey) return () => { active = false }
     const poll = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       void Promise.allSettled(
@@ -277,7 +391,7 @@ export function SidebarProjectWorkflows({ projectId, connection }: { projectId: 
     poll()
     const timer = setInterval(poll, RUNNING_STEP_POLL_MS)
     return () => { active = false; clearInterval(timer) }
-  }, [runningKey, connection])
+  }, [runningKey, connection]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const statuses = new Map<string, WorkflowRowStatus>()
   for (const row of rows) {
