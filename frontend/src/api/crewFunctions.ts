@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import type { ProductTriggerScope } from './productWebhooks'
+import type { CrewFunction as WireCrewFunction, CrewFunctionsResponse } from '../generated/crew-functions'
 
 export type CrewFunctionSchema = {
   type?: string
@@ -11,40 +12,16 @@ export type CrewFunctionSchema = {
   items?: CrewFunctionSchema
 }
 
-export interface CrewFunction {
-  name: string
-  description?: string
-  instructions?: string
+// The list reply comes from the generated wire contract (agent_go/pkg/apicontract/crew_functions.go). The server sends
+// input and result schemas as open JSON Schema objects; the Functions tab reads them through CrewFunctionSchema.
+export type { CrewFunctionCall, CrewFunctionFile, CrewFunctionProgress } from '../generated/crew-functions'
+
+export type CrewFunction = Omit<WireCrewFunction, 'input_schema' | 'result_schema'> & {
   input_schema?: CrewFunctionSchema
   result_schema?: CrewFunctionSchema
-  created_by?: string
-  created_at?: string
-  updated_at?: string
-  implicit?: boolean
-  /** "tab" (default): runs in its own named tab; "new": a new chat for every call. */
-  execution?: string
-  /** Tab name shared by functions with the same agent; empty uses the function's name. */
-  agent?: string
 }
 
-export interface CrewFunctionProgress { at: string; message: string; percent?: number }
-
-export interface CrewFunctionCall {
-  call_id: string
-  function: string
-  caller_kind: string
-  caller_label: string
-  status: 'queued' | 'running' | 'completed' | 'failed' | string
-  latest_progress?: CrewFunctionProgress
-  progress?: CrewFunctionProgress[]
-  answer?: string
-  result?: unknown
-  isolated_execution?: boolean
-  files?: { name: string; size: number; mime_type: string }[]
-  error?: string
-  started_at: string
-  finished_at?: string
-}
+export type CrewFunctionsList = Omit<CrewFunctionsResponse, 'functions'> & { functions: CrewFunction[] }
 
 function config() {
   const token = getAuthToken()
@@ -52,7 +29,7 @@ function config() {
 }
 
 export const crewFunctionsApi = {
-  list: (scope: ProductTriggerScope) => axios.get<{ can_manage?: boolean; functions: CrewFunction[]; calls: CrewFunctionCall[] }>('/api/crew-functions', {
+  list: (scope: ProductTriggerScope) => axios.get<CrewFunctionsList>('/api/crew-functions', {
     ...config(), params: { profile_id: scope.profileId, project_id: scope.projectId },
   }).then(response => response.data),
   delete: (scope: ProductTriggerScope, name: string) => axios.delete(`/api/crew-functions/${encodeURIComponent(name)}`, {

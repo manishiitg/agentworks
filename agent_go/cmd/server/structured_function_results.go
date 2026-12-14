@@ -31,11 +31,6 @@ const structuredFunctionJSONCap = 16 << 20
 const structuredFunctionInlineCap = 256 << 10
 const structuredFunctionReadCap = 2 << 20
 
-type structuredFunctionFile struct {
-	Name     string `json:"name"`
-	Size     int64  `json:"size"`
-	MIMEType string `json:"mime_type"`
-}
 type structuredFunctionMessage struct {
 	Role    string    `json:"role"`
 	Content string    `json:"content"`
