@@ -7,10 +7,8 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Team panel tabs (#7830, owner 14 Dec): the server decides which tabs a viewer gets and which opens; the app only
-// renders them. Catch up, People and More are always tabs; one slot is left, for Requests (something waits on the
-// viewer), else Onboarding (unfinished steps), else Context (the Team has a Team brain). What isn't a tab sits under
-// More. The panel opens on Requests, else Onboarding, else Catch up.
+// Team panel tabs (#7830, owner 14 Dec): the server decides which tabs a viewer gets, which opens, and the rows at the
+// bottom of the panel; the app only renders them. See crewTeamPanelTabs for the rule.
 func crewTeamPanelTabsFor(ctx context.Context, t crewTeam, viewer string, out *crewTeamTabReply) *apicontract.TeamPanelTabs {
 	macTeam := out.PanelKind == "mac_team"
 	if !macTeam && out.PanelKind != "online_team" {
@@ -50,50 +48,44 @@ func crewTeamPanelTabsFor(ctx context.Context, t crewTeam, viewer string, out *c
 	return panel
 }
 
-// crewTeamPanelTabs is the rule itself: one slot after Catch up, People and More, for Requests, else Onboarding, else
-// Context; the rest of Onboarding and Context sit under More (a Requests tab only exists while something waits).
-// With the team_brain flag off (#8043) the panel keeps its fixed tabs: Catch up, People, Onboarding, More.
+// crewTeamPanelTabs is the rule itself (owner, 14 Dec 17:28: no More tab). Catch up and People are always tabs; one
+// slot before them for Requests (something waits), else Onboarding (unfinished steps), else Context (the Team has a
+// Team brain). Everything else, Onboarding and Context included when they have no slot, is a row at the bottom of the
+// panel (the More list). With the team_brain flag off (#8043) there is no Requests tab or Team brain, so the slot is
+// only ever Onboarding.
 func crewTeamPanelTabs(macTeam, flagOn bool, requests, todo int, brain bool) *apicontract.TeamPanelTabs {
 	tab := func(key, label string, count int) apicontract.TeamPanelTab {
 		return apicontract.TeamPanelTab{Key: key, Label: label, Count: count}
 	}
 	if !flagOn {
-		if !macTeam {
-			return &apicontract.TeamPanelTabs{Open: "today", Tabs: []apicontract.TeamPanelTab{tab("today", "Catch up", 0), tab("people", "People", 0), tab("more", "More", 0)}, More: []apicontract.TeamPanelTab{tab("agents", "Search people and agents", 0)}}
-		}
-		open := "today"
-		if todo > 0 {
-			open = "onboarding"
-		}
-		return &apicontract.TeamPanelTabs{Open: open, Tabs: []apicontract.TeamPanelTab{tab("today", "Catch up", 0), tab("people", "People", 0), tab("onboarding", "Onboarding", todo), tab("more", "More", 0)},
-			More: []apicontract.TeamPanelTab{tab("context", "Context", 0), tab("online", "Always-on agents", 0), tab("sync", "Files", 0), tab("instructions", "Instructions", 0), tab("settings", "Team settings", 0)}}
+		requests, brain = 0, false
 	}
 	var slot *apicontract.TeamPanelTab
-	more := []apicontract.TeamPanelTab{}
+	rows := []apicontract.TeamPanelTab{}
 	add := func(item apicontract.TeamPanelTab, wanted bool) {
 		if wanted && slot == nil {
 			slot = &item
 			return
 		}
 		if item.Key != "requests" {
-			more = append(more, item)
+			rows = append(rows, item)
 		}
 	}
 	add(tab("requests", "Requests", requests), requests > 0)
 	if macTeam {
 		add(tab("onboarding", "Onboarding", todo), todo > 0)
 		add(tab("context", "Context", 0), brain)
-		more = append(more, tab("online", "Always-on agents", 0), tab("sync", "Files", 0), tab("instructions", "Instructions", 0), tab("settings", "Team settings", 0))
+		rows = append(rows, tab("online", "Always-on agents", 0), tab("sync", "Files", 0), tab("instructions", "Instructions", 0), tab("settings", "Team settings", 0))
 	} else {
-		more = append(more, tab("agents", "Search people and agents", 0))
+		rows = append(rows, tab("agents", "Search people and agents", 0))
 	}
-	panel := &apicontract.TeamPanelTabs{Open: "today", More: more}
+	panel := &apicontract.TeamPanelTabs{Open: "today", More: rows}
 	if slot != nil {
 		panel.Tabs = append(panel.Tabs, *slot)
 		if slot.Key != "context" {
 			panel.Open = slot.Key
 		}
 	}
-	panel.Tabs = append(panel.Tabs, tab("today", "Catch up", 0), tab("people", "People", 0), tab("more", "More", 0))
+	panel.Tabs = append(panel.Tabs, tab("today", "Catch up", 0), tab("people", "People", 0))
 	return panel
 }
