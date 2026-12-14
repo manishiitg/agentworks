@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -198,4 +200,110 @@ func TestCursorGoalStopAndClearEndCursorsGoalOnTheNextMessage(t *testing.T) {
 	if !nextMessageEndsGoal() {
 		t.Fatal("the message after Clear did not ask Cursor to end its goal")
 	}
+}
+
+// Regression: clearing a paused/stopped goal left over from another AI program (for example Codex -> Claude Code,
+// or Claude Code -> Codex) must remove the saved goal snapshot on the server, protect against late native frames,
+// and log event=goal_cleared (or event=goal_clear_refused with reason= when refused).
+func TestNativeGoalClearAcrossProgramsAndLogs(t *testing.T) {
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]}]}`)
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	clearReq := func(api *StreamingAPI, sid, provider string, builder bool) (*httptest.ResponseRecorder, bool) {
+		t.Helper()
+		r := sharedSecretsRequest(http.MethodPost, "/api/query", "owner", nil)
+		req := QueryRequest{Query: "/goal clear", AgentMode: "multi-agent"}
+		rec := httptest.NewRecorder()
+		_, handled := api.prepareNativeGoalQuery(rec, r, &req, sid, provider, true, builder)
+		return rec, handled
+	}
+
+	t.Run("claude-code clears paused codex goal after person_stop and blocks late revival", func(t *testing.T) {
+		logBuf.Reset()
+		sid := "claude-clears-codex-goal"
+		api, store := newDurableChatAPI(t, sid, "owner")
+		store.SetEventPreparer(api.prepareNativeGoalEvent)
+
+		codexStopped := llmtypes.NativeGoalUpdate{
+			Provider:        "codex-cli",
+			NativeSessionID: "codex-thread-1",
+			Goal:            &llmtypes.NativeGoal{Objective: "finish migration", Status: "paused"},
+		}
+		if err := api.projectNativeGoal(sid, codexStopped, "person_stop"); err != nil {
+			t.Fatal(err)
+		}
+
+		// Non-builder refusal logs event=goal_clear_refused reason=goal_owner_required.
+		denied, handled := clearReq(api, sid, claudeGoalProvider, false)
+		if !handled || denied.Code != http.StatusForbidden {
+			t.Fatalf("non-builder clear = handled:%t code:%d", handled, denied.Code)
+		}
+		if !strings.Contains(logBuf.String(), "event=goal_clear_refused reason=goal_owner_required") {
+			t.Fatalf("missing refusal log: %s", logBuf.String())
+		}
+
+		// Builder clear removes the saved Codex goal snapshot without launching a Claude turn.
+		logBuf.Reset()
+		rec, handled := clearReq(api, sid, claudeGoalProvider, true)
+		if !handled || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Goal cleared.") {
+			t.Fatalf("cross-program clear failed: handled=%t code=%d body=%s", handled, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(logBuf.String(), "provider=claude-code goal_provider=codex-cli event=goal_cleared reason=person_clear_other_program") {
+			t.Fatalf("missing goal_cleared log: %s", logBuf.String())
+		}
+		state, err := api.latestNativeGoal(context.Background(), sid)
+		if err != nil || state == nil || state.Goal != nil || state.Reason != "person_clear_other_program" {
+			t.Fatalf("saved goal not cleared: %+v err=%v", state, err)
+		}
+
+		// Late native update cannot revive a goal cleared via person_clear_other_program.
+		if err := api.projectNativeGoal(sid, codexStopped, "native_update"); err != nil {
+			t.Fatal(err)
+		}
+		stateAfterLate, err := api.latestNativeGoal(context.Background(), sid)
+		if err != nil || stateAfterLate == nil || stateAfterLate.Goal != nil {
+			t.Fatalf("late frame resurrected cleared cross-program goal: %+v err=%v", stateAfterLate, err)
+		}
+
+		// Second clear reports no_goal and logs event=goal_clear_refused reason=no_goal.
+		logBuf.Reset()
+		again, handled := clearReq(api, sid, claudeGoalProvider, true)
+		if !handled || again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "There is no goal to clear.") {
+			t.Fatalf("second clear = handled:%t code:%d body=%s", handled, again.Code, again.Body.String())
+		}
+		if !strings.Contains(logBuf.String(), "provider=claude-code event=goal_clear_refused reason=no_goal") {
+			t.Fatalf("missing no_goal refusal log: %s", logBuf.String())
+		}
+	})
+
+	t.Run("codex-cli clears paused claude-code goal on the server without running a turn", func(t *testing.T) {
+		logBuf.Reset()
+		sid := "codex-clears-claude-goal"
+		api, store := newDurableChatAPI(t, sid, "owner")
+		store.SetEventPreparer(api.prepareNativeGoalEvent)
+
+		claudeStopped := llmtypes.NativeGoalUpdate{
+			Provider:        claudeGoalProvider,
+			NativeSessionID: "claude-native-1",
+			Goal:            &llmtypes.NativeGoal{Objective: "ship fix", Status: "paused"},
+		}
+		if err := api.projectNativeGoal(sid, claudeStopped, "person_stop"); err != nil {
+			t.Fatal(err)
+		}
+
+		rec, handled := clearReq(api, sid, "codex-cli", true)
+		if !handled || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Goal cleared.") {
+			t.Fatalf("codex cross-program clear failed: handled=%t code=%d body=%s", handled, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(logBuf.String(), "provider=codex-cli goal_provider=claude-code event=goal_cleared reason=person_clear_other_program") {
+			t.Fatalf("missing goal_cleared log: %s", logBuf.String())
+		}
+		state, err := api.latestNativeGoal(context.Background(), sid)
+		if err != nil || state == nil || state.Goal != nil {
+			t.Fatalf("saved claude goal not cleared from codex: %+v err=%v", state, err)
+		}
+	})
 }

@@ -39,7 +39,8 @@ func turnGoalProgram(provider string) string {
 // answered here and never reach agy; resume (Start again) sends the stored objective again. It returns true when
 // it answered; false leaves a set or resume to run as the turn.
 func (api *StreamingAPI) prepareAgyGoalCommand(w http.ResponseWriter, r *http.Request, sessionID, provider string, command *llmtypes.NativeGoalCommand, allowDirectControl bool) bool {
-	previous, _ := api.latestNativeGoal(r.Context(), sessionID)
+	latest, readErr := api.latestNativeGoal(r.Context(), sessionID)
+	previous := latest
 	if previous != nil && (previous.Goal == nil || previous.Provider != provider) {
 		previous = nil
 	}
@@ -67,18 +68,26 @@ func (api *StreamingAPI) prepareAgyGoalCommand(w http.ResponseWriter, r *http.Re
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "session_id": sessionID})
 		return true
 	case "clear":
-		if previous == nil {
+		if readErr != nil {
+			log.Printf("[AGENT_GOAL] session=%s provider=%s event=goal_clear_refused reason=goal_read_failed%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+			http.Error(w, "Could not read goal state", http.StatusInternalServerError)
+			return true
+		}
+		// Clear removes any pinned goal on the chat, including one left over from another AI program
+		// (for example Codex -> Claude Code).
+		if latest == nil || latest.Goal == nil {
+			log.Printf("[AGENT_GOAL] session=%s provider=%s event=goal_clear_refused reason=no_goal%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
 			api.answerNativeGoalCommand(w, sessionID, "There is no goal to clear.")
 			return true
 		}
 		if running && allowDirectControl {
 			api.cancelAgyGoalTurn(sessionID, provider)
 		}
-		if err := api.projectNativeGoal(sessionID, llmtypes.NativeGoalUpdate{Provider: provider, NativeSessionID: previous.NativeSessionID}, "person_clear"); err != nil {
-			http.Error(w, "Could not save goal state", http.StatusInternalServerError)
-			return true
+		clearReason := "person_clear"
+		if latest.Provider != provider {
+			clearReason = "person_clear_other_program"
 		}
-		api.answerNativeGoalCommand(w, sessionID, "Goal cleared.")
+		api.clearSavedNativeGoal(w, r, sessionID, provider, latest, clearReason, allowDirectControl)
 		return true
 	case "resume":
 		switch {

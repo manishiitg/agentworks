@@ -96,18 +96,22 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 		// A goal set while the chat ran a program with goals stays pinned after a switch to one without; Clear (the
 		// same /goal clear) must still remove it, or the bar can never go away.
 		if command.Action == "clear" && err == nil {
-			if previous, readErr := api.latestNativeGoal(r.Context(), sessionID); readErr == nil && previous != nil && previous.Goal != nil {
-				if !api.nativeGoalChangeAllowed(w, r, sessionID, builder) {
-					return r, true
-				}
-				cleared := llmtypes.NativeGoalUpdate{Provider: previous.Provider, NativeSessionID: previous.NativeSessionID}
-				if err := api.projectNativeGoal(sessionID, cleared, "person_clear_other_program"); err != nil {
-					http.Error(w, "Could not save goal state", http.StatusInternalServerError)
-					return r, true
-				}
-				api.answerNativeGoalCommand(w, sessionID, "Goal cleared.")
+			previous, readErr := api.latestNativeGoal(r.Context(), sessionID)
+			if readErr != nil {
+				log.Printf("[AGENT_GOAL] session=%s provider=%s event=goal_clear_refused reason=goal_read_failed%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+				http.Error(w, "Could not read goal state", http.StatusInternalServerError)
 				return r, true
 			}
+			if previous != nil && previous.Goal != nil {
+				if !api.nativeGoalChangeAllowed(w, r, sessionID, builder, provider, command.Action) {
+					return r, true
+				}
+				api.clearSavedNativeGoal(w, r, sessionID, provider, previous, "person_clear_other_program", allowDirectControl)
+				return r, true
+			}
+			log.Printf("[AGENT_GOAL] session=%s provider=%s action=skipped status=unavailable event=goal_clear_refused reason=unsupported_program%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+			api.answerNativeGoalCommand(w, sessionID, "Goal mode is not available for this AI program")
+			return r, true
 		}
 		log.Printf("[AGENT_GOAL] session=%s provider=%s action=skipped status=unavailable reason=unsupported_program", sessionID, provider)
 		api.answerNativeGoalCommand(w, sessionID, "Goal mode is not available for this AI program")
@@ -117,7 +121,7 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return r, true
 	}
-	if command.Action != "show" && !api.nativeGoalChangeAllowed(w, r, sessionID, builder) {
+	if command.Action != "show" && !api.nativeGoalChangeAllowed(w, r, sessionID, builder, provider, command.Action) {
 		return r, true
 	}
 	if turnGoalProvider(provider) {
@@ -129,6 +133,20 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 		req.DisableLiveInputDelivery = true
 		log.Printf("[AGENT_GOAL] session=%s provider=%s event=command command=%s outcome=started%s", sessionID, provider, command.Action, nativeGoalCallerLog(r.Context()))
 		return r.WithContext(llmtypes.WithNativeGoalCommand(r.Context(), command)), false
+	}
+	if command.Action == "clear" && !trustedRestore {
+		// A goal left from another program (for example Claude Code -> Codex) does not exist in this program's
+		// native session: clear the saved projection directly on the server instead of asking the wrong CLI.
+		previous, readErr := api.latestNativeGoal(r.Context(), sessionID)
+		if readErr != nil {
+			log.Printf("[AGENT_GOAL] session=%s provider=%s event=goal_clear_refused reason=goal_read_failed%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+			http.Error(w, "Could not read goal state", http.StatusInternalServerError)
+			return r, true
+		}
+		if previous != nil && previous.Goal != nil && previous.Provider != provider {
+			api.clearSavedNativeGoal(w, r, sessionID, provider, previous, "person_clear_other_program", allowDirectControl)
+			return r, true
+		}
 	}
 	if command.Action == "resume" && !trustedRestore {
 		// A finished goal has nothing to resume: say so in the chat instead of starting a turn that cannot do it
@@ -155,21 +173,34 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 	// that goal to release the input lane. Use only the existing owned thread.
 	if allowDirectControl && api.sessionTurnRunning(sessionID) && (command.Action == "show" || command.Action == "pause" || command.Action == "clear") {
 		if err := api.verifySessionAccess(r, sessionID); err != nil {
+			if command.Action == "clear" {
+				log.Printf("[AGENT_GOAL] session=%s provider=%s event=goal_clear_refused reason=session_access%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+			}
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return r, true
 		}
 		log.Printf("[AGENT_GOAL] session=%s action=started reason=%s%s", sessionID, nativeGoalOrigin(r.Context(), command.Action), nativeGoalCallerLog(r.Context()))
 		update, err := controlNativeGoal(r.Context(), sessionID, command.Action)
 		if err != nil {
-			log.Printf("[AGENT_GOAL] session=%s action=failed status=unknown reason=control_failed", sessionID)
+			if command.Action == "clear" {
+				log.Printf("[AGENT_GOAL] session=%s provider=%s action=failed status=unknown event=goal_clear_refused reason=control_failed%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+			} else {
+				log.Printf("[AGENT_GOAL] session=%s action=failed status=unknown reason=control_failed", sessionID)
+			}
 			http.Error(w, err.Error(), http.StatusConflict)
 			return r, true
 		}
 		if err := api.projectNativeGoal(sessionID, *update, nativeGoalOrigin(r.Context(), command.Action)); err != nil {
+			if command.Action == "clear" {
+				log.Printf("[AGENT_GOAL] session=%s provider=%s goal_provider=%s event=goal_clear_refused reason=projection_write_failed%s", sessionID, provider, update.Provider, nativeGoalCallerLog(r.Context()))
+			}
 			http.Error(w, "Could not save goal state", http.StatusInternalServerError)
 			return r, true
 		}
 
+		if command.Action == "clear" {
+			log.Printf("[AGENT_GOAL] session=%s provider=%s goal_provider=%s event=goal_cleared reason=%s%s", sessionID, provider, update.Provider, nativeGoalOrigin(r.Context(), command.Action), nativeGoalCallerLog(r.Context()))
+		}
 		log.Printf("[AGENT_GOAL] session=%s action=done reason=%s%s", sessionID, nativeGoalOrigin(r.Context(), command.Action), nativeGoalCallerLog(r.Context()))
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "session_id": sessionID})
@@ -181,8 +212,24 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 	return r.WithContext(llmtypes.WithNativeGoalCommand(r.Context(), command)), false
 }
 
+// clearSavedNativeGoal clears the server's saved goal snapshot for the chat, cancels any pending wake restore,
+// logs event=goal_cleared (or event=goal_clear_refused on write error), and answers the chat with a notice.
+func (api *StreamingAPI) clearSavedNativeGoal(w http.ResponseWriter, r *http.Request, sessionID, provider string, previous *llmtypes.NativeGoalUpdate, reason string, allowDirectControl bool) {
+	if allowDirectControl {
+		api.cancelNativeGoalRestore(sessionID, "person_goal_command")
+	}
+	cleared := llmtypes.NativeGoalUpdate{Provider: previous.Provider, NativeSessionID: previous.NativeSessionID}
+	if err := api.projectNativeGoal(sessionID, cleared, reason); err != nil {
+		log.Printf("[AGENT_GOAL] session=%s provider=%s goal_provider=%s event=goal_clear_refused reason=projection_write_failed%s", sessionID, provider, previous.Provider, nativeGoalCallerLog(r.Context()))
+		http.Error(w, "Could not save goal state", http.StatusInternalServerError)
+		return
+	}
+	log.Printf("[AGENT_GOAL] session=%s provider=%s goal_provider=%s event=goal_cleared reason=%s%s", sessionID, provider, previous.Provider, reason, nativeGoalCallerLog(r.Context()))
+	api.answerNativeGoalCommand(w, sessionID, "Goal cleared.")
+}
+
 // nativeGoalChangeAllowed: only the chat's Builder changes its goal; otherwise it answers 403 and says so.
-func (api *StreamingAPI) nativeGoalChangeAllowed(w http.ResponseWriter, r *http.Request, sessionID string, builder bool) bool {
+func (api *StreamingAPI) nativeGoalChangeAllowed(w http.ResponseWriter, r *http.Request, sessionID string, builder bool, provider, action string) bool {
 	owner := ""
 	if api.eventStore != nil {
 		owner = api.eventStore.GetSessionOwner(sessionID)
@@ -192,7 +239,11 @@ func (api *StreamingAPI) nativeGoalChangeAllowed(w http.ResponseWriter, r *http.
 		actor = claims.UserID
 	}
 	if !builder || (owner != "" && owner != actor) {
-		log.Printf("[AGENT_GOAL] session=%s action=skipped reason=goal_owner_required", sessionID)
+		if action == "clear" {
+			log.Printf("[AGENT_GOAL] session=%s provider=%s action=skipped event=goal_clear_refused reason=goal_owner_required%s", sessionID, provider, nativeGoalCallerLog(r.Context()))
+		} else {
+			log.Printf("[AGENT_GOAL] session=%s action=skipped reason=goal_owner_required", sessionID)
+		}
 		http.Error(w, "Only this chat's Builder can change its goal.", http.StatusForbidden)
 		return false
 	}
