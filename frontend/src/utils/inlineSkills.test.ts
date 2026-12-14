@@ -100,13 +100,17 @@ it('hides only slash suggestions and groups dollar suggestions by plugin or sour
   }
 })
 
-it('only sends skill-only drafts on a distinct deliberate action', () => {
+it('keeps skill-only drafts on Enter but allows an explicit Send', () => {
   for (const draft of ['/brainstorming ', '$brainstorming ']) {
     const args = skillArguments(draft, 'brainstorming')!
     expect(skillSendBlock('form', draft, draft, args)).toBe('implicit')
     expect(skillSendBlock('voice', draft, draft, args)).toBe('implicit')
     expect(skillSendBlock('enter', draft, '', args)).toBe('stale')
-    expect(skillSendBlock('enter', draft, draft, args)).toBeUndefined()
+    for (const key of ['enter', 'queue'] as const) {
+      expect(skillSendBlock(key, draft, draft, args)).toBe('needs_text')
+      expect(skillSendBlock(key, draft, draft, '  \n')).toBe('needs_text')
+      expect(skillSendBlock(key, draft+'plan', draft+'plan', 'plan')).toBeUndefined()
+    }
     expect(skillSendBlock('send', draft, draft, args)).toBeUndefined()
     expect(skillSendBlock('voice', draft+'plan', draft+'plan', 'plan')).toBeUndefined()
   }

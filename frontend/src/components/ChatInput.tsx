@@ -1941,6 +1941,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [showSkillPopup, customCommandWorkspacePath])
 
   const queryToSubmit = inputText
+  const skillHelpId = React.useId()
+  const skillHint = requestedSkillId && inlineSkillName && !isViewOnly && !pendingNativeChoice && !typedAnswer &&
+    skillArguments(inputText, inlineSkillName)?.trim() === ''
+    ? `Type what you want ${inlineSkillName} to do, then press Enter.`
+    : undefined
+  const [skillReminder, setSkillReminder] = useState(false)
+  useEffect(() => { setSkillReminder(false) }, [activeTabId, requestedSkillId, skillHint])
 
   const currentUploadBatch = pendingUploadBatchesRef.current.get(uploadStateKey) ?? null
   const pendingComposerAttachments = uploadingFiles?.tabId === activeTabId && uploadingFiles.canSend && !currentUploadBatch?.submitted
@@ -2415,6 +2422,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (selectedId) {
       const reason = skillSendBlock(trigger, query, latestInputTextRef.current, args ?? query)
       if (reason) {
+        if (reason === 'needs_text') {
+          setSkillReminder(true)
+          textareaRef.current?.focus()
+        }
         recordChatSubmissionTelemetry('send_decision', tabSessionId || 'pending:' + activeTabId, randomUUID(), {
           tabId: activeTabId || undefined, transport: 'blocked', deliveryStatus: 'skill_blocked',
           deliverySource: skillDiagnostic(skillName, trigger, args ?? query) + ' reason=' + reason,
@@ -3703,8 +3714,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               : shortcut && shortcutRow && <PluginShortcut prefix={skillPrefix} key={shortcutKey} name={shortcut} project={activeTab?.metadata?.agentProfileProjectTitle || onlineProject?.name} row={shortcutRow} selected={chosen?.id}
                 open={choosingShortcut} onOpen={() => setOpenShortcut(choosingShortcut ? '' : shortcutKey)}
                 choose={chooseShortcut} refresh={nativeSkillCatalog.refresh} saving={savingShortcut} />)}
-          {inlineSkillName && requestedSkill?.argument_hint && skillArguments(inputText, inlineSkillName) === '' && (
-            <div className="mx-3 my-1 truncate text-xs text-muted-foreground">{requestedSkill.argument_hint}</div>
+          {/* The inline token occupies the textarea, hiding its native placeholder. */}
+          {skillHint && (
+            <div role="status" id={skillHelpId} className="mx-3 my-1 break-words text-xs text-muted-foreground">
+              {skillHint} {skillReminder ? `Or click ${sendButtonLabel} to run it alone.` : requestedSkill?.argument_hint}
+            </div>
           )}
           {requestedSkillId && !requestedSkill && !nativeSkillCatalog.loading && (
             <button type="button" className="mx-3 text-xs text-muted-foreground" onClick={() => activeTabId && setTabConfig(activeTabId, { requestedSkillId: undefined, inlineSkillName: undefined })}>Skill unavailable · Remove selection</button>
@@ -3796,7 +3810,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               aria-activedescendant={showCrewReferences ? activeReferenceOption : showCommandDialog || showFileDialog ? activeComposerOption : undefined}
               onPaste={event => { closeComposerPickers(); handlePaste(event) }}
               rows={isProductSurface ? 1 : undefined}
-              placeholder={nextPrompt.text || (!isViewOnly && !pendingNativeChoice && !typedAnswer ? composerKeyHint(placeholder, isTurnInFlight, messageLimit) : placeholder)}
+              aria-describedby={skillHint ? skillHelpId : undefined}
+              placeholder={skillHint || nextPrompt.text || (!isViewOnly && !pendingNativeChoice && !typedAnswer ? composerKeyHint(placeholder, isTurnInFlight, messageLimit) : placeholder)}
               title={nextPrompt.text ? 'Suggested next message. Tab to use; Escape to dismiss.' : undefined}
               disabled={inputDisabled}
               data-testid="chat-input-textarea"
