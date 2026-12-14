@@ -26,11 +26,13 @@ type crewSyncRequest struct {
 	SourceID    string `json:"source_id,omitempty"`
 	// PreviousProjectID (create): the online copy this Mac Crew had before Mac online was turned off; its Team moves to
 	// the new copy, so people and the shared folder survive off and on (owner, 5 Nov).
-	PreviousProjectID string           `json:"previous_project_id,omitempty"`
-	Name              string           `json:"name,omitempty"`
-	MacName           string           `json:"mac_name,omitempty"`
-	MachineKind       string           `json:"machine_kind,omitempty"`
-	Agents            []macSharedAgent `json:"agents,omitempty"` // share_agents: the Mac Crew's shared agents
+	PreviousProjectID string `json:"previous_project_id,omitempty"`
+	Name              string `json:"name,omitempty"`
+	MacName           string `json:"mac_name,omitempty"`
+	MachineKind       string `json:"machine_kind,omitempty"`
+	// Reason (unpair): why the Mac takes the project off the server, for the log ("remote_off", "project_deleted").
+	Reason string           `json:"reason,omitempty"`
+	Agents []macSharedAgent `json:"agents,omitempty"` // share_agents: the Mac Crew's shared agents
 }
 
 type crewSyncReply struct {
@@ -183,7 +185,7 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if input.Action == "unpair" {
-		api.unpairCrewRelayTwin(w, r, mux.Vars(r)["project"], input.PairID)
+		api.unpairCrewRelayTwin(w, r, mux.Vars(r)["project"], input.PairID, input.Reason)
 		return
 	}
 	if input.Action == "share_agents" {
@@ -318,7 +320,7 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 		if !personalLaptopSettingsClaims(claims) || !workspaceCreateTokenAllowed(claims) {
 			return crewSyncReply{}, fmt.Errorf("this connection cannot create a project")
 		}
-		// A retried relay create (a lost reply) returns the Mac Crew's existing twin, never a second one.
+		// A retried relay create (a lost reply) returns the project's existing route, never a second one.
 		crewRelayCreateMu.Lock()
 		defer crewRelayCreateMu.Unlock()
 		existing, b, err := api.existingCrewRelayTwin(ctx, claims, input.SourceID)
@@ -326,24 +328,21 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 			return crewSyncReply{}, err
 		}
 		if b != nil {
+			// An older server copy (a Team, or one not yet moved to a Remote Route) keeps answering for this project.
 			return crewSyncReply{ProjectID: existing, Binding: b}, nil
 		}
-		binding := crewroot.SyncBinding{Mode: "relay", ArchiveOnly: input.ArchiveOnly, SplitFiles: input.SplitFiles, PairID: input.PairID, Side: "server", Editing: "local", PeerProjectID: input.SourceID, MacName: input.MacName, MacID: input.MacID, MachineKind: normalizeMachineKind(input.MachineKind)}
-		// The Team's server copy of the caller's own Mac project: a link, not a new project, so it does not need the
-		// account's create permission (#7308; an editor's Start Team got 409 here).
-		created, err := api.createWorkspace(ctx, claims, crewProfileID, crewSpec{Name: input.Name}, false, workspaceCreation{SyncBinding: &binding, TeamLink: true})
-		if err != nil {
+		// Remote Control makes a Remote Route, never a project (#7963); Start Team promotes it (PUT /api/crew-teams).
+		return createOrRefreshRemoteRoute(claims, input)
+	}
+	if route, ok := remoteRouteByID(workspaceTokenProjectID(id)); ok && input.Action == "status" {
+		if err := api.crewRelayOwnerGate(ctx, claims, id); err != nil {
 			return crewSyncReply{}, err
 		}
-		access := userAccessForClaims(claims)
-		log.Printf("[CREW_RELAY] event=team_link_created user=%s server_project=%s source=%s can_create=%t", logUsernameForUserID(claims.UserID), created, input.SourceID, access.CanCreateIn(crewProfileID))
-		if err := crewroot.WriteSync(created, binding); err != nil {
-			return crewSyncReply{}, err
+		b, e := crewroot.ReadSync(route.ID)
+		if e != nil {
+			return crewSyncReply{}, e
 		}
-		if input.PreviousProjectID != "" {
-			moveCrewTeamToTwin(claims.UserID, input.PreviousProjectID, created)
-		}
-		return crewSyncReply{ProjectID: created, Binding: &binding}, nil
+		return crewSyncReply{ProjectID: route.ID, Binding: b, Place: crewPlace(claims.UserID, route.ID, b)}, nil
 	}
 	roots, err := api.crewSyncRoots(ctx, claims, id)
 	if err != nil {

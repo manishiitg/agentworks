@@ -168,8 +168,12 @@ func crewPlace(owner, project string, b *crewroot.SyncBinding) string {
 // web through its empty online copy; turning Reach off removes that copy. Only the Crew's owner, from the Mac that
 // holds its pair, can remove it, and only while the Crew lives on the Mac: a Crew that was moved online earlier is
 // never removed this way. The copy is backed up first.
-func (api *StreamingAPI) unpairCrewRelayTwin(w http.ResponseWriter, r *http.Request, project, pair string) {
+func (api *StreamingAPI) unpairCrewRelayTwin(w http.ResponseWriter, r *http.Request, project, pair, reason string) {
 	claims := GetUserFromContext(r.Context())
+	if route, ok := remoteRouteByID(project); ok {
+		unpairRemoteRoute(w, claims, route, pair, reason)
+		return
+	}
 	roots, err := api.crewSyncRoots(r.Context(), claims, project)
 	if err != nil {
 		externalError(w, 403, "sync_unavailable", err.Error())

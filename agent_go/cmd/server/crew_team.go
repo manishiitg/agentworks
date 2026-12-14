@@ -1066,6 +1066,21 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 		externalError(w, 403, "team_forbidden", "Use your own account to open this team.")
 		return
 	}
+	// A Remote Route has no Team until its owner starts one: it reads as an empty Team, and Start Team (PUT) promotes
+	// it in place to the server Team record on the same ID and pair (#7963).
+	if route, ok := remoteRouteByID(project); ok && route.OwnerID == claims.UserID {
+		if r.Method == http.MethodGet {
+			if _, e := readCrewTeamReadOnlyErr(project); os.IsNotExist(e) {
+				externalJSON(w, crewTeam{ProjectID: project, OwnerID: route.OwnerID, People: []crewTeamPerson{}})
+				return
+			}
+		} else if r.Method == http.MethodPut && mux.Vars(r)["op"] == "" && crewTeamPutTurnsOn(r) {
+			if e := api.promoteRemoteRoute(r.Context(), claims, route); e != nil {
+				externalError(w, 409, "team_link_failed", "This project's Team could not be started on the server. Try again.")
+				return
+			}
+		}
+	}
 	owner := ownerOfCrewProjectID(project)
 	if r.Method == http.MethodGet {
 		noteCrewTeamGetRequest(r)
@@ -1865,4 +1880,14 @@ func noteCrewTeamGetRequest(r *http.Request) {
 		parts = append(parts, fmt.Sprintf("%s=%d", k, snapshot[k]))
 	}
 	log.Printf("[CREW_TEAM] event=get window=%s total=%d callers=%s", elapsed, total, strings.Join(parts, ","))
+}
+
+// crewTeamPutTurnsOn reads whether a Team write turns the Team on, leaving the body for the handler.
+func crewTeamPutTurnsOn(r *http.Request) bool {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var in struct {
+		On bool `json:"on"`
+	}
+	return err == nil && json.Unmarshal(body, &in) == nil && in.On
 }

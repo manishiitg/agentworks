@@ -664,4 +664,12 @@ func deleteMacCrewServerTeam(ctx context.Context, owner, project string, pair *c
 		return
 	}
 	log.Printf("[CREW_DELETE] project=%s event=server_team_deleted", project)
+	// Its Remote Route goes too (#7963), so the phone stops listing a project that no longer exists.
+	if pair.Mode == "relay" && pair.PairID != "" {
+		if _, err := desktopCrewSyncCall(ctx, owner, &connection, pair.PeerProjectID, crewSyncRequest{Action: "unpair", PairID: pair.PairID, Reason: "project_deleted"}); err != nil {
+			log.Printf("[REMOTE_CONTROL] event=relay_record_remove_failed project=%s server_project=%s reason=project_deleted error=%q", project, pair.PeerProjectID, err.Error())
+		} else {
+			log.Printf("[REMOTE_CONTROL] event=relay_record_remove_sent project=%s server_project=%s reason=project_deleted", project, pair.PeerProjectID)
+		}
+	}
 }

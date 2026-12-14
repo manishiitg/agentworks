@@ -168,7 +168,7 @@ func (api *StreamingAPI) crewRelayAdmit(ctx context.Context, claims *UserClaims,
 			return fmt.Errorf("member not on their Mac")
 		}
 	}
-	if _, err := api.crewSyncRoots(ctx, claims, crew.Project); err != nil {
+	if err := api.crewRelayOwnerGate(ctx, claims, crew.Project); err != nil {
 		// Only a confirmed account mismatch may ask the Mac to re-pair.
 		// Missing settings or a failed workspace read must not create copies
 		// repeatedly under the SAME owner (PLAT-746-972). A lookup that fails
@@ -187,6 +187,9 @@ func (api *StreamingAPI) crewRelayAdmit(ctx context.Context, claims *UserClaims,
 // crewRelayConfirmedOwner names a Crew's owner only when the ownership record and the Crew's own folder both read
 // and agree. A refusal built on it tells the Mac to start a new online copy, so a half-read state never counts (#2916).
 func crewRelayConfirmedOwner(project string) (string, bool) {
+	if route, ok := remoteRouteByID(project); ok {
+		return route.OwnerID, true
+	}
 	record := ownerOfCrewProjectID(project)
 	roots, found, err := crewStorageRoots(crewProjectRootByID(project))
 	confirmed := record != "" && err == nil && found && roots.ID == project && roots.Owner == record

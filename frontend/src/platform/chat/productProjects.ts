@@ -208,8 +208,13 @@ export async function loadProductProjects<P extends string>(root: string, produc
     ? rawDirectory.filter(project => project.id === storage.projectId)
     : rawDirectory
   const filesRoots = new Map(directory?.map(project => [project.workspace_path, project.files_path]))
+  // A project on the person's own computer reached by Remote Control (#7963) has no files on the server: the server
+  // names it, and nothing is read at its workspace path.
+  const remoteRoutes = (directory ?? []).filter(project => project.remote_route)
+    .map(project => parseProductProjectManifest<P>(JSON.stringify({ schema_version: 1, product, id: project.id, title: project.title || 'Mac project' }), project.workspace_path, product))
+    .filter((project): project is ProductProject<P> => project !== null)
   const manifests = directory
-    ? directory.map(project => ({ filepath: `${project.workspace_path}/product.json`, type: 'file', last_modified: undefined }))
+    ? directory.filter(project => !project.remote_route).map(project => ({ filepath: `${project.workspace_path}/product.json`, type: 'file', last_modified: undefined }))
     : dedupeByFilepath(flattenFiles(responseFiles(await agentApi.getPlannerFiles(root, -1, 2)))
       .filter(file => file.type !== 'folder' && file.filepath.endsWith('/product.json')))
   const projects = await Promise.all(manifests.map(async (file) => {
@@ -238,8 +243,7 @@ export async function loadProductProjects<P extends string>(root: string, produc
       return null
     }
   }))
-  return projects
-    .filter((project): project is ProductProject<P> => project !== null)
+  return [...projects.filter((project): project is ProductProject<P> => project !== null), ...remoteRoutes]
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 }
 
