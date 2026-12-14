@@ -71,6 +71,9 @@ func runtimeFrontendConfigJSWithBase(apiBaseURL, workspaceURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "window.__APP_RUNTIME_CONFIG__ = {\n  apiBaseUrl: %q,\n  workspaceApiBaseUrl: %q", apiBaseURL, workspaceURL)
 	fmt.Fprintf(&b, ",\n  cdpEnabled: %t,\n  browserModes: %s", browser.CDPEnabled(), jsStringArrayLiteral(browser.VisibleModes()))
+	if voiceVocabularyEnabled() {
+		b.WriteString(",\n  voiceVocabulary: true")
+	}
 	local := localProductInstallation()
 	localOptIn := localServerProductsEnabled()
 	if local {

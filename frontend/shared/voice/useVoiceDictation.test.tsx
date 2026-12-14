@@ -310,3 +310,17 @@ it('reuses a warm suspended AudioContext across sessions and closes it on unmoun
   await act(async () => { root.unmount() })
   expect(ctx.close).toHaveBeenCalledTimes(1)
 })
+
+// Voice Vocabulary (#7978): the server's replacement spans are per message;
+// the hook re-bases them onto the joined transcript the banner draws.
+it('re-bases vocabulary marks from each phrase onto the joined transcript', async () => {
+  await act(async () => { await latest.start() })
+  const ws = FakeWebSocket.instances[0]
+  await act(async () => {
+    ws.receive({ type: 'final', text: 'ask Ishaan', replacements: [{ from: 'ishan', to: 'Ishaan', start: 4, end: 10, kind: 'listed' }] })
+    ws.receive({ type: 'partial', text: 'about Fluxboard', replacements: [{ from: 'flux bored', to: 'Fluxboard', start: 6, end: 15, kind: 'sounds_like' }] })
+  })
+  expect(latest.transcript).toBe('ask Ishaan about Fluxboard')
+  expect(latest.marks.map((m) => latest.transcript.slice(m.start, m.end))).toEqual(['Ishaan', 'Fluxboard'])
+  expect(latest.marks.map((m) => m.kind)).toEqual(['listed', 'sounds_like'])
+})

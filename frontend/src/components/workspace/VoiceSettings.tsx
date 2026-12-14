@@ -8,6 +8,8 @@ import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useChatDisplayStore, type VoiceTranscriptMode } from '../../stores/useChatDisplayStore'
 import { buildVoiceStreamUrl } from '../../voice/voiceStreamUrl'
 import { Button } from '../ui/Button'
+import { isVoiceVocabularyEnabled } from '../../utils/runtimeCapabilities'
+import { VoiceVocabularySettings } from './VoiceVocabularySettings'
 
 const LANGUAGE_LABELS: Record<string, string> = {
   en: 'English',
@@ -508,6 +510,9 @@ export default function VoiceSettings() {
           </div>
         </div>
       </section>
+
+      {/* Names and terms (#7978): local-only alpha, shown only when the backend enables it. */}
+      {isVoiceVocabularyEnabled() && <VoiceVocabularySettings />}
 
       {/* Card 4: Keyboard dictation shortcuts */}
       <section aria-label="Keyboard dictation" className="space-y-4 rounded-xl border border-border bg-card p-4">

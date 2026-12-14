@@ -3471,6 +3471,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     <MicButton
       ref={micRef}
       profileId={isProductProfile ? (agentProfileId ?? '') : ''}
+      vocabularyWorkspace={agentProfileId === 'work' ? agentProfileWorkspace : undefined}
       onText={handleVoiceText}
       onStateChange={handleMicStateChange}
       chatBusy={isTurnInFlight}

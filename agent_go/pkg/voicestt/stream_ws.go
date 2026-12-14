@@ -19,6 +19,17 @@ type StreamMessage struct {
 	Text           string `json:"text"`
 	EndOfUtterance bool   `json:"end_of_utterance,omitempty"`
 	Error          string `json:"error,omitempty"`
+	// Replacements lists the Voice Vocabulary changes made to Text (#7978).
+	Replacements []Replacement `json:"replacements,omitempty"`
+}
+
+// logVocabApplied writes one line per stream when a vocabulary was in use.
+// Counts only: the words themselves are people's names and chat text.
+func logVocabApplied(f TextFilter, stats vocabStats) {
+	if f == nil {
+		return
+	}
+	log.Printf("[VOICE] event=vocab_applied listed=%d sounds_like=%d", stats.listed, stats.soundsLike)
 }
 
 // ServeStream runs one dictation session over an already-authorized HTTP
@@ -54,7 +65,11 @@ func ServeStream(m *Manager, upgrader *websocket.Upgrader, w http.ResponseWriter
 	// device) from real speech reaching the engine.
 	var audioChunks, totalSamples int
 	opened := time.Now()
+	filter := textFilterFrom(r.Context())
+	var stats vocabStats
+	defer func() { logVocabApplied(filter, stats) }()
 	send := func(msg StreamMessage) {
+		applyTextFilter(filter, &msg, &stats)
 		if writeErr := conn.WriteJSON(msg); writeErr != nil {
 			log.Printf("[VOICE] write failed: %v", writeErr)
 		}
