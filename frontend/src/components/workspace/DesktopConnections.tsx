@@ -25,13 +25,13 @@ import { productRoutePath } from '../../utils/productRoutes'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { openConnectedServers } from './ConnectedServersMenuItem'
-import { useProjectMenuHistoryStore, connectedWorkHistoryScope } from '../../stores/useProjectMenuHistoryStore'
+import { useProjectMenuHistoryStore, connectedWorkHistoryScope, connectedWorkOwner } from '../../stores/useProjectMenuHistoryStore'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 import { isCaptureMode } from '../../utils/captureMode'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { connectedLocations, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import type { DesktopConnection, DesktopProject } from '../../services/desktopConnections'
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
@@ -76,8 +76,7 @@ const PINNED_REMOTE_WARMUP_DELAY_MS = 400
 /** Wire DesktopProject plus navigation/Mac-relay fields and client-only selected state. */
 type SidebarProject = DesktopProject & CrewLocationFields & { selected?: boolean; shared_agents?: number }
 
-function useWorkHistory() {
-  const historyScope = connectedWorkHistoryScope()
+function useWorkHistory(historyScope: string) {
   const pinned = useProjectMenuHistoryStore(state => state.pinned[historyScope])
   const recent = useProjectMenuHistoryStore(state => state.recent[historyScope])
   const sections = useProjectMenuHistoryStore(state => state.sections[historyScope])
@@ -111,12 +110,22 @@ type ProjectMenuProps = {
   directory?: boolean
 }
 
+// In a remote window the auth store follows that server, not the local menu owner.
+function subscribeToMenuOwner(notify: () => void) {
+  const changed = (event: StorageEvent) => {
+    if (event.key === 'auth-storage' || event.key === null) notify()
+  }
+  window.addEventListener('storage', changed)
+  return () => window.removeEventListener('storage', changed)
+}
+
 export function DesktopConnections({ projects = [], ...props }: ProjectMenuProps) {
-  return <ProjectMenu key={connectedWorkHistoryScope()} {...props} projects={projects} />
+  const account = useSyncExternalStore(subscribeToMenuOwner, connectedWorkOwner, () => '')
+  return <ProjectMenu key={account} account={account} {...props} projects={projects} />
 }
 
 /** Reuse the same admitted inventory and pin store in both views. */
-function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & { projects: SidebarProject[] }) {
+function ProjectMenu({ children, top, projects, directory, account }: ProjectMenuProps & { projects: SidebarProject[]; account: string }) {
   const creationProjectId = useCrewAgentsStore(state => state.projectId)
   const canAddAgent = useCrewAgentsStore(state => state.canAdd)
   const canImportChat = useCrewAgentsStore(state => state.canImportChat)
@@ -135,8 +144,8 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const connections: DesktopConnection[] = desktop ? connectedLocations(state) : [{ id: active, name: '', server: '' }]
   const inventory = current ? state.inventory : {}
   const directoryError = desktop && current ? state.error : ''
-  const historyScope = connectedWorkHistoryScope()
-  const { pinned, recent, sections, canPin, setPinned, movePinned, createSection, renameSection, deleteSection, toggleSectionCollapsed, moveSection, assignProjectToSection } = useWorkHistory()
+  const historyScope = connectedWorkHistoryScope(account)
+  const { pinned, recent, sections, canPin, setPinned, movePinned, createSection, renameSection, deleteSection, toggleSectionCollapsed, moveSection, assignProjectToSection } = useWorkHistory(historyScope)
   const [creatingSection, setCreatingSection] = useState<{ assignKey?: string } | null>(null)
   const [newSectionName, setNewSectionName] = useState('')
   const [sectionLinkPromptQueue, setSectionLinkPromptQueue] = useState<SectionLinkPromptState[]>([])
@@ -441,7 +450,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         open(project)
       }} />
     return crew
-      ? <ExpandableCrew key={key} projectId={project.id} connectionId={connection.id} macCopy={where === 'mac'} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
+      ? <ExpandableCrew key={key} account={account} projectId={project.id} connectionId={connection.id} macCopy={where === 'mac'} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
       : <Fragment key={key}>{row()}</Fragment>
   }
   if (!directory) {
@@ -897,8 +906,8 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
 const ELSEWHERE_FRESH_MS = 30_000
 
 /** Each expanded Crew loads its own admitted chats, including on other connections. */
-function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpen, children }: { projectId: string; connectionId: string; macCopy?: boolean; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => ReactNode }) {
-  const key = sidebarExpansionKey(connectedWorkHistoryScope(), 'crew', connectionId, projectId)
+function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, initialOpen, children }: { account: string; projectId: string; connectionId: string; macCopy?: boolean; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void, onPrefetchDefault?: () => void) => ReactNode }) {
+  const key = sidebarExpansionKey(connectedWorkHistoryScope(account), 'crew', connectionId, projectId)
   const saved = useSidebarExpansionStore(state => state.expanded[key])
   const toggle = useSidebarExpansionStore(state => state.toggle)
   const expanded = saved ?? initialOpen
@@ -1074,7 +1083,7 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
   const source = sidebarAgentSource(selected, here, liveProjectId === projectId, restoringTabs, chats.length > 0, restored)
   const live = source === 'live'
   const { shown, hidden, closedAgents, error } = sidebarRows(orderedOwn, openPins, source, failed, restoredKeys)
-  const hiddenExpansion = useState(false)
+  const preferences = { account, connection: connectionId }
   useEffect(() => {
     if (expanded) reportClientEvent('project_menu_listed', {
       project: projectId,
@@ -1135,13 +1144,13 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
   } : undefined
   return <div ref={selectedRef} className={expanded ? 'mt-2.5 pb-1 first:mt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) }, prefetchDefault)}
-    {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} hiddenExpansion={hiddenExpansion} loaded={loaded} sharedRows={
+    {expanded && <SidebarCrewAgents sharedKeys={sharedKeys} projectId={projectId} selected={selected} preferences={preferences} loaded={loaded} sharedRows={
       connectionId === 'local' && hasDesktopConnections()
         ? <LinkedProjectAgents reportRows={reportRows} key={key} project={projectId} />
         // A Mac project's online copy has no online agents of its own to share; don't ask for them.
         : macCopy ? null : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />} beforeArchive={<>
-      {developerMode && <SidebarProjectWorkflows projectId={projectId} connection={here ? undefined : connectionId} />}
-      <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />
+      {developerMode && <SidebarProjectWorkflows preferences={preferences} projectId={projectId} connection={here ? undefined : connectionId} />}
+      <SidebarProjectDashboards preferences={preferences} projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}
   </div>
 }

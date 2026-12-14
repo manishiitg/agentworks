@@ -1,6 +1,6 @@
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
-import { useProjectDisclosure } from './useProjectDisclosure'
+import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CirclePlay, LayoutGrid, Plus } from 'lucide-react'
 import api from '../../services/api'
@@ -26,8 +26,8 @@ async function loadSidebarDashboardsTab(target: Parameters<typeof crewDashboards
  * capped to 5 inline rows with an "All N dashboards…" toggle so large lists never flood the sidebar. Live and motion
  * dashboards both count. A project on another connection (an online project seen from the Mac, owner 4 Dec: "online
  * same as mac") is listed through that connection and opens full width the same way. */
-export function SidebarProjectDashboards({ projectId, connection }: { projectId: string; connection?: string }) {
-  const { open, toggle } = useProjectDisclosure('apps', projectId, connection)
+export function SidebarProjectDashboards({ projectId, connection, preferences = sidebarPreferenceScope(connection) }: { projectId: string; connection?: string; preferences?: SidebarPreferenceScope }) {
+  const { open, toggle } = useProjectDisclosure('apps', projectId, preferences)
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
   const [loadedFor, setLoadedFor] = useState('')

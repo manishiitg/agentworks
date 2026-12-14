@@ -12,9 +12,13 @@ export interface SidebarSection {
 }
 
 /** The local account owns cross-server navigation history, including after a renderer reload. */
-export function connectedWorkHistoryScope(): string {
+export function connectedWorkOwner(): string {
   let owner = ''
   try { owner = JSON.parse(localStorage.getItem('auth-storage') || '{}').state?.user?.id || '' } catch { /* No saved owner yet. */ }
+  return owner
+}
+
+export function connectedWorkHistoryScope(owner = connectedWorkOwner()): string {
   return owner ? projectMenuHistoryScope('local', owner, 'connected-work', 'sidebar') : ''
 }
 

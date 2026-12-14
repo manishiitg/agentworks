@@ -1,3 +1,4 @@
+import { useFolds, useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
@@ -57,72 +58,6 @@ function SidebarHiddenAgents({ count, action, expanded, hasActive = false, onTog
   </>
 }
 
-/** Folded groups and fork trees, per Crew, in this browser (how the menu looks; nothing about the agents).
- * Groups and parent fork/worker trees default to open and only fold when the user explicitly clicks the fold arrow (#7297). */
-function useFolds(projectId: string) {
-  const groupStorageKey = `agentworks.sidebar.folds.${projectId}`
-  const forkStorageKey = `agentworks.sidebar.forkExpanded.${projectId}`
-  const [groupFolds, setGroupFolds] = useState<Set<string>>(() => {
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(groupStorageKey) || '[]') as string[]
-      return new Set(saved.filter(key => !key.startsWith('agent:')))
-    } catch { return new Set() }
-  })
-  const [forkExpanded, setForkExpanded] = useState<Record<string, boolean>>(() => {
-    const out: Record<string, boolean> = {}
-    try {
-      const legacy = JSON.parse(window.localStorage.getItem(groupStorageKey) || '[]') as string[]
-      for (const key of legacy) {
-        if (key.startsWith('agent:')) out[key] = false
-      }
-    } catch { /* ignore */ }
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(forkStorageKey) || '{}') as Record<string, unknown>
-      for (const [key, value] of Object.entries(saved)) {
-        if (typeof value === 'boolean') out[key] = value
-      }
-    } catch { /* ignore */ }
-    return out
-  })
-  const persistGroups = (next: Set<string>) => {
-    try { window.localStorage.setItem(groupStorageKey, JSON.stringify([...next])) } catch { /* the fold lasts until reload */ }
-  }
-  const persistForks = (next: Record<string, boolean>) => {
-    try { window.localStorage.setItem(forkStorageKey, JSON.stringify(next)) } catch { /* the fold lasts until reload */ }
-  }
-  const isGroupFolded = (key: string) => groupFolds.has(key)
-  const isAgentFolded = (key: string) => forkExpanded[key] === false
-  const toggleGroupFold = (key: string) => setGroupFolds(current => {
-    const next = new Set(current)
-    if (next.has(key)) next.delete(key); else next.add(key)
-    persistGroups(next)
-    return next
-  })
-  const toggleAgentFold = (key: string, currentlyFolded: boolean) => setForkExpanded(current => {
-    const next = { ...current, [key]: currentlyFolded }
-    persistForks(next)
-    return next
-  })
-  const unfold = (key: string) => {
-    if (key.startsWith('agent:')) {
-      setForkExpanded(current => {
-        if (current[key] === true) return current
-        const next = { ...current, [key]: true }
-        persistForks(next)
-        return next
-      })
-      return
-    }
-    setGroupFolds(current => {
-      if (!current.has(key)) return current
-      const next = new Set(current)
-      next.delete(key)
-      persistGroups(next)
-      return next
-    })
-  }
-  return { isGroupFolded, isAgentFolded, toggleGroupFold, toggleAgentFold, unfold }
-}
 
 /** One state resolver for both live tabs and loaded rows from other projects (local or remote). */
 function useSidebarAgentState(projectId: string, agent: CrewAgentRow): AgentMenuState {
@@ -162,7 +97,7 @@ const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left 
 const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
 
 /** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
-export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded, beforeArchive, sharedKeys, sharedRows }: { sharedKeys?: ReadonlySet<string>; sharedRows?: ReactNode; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
+export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, loaded, preferences = sidebarPreferenceScope(loaded?.connectionId), beforeArchive, sharedKeys, sharedRows }: { sharedKeys?: ReadonlySet<string>; sharedRows?: ReactNode; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; preferences?: SidebarPreferenceScope; loaded?: SidebarLoadedAgents }) {
   const crew = useCrewAgentsStore(state => state)
   const editable = !loaded
   const isSelectedProject = selected ?? editable
@@ -221,9 +156,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (agent.sessionId && activeTab.sessionId && agent.sessionId === activeTab.sessionId) return true
     return false
   }
-  const localHiddenExpansion = useState(false)
-  const [showHidden, setShowHidden] = hiddenExpansion ?? localHiddenExpansion
-  const [showClosed, setShowClosed] = useState(false)
+  const { open: showHidden, toggle: toggleHidden } = useProjectDisclosure('archive', projectId, preferences)
+  const { open: showClosed, toggle: toggleClosed } = useProjectDisclosure('closed', projectId, preferences)
   const [dragging, setDragging] = useState<string | null>(null)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropOn, setDropOn] = useState('')
@@ -234,7 +168,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const roster = rawAgents.map(agent => agent.tabId).join(' ')
   const groups = useAgentGroups(groupScope, roster)
   const { order, save: saveOrder } = useSidebarAgentOrder(groupScope)
-  const { isGroupFolded, isAgentFolded, toggleGroupFold, toggleAgentFold, unfold } = useFolds(projectId)
+  const { isFolded, toggleFold, unfold } = useFolds(projectId, preferences)
   // An inline name box: a new group for an agent, or a rename; error is the server's refusal.
   const [naming, setNaming] = useState<{ kind: 'new' | 'rename'; key?: string; group?: string; draft: string; error: string } | null>(null)
   const [groupMenu, setGroupMenu] = useState('')
@@ -718,11 +652,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const children = forks.get(agent.key || '') || []
     const foldKey = `agent:${agent.key}`
     const hasActiveDescendant = isSelectedProject && Boolean(activeTab.tabId) && below(agent).some(isAgentActive)
-    const folded = isAgentFolded(foldKey)
+    const folded = isFolded(foldKey)
     const hasExpandedChildren = !folded && children.length > 0
     const forkControl = children.length > 0 ? <span className="flex shrink-0 items-center gap-0.5 pr-0.5">
       {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} pendingDraftsFor={pendingDraftsFor} /></span>}
-      <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleAgentFold(foldKey, folded)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>
+      <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>
     </span> : undefined
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
       {row(agent, depth === 0, depth > 0, folded && hasActiveDescendant, forkControl, hasExpandedChildren)}
@@ -770,7 +704,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   </div>
   const groupBlock = (name: string) => {
     const foldKey = `group:${name}`
-    const folded = isGroupFolded(foldKey)
+    const folded = isFolded(foldKey)
     const members = roots.filter(agent => groupOf(agent) === name)
     const theirs = pairedTeammates.filter(agent => groupOf(agent) === name)
     const theirsClosed = pairedTheirClosed.filter(agent => groups[agent.key] === name)
@@ -840,7 +774,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             if (mode === 'into' && key) void dropOut(key, () => edit({ op: 'move', key, group: name }))
           } : undefined}
           className={`group relative flex min-w-0 items-center rounded-md transition-opacity ${draggingGroup === name ? 'opacity-40' : ''} ${dropOn === foldKey ? 'bg-primary/10 ring-1 ring-primary' : ''}`}>
-          <button type="button" aria-expanded={!folded} onClick={() => toggleGroupFold(foldKey)} className={sidebarGroupHeaderClass}>
+          <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
             {/* A group is a heading inside its project: small grey capitals, never bold like the project name (#3369). */}
             <span className="min-w-0 truncate">{name}</span>
             <span className="shrink-0 font-normal tracking-normal">{count}</span>
@@ -882,7 +816,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             </div>
           })()}
         </div>
-        : <button type="button" aria-expanded={!folded} onClick={() => toggleGroupFold(foldKey)} className={sidebarGroupHeaderClass}>
+        : <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
           <span className="min-w-0 truncate">{name}</span>
           <span className="shrink-0 font-normal tracking-normal">{count}</span>
           <span className="flex-1" />
@@ -943,7 +877,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     {editable && forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
     {/* Closed agents (no tab here) open again from this list. */}
-    {closed.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}
+    {closed.length > 0 && <button type="button" aria-expanded={showClosed} onClick={toggleClosed}
       className={sidebarAgentDisclosureClass}>
       <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showClosed ? 'rotate-90' : ''}`} />Closed agents ({closed.length})
     </button>}
@@ -951,7 +885,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
     {beforeArchive}
     <SidebarHiddenAgents count={hidden.length}
-      action={!popup && (editable || loaded?.local) && <RemoveArchived key={projectId} project={projectId} rows={hidden} />} expanded={showHidden} hasActive={hidden.some(agent => 'tabId' in agent && isAgentActive(agent))} onToggle={() => setShowHidden(!showHidden)}>
+      action={!popup && (editable || loaded?.local) && <RemoveArchived key={projectId} project={projectId} rows={hidden} />} expanded={showHidden} hasActive={hidden.some(agent => 'tabId' in agent && isAgentActive(agent))} onToggle={toggleHidden}>
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
     {editable && moveAgentDialog && (() => {

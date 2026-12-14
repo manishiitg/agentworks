@@ -708,6 +708,40 @@ it('drags a sidebar group header onto an agent to open Move group under and refu
  }
 })
 
+it('keeps worker folds and the archive in the right account and connection for identical project IDs', async () => {
+ const host = document.createElement('div'), root = createRoot(host)
+ f.hidden.add('h')
+ f.extra = [
+  { tabId: 'parent', key: 'parent', name: 'Parent' },
+  { tabId: 'worker', key: 'worker', name: 'Worker fixture', forkedFrom: 'parent', worker: true },
+ ]
+ const render = (account: string, connection: string) => act(async () => {
+  root.render(<SidebarCrewAgents projectId="crew" preferences={{ account, connection }} />)
+ })
+ try {
+  localStorage.clear()
+  await render('owner', 'remote')
+  await act(async () => {
+   host.querySelector<HTMLButtonElement>('button[aria-label="Hide forks of Parent"]')!.click()
+   ;[...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Archived ·'))!.click()
+  })
+  for (const [account, connection] of [['owner', 'local'], ['other', 'remote']]) {
+   await render(account, connection)
+   expect(host.textContent).toContain('Worker fixture')
+   expect(host.textContent).not.toContain('Third')
+  }
+  await act(async () => root.render(null))
+  await render('owner', 'remote')
+  expect(host.textContent).not.toContain('Worker fixture')
+  expect(host.textContent).toContain('Third')
+ } finally {
+  f.hidden.clear()
+  f.extra = []
+  localStorage.clear()
+  await act(async () => root.unmount())
+ }
+})
+
 // #7297: worker and fork trees default to open and never auto-fold when switching away; manual fold still works.
 it('keeps worker and fork trees open by default without auto-folding on selection change, while manual fold works', async () => {
  f.active = 'c1'
