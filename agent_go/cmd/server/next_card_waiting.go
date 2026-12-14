@@ -147,6 +147,18 @@ func isDismissedNextCard(sessionID, eventID string) bool {
 	return nextCardDismissed[sessionID] == eventID
 }
 
+// Card priority (owner, 14 Dec): "high" only when the agent cannot continue without the person; missing or unknown is
+// "low". Only a high card raises next_card_waiting (left-menu Pick, Mobile Needs you) and a worker's forward to its
+// parent; a low card shows only inside the chat.
+const (
+	nextCardPriorityHigh = "high"
+	nextCardPriorityLow  = "low"
+)
+
+func nextCardIsHigh(card *apicontract.RuntimeNextCard) bool {
+	return card != nil && card.Priority == nextCardPriorityHigh
+}
+
 // parseNextCard reads a reply's trailing ```next JSON block into a structured RuntimeNextCard.
 // Matches the final ```next block only (so multi-pass/steered replies with an earlier block keep the latest one),
 // requires a non-empty question and 1-3 valid options (string or {label, goal, plan}).
@@ -183,6 +195,7 @@ func parseNextCard(text string) *apicontract.RuntimeNextCard {
 		Summary  string            `json:"summary"`
 		Question string            `json:"question"`
 		Options  []json.RawMessage `json:"options"`
+		Priority string            `json:"priority"`
 	}
 	if json.Unmarshal([]byte(body), &raw) != nil {
 		return nil
@@ -190,6 +203,10 @@ func parseNextCard(text string) *apicontract.RuntimeNextCard {
 	card := &apicontract.RuntimeNextCard{
 		Summary:  strings.TrimSpace(raw.Summary),
 		Question: strings.TrimSpace(raw.Question),
+		Priority: nextCardPriorityLow,
+	}
+	if strings.EqualFold(strings.TrimSpace(raw.Priority), nextCardPriorityHigh) {
+		card.Priority = nextCardPriorityHigh
 	}
 	for _, item := range raw.Options {
 		if len(card.Options) >= 3 {
@@ -643,13 +660,13 @@ func (api *StreamingAPI) activeNextCard(sessionID string) *apicontract.RuntimeNe
 	nextCards[sessionID] = nextCardEntry{card: active}
 	nextCardsWaitingMu.Unlock()
 	if card != nil {
-		log.Printf("[NEXT_CARD] event=rebuilt session=%s waiting=%t reason=%s event_id=%s", sessionID, active != nil, reason, card.EventID)
+		log.Printf("[NEXT_CARD] event=rebuilt session=%s card=%t waiting=%t priority=%s reason=%s event_id=%s", sessionID, active != nil, nextCardIsHigh(active), card.Priority, reason, card.EventID)
 	}
 	return cloneNextCard(active)
 }
 
 func (api *StreamingAPI) nextCardWaiting(sessionID string) bool {
-	return api.activeNextCard(sessionID) != nil
+	return nextCardIsHigh(api.activeNextCard(sessionID))
 }
 
 // setActiveNextCard records the active card (or nil to clear it) and logs state changes.
@@ -697,11 +714,11 @@ func setActiveNextCardWithMeta(sessionID string, card *apicontract.RuntimeNextCa
 	nextCards[sessionID] = nextCardEntry{card: next}
 	nextCardsWaitingMu.Unlock()
 	if changed {
-		eventID := ""
+		eventID, priority := "", ""
 		if next != nil {
-			eventID = next.EventID
+			eventID, priority = next.EventID, next.Priority
 		}
-		log.Printf("[NEXT_CARD] event=waiting session=%s waiting=%t reason=%s event_id=%s", sessionID, next != nil, reason, eventID)
+		log.Printf("[NEXT_CARD] event=waiting session=%s card=%t waiting=%t priority=%s reason=%s event_id=%s", sessionID, next != nil, nextCardIsHigh(next), firstNonEmptyTrimmed(priority, "none"), reason, eventID)
 	}
 	return changed
 }

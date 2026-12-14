@@ -10,7 +10,9 @@ import { isProvisionalUserMessage } from './clientMessageIdentity'
 // (for example older Mac binaries over paired-mac relay or offline relay caches).
 
 export type NextOption = { text: string; goal?: string; plan?: string }
-export type NextSteps = { summary: string; question: string; options: NextOption[] }
+// priority: 'high' only when the agent cannot continue without the person; only a high card counts as needing you
+// (left-menu Pick, Mobile Needs you). A missing value is 'low' (owner, 14 Dec).
+export type NextSteps = { summary: string; question: string; options: NextOption[]; priority?: 'high' | 'low' }
 
 const str = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 
@@ -50,7 +52,8 @@ export function parseNextSteps(text: string): NextSteps | undefined {
     const question = typeof value.question === 'string' ? value.question.trim() : ''
     const summary = typeof value.summary === 'string' ? value.summary.trim() : ''
     if (!question || !options.length) return
-    return { summary, question, options }
+    const priority = str(value.priority).toLowerCase() === 'high' ? 'high' : 'low'
+    return { summary, question, options, priority }
   } catch {
     return
   }

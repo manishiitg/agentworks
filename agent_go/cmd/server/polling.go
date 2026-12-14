@@ -722,7 +722,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 					WaitingForUser:   turn.waiting,
 					WaitingMessage:   waitingMsg,
 					NextCard:         cloneNextCard(turn.nextCard),
-					NextCardWaiting:  turn.nextCard != nil || turn.hasNextSteps,
+					NextCardWaiting:  nextCardIsHigh(turn.nextCard),
 					SilentCompletion: turn.silentCompletion && phase != runtimePhaseFailed,
 					LastProgressAt:   activityAt,
 					StartedAt:        turn.since,

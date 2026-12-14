@@ -257,8 +257,17 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	api.eventStore.AddEvent(chat, completionEv)
 	api.observeNextCardEvent(chat, completionEv)
 	snap := api.collectRuntimeSnapshot(chat)
-	if !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
+	// Owner 14 Dec: a card without "priority":"high" is low: it shows in the chat but never raises Pick/Needs you.
+	if snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityLow || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
 		t.Fatalf("runtime snapshot missing structured next_card after completion: %+v", snap.NextCard)
+	}
+	highChat := "chat-pick-high"
+	highReply := strings.Replace(reply, `{"summary"`, `{"priority":"HIGH","summary"`, 1)
+	highEv := events.Event{ID: "reply-high", Type: "unified_completion", Timestamp: time.Now(), SessionID: highChat, Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", highReply, "success", 0, 1))}
+	api.eventStore.AddEvent(highChat, highEv)
+	api.observeNextCardEvent(highChat, highEv)
+	if snap := api.collectRuntimeSnapshot(highChat); !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityHigh {
+		t.Fatalf("a high-priority card must set next_card_waiting: %+v", snap.NextCard)
 	}
 	restart()
 	rebuilt := api.activeNextCard(chat)
@@ -647,6 +656,7 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 	// 1. Save an active Next steps card (alice), two worker next-card countdowns (alice) + another user's card (bob).
 	cardAlice := &apicontract.RuntimeNextCard{
 		EventID:  "ev-alice-1",
+		Priority: nextCardPriorityHigh, // a high card's priority survives the restart and keeps Pick on
 		Summary:  "Ready to ship",
 		Question: "Deploy now?",
 		Options:  []apicontract.RuntimeNextCardOption{{Text: "Deploy"}, {Text: "Wait"}},

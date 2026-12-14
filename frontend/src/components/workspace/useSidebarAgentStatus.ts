@@ -42,9 +42,10 @@ export function useSidebarAgentStatus(projectId: string, agent: CrewAgentRow, st
   const forwardAt = effectiveRuntime?.forward_at
   // Its last reply ends with a next card nobody picked yet: the row says so for any chat you can answer
   // (own chats, or a teammate chat where live pairing lets you write; hide Pick on view-only/offline rows).
-  // Both Pick and the in-chat card read the same backend runtime_state.next_card (#7443).
+  // Only a high-priority card raises Pick; the backend sets next_card_waiting for those alone, while a low card shows
+  // only inside the chat (owner, 14 Dec; card source of truth #7443).
   const canPickNext = !agent.ownerId || pairJoin === 'live' || pairJoin === 'joined'
-  const nextPick = canPickNext && (Boolean(effectiveRuntime?.next_card) || effectiveRuntime?.next_card_waiting === true)
+  const nextPick = canPickNext && effectiveRuntime?.next_card_waiting === true
   const shownStatus = state ? '' : status
   // After a restart no session is live yet: the saved last message keeps the time (#3406).
   const lastAt = !state && !agent.asking && !shownStatus ? latestTime(lastActivity, agent.lastMessageAt) : undefined
