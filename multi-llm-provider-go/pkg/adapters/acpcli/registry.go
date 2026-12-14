@@ -56,7 +56,9 @@ type Agent struct {
 	MetaPrefix   string
 	ResponseMeta map[string]any
 	// SessionMeta, when set, carries the chat's instructions as _meta on
-	// session/new and session/load instead of ahead of the first prompt.
+	// session/new instead of ahead of the first prompt. session/load omits it
+	// because agy persists session/new's systemPrompt.append and appends any
+	// session/load _meta on top of it (duplicating the system prompt).
 	SessionMeta func(instructions string) map[string]any
 	// ModelLevels are thought levels a model id may end with
 	// ("<model>-<level>"): the agent gets <model>, and <level> is the thought
@@ -133,6 +135,12 @@ type LaunchSpec struct {
 	PreApproved func(title string, rawInput json.RawMessage) bool
 	// Outcome classifies turn failures; nil uses the stop reason only.
 	Outcome Outcome
+	// BaseInstructions, when set, reads the base instructions already stored
+	// inside a resumed native session (for example agy's persisted
+	// acp_system_prompt) so instructions.Tracker can diff against them without
+	// re-appending a duplicate copy on session/load. Returning ok=false tells
+	// the tracker the stored base is unknown.
+	BaseInstructions func(sessionID string) (string, bool)
 	// GeneratedImageRoot is the agent's ephemeral directory holding per-session
 	// artifacts/images (e.g. agy's <privateHome>/.gemini/antigravity-cli/brain).
 	// When set on a full-tools turn with a workspace target in ctx, new images

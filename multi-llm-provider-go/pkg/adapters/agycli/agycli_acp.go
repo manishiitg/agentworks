@@ -114,7 +114,9 @@ func (a *AgyCLIAdapter) generateContentACP(ctx context.Context, messages []llmty
 	if llmtypes.CodingProviderIdleCompactFromOptions(opts) {
 		return agyACPCompact(ctx, model, home, messages, &call)
 	}
-	messages, goal, err := agyGoalTurn(ctx, agyStringMetadata(opts, MetadataKeyInteractiveSessionID), agyStringMetadata(opts, MetadataKeyResumeSessionID), messages, opts)
+	owner := agyStringMetadata(opts, MetadataKeyInteractiveSessionID)
+	resumeSession := agyStringMetadata(opts, MetadataKeyResumeSessionID)
+	messages, goal, err := agyGoalTurn(ctx, owner, resumeSession, messages, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -122,11 +124,22 @@ func (a *AgyCLIAdapter) generateContentACP(ctx context.Context, messages []llmty
 	if goal != nil {
 		goal.finish(ctx, resp, err)
 	}
-	if err == nil && opts.StreamChan != nil {
-		if handle, ok := llmtypes.ExtractCodingProviderSessionHandleFromResponse(resp); ok {
-			for _, compaction := range agyACPTurnCompactions(home, handle.NativeSessionID) {
+	nativeSession := resumeSession
+	if handle, ok := llmtypes.ExtractCodingProviderSessionHandleFromResponse(resp); ok && handle.NativeSessionID != "" {
+		nativeSession = handle.NativeSessionID
+	}
+	if nativeSession != "" {
+		compacted := false
+		for _, compaction := range agyACPTurnCompactions(home, nativeSession) {
+			if compaction.Outcome == llmtypes.ContextCompactionOutcomeSuccess {
+				compacted = true
+			}
+			if err == nil && opts.StreamChan != nil {
 				opts.StreamChan <- llmtypes.ContextCompactionChunk(compaction)
 			}
+		}
+		if compacted {
+			acpcli.MarkAgentSessionCompacted(owner, agyACPAgent)
 		}
 	}
 	return resp, err
@@ -184,6 +197,7 @@ func agyACPLaunch(req acpcli.LaunchRequest) (*acpcli.LaunchSpec, error) {
 	}
 	env = agyPinHome(agyAccountEnv(llmtypes.MergeCodingAgentSecretEnvironment(append(env, "HOME="+privateHome, "NO_OPEN_BROWSER=1"), opts), opts), privateHome)
 	agyLogLaunch(env)
+	transcriptHome := agyTranscriptHome(opts)
 	return &acpcli.LaunchSpec{
 		Args: args,
 		Env:  env,
@@ -196,9 +210,12 @@ func agyACPLaunch(req acpcli.LaunchRequest) (*acpcli.LaunchSpec, error) {
 		},
 		AutoApprove: true, // agy's tool-mode hook decides what may run, as on its other lanes
 		// agy asks the person its own questions as permission requests with these ids (T3 Code reads them the same way).
-		QuestionIDPrefix:      "interaction_",
-		NoSessionMCP:          true, // the MCP catalogue is in agy's private home
-		Outcome:               agyACPOutcome{home: agyTranscriptHome(opts)},
+		QuestionIDPrefix: "interaction_",
+		NoSessionMCP:     true, // the MCP catalogue is in agy's private home
+		Outcome:          agyACPOutcome{home: transcriptHome},
+		BaseInstructions: func(sessionID string) (string, bool) {
+			return agyACPLoadedSystemPrompt(transcriptHome, sessionID)
+		},
 		PreApproved:           agyOwnMCPToolRequest,
 		GeneratedImageRoot:    filepath.Join(privateHome, ".gemini", "antigravity-cli", "brain"),
 		DefaultMode:           defaultMode,
@@ -278,6 +295,7 @@ func agyACPCompact(ctx context.Context, model, home string, messages []llmtypes.
 	prompt := append(append([]llmtypes.MessageContent{}, messages...), llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "/compact"}}})
 	call.StreamChan = nil
 	resp, err := acpcli.Generate(ctx, agyACPAgent, model, prompt, call)
+	owner := agyStringMetadata(call, acpcli.MetadataKeyInteractiveSessionID)
 	session := agyStringMetadata(call, acpcli.MetadataKeyResumeSessionID)
 	if handle, ok := llmtypes.ExtractCodingProviderSessionHandleFromResponse(resp); ok && handle.NativeSessionID != "" {
 		session = handle.NativeSessionID
@@ -289,6 +307,9 @@ func agyACPCompact(ctx context.Context, model, home string, messages []llmtypes.
 		} else if !result.Compacted {
 			result.Reason = llmtypes.IdleCompactReasonFailed
 		}
+	}
+	if result.Compacted {
+		acpcli.MarkAgentSessionCompacted(owner, agyACPAgent)
 	}
 	if err != nil && !result.Compacted {
 		log.Printf("[AGY_ACP] action=compact_failed err=%v", err)

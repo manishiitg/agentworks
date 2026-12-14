@@ -108,6 +108,7 @@ type session struct {
 	caps               agentCapabilities
 	authMethods        []string
 	outcome            Outcome
+	baseInstructions   func(sessionID string) (string, bool)
 	generatedImageRoot string
 	// steersWithPrompt: this agent's release takes a prompt sent mid-turn as a message into the running turn.
 	steersWithPrompt bool
@@ -134,6 +135,7 @@ type session struct {
 	mode          string   // the session's current mode
 	status        *llmtypes.StatusLine
 	instructions  instructions.Tracker
+	resumed       bool
 	fingerprint   string
 	parts         map[string][32]byte
 	listener      chan message
@@ -205,6 +207,21 @@ func CloseAgentSession(owner, agentID string) {
 	if AgentSessionActive(owner, agentID) {
 		CloseSession(owner)
 	}
+}
+
+// MarkAgentSessionCompacted records that the agent compacted this chat's native
+// conversation, so instructions.Tracker resends any diff against the session's
+// base instructions on the next ordinary turn.
+func MarkAgentSessionCompacted(owner, agentID string) bool {
+	sessions.Lock()
+	s := sessions.m[owner]
+	sessions.Unlock()
+	if s == nil || s.agent.ID != agentID {
+		return false
+	}
+	s.instructions.Compacted()
+	log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s event=instructions_compacted", owner, agentID, s.currentSessionID())
+	return true
 }
 
 // CloseAgentSessions ends every chat's process that runs this agent.
@@ -401,9 +418,6 @@ func (s *session) handshake(parentCtx context.Context, resume string, servers []
 	if len(s.additionalDirs) > 0 && s.caps.SessionCapabilities.AdditionalDirectories != nil {
 		params["additionalDirectories"] = s.additionalDirs
 	}
-	if s.agent.SessionMeta != nil && strings.TrimSpace(system) != "" {
-		params["_meta"] = s.agent.SessionMeta(system)
-	}
 	var opened sessionSetup
 	switch {
 	case resume != "" && s.caps.LoadSession:
@@ -456,6 +470,12 @@ func (s *session) handshake(parentCtx context.Context, resume string, servers []
 	openCtx, cancelOpen := context.WithTimeout(parentCtx, handshakeTimeout)
 	defer cancelOpen()
 	if resume == "" {
+		// SessionMeta is sent on session/new only: agy persists systemPrompt.append
+		// in the conversation store, so sending it again on session/load stacks a
+		// second full copy of the instructions on top of the saved one.
+		if s.agent.SessionMeta != nil && strings.TrimSpace(system) != "" {
+			params["_meta"] = s.agent.SessionMeta(system)
+		}
 		if err := s.rpc.call(openCtx, "session/new", params, &opened); err != nil {
 			return s.handshakeError(parentCtx, "session/new", handshakeTimeout, err)
 		}
@@ -465,6 +485,7 @@ func (s *session) handshake(parentCtx context.Context, resume string, servers []
 	}
 	s.mu.Lock()
 	s.sessionID = opened.SessionID
+	s.resumed = resume != ""
 	s.mu.Unlock()
 	s.rememberSetup(opened)
 	log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=opened resumed=%t mcp_servers=%d load_session=%t fork=%t models=%d", s.rpc.owner, s.agent.ID, opened.SessionID, resume != "", len(servers), s.caps.LoadSession, s.caps.SessionCapabilities.Fork != nil, len(s.models))
