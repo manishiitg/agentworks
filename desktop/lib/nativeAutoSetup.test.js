@@ -47,6 +47,24 @@ test('#2867: update runs both setups once, notice survives a remount, Turn off p
  assert.ok(!logs.some(s=>s.includes('private-provider-output')));
 });
 
+// #8077: Claude Code installed after AgentWorks was set up on the next app start, not only after an app update.
+test('an app installed after AgentWorks is set up on the next start, alone', async t => {
+ if (process.platform === 'win32') return;
+ const files = fixture(t); const calls = []; let claudeInstalled = false;
+ const config = { ...files, platform: 'darwin', version:'1', log:()=>{}, run: async (_bin,args) => {
+  calls.push(args);
+  const only = args.includes('--only') ? args[args.indexOf('--only')+1].split(',') : ['claude','codex'];
+  return {stdout:JSON.stringify({apps:['claude','codex'].map(provider=>({provider,outcome:!only.includes(provider)?'current':provider==='codex'||claudeInstalled?'installed':'not_installed'}))})};
+ }};
+ await createNativeAutoSetup(config).start();
+ assert.deepEqual(calls.at(-1),['setup','desktop']);
+ claudeInstalled = true;
+ await createNativeAutoSetup(config).start();
+ assert.deepEqual(calls.at(-1),['setup','desktop','--only','claude']);
+ const count = calls.length; await createNativeAutoSetup(config).start();
+ assert.equal(calls.length,count);
+});
+
 test('#2867: CLI update preserves unknown programs; IPC refuses dashboard frames and arbitrary windows', async t => {
  if (process.platform === 'win32') return;
  const files = fixture(t); const target=path.join(files.home,'.local/bin/agentworks');
