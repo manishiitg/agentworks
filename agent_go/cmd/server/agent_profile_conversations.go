@@ -317,12 +317,14 @@ func (api *StreamingAPI) handleDeleteAgentProfileConversation(w http.ResponseWri
 	// Only this slot's chats can go: listed by the registry, or in its
 	// workspace per chat_history.
 	owned := false
+	var forgotten []ProductConversationRecord
 	for _, record := range func() []ProductConversationRecord {
 		_, _, previous, _ := store.history(r.Context(), userID, slot.profile, slot.binding)
 		return previous
 	}() {
 		if record.SessionID == sessionID {
 			owned = true
+			forgotten = append(forgotten, record)
 		}
 	}
 	if !owned {
@@ -348,6 +350,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileConversation(w http.ResponseWri
 		return
 	}
 	deleteOwnCodeSessionPin(codeSessionPinCaller(r.Context()), sessionID)
+	removeCrewOfflineSourceJournals(forgotten) // its Team-copy outbox goes with it (#7895)
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "deleted_paths": result.DeletedPaths})
 }
 
@@ -589,6 +592,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 		removedIDs = append(removedIDs, record.SessionID)
 	}
 	api.deleteDurableChatSessionsAfterBulkDelete("project delete", codeSessionPinCaller(r.Context()), removedIDs)
+	removeCrewOfflineSourceJournals(removed) // #7895
 	if strings.EqualFold(profile.ID, crewProfileID) {
 		// Older context-path references do not prevent deletion.
 		go pruneDeletedCrewReferences(context.WithoutCancel(r.Context()), actingFor, binding.WorkspacePath)

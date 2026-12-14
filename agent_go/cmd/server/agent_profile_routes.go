@@ -1613,10 +1613,12 @@ func (api *StreamingAPI) handleCloseAgentProfileSideChat(w http.ResponseWriter, 
 	if limitsSideChats(profile.ID) {
 		removal, tellRemoval = readAgentRemoval(r.Context(), userID, profile.ID, binding.ConversationKey)
 	}
-	if _, err := store.removeSlot(r.Context(), userID, profile, binding); err != nil {
+	closed, err := store.removeSlot(r.Context(), userID, profile, binding)
+	if err != nil {
 		writeAgentProfileError(w, http.StatusInternalServerError, "close side chat: "+err.Error())
 		return
 	}
+	removeCrewOfflineSourceJournals(closed) // its Team-copy outbox goes with it (#7895)
 	if tellRemoval {
 		go api.afterAgentRemoved(context.WithoutCancel(r.Context()), removal)
 	}

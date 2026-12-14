@@ -27,23 +27,7 @@ func crewOfflineSourceJournalDir(record ProductConversationRecord) string {
 // markCrewOfflineRewind runs after a rewind of a chat with a Team copy: the local journal starts over and the next
 // sync resets the server's copy.
 func markCrewOfflineRewind(record ProductConversationRecord) error {
-	dir := crewOfflineSourceJournalDir(record)
-	if dir == "" {
-		return fmt.Errorf("source journal unavailable")
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, crewOfflineRewindMarker), []byte("rewind\n"), 0600); err != nil {
-		return err
-	}
-	for _, name := range []string{"messages.jsonl", "source.json", "ack.json"} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	log.Printf("[AGENT_OFFLINE_COPY] session=%s event=reset_marked reason=rewind", record.SessionID)
-	return nil
+	return markCrewOfflineReset(record, "rewind")
 }
 
 func crewOfflineRewindPending(record ProductConversationRecord) bool {

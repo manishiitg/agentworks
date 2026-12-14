@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -89,6 +90,17 @@ func (api *StreamingAPI) runDiskCleanupPass(now time.Time) {
 	if IsLocalMode() {
 		if stateRoot, err := workflowCLIStateRoot(); err == nil && stateRoot != "" {
 			sweepIdleChatRuntimes(stateRoot, api.liveChatRuntimeDirs(), now, chatRuntimeIdleMaxAge)
+		}
+		// Source journals keep a 4 KB tail; trim idle ones and drop deleted chats' folders (#7895). Mac only:
+		// one owner, so the owner's saved chats say which conversations still exist.
+		if docsRoot := strings.TrimSpace(fsutil.WorkspaceDocsRoot()); docsRoot != "" {
+			if projects, err := os.ReadDir(filepath.Join(docsRoot, "_system", "crew-data")); err == nil {
+				for _, project := range projects {
+					if project.IsDir() && project.Type()&os.ModeSymlink == 0 {
+						sweepCrewOfflineSourceJournals(context.Background(), project.Name(), now)
+					}
+				}
+			}
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
