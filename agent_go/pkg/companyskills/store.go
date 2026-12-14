@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -105,7 +106,15 @@ func (s SkillSummary) CatalogVersion() string {
 	return s.DisplayVersion
 }
 
+func samePluginAudience(a, b SkillSummary) bool {
+	return a.Access == b.Access && slices.Equal(a.AllowedUsers, b.AllowedUsers) && slices.Equal(a.AllowedTeams, b.AllowedTeams)
+}
+
 type SkillSummary struct {
+	// The publishing server authorizes one preceding content hash for the
+	// unchanged audience. Never infer history from local files or display tags.
+	PluginPreviousVersion string `json:"plugin_previous_version,omitempty"`
+
 	PluginRelease     string   `json:"plugin_release,omitempty"`
 	PluginGitHub      string   `json:"plugin_github,omitempty"`
 	PluginChoice      string   `json:"plugin_choice,omitempty"`
@@ -791,6 +800,12 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		if finalAccess == AccessCompany && (len(allowedUsers) > 0 || len(reqTeams) > 0) {
 			return nil, csErr("INVALID_ARGUMENT", "Choose the whole organization or selected people and teams, not both.")
 		}
+		if prev.IsPlugin() && samePluginAudience(prev, summary) {
+			summary.PluginPreviousVersion = prev.Version
+			if summary.Version == prev.Version {
+				summary.PluginPreviousVersion = prev.PluginPreviousVersion
+			}
+		}
 		digest := publicationPreview(actor, prev, summary)
 		if opts.PluginPreview == "" {
 			summary.PluginPreview = digest
@@ -870,6 +885,9 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 	prev.UpdatedBy = actor.UserID
 	prev.UpdatedByName = actor.displayName()
 	prev = normalizeSummaryDefaults(prev)
+	if !samePluginAudience(before, prev) {
+		prev.PluginPreviousVersion = ""
+	}
 	m.Skills[slug] = prev
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err

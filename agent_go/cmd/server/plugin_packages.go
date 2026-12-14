@@ -199,14 +199,14 @@ func (api *StreamingAPI) applyPluginRequest(ctx context.Context, root string, in
 				prior, _ := record["previous"].(map[string]any)
 				version, _ := prior["version"].(string)
 				state, _ := policy.status(binding, source, version)
-				if state == "active" && prior["source"] == source {
+				if policy.complete && state == "active" && prior["source"] == source && input.Digest != "" && input.Digest == prior["digest"] && input.Base == current["digest"] {
 					input.Source = source
 					input.CatalogBinding = binding
-					input.Digest, _ = prior["digest"].(string)
+					log.Printf("[PLUGINS] event=rollback_authorized actor=%s project=%q package=%s scope=%q", owner, root, input.ID, input.Scope)
 					return projectPluginRequest(withCatalogReader(ctx, owner, root), root, input)
 				}
 				log.Printf("[PLUGINS] event=rollback_refused project=%q reason=previous_release_unavailable", root)
-				return nil, fmt.Errorf("the previous release is not shared with you")
+				return nil, fmt.Errorf("refresh the plugin list and review the previous release digest. Only a version still shared with you can be restored")
 			}
 		}
 	}

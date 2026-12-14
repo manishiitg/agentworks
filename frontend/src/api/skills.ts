@@ -69,6 +69,7 @@ export interface PluginRecord {
   share_state?: 'active' | 'update' | 'withdrawn' | 'unverified'
   can_keep?: boolean
   can_rollback?: boolean
+  update_available?: boolean
   hidden?: boolean
   scope?: PluginInventory['scope']
   inventory?: PluginInventory

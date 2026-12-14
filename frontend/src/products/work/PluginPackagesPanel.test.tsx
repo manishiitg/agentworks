@@ -159,3 +159,24 @@ it('keeps a withdrawn release only after confirmation and hides update and resto
   expect(host.textContent).not.toMatch(/Check for updates|Roll back|Keep local copy/)
   await act(async () => root.unmount())
 })
+
+it('confirms the exact shared rollback selected by the owner', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const current = { id: 'kit', name: 'Kit', version: '2', source: 'company-plugin:kit', digest: 'installed', skills: [], choice: '' }
+  const previous = { ...current, version: '1', digest: 'prior' }
+  const api = vi.mocked(skillsApi.packages)
+  api.mockClear()
+  api.mockResolvedValueOnce({ installed: [{ current, previous, share_state: 'active', can_rollback: true }] })
+    .mockResolvedValueOnce({ installed: [{ current: previous, share_state: 'active' }] })
+  await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={vi.fn()} />))
+  const click = async (text: string) => act(async () => {
+    Array.from(host.querySelectorAll('button')).find(b => b.textContent === text)!.click()
+  })
+  await click('Roll back')
+  expect(api).toHaveBeenCalledTimes(1)
+  await click('Confirm')
+  expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'rollback', scope: 'project', base: current.digest, digest: previous.digest }))
+  await act(async () => root.unmount())
+})

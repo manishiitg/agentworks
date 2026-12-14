@@ -174,3 +174,55 @@ func TestWholePluginSharing(t *testing.T) {
 		t.Fatal("private settings")
 	}
 }
+
+func TestPluginRollbackAuthorization(t *testing.T) {
+	root := t.TempDir()
+	store, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := Actor{UserID: "publisher"}
+	publish := func(body string, team string) *SkillSummary {
+		files := []SkillFileInput{
+			{Path: "plugin.json", Content: `{"name":"toolkit","description":"A sample package"}`},
+			{Path: "skills/one/SKILL.md", Content: "---\nname: one\ndescription: first\n---\n" + body},
+		}
+		opts := PublishOptions{AllowPlugin: true, Access: AccessUsers, AllowedTeams: []string{team}}
+		preview, err := store.PublishWithOptions(owner, "", files, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.PluginPreview = preview.PluginPreview
+		release, err := store.PublishWithOptions(owner, "", files, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	first := publish("first", "engineering")
+	second := publish("second", "engineering")
+	store, err = New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := Actor{UserID: "reader", TeamIDs: []string{"engineering"}}
+	items, err := store.ListFor(actor, "")
+	if err != nil || len(items) != 1 || items[0].PluginPreviousVersion != first.Version {
+		t.Fatal("missing authorization after restart", err)
+	}
+	actor.TeamIDs = nil
+	if rows, _ := store.ListFor(actor, ""); len(rows) != 0 {
+		t.Fatal("former team member retained rollback")
+	}
+	if publish("third", "engineering").PluginPreviousVersion != second.Version {
+		t.Fatal("history did not rotate")
+	}
+	if publish("fourth", "sales").PluginPreviousVersion != "" {
+		t.Fatal("publication widened history")
+	}
+	publish("fifth", "sales")
+	changed, err := store.UpdateAccess(owner, "toolkit", AccessCompany, nil)
+	if err != nil || changed.PluginPreviousVersion != "" {
+		t.Fatal("access edit widened history", err)
+	}
+}

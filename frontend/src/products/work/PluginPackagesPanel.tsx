@@ -173,12 +173,13 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         </form>}
         {!busy && !records.length && !packageId && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
         {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
-        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope, hidden, share_state, can_keep, can_rollback, archived }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
+        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope, hidden, share_state, can_keep, can_rollback, update_available, archived }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
           <strong className="break-all">{current.name}</strong>
           <p className="break-all text-xs text-muted-foreground">{scope === 'personal' ? 'For me · ' : 'This project only · '}{label(current)} · {current.source.startsWith('native:') ? 'Local coding app or folder' : current.source}</p>
           {archived || share_state === 'withdrawn' || share_state === 'unverified' ?
             <WithdrawalControls key={current.digest + String(can_keep)} current={current} previous={last} scope={scope} archived={archived} can_keep={can_keep} share_state={share_state} run={run} /> : <>
           {share_state === 'update' && <p role="status">A different release is available. This version is off. Check for updates to review changes before installing.</p>}
+          {update_available && <p>A newer shared version is available. Check for updates to review the changes.</p>}
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
             {current.skills.map(s => {
               const status = inventory?.guides[s.alias]
@@ -189,7 +190,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
             })}</details>
           {current.skills.filter(s => share_state !== 'update' && s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
           {confirm?.id === current.id && confirm.scope === scope ? <div className="space-y-2">
-            <p>{confirm.action === 'remove' ? (scope === 'personal' ? 'Remove your personal copy and rollback across your projects on this host? Project pins stay.' : 'Remove this project pin and its rollback copy? Your own files stay in place.') : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
+            <p>{confirm.action === 'remove' ? (scope === 'personal' ? 'Remove your personal copy and rollback across your projects on this host? Project pins stay.' : 'Remove this project pin and its rollback copy? Your own files stay in place.') : 'Restore ' + (last && label(last)) + ' and its skill selection? Permissions must be approved again.'}</p>
             {confirm.action === 'remove' && scope === 'project' && records.filter(p => p.scope === 'personal' && !p.hidden && p.current.id === current.id).map(p => <p key={p.current.id}>Your personal release · {label(p.current)} will apply here instead.</p>)}
             <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
             <button type="button" className={primary} onClick={() => void run(confirm)}>Confirm</button>
@@ -205,7 +206,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
             {scope === 'personal' && <button type="button" className={button} onClick={() => void run({ action: hidden ? 'show' : 'hide', scope, id: current.id, base: current.digest })}>
               {hidden ? 'Show in this project' : 'Hide in this project'}
             </button>}
-            {last && (can_rollback || !current.source.startsWith('company-plugin:')) && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', scope, id: current.id, base: current.digest })}>Roll back</button>}
+            {last && (can_rollback || !current.source.startsWith('company-plugin:')) && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', scope, id: current.id, base: current.digest, digest: last.digest })}>Roll back</button>}
             <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', scope, id: current.id, base: current.digest })}>Remove…</button>
           </div>}
           </>}
