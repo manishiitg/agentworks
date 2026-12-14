@@ -8,6 +8,8 @@ import { ComposerAttachButton } from '../../components/chat/ComposerActionsMenu'
 import { getClipboardImageFiles } from '../../components/clipboardImages'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { TodoBar, TranscriptTodoBar } from '../../components/chat/TodoBar'
+import { NextStepsCard, NextStepsSlot, useNextSteps } from '../../components/chat/NextStepsCard'
+import type { NextOption } from '../../utils/nextSteps'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { cn } from '../../lib/utils'
 import axios from 'axios'
@@ -550,6 +552,18 @@ export function SharedChatComposer({
 
  const runtimeLabel = [runtime?.cli || runtime?.engine, runtime?.model_id, runtime?.reasoning_effort].filter(Boolean).join(' · ')
  const canSend = Boolean(draft.trim()) || files.length > 0 || Boolean(skill)
+ const storeSessionId = useChatStore(s => s.chatTabs?.[tabId]?.sessionId)
+ const nextSessionId = sendProject ? null : (storeSessionId || sessionId || null)
+ // Show the clickable Next steps card in live paired chats (matching the left-menu Pick badge);
+ // keep owner-only Goal/Plan modes, Turn off, and Dismiss out of the paired view.
+ const nextSteps = useNextSteps(nextSessionId, !working && !sendProject)
+ const nextShortcut = Boolean(nextSteps.steps && !working && !draft && files.length === 0 && !skill && !trigger && !showSkills && micState === 'idle')
+ const pickNextOption = (option: NextOption) => {
+  const text = (option.text || option.goal || option.plan || '').trim()
+  if (!text) return
+  nextSteps.clear()
+  void send('steer', text)
+ }
  return <section aria-label={`Message in ${name}`} className="relative shrink-0"
   onDragOver={event => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); setDragging(true) } }}
   onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }}
@@ -566,6 +580,7 @@ export function SharedChatComposer({
   <ChatComposerBand product className="border-t-0 shadow-none">
    <ChatComposerArea product className="px-3">
     {projectEvents ? <TranscriptTodoBar events={projectEvents} busy={working} /> : sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
+    {nextSteps.steps && !sendProject && <NextStepsSlot tabId={tabId} sessionId={nextSessionId}><NextStepsCard steps={nextSteps.steps} shortcut={nextShortcut} modes={{}} onPick={pickNextOption} /></NextStepsSlot>}
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
     <div ref={setMicBannerHost} className="relative" />
     <ChatComposerForm product className={modeBoxClass('pairing')} onSubmit={event => { event.preventDefault(); void send() }}>
@@ -589,6 +604,11 @@ export function SharedChatComposer({
       onKeyDown={event => {
        if (trigger && refPicker.current?.handleKeyDown(event.nativeEvent)) { event.preventDefault(); return }
        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+       if (nextShortcut && nextSteps.steps && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        pickNextOption(nextSteps.steps.options[0])
+        return
+       }
        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && working) {
         event.preventDefault()
         if (micState === 'recording') { micRef.current?.stopDictation('queue'); return }

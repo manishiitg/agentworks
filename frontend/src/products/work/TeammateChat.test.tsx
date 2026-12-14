@@ -14,8 +14,8 @@ function BoxActions({tabId}:{tabId:string}){const identity=useTeammateChatIdenti
 import { SharedChatComposer, TeamAgentAsk, TeammateAsk } from './TeamAgentAsk'
 import { useChatShareLines } from './ChatEmptyState'
 import { useCrewWorksElsewhere } from './CrewWorksElsewhere'
-const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,events:{} as Record<string,any[]>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),pairSend:vi.fn().mockResolvedValue({}),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
-vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:any)=>select({chatTabs:f.tabs}),{getState:()=>({chatTabs:f.tabs,addToast:f.toast,getTabEvents:(sid:string)=>f.events[sid]||[],addTabEvents:(sid:string,rows:any[])=>{f.events[sid]=[...(f.events[sid]||[]),...rows]},patchTabEvents:(sid:string,fn:(rows:any[])=>any[])=>{f.events[sid]=fn(f.events[sid]||[])}})})}))
+const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,events:{} as Record<string,any[]>,runtimes:{} as Record<string,any>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),pairSend:vi.fn().mockResolvedValue({}),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
+vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:any)=>select({chatTabs:f.tabs,tabEvents:f.events,activeSessionsCache:[],sessionRuntimeStates:f.runtimes}),{getState:()=>({chatTabs:f.tabs,tabEvents:f.events,activeSessionsCache:[],sessionRuntimeStates:f.runtimes,addToast:f.toast,getTabEvents:(sid:string)=>f.events[sid]||[],addTabEvents:(sid:string,rows:any[])=>{f.events[sid]=[...(f.events[sid]||[]),...rows]},patchTabEvents:(sid:string,fn:(rows:any[])=>any[])=>{f.events[sid]=fn(f.events[sid]||[])}}),setState:(patch:any)=>{if(patch.sessionRuntimeStates)f.runtimes=patch.sessionRuntimeStates}})}))
 vi.mock('../../components/chat/AgentCard',()=>({useCrewAgentsStore:{getState:()=>({projectId:'crew',closed:[]})}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:any)=>select({user:{id:'viewer',username:'priya'}})}))
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:()=>true,fillAskFromMyAgentDraft:(...args:unknown[])=>{f.ask(...args);return true}}))
@@ -25,7 +25,7 @@ vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>f.identity,isCh
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>true,useConnectedWorkStore:{getState:()=>({refresh:f.refresh})}}))
 vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairManage:vi.fn().mockResolvedValue({ok:true}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:(...args:unknown[])=>f.pairSend(...args),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>({code:'',message:e instanceof Error?e.message:'failed'})}))
-afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.events={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
+afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.events={};f.runtimes={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
 it('opens the exact observed teammate tab rather than Main or a different Crew with the same key',()=>{
  f.tabs={wrong:{tabId:'wrong',metadata:{agentProfileProjectId:'other',agentProfileConversationKey:'native',agentProfileTabCanWrite:false}},main:{tabId:'main',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'native',agentProfileTabCanWrite:true}},peer:{tabId:'peer-tab',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'crew:team:native',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague'}}}
  openTeammateAgent('crew','native','colleague');expect(f.open).toHaveBeenCalledWith('peer-tab')
@@ -250,4 +250,31 @@ it('sends through the project binding without joining or writing to a personal P
  expect(crewPairManage).not.toHaveBeenCalled()
  expect(crewPairQueue).not.toHaveBeenCalled()
  expect(f.pairSend).not.toHaveBeenCalled()
+})
+
+it('shows clickable Next steps card in live paired chats without Dismiss or Turn off, and sends via crewPairSend', async () => {
+ const { resetDismissedNextStepsForTest } = await import('../../components/chat/NextStepsCard')
+ resetDismissedNextStepsForTest()
+ f.tabs.watch = { tabId: 'watch', sessionId: 'sess-pair-next' }
+ f.runtimes['sess-pair-next'] = {
+  next_card: {
+   event_id: 'ev-pair-next',
+   summary: 'Synced summary.',
+   question: 'Pick next step?',
+   options: [{ text: 'Proceed now' }, { text: 'Hold off' }],
+  },
+  next_card_waiting: true,
+  observed_at: '2026-12-14T06:00:00Z',
+ }
+ await act(async () => root.render(<SharedChatComposer tabId="watch" sessionId="sess-pair-next" agentId="peer" target={{ project: 'crew' }}
+  name="Team Module Manager" person="Manish" place="Mac" working={false} onPairEnded={vi.fn()} />))
+ const card = host.querySelector('[data-testid="next-steps-card"]')
+ expect(card?.textContent).toContain('Pick next step?')
+ expect(card?.querySelector('button[aria-label="Dismiss"]')).toBeNull()
+ expect(card?.querySelector('[data-testid="next-steps-turn-off"]')).toBeNull()
+ const firstOption = card!.querySelector<HTMLButtonElement>('[data-testid="next-steps-option"]')!
+ await act(async () => { firstOption.click() })
+ expect(f.pairSend).toHaveBeenCalledWith({ project: 'crew' }, 'peer', 'Proceed now', expect.any(String), undefined, 'steer')
+ expect(host.querySelector('[data-testid="next-steps-card"]')).toBeNull()
+ resetDismissedNextStepsForTest()
 })

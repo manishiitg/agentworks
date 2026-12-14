@@ -120,12 +120,16 @@ export function useNextSteps(session: string | null, available: boolean) {
     }
     return fallbackSteps
   }, [available, dismissed, backendCard, fallbackSteps])
+  const clear = useCallback(() => {
+    if (!session) return
+    clearSessionNextCard(session, eventId)
+  }, [session, eventId])
   const dismiss = useCallback(() => {
     if (!session) return
     clearSessionNextCard(session, eventId)
     void agentApi.forwardWorkerQuestion(session, 'next-card', 'dismiss').catch(() => {})
   }, [session, eventId])
-  return { steps, dismiss }
+  return { steps, dismiss, clear }
 }
 
 // Where each chat's card goes: the transcript's footer, inside the scroller, after the last reply.
@@ -185,7 +189,7 @@ export function nextOptionMode(option: NextOption, modes: { goal?: boolean; plan
   if (option.plan && modes.plan) return 'plan'
 }
 
-export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, shortcut = true, modes = {}, footer }: { steps: NextSteps; shortcut?: boolean; modes?: { goal?: boolean; plan?: boolean }; footer?: ReactNode; onPick: (option: NextOption) => void; onDismiss: () => void; onTurnOff?: () => void; onTurnOn?: () => void }) {
+export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, shortcut = true, modes = {}, footer }: { steps: NextSteps; shortcut?: boolean; modes?: { goal?: boolean; plan?: boolean }; footer?: ReactNode; onPick: (option: NextOption) => void; onDismiss?: () => void; onTurnOff?: () => void; onTurnOn?: () => void }) {
   const [off, setOff] = useState(false)
   // Do not call scrollIntoView({ behavior: 'smooth' }) on mount: the card lives
   // inside Virtuoso's footer (where useTranscriptScroll already tracks footer
@@ -196,7 +200,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
   dismissRef.current = onDismiss
   useEffect(() => {
     if (!off) return
-    const timer = window.setTimeout(() => dismissRef.current(), 6000)
+    const timer = window.setTimeout(() => dismissRef.current?.(), 6000)
     return () => window.clearTimeout(timer)
   }, [off])
   if (off) return <p role="status" data-testid="next-steps-off-note" className="my-3 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground">
@@ -211,10 +215,10 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
         {steps.summary && <p className="text-[13px] leading-5 text-muted-foreground" data-testid="next-steps-summary">{steps.summary}</p>}
         <p className="font-medium text-foreground">{steps.question}</p>
       </div>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss"
+      {onDismiss && <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss"
         className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <X className="h-4 w-4" aria-hidden="true" />
-      </button>
+      </button>}
     </div>
     <div className="mt-2.5 flex flex-wrap gap-2">
       {steps.options.map((option, index) => {

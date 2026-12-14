@@ -1058,9 +1058,11 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
   const tabRuntime = useChatStore(store => chatSessionRuntime(store, sessionId))
   const effectiveRuntime = pickFresherRuntime(tabRuntime, agent.session?.runtime_state)
   const forwardAt = effectiveRuntime?.forward_at
-  // Its last reply ends with a next card nobody picked yet: the row says so for any chat, worker or not.
+  // Its last reply ends with a next card nobody picked yet: the row says so for any chat you can answer
+  // (own chats, or a teammate chat where live pairing lets you write; hide Pick on view-only/offline rows).
   // Both Pick and the in-chat card read the same backend runtime_state.next_card (#7443).
-  const nextPick = Boolean(effectiveRuntime?.next_card) || effectiveRuntime?.next_card_waiting === true
+  const canPickNext = !agent.ownerId || pairJoin === 'live' || pairJoin === 'joined'
+  const nextPick = canPickNext && (Boolean(effectiveRuntime?.next_card) || effectiveRuntime?.next_card_waiting === true)
   const shownStatus = state ? '' : status
   // After a restart no session is live yet: the saved last message keeps the time (#3406).
   const lastAt = !state && !agent.asking && !shownStatus ? latestTime(lastActivity, agent.lastMessageAt) : undefined

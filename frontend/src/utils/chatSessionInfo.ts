@@ -6,7 +6,7 @@ export function chatSessionInfo(
   sessionId?: string | null,
 ): ActiveSessionInfo | undefined {
   if (!sessionId) return undefined
-  return state.activeSessionsCache.find(session => session.session_id === sessionId) ?? state.elsewhereSessions?.[sessionId]
+  return state.activeSessionsCache?.find(session => session.session_id === sessionId) ?? state.elsewhereSessions?.[sessionId]
 }
 
 /** Picks the newer of two runtime snapshots (tolerates server restarts where revision resets). */
