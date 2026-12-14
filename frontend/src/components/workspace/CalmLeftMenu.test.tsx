@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 vi.mock('./sidebarProjectCreateDraft', () => ({
   startSidebarProjectCreateDraft: (...args: unknown[]) => mocks.startCreateDraft(...args),
+  startSidebarDraft: vi.fn(),
 }))
 
 vi.mock('../../products/work/teamApi', () => ({

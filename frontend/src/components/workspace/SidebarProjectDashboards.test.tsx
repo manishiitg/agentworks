@@ -10,10 +10,13 @@ import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 
 vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
-vi.mock('../../services/api', () => ({ default: { get: async () => ({ data: {} }) } }))
+const apiGet = vi.hoisted(() => vi.fn(async (_url: string, _config?: unknown) => ({ data: {} as unknown })))
+vi.mock('../../services/api', async importOriginal => ({ ...(await importOriginal<typeof import('../../services/api')>()), default: { get: apiGet } }))
 vi.mock('../../products/work/company/companyPageStore', () => ({ useCompanyPageStore: { getState: () => ({ setOpen: vi.fn() }) } }))
-vi.mock('./sidebarProjectCreateDraft', () => ({ startSidebarProjectCreateDraft: vi.fn() }))
+vi.mock('./sidebarProjectCreateDraft', () => ({ startSidebarProjectCreateDraft: vi.fn(), startSidebarDraft: vi.fn() }))
 vi.mock('./SidebarPlace', () => ({ SidebarPlace: () => null }))
+vi.mock('./SidebarProjectWorkflows', () => ({ openSidebarWorkflow: vi.fn() }))
+vi.mock('../../utils/openAgentTab', () => ({ openAgentTab: vi.fn() }))
 vi.mock('../../products/work/teamApi', () => ({
   crewTerminalTarget: async () => ({ project: 'peer', localProject: 'notes', connection: 'online' }),
   crewDashboardsTab: vi.fn(async ({ connection }: { connection?: string }) => ({
@@ -75,5 +78,33 @@ it('does not present failed apps as empty or keep apps from a previous account',
     expect(host.textContent).toContain('machine')
   } finally {
     await act(async () => root.unmount())
+  }
+})
+
+// #8041: an app's saved links decide what shows under it in the left menu: its agent and tables; no links, no parts.
+it('shows an app as a group with the agent and tables from its saved links', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const listApps = vi.mocked(crewDashboardsTab).getMockImplementation()
+  vi.mocked(crewDashboardsTab).mockImplementation(async () => ({
+    filter: 'sidebar', workspace: 'Crew/shop',
+    items: [{ id: 'orders', kind: 'dashboard', title: 'Orders board', path: 'orders', workspace: 'Crew/shop' }],
+  }) as never)
+  apiGet.mockImplementation(async (url: string) => ({ data: url === '/api/crew-app-uses'
+    ? { apps: { orders: { agents: [{ id: 'helper', name: 'Orders helper' }], workflows: [], tables: 2 } } }
+    : {} }))
+  try {
+    await act(async () => root.render(<SidebarProjectDashboards projectId="shop" connection="machine" preferences={{ account: 'groups', connection: 'machine' }} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    for (let i = 0; i < 3; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(apiGet).toHaveBeenCalledWith('/api/crew-app-uses', expect.objectContaining({ params: { crew_id: 'shop', apps: 'orders' } }))
+    const group = host.querySelector<HTMLButtonElement>('button[aria-label="Show what Orders board uses"]')!
+    await act(async () => group.click())
+    expect(host.textContent).toContain('Orders helper')
+    expect(host.textContent).toContain('2 tables')
+  } finally {
+    await act(async () => root.unmount())
+    apiGet.mockImplementation(async () => ({ data: {} }))
+    if (listApps) vi.mocked(crewDashboardsTab).mockImplementation(listApps)
   }
 })
