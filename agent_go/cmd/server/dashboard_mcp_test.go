@@ -254,7 +254,7 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 	}
 	owner.AccessToken.FileGuard = nil
 	// The existing connection loses editing immediately when the account is disabled.
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","disabled":true,"products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","disabled":true,"products":["work"]}]}`)
 	data, _ := json.Marshal(map[string]any{"workspace": "Crew/dashboard-team", "action": "update", "dashboard_id": "team", "expected_revision": crewRevision})
 	roleDenied := httptest.NewRecorder()
 	f.api.handleDashboards(roleDenied, adminRequest(http.MethodPost, "/api/dashboards", string(data), owner, nil))

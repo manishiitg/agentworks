@@ -13,24 +13,15 @@ import (
 // Per-workflow ownership and sharing (phase 3 of
 // docs/design/user_accounts_and_workflow_sharing.md).
 //
-// A workflow carries an `access` block in its manifest with the same words
-// as the account roles: owners, who may edit, run, share and delete it;
-// editors, who may edit and run but not share; and readers (viewers), who
-// get exactly the PLAT-262 read-only session (chat, run, watch, inspect;
-// no mutating tools, no shell writes). The creator is the first owner.
-// The stored `readers` key keeps its name for backward compatibility; it
-// means the Viewer tier.
+// A workflow carries an `access` block in its manifest: owners, who may
+// edit, run, share and delete it, and readers ("Can use"), who chat, run,
+// watch and inspect it without changing it. The creator is the first owner.
 //
-// Effective access is the lesser of the account role and the manifest
-// grant: a Viewer account is never more than a reader even when listed as
-// owner or editor; Editor and Creator accounts take the manifest grant
-// as-is. Resolution order:
-//   1. an account admin is owner of everything;
-//   2. a manifest with an ownership record (an access block, or a created_by
-//      stamp) answers from its lists, capped by the account role;
-//   3. a legacy manifest with neither keeps today's behavior: the account's
-//      own tier (creators and editors write, viewers read), so an existing
-//      deployment sees no change until someone claims or shares a workflow.
+// Effective access: an account admin is owner of everything; a manifest with
+// an ownership record (an access block, or a created_by stamp) answers from
+// its lists; a legacy manifest with neither answers with the account's own
+// tier (members write), so an existing deployment sees no change until
+// someone claims or shares a workflow.
 
 // WorkflowAccess is the manifest's `access` block.
 type WorkflowAccess struct {
@@ -113,26 +104,19 @@ func containsID(list []string, id string) bool {
 
 // workflowAccessForManifest is the one answer to "what may this user do with
 // this workflow".
-// roleForClaims returns the caller's standardized account role for API
-// responses. Directory members use their record; anyone else maps from the
-// legacy/compat access answer.
+// roleForClaims returns the caller's account role (admin or member) for API
+// responses. A directory account uses its record; anyone else maps from the
+// compat access answer.
 func roleForClaims(claims *UserClaims) string {
 	if claims != nil {
 		if rec := directoryUserFor(claims.UserID, claims.Username, claims.Email); rec != nil {
 			return roleForRecord(rec)
 		}
 	}
-	acc := userAccessForClaims(claims)
-	switch {
-	case acc.Admin:
+	if userAccessForClaims(claims).Admin {
 		return UserRoleAdmin
-	case acc.CanCreate:
-		return UserRoleCreator
-	case acc.CanEdit:
-		return UserRoleEditor
-	default:
-		return UserRoleViewer
 	}
+	return UserRoleMember
 }
 
 // effectiveWorkflowAccessMap resolves the caller's effective access for
@@ -233,12 +217,6 @@ func workflowAccessForManifest(claims *UserClaims, m *WorkflowManifest) Workflow
 		if userAccessForClaims(claims).Admin {
 			return WorkflowAccessOwner
 		}
-		if !userAccessForClaims(claims).CanEdit {
-			if containsID(m.effectiveOwners(), claims.UserID) || m.Team.member(claims.UserID) != nil {
-				return WorkflowAccessRead
-			}
-			return WorkflowAccessNone
-		}
 		if containsID(m.effectiveOwners(), claims.UserID) {
 			return WorkflowAccessOwner
 		}
@@ -255,9 +233,6 @@ func workflowAccessForManifest(claims *UserClaims, m *WorkflowManifest) Workflow
 	}
 
 	if containsID(m.effectiveOwners(), claims.UserID) {
-		if !userAccessForClaims(claims).CanEdit {
-			return WorkflowAccessRead
-		}
 		return WorkflowAccessOwner
 	}
 	if containsID(m.effectiveReaders(), claims.UserID) || workflowRunEveryone(claims, m, product) {

@@ -30,7 +30,7 @@ func TestChatPersistenceAppendsUnchangedPrefixWithIdenticalFullMerge(t *testing.
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	const session = "persist-tail"
 	path := root + "/builder/conversation/2026-11-13/" + chatHistoryConversationFileName(session)
@@ -244,7 +244,7 @@ func TestCodingTurnRecentWindowSavesLikeTheFullHistory(t *testing.T) {
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	const session = "recent-window"
 	path := root + "/builder/conversation/2026-11-26/" + chatHistoryConversationFileName(session)
@@ -335,7 +335,7 @@ func TestCodingTurnRecentWindowWithUpdatedSystemPromptStaysOnTailAppend(t *testi
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	const session = "relaunch-system-change"
 	path := root + "/builder/conversation/2026-11-26/" + chatHistoryConversationFileName(session)
@@ -429,7 +429,7 @@ func TestPersistChatTailUsesLiveSessionKeyForRestoredChat(t *testing.T) {
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	const persistSession = "persisted-old-session"
 	const liveSession = "live-current-session"
@@ -502,7 +502,7 @@ func TestPersistChatTailAllowsHeaderOnlyMetadataChange(t *testing.T) {
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	const session = "header-only-change"
 	path := root + "/builder/conversation/2026-11-26/" + chatHistoryConversationFileName(session)
@@ -583,7 +583,7 @@ func TestPersistChatTailStaysOnTailAppendAfterLiveInput(t *testing.T) {
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	const session = "live-input-tail"
 	path := root + "/builder/conversation/2026-11-26/" + chatHistoryConversationFileName(session)
@@ -668,7 +668,7 @@ func TestProjectChatSessionWorkspaceFromFileNamesAndHeader(t *testing.T) {
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	const root = "Workflow/example"
 	save := func(session string, runtime map[string]interface{}) {
 		t.Helper()
@@ -726,7 +726,7 @@ func TestPersistTailPreservesLiveInputPrefixAndHistoricalUncleanRows(t *testing.
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 
 	const root = "Workflow/example"
 	const session = "persist-causes-test"

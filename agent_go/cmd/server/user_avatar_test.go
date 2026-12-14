@@ -21,7 +21,7 @@ import (
 // image responses are authenticated, bounded re-encodings, never source files.
 func TestUserAvatarOwnWritesAndAuthenticatedJPEG(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	saved := withMemoryUserDirectory(t, `{"users":[{"id":"me","username":"example","role":"creator","products":["work"]},{"id":"other","username":"other","role":"creator","products":["work"]}]}`)
+	saved := withMemoryUserDirectory(t, `{"users":[{"id":"me","username":"example","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]}]}`)
 	api := &StreamingAPI{}
 	me := &UserClaims{UserID: "me", Username: "example"}
 	request := func(body string) *httptest.ResponseRecorder {
@@ -69,7 +69,7 @@ func TestUserAvatarOwnWritesAndAuthenticatedJPEG(t *testing.T) {
 	dir := userDirectory{Users: doc.Users}
 	mine := dir.byID("me")
 	other := dir.byID("other")
-	if mine.Role != "creator" || mine.Admin || len(mine.Products) != 1 || other.Avatar != nil || mine.Avatar == nil {
+	if mine.Role != UserRoleMember || len(mine.Products) != 1 || other.Avatar != nil || mine.Avatar == nil {
 		t.Fatal("avatar write changed unrelated account authority")
 	}
 	jpegBytes, err := base64.StdEncoding.DecodeString(mine.Avatar.JPEG)
@@ -197,7 +197,7 @@ func TestUserAvatarSettingsToolUsesOwnAccountAndAdmittedImage(t *testing.T) {
 // would look newer than the original and bounce back; a time from the future is never trusted.
 func TestUserAvatarCopyKeepsSetTime(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"me","username":"example","role":"creator","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"me","username":"example","role":"member","products":["work"]}]}`)
 	api := &StreamingAPI{}
 	me := &UserClaims{UserID: "me", Username: "example"}
 	put := func(body string) ownAvatarView {

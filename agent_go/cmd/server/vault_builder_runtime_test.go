@@ -18,7 +18,7 @@ import (
 func TestVaultBuilderAuthorityIsBoundToAdminProfileAndRevokedLive(t *testing.T) {
 	withMCPConnectionsRoot(t)
 	t.Setenv("MULTI_USER_MODE", "true")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","email":"admin@example.com","role":"admin","products":[]},{"id":"member","email":"member@example.com","role":"creator","products":["mcp-gateway"]},{"id":"disabled","email":"disabled@example.com","disabled":true}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","email":"admin@example.com","role":"admin","products":[]},{"id":"member","email":"member@example.com","role":"member","products":["mcp-gateway"]},{"id":"disabled","email":"disabled@example.com","disabled":true}]}`)
 	secret := strings.Repeat("s", 32)
 	t.Setenv("CAPLAYER_SERVICE_TOKEN", secret)
 	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
@@ -140,7 +140,7 @@ func TestVaultBuilderAuthorityIsBoundToAdminProfileAndRevokedLive(t *testing.T) 
 		t.Fatal("session revocation ignored", w.Code)
 	}
 	api.eventStore.SetSessionOwner("vault-chat", "admin")
-	*directory = `{"users":[{"id":"admin","role":"viewer","products":["mcp-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","role":"member","products":["mcp-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	if w := proxy(token); w.Code != 403 {
 		t.Fatal("administrator revocation ignored", w.Code)

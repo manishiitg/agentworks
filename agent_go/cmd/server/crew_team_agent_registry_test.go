@@ -527,16 +527,16 @@ func TestCrewTeamRegisteredTargetsSurviveMissingMacMetadata(t *testing.T) {
 	withMember.People = append(slices.Clone(team.People), crewTeamPerson{UserID: "member"})
 	whole := withMember.Agents[shared]
 	whole.InTeam = true
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]},{"id":"member","role":"editor","products":["work"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]},{"id":"member","role":"member","products":["work"]}]}`)
 	if !crewTeamSourceRowAdmits(withMember, "member", whole) {
 		t.Fatal("an active teammate must reach a whole-Team agent")
 	}
-	*directory = strings.Replace(*directory, `{"id":"member","role":"editor"`, `{"id":"member","role":"editor","disabled":true`, 1)
+	*directory = strings.Replace(*directory, `{"id":"member","role":"member"`, `{"id":"member","role":"member","disabled":true`, 1)
 	invalidateUserDirectoryCache()
 	if crewTeamSourceRowAdmits(withMember, "member", whole) || crewTeamReachRow(withMember, "member", whole) {
 		t.Fatal("a disabled teammate reached a Team agent")
 	}
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
 	if err := removeCrewAgentListing("team", "other", "team:chat:helper"); err != nil {
 		t.Fatal(err)
 	}

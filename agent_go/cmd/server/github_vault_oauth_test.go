@@ -25,7 +25,7 @@ func TestGitHubVaultConnectBelongsToTheStarterAndNeverLogsCredentials(t *testing
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("PUBLIC_URL", "https://agents.example.com")
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"creator","products":["mcp-gateway","work"]},{"id":"bob","username":"bob","role":"creator","products":["mcp-gateway","work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"member","products":["mcp-gateway","work"]},{"id":"bob","username":"bob","role":"member","products":["mcp-gateway","work"]}]}`)
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })

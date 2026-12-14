@@ -21,7 +21,7 @@ func knowledgebaseServerTest(t *testing.T) (*StreamingAPI, *knowledgebase.Servic
 	t.Setenv("AGENT_PRODUCTS", "")
 	t.Setenv("AGENTWORKS_KNOWLEDGEBASE_ROOT", filepath.Join(t.TempDir(), "knowledgebase"))
 	t.Setenv("AGENTWORKS_KNOWLEDGEBASE_BACKUP_REMOTE", "")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"priya","username":"priya","role":"viewer","products":["knowledgebase"]},{"id":"outsider","username":"outsider","role":"viewer","products":["knowledgebase"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"priya","username":"priya","role":"member","products":["knowledgebase"]},{"id":"outsider","username":"outsider","role":"member","products":["knowledgebase"]}]}`)
 	service, err := knowledgebaseService()
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func knowledgeTestCaller(ctx context.Context, userID string) context.Context {
 // Every active account may use Brain through the app and MCP when the installation runs it (PLAT-856, 856-61).
 // Folder roles still bound content access; a disabled account gets neither surface.
 func TestBrainMCPAndAppAreOpenToEveryActiveAccount(t *testing.T) {
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"matt","username":"matt","role":"viewer","products":["agentworks"]},{"id":"gone","username":"gone","role":"viewer","products":["agentworks"],"disabled":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"matt","username":"matt","role":"member","products":["agentworks"]},{"id":"gone","username":"gone","role":"member","products":["agentworks"],"disabled":true}]}`)
 	t.Setenv("AGENT_PRODUCTS", "")
 	session := &UserClaims{UserID: "matt", Username: "matt"}
 	connection := &UserClaims{UserID: "matt", Username: "matt", AccessToken: &accesstokens.Token{Scopes: []string{"knowledgebase:read"}}}

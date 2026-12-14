@@ -26,7 +26,7 @@ Run it with the service environment loaded (the deployment's .env), with the wor
 func init() {
 	addUserCmd.Flags().String("email", "", "The person's email address (their sign-in)")
 	addUserCmd.Flags().String("username", "", "Username (defaults to the email address)")
-	addUserCmd.Flags().String("role", "editor", "admin, creator, editor or viewer")
+	addUserCmd.Flags().String("role", UserRoleMember, "admin or member")
 	addUserCmd.Flags().String("products", "work", "Comma-separated products the account may use")
 	addUserCmd.Flags().String("experience-mode", "", "Default UI profile: basic or expert (default: expert)")
 }

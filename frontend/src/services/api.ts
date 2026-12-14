@@ -2496,8 +2496,8 @@ export interface AuthUser {
   email?: string
   provider?: string
   is_bot_manager?: boolean
-  /** Standardized account role. Absent on older servers; derive from flags. */
-  role?: 'admin' | 'creator' | 'editor' | 'viewer'
+  /** Account role. */
+  role?: 'admin' | 'member'
   /** Account UI profile: basic (simpler workspace) or expert (full workspace; default) (#6607). */
   experience_mode?: '' | 'basic' | 'expert' | 'standard' | 'developer'
   workflow_access?: 'read' | 'write' | 'owner'
@@ -2507,12 +2507,11 @@ export interface AuthUser {
   workflow_permissions_enabled?: boolean
   // null/undefined means unrestricted -- the deployment's own enabledProductSurfaces
   // (and every workflow) applies. An array narrows to exactly those products,
-  // per-user; an EMPTY array means none (a read-only account with nothing
-  // enabled).
+  // per-user; an EMPTY array means none.
   allowed_products?: string[] | null
   allowed_workflow_ids?: string[] | null
   // Account level (docs/design/user_accounts_and_workflow_sharing.md):
-  // one role per account. The booleans stay for older servers.
+  // one role per account (admin or member).
   is_admin?: boolean
   /** Reviews every Code workspace's cost, chats and files (read-only, audited). */
   is_crew_reviewer?: boolean
@@ -2536,12 +2535,9 @@ export interface AdminUser {
   email?: string
   provider: string
   has_password: boolean
-  admin: boolean
-  can_create: boolean
-  can_edit: boolean
-  role: 'admin' | 'creator' | 'editor' | 'viewer'
+  role: 'admin' | 'member'
   products: string[]
-  /** Products this account may create in; null follows the role (creators: all, editors and viewers: none). */
+  /** Products this account may create in; null means every product it may open. */
   create_products?: string[] | null
   /** A permission on top of the role: reviews every Code, read-only and audited. */
   crew_reviewer?: boolean
@@ -2604,10 +2600,7 @@ export interface AdminUserWrite {
   username?: string
   email?: string
   password?: string
-  admin?: boolean
-  can_create?: boolean
-  can_edit?: boolean
-  role?: 'admin' | 'creator' | 'editor' | 'viewer'
+  role?: 'admin' | 'member'
   products?: string[]
   /** Sets the products this account may create in (PLAT-767). */
   create_products?: string[]

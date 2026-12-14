@@ -699,7 +699,7 @@ func TestTeamMemberOnMacRemoteControlAndLeftMenuParity(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]},{"id":"peer","username":"peer","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]},{"id":"peer","username":"peer","role":"member","products":["work"]}]}`)
 	team := crewTeam{
 		ProjectID: "team",
 		OwnerID:   "owner",

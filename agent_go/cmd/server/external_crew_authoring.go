@@ -34,7 +34,7 @@ import (
 //
 // Access: Crews have one owner (crew_access.go). Only the owner edits a Crew,
 // exactly as in the app; every other user with the Crew product runs it.
-// Read-only accounts and disabled accounts never write.
+// Disabled accounts and bot routes never write.
 
 var externalCrewWriteTools = map[string]bool{"create_crew": true, "update_crew": true, "import_crew": true, "write_crew_file": true}
 
@@ -354,8 +354,8 @@ func normalizeCrewSpec(spec crewSpec) (crewSpec, error) {
 }
 
 // externalCrewAuthorGate is the account-level half of every Crew write:
-// a signed-in, enabled account that is not read-only and may use the Crew
-// product. Ownership of an existing Crew is checked separately.
+// a signed-in, enabled person account (not a bot route) that may use the
+// Crew product. Ownership of an existing Crew is checked separately.
 func externalCrewAuthorGate(claims *UserClaims) (int, string) {
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
 		return http.StatusUnauthorized, "Sign in to AgentWorks."
@@ -364,7 +364,7 @@ func externalCrewAuthorGate(claims *UserClaims) (int, string) {
 		return http.StatusForbidden, "This account is disabled."
 	}
 	if workflowAccessForClaims(claims) == WorkflowAccessRead {
-		return http.StatusForbidden, "Read-only accounts cannot create or edit projects."
+		return http.StatusForbidden, "This connection cannot create or edit projects. Sign in to your own account to build one."
 	}
 	if !productEnabled("work") || !userAllowedProduct(claims, "work") {
 		return http.StatusForbidden, "The project product is not available to this account."

@@ -35,7 +35,7 @@ func TestServerProductProxyUsesCurrentRoleAndReplacesCredentials(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("AGENT_PRODUCTS", "llm-gateway")
 	t.Setenv("AGENTWORKS_ENABLED_PRODUCT_SURFACES", "llm-gateway,mcp-gateway")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":["llm-gateway"]},{"id":"member","username":"member","role":"creator","products":["llm-gateway"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":["llm-gateway"]},{"id":"member","username":"member","role":"member","products":["llm-gateway"]}]}`)
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -68,7 +68,7 @@ func TestServerProductProxyUsesCurrentRoleAndReplacesCredentials(t *testing.T) {
 			t.Fatal(tc, rec.Code, rec.Body)
 		}
 	}
-	*directory = `{"users":[{"id":"admin","username":"admin","role":"viewer","products":["llm-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","username":"admin","role":"member","products":["llm-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	rec := httptest.NewRecorder()
 	api.handleServerProduct(rec, adminRequest("GET", "/api/server-products/llm-gateway/admin/models", "", &UserClaims{UserID: "admin", Username: "admin"}, nil))

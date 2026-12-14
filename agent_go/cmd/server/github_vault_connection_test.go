@@ -24,7 +24,7 @@ func TestGitHubVaultPATAndCLISelectOnlyThisProject(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENTWORKS_LOCAL_SERVER_PRODUCTS", "1")
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"creator","products":["mcp-gateway","work"]},{"id":"bob","username":"bob","role":"creator","products":["mcp-gateway","work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"member","products":["mcp-gateway","work"]},{"id":"bob","username":"bob","role":"member","products":["mcp-gateway","work"]}]}`)
 	githubProjectFixture(t)
 	const pat, cliToken = "github_pat_fixture", "gho_fixture"
 	var logs bytes.Buffer

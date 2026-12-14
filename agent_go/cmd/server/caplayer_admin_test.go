@@ -16,7 +16,7 @@ import (
 
 func TestCapLayerUsesProductAdminRoleAndHidesServiceCredential(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"member","username":"member","role":"creator","products":["mcp-gateway"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"member","username":"member","role":"member","products":["mcp-gateway"]}]}`)
 	calls := 0
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -59,7 +59,7 @@ func TestCapLayerUsesProductAdminRoleAndHidesServiceCredential(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("unauthorized request reached gateway, calls=%d", calls)
 	}
-	*directory = `{"users":[{"id":"admin","username":"admin","role":"viewer","products":["mcp-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","username":"admin","role":"member","products":["mcp-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	rec := httptest.NewRecorder()
 	api.handleCapLayerAdmin(rec, adminRequest("GET", "/api/caplayer/api/admin/setup/status", "", &UserClaims{UserID: "admin", Username: "admin"}, nil))
@@ -70,7 +70,7 @@ func TestCapLayerUsesProductAdminRoleAndHidesServiceCredential(t *testing.T) {
 
 func TestCapLayerDirectoryBindsOnlyActiveProductIdentities(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"active","username":"a","email":"a@example.com","role":"viewer","products":[]},{"id":"disabled","username":"d","disabled":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"active","username":"a","email":"a@example.com","role":"member","products":[]},{"id":"disabled","username":"d","disabled":true}]}`)
 	calls := []string{}
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -144,7 +144,7 @@ func TestCapLayerServiceCredentialFailureDoesNotTriggerProductLogin(t *testing.T
 
 func TestCapLayerAgentUsesAllowedSetupOperationsAndRechecksRoles(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin","products":[]},{"id":"member","role":"creator","products":["mcp-gateway"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin","products":[]},{"id":"member","role":"member","products":["mcp-gateway"]}]}`)
 	calls := 0
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -197,7 +197,7 @@ func TestCapLayerAgentUsesAllowedSetupOperationsAndRechecksRoles(t *testing.T) {
 			t.Fatalf("%s: Team Vault card kept=%t", tc.operation, kept)
 		}
 	}
-	*directory = `{"users":[{"id":"admin","role":"viewer","products":[]}]}`
+	*directory = `{"users":[{"id":"admin","role":"member","products":[]}]}`
 	invalidateUserDirectoryCache()
 	if _, err := capLayerAgentAccess(context.Background(), "admin", "inspect_environment", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("revoked administrator retained tool access")
@@ -237,7 +237,7 @@ func TestCapLayerProfileUsesSharedNativeToolsAndGovernanceBridge(t *testing.T) {
 		}
 	}
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin","products":[]},{"id":"member","role":"creator","products":["mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin","products":[]},{"id":"member","role":"member","products":["mcp-gateway"]}]}`)
 	for _, tc := range []struct {
 		id      string
 		allowed bool
@@ -328,7 +328,7 @@ func TestCapLayerRuntimeEnablesNativeToolsWithoutInheritedSecrets(t *testing.T) 
 func TestCapLayerVaultReaderAllowlistPathCanonicalizationAndCompanyKeysBlock(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"reader","username":"reader","role":"creator","vault_reader":true,"products":["mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"reader","username":"reader","role":"member","vault_reader":true,"products":["mcp-gateway"]}]}`)
 	upstreamHits := []string{}
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits = append(upstreamHits, r.Method+" "+r.URL.Path)

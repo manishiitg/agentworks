@@ -92,7 +92,7 @@ func TestVaultDelegationExpiryGuaranteesMinTTLAcrossHourBoundary(t *testing.T) {
 func TestHandleMyVaultServersAvoidsNPlusOneCanManageCalls(t *testing.T) {
 	withMCPConnectionsRoot(t)
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","email":"alice@example.com","role":"creator","products":["mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","email":"alice@example.com","role":"member","products":["mcp-gateway"]}]}`)
 	secret := strings.Repeat("s", 32)
 	t.Setenv("CAPLAYER_SERVICE_TOKEN", secret)
 	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")

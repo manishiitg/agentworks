@@ -76,7 +76,7 @@ func activateTestAccounts(t *testing.T, ids ...string) {
 	users := append([]UserRecord{}, dir.Users...)
 	for _, id := range ids {
 		if dir.byID(id) == nil {
-			users = append(users, UserRecord{ID: id, Username: id, Email: id + "@example.com", Role: UserRoleCreator})
+			users = append(users, UserRecord{ID: id, Username: id, Email: id + "@example.com", Role: UserRoleMember})
 		}
 	}
 	raw, err := json.Marshal(userDirectoryFile{Users: users, AccessRequests: dir.AccessRequests})

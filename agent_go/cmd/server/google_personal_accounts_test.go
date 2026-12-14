@@ -155,7 +155,6 @@ esac
 	if strings.Contains(string(listJSON), `"id":"other"`) || strings.Contains(string(listJSON), `"id":"company"`) {
 		t.Fatal("personal accounts exposed another person's account")
 	}
-	centralCall(body, "runner", 403)
 	centralCall(`{"action":"reconnect","connection_id":"mine"}`, "builder", 403)
 	// Personal OAuth has one website entry; legacy routes are company-only.
 	for _, legacy := range []struct{ path, body, user string }{

@@ -40,7 +40,7 @@ func newExternalToolsFixture(t *testing.T) *externalToolsFixture {
 	withMemoryUserDirectory(t, `{"users":[
  {"id":"owner","username":"owner","can_create":true,"products":["agentworks"]},
  {"id":"reader","username":"reader","can_create":false,"products":["agentworks"]},
- {"id":"readonly-owner","username":"readonly-owner","can_create":false,"products":["agentworks"]},
+ {"id":"readonly-owner","username":"readonly-owner","role":"member","products":["agentworks"]},
  {"id":"outsider","username":"outsider","can_create":true,"products":["agentworks"]}
  ]}`)
 	f := &externalToolsFixture{api: &StreamingAPI{}, docs: t.TempDir()}
@@ -351,14 +351,10 @@ func TestExternalToolsHTTPMutationsAreNotExposed(t *testing.T) {
 	calls := map[string]map[string]any{
 		"update_scripted_step": {"workflow_id": "invoices", "expected_revision": revision, "existing_step_id": "fetch-invoices", "title": "Denied", "reason": "Attempt change"},
 		"update_step_config":   {"workflow_id": "invoices", "expected_revision": revision, "step_id": "fetch-invoices", "reason": "Attempt change"},
-		"write_file":           {"workflow_id": "invoices", "path": "docs/new.md", "expected_revision": "missing", "content": "Denied"},
 		"patch_file":           {"workflow_id": "invoices", "path": "docs/process.md", "expected_revision": "anything", "diff": "@@ -1 +1 @@\n-old\n+new\n"},
 	}
 	for name, args := range calls {
 		wantStatus, wantCode := 404, "unknown_tool"
-		if name == "write_file" {
-			wantStatus, wantCode = 403, "insufficient_scope"
-		}
 		w := f.call(t, "readonly-owner", name, args)
 		if w.Code != wantStatus {
 			t.Fatalf("%s: status %d, want %d: %s", name, w.Code, wantStatus, w.Body)

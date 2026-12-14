@@ -18,7 +18,7 @@ func TestAccountMCPManagementKeepsProjectAndForeignConnectionsUntouched(t *testi
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("PUBLIC_URL", "")
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work","mcp-gateway"]},{"id":"other","role":"editor","products":["work","mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work","mcp-gateway"]},{"id":"other","role":"member","products":["work","mcp-gateway"]}]}`)
 	withMCPConnectionsRoot(t)
 	gateway := newCrewConnectionVaultFixture(t)
 	f.api.mcpConfigPath = gateway.catalog

@@ -18,7 +18,7 @@ func TestCrewTeamInvitesSkipUnconfiguredRecordsAndLogAnswers(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner-label","role":"editor","products":["work"]},{"id":"joiner","username":"member-label","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner-label","role":"member","products":["work"]},{"id":"joiner","username":"member-label","role":"member","products":["work"]}]}`)
 	var logs bytes.Buffer
 	previous := log.Writer()
 	log.SetOutput(&logs)

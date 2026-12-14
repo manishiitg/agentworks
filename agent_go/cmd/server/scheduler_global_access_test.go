@@ -25,7 +25,7 @@ func TestGlobalSchedulerPauseKeepsAdminAuthorityAcrossChannels(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","admin":true,"can_create":true,"products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","admin":true,"can_create":true,"products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]}]}`)
 	state, err := schedulerstate.Open(filepath.Join(t.TempDir(), "scheduler.db"))
 	if err != nil {
 		t.Fatal(err)

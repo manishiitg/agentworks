@@ -24,10 +24,10 @@ func TestTeamDigestPrivateBoundaryAndRun(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]},
-		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
-		{"id":"u-dev","username":"dev","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"member","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"member","products":["work"]},
+		{"id":"u-dev","username":"dev","role":"member","products":["work"]}
 	]}`)
 	const project = "proj-digest-test"
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
@@ -244,8 +244,8 @@ func TestCrewTeamDigestScheduleRetired(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner-1","username":"Maya","role":"creator","products":["work"]},
-		{"id":"member-1","username":"Liam","role":"creator","products":["work"]}
+		{"id":"owner-1","username":"Maya","role":"member","products":["work"]},
+		{"id":"member-1","username":"Liam","role":"member","products":["work"]}
 	]}`)
 	project := "team-mac-digest-test"
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner-1", ProjectID: project}); err != nil {
@@ -312,9 +312,9 @@ func TestTeamDigestAgentLimitedToPickedPeopleBecomesPrivate(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
-		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"member","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"member","products":["work"]}
 	]}`)
 	const project = "proj-digest-chosen-audience"
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {

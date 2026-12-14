@@ -265,7 +265,7 @@ func TestWorkspaceRunEvidenceUsesProjectReadGrantAndBoundsPublicFields(t *testin
 	t.Setenv("MULTI_USER_MODE", "true")
 	docs := t.TempDir()
 	t.Setenv("WORKSPACE_DOCS_PATH", docs)
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"creator"},{"id":"bob","username":"bob","role":"creator"},{"id":"stranger","username":"stranger","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"member"},{"id":"bob","username":"bob","role":"member"},{"id":"stranger","username":"stranger","role":"member"}]}`)
 	workspace := &mockWorkspaceAPI{files: map[string]string{"Workflow/evidence/workflow.json": `{"id":"evidence","created_by":"alice","access":{"owners":["alice"],"readers":["bob"]}}`}}
 	server := httptest.NewServer(workspace)
 	defer server.Close()

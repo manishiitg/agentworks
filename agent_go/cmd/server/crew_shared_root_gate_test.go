@@ -33,10 +33,10 @@ func setupSharedCrewGate(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"root","username":"root","role":"admin","products":["work"]},
-		{"id":"alice","username":"alice","role":"editor","products":["work"]},
-		{"id":"mallory","username":"mallory","role":"editor","products":["work"]},
-		{"id":"bob","username":"bob","role":"editor","products":["work"]},
-		{"id":"carol","username":"carol","role":"editor","products":["agentworks"]}]}`)
+		{"id":"alice","username":"alice","role":"member","products":["work"]},
+		{"id":"mallory","username":"mallory","role":"member","products":["work"]},
+		{"id":"bob","username":"bob","role":"member","products":["work"]},
+		{"id":"carol","username":"carol","role":"member","products":["agentworks"]}]}`)
 	t.Setenv("WORKSPACE_DOCS_PATH", gateDocsRoot)
 	stubCrewLookups(t, map[string]string{gateCrew: gateOwner, gateOtherCrw: gateOther}, nil)
 }

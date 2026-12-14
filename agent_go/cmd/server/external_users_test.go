@@ -38,7 +38,7 @@ func TestAdminUsersMCPSharesAppGuards(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(docs, "config"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	initial := `{"users":[{"id":"remove-me","username":"remove-me","role":"viewer"},{"id":"boss","username":"boss","role":"admin"},{"id":"second","username":"second","role":"admin"},{"id":"member","username":"member","email":"member@example.com","role":"viewer","products":["code"],"password_hash":"private-password-hash-canary","sso":{"provider":"oidc","external_id":"private-login-id-canary"}}]}`
+	initial := `{"users":[{"id":"remove-me","username":"remove-me","role":"member"},{"id":"boss","username":"boss","role":"admin"},{"id":"second","username":"second","role":"admin"},{"id":"member","username":"member","email":"member@example.com","role":"viewer","products":["code"],"password_hash":"private-password-hash-canary","sso":{"provider":"oidc","external_id":"private-login-id-canary"}}]}`
 	if err := os.WriteFile(filepath.Join(docs, "config", "users.json"), []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestAdminUsersMCPSharesAppGuards(t *testing.T) {
 				args["user_id"] = "member"
 			}
 			if action == "update" {
-				args["role"], args["request_id"] = "creator", "refused"
+				args["role"], args["request_id"] = "member", "refused"
 			}
 			w := codeReviewCall(api, claims, "account", usersAction(args))
 			if w.Code != http.StatusForbidden {
@@ -167,9 +167,9 @@ func TestAdminUsersMCPSharesAppGuards(t *testing.T) {
 	if !strings.Contains(call(map[string]any{"action": "delete", "user_id": "boss", "request_id": "self-delete"}, true), "your own account") {
 		t.Fatal("MCP allowed self-deletion")
 	}
-	grant := map[string]any{"action": "update", "user_id": "member", "role": "creator", "products": []any{"relays", "code"}, "create_products": []any{"code"}, "request_id": "grant-code"}
+	grant := map[string]any{"action": "update", "user_id": "member", "role": "member", "products": []any{"relays", "code"}, "create_products": []any{"code"}, "request_id": "grant-code"}
 	first := call(grant, false)
-	if !strings.Contains(first, `"role":"creator"`) || !strings.Contains(first, `"create_products":["code"]`) {
+	if !strings.Contains(first, `"role":"member"`) || !strings.Contains(first, `"create_products":["code"]`) {
 		t.Fatal("app access update not returned", first)
 	}
 	app := httptest.NewRecorder()
@@ -191,7 +191,7 @@ func TestAdminUsersMCPSharesAppGuards(t *testing.T) {
 	if rec := directoryUserFor("member", "", ""); rec == nil || len(rec.Products) != 1 || rec.Products[0] != "work" {
 		t.Fatal("retry overwrote a later app update")
 	}
-	changed := map[string]any{"action": "update", "user_id": "member", "role": "editor", "request_id": "grant-code"}
+	changed := map[string]any{"action": "update", "user_id": "member", "role": "member", "request_id": "grant-code"}
 	if !strings.Contains(call(changed, true), "request_id was already used") {
 		t.Fatal("different retry payload accepted")
 	}
@@ -221,14 +221,14 @@ func TestAdminUsersMCPSharesAppGuards(t *testing.T) {
 	}
 	call(map[string]any{"action": "update", "user_id": "member", "role": "admin", "confirm": "member", "request_id": "promote"}, false)
 	for _, args := range []map[string]any{
-		{"action": "update", "user_id": "boss", "role": "editor", "confirm": "boss", "request_id": "self-demote"},
+		{"action": "update", "user_id": "boss", "role": "member", "confirm": "boss", "request_id": "self-demote"},
 		{"action": "update", "user_id": "boss", "disabled": true, "confirm": "boss", "request_id": "self-disable"},
 	} {
 		if !strings.Contains(call(args, true), "your own admin") {
 			t.Fatal("self protection missing")
 		}
 	}
-	call(map[string]any{"action": "update", "user_id": "member", "role": "editor", "confirm": "member", "request_id": "demote"}, false)
+	call(map[string]any{"action": "update", "user_id": "member", "role": "member", "confirm": "member", "request_id": "demote"}, false)
 	app = httptest.NewRecorder()
 	requireAdmin(api.handleAdminUpdateUser)(app, adminRequest(http.MethodPut, "/api/admin/users/second", `{"disabled":true}`, admin, map[string]string{"id": "second"}))
 	if app.Code != 200 {
@@ -241,7 +241,7 @@ func TestAdminUsersMCPSharesAppGuards(t *testing.T) {
 		if method == http.MethodDelete {
 			handler = api.handleAdminDeleteUser
 		}
-		requireAdmin(handler)(app, adminRequest(method, "/api/admin/users/boss", `{"role":"editor"}`, unknown, map[string]string{"id": "boss"}))
+		requireAdmin(handler)(app, adminRequest(method, "/api/admin/users/boss", `{"role":"member"}`, unknown, map[string]string{"id": "boss"}))
 		if app.Code != http.StatusForbidden || !strings.Contains(app.Body.String(), "workflow permission denied") {
 			t.Fatalf("unknown account admin guard %s: %d %s", method, app.Code, app.Body)
 		}

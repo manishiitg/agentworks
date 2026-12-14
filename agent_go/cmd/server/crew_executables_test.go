@@ -24,7 +24,7 @@ func TestCrewExecutableUsesTrustedParentAndLiveAccess(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENT_PRODUCTS", "work,agentworks,relays")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"},{"id":"builder","username":"builder","role":"creator"},{"id":"stranger","username":"stranger","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"builder","username":"builder","role":"member"},{"id":"stranger","username":"stranger","role":"member"}]}`)
 	registry := defaultProjectOwners()
 	if err := registry.Register(projectOwnerRecord{Product: "work", Folder: "lab", ProjectID: "crew-lab", OwnerID: "owner", Shared: true, Private: true, AudienceConfigured: true}); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestCrewExecutableUsesTrustedParentAndLiveAccess(t *testing.T) {
 	if _, _, err := ReadWorkflowManifest(context.Background(), binding.Root); err == nil {
 		t.Fatal("accepted changed executable identity")
 	}
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator","disabled":true},{"id":"builder","username":"builder","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","disabled":true},{"id":"builder","username":"builder","role":"member"}]}`)
 	disabled := buildScheduleContext(binding.Root, manifest, WorkflowSchedule{RunAs: "builder"})
 	if disabled.OwnerUserID != "" || validateExecutableSchedule(context.Background(), disabled) == nil {
 		t.Fatal("disabled parent owner was bypassed at schedule admission")
@@ -189,7 +189,7 @@ func TestCrewKnowledgeSourceUsesInheritedAudienceAtEndpoint(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENT_PRODUCTS", "work,agentworks")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"},{"id":"reader","username":"reader","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"reader","username":"reader","role":"member"}]}`)
 	docs := t.TempDir()
 	t.Setenv("WORKSPACE_DOCS_PATH", docs)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "kb-lab", ProjectID: "kb-crew", OwnerID: "owner", Shared: true, Private: true, AudienceConfigured: true, RunPeople: []string{"reader"}}); err != nil {
@@ -337,7 +337,7 @@ func TestRetiredScheduleGroupsRefusedBeforeLaunch(t *testing.T) {
 func TestCrewExecutableCreationRechecksDemotedOwner(t *testing.T) {
 	svc, _, ctx := newCrewCreationTestEnv(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 	crew, err := svc.CreateCrewProject(ctx, CreateCrewRequest{UserID: "owner", WorkflowPath: "Workflow/build", Title: "Automation lab", Purpose: "Reports", IdempotencyKey: "account-edit"})
 	if err != nil {
 		t.Fatal(err)
@@ -449,7 +449,7 @@ func TestCrewWorkflowsHideUnsupportedKindsWithoutChangingFiles(t *testing.T) {
 func TestCrewScheduleListIncludesOnlyAuthorizedChildren(t *testing.T) {
 	svc, _, ctx := newCrewCreationTestEnv(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"},{"id":"stranger","username":"stranger","role":"creator"},{"id":"runner","username":"runner","role":"viewer"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"stranger","username":"stranger","role":"member"},{"id":"runner","username":"runner","role":"member"}]}`)
 	manifests := map[string]*WorkflowManifest{}
 	for _, name := range []string{"one", "two"} {
 		root := "Crew/" + name

@@ -16,15 +16,11 @@ import { sharedAccountLabel } from '../../utils/tokenLimits'
 import { allowedModelsText } from '../../utils/allowedModels'
 import { formatTokens } from '../../utils/formatTokens'
 
-// One role per account. The server stamps `role` and dual-writes the legacy
-// booleans; both are sent so older servers (which ignore `role`) enforce
-// the same access. Records without a stamped role map from the booleans.
-type Role = 'admin' | 'creator' | 'editor' | 'viewer'
+// One role per account, decided and stored by the server.
+type Role = AdminUser['role']
 const ROLES: { value: Role; label: string; hint: string }[] = [
-  { value: 'viewer', label: 'Member', hint: 'Runs and uses what is shared with them. Creates and edits nothing.' },
-  { value: 'editor', label: 'Editor', hint: 'Edit assigned workflows. No creating.' },
-  { value: 'creator', label: 'Creator', hint: 'Create and own workflows and projects.' },
-  { value: 'admin', label: 'Admin', hint: 'Manage users, products and all workflows.' },
+  { value: 'member', label: 'Member', hint: 'Creates their own projects and workflows and works in what is shared with them.' },
+  { value: 'admin', label: 'Admin', hint: 'Manages people, products and all workflows.' },
 ]
 type ExperienceModeChoice = 'basic' | 'expert'
 const EXPERIENCE_MODES: { value: ExperienceModeChoice; label: string; hint: string }[] = [
@@ -73,15 +69,6 @@ function RolePicker({ value, onChange, label, disabled, title }: {
     </Select>
   )
 }
-const roleOf = (u: { role?: Role; admin: boolean; can_create: boolean; can_edit: boolean }): Role => (
-  u.role ?? (u.admin ? 'admin' : u.can_create ? 'creator' : u.can_edit ? 'editor' : 'viewer')
-)
-const roleFields = (r: Role): Pick<AdminUserWrite, 'role' | 'admin' | 'can_create' | 'can_edit'> => ({
-  role: r,
-  admin: r === 'admin',
-  can_create: r === 'admin' || r === 'creator',
-  can_edit: r !== 'viewer',
-})
 
 const CREATABLE_PRODUCTS = ['agentworks', 'work']
 const productLabel = (id: string) => isProductSurface(id) ? PRODUCT_SURFACE_LABELS[id] : id === 'finance' ? 'Finance' : id
@@ -129,7 +116,7 @@ const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false 
     const q = query.trim().toLowerCase()
     return q ? sorted.filter(u => `${u.username} ${u.email || ''}`.toLowerCase().includes(q)) : sorted
   }, [sorted, query])
-  const accessible = (u: AdminUser, role: Role) => role === 'admin' || role === 'creator' && u.products.length === 0 ? products : u.products
+  const accessible = (u: AdminUser, role: Role) => role === 'admin' || u.products.length === 0 ? products : u.products
   const copyAdminRequest = async (u: AdminUser) => {
     try {
       await navigator.clipboard.writeText(`Manage the AgentWorks account ${u.username}${u.email ? ` (${u.email})` : ''}, user_id ${u.id}. Use the admin MCP tools to inspect its access and AI usage, then help me update its detailed settings. Use the currently available admin MCP tools for access, password resets, deletion, AI usage, token limits and model restrictions. Keep unrelated settings unchanged.`)
@@ -152,16 +139,16 @@ const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false 
         : <div className="space-y-3">
           <div className="relative max-w-sm"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search people" aria-label="Search people" className="h-8 pl-8 text-sm" /></div>
           <ul className="divide-y divide-border rounded-lg border border-border">{shown.map(u => {
-            const role = roleOf(u), isMe = u.id === me?.id, busy = busyId === u.id, open = expanded === u.id && !vaultOnly
+            const role = u.role, isMe = u.id === me?.id, busy = busyId === u.id, open = expanded === u.id && !vaultOnly
             const apps = accessible(u, role)
-            const create = role === 'admin' ? products.filter(p => CREATABLE_PRODUCTS.includes(p)) : (u.create_products ?? (role === 'creator' ? apps.filter(p => CREATABLE_PRODUCTS.includes(p)) : [])).filter(p => apps.includes(p))
+            const create = role === 'admin' ? products.filter(p => CREATABLE_PRODUCTS.includes(p)) : (u.create_products ?? apps.filter(p => CREATABLE_PRODUCTS.includes(p))).filter(p => apps.includes(p))
             const extras = [u.crew_reviewer && 'Project reviewer', u.vault_reader && 'Vault audit'].filter(Boolean)
             return <li key={u.id} className={u.disabled ? 'opacity-60' : ''}>
               <Button type="button" variant="ghost" disabled={vaultOnly} onClick={() => setExpanded(open ? null : u.id)} aria-expanded={open} aria-label={`${open ? 'Close' : 'Details for'} ${u.username}`}
                 className="h-auto w-full justify-start gap-3 rounded-none px-3 py-3 text-left font-normal hover:bg-muted/40 disabled:cursor-default disabled:opacity-100">
                 {!vaultOnly && (open ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />)}
                 <Avatar name={u.username} {...u} className="h-7 w-7 text-xs" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{u.username}{isMe && <span className="ml-1 text-[11px] text-muted-foreground">(you)</span>}</span><span className="block truncate text-xs text-muted-foreground">{u.email || signInLabel(u)}</span></span>
-                <span className="hidden max-w-[35%] truncate text-xs text-muted-foreground sm:block">{role === 'admin' || role === 'creator' && !u.products.length ? 'All products' : apps.filter(p => products.includes(p)).map(productLabel).join(', ') || 'No additional products'}</span>
+                <span className="hidden max-w-[35%] truncate text-xs text-muted-foreground sm:block">{role === 'admin' || !u.products.length ? 'All products' : apps.filter(p => products.includes(p)).map(productLabel).join(', ') || 'No additional products'}</span>
                 <Badge variant="secondary">{ROLES.find(r => r.value === role)?.label}</Badge>
                 {(u.experience_mode === 'basic' || u.experience_mode === 'standard') && <Badge variant="outline" className="hidden sm:inline-flex">Basic</Badge>}
                 {(u.experience_mode === 'expert' || u.experience_mode === 'developer') && <Badge variant="outline" className="hidden sm:inline-flex">Expert</Badge>}
@@ -169,7 +156,7 @@ const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false 
               </Button>
               {open && <div className="space-y-4 border-t border-border bg-muted/10 p-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">Role<RolePicker value={role} label={`Role for ${u.username}`} disabled={busy || isMe && role === 'admin'} title={isMe && role === 'admin' ? 'You cannot remove your own admin access' : undefined} onChange={next => { void run(u.id, roleFields(next)) }} /></label>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">Role<RolePicker value={role} label={`Role for ${u.username}`} disabled={busy || isMe && role === 'admin'} title={isMe && role === 'admin' ? 'You cannot remove your own admin access' : undefined} onChange={next => { void run(u.id, { role: next }) }} /></label>
                   <label className="flex items-center gap-2 text-xs text-muted-foreground">Profile<ExperienceModePicker value={experienceModeOf(u)} label={`Profile mode for ${u.username}`} disabled={busy} onChange={next => { void run(u.id, { experience_mode: next }) }} /></label>
                   {!isMe && <Button size="sm" variant="outline" disabled={busy} onClick={() => { void run(u.id, { disabled: !u.disabled }) }}>{u.disabled ? 'Enable account' : 'Disable account'}</Button>}
                   <Button size="sm" variant="ghost" className="sm:ml-auto" onClick={() => { void copyAdminRequest(u) }}><Copy className="mr-1.5 h-3.5 w-3.5" />{copied === u.id ? 'Copied' : 'Copy admin request'}</Button>

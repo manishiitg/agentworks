@@ -26,10 +26,10 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"alex","role":"creator","products":["work"]},
-		{"id":"priya","username":"priya","role":"creator","products":["work"]},
-		{"id":"sam","username":"sam","role":"creator","products":["work"]},
-		{"id":"outsider","username":"outsider","role":"creator","products":["work"]}
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]},
+		{"id":"sam","username":"sam","role":"member","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"member","products":["work"]}
 	]}`)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-proj", OwnerID: "owner", ProjectID: "pair-proj"}); err != nil {
 		t.Fatal(err)
@@ -395,9 +395,9 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"alex","role":"creator","products":["work"]},
-		{"id":"priya","username":"priya","role":"creator","products":["work"]},
-		{"id":"sam","username":"sam","role":"creator","products":["work"]}
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]},
+		{"id":"sam","username":"sam","role":"member","products":["work"]}
 	]}`)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-priv", OwnerID: "owner", ProjectID: "pair-priv"}); err != nil {
 		t.Fatal(err)
@@ -534,9 +534,9 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"alex","role":"creator","products":["work"]},
-		{"id":"priya","username":"priya","role":"creator","products":["work"]},
-		{"id":"sam","username":"sam","role":"creator","products":["work"]}
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]},
+		{"id":"sam","username":"sam","role":"member","products":["work"]}
 	]}`)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-keep", OwnerID: "owner", ProjectID: "pair-keep"}); err != nil {
 		t.Fatal(err)
@@ -704,8 +704,8 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"alex","role":"creator","products":["work"]},
-		{"id":"priya","username":"priya","role":"creator","products":["work"]}
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]}
 	]}`)
 
 	macRows := append(localRows,
@@ -759,9 +759,9 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"alex","role":"creator","products":["work"]},
-		{"id":"priya","username":"priya","role":"creator","products":["work"]},
-		{"id":"sam","username":"sam","role":"creator","products":["work"]}
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]},
+		{"id":"sam","username":"sam","role":"member","products":["work"]}
 	]}`)
 	now := time.Now().UTC()
 	project := crewTeam{

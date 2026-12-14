@@ -217,7 +217,7 @@ func TestProjectVaultInventoryIncompleteOnlyOnLookupFailure(t *testing.T) {
 func TestProjectVaultServerCrewRolesAndLogOnChange(t *testing.T) {
 	f := newServerCrewVaultTestFixture(t)
 	t.Setenv("AUTH_SECRET", "crew-vault-panel-test-secret-0123456789abcdef")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work","mcp-gateway"]},{"id":"ann","username":"ann","role":"editor","products":["work","mcp-gateway"]},{"id":"cara","username":"cara","role":"editor","products":["work","mcp-gateway"]},{"id":"zed","username":"zed","role":"editor","products":["work","mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work","mcp-gateway"]},{"id":"ann","username":"ann","role":"member","products":["work","mcp-gateway"]},{"id":"cara","username":"cara","role":"member","products":["work","mcp-gateway"]},{"id":"zed","username":"zed","role":"member","products":["work","mcp-gateway"]}]}`)
 	claimsCtx := func(id string) context.Context {
 		return context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: id})
 	}

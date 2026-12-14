@@ -61,29 +61,26 @@ func TestAdminOnlyProductsAreHiddenAndRejectedForMembers(t *testing.T) {
 	}
 }
 
-func TestProductsAvailableToAllAugmentReadOnlyAccounts(t *testing.T) {
+func TestProductsAvailableToAllAugmentNarrowedMembers(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL", " work ")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"reader","username":"reader","can_create":false,"products":["agentworks"]},
-		{"id":"new-reader","username":"new-reader","can_create":false,"products":[]}
+		{"id":"reader","username":"reader","role":"member","products":["agentworks"]}
 	]}`)
 
-	for _, userID := range []string{"reader", "new-reader"} {
-		claims := &UserClaims{UserID: userID, Username: userID}
-		if !userAllowedProduct(claims, "work") {
-			t.Fatalf("%s should receive deployment-wide Work access", userID)
-		}
-		products, ok := productAccessResponseFields(claims)["allowed_products"].([]string)
-		hasWork := false
-		for _, product := range products {
-			hasWork = hasWork || product == "work"
-		}
-		if !ok || !hasWork {
-			t.Fatalf("%s frontend products = %v, want Work", userID, products)
-		}
+	claims := &UserClaims{UserID: "reader", Username: "reader"}
+	if !userAllowedProduct(claims, "work") {
+		t.Fatal("a member narrowed to other products should receive deployment-wide Work access")
 	}
-	if userAllowedProduct(&UserClaims{UserID: "new-reader", Username: "new-reader"}, "example-product") {
+	products, ok := productAccessResponseFields(claims)["allowed_products"].([]string)
+	hasWork := false
+	for _, product := range products {
+		hasWork = hasWork || product == "work"
+	}
+	if !ok || !hasWork {
+		t.Fatalf("frontend products = %v, want Work", products)
+	}
+	if userAllowedProduct(claims, "example-product") {
 		t.Fatal("deployment-wide Work access must not unlock unrelated products")
 	}
 }
@@ -172,9 +169,9 @@ func TestSharedServicesAreAvailableToEveryAccount(t *testing.T) {
 	t.Setenv("AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL", "")
 	t.Setenv("AGENTWORKS_ADMIN_ONLY_PRODUCT_SURFACES", "bullpen,knowledgebase,mcp-gateway")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"member","username":"member","role":"viewer","products":["agentworks"]},
-		{"id":"empty","username":"empty","role":"viewer","products":[]},
-		{"id":"disabled","username":"disabled","role":"viewer","disabled":true,"products":[]}
+		{"id":"member","username":"member","role":"member","products":["agentworks"]},
+		{"id":"empty","username":"empty","role":"member","products":[]},
+		{"id":"disabled","username":"disabled","role":"member","disabled":true,"products":[]}
 	]}`)
 	for _, id := range []string{"member", "empty"} {
 		claims := &UserClaims{UserID: id, Username: id}
@@ -197,7 +194,7 @@ func TestSharedServicesAreAvailableToEveryAccount(t *testing.T) {
 				t.Fatalf("route identity must not gain shared service %s", product)
 			}
 		}
-		if userAllowedProduct(claims, "work") || userAllowedProduct(claims, "example-product") {
+		if id == "member" && (userAllowedProduct(claims, "work") || userAllowedProduct(claims, "example-product")) {
 			t.Fatal("shared-service access must not widen other products")
 		}
 	}

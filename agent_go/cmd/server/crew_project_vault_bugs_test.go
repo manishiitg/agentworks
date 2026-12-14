@@ -46,7 +46,7 @@ func newServerCrewVaultTestFixture(t *testing.T) *serverCrewVaultTestFixture {
 	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
 	token := strings.Repeat("v", 32)
 	t.Setenv("CAPLAYER_SERVICE_TOKEN", token)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"ann","username":"ann","role":"editor","products":["work"]},{"id":"cara","username":"cara","role":"editor","products":["work"]},{"id":"zed","username":"zed","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"ann","username":"ann","role":"member","products":["work"]},{"id":"cara","username":"cara","role":"member","products":["work"]},{"id":"zed","username":"zed","role":"member","products":["work"]}]}`)
 
 	const (
 		projectID  = "srv-proj-1"
@@ -791,7 +791,7 @@ func TestServerCrewPinnedCodeSessionAndBridgeOwnAppResolution(t *testing.T) {
 // Users, bots, webhooks, and non-owner-originated agent messages stay strictly blocked.
 func TestPersonOwnVaultTurnMatrixAndAgentMessageOrigin(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]}]}`)
 	ownerCtx := personContext("owner")
 	schedCtx := context.WithValue(ownerCtx, scheduledCrewChatDeliveryKey{}, true)
 	ownMsgCtx := withOwnerOriginatedAgentMessage(ownerCtx)

@@ -75,7 +75,7 @@ func newProjectToolsFixture(t *testing.T) *externalToolsFixture {
 	t.Helper()
 	tokenTestSetup(t)
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator","products":["agentworks","work"]},{"id":"other","role":"creator","products":["agentworks","work"]},{"id":"reader","role":"viewer","products":["agentworks","work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["agentworks","work"]},{"id":"other","role":"member","products":["agentworks","work"]},{"id":"reader","role":"member","products":["agentworks","work"]}]}`)
 	f.api.logger = loggerv2.NewNoop()
 	f.write(t, "Workflow/source/workflow.json", `{"schema_version":1,"id":"source","label":"Shared Goal","created_by":"other","access":{"owners":["other"],"readers":["owner"]}}`)
 	f.write(t, "Workflow/source/planning/plan.json", `{"steps":[]}`)
@@ -339,8 +339,8 @@ func TestProjectCreateRejectsChangedRetryAndCallerSubstitution(t *testing.T) {
 			t.Fatal("accepted invalid Crew spec")
 		}
 	}
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"viewer","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","create_products":[],"products":["work"]}]}`)
 	if _, err := tool.exec(t.Context(), projectCreateTestArgs("crew", "revoked")); err == nil {
-		t.Fatal("retained creator bypassed current role")
+		t.Fatal("retained creator bypassed the current create permission")
 	}
 }

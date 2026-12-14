@@ -20,7 +20,7 @@ import (
 // Everything runs through the real handlers; only the headless browser's render is replaced.
 func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"member","role":"editor","products":["work"]},{"id":"outsider","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"member","role":"member","products":["work"]},{"id":"outsider","role":"member","products":["work"]}]}`)
 	if err := writeCrewTeam(crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}}); err != nil {
 		t.Fatal(err)
 	}

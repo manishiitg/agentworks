@@ -16,22 +16,21 @@ a platform administrator.
 
 ## Roles at a glance
 
-The admin UI offers four account roles. These are combinations of permission
-flags, not a `role` claim stored in a JWT.
+Every account has one of two roles (owner decision 2026-12-14, #7974):
 
-| Account role | `admin` | `can_create` | `can_edit` | Meaning |
-|---|---|---|---|---|
-| Platform administrator (Admin in the UI) | true | true | true | Manages users, product access and shared integrations; owner access to all workflows |
-| Member | false | true | true | Creates workflows; edits workflows they own |
-| Contributor | false | false | true | Edits assigned workflows they own; cannot create or duplicate workflows |
-| Read-only | false | false | false | Views, chats and runs workflows shared with them; cannot author workflows |
+| Account role | Meaning |
+|---|---|
+| Admin | Manages people, product access and shared integrations; owner access to all workflows |
+| Member | Creates and owns their own projects and workflows and works in what is shared with them |
+
+An admin may narrow a member with a product list (`products`) and a create
+list (`create_products`). The former creator, editor and viewer roles became
+member in a one-off migration (`[USER_ROLE] event=role_migrated`).
 
 Workflow sharing has only **Owner**, **Reader**, and **No access**. Owner allows
 edit, run, share and delete; Reader allows chat, run, trigger, stop and inspect.
-There is no separate workflow editor role. An account with `can_edit=false`
-remains a reader even if its ID appears in the owners list. Platform admins
-have owner access regardless of the workflow sharing lists. Product access
-and any additional workflow allowlist are checked separately.
+Platform admins have owner access regardless of the workflow sharing lists.
+Product access and any additional workflow allowlist are checked separately.
 
 Read-only sessions can submit a requested improvement through
 `submit_workflow_suggestion`. It creates a durable owner-review item without
@@ -44,22 +43,16 @@ See PLAT-330.
 Two places a permission can live, nothing else.
 
 **On the account** (AgentWorks user record): one `role` per account —
-`admin`, `creator`, `editor`, or `viewer`.
+`admin` or `member`.
 - `admin` manages users, sets product access, and can open any workflow.
   The first admin is named in config, never inferred.
-- `creator` creates workflows and projects and owns what they create.
-- `editor` may own and edit explicitly assigned workflows but cannot
-  create or duplicate workflows.
-- `viewer` is read-only.
-- The legacy `admin`/`can_create`/`can_edit` booleans stay as fallback for
-  records that predate roles (admin, then can_create, then can_edit, else
-  viewer) and are dual-written on every admin save. `role` wins when set.
+- `member` creates workflows and projects and owns what they create.
 - `products: ["agentworks", "video-studio", ...]`. Which product surfaces the
-  user may open. A creator with the list absent gets all products; an
-  editor or viewer with it absent gets none.
+  user may open. A member with the list absent gets all products.
+- `create_products`: when present, the products a member may create in.
 
 **On the workflow** (`Workflow/<folder>/workflow.json`, `access` block),
-using the same words as the account roles:
+using sharing words:
 - `owners: [user_id, ...]`. The creator is the first owner. Owners edit, run,
   share, transfer, delete.
 - `editors: [user_id, ...]`. Edit and run, but cannot share.
@@ -69,9 +62,7 @@ using the same words as the account roles:
   shell writes. Added either by an owner (sharing) or by an admin (assigning
   a specific workflow to a user).
 
-Effective access is the lesser of the account role and the manifest grant:
-a Viewer account is never more than a reader even when listed as owner or
-editor. `/api/auth/me` reports the global tier plus the resolved
+`/api/auth/me` reports the global tier plus the resolved
 per-workflow map; clients gate workflow actions on the map.
 
 Builder and Run are the presentation of workflow access, not a second authority

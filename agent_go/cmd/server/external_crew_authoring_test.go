@@ -72,7 +72,7 @@ func TestExternalCrewAuthoringRoundTrip(t *testing.T) {
 	ensureProjectStateRoot(t)
 	env := newTriggerLinkEnv(t)
 	env.api.agentProfiles = env.svc.registry
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"other","username":"other","can_create":true},{"id":"viewer","username":"viewer","role":"viewer","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"other","username":"other","can_create":true}]}`)
 	owner, other := crewWriter("owner"), crewWriter("other")
 
 	create := map[string]any{
@@ -241,17 +241,15 @@ func TestExternalCrewAuthoringAccess(t *testing.T) {
 	ensureProjectStateRoot(t)
 	env := newTriggerLinkEnv(t)
 	env.api.agentProfiles = env.svc.registry
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"other","username":"other","can_create":true},{"id":"viewer","username":"viewer","role":"viewer","products":["work"]},{"id":"editor","username":"editor","can_create":false,"can_edit":true,"products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"other","username":"other","can_create":true},{"id":"narrowed","username":"narrowed","role":"member","create_products":["agentworks"],"products":["work"]}]}`)
 	spec := map[string]any{"name": "Probe"}
 
-	if code, out := externalCrewRequest(t, env, crewWriter("viewer"), "create_crew", spec); code != 403 {
-		t.Fatalf("read-only account create = %d %v", code, out)
-	}
-	// "can create" is the one switch for new workflows, Relays and Crews: an editor without it makes no Crew (server A).
-	if code, out := externalCrewRequest(t, env, crewWriter("editor"), "create_crew", spec); code != 403 {
+	// The create permission (PLAT-767) is the one switch for new workflows and Crews: a member an admin kept from
+	// creating Crews makes none.
+	if code, out := externalCrewRequest(t, env, crewWriter("narrowed"), "create_crew", spec); code != 403 {
 		t.Fatalf("an account without the create permission created a Crew = %d %v", code, out)
 	}
-	if code, _ := externalCrewRequest(t, env, crewWriter("editor"), "import_crew", map[string]any{"spec": spec}); code != 403 {
+	if code, _ := externalCrewRequest(t, env, crewWriter("narrowed"), "import_crew", map[string]any{"spec": spec}); code != 403 {
 		t.Fatalf("an account without the create permission imported a Crew, got %d", code)
 	}
 	bounded := &UserClaims{UserID: "owner", AccessToken: &accesstokens.Token{Scopes: []string{"crews:write"}, CrewIDs: []string{"beta"}}}

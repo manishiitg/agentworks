@@ -169,15 +169,15 @@ func TestProviderAccountsCostSplitMasksHiddenWork(t *testing.T) {
 	}
 }
 
-// LOW 7: share targets list people the caller already sees in share
-// dialogs, and read-only accounts only for admins.
-func TestProviderAccountsShareTargetsHideReadOnlyPeople(t *testing.T) {
+// LOW 7: share targets list the people the caller already sees in share
+// dialogs: enabled accounts, the caller marked self.
+func TestProviderAccountsShareTargetsListEnabledPeople(t *testing.T) {
 	env := newProviderAccountsEnv(t, "")
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"admin","username":"admin","admin":true,"can_create":true,"products":[]},
 		{"id":"alice","username":"alice","can_create":true,"products":[]},
 		{"id":"bob","username":"bob","can_create":true,"products":[]},
-		{"id":"viewer","username":"viewer","role":"viewer","products":[]},
+		{"id":"carol","username":"carol","role":"member","products":[]},
 		{"id":"gone","username":"gone","can_create":true,"disabled":true,"products":[]}]}`)
 	names := func(user string) string {
 		w := env.do(t, env.api.handleProviderShareTargets, http.MethodGet, "/", user, nil, nil)
@@ -201,11 +201,8 @@ func TestProviderAccountsShareTargetsHideReadOnlyPeople(t *testing.T) {
 		}
 		return strings.Join(ids, ",")
 	}
-	if got := names("alice"); strings.Contains(got, "viewer") || strings.Contains(got, "gone") || strings.Contains(got, "alice") || !strings.Contains(got, "bob") {
+	if got := names("alice"); got != "admin,bob,carol" {
 		t.Fatalf("member share targets: %s", got)
-	}
-	if got := names("admin"); !strings.Contains(got, "viewer") {
-		t.Fatalf("admin share targets: %s", got)
 	}
 }
 

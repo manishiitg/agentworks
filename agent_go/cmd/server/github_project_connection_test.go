@@ -43,7 +43,7 @@ func TestGitHubProjectSelectionDoesNotChangeOtherProject(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"creator","products":["work","mcp-gateway"]},{"id":"bob","username":"bob","role":"creator","products":["work","mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"member","products":["work","mcp-gateway"]},{"id":"bob","username":"bob","role":"member","products":["work","mcp-gateway"]}]}`)
 	mock := githubProjectFixture(t)
 	second := registerTestCrew(t, "github-second", "alice", true)
 	mock.files[second+"/product.json"] = `{"schema_version":1,"product":"work","id":"crew-github-second","title":"Second"}`

@@ -8,12 +8,12 @@ resets and account deletion.
 ```json
 {"name":"users","arguments":{"action":"list"}}
 {"name":"users","arguments":{"action":"get","user_id":"user-example"}}
-{"name":"users","arguments":{"action":"update","user_id":"user-example","role":"creator","products":["work"],"create_products":["work"],"request_id":"access-example-1"}}
+{"name":"users","arguments":{"action":"update","user_id":"user-example","role":"member","products":["work"],"create_products":["work"],"request_id":"access-example-1"}}
 ```
 
 AgentBridge, Brain and Vault are available to every account on servers that run them. `shared_products` lists these services; `products` lists the remaining assignable products. Changing a person’s product list never revokes shared-service access. Brain folder roles, Vault grants, private accounts and agent publication still govern their resources.
 
-Use IDs from list. Role IDs are the app's existing values; Builder/Run behavior
+Use IDs from list. Roles are `admin` and `member`; Builder/Run behavior
 still follows the same product access. Updates also support `disabled`,
 `crew_reviewer` and `vault_reader`. Omitted fields are unchanged; an empty
 `create_products` allows creation in none, and `clear_create_products: true`

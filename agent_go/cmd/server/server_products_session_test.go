@@ -19,7 +19,7 @@ func TestServerProductBrowserSessionPurposeAndRevocation(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("AGENT_PRODUCTS", "llm-gateway")
 	t.Setenv("AGENTWORKS_ENABLED_PRODUCT_SURFACES", "llm-gateway")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"admin","products":["llm-gateway"]},{"id":"bob","username":"bob","role":"viewer","products":["work"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"admin","products":["llm-gateway"]},{"id":"bob","username":"bob","role":"member","products":["work"]}]}`)
 	calls := 0
 	forwardedAdmin := ""
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +160,7 @@ func TestServerProductBrowserSessionPurposeAndRevocation(t *testing.T) {
 	if calls != before {
 		t.Fatal("rejected session reached private service")
 	}
-	*directory = `{"users":[{"id":"alice","username":"alice","role":"viewer","products":["llm-gateway"]}]}`
+	*directory = `{"users":[{"id":"alice","username":"alice","role":"member","products":["llm-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	if w := request("GET", "/api/server-products/llm-gateway/admin/audit", "", cookie, nil); w.Code != 403 {
 		t.Fatal("revoked role retained")
@@ -168,7 +168,7 @@ func TestServerProductBrowserSessionPurposeAndRevocation(t *testing.T) {
 	if w := request("GET", "/api/server-products/llm-gateway/models", "", cookie, nil); w.Code != 200 || forwardedAdmin != "" {
 		t.Fatal("read-only account retained admin assertion")
 	}
-	*directory = `{"users":[{"id":"alice","username":"alice","role":"viewer","products":["work"]}]}`
+	*directory = `{"users":[{"id":"alice","username":"alice","role":"member","products":["work"]}]}`
 	invalidateUserDirectoryCache()
 	if w := request("GET", "/api/server-products/llm-gateway/models", "", cookie, nil); w.Code != 403 {
 		t.Fatal("revoked product retained")

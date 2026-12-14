@@ -13,7 +13,7 @@ import (
 func TestCrewTeamMonitorSelfDeviceStaysOwnerOnly(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"member","username":"member","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"member","username":"member","role":"member","products":["work"]}]}`)
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member", Where: "mac", MacPair: "pair"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"main": true}, "member": {"helper": true, "private": false}})}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)

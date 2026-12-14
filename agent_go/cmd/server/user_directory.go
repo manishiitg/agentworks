@@ -32,18 +32,16 @@ import (
 // the directory on startup (password hashed at import), after which it can be
 // dropped from the environment.
 //
-// A record answers the two account-level questions no single workflow can:
-// may this person create workflows (CanCreate), may they edit workflows that
-// explicitly grant ownership (CanEdit), and may this person manage other
-// accounts (Admin). Products lists
-// which product surfaces the account may open. Everything else — who owns
-// which workflow — lives on the workflow itself (phase 3 of the design).
+// A record answers the account-level questions no single workflow can: is this
+// person an admin (everything, user management) or a member (creates and owns
+// their own work), which product surfaces may they open (Products) and create
+// in (CreateProducts). Everything else — who owns which workflow — lives on
+// the workflow itself (phase 3 of the design).
 //
 // How it plugs into the existing permission machinery: workflowAccessForIdentity
-// consults the directory first and maps Admin → owner, CanEdit → write,
-// otherwise → read, so every existing enforcement point (PLAT-262's runtime
-// read-only gates, requireWorkflowWriteAccess, list filtering) keys off the
-// directory with no change of its own. Identities with NO record keep
+// consults the directory first and maps admin → owner, member → write, so
+// every existing enforcement point (requireWorkflowWriteAccess, list
+// filtering) keys off the directory with no change of its own. Identities with NO record keep
 // today's behavior exactly (env tiers / permissive default), so a
 // deployment that never writes this file is unaffected.
 
@@ -60,26 +58,17 @@ type UserRecord struct {
 	// accounts.
 	PasswordHash string   `json:"password_hash,omitempty"`
 	SSO          *UserSSO `json:"sso,omitempty"`
-	Admin        bool     `json:"admin"`
-	CanCreate    bool     `json:"can_create"`
-	// CanEdit is optional for backward compatibility. When absent, it follows
-	// CanCreate, preserving the original admin/member/read-only roles. An
-	// explicit true with CanCreate=false is a contributor: they may own/edit a
-	// shared workflow but cannot create another one.
-	CanEdit *bool `json:"can_edit,omitempty"`
-	// Role is the standardized account role: admin, creator, editor, or
-	// viewer. It wins over Admin/CanCreate/CanEdit when present; those stay
-	// as fallback for records that predate roles and are dual-written on
-	// every admin save so older servers keep working during rollout.
+	// Role is the account role: admin or member (owner, 14 Dec, #7974). See roleForRecord.
 	Role string `json:"role,omitempty"`
-	// Products the account may open. Meaning depends on the account: an
-	// admin ignores it (all products), a member with an empty list gets all
-	// products, a read-only user with an empty list gets none.
+	// Admin is read only by the one-off role migration (migratedUserRole): a record saved before roles were
+	// stamped. Every save clears it; delete it with the migration.
+	Admin bool `json:"admin,omitempty"`
+	// Products the account may open: an admin ignores it (all products), a
+	// member with an empty list gets all products, a list narrows a member to it.
 	Products []string `json:"products"`
 	// CreateProducts is the per-product create permission (PLAT-767): the products in which this account may create
-	// workflows, Relays, Crews, Code projects and the like. Absent: a creator creates in every product it may open,
-	// an editor or viewer in none. Present (even empty): exactly these, for a creator or an editor; a viewer never
-	// creates and an admin always may.
+	// workflows, Crews, Code projects and the like. Absent: a member creates in every product it may open. Present
+	// (even empty): exactly these for a member; an admin always may.
 	CreateProducts *[]string `json:"create_products,omitempty"`
 	// CrewReviewer is a permission on top of the role: the account may review
 	// every Crew project's cost, chats and files, read-only, with each view
@@ -252,6 +241,8 @@ func saveUserDirectory(dir *userDirectory) error {
 		if dir.Users[i].Products == nil {
 			dir.Users[i].Products = []string{}
 		}
+		// One-off role migration (#7974): the save persists what roleForRecord read.
+		applyRoleToRecord(&dir.Users[i], roleForRecord(&dir.Users[i]))
 	}
 	if err := userDirectoryStore.Save(context.Background(), dir); err != nil {
 		return err
@@ -420,8 +411,10 @@ func validateDirectoryCredentials(username, password string) *UserRecord {
 type UserAccess struct {
 	// Known is false when the identity has no directory record; every
 	// other field is then the legacy/compat answer, not a directory one.
-	Known     bool
-	Admin     bool
+	Known bool
+	Admin bool
+	// CanCreate and CanEdit are true for every account (admin or member); they are false only for a caller that is
+	// not a person account (a bot route), which may neither create nor change anything.
 	CanCreate bool
 	CanEdit   bool
 	Disabled  bool
@@ -433,25 +426,19 @@ type UserAccess struct {
 	// otherwise (all products).
 	Products           []string
 	ProductsRestricted bool
-	// CreateProducts: see UserRecord.CreateProducts; nil follows the role.
+	// CreateProducts: see UserRecord.CreateProducts; nil follows CanCreate.
 	CreateProducts []string
 }
 
 // CanCreateIn reports whether the account may create in a product ("agentworks" for workflows, "work" for
-// Crews, ...). It is the one create check: the role says whether the account creates at all, CreateProducts
-// narrows (or, for an editor, grants) it per product (PLAT-767).
+// Crews, ...). It is the one create check: an admin always may, a member may unless an admin narrowed it with
+// CreateProducts (PLAT-767).
 func (acc UserAccess) CanCreateIn(product string) bool {
-	if acc.Disabled {
+	if acc.Disabled || !acc.CanCreate {
 		return false
 	}
-	if acc.Admin {
+	if acc.Admin || acc.CreateProducts == nil {
 		return true
-	}
-	if acc.CreateProducts == nil {
-		return acc.CanCreate
-	}
-	if !acc.CanCreate && !acc.CanEdit {
-		return false
 	}
 	product = strings.ToLower(strings.TrimSpace(product))
 	for _, allowed := range acc.CreateProducts {
@@ -462,38 +449,25 @@ func (acc UserAccess) CanCreateIn(product string) bool {
 	return false
 }
 
-// Standardized account roles. Exactly one applies per account:
+// Account roles (owner, 14 Dec, #7974). Exactly one applies per account:
 //   - admin: everything, all products, all workflows, user management.
-//   - creator: create workflows, edit assigned ones, full products.
-//   - editor: edit assigned workflows, no creation.
-//   - viewer: read-only, sees only assigned products/workflows.
+//   - member: creates and owns their own projects and workflows and works in what is shared with them. A Products or
+//     CreateProducts list an admin set narrows what they open or create in.
 const (
-	UserRoleAdmin   = "admin"
-	UserRoleCreator = "creator"
-	UserRoleEditor  = "editor"
-	UserRoleViewer  = "viewer"
+	UserRoleAdmin  = "admin"
+	UserRoleMember = "member"
 )
 
 func normalizeUserRole(role string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case UserRoleAdmin:
-		return UserRoleAdmin, true
-	case UserRoleCreator:
-		return UserRoleCreator, true
-	case UserRoleEditor:
-		return UserRoleEditor, true
-	case UserRoleViewer:
-		return UserRoleViewer, true
+	switch role = strings.ToLower(strings.TrimSpace(role)); role {
+	case UserRoleAdmin, UserRoleMember:
+		return role, true
 	default:
 		return "", false
 	}
 }
 
-// roleForRecord returns the record's standardized role. An explicit valid
-// role wins; otherwise the legacy booleans map onto the closest role
-// (admin, then can_create, then can_edit, else viewer). The exotic legacy
-// combo can_create without can_edit maps to creator — creation implies the
-// edit rights its own workflows need.
+// roleForRecord returns the record's role: its stamped admin or member, else the one-off migration's answer.
 func roleForRecord(rec *UserRecord) string {
 	if rec == nil {
 		return ""
@@ -501,55 +475,40 @@ func roleForRecord(rec *UserRecord) string {
 	if role, ok := normalizeUserRole(rec.Role); ok {
 		return role
 	}
-	switch {
-	case rec.Admin:
-		return UserRoleAdmin
-	case rec.CanCreate:
-		return UserRoleCreator
-	case rec.CanEdit != nil && *rec.CanEdit:
-		return UserRoleEditor
-	default:
-		return UserRoleViewer
-	}
+	return migratedUserRole(rec)
 }
 
-// applyRoleToRecord stamps a role and dual-writes the legacy booleans so
-// older servers (and older UI builds) keep enforcing the same access.
+// migratedUserRole is the one-off migration to two roles (owner, 14 Dec, #7974; delete it, with UserRecord.Admin,
+// once every server has saved its user directory since): a record stamped creator, editor or viewer, or saved
+// before roles with only the old flags, reads as member; a role-less record flagged admin stays admin. Applied to
+// every read; saveUserDirectory persists it.
+func migratedUserRole(rec *UserRecord) string {
+	from := strings.ToLower(strings.TrimSpace(rec.Role))
+	if from == "" {
+		if rec.Admin {
+			return UserRoleAdmin
+		}
+		from = "legacy_flags"
+	}
+	logOnChangeEvery("user_role_migrated:"+rec.ID, logOnChangeSteady, "[USER_ROLE] event=role_migrated user=%s from=%s to=%s", rec.ID, from, UserRoleMember)
+	return UserRoleMember
+}
+
+// applyRoleToRecord stamps a role.
 func applyRoleToRecord(rec *UserRecord, role string) {
-	rec.Role = role
-	rec.Admin = role == UserRoleAdmin
-	rec.CanCreate = role == UserRoleAdmin || role == UserRoleCreator
-	canEdit := role != UserRoleViewer
-	rec.CanEdit = &canEdit
+	rec.Role, rec.Admin = role, false
 }
 
 func accessForRecord(rec *UserRecord) UserAccess {
-	var canEdit, canCreate, admin bool
-	switch roleForRecord(rec) {
-	case UserRoleAdmin:
-		admin, canCreate, canEdit = true, true, true
-	case UserRoleCreator:
-		canCreate, canEdit = true, true
-	case UserRoleEditor:
-		canEdit = true
-	}
-	acc := UserAccess{Known: true, Admin: admin, CanCreate: canCreate, CanEdit: canEdit, Disabled: rec.Disabled, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader}
+	admin := roleForRecord(rec) == UserRoleAdmin
+	acc := UserAccess{Known: true, Admin: admin, CanCreate: true, CanEdit: true, Disabled: rec.Disabled, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader}
 	if rec.CreateProducts != nil {
 		acc.CreateProducts = append([]string{}, (*rec.CreateProducts)...)
 	}
-	switch {
-	case acc.Admin:
-		acc.ProductsRestricted = false
-	case len(rec.Products) > 0:
+	// An admin opens every product; a member too, unless an admin gave them a list.
+	if !admin && len(rec.Products) > 0 {
 		acc.ProductsRestricted = true
 		acc.Products = append([]string(nil), rec.Products...)
-	case acc.CanCreate:
-		// Creators with no explicit list open every product.
-		acc.ProductsRestricted = false
-	default:
-		// Editors and viewers with nothing assigned: no products at all.
-		acc.ProductsRestricted = true
-		acc.Products = []string{}
 	}
 	return acc
 }
@@ -697,15 +656,20 @@ func bootstrapUserDirectory(ctx context.Context) {
 			log.Printf("[USERS] bootstrap: cannot hash password for %s: %v", hu.Username, err)
 			continue
 		}
-		rec := UserRecord{ID: hu.UserID, Username: hu.Username, PasswordHash: hash, CanCreate: true, Products: []string{}, CreatedAt: now, UpdatedAt: now}
-		rec.Admin = isConfiguredAdmin(&rec)
+		rec := UserRecord{ID: hu.UserID, Username: hu.Username, PasswordHash: hash, Products: []string{}, CreatedAt: now, UpdatedAt: now}
+		role := UserRoleMember
+		if isConfiguredAdmin(&rec) {
+			role = UserRoleAdmin
+		}
+		applyRoleToRecord(&rec, role)
 		dir.Users = append(dir.Users, rec)
 		changed = true
-		log.Printf("[USERS] bootstrap: imported %s from AUTH_USERS (admin=%v)", hu.Username, rec.Admin)
+		log.Printf("[USERS] bootstrap: imported %s from AUTH_USERS (role=%s)", hu.Username, role)
 	}
 	for i := range dir.Users {
-		if !dir.Users[i].Admin && isConfiguredAdmin(&dir.Users[i]) {
-			dir.Users[i].Admin = true
+		// ADMIN_USERS promotes only a record with no stamped role, as before roles: an admin's later demotion stands.
+		if strings.TrimSpace(dir.Users[i].Role) == "" && !dir.Users[i].Admin && isConfiguredAdmin(&dir.Users[i]) {
+			applyRoleToRecord(&dir.Users[i], UserRoleAdmin)
 			dir.Users[i].UpdatedAt = now
 			changed = true
 			log.Printf("[USERS] bootstrap: %s is an admin per ADMIN_USERS", dir.Users[i].Username)
@@ -802,8 +766,11 @@ func ensureDirectoryUserForExternal(userID string, ext *ExternalUser) *UserRecor
 	if !configuredAdmin && !publicNetworkExternalSignup(ext) {
 		return nil
 	}
-	rec.Admin = configuredAdmin
-	rec.CanCreate = rec.Admin
+	role := UserRoleMember
+	if configuredAdmin {
+		role = UserRoleAdmin
+	}
+	applyRoleToRecord(&rec, role)
 	if publicNetworkExternalSignup(ext) {
 		rec.Products = []string{"bullpen"}
 	}
@@ -812,7 +779,7 @@ func ensureDirectoryUserForExternal(userID string, ext *ExternalUser) *UserRecor
 		log.Printf("[USERS] cannot record SSO user %s: %v", ext.Username, err)
 		return nil
 	}
-	log.Printf("[USERS] external_account_created user_id=%s provider=%s admin=%v", rec.ID, ext.Provider, rec.Admin)
+	log.Printf("[USERS] external_account_created user_id=%s provider=%s role=%s", rec.ID, ext.Provider, role)
 	return dir.byID(userID)
 }
 
@@ -821,16 +788,14 @@ func ensureDirectoryUserForExternal(userID string, ext *ExternalUser) *UserRecor
 // userAdminView is what the admin page sees; never the hash.
 type userAdminView struct {
 	userAvatarFields
-	ID          string   `json:"id"`
-	Username    string   `json:"username"`
-	Email       string   `json:"email,omitempty"`
-	Provider    string   `json:"provider"`
-	HasPassword bool     `json:"has_password"`
-	Admin       bool     `json:"admin"`
-	CanCreate   bool     `json:"can_create"`
-	CanEdit     bool     `json:"can_edit"`
-	Role        string   `json:"role"`
-	Products    []string `json:"products"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	Email       string `json:"email,omitempty"`
+	Provider    string `json:"provider"`
+	HasPassword bool   `json:"has_password"`
+	// Role is admin or member.
+	Role     string   `json:"role"`
+	Products []string `json:"products"`
 	// CreateProducts is the per-product create list; null follows the role (PLAT-767).
 	CreateProducts *[]string `json:"create_products"`
 	CrewReviewer   bool      `json:"crew_reviewer"`
@@ -857,13 +822,12 @@ func viewOf(rec UserRecord) userAdminView {
 	if products == nil {
 		products = []string{}
 	}
-	acc := accessForRecord(&rec)
 	expMode, _ := normalizeExperienceMode(rec.ExperienceMode)
 	return userAdminView{userAvatarFields: avatarFieldsFor(rec.ID, ""),
 		ID: rec.ID, Username: rec.Username, Email: rec.Email, Provider: provider,
-		HasPassword: rec.PasswordHash != "", Admin: acc.Admin, CanCreate: acc.CanCreate, CanEdit: acc.CanEdit,
-		Role:     roleForRecord(&rec),
-		Products: products, CreateProducts: rec.CreateProducts, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader, Disabled: rec.Disabled, ExperienceMode: expMode, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+		HasPassword: rec.PasswordHash != "",
+		Role:        roleForRecord(&rec),
+		Products:    products, CreateProducts: rec.CreateProducts, CrewReviewer: rec.CrewReviewer, VaultReader: rec.VaultReader, Disabled: rec.Disabled, ExperienceMode: expMode, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
 		Invited:              rec.PasswordHash == "" && rec.SSO == nil && rec.Email != "",
 		TokenLimits:          rec.TokenLimits.normalized(),
 		AccountTokenLimits:   normalizedAccountTokenLimits(rec.AccountTokenLimits),
@@ -953,14 +917,12 @@ func (api *StreamingAPI) handleAdminListUsers(w http.ResponseWriter, r *http.Req
 // userWriteRequest is the body for create and update. Pointer fields are
 // "unchanged" when absent on update.
 type userWriteRequest struct {
-	Username  string    `json:"username"`
-	Email     *string   `json:"email"`
-	Password  *string   `json:"password"`
-	Admin     *bool     `json:"admin"`
-	CanCreate *bool     `json:"can_create"`
-	CanEdit   *bool     `json:"can_edit"`
-	Role      *string   `json:"role"`
-	Products  *[]string `json:"products"`
+	Username string  `json:"username"`
+	Email    *string `json:"email"`
+	Password *string `json:"password"`
+	// Role is admin or member.
+	Role     *string   `json:"role"`
+	Products *[]string `json:"products"`
 	// CreateProducts sets the per-product create list when present; ClearCreateProducts returns it to the role's
 	// default (JSON null cannot be told apart from absent).
 	CreateProducts      *[]string `json:"create_products"`
@@ -981,29 +943,14 @@ type userWriteRequest struct {
 	AccountAllowedModels map[string][]string `json:"account_allowed_models"`
 }
 
-// applyRoleWrite stamps a requested role after validating it. An explicit
-// role wins over any legacy booleans in the same request.
+// applyRoleWrite stamps a requested role after validating it; no role leaves it unchanged.
 func applyRoleWrite(rec *UserRecord, req userWriteRequest) error {
 	if req.Role == nil {
-		if req.Admin != nil {
-			rec.Admin = *req.Admin
-		}
-		if req.CanCreate != nil {
-			rec.CanCreate = *req.CanCreate
-		}
-		if req.CanEdit != nil {
-			rec.CanEdit = req.CanEdit
-		}
-		// A legacy-boolean write clears any stamped role so the booleans
-		// stay authoritative for the record they describe.
-		if req.Admin != nil || req.CanCreate != nil || req.CanEdit != nil {
-			rec.Role = ""
-		}
 		return nil
 	}
 	role, ok := normalizeUserRole(*req.Role)
 	if !ok {
-		return fmt.Errorf("role must be one of admin, creator, editor, viewer")
+		return fmt.Errorf("role must be admin or member")
 	}
 	applyRoleToRecord(rec, role)
 	return nil
@@ -1089,11 +1036,10 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	// An admin cannot lock themselves out: no removing their own admin
 	// flag or disabling their own account. Another admin can. A role
 	// change away from admin counts as removing the flag.
-	selfDemotion := req.Admin != nil && !*req.Admin
+	selfDemotion := false
 	if req.Role != nil {
-		if role, ok := normalizeUserRole(*req.Role); !ok || role != UserRoleAdmin {
-			selfDemotion = true
-		}
+		role, ok := normalizeUserRole(*req.Role)
+		selfDemotion = !ok || role != UserRoleAdmin
 	}
 	if rec.ID == callerID {
 		if selfDemotion || (req.Disabled != nil && *req.Disabled) {

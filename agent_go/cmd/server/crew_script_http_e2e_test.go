@@ -74,7 +74,7 @@ func checkSharedCrewScriptHTTP(t *testing.T, googleScope string) {
 	previous := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", previous) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"},{"id":"runner","username":"runner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"runner","username":"runner","role":"member"}]}`)
 	registerTestCrew(t, "script-http", "owner", true)
 	// #4545: a Run person opens a project through its owner's bot, not its share flag.
 	shareCrewBotForTest(t, "Crew/script-http", "runner")

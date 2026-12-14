@@ -207,7 +207,7 @@ func TestExternalCrewExecutionOverMCP(t *testing.T) {
 	// One name per job: the retired grouped name is refused, not aliased.
 	crewCapabilityHTTP(t, f, crewWriter("owner"), "crew_execution", map[string]any{"action": "list"}, 404)
 	// Attached workflow dispatch keeps the external connection's target ceilings.
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work","agentworks"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work","agentworks"]}]}`)
 	f.api.scheduler = NewSchedulerService(f.api)
 	f.write(t, "Workflow/visible/workflow.json", `{"id":"visible","label":"Visible","created_by":"owner","access":{"owners":["owner"]}}`)
 	f.write(t, "Workflow/hidden/workflow.json", `{"id":"hidden","label":"Hidden","created_by":"owner","access":{"owners":["owner"]}}`)

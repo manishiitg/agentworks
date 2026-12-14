@@ -29,7 +29,7 @@ func TestCrewChatUploadUsesCallerFolder(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]},{"id":"runner","role":"viewer","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]},{"id":"runner","role":"member","products":["work"]}]}`)
 	shareCrewBotForTest(t, externalCommandCrewRoot, "other", "runner")
 	image, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOS8AAAAASUVORK5CYII=")
 	if err != nil {
@@ -270,7 +270,7 @@ func TestCrewUploadIsReachableFromTheTurnAndTheChat(t *testing.T) {
 // plan answers nobody without access; one person's chunks are not another's.
 func TestCrewChunkedUploadUsesTheSameChecksAndWriter(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
 	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
 	data := make([]byte, 12<<20) // over the 10 MiB form and 11 MiB content limits
 	if _, err := rand.Read(data); err != nil {
@@ -378,7 +378,7 @@ func TestCrewChatUploadMacRelayed(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
 	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
 
 	const project = "team"

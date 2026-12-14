@@ -59,7 +59,7 @@ func TestSharedWhatsAppControlsRequireCurrentBuilder(t *testing.T) {
 			} else {
 				f = newExternalToolsFixture(t)
 			}
-			withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["agentworks","work"]},{"id":"reader","role":"viewer","products":["agentworks","work"]},{"id":"foreign","role":"editor","products":["agentworks","work"]}]}`)
+			withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["agentworks","work"]},{"id":"reader","role":"member","products":["agentworks","work"]},{"id":"foreign","role":"member","products":["agentworks","work"]}]}`)
 			for _, action := range []string{"whatsapp_status", "whatsapp_routing", "whatsapp_unpair"} {
 				for _, user := range []string{"owner", "reader", "foreign"} {
 					req := httptest.NewRequest(http.MethodPost, "/api/external/call", nil)

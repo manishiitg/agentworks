@@ -148,7 +148,7 @@ func TestExternalCrewLinksOverMCPAndAssetAccess(t *testing.T) {
 		}
 	}
 	reader.AccessToken.FileGuard = nil
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["code"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["code"]}]}`)
 	for _, raw := range []string{preview, download} {
 		if w := serve(reader, raw, "read", "GET", ""); w.Code != 403 && w.Code != 404 {
 			t.Fatalf("removed Crew product = %d", w.Code)

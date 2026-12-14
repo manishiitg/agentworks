@@ -38,7 +38,7 @@ func newTeamTestFixture(t *testing.T) *teamTestFixture {
 	t.Cleanup(server.Close)
 	t.Setenv("WORKSPACE_API_URL", server.URL)
 	t.Setenv("WORKSPACE_FILE_STATE_DIR", t.TempDir())
-	withMemoryUserDirectory(t, `{"users":[{"id":"leader","username":"leader","email":"leader@example.com","role":"creator"},{"id":"first","username":"first","role":"editor"},{"id":"second","username":"second","email":"second@example.com","role":"editor"},{"id":"observer","username":"observer","role":"viewer"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"leader","username":"leader","email":"leader@example.com","role":"member"},{"id":"first","username":"first","role":"member"},{"id":"second","username":"second","email":"second@example.com","role":"member"},{"id":"observer","username":"observer","role":"member"}]}`)
 	if e := os.MkdirAll(filepath.Join(root, teamTestRoot, "planning"), 0755); e != nil {
 		t.Fatal(e)
 	}

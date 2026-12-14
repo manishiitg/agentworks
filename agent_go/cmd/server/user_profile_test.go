@@ -9,7 +9,7 @@ import (
 
 func TestUserProfileExperienceModeSelfServiceAndAuthMe(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	saved := withMemoryUserDirectory(t, `{"users":[{"id":"u-alice","username":"alice","email":"alice@example.com","role":"creator","can_create":true,"products":["work"]}]}`)
+	saved := withMemoryUserDirectory(t, `{"users":[{"id":"u-alice","username":"alice","email":"alice@example.com","role":"member","can_create":true,"products":["work"]}]}`)
 	api := &StreamingAPI{}
 	claims := &UserClaims{UserID: "u-alice", Username: "alice", Email: "alice@example.com"}
 
@@ -89,7 +89,7 @@ func TestUserProfileExperienceModeSelfServiceAndAuthMe(t *testing.T) {
 
 func TestAdminUpdateUserExperienceMode(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"u-admin","username":"boss","email":"boss@example.com","role":"admin","admin":true,"can_create":true},{"id":"u-member","username":"alex","email":"alex@example.com","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"u-admin","username":"boss","email":"boss@example.com","role":"admin","admin":true,"can_create":true},{"id":"u-member","username":"alex","email":"alex@example.com","role":"member","products":["work"]}]}`)
 	api := &StreamingAPI{}
 	adminClaims := &UserClaims{UserID: "u-admin", Username: "boss"}
 
