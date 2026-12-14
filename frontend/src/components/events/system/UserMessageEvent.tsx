@@ -5,6 +5,8 @@ import { askAIDisplayText, hasAskAIMessage } from '../../../utils/askAIMessage'
 import { PlainMarkdown } from '../../ui/PlainMarkdown'
 import { DeliveryTick } from './DeliveryTick'
 import { AgentInboxMessage, agentInboxMessage } from '../../AgentInboxMessage'
+import { catchUpRequest } from '../../../products/work/catchUpDraft'
+import { CatchUpRequestCard } from '../../../products/work/CatchUpRequestCard'
 
 interface UserMessageEventDisplayProps {
   event: UserMessageEvent
@@ -95,6 +97,9 @@ export const UserMessageEventDisplay: React.FC<UserMessageEventDisplayProps> = (
       </div>
     )
   }
+
+  const catchUp = catchUpRequest(content)
+  if (catchUp) return <CatchUpRequestCard {...catchUp} sessionId={event.session_id} sentAt={typeof event.timestamp === 'string' ? event.timestamp : undefined} />
 
   if (hasAskAIMessage(content)) {
     const shown = askAIDisplayText(content)
