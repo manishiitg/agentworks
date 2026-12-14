@@ -8,7 +8,7 @@ import (
 )
 
 // The project is the privacy line, not the agent (owner, 14 Dec, #7878). An online project with more than one person
-// in it (co-owners, Users or an active linked Team) is a Team project: every agent, app and workflow in it is Team,
+// in it (co-owners, Users, an active linked Team or a company Team with people) is a Team project: every agent, app and workflow in it is Team,
 // with no Private switch. An online project with only its owner is that person's own space: only they see it.
 
 const (
@@ -31,7 +31,7 @@ func onlineProjectSpace(project string) string {
 		}
 	}
 	space := onlineSpaceMine
-	if rec, ok := crewOwnerRecord(project); ok && len(rec.CoOwners)+len(rec.Users) > 0 {
+	if rec, ok := crewOwnerRecord(project); ok && (len(rec.CoOwners)+len(rec.Users) > 0 || len(crewCompanyTeamUserIDs(rec)) > 0) {
 		space = onlineSpaceTeam
 	} else if len(crewTeamsJoinedByRecord(project)) > 0 {
 		space = onlineSpaceTeam

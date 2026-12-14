@@ -66,6 +66,7 @@ export interface CrewPeoplePerson {
   owner?: boolean;
   role: "owner" | "co_owner" | "member";
   user_id: string;
+  via_team?: string;
   you?: boolean;
 }
 export interface CrewPeopleAction {
@@ -102,6 +103,7 @@ export interface CrewPeopleView {
 }
 export interface CrewPeopleTeam {
   can_remove?: boolean;
+  company?: boolean;
   invited?: number;
   name: string;
   owner: string;

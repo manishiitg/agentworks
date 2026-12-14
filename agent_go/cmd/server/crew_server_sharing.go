@@ -49,6 +49,11 @@ func crewServerProjectAudiencePeople(project string) []string {
 			add(id)
 		}
 	}
+	if rec, ok := crewOwnerRecord(project); ok {
+		for _, id := range crewCompanyTeamUserIDs(rec) {
+			add(id)
+		}
+	}
 	return out
 }
 

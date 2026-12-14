@@ -91,6 +91,9 @@ type projectOwnerRecord struct {
 	// 25 Nov: "co-owners can always change everything... we should define a user role for this type of user who have
 	// limited permission"; crew_setup_lock.go). Only the main owner adds or removes them.
 	Users []string `json:"users,omitempty"`
+	// CompanyTeams are the company Teams (company_teams.go, #8127) in a server project's People: everyone in each is a
+	// Member, read live from the Team, never copied per person. Server-controlled like CoOwners and Users.
+	CompanyTeams []string `json:"company_teams,omitempty"`
 	// UserLockedPaths are, per user, the extra project paths the owner locked besides the instructions, skills and settings.
 	UserLockedPaths map[string][]string `json:"user_locked_paths,omitempty"`
 	// LegacySetupLocked is the 24 Nov co-owner switch that Users replaced. load turns each entry into a User; remove the
@@ -479,6 +482,55 @@ func (r *projectOwnerRegistry) RemoveUser(product, folder, userID string) (chang
 		return true, nil
 	})
 	return changed, err
+}
+
+// SetCompanyTeam adds (on) or removes a company Team from a registered project's People. Returns whether it changed.
+func (r *projectOwnerRegistry) SetCompanyTeam(product, folder, teamID string, on bool) (changed bool, err error) {
+	teamID = strings.TrimSpace(teamID)
+	if teamID == "" {
+		return false, errors.New("a company Team needs an id")
+	}
+	err = r.modify(func(projects map[string]projectOwnerRecord) (bool, error) {
+		key := projectOwnerKey(product, folder)
+		current, exists := projects[key]
+		if !exists {
+			return false, fmt.Errorf("%s is not registered", key)
+		}
+		if slices.Contains(current.CompanyTeams, teamID) == on {
+			return false, nil
+		}
+		if on {
+			current.CompanyTeams = append(slices.Clone(current.CompanyTeams), teamID)
+		} else {
+			current.CompanyTeams = slices.DeleteFunc(slices.Clone(current.CompanyTeams), func(id string) bool { return id == teamID })
+			if len(current.CompanyTeams) == 0 {
+				current.CompanyTeams = nil
+			}
+		}
+		projects[key] = current
+		changed = true
+		return true, nil
+	})
+	return changed, err
+}
+
+// DropCompanyTeam takes a deleted company Team out of every project's People and returns those projects as they were.
+func (r *projectOwnerRegistry) DropCompanyTeam(teamID string) (had []projectOwnerRecord, err error) {
+	err = r.modify(func(projects map[string]projectOwnerRecord) (bool, error) {
+		for key, rec := range projects {
+			if !slices.Contains(rec.CompanyTeams, teamID) {
+				continue
+			}
+			had = append(had, rec)
+			rec.CompanyTeams = slices.DeleteFunc(slices.Clone(rec.CompanyTeams), func(id string) bool { return id == teamID })
+			if len(rec.CompanyTeams) == 0 {
+				rec.CompanyTeams = nil
+			}
+			projects[key] = rec
+		}
+		return len(had) > 0, nil
+	})
+	return had, err
 }
 
 // SetUserLockedPaths replaces the extra locked paths of one current User.

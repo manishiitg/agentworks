@@ -216,6 +216,8 @@ type CrewPeoplePerson struct {
 	Actions []CrewPeopleAction `json:"actions,omitempty"`
 	// LockedPaths are the extra files this Member can't change (online projects; shown to the owner and co-owners).
 	LockedPaths []string `json:"locked_paths,omitempty"`
+	// ViaTeam is the Team a Member is here through, for the row's tag (not set for someone added directly).
+	ViaTeam string `json:"via_team,omitempty"`
 }
 
 // CrewPeopleAction is one item of a People row's menu: the level it sends and its label.
@@ -234,6 +236,8 @@ type CrewPeopleTeam struct {
 	// Invited are the Team's open invites: not Members of the project until they accept (#7981).
 	Invited   int  `json:"invited,omitempty"`
 	CanRemove bool `json:"can_remove,omitempty"`
+	// Company marks a company Team (Organization › Teams, #8127) rather than a project's own Team.
+	Company bool `json:"company,omitempty"`
 }
 
 type CrewPeopleView struct {

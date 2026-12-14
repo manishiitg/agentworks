@@ -17,7 +17,7 @@ import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { openTeamSetupChat } from './teamSetupChat'
 import { openAppPage } from '../../utils/appNavigation'
 import ModalPortal from '../../components/ui/ModalPortal'
-import { answerTeamInvite, changeCrewPerson, onlineTeamTarget, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleAction, type CrewPeopleChange, type CrewPeoplePerson, type CrewPeopleView, type TeamConfirm, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
+import { answerTeamInvite, changeCrewPerson, onlineTeamTarget, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleAction, type CrewPeopleChange, type CrewPeoplePerson, type CrewPeopleTeam, type CrewPeopleView, type TeamConfirm, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
 import { TeamSyncPanel } from './TeamSyncPanel'
 import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
@@ -719,7 +719,7 @@ function PersonLine({ connection, person, activity, pending, closed, onAction, o
     <span className="min-w-0 flex-1">
       <span className="block [overflow-wrap:anywhere]">{onPerson && activity && activity.note !== 'invited'
         ? <button type="button" aria-label={`Show ${person.name}'s agents`} className="text-left font-medium hover:text-primary hover:underline" onClick={() => onPerson(person.user_id)}>{person.name}<ChevronRight aria-hidden="true" className="inline h-3 w-3" /></button>
-        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
+        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{person.via_team && <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{person.via_team}</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
       {person.note && <span className="block text-xs text-muted-foreground">{person.note}</span>}
       {/* Where they are and when (owner, 13 Nov): shown as text, not only as the dot's tooltip. */}
       {activity?.active_label && <span className="block [overflow-wrap:anywhere] text-xs text-muted-foreground">{activity.active_label}</span>}
@@ -766,17 +766,20 @@ function ProfilePhotoDialog({ connection, onClose }: { connection?: string; onCl
 }
 
 /** The "Add a person" box: find someone in the company, then ask. */
-function AddPerson({ target, pending, known, onPick }: { target: TeamTarget; pending: string; known: Set<string>; onPick: (id: string) => void }) {
+function AddPerson({ target, pending, known, onPick, teams = [], onPickTeam }: { target: TeamTarget; pending: string; known: Set<string>; onPick: (id: string) => void; teams?: CrewPeopleTeam[]; onPickTeam?: (id: string) => void }) {
   const [adding, setAdding] = useState(false)
   const [search, setSearch] = useState('')
   const [failure, setFailure] = useState('')
   const directory = useCompanyDirectory(target, adding, setFailure)
   const pick = (id: string) => { setAdding(false); setSearch(''); onPick(id) }
+  const pickTeam = (id: string) => { setAdding(false); setSearch(''); onPickTeam?.(id) }
+  // Company Teams the server offers (#8127) are listed first, so a whole Team is one pick.
+  const matching = teams.filter(team => team.name.toLowerCase().includes(search.toLowerCase()))
   return <>
-    <span className="inline-flex items-center gap-2"><button type="button" disabled={Boolean(pending)} onClick={() => setAdding(!adding)} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">+ Add a person</button></span>
+    <span className="inline-flex items-center gap-2"><button type="button" disabled={Boolean(pending)} onClick={() => setAdding(!adding)} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">{teams.length ? '+ Add a person or Team' : '+ Add a person'}</button></span>
     {adding && <div className="rounded-xl border border-border bg-popover">
-      <input aria-label="Find a person" placeholder="Find a person…" className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
-      <div className="max-h-48 overflow-auto">{directory.filter(p => !known.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p => <button key={p.id} type="button" disabled={Boolean(pending)} onClick={() => pick(p.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><Avatar {...p} name={p.username} connection={target.connection} />{shortName(p.username)}</button>)}</div>
+      <input aria-label="Find a person" placeholder={teams.length ? 'Find a person or Team…' : 'Find a person…'} className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="max-h-48 overflow-auto">{matching.map(team => <button key={team.team_id} type="button" disabled={Boolean(pending)} onClick={() => pickTeam(team.team_id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Team</span>{team.name} · {team.people} {team.people === 1 ? 'person' : 'people'}</button>)}{directory.filter(p => !known.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p => <button key={p.id} type="button" disabled={Boolean(pending)} onClick={() => pick(p.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><Avatar {...p} name={p.username} connection={target.connection} />{shortName(p.username)}</button>)}</div>
       {failure && <p role="alert" className="px-3 py-2 text-xs text-destructive">{failure}</p>}
     </div>}
   </>
@@ -828,18 +831,18 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
     {people?.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
     {/* The approved Team panel (#8102): + Add a person right under the people and Always-on agents, then the Teams. */}
-    {people?.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
+    {people?.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} teams={(people.team_choices || []).filter(item => item.company)} onPickTeam={id => void propose('', 'team_add', id)} />}
     {!!people?.teams?.length && <ul aria-label="Teams in this project" className="space-y-1.5">
       {people.teams.map(item => <li key={item.team_id} className="flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
-        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.owner}'s Team · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}{item.invited ? ` · ${item.invited} invited, not joined yet` : ''}</span></span>
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.company ? 'Company Team' : `${item.owner}'s Team`} · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}{item.invited ? ` · ${item.invited} invited, not joined yet` : ''}</span></span>
         {item.can_remove && <button type="button" aria-label={`Remove the ${item.name} Team`} disabled={Boolean(pending)} onClick={() => void propose('', 'team_remove', item.team_id)} className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
       </li>)}
     </ul>}
-    {!!people?.team_choices?.length && <div className="flex flex-wrap items-center gap-2">
+    {!!people?.team_choices?.some(item => !item.company) && <div className="flex flex-wrap items-center gap-2">
       <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
         className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
         <option value="">+ Add a Team you're in</option>
-        {people.team_choices.map(item => <option key={item.team_id} value={item.team_id}>{item.name} · {item.owner}'s Team · {item.people} {item.people === 1 ? 'person' : 'people'}</option>)}
+        {people.team_choices.filter(item => !item.company).map(item => <option key={item.team_id} value={item.team_id}>{item.name} · {item.owner}'s Team · {item.people} {item.people === 1 ? 'person' : 'people'}</option>)}
       </select>
     </div>}
     {files && <LockedFilesDialog person={files} alwaysLocked={people?.always_locked || []} saving={pending === `change:${files.user_id}`} onCancel={() => setFilesFor(undefined)} onSave={paths => { void setFiles(files.user_id, paths); setFilesFor(undefined) }} />}

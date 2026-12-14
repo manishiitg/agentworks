@@ -47,6 +47,7 @@ var flags = []Flag{
 	{Name: "native_team_join", Description: "A new Claude Code chat joins its person's Team by itself (Codex later), Team-visible by default; /agentworks private opts it out.", Issue: "#8077", Stage: StageTest},
 	{Name: "update_nudge", Description: "Mac app update nudge: the ready card comes back daily, a banner after 7 days or 3 releases behind, and a server's minimum app version.", Issue: "#8071", Stage: StageTest},
 	{Name: "team_brain", Description: "Team brain (Team notes) as a Team Context source.", Issue: "#7831", Stage: StageTest},
+	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online projects' People.", Issue: "#8127", Stage: StageTest},
 }
 
 // Ring is this installation's ring: RingTest or RingCustomer. An unset or
