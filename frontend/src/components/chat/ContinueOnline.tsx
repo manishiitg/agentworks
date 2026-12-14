@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Cloud, Loader2, X } from 'lucide-react'
 import { openOwnOnlineAgent } from '../../products/work/openOwnOnlineAgent'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
-import { teamFailure, teamRequest } from '../../products/work/teamApi'
+import { forgetOnlineProjects, teamChanged, teamFailure, teamRequest } from '../../products/work/teamApi'
 import { sendToTab } from '../../utils/agentPurposeDraft'
 
 type Line = { path: string; to?: string; status?: string; dropped?: boolean; reason?: string; by?: string }
@@ -53,6 +53,14 @@ export function ContinueOnlinePlanCard({ project, chatKey, tabId, streaming }: {
 
 function PlanCard({ project, chatKey, tabId, streaming }: { project: string; chatKey: string; tabId: string; streaming: boolean }) {
   const [plan, setPlan] = useState<ContinueOnlinePlan | null>(null)
+  const [preparing, setPreparing] = useState(false)
+  useEffect(() => {
+    const prepare = (event: Event) => {
+      if ((event as CustomEvent).detail?.tabId === tabId) setPreparing(true)
+    }
+    window.addEventListener('agentworks:continue-preparing', prepare)
+    return () => window.removeEventListener('agentworks:continue-preparing', prepare)
+  }, [tabId])
   const [editing, setEditing] = useState(false)
   const [send, setSend] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState('')
@@ -79,10 +87,16 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   // A new card appears when the agent's turn ends (it proposed); a move is followed until it finishes.
   useEffect(() => { if (!streaming) void load() }, [streaming, load])
   useEffect(() => {
-    if (plan?.status !== 'moving') return
+    if (preparing && plan) setPreparing(false)
+    if (!preparing && plan?.status !== 'moving') return
     const timer = window.setInterval(() => { if (!document.hidden) void load() }, 1500)
     return () => window.clearInterval(timer)
-  }, [plan?.status, load])
+  }, [plan?.status, preparing, load])
+  useEffect(() => {
+    if (!preparing || streaming) return
+    const timer = window.setTimeout(() => setPreparing(false), 10000)
+    return () => window.clearTimeout(timer)
+  }, [preparing, streaming])
   useEffect(() => { setEditing(false); setSend({}) }, [plan?.id])
   // The online agent asked for something: this chat's agent answers it, once, when the move started from this card.
   useEffect(() => {
@@ -92,7 +106,20 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     followed.current = id
     sendToTab(tabId, followUp)
   }, [plan?.done?.follow_up, plan?.id, tabId])
-  if (!plan) return null
+  const onlineChat = !plan?.machine && plan?.status === 'moved' && plan.done?.project && plan.done.chat_id
+    ? plan.done : undefined
+  const onlineKey = onlineChat ? onlineChat.project + ':chat:' + onlineChat.chat_id : ''
+  useEffect(() => {
+    if (!onlineKey) return
+    forgetOnlineProjects(project)
+    teamChanged(project)
+    window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: project } }))
+  }, [project, onlineKey])
+
+  if (!plan) return preparing ? <section role="status" className="mx-3 mb-2 rounded-xl border border-border bg-card p-3 text-sm">
+    <span className="flex items-center gap-2 font-semibold"><Loader2 aria-hidden className="h-4 w-4 animate-spin" />Getting ready to move…</span>
+    <p className="mt-1 text-xs text-muted-foreground">{streaming ? 'Your agent is reviewing this chat.' : 'Waiting for the move plan…'}</p>
+  </section> : null
   const act = async (action: 'move' | 'stop' | 'cancel' | 'add_key') => {
     setBusy(action); setError('')
     try {
@@ -120,7 +147,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const section = 'mt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'
   const moving = plan.status === 'moving'
   const destination = plan.machine ? `${plan.server} · ${plan.project_name}` : plan.project_name
-  const title = plan.status === 'moved' ? `Chat started in ${destination}` : moving ? `Sending to ${destination}…` : plan.status === 'failed' ? `Transfer to ${destination} stopped` : `Continue in ${destination}${plan.new_project ? ' (new)' : ''}`
+  const title = onlineChat ? 'This chat is now online.' : moving && !plan.machine ? 'Moving to the server…' : plan.status === 'moved' ? `Chat started in ${destination}` : moving ? `Sending to ${destination}…` : plan.status === 'failed' ? `Transfer to ${destination} stopped` : `Continue in ${destination}${plan.new_project ? ' (new)' : ''}`
   const showPlan = plan.status === 'proposed' || plan.status === 'failed'
   const setupKept = plan.setup.filter(line => !line.dropped).length
   const movedFiles = [
@@ -178,7 +205,13 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
         <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
       </div>}
       {plan.status === 'moved' && plan.done && <p className="mt-2 text-muted-foreground">
-        {plan.done.agent || 'The online agent'} runs in {destination}. Look for it in this project’s left menu. Only you can see it until you share it. Anything you type here now is separate.
+        {plan.done.agent || 'The online agent'} runs in {destination}. Anything you type on this Mac stays in this separate chat.
+        {onlineChat && <button type="button" className="mt-2 block rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:opacity-90"
+          onClick={() => {
+            if (!openOwnOnlineAgent(onlineChat.project, onlineKey)) {
+              window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
+            }
+          }}>Open the online chat</button>}
         {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => { followed.current = plan.id || ''; sendToTab(tabId, plan.done!.follow_up!) }}>Ask this chat's agent to answer its question</button></>}
       </p>}
       {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
