@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestExplicitNativeSkillUsesCurrentOwnedRuntimeAtDispatch(t *testing.T) {
 				workspace = "Crew/local"
 			}
 			var currentRecord map[string]any
-			var currentHistoryFile string
+			var currentHistoryFile, currentSkillRoot string
 			registry := map[string]any{}
 			for _, sid := range []string{"current", "another"} {
 				registry["work:"+sid] = map[string]any{"profile_id": "work", "session_id": sid, "workspace_path": workspace, "provider": "codex-cli"}
@@ -60,6 +61,11 @@ func TestExplicitNativeSkillUsesCurrentOwnedRuntimeAtDispatch(t *testing.T) {
 				}
 				recognitionWrite(t, filepath.Join(skillRoot, ".agents/skills/review/SKILL.md"), "---\nname: review\ndescription: Review changes\n---\nRead the diff.")
 				recognitionWrite(t, filepath.Join(skillRoot, ".agents/skills/internal/SKILL.md"), "---\nname: internal\ndescription: Internal\nuser-invocable: false\n---\nNot explicit.")
+				// Session guidance can be read by the agent, even when its author
+				// did not set user-invocable. It never gets a slash selector.
+				guideDir := filepath.Join(skillRoot, ".agents/skills/session-guide")
+				recognitionWrite(t, filepath.Join(guideDir, "SKILL.md"), "---\nname: session-guide\ndescription: Guide\n---\nAgent instructions.")
+				recognitionWrite(t, filepath.Join(guideDir, ".agentworks-managed"), "managed")
 				runtime := ChatHistoryAgentRuntime{Provider: "codex-cli", WorkshopMode: "builder", WorkspacePath: workspace, AgentSessionHandle: &mcpagent.AgentSessionHandle{Provider: llmtypes.CodingProviderSessionHandle{Provider: "codex-cli", Transport: "app-server", WorkingDir: dir, RuntimeDir: artifact, NativeSessionID: sid}}}
 				record := map[string]any{"session_id": sid, "user_id": "owner", "runtime": runtime}
 				body, _ := json.Marshal(record)
@@ -74,6 +80,7 @@ func TestExplicitNativeSkillUsesCurrentOwnedRuntimeAtDispatch(t *testing.T) {
 					t.Fatal(err)
 				}
 				if sid == "current" {
+					currentSkillRoot = skillRoot
 					currentRecord = record
 					currentHistoryFile = file
 				}
@@ -137,6 +144,29 @@ func TestExplicitNativeSkillUsesCurrentOwnedRuntimeAtDispatch(t *testing.T) {
 				if _, err := f.api.prepareRequestedSkill(request(tc.user, tc.sid), &copy, tc.sid, tc.provider); err == nil {
 					t.Fatalf("stale/foreign selection accepted: %+v", tc)
 				}
+			}
+			// Turning an existing action into a managed attachment also retires
+			// its old ID at dispatch. The guide itself must still be readable.
+			managedPath := filepath.Join(filepath.Dir(selected.Path), ".agentworks-managed")
+			recognitionWrite(t, managedPath, "managed")
+			if _, err := f.api.prepareRequestedSkill(request("owner", "current"), &req, "current", "codex-cli"); err == nil {
+				t.Fatal("managed guide accepted a stale native action ID")
+			}
+			inv, err := skills.ReadRuntimeInventory(currentSkillRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readable := false
+			for _, item := range inv.Skills {
+				if item.FolderName == "session-guide" && item.Content == "Agent instructions." {
+					readable = true
+				}
+			}
+			if !readable {
+				t.Fatal("internal guide missing from agent inventory")
+			}
+			if err := os.Remove(managedPath); err != nil {
+				t.Fatal(err)
 			}
 			// Revocation in the real prepared file must be observed again at dispatch.
 			recognitionWrite(t, selected.Path, "---\nname: review\ndescription: Review changes\nuser-invocable: false\n---\nNo longer explicit.")
