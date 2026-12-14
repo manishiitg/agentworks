@@ -150,6 +150,12 @@
     "outputPath": "src/generated/team-subdomains.ts"
   },
   {
+    "name": "workflow-state",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/workflow-state.schema.json",
+    "outputPath": "src/generated/workflow-state.ts"
+  },
+  {
     "name": "workflow-webhooks",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/workflow-webhooks.schema.json",

@@ -1,0 +1,1040 @@
+{
+  "$defs": {
+    "ActiveExecutionsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "executions": {
+          "items": {
+            "$ref": "#/$defs/ActiveWorkflowExecution"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "executions"
+      ],
+      "type": "object"
+    },
+    "ActiveWorkflowExecution": {
+      "additionalProperties": false,
+      "properties": {
+        "current_step_id": {
+          "type": "string"
+        },
+        "current_step_title": {
+          "type": "string"
+        },
+        "display_status": {
+          "type": "string"
+        },
+        "is_minimized": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "minimized_at": {
+          "type": "integer"
+        },
+        "needs_user_input": {
+          "type": "boolean"
+        },
+        "phase_id": {
+          "type": "string"
+        },
+        "phase_name": {
+          "type": "string"
+        },
+        "preset_name": {
+          "type": "string"
+        },
+        "preset_query_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "run_folder": {
+          "type": "string"
+        },
+        "runtime_state": {
+          "$ref": "#/$defs/RuntimeSnapshot"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "triggered_by": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "waiting_message": {
+          "type": "string"
+        },
+        "waiting_since": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query_id",
+        "session_id",
+        "workspace_path",
+        "triggered_by",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "RunFolderInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "metadata": {
+          "$ref": "#/$defs/RunMetadata"
+        },
+        "name": {
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/StepProgress"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "RunMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "can_resume": {
+          "type": "boolean"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "failed_step": {
+          "$ref": "#/$defs/RunMetadataFailedStep"
+        },
+        "input_preset": {
+          "type": "string"
+        },
+        "inputs_snapshot_hash": {
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/RunMetadataModels"
+        },
+        "python_agents": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RunPythonAgent"
+          },
+          "type": "object"
+        },
+        "python_asks": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RunPythonAsk"
+          },
+          "type": "object"
+        },
+        "python_evidence": {
+          "items": {
+            "$ref": "#/$defs/RunPythonEvidence"
+          },
+          "type": "array"
+        },
+        "python_resume_calls": {
+          "items": {
+            "$ref": "#/$defs/RunPythonResumeCall"
+          },
+          "type": "array"
+        },
+        "python_steps": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RunPythonStep"
+          },
+          "type": "object"
+        },
+        "recovery": {
+          "type": "object"
+        },
+        "recovery_history": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "resume_of": {
+          "type": "string"
+        },
+        "run_kind": {
+          "type": "string"
+        },
+        "schedule_id": {
+          "type": "string"
+        },
+        "source_snapshot_hash": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "trigger_label": {
+          "type": "string"
+        },
+        "trigger_source": {
+          "type": "string"
+        },
+        "triggered_by": {
+          "type": "string"
+        },
+        "updates_to": {
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "created_at",
+        "status"
+      ],
+      "type": "object"
+    },
+    "RunMetadataFailedStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "RunMetadataLLM": {
+      "additionalProperties": false,
+      "properties": {
+        "model_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunMetadataModels": {
+      "additionalProperties": false,
+      "properties": {
+        "allocation_mode": {
+          "type": "string"
+        },
+        "builder_llm": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        },
+        "execution_llm": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        },
+        "temp_override": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        },
+        "temp_override_2": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        },
+        "tier_1": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        },
+        "tier_2": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        },
+        "tier_3": {
+          "$ref": "#/$defs/RunMetadataLLM"
+        }
+      },
+      "type": "object"
+    },
+    "RunPythonAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "source_call": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "step_execution_id": {
+          "type": "string"
+        },
+        "step_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "started_at",
+        "duration_ms",
+        "status"
+      ],
+      "type": "object"
+    },
+    "RunPythonAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "answer_file": {
+          "type": "string"
+        },
+        "crew": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inbox_id": {
+          "type": "string"
+        },
+        "log_file": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "reply_message_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "crew",
+        "status"
+      ],
+      "type": "object"
+    },
+    "RunPythonEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "check",
+            "notify"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "source_call": {
+          "type": "string"
+        },
+        "step_execution_id": {
+          "type": "string"
+        },
+        "step_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "RunPythonResumeCall": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "execution_id": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "reused": {
+          "type": "boolean"
+        },
+        "source_call": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "action",
+        "reused",
+        "reason",
+        "source_call",
+        "execution_id",
+        "at"
+      ],
+      "type": "object"
+    },
+    "RunPythonStep": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "log_note": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parallel_group": {
+          "type": "string"
+        },
+        "source_call": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source_call",
+        "started_at",
+        "duration_ms",
+        "status",
+        "log_note"
+      ],
+      "type": "object"
+    },
+    "RuntimeBackgroundSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "status",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeChildSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id",
+        "status",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeForegroundSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        },
+        "can_steer": {
+          "type": "boolean"
+        },
+        "has_cancel": {
+          "type": "boolean"
+        },
+        "synthetic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy",
+        "has_cancel",
+        "can_steer",
+        "synthetic"
+      ],
+      "type": "object"
+    },
+    "RuntimeNextCard": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/RuntimeNextCardOption"
+          },
+          "type": "array"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options"
+      ],
+      "type": "object"
+    },
+    "RuntimeNextCardOption": {
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "RuntimePhase": {
+      "enum": [
+        "canceled",
+        "completed",
+        "failed",
+        "idle",
+        "running",
+        "starting",
+        "waiting"
+      ],
+      "title": "RuntimePhase",
+      "type": "string"
+    },
+    "RuntimeSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "awaiting_from": {
+          "type": "string"
+        },
+        "background_agents": {
+          "items": {
+            "$ref": "#/$defs/RuntimeBackgroundSnapshot"
+          },
+          "type": "array"
+        },
+        "background_live": {
+          "type": "boolean"
+        },
+        "child_executions": {
+          "items": {
+            "$ref": "#/$defs/RuntimeChildSnapshot"
+          },
+          "type": "array"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "foreground_turn": {
+          "$ref": "#/$defs/RuntimeForegroundSnapshot"
+        },
+        "forward_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "forward_parent": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "last_notifiable_completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "last_progress_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "next_card": {
+          "$ref": "#/$defs/RuntimeNextCard"
+        },
+        "next_card_waiting": {
+          "type": "boolean"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/RuntimePhase"
+        },
+        "raw_session_status": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "silent_completion": {
+          "type": "boolean"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "terminal_busy": {
+          "type": "boolean"
+        },
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/RuntimeTerminalSnapshot"
+          },
+          "type": "array"
+        },
+        "waiting_for_user": {
+          "type": "boolean"
+        },
+        "waiting_message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "generation",
+        "revision",
+        "phase",
+        "foreground_turn",
+        "background_live",
+        "terminal_busy",
+        "waiting_for_user",
+        "last_progress_at",
+        "started_at",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeTerminalSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "has_tmux": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "state",
+        "active",
+        "has_tmux",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "StepProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_step_indices": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "last_updated": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "total_steps": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "completed_step_indices",
+        "total_steps",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "Variable": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "schema": {
+          "type": "object"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "object",
+            "array"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "description"
+      ],
+      "type": "object"
+    },
+    "VariableGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "values"
+      ],
+      "type": "object"
+    },
+    "VariablesManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "extraction_date": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/VariableGroup"
+          },
+          "type": "array"
+        },
+        "variables": {
+          "items": {
+            "$ref": "#/$defs/Variable"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "variables",
+        "extraction_date"
+      ],
+      "type": "object"
+    },
+    "WorkflowPhase": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/WorkflowPhaseOption"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description"
+      ],
+      "type": "object"
+    },
+    "WorkflowPhaseOption": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "description",
+        "group",
+        "default"
+      ],
+      "type": "object"
+    },
+    "WorkflowWorkspaceState": {
+      "additionalProperties": false,
+      "properties": {
+        "active_executions": {
+          "items": {
+            "$ref": "#/$defs/ActiveWorkflowExecution"
+          },
+          "type": "array"
+        },
+        "default_run_folder": {
+          "type": "string"
+        },
+        "phases": {
+          "items": {
+            "$ref": "#/$defs/WorkflowPhase"
+          },
+          "type": "array"
+        },
+        "run_folders": {
+          "items": {
+            "$ref": "#/$defs/RunFolderInfo"
+          },
+          "type": "array"
+        },
+        "selected_progress": {
+          "$ref": "#/$defs/StepProgress"
+        },
+        "variables_manifest": {
+          "$ref": "#/$defs/VariablesManifest"
+        }
+      },
+      "required": [
+        "run_folders",
+        "default_run_folder",
+        "phases"
+      ],
+      "type": "object"
+    },
+    "WorkflowWorkspaceStateResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/WorkflowWorkspaceState"
+        },
+        "error": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "active_executions": {
+      "$ref": "#/$defs/ActiveExecutionsResponse"
+    },
+    "response": {
+      "$ref": "#/$defs/WorkflowWorkspaceStateResponse"
+    }
+  },
+  "required": [
+    "active_executions",
+    "response"
+  ],
+  "title": "WorkflowStateSchema",
+  "type": "object"
+}
