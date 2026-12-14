@@ -55,7 +55,29 @@ it('shows each state the server decides and opens the sign-in for Connect', asyn
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/connect', { workspace_path: 'Crew/demo', name: 'Linear' })
   expect(opened).toHaveBeenCalledWith('https://linear.example.com/authorize?x=1', '_blank', 'noopener,noreferrer')
   expect(row(host, 'Linear').textContent).toContain('Finish signing in…')
+  expect(button(row(host, 'Linear'), 'Copy Linear sign-in link')).toBeTruthy()
   opened.mockRestore()
+})
+
+it('shows a copy-link icon for Google Connect in Organization and logs without the URL', async () => {
+  const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?state=secret-google-state'
+  apiGet.mockResolvedValue(mine([{ name: 'Google', state: 'connect' }]))
+  apiPost.mockResolvedValueOnce({ data: { name: 'Google', auth_url: authUrl, connection_id: 'gmail_001' } })
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  const host = await render()
+  await act(async () => { button(row(host, 'Google'), 'Connect').click() })
+  expect(row(host, 'Google').textContent).toContain('Finish signing in…')
+  const copyBtn = button(row(host, 'Google'), 'Copy Google sign-in link')
+  expect(copyBtn).toBeTruthy()
+  await act(async () => { copyBtn.click() })
+  expect(writeText).toHaveBeenCalledWith(authUrl)
+  expect(info).toHaveBeenCalledWith('[GOOGLE_CONNECT] event=link_copied', { surface: 'organization_connections' })
+  expect(JSON.stringify(info.mock.calls)).not.toContain('secret-google-state')
+  opened.mockRestore()
+  info.mockRestore()
 })
 
 it('hides an app for this person, shows it again, and folds the list', async () => {

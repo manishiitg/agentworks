@@ -17,6 +17,7 @@ export type CompanyAppsStep = 'working' | 'signing_in'
 export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetup?: (screen: string) => boolean | void) {
   const [data, setData] = useState<PersonCompanyApps | null>(null)
   const [pending, setPending] = useState<Record<string, CompanyAppsStep>>({})
+  const [signInUrls, setSignInUrls] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const alive = useRef(true)
@@ -33,6 +34,7 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
       setData(next)
       // A sign-in that finished elsewhere shows here as soon as the server says so.
       setPending(current => Object.fromEntries(Object.entries(current).filter(([name, step]) => step === 'working' || next.apps.find(app => app.name === name)?.state !== 'connected')))
+      setSignInUrls(current => Object.fromEntries(Object.entries(current).filter(([name]) => next.apps.find(app => app.name === name)?.state !== 'connected')))
     } catch (cause) {
       // No Vault access or no project access: the apps are simply not offered here.
       console.info('[COMPANY_APPS]', { event: 'list_unavailable', workspace: workspacePath, reason: errorText(cause, 'unavailable') })
@@ -75,13 +77,17 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
   const connect = useCallback(async (app: PersonCompanyApp) => {
     setError(''); setNote('')
     setPending(current => ({ ...current, [app.name]: 'working' }))
-    const drop = () => setPending(current => { const next = { ...current }; delete next[app.name]; return next })
+    const drop = () => {
+      setPending(current => { const next = { ...current }; delete next[app.name]; return next })
+      setSignInUrls(current => { const next = { ...current }; delete next[app.name]; return next })
+    }
     try {
       const result = await companyAppsApi.connect(workspacePath, app.name)
       const signIn = safeSignInURL(result.auth_url)
       if (signIn) {
         window.open(signIn, '_blank', 'noopener,noreferrer')
         setPending(current => ({ ...current, [app.name]: 'signing_in' }))
+        setSignInUrls(current => ({ ...current, [app.name]: signIn }))
         setNote(`${app.name} sign-in opened in a new tab. Sign in, then come back here.`)
       } else {
         drop()
@@ -124,5 +130,5 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
     }
   }, [workspacePath, load, announce])
 
-  return { data, pending, error, note, connect, saveView, addVaultItem, reload: load }
+  return { data, pending, signInUrls, error, reportError: setError, note, connect, saveView, addVaultItem, reload: load }
 }

@@ -10,6 +10,7 @@ import type { WorkflowBots } from './useWorkflowBots'
 import { StatusBanner } from './StatusBanner'
 import { GoogleAccountList } from '../../../products/work/GoogleAccountList'
 import PersonalAccountsPanel from '../../integrations/PersonalAccountsPanel'
+import { SignInLinkRow, logGoogleConnectLinkCopied } from '../../integrations/SignInLinkRow'
 
 type GmailNotificationsBots = Pick<WorkflowBots,
   | 'gmailConnectionsReadOnly' | 'canRemoveGmailConnection'
@@ -115,9 +116,9 @@ export function GmailNotifications({ bots, workspacePath, tabId, signInSetup }: 
             <GoogleAccountConnect workspacePath={workspacePath || ''} canConnect={false} readOnly={readOnly} onChanged={bots.loadGmailConnections} />
           )}
           {signInUrl && (
-            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+            <div className="space-y-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
               <p role="status">{tabOpened ? 'Finish signing in with Google, then return here.' : 'Your browser blocked the sign-in tab. Open Google sign-in below.'}</p>
-              <a href={signInUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-primary underline">Open Google sign-in</a>
+              <SignInLinkRow url={signInUrl} label="Open Google sign-in" size="xs" onCopied={() => logGoogleConnectLinkCopied('gmail_notifications')} />
             </div>
           )}
           {(companyAccounts.length > 0 || hasAttachedPersonal) && (

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import type { PersonCompanyApp } from '../../api/companyApps'
 import { CompanyAppIcon } from './CompanyAppIcon'
+import { SignInCopyIconButton, logGoogleConnectLinkCopied } from './SignInLinkRow'
 import type { useCompanyApps } from './useCompanyApps'
 
 const MAX_ROWS = 6
@@ -22,7 +23,7 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
   onHidden?: () => void
   openKey: string
 }) {
-  const { data, pending, error, note, connect, saveView } = companyApps
+  const { data, pending, signInUrls, error, reportError, note, connect, saveView } = companyApps
   const [open, setOpen] = useState(() => { try { return localStorage.getItem(openKey) === '1' } catch { return false } })
   const toggle = () => {
     const next = !open
@@ -42,7 +43,19 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
     if (app.state === 'asked') return <span className="text-muted-foreground">Asked</span>
     const step = pending[app.name]
     if (step === 'working') return <span className="text-muted-foreground">Connecting…</span>
-    if (step === 'signing_in') return <span className="text-muted-foreground">Finish signing in…</span>
+    if (step === 'signing_in') return (
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
+        <span>Finish signing in…</span>
+        {signInUrls[app.name] && (
+          <SignInCopyIconButton
+            url={signInUrls[app.name]}
+            appName={app.name}
+            onCopied={() => { if (app.name.toLowerCase() === 'google') logGoogleConnectLinkCopied('organization_panel') }}
+            onCopyError={reportError}
+          />
+        )}
+      </span>
+    )
     return <button type="button" onClick={() => void connect(app)} className="rounded-md bg-primary px-2 py-0.5 font-medium text-primary-foreground hover:bg-primary/90">
       {app.state === 'sign_in_again' ? 'Sign in' : app.state === 'use_here' ? 'Use here' : app.state === 'ask_access' ? 'Ask for access' : 'Connect'}
     </button>
