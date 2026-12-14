@@ -24,9 +24,12 @@ async function refused(what, request, reason) {
   assert.match(String(answer.error.message), reason, `${what} was refused for another reason`)
 }
 
-// In a project with a Team, the Team box in the chat header holds the chat's sharing: Team or Private.
+// In a project with a Team, the Team box in the chat header holds the chat's sharing: Shared or Private. Where the server
+// has company Teams on, the shared choice reads "Shared"; elsewhere it still reads "Team" (#8127). The keys stay team / only_me.
 const shareIcon = page => page.getByTestId('team-box').filter({ visible: true }).first()
-const choice = (menu, option) => menu.getByRole('radiogroup', { name: 'Who sees this chat' }).getByRole('radio', { name: option === 'team' ? 'Team' : 'Private', exact: true })
+const choice = (menu, option) => menu.getByRole('radiogroup', { name: 'Who sees this chat' }).getByRole('radio', { name: option === 'team' ? /^(Shared|Team)$/ : 'Private', exact: option !== 'team' })
+/** The word the server's screens use for a chat teammates read. */
+const shareWord = async context => (await context.anna.api('GET', '/api/company-teams').catch(() => ({})))?.on ? 'Shared' : 'Team'
 
 async function openMenu(context, place) {
   await openChat(context, place)
@@ -61,12 +64,9 @@ async function share(context, place, ...options) {
 // Only this chat has this in it.
 const inChat = place => `from-agent-${place.id}.txt`
 
-/** This place's agent in the Team panel of Ben's screen, among Anna's agents. The panel opens on Catch up; people and
- * their agents are under their row in its People list. */
+/** This place's agent in the Team panel of Ben's screen, among Anna's agents. The panel is one list with no tabs (#8102):
+ * Catch me up, then people; a person's agents open under their row. */
 async function bensPanelRow(page, place) {
-  const tab = page.getByRole('tablist', { name: 'Team' }).getByRole('tab', { name: 'People', exact: true }).filter({ visible: true }).first()
-  await tab.waitFor()
-  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click()
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
   // People is one list (#7981): a person's row (or the always-on row) opens their agents beneath it.
   const people = page.locator('[data-testid="team-member"]').filter({ visible: true, hasText: place.id === 'online' ? /Always-on agents/ : /Anna/i }).first()
@@ -148,6 +148,21 @@ export const sharing = [
     },
   },
   {
+    // A chat a person starts in a Team project starts Shared (owner, 10 Dec), and the choice reads Shared / Private (#8127).
+    name: 'A new chat in a Team project starts Shared',
+    async run(context, place) {
+      const mine = await until('Anna\'s Team page does not list this agent', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
+      assert.ok(mine.in_team, 'A new chat in a Team project starts Private')
+      if (place.id === 'online') return // An online agent has no switch: its project decides (#7878).
+      const word = await shareWord(context)
+      const menu = await openMenu(context, place)
+      const shared = choice(menu, 'team')
+      assert.equal((await shared.innerText()).trim(), word, `The shared choice does not read "${word}"`)
+      assert.equal(await shared.getAttribute('aria-checked'), 'true', `A new chat is not ${word}`)
+      await context.page.keyboard.press('Escape')
+    },
+  },
+  {
     name: 'Team: a teammate sees it and can read it',
     async run(context, place) {
       // An agent says what it is for before it is shared; its own chat does that for a person.
@@ -215,6 +230,39 @@ export const sharing = [
       needsAddress(place)
       await openAsBen(context, place)
       await writeAsBen(context, place, `Hello from Ben in ${place.id}`)
+    },
+  },
+  {
+    // Fork to a teammate is one click on their name (no picker, note or history switch) and starts no Pair (#8145). Ben gets
+    // the copy as a pop-up from the Team monitor wherever he is (#8148), and Open it gives him the chat with its history.
+    name: 'Anna forks it to a teammate in one click; Ben opens it from the pop-up',
+    async run(context, place) {
+      needsAddress(place)
+      if (place.id === 'online') throw new Skip('An online agent is not forked')
+      const { app: page } = context.ben
+      if (!page) throw new Skip('Ben\'s app did not join the Team')
+      const copies = page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat })
+      const before = await copies.count()
+      const menu = await openMenu(context, place)
+      await menu.getByRole('button', { name: /^Fork this chat to a teammate/ }).click()
+      const dialog = context.page.getByRole('dialog', { name: /^Fork .* to a teammate$/ })
+      await dialog.waitFor()
+      for (const old of ['combobox', 'checkbox', 'textbox']) assert.equal(await dialog.getByRole(old).count(), 0, `The fork dialog still has a ${old}`)
+      await dialog.getByRole('button', { name: /^ben/i }).click()
+      await context.page.getByRole('dialog', { name: 'Fork sent' }).waitFor({ timeout: 60_000 })
+      await context.page.getByRole('dialog', { name: 'Fork sent' }).getByRole('button', { name: 'Done' }).click()
+      const row = (await team(context.anna, place)).agents.find(item => item.id === place.agentId)
+      assert.ok(!row?.pair?.active, 'Forking started a Pair')
+      const popup = page.getByRole('status', { name: 'Chat copy' })
+      await popup.waitFor({ timeout: 120_000 })
+      await page.screenshot({ path: context.file(`bens-fork-popup-${place.id}.png`) })
+      assert.match(await popup.innerText(), /sent you/, 'The pop-up does not say who sent it')
+      await popup.getByRole('button', { name: 'Open it' }).click()
+      await until('The copy is not in Ben\'s agent list', async () => await copies.count() > before, 180_000)
+      await copies.last().click()
+      const copied = page.getByTestId('chat-messages').filter({ visible: true }).first()
+      await copied.getByText(inChat(place)).first().waitFor({ timeout: 60_000 })
+      await page.screenshot({ path: context.file(`bens-fork-copy-${place.id}.png`) })
     },
   },
   {
