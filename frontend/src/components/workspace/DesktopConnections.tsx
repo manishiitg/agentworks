@@ -1,7 +1,6 @@
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { sidebarAgentSource, sidebarRows, sidebarTabScope, useRestoredSidebarTabs } from './sidebarAgentSource'
-import { SSHMachineBadge } from '../SSHMachineBadge'
 import { requestSidebarProjectAction, type SidebarProjectAction } from '../../products/work/sidebarProjectActions'
 import { sidebarAgentLists } from './sidebarAgentLists'
 import { sidebarChats } from './sidebarChats'
@@ -12,7 +11,7 @@ import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { useSidebarToolTabsStore } from '../../products/work/sidebarToolTabs'
 import { AddPreviewTabDialog } from '../../products/work/SidebarToolTabCanvas'
-import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
+import { revealSidebarTarget } from '../../utils/sidebarProjectOrder'
 import { teamSideChats } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
 import { agentsElsewhere, lastAgentsElsewhere } from '../../products/work/agentsElsewhere'
@@ -20,95 +19,45 @@ import { matchesWorkConversation, workConversationAgent, workConversationKey } f
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
-import { openAppPage, openAppProduct, useProjectsPage } from '../../utils/appNavigation'
-import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
+import { openAppProduct } from '../../utils/appNavigation'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
-import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
-import type { ProductRoute } from '../../utils/productRoutes'
 import { productRoutePath } from '../../utils/productRoutes'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
-import { useMobileViewport } from '../../hooks/useMobileViewport'
-import { openConnectedServers } from './ConnectedServersMenuItem'
-import { useProjectMenuHistoryStore, connectedWorkHistoryScope, connectedWorkOwner } from '../../stores/useProjectMenuHistoryStore'
-import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
-import { isCaptureMode } from '../../utils/captureMode'
+import { connectedWorkHistoryScope, connectedWorkOwner } from '../../stores/useProjectMenuHistoryStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { connectedLocations, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import type { DesktopConnection, DesktopProject } from '../../services/desktopConnections'
+import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
-import { macCrewStateText, type CrewLocationFields } from './macCrews'
-import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
+import { macCrewStateText } from './macCrews'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { LinkedProjectAgents, ProjectAgents } from '../../products/work/ProjectAgents'
 import { SidebarProjectWorkflows } from './SidebarProjectWorkflows'
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
-import { ArrowLeftRight, Cloud, Folder, LayoutGrid, ListPlus, Pin, Search, Server, X } from 'lucide-react'
-import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { SectionLinkPromptDialog, type SectionLinkPromptState } from './SectionLinkPromptDialog'
-import {
-  executeSectionLinkOperations,
-  linkAllProjectsInSection,
-  prepareSectionLinkCandidates,
-  prepareSectionUnlinkCandidates,
-  unlinkAllProjectsInSection,
-  type SectionProjectRef,
-} from './sectionProjectLinking'
-import { TID } from '../../testids'
+import { executeSectionLinkOperations, linkAllProjectsInSection, prepareSectionLinkCandidates, prepareSectionUnlinkCandidates, unlinkAllProjectsInSection, type SectionProjectRef } from './sectionProjectLinking'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
 import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { useChatStore } from '../../stores/useChatStore'
 import { useShallow } from 'zustand/react/shallow'
 import { takeTabPinCost, workTabPins } from '../../stores/workTabPins'
-import { isSharedProject, useMenuFilter } from './ProjectFilter'
-import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
-import { collectSidebarMenuProjects, isOpenSidebarProject } from './sidebarMenuProjects'
 import { CREW_PRODUCT } from '../../products/work/projectProduct'
 import { warmRemoteWorkSession } from '../../products/work/workSessions'
 import { prefetchRemoteChatHistory } from '../../products/work/remoteWarmup'
 import { reportClientEvent } from '../../services/clientEvents'
 import { consumeTrackedCreatedProject, hasPendingTrackedCreatedProjects } from './WorkspaceProjectsProvider'
+import { useSidebarInventory, type SidebarProject } from './useSidebarInventory'
+import { SidebarProjectDirectory } from './SidebarProjectDirectory'
+import { SidebarNavigation } from './SidebarNavigation'
 
 const MAX_PINNED_REMOTE_WARMUP = 6
 const PINNED_REMOTE_WARMUP_DELAY_MS = 400
 
-
-/** Wire DesktopProject plus navigation/Mac-relay fields and client-only selected state. */
-type SidebarProject = DesktopProject & CrewLocationFields & { selected?: boolean; shared_agents?: number }
-
-function useWorkHistory(historyScope: string) {
-  const pinned = useProjectMenuHistoryStore(state => state.pinned[historyScope])
-  const recent = useProjectMenuHistoryStore(state => state.recent[historyScope])
-  const sections = useProjectMenuHistoryStore(state => state.sections[historyScope])
-  const setPinned = useProjectMenuHistoryStore(state => state.setPinned)
-  const movePinned = useProjectMenuHistoryStore(state => state.movePinned)
-  const createSection = useProjectMenuHistoryStore(state => state.createSection)
-  const renameSection = useProjectMenuHistoryStore(state => state.renameSection)
-  const deleteSection = useProjectMenuHistoryStore(state => state.deleteSection)
-  const toggleSectionCollapsed = useProjectMenuHistoryStore(state => state.toggleSectionCollapsed)
-  const moveSection = useProjectMenuHistoryStore(state => state.moveSection)
-  const assignProjectToSection = useProjectMenuHistoryStore(state => state.assignProjectToSection)
-  return {
-    pinned,
-    recent,
-    sections,
-    canPin: Boolean(historyScope),
-    movePinned: (key: string, target: string) => movePinned(historyScope, key, target),
-    setPinned: (key: string, value: boolean) => setPinned(historyScope, key, value),
-    createSection: (name: string) => createSection(historyScope, name),
-    renameSection: (sectionId: string, name: string) => renameSection(historyScope, sectionId, name),
-    deleteSection: (sectionId: string) => deleteSection(historyScope, sectionId),
-    toggleSectionCollapsed: (sectionId: string) => toggleSectionCollapsed(historyScope, sectionId),
-    moveSection: (sectionId: string, offset: -1 | 1) => moveSection(historyScope, sectionId, offset),
-    assignProjectToSection: (key: string, sectionId: string | null) => assignProjectToSection(historyScope, key, sectionId),
-  }
-}
 type ProjectMenuProps = {
   children?: ReactNode
   top?: ReactNode
@@ -137,22 +86,11 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
   const canImportChat = useCrewAgentsStore(state => state.canImportChat)
   const canDiscoverSkills = useCrewAgentsStore(state => state.canDiscoverSkills)
   const localMode = useCapabilitiesStore(state => state.capabilities?.local_mode === true)
-  const isMobile = useMobileViewport()
-  const desktop = hasDesktopConnections()
   const menuIdentity = useSidebarIdentity()
-  const active = getRawActiveWorkspaceId()
-  const state = useConnectedWorkStore()
-  useConnectedWorkPolling(desktop)
-  // A teammate starting or stopping work on another network reaches this Mac as a note, then a sessions notice: read
-  // the networks' lists again then, not only on the minute. The store reuses a read from the last 30 s: with many
-  // local agents, sessions notices arrive constantly and each full read costs the server seconds.
-  useLiveRefetch(() => { void useConnectedWorkStore.getState().refresh() }, { kinds: ['sessions'], fallbackMs: 0, safetyMs: 0, minIntervalMs: 5_000, enabled: desktop && !directory })
-  const current = desktop && isChatIdentityCurrent(state.identity)
-  const connections: DesktopConnection[] = desktop ? connectedLocations(state) : [{ id: active, name: '', server: '' }]
-  const inventory = current ? state.inventory : {}
-  const directoryError = desktop && current ? state.error : ''
-  const historyScope = connectedWorkHistoryScope(account)
-  const { pinned, recent, sections, canPin, setPinned, movePinned, createSection, renameSection, deleteSection, toggleSectionCollapsed, moveSection, assignProjectToSection } = useWorkHistory(historyScope)
+  const model = useSidebarInventory(account, projects, directory)
+  const { active, desktop, rows, keyFor, rowsByKey, pinnedRows, pinnedKeys, resolvedSections,
+    sectionMenuOptions, sectionByProjectKey, isOpenProject, unreachable, serverLineFor, refresh } = model
+  const { canPin, setPinned, movePinned, deleteSection, assignProjectToSection } = model.history
   const [creatingSection, setCreatingSection] = useState<{ assignKey?: string } | null>(null)
   const [newSectionName, setNewSectionName] = useState('')
   const [sectionLinkPromptQueue, setSectionLinkPromptQueue] = useState<SectionLinkPromptState[]>([])
@@ -165,27 +103,6 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
     setSectionLinkPromptQueue(prev => prev.slice(1))
   }
   const [addingPreviewProjectId, setAddingPreviewProjectId] = useState<string | null>(null)
-  const [pinnedDragOver, setPinnedDragOver] = useState(false)
-  const [moreDragOver, setMoreDragOver] = useState(false)
-  const projectsPageOpen = useProjectsPage()
-  const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>(() => readSidebarViewMode(historyScope))
-  const selectSidebarMode = (next: SidebarViewMode) => {
-    setSidebarMode(next)
-    writeSidebarViewMode(historyScope, next)
-  }
-  const activeSessions = useChatStore(state => state.activeSessionsCache)
-  const [needsOnly, setNeedsOnly] = useState(false)
-  const [query, setQuery] = useState('')
-  const [tab, setTab] = useState('all')
-  const { error: filterError } = useMenuFilter(Boolean(directory))
-  // A server project shows a cloud after its name; hovering says where it runs and the person's role (#4331).
-  const unreachable = (connection: DesktopConnection) => connection.id !== 'local' && connection.id !== active && Boolean(inventory[connection.id]) && inventory[connection.id]?.status !== 'connected'
-  const serverLineFor = (project: SidebarProject, connection: DesktopConnection) => {
-    const server = connection.name || 'the server'
-    if (unreachable(connection)) return inventory[connection.id]?.status === 'sign_in' ? `Runs on ${server} · sign in to it again on the Servers page` : `Runs on ${server} · can't reach it right now`
-    const role = { owner: 'you own it', co_owner: 'you are a co-owner', user: 'you are a User' }[project.role || ''] || (project.owned_by_caller ? 'you own it' : '')
-    return `Runs on ${server}${role ? ` · ${role}` : ''}`
-  }
   const open = (project: typeof rows[number]) => {
     if (unreachable(project.connection)) {
       useChatStore.getState().addToast(`Can't reach ${project.connection.name || 'the server'} right now, so ${project.name} can't open here. Try again in a minute, or open it on its website.`, 'error')
@@ -204,61 +121,12 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
     void agentApi.deleteAgentProfileProject('work', project.id)
       .then(() => {
         useChatStore.getState().addToast(`Removed the online copy of “${project.name}”. Your Mac project is unchanged.`, 'success')
-        void state.refresh()
+        void refresh()
       })
       .catch(() => {
         useChatStore.getState().addToast('Could not remove the online copy. Try again.', 'error')
       })
   }
-  // The open project: this window's selected one, or a project on another connection opened in place (#3383).
-  const selectedWorkProjectId = useProductSurfaceStore(state => state.selectedWorkProjectId)
-  const isOpenProject = (project: SidebarProject & { connection: { id: string } }) =>
-    isOpenSidebarProject(project, active, selectedWorkProjectId)
-  // Someone else's project you only use is left out, except while it is open, so its chats stay in reach (#5012).
-  // In screenshot capture mode (?capture=1), show only the currently open project so other project names never leak.
-  const captureMode = isCaptureMode()
-  const rows = collectSidebarMenuProjects({
-    activeConnectionId: active,
-    activeProjects: projects,
-    connections,
-    inventory,
-    onlinePlaces: current ? state.onlinePlaces : [],
-    selectedWorkProjectId,
-    captureMode,
-    includeListedElsewhere: Boolean(directory),
-  })
-  const keyFor = (project: typeof rows[number]) => connectedProjectKey(project.connection.id, project.kind, project.id)
-  const sectionList = sections ?? []
-  const sectionedKeys = new Set(sectionList.flatMap(sec => sec.items))
-  const sectionByProjectKey = new Map<string, string>()
-  for (const sec of sectionList) {
-    for (const itemKey of sec.items) sectionByProjectKey.set(itemKey, sec.id)
-  }
-  const sectionMenuOptions = sectionList.map(sec => ({ id: sec.id, name: sec.name }))
-  const rowsByKey = new Map(rows.map(row => [keyFor(row), row]))
-  const resolvedSections = sectionList
-    .map(sec => ({
-      ...sec,
-      projects: sec.items.flatMap(itemKey => {
-        const row = rowsByKey.get(itemKey)
-        return row ? [row] : []
-      }),
-    }))
-    .filter(sec => !captureMode || sec.projects.length > 0)
-  const { pinnedRows, recentRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
-  // WorkspaceProjectsProvider records local visits. An SSH or online project
-  // opened in this window belongs to its own inventory, not the local list.
-  const openRow = rows.find(isOpenProject)
-  const remoteVisit = !directory && !captureMode && openRow && openRow.connection.id !== active
-    ? keyFor(openRow) : undefined
-  useEffect(() => {
-    if (remoteVisit && historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, remoteVisit)
-  }, [historyScope, remoteVisit])
-  const recentKeys = recentRows.map(keyFor).join(',')
-  useEffect(() => {
-    if (!directory && !captureMode) console.info('[LEFT_MENU] event=recent_projects', { projects: recentKeys, pinned: pinnedRows.length })
-  }, [directory, captureMode, recentKeys, pinnedRows.length])
-  const pinnedKeys = new Set(pinned ?? [])
   const toSectionProjectRef = (row: typeof rows[number]): SectionProjectRef => ({
     id: row.id,
     name: row.name,
@@ -460,453 +328,55 @@ function ProjectMenu({ children, top, projects, directory, account }: ProjectMen
       ? <ExpandableCrew key={JSON.stringify([menuIdentity, account, active, key])} account={account} projectId={project.id} connectionId={connection.id} macCopy={where === 'mac'} selected={isOpenProject(project)} initialOpen={pinnedShortcut || isOpenProject(project)}>{row}</ExpandableCrew>
       : <Fragment key={key}>{row()}</Fragment>
   }
-  if (!directory) {
-    const projectIds = new Set(rows.map(project => project.id))
-    const runningProjectIds = new Set<string>()
-    const waitingProjectIds = new Set<string>()
-    for (const session of activeSessions) {
-      if (!session.crew_project_id || !projectIds.has(session.crew_project_id)) continue
-      if (hasActiveSessionWork(session)) runningProjectIds.add(session.crew_project_id)
-      else if (runtimeNeedsUserInput(session)) waitingProjectIds.add(session.crew_project_id)
-    }
-    const sectionedRows = resolvedSections.flatMap(sec => sec.projects)
-    const threadProjects = [
-      ...(openRow ? [openRow] : []),
-      ...pinnedRows,
-      ...sectionedRows,
-      ...recentRows,
-      ...rows.filter(project => runningProjectIds.has(project.id) || waitingProjectIds.has(project.id)),
-      ...(pinnedRows.length === 0 && sectionedRows.length === 0 && recentRows.length === 0 ? rows.slice(0, 8) : []),
-    ].filter((project, index, all) => all.findIndex(other => keyFor(other) === keyFor(project)) === index).slice(0, 12)
-    const switchButtonClass = 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-    const switchToThreads = rows.length > 0 && <button type="button" data-testid={TID.SIDEBAR_THREADS_TOGGLE} onClick={() => selectSidebarMode('threads')} aria-label="Switch to Threads view" className={switchButtonClass}>
-      <ArrowLeftRight className="h-3 w-3 shrink-0" aria-hidden="true" />
-      <span>Threads</span>
-    </button>
-    const switchToProjects = <button type="button" data-testid={TID.SIDEBAR_THREADS_TOGGLE} onClick={() => selectSidebarMode('projects')} aria-label="Switch to Projects view" className={switchButtonClass}>
-      <ArrowLeftRight className="h-3 w-3 shrink-0" aria-hidden="true" />
-      <span>Projects</span>
-    </button>
-    const headerControls = isMobile ? null : switchToThreads
-    const commitNewSection = () => {
-      const id = createSection(newSectionName)
-      if (id && creatingSection?.assignKey) assignProjectToSection(creatingSection.assignKey, id)
-      setCreatingSection(null)
-      setNewSectionName('')
-    }
-    const sectionActivity = (projectsInSection: typeof rows): 'running' | 'waiting' | undefined => {
-      if (projectsInSection.some(project => runningProjectIds.has(project.id))) return 'running'
-      if (projectsInSection.some(project => waitingProjectIds.has(project.id))) return 'waiting'
-      return undefined
-    }
-    // Only activity outside the visible shortcuts belongs on All projects.
-    const hiddenMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)) && !recentRows.includes(project))
-    const moreActivity = sectionActivity(hiddenMoreRows)
-    return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
-      <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
-        {top}
-        {!isMobile && sidebarMode === 'threads' ? (
-          <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
-        ) : <>
-          {pinnedRows.length > 0 && <section
-            aria-label="Pinned projects"
-            onDragOver={event => {
-              if (!hasDraggedProject(event)) return
-              event.preventDefault()
-              event.dataTransfer.dropEffect = 'move'
-              if (!pinnedDragOver) setPinnedDragOver(true)
-            }}
-            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPinnedDragOver(false) }}
-            onDrop={event => {
-              const dropped = readDraggedProjectKey(event)
-              setPinnedDragOver(false)
-              if (!dropped) return
-              event.preventDefault()
-              setPinnedWithLinkPrompt(dropped, true)
-            }}
-            className={`mb-2.5 shrink-0 space-y-1 rounded-lg border transition-colors ${pinnedDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
-          >
-            <div className="flex items-center justify-between px-2 pb-1 pt-2">
-              <h2 className="text-xs font-medium text-muted-foreground">Pinned</h2>
-              {headerControls}
-            </div>
-            <div className="space-y-1">
-              {pinnedRows.map(project => renderProject(project, true))}
-            </div>
-          </section>}
 
-          {recentRows.length > 0 && <section aria-label="Recent projects" className="mb-2.5 shrink-0 space-y-1">
-            <div className="flex items-center justify-between px-2 pb-1 pt-2">
-              <h2 className="text-xs font-medium text-muted-foreground">Recent</h2>
-              {pinnedRows.length === 0 && headerControls}
-            </div>
-            <div className="space-y-1">
-              {recentRows.map(project => renderProject(project, false))}
-            </div>
-          </section>}
-
-          {recentRows.length === 0 && pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
-
-          {resolvedSections.map((section, index) => (
-            <SidebarSectionBlock
-              key={section.id}
-              id={section.id}
-              name={section.name}
-              count={section.projects.length}
-              collapsed={Boolean(section.collapsed)}
-              activityState={sectionActivity(section.projects)}
-              canMoveUp={index > 0}
-              canMoveDown={index < resolvedSections.length - 1}
-              onToggle={() => toggleSectionCollapsed(section.id)}
-              onRename={nextName => renameSection(section.id, nextName)}
-              onMoveUp={() => moveSection(section.id, -1)}
-              onMoveDown={() => moveSection(section.id, 1)}
-              onLinkProjects={() => linkAllInExistingSection(section)}
-              onDelete={() => requestDeleteSection(section)}
-              onDropProject={droppedKey => assignProjectWithLinkPrompt(droppedKey, section.id)}
-            >
-              {section.projects.map(project => renderProject(project, false))}
-            </SidebarSectionBlock>
-          ))}
-
-          {!isMobile && (creatingSection ? (
-            <form
-              className="mb-2 flex items-center gap-1 px-1 pt-1"
-              onSubmit={event => { event.preventDefault(); commitNewSection() }}
-              onBlur={event => {
-                if (!newSectionName.trim() && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                  setCreatingSection(null)
-                  setNewSectionName('')
-                }
-              }}
-            >
-              <input
-                type="text"
-                aria-label="New section name"
-                autoFocus
-                placeholder="Section name (e.g. Clients)"
-                value={newSectionName}
-                onChange={event => setNewSectionName(event.target.value)}
-                onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setCreatingSection(null); setNewSectionName('') } }}
-                className="h-7 min-w-0 flex-1 rounded-md border border-primary/50 bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-              <button type="submit" disabled={!newSectionName.trim()} className="h-7 shrink-0 rounded-md bg-foreground px-2.5 text-xs font-medium text-background disabled:opacity-40">Add</button>
-              <button
-                type="button"
-                aria-label="Cancel new section"
-                title="Cancel"
-                onClick={() => { setCreatingSection(null); setNewSectionName('') }}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </form>
-          ) : (
-            canPin && rows.length > 0 && (
-              <div className="mb-1 px-1 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => { setCreatingSection({}); setNewSectionName('') }}
-                  aria-label="New section"
-                  title="Create a collapsible section"
-                  className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <ListPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>New section</span>
-                </button>
-              </div>
-            )
-          ))}
-
-          {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
-          {rows.length > 0 && <section
-            aria-label="All projects"
-            onDragOver={event => {
-              if (!hasDraggedProject(event)) return
-              event.preventDefault()
-              event.dataTransfer.dropEffect = 'move'
-              if (!moreDragOver) setMoreDragOver(true)
-            }}
-            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMoreDragOver(false) }}
-            onDrop={event => {
-              const dropped = readDraggedProjectKey(event)
-              setMoreDragOver(false)
-              if (!dropped) return
-              event.preventDefault()
-              assignProjectWithLinkPrompt(dropped, null)
-              setPinned(dropped, false)
-            }}
-            className={`mb-2 shrink-0 rounded-lg border transition-colors ${moreDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
-          >
-            <div className="flex items-center justify-between gap-1 px-1 py-0.5">
-              <button
-                type="button"
-                data-theme-row="navigation"
-                aria-current={projectsPageOpen ? 'page' : undefined}
-                onClick={() => {
-                  console.info('[LEFT_MENU] event=all_projects_open', { total: rows.length, pinned: pinnedRows.length, sections: resolvedSections.length })
-                  useCompanyPageStore.getState().setOpen(false)
-                  openAppPage('/projects')
-                  window.dispatchEvent(new Event('close-app-sidebar'))
-                }}
-                className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:rounded-xl max-md:px-2.5 max-md:text-[14.5px] ${projectsPageOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'}`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5 shrink-0 max-md:h-4 max-md:w-4" aria-hidden="true" />
-                <span className="truncate">All projects</span>
-                <span className="ml-auto shrink-0 text-[11px] tabular-nums opacity-75 max-md:text-xs">{rows.length}</span>
-                {moreActivity && (
-                  <span
-                    aria-label={moreActivity === 'running' ? 'Running' : 'Needs your input'}
-                    title={moreActivity === 'running' ? 'Another project is running' : 'Another project needs your input'}
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${moreActivity === 'running' ? 'bg-info' : 'bg-[hsl(var(--warning))]'}`}
-                  />
-                )}
-              </button>
-              {recentRows.length === 0 && pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
-            </div>
-          </section>}
-
-          {rows.length === 0 && headerControls && <div className="flex justify-end px-2 pt-2">{headerControls}</div>}
-        </>}
-      </div>
-      {addingPreviewProjectId && (
-        <AddPreviewTabDialog
-          projectId={addingPreviewProjectId}
-          onClose={() => setAddingPreviewProjectId(null)}
-        />
-      )}
-      {sectionLinkPrompt && (
-        <SectionLinkPromptDialog
-          prompt={sectionLinkPrompt}
-          onClose={dismissSectionLinkPrompt}
-          onConfirmLink={async ops => {
-            const res = await executeSectionLinkOperations('link', ops)
-            if (res.succeeded.length > 0 && res.failed.length === 0) {
-              useChatStore.getState().addToast(`Linked with ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project' : 'projects'}.`, 'success')
+  if (directory) {
+    return <SidebarProjectDirectory model={model} open={open} removeOnlineCopy={removeOnlineCopy}>{children}</SidebarProjectDirectory>
+  }
+  return <SidebarNavigation model={model} top={top} renderProject={renderProject}
+    creatingSection={creatingSection} setCreatingSection={setCreatingSection}
+    newSectionName={newSectionName} setNewSectionName={setNewSectionName}
+    assignProjectWithLinkPrompt={assignProjectWithLinkPrompt} setPinnedWithLinkPrompt={setPinnedWithLinkPrompt}
+    linkAllInExistingSection={linkAllInExistingSection} requestDeleteSection={requestDeleteSection}>
+    {addingPreviewProjectId && (
+      <AddPreviewTabDialog
+        projectId={addingPreviewProjectId}
+        onClose={() => setAddingPreviewProjectId(null)}
+      />
+    )}
+    {sectionLinkPrompt && (
+      <SectionLinkPromptDialog
+        prompt={sectionLinkPrompt}
+        onClose={dismissSectionLinkPrompt}
+        onConfirmLink={async ops => {
+          const res = await executeSectionLinkOperations('link', ops)
+          if (res.succeeded.length > 0 && res.failed.length === 0) {
+            useChatStore.getState().addToast(`Linked with ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project' : 'projects'}.`, 'success')
+          }
+          return res
+        }}
+        onConfirmUnlink={async ops => {
+          const res = await executeSectionLinkOperations('unlink', ops)
+          if (res.succeeded.length > 0 && res.failed.length === 0) {
+            useChatStore.getState().addToast(`Unlinked from ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project' : 'projects'}.`, 'success')
+          }
+          return res
+        }}
+        onConfirmDelete={async unlinkAll => {
+          if (sectionLinkPrompt.kind !== 'delete') return
+          const { sectionId, sectionName, projects: secProjects } = sectionLinkPrompt
+          deleteSection(sectionId)
+          if (unlinkAll) {
+            const res = await unlinkAllProjectsInSection(secProjects, active)
+            if (res.succeeded.length > 0) {
+              useChatStore.getState().addToast(`Deleted “${sectionName}” and unlinked ${res.succeeded.length} ${res.succeeded.length === 1 ? 'pair' : 'pairs'}.`, 'success')
+            } else {
+              useChatStore.getState().addToast(`Deleted “${sectionName}”.`, 'success')
             }
-            return res
-          }}
-          onConfirmUnlink={async ops => {
-            const res = await executeSectionLinkOperations('unlink', ops)
-            if (res.succeeded.length > 0 && res.failed.length === 0) {
-              useChatStore.getState().addToast(`Unlinked from ${res.succeeded.length} ${res.succeeded.length === 1 ? 'project' : 'projects'}.`, 'success')
-            }
-            return res
-          }}
-          onConfirmDelete={async unlinkAll => {
-            if (sectionLinkPrompt.kind !== 'delete') return
-            const { sectionId, sectionName, projects: secProjects } = sectionLinkPrompt
-            deleteSection(sectionId)
-            if (unlinkAll) {
-              const res = await unlinkAllProjectsInSection(secProjects, active)
-              if (res.succeeded.length > 0) {
-                useChatStore.getState().addToast(`Deleted “${sectionName}” and unlinked ${res.succeeded.length} ${res.succeeded.length === 1 ? 'pair' : 'pairs'}.`, 'success')
-              } else {
-                useChatStore.getState().addToast(`Deleted “${sectionName}”.`, 'success')
-              }
-            }
-          }}
-        />
-      )}
-    </div>
-  }
-
-  // A simple Projects page (owner, 24 Nov: "a simplified ui… something better"): yours and shared with you, one grey
-  // line per row, no ownership chips. Tabs for easy navigation (owner, 27 Nov, approved mockup): All, Recent, Yours,
-  // Shared with you, Teams and one tab per server ("☁ <server>"); a tab with nothing in it is not shown.
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  // One row per project name among your own (owner, 24 Nov): a Mac project and its online pairs are one project to
-  // you. The row on this Mac wins, so opening it opens your Mac's copy.
-  const ownOrder = (row: typeof rows[number]) => row.connection.id === active ? 0 : 1
-  const ownByName = new Map<string, typeof rows[number]>()
-  for (const row of [...rows].filter(row => !isSharedProject(row)).sort((a, b) => ownOrder(a) - ownOrder(b))) {
-    const name = row.name.toLocaleLowerCase()
-    if (!ownByName.has(name)) ownByName.set(name, row)
-  }
-  const listed = rows.filter(row => isSharedProject(row) || ownByName.get(row.name.toLocaleLowerCase()) === row)
-  const recentOrder = new Map((recent ?? []).map((key, index) => [key, index]))
-  const byRecent = (a: typeof rows[number], b: typeof rows[number]) =>
-    (recentOrder.get(keyFor(a)) ?? Infinity) - (recentOrder.get(keyFor(b)) ?? Infinity) || a.name.localeCompare(b.name)
-  const matches = (row: typeof rows[number]) =>
-    row.name.toLocaleLowerCase().includes(normalizedQuery)
-    || (desktop && row.connection.id === 'local' ? 'this mac' : row.connection.name.toLocaleLowerCase()).includes(normalizedQuery)
-  const shown = listed.filter(matches).sort(byRecent)
-  const placeName = (connection: DesktopConnection) => connection.id === 'local' ? '' : connection.name
-  // Recent first (owner, 24 Nov): the last five opened, then everything else as yours or shared with you.
-  // Recent is what you worked on here, on this Mac (owner, 24 Nov), not projects opened on other networks.
-  const recentShown = normalizedQuery ? [] : shown.filter(row => row.connection.id === active && recentOrder.has(keyFor(row))).slice(0, 5)
-  const rest = shown.filter(row => !recentShown.includes(row))
-  const allGroups = [
-    { id: 'recent', name: 'Recent', projects: recentShown },
-    { id: 'yours', name: 'Yours', projects: rest.filter(row => !isSharedProject(row)) },
-    { id: 'shared', name: 'Shared with you', projects: rest.filter(row => isSharedProject(row)) },
-  ]
-  const recentRowsAll = listed.filter(row => row.connection.id === active && recentOrder.has(keyFor(row))).sort(byRecent).slice(0, 5)
-  // A Team project: a Mac project in a Team, or a Team's project kept on this Mac.
-  const inTeam = (row: typeof rows[number]) => Boolean(row.team_live) || (isSharedProject(row) && row.connection.id === active)
-  const tabs = [
-    { id: 'all', name: 'All', projects: listed },
-    { id: 'recent', name: 'Recent', projects: recentRowsAll },
-    { id: 'yours', name: 'Yours', projects: listed.filter(row => !isSharedProject(row)) },
-    { id: 'shared', name: 'Shared with you', projects: listed.filter(row => isSharedProject(row)) },
-    { id: 'teams', name: 'Teams', projects: listed.filter(inTeam) },
-    ...(desktop && connections.length > 1 ? [{ id: 'local', name: 'This Mac', projects: rows.filter(row => row.connection.id === 'local') }] : []),
-    // Each server's own list, its copy of a same-named project included (All shows this Mac's).
-    ...(desktop ? connections.filter(connection => connection.id !== 'local').map(connection => ({ id: `server:${connection.id}`, name: connection.name || 'Server', server: true, isMachine: connection.kind === 'ssh', projects: rows.filter(row => row.connection.id === connection.id) })) : []),
-  ].filter(item => item.id === 'all' || item.projects.length > 0)
-  const openTab = tabs.find(item => item.id === tab) ?? tabs[0]
-  const tabRows = openTab.projects.filter(matches).sort(openTab.id === 'recent' ? byRecent : (a, b) => a.name.localeCompare(b.name))
-  // A network is named as in this Mac's connections ("Example Company"), not by its host name.
-  const networkName = (value: string) => {
-    const host = value.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
-    if (!host) return ''
-    return connections.find(connection => connection.id !== 'local' && connection.server && connection.server.includes(host))?.name || value
-  }
-  const teamNetworkOf = (project: typeof rows[number]) =>
-    networkName(project.team_live?.network?.trim() || project.shared_line?.split(' · ').slice(1).find(part => /\./.test(part)) || '')
-  // A row's owner (shown as an initial and name) and its grey line, without what the open tab already says (owner,
-  // 27 Nov mockup v2): no "Team member" in Teams, no network in Teams (its heading names it) or a server's tab.
-  const lineFor = (project: typeof rows[number]) => {
-    const teams = openTab.id === 'teams'
-    // On the Mac a server project's cloud names its server (#4331), so the grey line does not repeat it.
-    const network = teams || openTab.id.startsWith('server:') ? '' : teamNetworkOf(project) || (desktop ? '' : placeName(project.connection))
-    if (isSharedProject(project)) {
-      // A Team copy on this Mac is owned by this Mac's own account ("default"); its share line names the real owner.
-      const fromLine = project.shared_line?.startsWith('Shared by ') ? project.shared_line.slice('Shared by '.length).split(' · ')[0]?.trim() : ''
-      const owner = project.owner_name?.trim()
-      const by = fromLine || (owner && owner !== 'default' ? owner : '')
-      const theirMac = project.shared_line?.includes('On their Mac') ? 'their Mac' : ''
-      // A shared project kept on this Mac is a Team copy: you joined its Team.
-      const member = !teams && (Boolean(project.team_live) || project.connection.id === active)
-      return { by, line: [member ? 'Team member' : '', theirMac, network].filter(Boolean).join(' · ') }
-    }
-    return { by: teams ? 'yours' : '', line: project.team_live && !teams ? ['Team', network].filter(Boolean).join(' · ') : network }
-  }
-  // The Teams tab groups projects under their Team: its name, where it runs, how many people and projects.
-  const teamGroups = () => {
-    const byTeam = new Map<string, { id: string; name: string; network: string; people: number; projects: typeof rows }>()
-    for (const project of tabRows) {
-      const network = teamNetworkOf(project)
-      const name = project.team_live?.name?.trim() || (network ? `Teams on ${network}` : 'Your Teams')
-      const id = `team:${name}|${network}`
-      const group = byTeam.get(id) ?? { id, name, network, people: 0, projects: [] }
-      group.people = Math.max(group.people, project.team_live?.people?.length ?? 0)
-      group.projects.push(project)
-      byTeam.set(id, group)
-    }
-    return [...byTeam.values()].map(group => ({ ...group, meta: [group.people ? `${group.people} ${group.people === 1 ? 'person' : 'people'}` : '', `${group.projects.length} ${group.projects.length === 1 ? 'project' : 'projects'}`].filter(Boolean).join(' · ') }))
-  }
-  const directoryGroups: Array<{ id: string; name: string; projects: typeof rows; network?: string; meta?: string }> =
-    openTab.id === 'all' ? allGroups : openTab.id === 'teams' ? teamGroups() : [{ id: openTab.id, name: '', projects: tabRows }]
-  // Same snapshots as the sidebar, never open a project or load its chats for a row.
-  const activityByKey = new Map<string, { waiting: boolean; working: boolean; last: number }>()
-  for (const connection of connections) {
-    const remote = current ? state.activity[connection.id] : undefined
-    const sessions = connection.id === active ? activeSessions
-      : remote?.status === 'connected' && !unreachable(connection) ? remote.sessions : []
-    for (const session of sessions) {
-      if (!session.crew_project_id) continue
-      const key = connectedProjectKey(connection.id, 'crew', session.crew_project_id)
-      const summary = activityByKey.get(key) ?? { waiting: false, working: false, last: 0 }
-      summary.waiting ||= runtimeNeedsUserInput(session)
-      summary.working ||= hasActiveSessionWork(session)
-      summary.last = Math.max(summary.last, Date.parse(session.last_activity || '') || 0)
-      activityByKey.set(key, summary)
-    }
-  }
-  const needsInput = (row: typeof rows[number]) => activityByKey.get(keyFor(row))?.waiting
-  const needsCount = directoryGroups.reduce((count, group) => count + group.projects.filter(needsInput).length, 0)
-  const groups = needsOnly
-    ? directoryGroups.map(group => ({ ...group, projects: group.projects.filter(needsInput) }))
-    : directoryGroups
-  const now = Date.now()
-  const unavailable = connections.filter(connection => connection.id !== active && inventory[connection.id]?.status && inventory[connection.id]?.status !== 'connected')
-  const loadingPlaces = connections.filter(connection => connection.id !== active && !inventory[connection.id]?.status)
-  // No projects anywhere: the welcome card above says so, so no search box or empty list (owner, 7 Dec).
-  const nothingYet = rows.length === 0 && !normalizedQuery
-  return <div aria-label="Project directory" className="space-y-4">
-    {!nothingYet && <div className="flex flex-wrap items-center gap-2">
-      <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
-        <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <input type="search" aria-label="Search projects" value={query} onChange={event => setQuery(event.target.value)} placeholder={desktop && connections.length > 1 ? 'Search projects or machines…' : 'Search projects…'} className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" />
-      </label>
-      <button type="button" aria-pressed={needsOnly} onClick={() => {
-        console.info('[PROJECTS] event=needs_filter', { enabled: !needsOnly, count: needsCount, connection: active })
-        setNeedsOnly(!needsOnly)
-      }} className="h-9 rounded-lg border border-border bg-card px-3 text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:text-primary">
-        Needs you · {needsCount}
-      </button>
-    </div>}
-    {tabs.length > 2 && <div role="tablist" aria-label="Show projects" className="-mt-1 flex gap-1 overflow-x-auto border-b border-border">
-      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={item.id === openTab.id} onClick={() => setTab(item.id)}
-        className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-t-md border border-b-0 px-2.5 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${item.id === openTab.id ? 'border-border bg-card font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
-        {'server' in item && item.server && (item.isMachine ? <Server className="h-3.5 w-3.5" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5" aria-hidden="true" />)}{item.name}<span className="text-muted-foreground">{item.projects.length}</span>
-      </button>)}
-    </div>}
-    {groups.filter(group => group.projects.length > 0).map(group => <section key={group.id} aria-label={group.name || openTab.name}>
-      {group.name && (group.meta !== undefined
-        ? <h2 className="flex min-w-0 items-center gap-2 px-1 pb-1.5 pt-1 text-sm font-semibold">
-            <span className="truncate">{group.name}</span>
-            <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground">
-              {group.network && <><Cloud className="h-3.5 w-3.5 text-primary/80" aria-hidden="true" />{group.network} · </>}{group.meta}
-            </span>
-          </h2>
-        : <h2 className="px-1 pb-1.5 text-xs font-medium text-muted-foreground">{group.name} <span>· {group.projects.length}</span></h2>)}
-      <ul className="divide-y divide-border rounded-xl border border-border bg-card text-card-foreground">
-        {group.projects.map(project => {
-          const key = keyFor(project)
-          const pinned = pinnedKeys.has(key)
-          const { by, line: detail } = lineFor(project)
-          // The same cloud as the sidebar (#4331): a server project, hover says where it runs and your role.
-          const cloud = desktop && project.connection.id !== 'local' ? serverLineFor(project, project.connection) : ''
-          const macStatus = project.where === 'mac'
-            ? [project.mac?.name || 'On a Mac', project.mac?.online === false ? 'Mac off' : macCrewStateText(project.state)].filter(Boolean).join(' · ')
-            : ''
-          const summary = activityByKey.get(key)
-          const offline = unreachable(project.connection) || project.mac?.online === false
-          const status = summary?.waiting ? 'Needs you' : offline ? 'Offline' : summary?.working ? 'Working' : ''
-          const minutes = summary?.last ? Math.max(0, Math.floor((now - summary.last) / 60000)) : null
-          const elapsed = minutes === null ? '' : minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes}m`
-            : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
-          const place = desktop && project.connection.id === 'local' ? 'This Mac'
-            : cloud && project.connection.kind !== 'ssh' ? project.connection.name : ''
-          const subtitle = [place, by && by !== 'yours' ? `From ${by}` : by, detail].filter(Boolean).join(' · ')
-          return <li key={key} data-theme-row="project" className="group/crew flex min-w-0 items-center gap-1 rounded-lg px-2 hover:bg-muted">
-            <button type="button" aria-label={project.name} title={project.name} onClick={() => open(project)} className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-1 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Folder aria-hidden="true" className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">{project.name}</span>
-                <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={[subtitle, macStatus].filter(Boolean).join(' · ')}>
-                  {cloud && (project.connection.kind === 'ssh' ? <SSHMachineBadge name={project.connection.name} title={cloud} color={project.connection.accent_color} size="directory" /> : <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>)}
-                  {subtitle && <span className="truncate">{subtitle}</span>}
-                </span>
-              </span>
-              <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:gap-4">
-                {status && <span className={status === 'Needs you' ? 'font-medium text-primary' : status === 'Working' ? 'text-info' : ''}>{status}</span>}
-                {summary && elapsed && <time className="tabular-nums" dateTime={new Date(summary.last).toISOString()} title={new Date(summary.last).toLocaleString()}>{elapsed}</time>}
-              </span>
-            </button>
-            {canPin && <button type="button" onClick={() => setPinned(key, !pinned)} title={pinned ? 'Unpin from sidebar' : 'Pin to sidebar'} aria-pressed={pinned} aria-label={`${pinned ? 'Unpin' : 'Pin'} ${project.name}`}
-              className={`grid h-8 w-8 shrink-0 place-items-center rounded-md hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:w-10 ${pinned ? 'text-primary' : 'text-muted-foreground [@media(hover:hover)]:opacity-0 group-hover/crew:opacity-100 group-focus-within/crew:opacity-100'}`}>
-              <Pin aria-hidden="true" className={`h-4 w-4 ${pinned ? 'fill-current' : ''}`} />
-            </button>}
-            {!desktop && project.where === 'mac' && project.owned_by_caller !== false && <PinnedCrewOrderMenu name={project.name} onRemoveOnlineCopy={() => removeOnlineCopy(project)} />}
-          </li>
-        })}
-      </ul>
-    </section>)}
-    {children}
-    {loadingPlaces.length > 0 && <p role="status" className="text-xs text-muted-foreground">Loading {loadingPlaces.map(connection => connection.name).join(', ')}…</p>}
-    {unavailable.map(connection => inventory[connection.id]?.status === 'sign_in'
-      ? <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => openConnectedServers(connection.server)}>{connection.name} · Sign in again</button>
-      : <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => void state.refresh(true)}>{connection.name} unavailable · Retry</button>)}
-    {!nothingYet && !groups.some(group => group.projects.length > 0) && !children && loadingPlaces.length === 0 &&
-      <div className="space-y-2 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-        <p>{needsOnly ? 'No projects need your input in this view.' : normalizedQuery ? 'No matching projects.' : 'No projects yet.'}</p>
-        {normalizedQuery && <button type="button" className="underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setQuery('')}>Clear search</button>}
-      </div>}
-    {(directoryError || filterError) && <p role="alert" className="text-sm text-destructive">{directoryError || filterError}</p>}
-  </div>
+          }
+        }}
+      />
+    )}
+  </SidebarNavigation>
 }
 
 // The left menu reads a project's agents elsewhere at most this often; the open project reads its own every 15 s.
@@ -1149,4 +619,3 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     </>} />}
   </div>
 }
-

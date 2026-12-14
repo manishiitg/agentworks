@@ -160,6 +160,10 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     await act(async () => button('New section', side()).click())
     const newSectionInput = side().querySelector<HTMLInputElement>('input[aria-label="New section name"]')!
     expect(newSectionInput).not.toBeNull()
+    // Refreshing project history must not remount the form as the shortcuts change.
+    await act(async () => useProjectMenuHistoryStore.getState().setPinned(scope, key('b'), true))
+    expect(document.activeElement).toBe(newSectionInput)
+    await act(async () => useProjectMenuHistoryStore.getState().setPinned(scope, key('b'), false))
     await act(async () => { newSectionInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: allProjectsNav })) })
     expect(side().querySelector('input[aria-label="New section name"]')).toBeNull()
 

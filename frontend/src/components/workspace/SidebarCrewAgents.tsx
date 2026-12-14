@@ -1,35 +1,34 @@
 import { useFolds, useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
-import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
-import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
-import { AgentMark, latestTime } from '../chat/AgentIcon'
+import { Fragment, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { ChevronRight, Cog, MoreHorizontal } from 'lucide-react'
+import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { ownerShortName } from '../chat/chatTabName'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
-import { useAgentMenuState, type AgentMenuState } from '../chat/agentMenuState'
 import { useChatStore } from '../../stores/useChatStore'
-import { chatSessionInfo, chatSessionRuntime, pickFresherRuntime } from '../../utils/chatSessionInfo'
 import { useShallow } from 'zustand/react/shallow'
 import { openAgentTab } from '../../utils/openAgentTab'
-import { hasActiveSessionWork } from '../../utils/activitySessions'
-import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
-import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarPageKind, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
+import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
 import { sidebarPageUnavailableReason, useSidebarPageRegistrations } from '../../products/work/sidebarPageRegistry'
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
-
-import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { menuItem, nameInput, sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
 import { useProjectActiveWatches, useProjectPendingDrafts, type SessionPendingDrafts } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
+import { SidebarAgentTree, buildAgentTree, foldArrow } from './SidebarAgentTree'
+import { AgentRow, FoldedMarks, DropInsertionLine, type NestCheck, type TopDropSlot, type LocalReorderSlot } from './SidebarAgentRow'
+import { SidebarToolTabRow } from './SidebarToolTabRow'
+import { MoveAgentUnderDialog, MoveGroupUnderDialog } from './SidebarMoveDialog'
+
+export { rowDropMode, type RowDropMode, type NestCheck } from './SidebarAgentRow'
 
 // The phone drawer closes once something is opened from it.
 const closeDrawer = () => window.dispatchEvent(new Event('close-app-sidebar'))
@@ -58,47 +57,10 @@ function SidebarHiddenAgents({ count, action, expanded, hasActive = false, onTog
   </>
 }
 
-
-/** One state resolver for both live tabs and loaded rows from other projects (local or remote). */
-function useSidebarAgentState(projectId: string, agent: CrewAgentRow): AgentMenuState {
-  const sessionId = agent.sessionId
-  const resolvedTabId = useChatStore(state => {
-    if (state.chatTabs[agent.tabId]) return agent.tabId
-    if (!sessionId) return undefined
-    return Object.values(state.chatTabs).find(tab => tab.sessionId === sessionId && tab.metadata?.agentProfileProjectId === projectId)?.tabId
-  })
-  const localState = useAgentMenuState(
-    resolvedTabId || (sessionId ? `sidebar:${projectId}:${sessionId}` : agent.tabId),
-    agent.activity || undefined,
-    !resolvedTabId && sessionId ? { sessionId } : undefined,
-  )
-  if (localState || !agent.remote) return localState
-  if (agent.activity === 'waiting' || runtimeNeedsUserInput(agent.session)) return 'waiting'
-  if (agent.activity === 'running' || (agent.session && hasActiveSessionWork(agent.session))) return 'running'
-  return null
-}
-
-/** One dot for a folded group or tree when anything inside works, waits or has a new reply (each member's own mark). */
-function MemberMark({ projectId, agent, hasPendingDraft = false }: { projectId: string; agent: CrewAgentRow; hasPendingDraft?: boolean }) {
-  const state = useSidebarAgentState(projectId, agent)
-  const effective: AgentMenuState = hasPendingDraft ? 'waiting' : state
-  return effective ? <AgentMark state={effective} dot /> : null
-}
-function FoldedMarks({ projectId, agents, pendingDraftsFor }: { projectId: string; agents: CrewAgentRow[]; pendingDraftsFor?: (agent: CrewAgentRow) => SessionPendingDrafts | undefined }) {
-  return <span className="flex shrink-0 [&>*+*]:hidden">{agents.map(agent => <MemberMark key={agent.tabId} projectId={projectId} agent={agent} hasPendingDraft={(pendingDraftsFor?.(agent)?.count ?? 0) > 0} />)}</span>
-}
-
-// Fold arrows sit at the right end of the row, like the project heading's, so rows keep the usual left edge and
-// nothing hangs outside the menu (owner, 19 Nov).
-const chevronCell = 'grid h-[30px] w-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:min-h-10'
-const nestedChevronCell = 'grid h-[26px] w-5 shrink-0 place-items-center rounded text-muted-foreground/80 hover:bg-muted hover:text-foreground max-md:min-h-9'
-const foldArrow = (open: boolean) => <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs max-md:min-h-10 max-md:text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
-
 /** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
 export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, loaded, preferences = sidebarPreferenceScope(loaded?.connectionId), beforeArchive, sharedKeys, sharedRows }: { sharedKeys?: ReadonlySet<string>; sharedRows?: ReactNode; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; preferences?: SidebarPreferenceScope; loaded?: SidebarLoadedAgents }) {
   const crew = useCrewAgentsStore(state => state)
+  const markUnread = useChatStore(state => state.markTabUnread)
   const editable = !loaded
   const isSelectedProject = selected ?? editable
   const local = loaded ? loaded.local : true
@@ -242,28 +204,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     catch (cause) { const message = cause instanceof Error ? cause.message : 'Couldn’t save this group change. Try again.'; setFailed(message); return message }
   }
-  // A fork hangs under its parent when the parent is in this list; a chain that never ends at a root stays flat.
-  const byKey = new Map(shown.filter(agent => agent.key).map(agent => [agent.key!, agent]))
-  const parentOf = (agent: CrewAgentRow) => {
-    const parent = agent.forkedFrom && agent.forkedFrom !== agent.key ? byKey.get(agent.forkedFrom) : undefined
-    if (!parent) return undefined
-    const seen = new Set([agent.key])
-    for (let up: CrewAgentRow | undefined = parent; up; up = up.forkedFrom ? byKey.get(up.forkedFrom) : undefined) {
-      if (seen.has(up.key)) return undefined
-      seen.add(up.key)
-    }
-    return parent.key
-  }
-  const forks = new Map<string, CrewAgentRow[]>()
-  const roots: CrewAgentRow[] = []
-  for (const agent of shown) {
-    const parent = parentOf(agent)
-    if (parent) forks.set(parent, [...(forks.get(parent) || []), agent])
-    else roots.push(agent)
-  }
-  const below = (agent: CrewAgentRow): CrewAgentRow[] => (forks.get(agent.key || '') || []).flatMap(child => [child, ...below(child)])
-  // The agent a listed fork hangs under, when it is drawn under it.
-  const nestedParent = (key?: string | null) => { const agent = key ? byKey.get(key) : undefined; const parent = agent && parentOf(agent); return parent ? byKey.get(parent) : undefined }
+  const agentTree = buildAgentTree(shown)
+  const { byKey, forks, roots, below, nestedParent } = agentTree
   const forkError = (cause: unknown, fallback: string) => (cause as { response?: { data?: { error?: string } } })?.response?.data?.error || fallback
   // Moving a fork out makes it an agent of its own; its agent can then no longer delete it (#3500). The server decides.
   const moveOut = async (agent: CrewAgentRow, parent: CrewAgentRow): Promise<boolean> => {
@@ -642,27 +584,36 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       onNestGroup={editable && agent.key ? groupName => { requestNestGroupUnder(groupName, agent) } : undefined}
       nestTargets={nestTargets}
       onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
-      onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => {
-        openTeammateAgent(projectId, agent.key!, agent.ownerId)
-        closeDrawer()
-      } : onSelect || openAgent} />
+      markUnread={markUnread}
+      onSelect={tabId => {
+        closeTerminalConversation()
+        closeSidebarToolTab()
+        if (useProjectDashboardPage.getState().page) useProjectDashboardPage.getState().close()
+        if (useProjectWorkflowPage.getState().page) useProjectWorkflowPage.getState().close()
+        if (agent.onOpen) agent.onOpen()
+        else if (agent.ownerId && agent.key) {
+          openTeammateAgent(projectId, agent.key, agent.ownerId)
+          closeDrawer()
+        } else {
+          const select = onSelect || openAgent
+          select(tabId)
+        }
+      }} />
   }
-  // An agent and its workers/forks under it; stay open by default unless explicitly folded by the user (#7297).
-  const tree = (agent: CrewAgentRow, depth = 0): ReactNode => {
-    const children = forks.get(agent.key || '') || []
-    const foldKey = `agent:${agent.key}`
-    const hasActiveDescendant = isSelectedProject && Boolean(activeTab.tabId) && below(agent).some(isAgentActive)
-    const folded = isFolded(foldKey)
-    const hasExpandedChildren = !folded && children.length > 0
-    const forkControl = children.length > 0 ? <span className="flex shrink-0 items-center gap-0.5 pr-0.5">
-      {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} pendingDraftsFor={pendingDraftsFor} /></span>}
-      <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>
-    </span> : undefined
-    return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
-      {row(agent, depth === 0, depth > 0, folded && hasActiveDescendant, forkControl, hasExpandedChildren)}
-      {hasExpandedChildren && <div className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
-    </div>
-  }
+  const tree = (agent: CrewAgentRow) => <SidebarAgentTree key={agent.tabId} projectId={projectId}
+    root={agent} model={agentTree} isFolded={isFolded} toggleFold={toggleFold}
+    isActive={isSelectedProject && activeTab.tabId ? isAgentActive : undefined}
+    pendingDraftsFor={pendingDraftsFor} row={row} />
+  const toolRow = (tab: SidebarToolTab) => <SidebarToolTabRow
+    key={tab.id} tab={tab} active={shownToolTab?.id === tab.id} groupNamesList={names} popup={popup}
+    unavailableReason={unavailableReasonForPin(tab)}
+    onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
+    onRename={name => useSidebarToolTabsStore.getState().renameTab(tab.projectId, tab.id, name)}
+    onMove={group => useSidebarToolTabsStore.getState().moveTabToGroup(tab.projectId, tab.id, group)}
+    onUnpin={() => useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id)}
+    onMoveRight={() => window.dispatchEvent(new CustomEvent('agentworks:move-tool-tab-to-right', {
+      detail: { projectId: tab.projectId, tabId: tab.id, kind: tab.kind },
+    }))} />
   const dropZone = (id: string, drop: (key: string) => void) => ({
     onDragOver: (event: DragEvent) => { if (!dragging) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setTopDrop(null); setDropOn(id) },
     onDragLeave: () => setDropOn(current => current === id ? '' : current),
@@ -824,17 +775,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
           {foldArrow(!folded)}
         </button>}
       {!folded && <div role="list" aria-label={name} className="pl-2.5">
-        {toolTabs.filter(tab => tab.group === name).map(tab => (
-          <SidebarToolTabRow
-            key={tab.id}
-            tab={tab}
-            active={shownToolTab?.id === tab.id}
-            groupNamesList={names}
-            popup={popup}
-            unavailableReason={unavailableReasonForPin(tab)}
-            onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
-          />
-        ))}
+        {toolTabs.filter(tab => tab.group === name).map(toolRow)}
         {members.map(agent => tree(agent))}
         {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
         {theirsClosed.map(closedRow)}
@@ -848,19 +789,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     onDragLeave={event => { if (!listRef.current?.contains(event.relatedTarget as Node | null)) { setTopDrop(null); setDropOn('') } }}>
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
-      {toolTabs
-        .filter(tab => !tab.group || !names.includes(tab.group))
-        .map(tab => (
-          <SidebarToolTabRow
-            key={tab.id}
-            tab={tab}
-            active={shownToolTab?.id === tab.id}
-            groupNamesList={names}
-            popup={popup}
-            unavailableReason={unavailableReasonForPin(tab)}
-            onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
-          />
-        ))}
+      {toolTabs.filter(tab => !tab.group || !names.includes(tab.group)).map(toolRow)}
       {top.map(({ id, value }, index) => {
         const prevIsGroup = index > 0 && typeof top[index - 1]?.value === 'string'
         const isGroup = typeof value === 'string'
@@ -973,610 +902,4 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       <AgentRowLine agentId={agent.key} projectId={projectId} name={agent.name} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
-}
-
-
-export type NestCheck = { ok: boolean; reason?: string }
-export type RowDropMode = 'before' | 'after' | 'nest' | 'refuse' | null
-
-type TopDropSlot = {
-  beforeId: string | null
-  afterId: string | null
-  canBefore: boolean
-  canAfter: boolean
-  ignoreNoopBefore: boolean
-  ignoreNoopAfter: boolean
-}
-
-type LocalReorderSlot = {
-  canBefore: boolean
-  canAfter: boolean
-  ignoreNoopBefore: boolean
-  ignoreNoopAfter: boolean
-  indented: boolean
-}
-
-/** Symmetric 3-zone drop resolver: top 33% inserts above, bottom 33% inserts below, middle nests (#6915). */
-export function rowDropMode(
-  clientY: number,
-  rect: { top: number; height: number },
-  options: { canBefore: boolean; canAfter: boolean; nest: NestCheck; ignoreEdgeNoopBefore?: boolean; ignoreEdgeNoopAfter?: boolean },
-): RowDropMode {
-  const { canBefore, canAfter, nest, ignoreEdgeNoopBefore = false, ignoreEdgeNoopAfter = false } = options
-  if (rect.height > 0) {
-    const ratio = (clientY - rect.top) / rect.height
-    if (ratio < 0.33) {
-      if (canBefore) return 'before'
-      if (ignoreEdgeNoopBefore) return null
-    }
-    if (ratio > 0.67) {
-      if (canAfter) return 'after'
-      if (ignoreEdgeNoopAfter) return null
-    }
-    if (nest.ok) return 'nest'
-    if (nest.reason) return 'refuse'
-    return ratio < 0.5 ? (canBefore ? 'before' : null) : (canAfter ? 'after' : null)
-  }
-  if (nest.ok) return 'nest'
-  if (nest.reason) return 'refuse'
-  if (canBefore) return 'before'
-  if (canAfter) return 'after'
-  return null
-}
-
-/** Crisp 2px insertion line with left anchor dot and optional top-level tag; zero layout shift (#6915). */
-function DropInsertionLine({ edge, indented = false, label }: { edge: 'seam' | 'top' | 'bottom'; indented?: boolean; label?: string }) {
-  const edgePos = edge === 'bottom' ? 'bottom-0 translate-y-1/2' : 'top-0 -translate-y-1/2'
-  return (
-    <div
-      aria-hidden="true"
-      data-sidebar-drop-line={edge}
-      className={`pointer-events-none absolute inset-x-0 z-30 flex items-center ${edgePos} ${indented ? 'pl-2.5 pr-1' : 'px-0.5'}`}
-    >
-      <span className="h-2 w-2 shrink-0 rounded-full bg-primary ring-2 ring-background" />
-      <span className="h-[2px] flex-1 rounded-full bg-primary" />
-      {label && (
-        <span className="ml-1 shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground shadow-sm">
-          {label}
-        </span>
-      )}
-    </div>
-  )
-}
-
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, pendingDrafts, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view'; teamProvider?: string; watches?: SessionActiveWatches; pendingDrafts?: SessionPendingDrafts; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; topDropSlot?: TopDropSlot; localReorder?: LocalReorderSlot; onTopDropChange?: (next: { before: string | null } | null) => void; onDropAtTop?: (beforeId: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
-  const baseState = useSidebarAgentState(projectId, agent)
-  const state: AgentMenuState = pendingDrafts && pendingDrafts.count > 0 ? 'waiting' : baseState
-  // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
-  const tabLastActivity = useChatStore(store => {
-    const sessionId = store.chatTabs[agent.tabId]?.sessionId
-    return chatSessionInfo(store, sessionId)?.last_activity
-  })
-  const lastActivity = tabLastActivity || agent.session?.last_activity
-  // A worker's question counting down to its parent (#6139), from the same session status.
-  const sessionId = useChatStore(store => store.chatTabs[agent.tabId]?.sessionId || agent.sessionId)
-  const tabRuntime = useChatStore(store => chatSessionRuntime(store, sessionId))
-  const effectiveRuntime = pickFresherRuntime(tabRuntime, agent.session?.runtime_state)
-  const forwardAt = effectiveRuntime?.forward_at
-  // Its last reply ends with a next card nobody picked yet: the row says so for any chat you can answer
-  // (own chats, or a teammate chat where live pairing lets you write; hide Pick on view-only/offline rows).
-  // Both Pick and the in-chat card read the same backend runtime_state.next_card (#7443).
-  const canPickNext = !agent.ownerId || pairJoin === 'live' || pairJoin === 'joined'
-  const nextPick = canPickNext && (Boolean(effectiveRuntime?.next_card) || effectiveRuntime?.next_card_waiting === true)
-  const shownStatus = state ? '' : status
-  // After a restart no session is live yet: the saved last message keeps the time (#3406).
-  const lastAt = !state && !agent.asking && !shownStatus ? latestTime(lastActivity, agent.lastMessageAt) : undefined
-  // The program the chat runs now: for teammate rows prefer the live Team row over stale local tab metadata (#5962).
-  const tabProvider = useChatStore(store => { const meta = store.chatTabs[agent.tabId]?.metadata; return meta?.agentProfileEngine || meta?.agentProfileChatProvider })
-  const provider = teamProvider || tabProvider || agent.provider
-  const markUnread = useChatStore(store => store.markTabUnread)
-  // Only your own quiet or failed agent can go back on the to-read list; working, needs-you and unread rows already
-  // show a mark, and a teammate's agent is not on your to-read list.
-  const canMarkUnread = editable && !agent.ownerId && (state === null || state === 'failed')
-  const [menu, setMenu] = useState(false)
-  const [pickingParent, setPickingParent] = useState(false)
-  const [dropState, setDropState] = useState<{ mode: RowDropMode; reason?: string }>({ mode: null })
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!menu) { setPickingParent(false); return }
-    const close = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setMenu(false) }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [menu])
-  const actions = editable ? agent.actions : undefined
-  // A teammate's grouped agent drags by its key too, so it can leave or change groups (#3288).
-  const dragKey = editable ? (actions?.orderKey || (person ? agent.key : undefined)) : undefined
-  // The default agent has agent.key without orderKey, so other chats can still drop onto it to nest under it (#4152).
-  const targetKey = agent.key || dragKey
-  const nestCheck = dragging && targetKey && dragging !== targetKey && canNest ? canNest(dragging) : { ok: false }
-  const groupNestCheck = draggingGroup && targetKey && canNestGroup ? canNestGroup(draggingGroup) : { ok: false }
-  const canReorderBefore = Boolean(topDropSlot ? topDropSlot.canBefore : localReorder?.canBefore)
-  const canReorderAfter = Boolean(topDropSlot ? topDropSlot.canAfter : localReorder?.canAfter)
-  const ignoreNoopBefore = Boolean(topDropSlot ? topDropSlot.ignoreNoopBefore : localReorder?.ignoreNoopBefore)
-  const ignoreNoopAfter = Boolean(topDropSlot ? topDropSlot.ignoreNoopAfter : localReorder?.ignoreNoopAfter)
-  const canDropAgent = Boolean(editable && dragging && targetKey && dragging !== targetKey && (canReorderBefore || canReorderAfter || nestCheck.ok || nestCheck.reason))
-  const canDropGroup = Boolean(editable && draggingGroup && targetKey && (canReorderBefore || canReorderAfter || groupNestCheck.ok || groupNestCheck.reason))
-  const canDrop = canDropAgent || canDropGroup
-  const hasNestMenu = Boolean(editable && nestTargets?.length && onNestUnder)
-  const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
-  const activeDrag = Boolean((dragging && dragging !== targetKey) || draggingGroup)
-  const isBeingDragged = Boolean(dragKey && dragging === dragKey)
-  const dropClass = !activeDrag || !dropState.mode ? ''
-    : dropState.mode === 'nest' ? 'ring-1 ring-primary bg-primary/10'
-    : dropState.mode === 'refuse' ? 'ring-1 ring-destructive bg-destructive/10'
-    : ''
-  const rowSurface = active
-    ? sidebarSelectedRowClass
-    : containsActive
-      ? `${sidebarContainsActiveRowClass} hover:bg-card`
-      : 'hover:bg-muted'
-  const resolveMode = (clientY: number, rect: { top: number; height: number }): RowDropMode => {
-    const nest = draggingGroup ? groupNestCheck : nestCheck
-    return rowDropMode(clientY, rect, {
-      canBefore: canReorderBefore,
-      canAfter: canReorderAfter,
-      nest,
-      ignoreEdgeNoopBefore: ignoreNoopBefore,
-      ignoreEdgeNoopAfter: ignoreNoopAfter,
-    })
-  }
-  // Top/bottom edges insert above or below (unified top-level seam or local indented line); middle nests (#4152, #5917, #6915).
-  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md transition-opacity ${isBeingDragged ? 'opacity-40' : ''} ${rowSurface} ${dropClass}`}
-    draggable={!!dragKey} onDragStart={dragKey ? event => { event.dataTransfer.setData('application/x-agentworks-chat-key', dragKey); event.dataTransfer.setData('text/plain', dragKey); event.dataTransfer.effectAllowed = 'move'; setMenu(false); onDrag(dragKey) } : undefined} onDragEnd={() => { onDrag(null); setDropState({ mode: null }) }}
-    onDragOver={canDrop ? event => {
-      const nest = draggingGroup ? groupNestCheck : nestCheck
-      const mode = resolveMode(event.clientY, event.currentTarget.getBoundingClientRect())
-      if (!mode) {
-        onTopDropChange?.(null)
-        setDropState(current => current.mode === null ? current : { mode: null })
-        return
-      }
-      event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
-      if (topDropSlot && (mode === 'before' || mode === 'after')) {
-        const beforeId = mode === 'before' ? topDropSlot.beforeId : topDropSlot.afterId
-        onTopDropChange?.({ before: beforeId })
-        setDropState(current => current.mode === mode && current.reason === undefined ? current : { mode })
-        return
-      }
-      onTopDropChange?.(null)
-      setDropState(current => current.mode === mode && current.reason === nest.reason ? current : { mode, reason: nest.reason })
-    } : undefined}
-    onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropState({ mode: null }) }}
-    onDrop={canDrop ? event => {
-      event.preventDefault()
-      event.stopPropagation()
-      const currentMode = dropState.mode
-      setDropState({ mode: null })
-      const mode = currentMode || resolveMode(event.clientY, event.currentTarget.getBoundingClientRect())
-      if (topDropSlot && (mode === 'before' || mode === 'after')) {
-        onDropAtTop?.(mode === 'before' ? topDropSlot.beforeId : topDropSlot.afterId)
-        return
-      }
-      if (draggingGroup) {
-        if ((mode === 'nest' || mode === 'refuse') && (groupNestCheck.ok || groupNestCheck.reason)) onNestGroup?.(draggingGroup)
-        onDragGroupEnd()
-        return
-      }
-      if (dragging && dragging !== targetKey) {
-        if (mode === 'nest' || mode === 'refuse') onNest?.(dragging)
-        else if (mode === 'before') actions?.dropHere?.(dragging)
-        else if (mode === 'after') actions?.dropHere?.(dragging, 'after')
-      }
-      onDrag(null)
-    } : undefined}>
-    {activeDrag && !topDropSlot && (dropState.mode === 'before' || dropState.mode === 'after') && (
-      <DropInsertionLine edge={dropState.mode === 'before' ? 'top' : 'bottom'} indented={Boolean(localReorder?.indented)} />
-    )}
-    <div className="flex min-w-0 items-center">
-      <div className="relative min-w-0 flex-1">
-        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} pendingDraftCount={pendingDrafts?.count} pendingDraftLabel={pendingDrafts?.label} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-          place={agent.place} placeLabel={agent.placeLabel} space={agent.space} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => { closeTerminalConversation(); closeSidebarToolTab(); if (useProjectDashboardPage.getState().page) useProjectDashboardPage.getState().close(); if (useProjectWorkflowPage.getState().page) useProjectWorkflowPage.getState().close(); onSelect(agent.tabId) }} onPrefetch={agent.onPrefetch} />
-        {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
-          className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
-          {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
-        </span>}
-        {hasActions && <button type="button" aria-label={`More for ${agent.name}`} aria-expanded={menu} onClick={() => setMenu(value => !value)}
-          className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
-          <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-        </button>}
-      </div>
-      {trailing}
-    </div>
-    {/* Inside the popup, actions scroll with the list rather than clipping at its edge. */}
-    {menu && hasActions && <div className={`${popup ? 'relative mx-1 my-1' : 'absolute right-0 top-full z-50 mt-1 w-48'} rounded-xl border border-border bg-popover p-1 shadow-lg`}>
-      {pickingParent && hasNestMenu ? <div role="group" aria-label={`Make ${agent.name} a sub-chat under`}>
-        <p className="px-2 pt-1 text-[11px] text-muted-foreground">Make sub-chat under…</p>
-        <div className="max-h-52 overflow-y-auto">
-          {nestTargets!.map(target => <button key={target.tabId} type="button" role="menuitem" className={menuItem} onClick={() => { onNestUnder!(target); setMenu(false) }}>
-            <span className="min-w-0 flex-1 truncate">{target.name}</span>
-          </button>)}
-        </div>
-        <div className="mt-0.5 border-t border-border pt-0.5">
-          <button type="button" role="menuitem" className={menuItem} onClick={() => setPickingParent(false)}>← Back</button>
-        </div>
-      </div> : <>
-        {groupMenu?.(() => setMenu(false))}
-        {hasNestMenu && <div className="mb-0.5 border-b border-border pb-0.5">
-          <button type="button" role="menuitem" className={`${menuItem} justify-between`} onClick={() => setPickingParent(true)}>
-            <span>Move under…</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground" />
-          </button>
-        </div>}
-        <AgentActionsMenu name={agent.name} actions={actions || {}} sidebarHidden={agent.sidebarHidden} onMarkUnread={canMarkUnread ? () => markUnread(agent.tabId) : undefined} onRemove={agent.info?.onRemove} onDone={() => setMenu(false)} />
-      </>}
-    </div>}
-  </div>
-}
-
-/** Confirmation sheet for moving a single agent under another agent (#5816). */
-function MoveAgentUnderDialog({ agentName, alreadyWorker, targetName, makeWorker, onMakeWorkerChange, busy, error, onCancel, onConfirm }: {
-  agentName: string
-  alreadyWorker: boolean
-  targetName: string
-  makeWorker: boolean
-  onMakeWorkerChange: (checked: boolean) => void
-  busy: boolean
-  error?: string
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) { event.preventDefault(); onCancel() }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [busy, onCancel])
-  return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4 backdrop-blur-[1px]" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onCancel() }}>
-      <div role="dialog" aria-modal="true" aria-label={`Move ${agentName} under ${targetName}`} data-theme-surface="dialog"
-        className="w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-border bg-surface-panel p-4 text-xs text-foreground shadow-xl">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">Move {agentName} under {targetName}?</h3>
-          <button type="button" aria-label="Close" disabled={busy} onClick={onCancel} className="grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>
-        </div>
-
-        <div className="mt-3 space-y-2.5">
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-2.5">
-            <input type="checkbox" checked={makeWorker} disabled={busy} onChange={event => onMakeWorkerChange(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary" />
-            <span className="min-w-0 space-y-0.5">
-              <span className="block font-medium text-foreground">Make worker</span>
-              <span className="block text-[11px] leading-snug text-muted-foreground">
-                {targetName} answers its questions on turns {targetName} starts and can change its CLI, model, and effort.
-              </span>
-            </span>
-          </label>
-
-          {alreadyWorker && <p className="text-[11px] text-warning">{agentName} is already a worker — it will report to {targetName} instead.</p>}
-
-          <div className="space-y-1 rounded-lg border border-border bg-muted/35 p-2.5 text-[11px] text-muted-foreground">
-            <p>{targetName} will be able to delete {agentName} while it is nested under it.</p>
-            {!makeWorker && !alreadyWorker && <p>Unchecked: {agentName} stays independent for sidebar organization only.</p>}
-          </div>
-
-          {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
-        </div>
-
-        <div className="mt-4 flex items-center justify-end gap-2">
-          <button type="button" disabled={busy} onClick={onCancel} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">Cancel</button>
-          <button type="button" disabled={busy} onClick={onConfirm} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
-            {busy ? 'Moving…' : `Move under ${targetName}`}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  )
-}
-
-/** Confirmation sheet for moving a left-menu group's chats under another agent (#5784, #5816). */
-function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, makeWorker, onMakeWorkerChange, busy, error, onCancel, onConfirm }: {
-  group: string
-  targetName: string
-  willMove: CrewAgentRow[]
-  willSkip: { name: string; reason: string }[]
-  makeWorker: boolean
-  onMakeWorkerChange: (checked: boolean) => void
-  busy: boolean
-  error?: string
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) { event.preventDefault(); onCancel() }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [busy, onCancel])
-  const hasWorkers = willMove.some(agent => agent.worker)
-  return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4 backdrop-blur-[1px]" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onCancel() }}>
-      <div role="dialog" aria-modal="true" aria-label={`Move ${group} under ${targetName}`} data-theme-surface="dialog"
-        className="w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-border bg-surface-panel p-4 text-xs text-foreground shadow-xl">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">Move {group} under {targetName}?</h3>
-          <button type="button" aria-label="Close" disabled={busy} onClick={onCancel} className="grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>
-        </div>
-
-        <div className="mt-3 space-y-2.5">
-          <div>
-            <p className="mb-1 text-[11px] font-medium text-muted-foreground">Will move under {targetName} ({willMove.length})</p>
-            <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-background/60 p-2">
-              {willMove.map(agent => <li key={agent.tabId} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate font-medium text-foreground">{agent.name}</span>
-                {agent.worker && <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">Worker</span>}
-              </li>)}
-            </ul>
-            {hasWorkers && <p className="mt-1 text-[11px] text-warning">Existing workers will report to {targetName} instead.</p>}
-          </div>
-
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-2.5">
-            <input type="checkbox" checked={makeWorker} disabled={busy} onChange={event => onMakeWorkerChange(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary" />
-            <span className="min-w-0 space-y-0.5">
-              <span className="block font-medium text-foreground">Make worker</span>
-              <span className="block text-[11px] leading-snug text-muted-foreground">
-                {targetName} answers their questions on turns {targetName} starts and can change their CLI, model, and effort.
-              </span>
-            </span>
-          </label>
-
-          {willSkip.length > 0 && <div>
-            <p className="mb-1 text-[11px] font-medium text-muted-foreground">Will stay in {group} ({willSkip.length})</p>
-            <ul className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-border bg-muted/40 p-2">
-              {willSkip.map((item, idx) => <li key={`${item.name}:${idx}`} className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="min-w-0 truncate text-foreground">{item.name}</span>
-                <span className="shrink-0 text-muted-foreground">{item.reason}</span>
-              </li>)}
-            </ul>
-          </div>}
-
-          <div className="space-y-1 rounded-lg border border-border bg-muted/35 p-2.5 text-[11px] text-muted-foreground">
-            <p>{targetName} will be able to delete chats nested under it. {makeWorker ? `Moved chats will become workers under ${targetName}.` : 'Unchecked: existing worker settings won’t change.'}</p>
-            <p>{willSkip.length > 0 ? `Skipped chats stay together in ${group}.` : `${group} will be removed once its chats move.`}</p>
-          </div>
-
-          {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
-        </div>
-
-        <div className="mt-4 flex items-center justify-end gap-2">
-          <button type="button" disabled={busy} onClick={onCancel} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">Cancel</button>
-          <button type="button" disabled={busy || willMove.length === 0} onClick={onConfirm} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
-            {busy ? 'Moving…' : `Move ${willMove.length} chat${willMove.length === 1 ? '' : 's'}`}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  )
-}
-
-function sidebarPageIcon(page: SidebarPageKind) {
-  const cls = 'h-3.5 w-3.5 shrink-0 text-muted-foreground'
-  switch (page) {
-    case 'autopilot': return <ListChecks aria-hidden="true" className={cls} />
-    case 'team': return <Users aria-hidden="true" className={cls} />
-    case 'workflows': return <Workflow aria-hidden="true" className={cls} />
-    case 'dashboard': return <LayoutDashboard aria-hidden="true" className={cls} />
-    case 'file': return <FileText aria-hidden="true" className={cls} />
-  }
-}
-
-/** Pinned left-menu row (Terminal, Browser Preview, or generic Page) sitting above agent rows (#6512, #6619). */
-function SidebarToolTabRow({
-  tab,
-  active,
-  groupNamesList,
-  popup,
-  unavailableReason,
-  onOpen,
-}: {
-  tab: SidebarToolTab
-  active: boolean
-  groupNamesList: string[]
-  popup: boolean
-  unavailableReason?: string | null
-  onOpen: () => void
-}) {
-  const [menu, setMenu] = useState(false)
-  const [renaming, setRenaming] = useState(false)
-  const [draft, setDraft] = useState(tab.title)
-  const box = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!menu) return
-    const close = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setMenu(false) }
-    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(false) }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
-    }
-  }, [menu])
-
-  const commitRename = () => {
-    const trimmed = draft.trim()
-    if (trimmed && trimmed !== tab.title) {
-      useSidebarToolTabsStore.getState().renameTab(tab.projectId, tab.id, trimmed)
-    }
-    setRenaming(false)
-  }
-
-  const isTerminal = tab.kind === 'terminal'
-  const isPreview = tab.kind === 'preview'
-  const isPage = tab.kind === 'page'
-  const unavailable = Boolean(unavailableReason)
-  const metaLabel = isPreview ? (tab.mode === 'localhost' ? 'local' : 'web') : undefined
-  const titleHint = unavailableReason
-    ? `${tab.title} · ${unavailableReason}`
-    : isTerminal
-      ? `${tab.title} · Terminal`
-      : isPreview
-        ? `${tab.title} · ${tab.url}`
-        : tab.ref
-          ? `${tab.title} · ${tab.ref}`
-          : tab.title
-
-  if (renaming) {
-    return (
-      <form
-        className="flex items-center gap-1 px-1 py-0.5"
-        onSubmit={event => { event.preventDefault(); commitRename() }}
-      >
-        <input
-          autoFocus
-          value={draft}
-          aria-label={`Rename ${tab.title}`}
-          onChange={e => setDraft(e.target.value)}
-          onBlur={commitRename}
-          onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setDraft(tab.title); setRenaming(false) } }}
-          className={nameInput}
-        />
-      </form>
-    )
-  }
-
-  return (
-    <div
-      ref={box}
-      role="listitem"
-      data-testid={isPage ? `sidebar-tool-tab-page-${tab.page}` : `sidebar-tool-tab-${tab.kind}`}
-      data-tool-tab-id={tab.id}
-      data-pin-unavailable={unavailable ? 'true' : undefined}
-      className={`group relative rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}
-    >
-      <div className="flex min-w-0 items-center">
-        <button
-          type="button"
-          title={titleHint}
-          aria-current={active ? 'page' : undefined}
-          onClick={onOpen}
-          className="flex h-[30px] max-md:min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[12.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {isTerminal ? (
-            <TerminalIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          ) : isPreview ? (
-            <Globe aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            sidebarPageIcon(tab.page)
-          )}
-          <span
-            className={`min-w-0 flex-1 truncate ${
-              unavailable
-                ? 'text-muted-foreground/80'
-                : active
-                  ? 'font-medium text-foreground'
-                  : 'text-foreground/90'
-            }`}
-          >
-            {tab.title}
-          </span>
-          {metaLabel && !unavailable && (
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80 group-hover:hidden">
-              {metaLabel}
-            </span>
-          )}
-        </button>
-        {unavailable ? (
-          <button
-            type="button"
-            data-testid={`sidebar-pin-quick-unpin-${tab.id}`}
-            title={`Unpin ${tab.title}`}
-            aria-label={`Unpin ${tab.title}`}
-            onClick={() => useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id)}
-            className="mr-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Unpin
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label={`More for ${tab.title}`}
-            aria-expanded={menu}
-            onClick={() => setMenu(v => !v)}
-            className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}
-          >
-            <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-      {menu && !unavailable && (
-        <div
-          role="menu"
-          aria-label={`Options for ${tab.title}`}
-          className={`${popup ? 'relative mx-1 my-1' : 'absolute right-0 top-full z-50 mt-1 w-48'} rounded-xl border border-border bg-popover p-1 shadow-lg`}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            className={menuItem}
-            onClick={() => { setMenu(false); setDraft(tab.title); setRenaming(true) }}
-          >
-            <span>Rename</span>
-          </button>
-          {groupNamesList.length > 0 && (
-            <div className="my-0.5 border-y border-border py-0.5">
-              {tab.group && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={menuItem}
-                  onClick={() => {
-                    useSidebarToolTabsStore.getState().moveTabToGroup(tab.projectId, tab.id, null)
-                    setMenu(false)
-                  }}
-                >
-                  <span>Move out of {tab.group}</span>
-                </button>
-              )}
-              {groupNamesList.filter(g => g !== tab.group).map(groupName => (
-                <button
-                  key={groupName}
-                  type="button"
-                  role="menuitem"
-                  className={menuItem}
-                  onClick={() => {
-                    useSidebarToolTabsStore.getState().moveTabToGroup(tab.projectId, tab.id, groupName)
-                    setMenu(false)
-                  }}
-                >
-                  <span className="truncate">Move to {groupName}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {!isPage && (
-            <button
-              type="button"
-              role="menuitem"
-              className={menuItem}
-              onClick={() => {
-                setMenu(false)
-                window.dispatchEvent(new CustomEvent('agentworks:move-tool-tab-to-right', {
-                  detail: { projectId: tab.projectId, tabId: tab.id, kind: tab.kind },
-                }))
-              }}
-            >
-              <PanelRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Move to right pane</span>
-            </button>
-          )}
-          <div className="my-0.5 border-t border-border" />
-          <button
-            type="button"
-            role="menuitem"
-            className={menuItem}
-            onClick={() => {
-              setMenu(false)
-              useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id)
-            }}
-          >
-            <PinOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span>Unpin</span>
-          </button>
-        </div>
-      )}
-    </div>
-  )
 }
