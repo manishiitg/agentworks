@@ -4,10 +4,11 @@ import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
 import { TID } from '../../testids'
 
-type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
+type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; people: TeamTabView['people']; team_panel?: Pick<NonNullable<TeamTabView['team_panel']>, 'online'>; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
 
-/** Metadata from the same admitted Team read as the panel; no second presence count. */
-export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0,hints}:{hints?:ReactNode;onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
+/** The sidebar's one Team title row (owner, 19:38): metadata from the same Team read as the panel; the online count is
+ * the server's (team_panel.online), and open it holds the panel's ⚙ menu. */
+export function TeamPanelHeader({menu,view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0,hints}:{menu?:ReactNode;hints?:ReactNode;onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
  const [more,setMore]=useState(false)
  if(!view) return <span className="min-w-0 truncate">{fallback}</span>
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
@@ -19,7 +20,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
  </button>
  return <div className="relative flex min-w-0 flex-wrap items-center gap-1.5 px-1 py-1" title={`${people.length} people: ${names}`}>
   <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{expanded && view.team.name && view.team.name!=='Team' ? 'Team · ' : ''}{view.team.name||'Team'}</button>
-  {expanded && !onName && <span className="shrink-0 text-[11px] text-muted-foreground">{people.filter(p=>p.presence?.online).length} online</span>}
+  {expanded && !onName && view.team_panel && <span className="shrink-0 text-[11px] text-muted-foreground">{view.team_panel.online} online</span>}
   {/* Open, the panel lists the people itself; the photos are for the folded section. */}
   {!expanded&&people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
    {people.slice(0,3).map(avatar)}
@@ -33,6 +34,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
   </span>}
   <div className="ml-auto inline-flex shrink-0 items-center gap-1">
    {!expanded&&hints}
+   {expanded&&menu}
    {onCatchUp&&<button type="button" title="Catch up: what needs you and what others did" onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <span className="whitespace-nowrap text-xs font-medium text-primary">Catch up</span>
    </button>}

@@ -11,6 +11,7 @@ import { openCrewAccess } from './MacSharedAgents'
 import type { PeopleListSlot, TeamPanelView } from './TeamPanel'
 import { TeamTab } from './TeamTab'
 import { TeamPanelHeader } from './TeamPanelHeader'
+import { TeamPanelMenu, openTeamPanelSheet, teamPanelMenu } from './TeamPanelShell'
 import type { CrewMenuItem } from './crewProjectMenu'
 import type { TeamTabState } from './teamApi'
 import type { CrewPanelAccess } from './useCrewPanel'
@@ -144,6 +145,7 @@ export function WorkContextAccessFooter({
       }
       return <div key={item.id}>
         <TeamPanelHeader view={teamState.view} connection={teamState.target?.connection}
+          menu={teamState.view && <TeamPanelMenu menu={teamPanelMenu(teamState.view)} onPick={key => openTeamPanelSheet(projectId, key)} />}
           hints={!showTeam && <FoldedTeamHints state={teamState} projectId={projectId} expand={onToggleTeamCollapsed} />}
           selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam}
           onToggle={onToggleTeamCollapsed} needsCount={needsCount} />
