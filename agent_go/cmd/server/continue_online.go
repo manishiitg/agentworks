@@ -999,6 +999,7 @@ func (api *StreamingAPI) continueOnlineRemote(ctx context.Context, userID string
 }
 
 type continuationInput struct {
+	space      string                    // resolved from the admitted destination, never from request JSON
 	AI         *destinationModel         `json:"ai,omitempty"`
 	ProjectID  string                    `json:"project_id"`
 	ChatID     string                    `json:"chat_id"`
@@ -1056,7 +1057,26 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		externalError(w, 403, "not_in_project", "Only people who work in that project make agents there. Ask "+crewOwnerDisplayName(ownerOfCrewProjectID(project))+" to add you.")
 		return
 	}
+	in.space = onlineSpaceTeam
+	if !t.hasProject(project) {
+		in.space = onlineSpaceMine
+	}
+	log.Printf("[ONLINE_SPACE] event=continuation_choice team=%s project=%s actor=%s space=%s new=%t", team, project, claims.UserID, in.space, in.ChatID == "")
 	api.startContinuedChat(w, r, claims, team, project, in)
+}
+
+// side_open normally registers through New chat. Check the project's own record before
+// importing history; a linked Team copy is not proof of sharing. Never upgrade an existing Private row.
+func registerContinuedAgent(ctx context.Context, project, maker, key, name, space string) bool {
+	if space != onlineProjectSpace(project) || (space != onlineSpaceTeam && space != onlineSpaceMine) {
+		return false
+	}
+	agent, found := crewTeamProjectRecordAgent(project, maker, key)
+	if !found {
+		crewServerRegisterNewAgent(ctx, project, maker, key, name)
+		agent, found = crewTeamProjectRecordAgent(project, maker, key)
+	}
+	return found && agent.ChatKey == key && agent.OwnerID == maker && agent.InTeam == (space == onlineSpaceTeam)
 }
 
 // Admission is checked by each destination before opening a chat.
@@ -1093,6 +1113,13 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 		chatID, name = opened.ChatID, firstNonEmptyTrimmed(opened.Name, name)
 		if team != "" {
+			key := project + codeChatSideMarker + chatID
+			if !registerContinuedAgent(ctx, project, claims.UserID, key, name, in.space) {
+				log.Printf("[ONLINE_SPACE] event=refused project=%s maker=%s chat=%s space=%s reason=continuation_registration", project, claims.UserID, key, in.space)
+				externalError(w, 409, "continuation_registration", "The online chat opened, but its sharing could not be confirmed. No history was sent. Check the project and try again.")
+				return
+			}
+			log.Printf("[ONLINE_SPACE] event=registered project=%s maker=%s chat=%s space=%s reason=continue_online", project, claims.UserID, key, in.space)
 			crewTeamWakeSoon()
 		}
 	}
@@ -1124,11 +1151,8 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		if team == "" {
 			note = "Continued from your own Mac chat. Only the recent conversation text came with it. Use this machine’s project and selected accounts. Files, scheduled jobs and Watchers stayed where they were."
 		}
-		// The Mac chat it came from is its parent, so the Mac's left menu shows it under that chat.
-		change := chatContextChange{ForkNote: &note}
-		if source := strings.TrimSpace(in.SourceKey); source != "" {
-			change.ForkedFrom = &source
-		}
+		// A continuation runs independently. The return path keeps SourceKey in its own metadata.
+		change := chatContextChange{ForkNote: &note, ContinuedFromMac: team != ""}
 		if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, change, claims.UserID); err != nil {
 			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed reason=%q", team, project, chatID, err)
 		}

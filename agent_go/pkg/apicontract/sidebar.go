@@ -193,7 +193,8 @@ type SidebarWorkFileSet struct {
 // SidebarAgent is one open side tab of a Code or Crew project as returned by
 // GET/POST /api/agent-profiles/{id}/side-chats.
 type SidebarAgent struct {
-	TeamNewInTeam *bool `json:"team_new_in_team,omitempty"`
+	ContinuedFromMac string `json:"continued_from_mac,omitempty"`
+	TeamNewInTeam    *bool  `json:"team_new_in_team,omitempty"`
 	SidebarMessagePreview
 	WorkContext     *SidebarWorkContext  `json:"work_context,omitempty"`
 	WorkFiles       []SidebarWorkFileSet `json:"work_files,omitempty"`
@@ -307,14 +308,14 @@ type WorkspaceNavigationResponse struct {
 
 // DesktopProject is one project row returned by GET /api/desktop-connections/{id}/inventory.
 type DesktopProject struct {
-	TeamLive      *TeamLiveView      `json:"team_live,omitempty"`
-	OwnedByCaller *bool              `json:"owned_by_caller,omitempty"`
-	OwnerName     string             `json:"owner_name,omitempty"`
-	SharedLine    string             `json:"shared_line,omitempty"`
-	Icon          string             `json:"icon,omitempty"`
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Kind          SidebarProjectKind `json:"kind"`
+	TeamLive      *TeamLiveView          `json:"team_live,omitempty"`
+	OwnedByCaller *bool                  `json:"owned_by_caller,omitempty"`
+	OwnerName     string                 `json:"owner_name,omitempty"`
+	SharedLine    string                 `json:"shared_line,omitempty"`
+	Icon          string                 `json:"icon,omitempty"`
+	ID            string                 `json:"id"`
+	Name          string                 `json:"name"`
+	Kind          SidebarProjectKind     `json:"kind"`
 	Mode          SidebarProjectMode     `json:"mode,omitempty"`
 	Role          string                 `json:"role,omitempty"`
 	Location      SidebarProjectLocation `json:"location,omitempty"`

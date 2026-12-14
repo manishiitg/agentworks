@@ -76,6 +76,7 @@ export function LinkedProjectAgents({ project, reportRows }: {project: string; r
 // it in its maker's own conversation (owner, 13 Dec, PLAT-746-2191). The server decides what is listed.
 export function ProjectAgents({ project, connection, label, reportRows, parentProject = project }: Props) {
   const [agents, setAgents] = useState<Record<string, string>>({})
+  const [origins, setOrigins] = useState<Record<string, string>>({})
   const [mine, setMine] = useState<string[]>([])
   const shown = useShownTerminalConversation(parentProject)
   const show = (tab:string, title:string) => {
@@ -87,11 +88,12 @@ export function ProjectAgents({ project, connection, label, reportRows, parentPr
     let live = true
     let priorCount = -1
     const refresh = () => {
-      teamRequest<{ agents: Record<string, string>; mine?: string[] }>({ project, connection }, '/project-agents')
+      teamRequest<{ agents: Record<string, string>; mine?: string[]; continued_from_mac?: Record<string, string> }>({ project, connection }, '/project-agents')
         .then(data => {
           if (!live) return
           setAgents(data.agents)
           setMine(data.mine ?? [])
+          setOrigins(data.continued_from_mac ?? {})
           const count = Object.keys(data.agents).length
           if (label && count !== priorCount) console.info('[PROJECT_AGENT] event=linked_list', {project, count})
           priorCount = count
@@ -102,6 +104,7 @@ export function ProjectAgents({ project, connection, label, reportRows, parentPr
           priorCount = -2
           setAgents({})
           setMine([])
+          setOrigins({})
         })
     }
     refresh()
@@ -126,7 +129,7 @@ export function ProjectAgents({ project, connection, label, reportRows, parentPr
     {others.map(([tab,title]) => {
       const active = shown?.kind === 'project' && shown.target.project === project && shown.target.connection === connection && shown.agent.id === tab
       return <div key={tab} {...agentRowThemeProps(null, active)} className="group relative rounded-md">
-        <AgentRowLine agentId={tab} name={title} place="server" placeLabel={label} inTeam={{on:true}} state={null} active={active} onClick={() => show(tab,title)} />
+        <AgentRowLine agentId={tab} name={title} continuedFromMac={origins[tab]} place="server" placeLabel={label} inTeam={{on:true}} state={null} active={active} onClick={() => show(tab,title)} />
       </div>
     })}
   </>

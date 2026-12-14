@@ -38,6 +38,7 @@ export interface SidebarAgent {
   can_write: boolean;
   chat_location?: SidebarChatLocation;
   connection_id?: string;
+  continued_from_mac?: string;
   conversation_id?: string;
   conversation_key: string;
   examples?: string[];

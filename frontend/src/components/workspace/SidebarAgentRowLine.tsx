@@ -49,10 +49,11 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
   name: string
+  continuedFromMac?: string
   title?: string
   /** A worker chat: the chat its questions go to. Shown in the row tooltip and countdown, not as a row gear icon (owner, 8 Dec). */
   workerFor?: string
@@ -103,8 +104,10 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   const draftLine = pendingDraftCount > 0
     ? `${pendingDraftCount > 1 ? `${pendingDraftCount} draft replies` : 'Draft reply'} waiting for your approval${pendingDraftLabel ? ` · ${pendingDraftLabel}` : ''}`
     : ''
+  const origin = continuedFromMac && `Continued from ${continuedFromMac}’s Mac`
   const rowTitle = [
     title ? `${name} · ${title}` : name,
+    origin,
     draftLine,
     [workerFor ? `Worker for ${workerFor}` : '', share?.tooltip, pairLine].filter(Boolean).join(' · '),
     automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
@@ -127,7 +130,10 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
-    <span className="block min-w-0 truncate">{name}</span>
+    {origin ? <span className="min-w-0 text-left">
+      <span className="block truncate leading-4">{name}</span>
+      <span className="block truncate text-[10px] leading-3 text-muted-foreground">{origin}</span>
+    </span> : <span className="block min-w-0 truncate">{name}</span>}
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} label={placeLabel} space={space} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}

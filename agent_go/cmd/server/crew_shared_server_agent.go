@@ -49,9 +49,10 @@ func projectAgentAudience(project string) []string {
 
 // projectAgentBinding is a Team agent's live conversation: its maker's own chat, stored under the maker.
 type projectAgentBinding struct {
-	StorageUser string
-	Session     string
-	Title       string
+	ContinuedFromMac bool
+	StorageUser      string
+	Session          string
+	Title            string
 }
 
 // projectTeamAgents are a Team project's Team agents by chat key, each on its maker's current chat in this
@@ -119,7 +120,7 @@ func projectTeamAgentFor(ctx context.Context, t crewTeam, project, key string) (
 		logOnChange("shared_agent_skip|"+project+"|"+key, "[CREW_SHARED_AGENT] event=skipped project=%q chat=%q maker=%s reason=no_chat", project, key, logUsernameForUserID(reg.OwnerID))
 		return projectAgentBinding{}, false
 	}
-	return projectAgentBinding{StorageUser: reg.OwnerID, Session: rec.SessionID, Title: firstNonEmptyTrimmed(identity.Name, rec.Title, reg.Name, "Agent")}, true
+	return projectAgentBinding{ContinuedFromMac: identity.ContinuedFromMac, StorageUser: reg.OwnerID, Session: rec.SessionID, Title: firstNonEmptyTrimmed(identity.Name, rec.Title, reg.Name, "Agent")}, true
 }
 
 // projectAgentSession says whether a turn's chat is a Team agent of an online project: it then runs on the

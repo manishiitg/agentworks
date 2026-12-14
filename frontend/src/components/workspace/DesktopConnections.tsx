@@ -561,7 +561,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     key: chat.conversation_key,
     name: chat.name || 'Agent',
     isDefault: !!chat.is_default_agent,
-    forkedFrom: chat.forked_from,
+    forkedFrom: chat.forked_from, continuedFromMac: chat.continued_from_mac,
     worker: chat.worker,
     sidebarHidden,
     sidebarOrder,
@@ -591,7 +591,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     closed: closedAgents.map((chat, index): CrewClosedAgent => ({
       key: chat.conversation_key,
       name: chat.name || 'Agent',
-      forkedFrom: chat.forked_from,
+      forkedFrom: chat.forked_from, continuedFromMac: chat.continued_from_mac,
       worker: chat.worker,
       sidebarHidden: false,
       sidebarOrder: index,

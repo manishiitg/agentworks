@@ -47,16 +47,21 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		// The project's Team agents (crew_shared_server_agent.go). Its maker already has it in their own agent
 		// list, so the menu lists it once.
 		agents := map[string]string{}
+		origins := map[string]string{}
 		mine := []string{}
 		for k, a := range projectTeamAgents(ctx, project) {
 			agents[crewAgentKeyTab(k)] = a.Title
+			if a.ContinuedFromMac {
+				origins[crewAgentKeyTab(k)] = crewPersonShortName(a.StorageUser)
+				logOnChange("continued_project_row|"+claims.UserID+"|"+k, "[CONTINUE_ONLINE] event=project_row project=%s chat=%s viewer=%s own=%t nested=false", project, k, claims.UserID, a.StorageUser == claims.UserID)
+			}
 			if a.StorageUser == claims.UserID {
 				mine = append(mine, crewAgentKeyTab(k))
 			}
 		}
 		slices.Sort(mine)
 		logOnChange("project_agent_list|"+project+"|"+claims.UserID, "[PROJECT_AGENT] event=list_shown project=%q viewer=%q shared=%d in_own_list=%d", project, claims.UserID, len(agents), len(mine))
-		externalJSON(w, map[string]any{"agents": agents, "mine": mine})
+		externalJSON(w, map[string]any{"agents": agents, "mine": mine, "continued_from_mac": origins})
 		return
 	}
 	key := project + codeChatSideMarker + tab

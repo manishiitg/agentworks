@@ -193,7 +193,8 @@ type ProductAgentIdentity struct {
 	TrackStepsOff bool `json:"-"`
 	// ForkedFrom is the conversation key of the agent this one was forked from (#3288), so the left menu draws it under
 	// its parent and the agent list says where it came from. Forks made before it was kept have none.
-	ForkedFrom string `json:"forked_from,omitempty"`
+	ForkedFrom       string `json:"forked_from,omitempty"`
+	ContinuedFromMac bool   `json:"continued_from_mac,omitempty"`
 	// ForkNote is the one-time line that tells a new fork it is a fork and not its parent. It is shown to the fork's
 	// agent on its first turn, then cleared (takeForkNote).
 	ForkNote string `json:"fork_note,omitempty"`
@@ -417,16 +418,17 @@ func (store productConversationRegistryStore) setAgentModel(ctx context.Context,
 // setChatContextOptions saves a chat's own switches (the Claude terminal) and logs the change with its actor.
 // chatContextChange is the switches a chat's context options change; nil keeps one.
 type chatContextChange struct {
-	AccessMode     *string
-	ReplyStyle     *string
-	NextSteps      *string
-	UnrelatedTask  *string
-	ForkedFrom     *string
-	ForkNote       *string
-	MessageLimit   *chatMessageLimitRequest
-	Worker         *bool
-	OnQuestion     *string
-	ForwardMinutes *int
+	AccessMode       *string
+	ReplyStyle       *string
+	NextSteps        *string
+	UnrelatedTask    *string
+	ForkedFrom       *string
+	ContinuedFromMac bool
+	ForkNote         *string
+	MessageLimit     *chatMessageLimitRequest
+	Worker           *bool
+	OnQuestion       *string
+	ForwardMinutes   *int
 	// SlackConnection is the chat's own Slack workspace (#7326); "" follows the project again.
 	SlackConnection *string
 	// GoogleConnection is the chat's own personal Google account (#7447); "" follows the project again.
@@ -463,6 +465,9 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.UnrelatedTask != nil {
 		identity.UnrelatedTask = strings.TrimSpace(*change.UnrelatedTask)
+	}
+	if change.ContinuedFromMac {
+		identity.ContinuedFromMac = true
 	}
 	if change.ForkedFrom != nil {
 		identity.ForkedFrom = strings.TrimSpace(*change.ForkedFrom)
