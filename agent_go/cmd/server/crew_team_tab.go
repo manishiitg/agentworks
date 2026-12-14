@@ -457,6 +457,16 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			} else {
 				row.Fixed = "Shared"
 			}
+			// Agent sharing (#8179): Team is read only; Shared (or an online project's agent) also takes messages.
+			if agentSharingOn() {
+				if registered, ok := t.Agents[a.ID]; ok {
+					row.Shared = a.InTeam && crewTeamRowShared(t.withProjectRecord(registered))
+				}
+				if !mine && row.Fixed == "Shared" && !row.Shared {
+					row.Fixed = "Team"
+				}
+			}
+			row.CanMessage = !mine && a.InTeam && (row.Shared || !agentSharingOn())
 			// Every row carries its address, yours too: Quick answer sends your question to one of your own agents.
 			row.Address = a.Address
 			rule := t.agentRule(p.UserID, crewTeamRuleKey(ctx, t, p.UserID, a.ChatKey))

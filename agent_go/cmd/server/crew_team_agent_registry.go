@@ -24,19 +24,21 @@ type crewTeamRegisteredAgent struct {
 	// A projected linked row is for reads only. Save its original bit on unrelated writes.
 	savedInTeam *bool
 
-	ChatTeam          bool              `json:"chat_team,omitempty"`
-	ChatPeople        []string          `json:"chat_people,omitempty"`
-	Kind              string            `json:"kind,omitempty"`
-	Terminal          *crewTeamTerminal `json:"terminal,omitempty"`
-	ID                string            `json:"id"`
-	OwnerID           string            `json:"owner_id"`
-	Tab               string            `json:"tab"`
-	ChatKey           string            `json:"chat_key"`
-	Name              string            `json:"name"`
-	Purpose           string            `json:"purpose,omitempty"`
-	Examples          []string          `json:"examples,omitempty"`
-	Place             string            `json:"place"`
-	InTeam            bool              `json:"in_team"`
+	ChatTeam   bool              `json:"chat_team,omitempty"`
+	ChatPeople []string          `json:"chat_people,omitempty"`
+	Kind       string            `json:"kind,omitempty"`
+	Terminal   *crewTeamTerminal `json:"terminal,omitempty"`
+	ID         string            `json:"id"`
+	OwnerID    string            `json:"owner_id"`
+	Tab        string            `json:"tab"`
+	ChatKey    string            `json:"chat_key"`
+	Name       string            `json:"name"`
+	Purpose    string            `json:"purpose,omitempty"`
+	Examples   []string          `json:"examples,omitempty"`
+	Place      string            `json:"place"`
+	InTeam     bool              `json:"in_team"`
+	// Shared: its person lets people and their agents message it (#8179); only with InTeam. Team alone is read only.
+	Shared            bool              `json:"shared,omitempty"`
 	Rule              crewTeamAgentRule `json:"rule"`
 	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`
 	ForkedFromOwnerID string            `json:"forked_from_owner_id,omitempty"`

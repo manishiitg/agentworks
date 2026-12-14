@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -156,6 +157,20 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 0 {
 		t.Fatalf("expected a teammate admitted to a Team agent without Pair, got %d %s", status, code)
 	}
+	// Agent sharing (#8179, owner 14 Dec, behind company_teams): typing in a Team or Shared agent's chat needs an
+	// approved Pair; a Pair still admits its people.
+	saved, err := readCrewTeam("pair-proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.teamWrites(saved.Agents["team-agent-full"], "priya") {
+		t.Fatal("with the flag off a Team agent still takes teammates' typing (#7998)")
+	}
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	if saved.teamWrites(saved.Agents["team-agent-full"], "priya") {
+		t.Fatal("with agent sharing on, a Team agent took a teammate's typing without a Pair")
+	}
+	t.Setenv(featureflags.RingEnv, "")
 	// Terminal agent refused.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-term"); status != 403 || code != "pair_unsupported" {
 		t.Fatalf("expected terminal agent refused, got %d %s", status, code)

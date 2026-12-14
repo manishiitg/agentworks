@@ -18,10 +18,14 @@ const (
 	crewShareTeam   = "team"
 )
 
-// crewShareMode is who can see and ask the agent, from its saved In team.
-func crewShareMode(inTeam bool) string {
-	if !inTeam {
+// crewShareMode is who can see and ask the agent, from its saved In team and Shared (#8179: shared only with the
+// agent-sharing flag on).
+func crewShareMode(inTeam, shared bool) string {
+	switch {
+	case !inTeam:
 		return crewShareOnlyMe
+	case shared && agentSharingOn():
+		return crewShareShared
 	}
 	return crewShareTeam
 }

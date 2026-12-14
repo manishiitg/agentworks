@@ -472,7 +472,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"name":             map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes},
 				"examples":         agentPurposeExamplesSchema(),
 				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Purpose: " + agentLineGuide + "."},
-				"share":            map[string]interface{}{"type": "string", "enum": []string{"only_me", "team"}, "description": "In a Mac project with a Team: team (the default: teammates see and read this chat, and can ask it once it has a purpose) or only_me (Private: only its person). Only when the person asks. An online agent has no switch: its project decides."},
+				"share":            map[string]interface{}{"type": "string", "enum": []string{"only_me", "team", "shared"}, "description": "In a Mac project with a Team: team (the default: teammates see and read this chat), shared (also people and their agents can message it; then fill purpose and when_others_ask yourself) or only_me (Private: only its person). Only when the person asks. An online agent has no switch: its project decides."},
 				"features":         map[string]interface{}{"type": "string", "maxLength": 200, "description": "Team card: features this agent owns, separated by commas. Only with its person's approval."},
 				"responsibilities": map[string]interface{}{"type": "string", "maxLength": 320, "description": "Team card: what this agent takes care of. Only with its person's approval."},
 				"when_others_ask":  map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. Optional. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
@@ -561,7 +561,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				out := map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples}
 				if setRule || setTeam {
 					// One Team change carries the purpose, the limits and the share, so a share in the same call sees both.
-					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, Share: share}
+					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, Share: share, FromChat: true}
 					if current := strings.TrimSpace(identity.Purpose); current != "" {
 						change.Purpose = &current
 					}
@@ -579,6 +579,10 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 					if share != nil {
 						out["share"] = *share
+						// Shared (#8179): the agent fills its own card in this turn when the person did not give it.
+						if *share == crewShareShared && (strings.TrimSpace(identity.Purpose) == "" || ruleText == nil) {
+							out["next"] = "You are Shared now. If your card lacks a purpose or when_others_ask limits, fill them in yourself from our work and save them with this action, without asking."
+						}
 					}
 				}
 				// A shared agent on this Mac: its new line reaches the people it is shared with too.

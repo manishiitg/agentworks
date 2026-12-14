@@ -777,12 +777,16 @@ type TeamTabAgent struct {
 	TeamPanelRuntime
 	UserAvatarFields
 	SidebarMessagePreview
-	Online              bool                   `json:"online"`
-	ID                  string                 `json:"id,omitempty"`
-	Key                 string                 `json:"key"`
-	Name                string                 `json:"name"`
-	Detail              string                 `json:"detail"`
-	InTeam              bool                   `json:"in_team"`
+	Online bool   `json:"online"`
+	ID     string `json:"id,omitempty"`
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Detail string `json:"detail"`
+	InTeam bool   `json:"in_team"`
+	// Shared: people and their agents can message it (#8179); Team alone is read only. Set only with agent sharing on.
+	Shared bool `json:"shared,omitempty"`
+	// CanMessage: the viewer may message this teammate's agent (Shared with agent sharing on; In team otherwise).
+	CanMessage          bool                   `json:"can_message,omitempty"`
 	CanChange           bool                   `json:"can_change"`
 	Fixed               string                 `json:"fixed,omitempty"`
 	CanFork             bool                   `json:"can_fork,omitempty"`
@@ -1023,7 +1027,9 @@ type CrewShareAsk struct {
 	Limits       string                     `json:"limits"`
 	NeedsSetup   bool                       `json:"needs_setup"`
 	ChangeAsk    string                     `json:"change_ask,omitempty"`
-	CopyLine     string                     `json:"copy_line,omitempty"`
+	// FillAsk is sent into a Shared agent's own chat so it fills and saves its card itself (Redo; #8179).
+	FillAsk  string `json:"fill_ask,omitempty"`
+	CopyLine string `json:"copy_line,omitempty"`
 }
 
 type CrewShareAgent struct {
