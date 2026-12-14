@@ -1,7 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, Settings } from 'lucide-react'
-import { Button } from '../../components/ui/Button'
+import { ChevronRight, Settings, X } from 'lucide-react'
 import { teamChanged, teamFailure, teamRequest, type TeamTabView, type TeamTarget } from './teamApi'
 import type { TeamPanelMenuItem, TeamPanelView } from '../../generated/team'
 
@@ -62,19 +61,16 @@ export function TeamPanelLines({ panel, target, onOnboarding }: { panel: Pick<Te
       setHiding(false)
     }
   }
-  const line = 'flex w-full items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-left text-xs'
+  // One slim line each (approved mockup, owner 20:16): the whole line opens the steps; ✕ is Not now.
+  const line = 'flex min-w-0 flex-1 items-center gap-1 truncate rounded-md px-1.5 py-1 text-left text-xs font-medium text-primary hover:bg-muted'
   return <>
-    {panel.set_up_onboarding && <div className={line}>
-      <span className="min-w-0 flex-1"><span className="block font-medium text-foreground">Set up onboarding for new teammates</span>
-        <span className="block text-muted-foreground">What should someone do on day one?</span></span>
-      <Button size="sm" onClick={onOnboarding}>Set up</Button>
-      <Button size="sm" variant="outline" disabled={hiding} onClick={() => void notNow()}>Not now</Button>
+    {panel.set_up_onboarding && <div className="flex min-w-0 items-center">
+      <button type="button" className={line} onClick={onOnboarding}><span className="truncate">Set up onboarding for new teammates</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0" /></button>
+      <button type="button" aria-label="Not now" title="Not now" disabled={hiding} onClick={() => void notNow()} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><X aria-hidden="true" className="h-3 w-3" /></button>
     </div>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {!!panel.onboarding && <button type="button" className={`${line} hover:bg-muted`} onClick={onOnboarding}>
-      <span className="min-w-0 flex-1"><span className="block font-medium text-foreground">Finish setting up</span>
-        <span className="block text-muted-foreground">{panel.onboarding} {panel.onboarding === 1 ? 'step' : 'steps'} left · disappears when done</span></span>
-      <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
+    {!!panel.onboarding && <button type="button" className={line} onClick={onOnboarding}>
+      <span className="truncate">Finish setting up · {panel.onboarding} {panel.onboarding === 1 ? 'step' : 'steps'} left</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0" />
     </button>}
   </>
 }

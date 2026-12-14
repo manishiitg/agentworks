@@ -145,7 +145,7 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	view, _ := crewServerPeopleView(project, "owner")
 	bobRow := false
 	for _, p := range view.People {
-		bobRow = bobRow || p.UserID == "bob" && p.Role == crewPeopleRoleMember && p.ViaTeam == "Engineering"
+		bobRow = bobRow || p.UserID == "bob" && p.Role == crewPeopleRoleMember && p.ViaTeam == team
 	}
 	if !bobRow || !inProject("bob") || !crewIsProjectUser(root, "bob") || crewServerProjectBuilder(project, "bob") {
 		t.Fatalf("a Team member is not a Member via the Team: rows=%+v", view.People)
