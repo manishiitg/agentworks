@@ -1,3 +1,4 @@
+import { sidebarEvent } from './sidebarEvent'
 import { markSidebarInteraction } from '../../utils/sidebarProjectOrder'
 import { openAppPage, useProjectsPage } from '../../utils/appNavigation'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
@@ -225,7 +226,7 @@ export function SidebarNavigation({
               data-theme-row="navigation"
               aria-current={projectsPageOpen ? 'page' : undefined}
               onClick={() => {
-                console.info('[LEFT_MENU] event=all_projects_open', { total: rows.length, pinned: pinnedRows.length, sections: resolvedSections.length })
+                sidebarEvent(`all=${rows.length},pinned=${pinnedRows.length},sections=${resolvedSections.length}`, undefined, model.active)
                 useCompanyPageStore.getState().setOpen(false)
                 openAppPage('/projects')
                 window.dispatchEvent(new Event('close-app-sidebar'))

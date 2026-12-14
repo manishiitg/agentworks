@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as chatReader from './sidebarChats'
 import { DesktopConnections } from './DesktopConnections'
 import { SidebarActions } from './SidebarActions'
 import { WorkspaceProjectsProvider } from './WorkspaceProjectsProvider'
@@ -12,13 +13,29 @@ import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 import { connectedWorkHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
 import { useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
-import { agentApi } from '../../services/api'
+import api, { agentApi } from '../../services/api'
 import { useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
 
 const f = vi.hoisted(() => ({
   open: vi.fn(),
   sideChats: vi.fn(async () => []),
   user: { id: 'owner', allowed_products: ['work'] },
+}))
+// The expanded rows normally start independent reads and live subscriptions.
+beforeEach(() => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { dashboards: [], executions: [], executables: [] } })
+  vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+  vi.spyOn(agentApi, 'agentGroups').mockResolvedValue({})
+  vi.spyOn(agentApi, 'sidebarAgentOrder').mockResolvedValue([])
+})
+afterEach(() => { vi.restoreAllMocks() })
+vi.mock('../../services/liveFeed', async original => {
+  const feed = { subscribe: () => () => {} }
+  return { ...await original<typeof import('../../services/liveFeed')>(), liveFeed: feed, liveFeedForProject: () => feed }
+})
+vi.mock('../../api/conditionTriggers', async original => ({
+  ...await original<typeof import('../../api/conditionTriggers')>(),
+  conditionTriggersApi: { listDrafts: async () => ({ drafts: [] }), list: async () => ({ triggers: [] }) },
 }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
 vi.mock('../../hooks/useElsewhereChats', () => ({ useElsewhereChats: () => {} }))
@@ -50,14 +67,27 @@ vi.mock('../chat/AgentCard', () => ({
 vi.mock('./WorkspaceTopToolbar', () => ({ WorkspaceTopToolbar: ({ children }: { children: React.ReactNode }) => <header>{children}</header> }))
 vi.mock('./SidebarServerGroup', () => ({
   openSidebarProject: f.open,
-  SidebarProjectRow: ({ name, onNewAgent, onSettings, onDeleteProject }: { name: string; onNewAgent?: () => void; onSettings?: () => void; onDeleteProject?: () => void }) => <div>{name}{onNewAgent && <button onClick={onNewAgent}>Add agent in {name}</button>}{onSettings && <button onClick={onSettings}>Settings for {name}</button>}{onDeleteProject && <button onClick={onDeleteProject}>Delete {name}</button>}</div>,
+  SidebarProjectRow: ({ name, selected, onNewAgent, onSettings, onDeleteProject }: {
+    name: string; selected: boolean; onNewAgent?: () => void; onSettings?: () => void; onDeleteProject?: () => void
+  }) => <div>
+    <span aria-current={selected ? 'page' : undefined}>{name}</span>
+    {onNewAgent && <button onClick={onNewAgent}>Add agent in {name}</button>}
+    {onSettings && <button onClick={onSettings}>Settings for {name}</button>}
+    {onDeleteProject && <button onClick={onDeleteProject}>Delete {name}</button>}
+  </div>,
 }))
 vi.mock('../../products/work/teamApi', () => ({
+  linkedAgentProjects: async () => [],
+  teamRequest: async (_target: unknown, route: string) => {
+    if (route !== '/project-agents') throw new Error('Unexpected Team request')
+    return { agents: {}, mine: [] }
+  },
   useTeamTab: () => null, teamSideChats: async () => [],
   agentSetupForTab: () => null, teamAgentFor: () => undefined, teamAgentForTab: () => null,
-  crewDashboardsTab: async () => ({ workspace: '', items: [] }),
+  crewDashboardsTab: async () => ({ filter: 'sidebar', workspace: '', items: [] }),
   crewTerminalTarget: (project: string) => Promise.resolve({ project }),
 }))
+vi.mock('../../products/work/agentsElsewhere', () => ({ lastAgentsElsewhere: () => [], agentsElsewhere: async () => [] }))
 vi.mock('../../products/work/OwnTerminalAgents', () => ({ OwnTerminalAgents: () => null }))
 vi.mock('../../services/llm-config-api', () => ({
   llmConfigService: {
@@ -202,15 +232,21 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     if (previous !== null) localStorage.setItem('auth-storage', previous)
     else localStorage.removeItem('auth-storage')
     useProductSurfaceStore.setState({ selectedWorkProjectId: null })
-    vi.restoreAllMocks()
   }
 })
 
 // #7484: keep unpinned visits reachable below Pinned after a project switch.
-it('keeps remote visits below Pinned without duplicating pinned or unvisited projects', async () => {
+it('keeps remote visits below Pinned through 20 switches and a late remote agent list', async () => {
   const previous = localStorage.getItem('auth-storage')
   const host = document.createElement('div')
   const activeRoot = createRoot(host)
+  let releaseRemote!: () => void
+  const pending = new Promise<void>(resolve => { releaseRemote = resolve })
+  vi.spyOn(chatReader, 'sidebarChats').mockImplementation(async (project, connection) => {
+    if (connection !== 'remote' || project !== 'gamma') return []
+    await pending
+    return [{ conversation_key: 'gamma:chat:one', session_id: 'session-one', name: 'Remote helper', pinned: true, can_write: true }]
+  })
   document.body.appendChild(host)
   const localProjects = Array.from({ length: 6 }, (_, i) => ({
     id: `p${i + 1}`,
@@ -250,20 +286,42 @@ it('keeps remote visits below Pinned without duplicating pinned or unvisited pro
     expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 2')
     expect(host.textContent).not.toContain('Project 3')
 
+    // This test mounts just the sidebar; WorkspaceProjectsProvider normally
+    // records the admitted local visit, the sidebar records the remote one.
+    await act(async () => useProjectMenuHistoryStore.getState().visit(scope, key('p5')))
     registerRemoteProject('gamma', 'remote')
-    await act(async () => {
-      useProductSurfaceStore.setState({ selectedWorkProjectId: 'gamma' })
-      activeRoot.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: false }))} />)
-    })
-    await act(async () => {
-      useProductSurfaceStore.setState({ selectedWorkProjectId: 'p1' })
-      activeRoot.render(<DesktopConnections projects={localProjects} />)
-    })
+    for (let i = 0; i < 20; i++) {
+      const remote = i % 2 === 0
+      await act(async () => {
+        useProductSurfaceStore.setState({ selectedWorkProjectId: remote ? 'gamma' : 'p1' })
+        activeRoot.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: !remote && project.selected }))} />)
+      })
+      // Resolve while back on the pinned local project. The late result belongs
+      // under Gamma and must neither steal selection nor disappear next switch.
+      if (i === 9) await act(async () => releaseRemote())
+      expect([...host.querySelectorAll('span[aria-current="page"]')].map(row => row.textContent)).toEqual([remote ? 'Gamma' : 'Project 1'])
+      const recent = host.querySelector('section[aria-label="Recent projects"]')!
+      expect(recent.textContent).toContain('Project 5')
+      expect(recent.textContent).toContain('Gamma')
+      expect(recent.querySelectorAll('[data-id="gamma:chat:one"]')).toHaveLength(i < 9 ? 0 : 1)
+    }
     const recentSection = host.querySelector('section[aria-label="Recent projects"]')!
     const pinnedSection = host.querySelector('section[aria-label="Pinned projects"]')!
     expect(recentSection.textContent).toContain('Gamma')
     expect(recentSection.textContent).not.toContain('Project 1')
     expect(pinnedSection.compareDocumentPosition(recentSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // The local menu owner changes independently of the active server login.
+    const switchOwner = (id: string) => act(async () => {
+      localStorage.setItem('auth-storage', JSON.stringify({ state: { user: { id } } }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'auth-storage' }))
+    })
+    await switchOwner('other')
+    expect(host.textContent).not.toContain('Project 2')
+    expect(host.textContent).not.toContain('Remote helper')
+    await switchOwner(f.user.id)
+    expect(host.querySelector('section[aria-label="Pinned projects"]')?.textContent).toContain('Project 2')
+    expect(host.querySelector('section[aria-label="Recent projects"]')?.textContent).toContain('Remote helper')
   } finally {
     unregisterRemoteProject('gamma')
     await act(async () => activeRoot.unmount())

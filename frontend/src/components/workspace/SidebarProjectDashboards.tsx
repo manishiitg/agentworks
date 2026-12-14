@@ -1,4 +1,5 @@
-import { SidebarListNotice, useSidebarList, useSidebarSectionKey, type SidebarSectionProps } from './sidebarData'
+import { sidebarCode, sidebarEvent } from './sidebarEvent'
+import { bindLinkedTarget, SidebarListNotice, useSidebarList, useSidebarSectionKey, type SidebarSectionProps } from './sidebarData'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
@@ -41,7 +42,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     fallbackMs: 60_000, safetyMs: 120_000, minIntervalMs: 5_000,
   })
   const current = useProjectDashboardPage(state => state.page ? projectDashboardKey(state.page) : undefined)
-  const own = useSidebarList<Row>(projectId, 'apps', refresh, async () => {
+  const own = useSidebarList<Row>(projectId, preferences.connection, 'apps', refresh, async () => {
     const lists = await loadSidebarDashboardsTab({ project: projectId, connection })
     const out: Row[] = []
     for (const list of lists) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
@@ -50,13 +51,13 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     }
     return out
   })
-  const workflows = useSidebarList<Row>(projectId, 'apps-workflows', connection ? null : refresh, async () => {
+  const workflows = useSidebarList<Row>(projectId, preferences.connection, 'apps-workflows', connection ? null : refresh, async () => {
     const result = await api.get<{ dashboards: { workspace_path: string; name: string }[] }>('/api/crew-dashboards', { params: { crew_id: projectId } })
     return (result.data.dashboards || []).map(item => ({ projectId, connection, title: item.name, workspace: item.workspace_path }))
   })
-  const online = useSidebarList<Row>(projectId, 'apps-linked', connection ? null : refresh, async bind => {
+  const online = useSidebarList<Row>(projectId, preferences.connection, 'apps-linked', connection ? null : refresh, async bind => {
     const team = await crewTerminalTarget(projectId)
-    if (!team.connection || !team.localProject || team.sshConnection || !bind(team.connection, team.project)) return []
+    if (!bindLinkedTarget(team, bind)) return []
     const lists = await loadSidebarDashboardsTab(team)
     const out: Row[] = []
     for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
@@ -72,7 +73,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
   const loaded = lists.every(list => list.state === 'ready' || list.state === 'empty' || list.state === 'refreshing')
   const show = (row: Row) => {
     const closing = current === projectDashboardKey(row)
-    console.info('[APPS] event=sidebar_app', { project: row.projectId, connection: row.connection ?? 'here', closing })
+    sidebarEvent(`app=${closing ? 'close' : 'open'}`, row.projectId, row.connection ?? preferences.connection, sidebarCode(projectDashboardKey(row)))
     if (closing) {
       useProjectDashboardPage.getState().close()
       return

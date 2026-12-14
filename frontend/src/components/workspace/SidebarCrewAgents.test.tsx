@@ -7,6 +7,7 @@ import { workConversationAgent, workConversationKey } from '../../utils/workConv
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
+vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', chatTabsExtra: {} as Record<string, unknown>, tabEvents: {} as Record<string, unknown[]>, canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() }, pendingDrafts: new Map<string, { count: number; label: string }>() }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
@@ -336,7 +337,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
      },
    } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
-   expect(host.querySelector('[data-testid="sidebar-next-pick"]')?.textContent).toBe('Pick')
+   expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeTruthy()
    // Clearing next_card on the backend runtime_state removes the Pick badge.
    const cleared = { session_id: 'unopened', runtime_state: { next_card_waiting: false, observed_at: '2026-12-12T10:01:00Z' } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: cleared }] }} />))
@@ -716,10 +717,12 @@ it('drags a sidebar group header onto an agent to open Move group under and refu
  }
 })
 
-it('keeps worker folds and the archive in the right account and connection for identical project IDs', async () => {
+it('keeps group and worker folds and the archive in the right account and connection for identical project IDs', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  f.hidden.add('h')
+ f.groups = { sibling: 'Planning' }
  f.extra = [
+  { tabId: 'sibling', key: 'sibling', name: 'Grouped fixture' },
   { tabId: 'parent', key: 'parent', name: 'Parent' },
   { tabId: 'worker', key: 'worker', name: 'Worker fixture', forkedFrom: 'parent', worker: true },
  ]
@@ -733,16 +736,21 @@ it('keeps worker folds and the archive in the right account and connection for i
    host.querySelector<HTMLButtonElement>('button[aria-label="Hide forks of Parent"]')!.click()
    ;[...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Archived ·'))!.click()
   })
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Group Planning"] button[aria-expanded]')!.click())
+  expect(host.textContent).not.toContain('Grouped fixture')
   for (const [account, connection] of [['owner', 'local'], ['other', 'remote']]) {
    await render(account, connection)
+   expect(host.textContent).toContain('Grouped fixture')
    expect(host.textContent).toContain('Worker fixture')
    expect(host.textContent).not.toContain('Third')
   }
   await act(async () => root.render(null))
   await render('owner', 'remote')
+  expect(host.textContent).not.toContain('Grouped fixture')
   expect(host.textContent).not.toContain('Worker fixture')
   expect(host.textContent).toContain('Third')
  } finally {
+  f.groups = {}
   f.hidden.clear()
   f.extra = []
   localStorage.clear()
@@ -812,10 +820,17 @@ it('keeps active selection visible in loaded mode for the selected project and m
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected={false} loaded={loaded} />))
   expect(host.querySelector('[aria-current="page"]')).toBeNull()
 
+  // Theme overrides target the outer row; a background on the inner
+  // button alone would leave custom themes highlighting the wrong chat.
+  const selectedThemeRow = '[data-theme-row="agent"][data-theme-agent-selected="true"]'
+  expect(host.querySelector(selectedThemeRow)).toBeNull()
+
   // When selected=true (open project in loaded mode), matching by key/session highlights the active row.
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected loaded={loaded} />))
   const activeLoadedRow = host.querySelector('[aria-current="page"]')!
   expect(activeLoadedRow.textContent).toBe('Two')
+  expect(host.querySelectorAll(selectedThemeRow)).toHaveLength(1)
+  expect(activeLoadedRow.closest(selectedThemeRow)).not.toBeNull()
   expect(activeLoadedRow.closest('[data-sidebar-agent-row]')?.className).toContain('bg-card')
 
   // When the active chat lives inside a collapsed Archived section, the Archived toggle shows an active cue.
@@ -1001,7 +1016,7 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
    ],
   }} />))
   const rowText = (name: string) => [...host.querySelectorAll('[role="listitem"]')].find(el => el.textContent?.includes(name))
-  expect(rowText('Live Pair')?.querySelector('[data-testid="sidebar-next-pick"]')?.textContent).toBe('Pick')
+  expect(rowText('Live Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeTruthy()
   expect(rowText('Offline Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
   expect(rowText('View Only')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
  } finally {

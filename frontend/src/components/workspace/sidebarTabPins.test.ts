@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
+import { matchesWorkConversation } from '../../utils/workConversationKey'
 import { takeTabPinCost, workTabPins } from '../../stores/workTabPins'
 
 it('matches both projects in one pass, skips draft edits and still sees pin changes and closure', () => {
@@ -39,4 +40,38 @@ it('matches both projects in one pass, skips draft edits and still sees pin chan
   } finally {
     useChatStore.setState({ chatTabs: previous })
   }
+})
+
+it('visits fewer tabs than the old per-row find for the same projected pins', () => {
+  const projects = Array.from({ length: 12 }, (_, i) => 'p' + i)
+  const keys = Array.from({ length: 20 }, (_, i) => 'key' + i)
+  let visits = 0
+  const tabs: Record<string, ChatTab> = {}
+  for (const project of projects) for (const key of keys) {
+    tabs[project + key] = { metadata: {
+      get agentProfileProjectId() { visits++; return project },
+      agentProfileId: 'work', agentProfileConversationKey: key, agentProfileTabPinned: key === keys[0],
+    } } as unknown as ChatTab
+  }
+  const measure = (select: (project: string) => (boolean | undefined)[]) => {
+    visits = 0
+    const start = performance.now()
+    const pins = projects.map(select)
+    return { pins, visits, ms: performance.now() - start }
+  }
+  const before = measure(project => {
+    const all = Object.values(tabs)
+    return keys.map(key => all.find(tab => matchesWorkConversation(tab, 'work', project, key))?.metadata?.agentProfileTabPinned)
+  })
+  const after = measure(project => {
+    const pins = workTabPins(tabs, project, keys.length)
+    return keys.map(key => pins[key])
+  })
+  takeTabPinCost()
+  expect(after.pins).toEqual(before.pins)
+  expect(after.visits).toBe(Object.keys(tabs).length)
+  expect(after.visits).toBeLessThan(before.visits)
+  if (process.env.CI) console.info('sidebar_tabs', {
+    visits_before: before.visits, visits_after: after.visits, ms_before: before.ms, ms_after: after.ms,
+  })
 })
