@@ -3,7 +3,10 @@ package server
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -80,6 +83,7 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 	}
 	dir, err := crewTeamDir(project)
 	if err != nil {
+		log.Printf("[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s event=status_refused reason=invalid_project", project, claims.UserID, in.SourceTab)
 		externalError(w, 403, "source_unavailable", "This source project is unavailable.")
 		return
 	}
@@ -89,7 +93,17 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 	mu.Lock()
 	defer mu.Unlock()
 	t, err := readCrewTeam(project)
+	statusKey := "offline_copy_status|" + project + "|" + claims.UserID + "|" + in.SourceTab
+	if errors.Is(err, fs.ErrNotExist) {
+		// A Mac project linked online without a Team has nothing to copy: say so
+		// instead of failing every finished turn. An existing Team already answers
+		// wanted=false to a caller with no agent in it, so this reveals nothing new.
+		logOnChangeEvery(statusKey, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s event=status wanted=false reason=no_team", project, claims.UserID, in.SourceTab)
+		externalJSON(w, map[string]bool{"wanted": false})
+		return
+	}
 	if err != nil {
+		logOnChangeEvery(statusKey, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s event=status_refused reason=team_read_failed err=%q", project, claims.UserID, in.SourceTab, err.Error())
 		externalError(w, 403, "source_unavailable", "This source project is unavailable.")
 		return
 	}
@@ -104,7 +118,6 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 		}
 	}
 	// The Mac polls this per agent; its [API] lines are quiet (isQuietAPIPath), so the answer is logged when it changes.
-	statusKey := "offline_copy_status|" + project + "|" + claims.UserID + "|" + in.SourceTab
 	if source.ID == "" {
 		logOnChangeEvery(statusKey, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s event=status wanted=false reason=not_registered", project, claims.UserID, in.SourceTab)
 		externalJSON(w, map[string]bool{"wanted": false})
@@ -121,7 +134,8 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 		externalJSON(w, map[string]bool{"wanted": false})
 		return
 	}
-	if crewOfflineRequestSource(r, t, source.ID, in.crewOfflineBinding, "") != nil {
+	if err := crewOfflineRequestSource(r, t, source.ID, in.crewOfflineBinding, ""); err != nil {
+		logOnChangeEvery(statusKey, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s agent=%s event=status_refused reason=source_changed err=%q", project, claims.UserID, in.SourceTab, source.ID, err.Error())
 		externalError(w, 403, "source_unavailable", "The source app or pair changed.")
 		return
 	}

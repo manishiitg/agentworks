@@ -69,6 +69,10 @@ func TestCrewOfflineAppHTTPRequiresOwnPairAndOnlineIntent(t *testing.T) {
 	if code, _ := request(ownerToken, "old-pair", "POST", statusRoute, statusBody); code != 403 {
 		t.Fatal("stale app pair admitted", code)
 	}
+	// A Mac project linked online without a Team has nothing to copy: not wanted, not a 403 after every turn.
+	if code, raw := request(ownerToken, "current-pair", "POST", "/api/crew-teams/no-team-project/offline-copy-status", statusBody); code != 200 || !strings.Contains(string(raw), `"wanted":false`) {
+		t.Fatalf("a project without a Team was refused: %d %s", code, raw)
+	}
 	// A Private chat (#7509) is never copied to the server, even for its own paired Mac.
 	hidden := team
 	hidden.Agents = map[string]crewTeamRegisteredAgent{agent: row}
