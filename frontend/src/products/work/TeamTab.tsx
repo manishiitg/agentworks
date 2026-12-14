@@ -845,19 +845,20 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
   const footer = <div className="space-y-2">
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
     {people?.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
+    {/* The approved Team panel (#8102): + Add a person right under the people and Always-on agents, then the Teams. */}
+    {people?.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
     {!!people?.teams?.length && <ul aria-label="Teams in this project" className="space-y-1.5">
       {people.teams.map(item => <li key={item.team_id} className="flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
         <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.owner}'s Team · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}{item.invited ? ` · ${item.invited} invited, not joined yet` : ''}</span></span>
         {item.can_remove && <button type="button" aria-label={`Remove the ${item.name} Team`} disabled={Boolean(pending)} onClick={() => void propose('', 'team_remove', item.team_id)} className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
       </li>)}
     </ul>}
-    {people && <div className="flex flex-wrap items-center gap-2">
-      {people.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
-      {!!people.team_choices?.length && <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
+    {!!people?.team_choices?.length && <div className="flex flex-wrap items-center gap-2">
+      <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
         className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
         <option value="">+ Add a Team you're in</option>
         {people.team_choices.map(item => <option key={item.team_id} value={item.team_id}>{item.name} · {item.owner}'s Team · {item.people} {item.people === 1 ? 'person' : 'people'}</option>)}
-      </select>}
+      </select>
     </div>}
     {files && <LockedFilesDialog person={files} alwaysLocked={people?.always_locked || []} saving={pending === `change:${files.user_id}`} onCancel={() => setFilesFor(undefined)} onSave={paths => { void setFiles(files.user_id, paths); setFilesFor(undefined) }} />}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

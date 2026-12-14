@@ -106,7 +106,7 @@ it('keeps activity and agent links inside People, and project tools as rows at t
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('nav[aria-label="More for this Team"] button')].find(b => b.textContent === 'Always-on agents')!.click())
     expect(host.querySelector('section[aria-label="Always-on agents"]')).not.toBeNull()
     expect(host.querySelector('section[aria-label="Always-on schedules"]')).not.toBeNull()
-    // People is one list (#7981): the roster with its own search and Working now, not separate board or agent boxes.
+    // People is one list (#7981): the roster, not separate board or agent boxes.
     for (const section of ['live', 'agents'] as const) {
       await act(async () => openCrewAccess('one', '', 'team', section))
       expect(tab('People').getAttribute('aria-selected')).toBe('true')
