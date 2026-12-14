@@ -105,15 +105,16 @@ export interface CrewAgentActions {
 export interface CrewAgentRow { /** Its conversation key, for groups (#3288). */ key?: string; /** A teammate's agent shared with a private chat: it can be asked, not opened or added to a group. */ messageOnly?: boolean; /** When its chat last had a message (saved history), for "2m" before any session is live (#3406). */ lastMessageAt?: string; /** The conversation key of the agent it was forked from. */ forkedFrom?: string; /** Its questions go to that agent, not the person (the server's Worker switch). */ worker?: boolean; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; tabId: string; name: string; isDefault: boolean; /** Where it runs: 'server' shows a cloud, 'ssh' shows the machine icon and name (#6730). */ place?: 'mac' | 'server' | 'ssh' | 'laptop'; placeLabel?: string; /** An online row's space from the server (#7878): team or mine. */ space?: string; /** Whose agent it is when it is someone else's (a Team or co-owner Crew), by account and with the server's display name; absent for your own. */ ownerId?: string; owner?: string; /** Its Cmd/Ctrl+number, in the left menu's order. */ shortcut?: number; asking?: boolean; info?: AgentCardInfo; activity?: 'running' | 'waiting' | null; actions?: CrewAgentActions; /** Loaded-project row metadata when the project is not the currently open one (#5744). */ sessionId?: string; session?: ActiveSessionInfo; provider?: string; remote?: boolean; onOpen?: () => void; onPrefetch?: () => void }
 /** An agent the server lists for the Crew that has no open tab here; open() opens it again and switches to it. */
 export interface CrewClosedAgent { /** A teammate's agent: their name. */ owner?: string; forkedFrom?: string; worker?: boolean; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; key: string; name: string; examples?: string[]; purpose?: string; open: () => Promise<unknown> }
-export const useCrewAgentsStore = create<{ projectId: string | null; name: string; agents: CrewAgentRow[]; closed: CrewClosedAgent[]; canAdd: boolean; canImportChat: boolean; canDiscoverSkills: boolean; set: (projectId: string, name: string, agents: CrewAgentRow[], canAdd: boolean, closed?: CrewClosedAgent[], imports?: { chat: boolean; skills: boolean }) => void }>(set => ({
+export const useCrewAgentsStore = create<{ projectId: string | null; name: string; agents: CrewAgentRow[]; closed: CrewClosedAgent[]; restoringTabs: boolean; canAdd: boolean; canImportChat: boolean; canDiscoverSkills: boolean; set: (projectId: string, name: string, agents: CrewAgentRow[], canAdd: boolean, closed?: CrewClosedAgent[], imports?: { chat: boolean; skills: boolean }, restoringTabs?: boolean) => void }>(set => ({
   projectId: null,
   name: '',
   agents: [],
   closed: [],
+  restoringTabs: false,
   canAdd: false,
   canImportChat: false,
   canDiscoverSkills: false,
-  set: (projectId, name, agents, canAdd, closed = [], imports) => set({ projectId, name, agents, canAdd, closed, canImportChat: !!imports?.chat, canDiscoverSkills: !!imports?.skills }),
+  set: (projectId, name, agents, canAdd, closed = [], imports, restoringTabs = false) => set({ projectId, name, agents, canAdd, closed, restoringTabs, canImportChat: !!imports?.chat, canDiscoverSkills: !!imports?.skills }),
 }))
 
 // What teammates get while this agent is offline (#3194): the server says it; their agents read its chat any time, or wait for it.

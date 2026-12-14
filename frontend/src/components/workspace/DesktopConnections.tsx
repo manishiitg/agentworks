@@ -1,3 +1,4 @@
+import { sidebarAgentSource } from './sidebarAgentSource'
 import { SSHMachineBadge } from '../SSHMachineBadge'
 import { requestSidebarProjectAction, type SidebarProjectAction } from '../../products/work/sidebarProjectActions'
 import { listProjectSideChats, projectChatCreated, withCreatedChats, type ProjectChatCreated } from '../../products/work/sideChatListCache'
@@ -910,7 +911,7 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
   const [loadedChats, setLoadedChats] = useState<{ identity: number; chats: AgentProfileSideChat[] }>({ identity: captureChatIdentity(), chats: [] })
   const chats = isChatIdentityCurrent(loadedChats.identity) ? loadedChats.chats : []
   const liveProjectId = useCrewAgentsStore(state => state.projectId)
-  const liveAgentCount = useCrewAgentsStore(state => state.agents.filter(agent => !agent.ownerId).length)
+  const restoringTabs = useCrewAgentsStore(state => state.restoringTabs)
   const [error, setError] = useState(false)
   const activity = useConnectedWorkStore(state => isChatIdentityCurrent(state.identity) ? state.activity[connectionId]?.sessions : undefined)
   // The active-session cache is already refreshed for the current connection, including outside the desktop app.
@@ -1068,13 +1069,16 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
   const isHidden = (chat: AgentProfileSideChat) => chat.pinned === false || openPins[chat.conversation_key] === false
   const visible = orderedOwn.filter(chat => !isHidden(chat))
   const hidden = orderedOwn.filter(isHidden)
-  // Another network's project has no tabs here: its visible agents stay listed as before.
-  const shown = here ? visible.filter(chat => openKeys.has(chat.conversation_key)) : visible
-  const closedAgents = here ? visible.filter(chat => !openKeys.has(chat.conversation_key)) : []
+  const source = sidebarAgentSource(selected, here, liveProjectId === projectId, restoringTabs, chats.length > 0)
+  const live = source === 'live'
+  const shown = source === 'by-tab' ? visible.filter(chat => openKeys.has(chat.conversation_key)) : visible
+  const closedAgents = source === 'by-tab' ? visible.filter(chat => !openKeys.has(chat.conversation_key)) : []
   const hiddenExpansion = useState(false)
-  // The open project switches to the live list once that list has its agents; until then the loaded rows stay, so
-  // switching projects does not blank and refill the menu (owner, 18 Nov).
-  const live = selected && liveProjectId === projectId && (liveAgentCount > 0 || chats.length === 0)
+  useEffect(() => {
+    if (selected && expanded) reportClientEvent('project_menu_listed', {
+      project: projectId, detail: `agent_source=${source},here=${Number(here)},listed=${chats.length}`,
+    })
+  }, [selected, expanded, source, projectId, here, chats.length])
   const toLoadedRow = (chat: AgentProfileSideChat, sidebarHidden: boolean, sidebarOrder: number): CrewAgentRow => ({
     tabId: chat.conversation_key,
     key: chat.conversation_key,
