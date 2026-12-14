@@ -182,7 +182,8 @@ export function TeamMonitor() {
   return [...found.values()].sort((a,b)=>Number((b.work?.working||0)>0)-Number((a.work?.working||0)>0)||newestTime(b)-newestTime(a)||a.name.localeCompare(b.name))
  },[sources,revision])
  const rows=teams.flatMap(team=>team.rows),workingRows=rows.filter(workingRow)
- const rawPairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online)
+ // Only a real live Pair invites a Join: Team agents take every teammate's messages without a Pair (#7998), so they never count here.
+ const rawPairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online&&Boolean(row.pair?.active))
  const pairSessionKey=(row:Row)=>`${row.key}:${row.pair?.started_at||''}`
  const rawPairSig=rawPairRows.map(pairSessionKey).join('|')
  const isViewingProject=(projectId:string)=>{
