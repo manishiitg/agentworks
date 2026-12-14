@@ -124,8 +124,11 @@ func TestCrewMacCommandTimeoutBoundsReads(t *testing.T) {
 	if got := crewMacCommandTimeout("events"); got != crewMacReadTimeout || got >= crewMacWriteTimeout {
 		t.Fatalf("events timeout = %v, want %v (< %v)", got, crewMacReadTimeout, crewMacWriteTimeout)
 	}
-	if got := crewMacCommandTimeout("queue"); got != crewMacReadTimeout {
-		t.Fatalf("queue timeout = %v, want %v", got, crewMacReadTimeout)
+	// 14 Dec log check: sidebar list reads on a stalled Mac waited ~45 s (mac_tabs_unavailable waited_ms=44978).
+	for _, op := range []string{"queue", "tabs", "agent_groups", "sidebar_order", "slack_watches"} {
+		if got := crewMacCommandTimeout(op); got != crewMacReadTimeout {
+			t.Fatalf("%s timeout = %v, want %v", op, got, crewMacReadTimeout)
+		}
 	}
 	for _, op := range []string{"send", "resolve", "upload", "answer"} {
 		if got := crewMacCommandTimeout(op); got != crewMacWriteTimeout {

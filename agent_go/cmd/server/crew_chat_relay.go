@@ -543,6 +543,8 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 
 // crewMacReadTimeout bounds read-only relay polls (events/queue) so a stalled
 // Mac socket does not hold HTTP/2 streams or singleflight waiters for 55 s (#7049).
+// The sidebar's list reads (tabs, agent groups, sidebar order, Slack watches) are
+// read-only too: on a stalled Mac they held side-chats requests for ~45 s (14 Dec log check).
 var (
 	crewMacWriteTimeout = 55 * time.Second
 	crewMacReadTimeout  = 15 * time.Second
@@ -550,7 +552,7 @@ var (
 
 func crewMacCommandTimeout(operation string) time.Duration {
 	switch operation {
-	case "events", "queue":
+	case "events", "queue", "tabs", "agent_groups", "sidebar_order", "slack_watches":
 		return crewMacReadTimeout
 	default:
 		return crewMacWriteTimeout
@@ -893,7 +895,7 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 		if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
 			// Who asked and how long the Mac had: a timeout right after the Mac app starts (its first full scan) reads
 			// differently from a Mac that never answers.
-			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable user=%s status=%d waited_ms=%d reason=%q", project, logUsernameForUserID(owner), result.Status, time.Since(started).Milliseconds(), crewChatRelayReason(result))
+			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable user=%s status=%d waited_ms=%d timeout_ms=%d reason=%q", project, logUsernameForUserID(owner), result.Status, time.Since(started).Milliseconds(), crewMacCommandTimeout("tabs").Milliseconds(), crewChatRelayReason(result))
 			rows = nil
 		}
 		withDefault := r.URL.Query().Get("with_default") == "1"
