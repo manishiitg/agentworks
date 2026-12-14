@@ -32,6 +32,15 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 			if savedPurpose != purposeSet {
 				mismatch = append(mismatch, "purpose")
 			}
+			// A Team's copy of an online project's agent: the project's own record decides; log when they disagree.
+			if online, isProject := crewTeamMemberProjectID(a.OwnerID); isProject && online != t.ProjectID {
+				if canon, ok := t.projectRecordRow(a); ok {
+					saved += fmt.Sprintf(" project_in_team=%t", canon.InTeam)
+					if canon.InTeam != a.InTeam {
+						mismatch = append(mismatch, "team_copy")
+					}
+				}
+			}
 		} else if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
 			// An online agent not registered yet reads as it starts; a row that shows otherwise is a mismatch.
 			startsTeam, _ := crewServerCoOwnerRule(t.ProjectID, viewer, row.WatchKey)

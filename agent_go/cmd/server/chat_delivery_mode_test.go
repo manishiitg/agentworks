@@ -457,10 +457,7 @@ func TestForegroundToolBusySteerQueuesAndDrainsWithoutUnconfirmed(t *testing.T) 
 	t.Cleanup(api.eventStore.Stop)
 
 	// Hold the input lane to simulate a running turn with a busy foreground tool.
-	release, err := api.acquireSessionInputLane(context.Background(), "chat")
-	if err != nil {
-		t.Fatal(err)
-	}
+	release := api.lockSessionInputLane("chat")
 
 	busyErr := &mcpagent.CodingAgentDeliveryError{
 		Kind:     mcpagent.DeliveryErrorKindQueueRequired,

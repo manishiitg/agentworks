@@ -17,7 +17,10 @@ import (
 // and an address there. Whether it is shared, at which chat level and with which limits is saved once, on
 // the project's own team.json by (maker, chat), and every read of the Team takes it from there. Changes made from the
 // Team are saved on the project's record, and the Teams are told to read again. An agent the project's record does
-// not have yet (its maker never shared or set it up there) keeps the Team row's own values.
+// not have yet (its maker never switched it there) is shared as an online agent starts (crewServerNewAgentInTeam), not
+// as the Team's copy says: one agent has one Team / Private value, and several Teams may use one project (live 14 Dec,
+// PLAT-746-2191: a Team copy said Team while the project, and so its sharing, said Private). Its limits and purpose
+// stay the Team row's own.
 
 // crewTeamProjectRecordAgent is the project's own saved row for maker's chat, read as saved (no other record
 // applied), or false when the project has none for it.
@@ -48,9 +51,14 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 	if !isProject || maker == "" || project == t.ProjectID || !t.hasProject(project) {
 		return a, false
 	}
+	if IsLocalMode() {
+		return a, false
+	}
 	canon, ok := crewTeamProjectRecordAgent(project, maker, a.ChatKey)
 	if !ok {
-		return a, false
+		pt, _ := crewTeamProjectRecordRaw(project)
+		a.InTeam = crewServerNewAgentInTeam(project, maker, nil, pt.AgentDefaults[maker])
+		return a, true
 	}
 	a.InTeam, a.Rule = canon.InTeam, canon.Rule
 	if strings.TrimSpace(canon.Purpose) != "" {
@@ -127,9 +135,10 @@ func crewTeamProjectRecordTarget(ctx context.Context, project, person, key strin
 			return project, person, key
 		}
 		_ = updateCrewTeamRegisteredAgent(online, maker, id, func(a *crewTeamRegisteredAgent) {
-			a.InTeam, a.Rule = reg.InTeam, reg.Rule
+			// The agent's one current value (the project's start rule while it has no row there), not the Team copy.
+			a.InTeam, a.Rule = t.withProjectRecord(reg).InTeam, reg.Rule
 		})
-		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t", project, reg.ID, online, id, logUsernameForUserID(maker), reg.InTeam)
+		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t", project, reg.ID, online, id, logUsernameForUserID(maker), t.withProjectRecord(reg).InTeam)
 	}
 	log.Printf("[CREW_TEAM] project=%s event=project_record_target agent=%s online_project=%s user=%s outcome=moved", project, reg.ID, online, logUsernameForUserID(maker))
 	return online, maker, reg.ChatKey
