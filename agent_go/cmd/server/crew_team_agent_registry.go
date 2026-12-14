@@ -21,6 +21,9 @@ const crewTeamAgentIDPrefix = "team-agent-"
 // Team identity is independent of the chat binding and of where the agent runs.
 // Native keys remain transport details, never the public Team message address.
 type crewTeamRegisteredAgent struct {
+	// A projected linked row is for reads only. Save its original bit on unrelated writes.
+	savedInTeam *bool
+
 	ChatTeam          bool              `json:"chat_team,omitempty"`
 	ChatPeople        []string          `json:"chat_people,omitempty"`
 	Kind              string            `json:"kind,omitempty"`
@@ -389,11 +392,15 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 	if !ok || a.OwnerID != person || !crewTeamSourceRowAdmits(t, person, a) || ownerOfCrewProjectID(project) != t.OwnerID || !crewTeamAccountActive(crewTeamRowRunsAs(person)) {
 		return errCrewTeamAgentNotYours
 	}
+	before := a.InTeam
 	change(&a)
 	t.Agents[id] = a
 	t.Revision++
 	if err = writeCrewTeamFileAtomic(dir, t); err != nil {
 		return err
+	}
+	if before != a.InTeam && a.savedInTeam == nil {
+		log.Printf("[CREW_TEAM] event=in_team_saved project=%s agent=%s before=%t in_team=%t reason=agent_update", project, id, before, a.InTeam)
 	}
 	publishCrewPanelChanged(project)
 	go pushCrewTeamRecordChanged(t)

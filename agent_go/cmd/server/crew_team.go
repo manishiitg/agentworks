@@ -581,6 +581,9 @@ func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 		t.Projects = []crewTeamProject{}
 	}
 	path := filepath.Join(dir, "team.json")
+	if len(t.Projects) > 0 {
+		t = t.forRegistryWrite()
+	}
 	err := fsutil.WriteJSONAtomic(path, t, 0600)
 	evictCrewTeamParsed(path)
 	// #8018: a linked copy may differ from the project. Report what actually
@@ -588,7 +591,11 @@ func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 	if err == nil && len(t.Projects) > 0 {
 		for id, a := range t.Agents {
 			if project, linked := crewTeamMemberProjectID(a.OwnerID); linked {
-				logOnChangeEvery("team_copy_saved|"+t.ProjectID+"|"+id, logOnChangeSteady, "[CREW_TEAM] event=team_copy_saved project=%s agent=%s online_project=%s chat=%q in_team=%t", t.ProjectID, id, project, a.ChatKey, a.InTeam)
+				reason := "linked_record_write"
+				if a.savedInTeam != nil {
+					reason = "preserve_copy"
+				}
+				logOnChangeEvery("team_copy_saved|"+t.ProjectID+"|"+id, logOnChangeSteady, "[CREW_TEAM] event=team_copy_saved project=%s agent=%s online_project=%s chat=%q in_team=%t reason=%s", t.ProjectID, id, project, a.ChatKey, a.InTeam, reason)
 			}
 		}
 	}
@@ -596,7 +603,7 @@ func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 }
 
 // readCrewTeam is the Team record with each online project's agent row as the project's own record has it
-// (crew_team_project_record.go). Writers that save the whole record back may keep that copy; it is never read.
+// (crew_team_project_record.go). The atomic writer restores the original linked visibility.
 func readCrewTeam(project string) (crewTeam, error) {
 	return readCrewTeamCtx(nil, project)
 }
