@@ -317,6 +317,7 @@ export interface ChatTabConfig {
   /** Auto-notification IDs already placed in this conversation’s durable message queue. */
   mcpOAuthNotificationIDs?: string[]
   conversationAcknowledged?: boolean
+  inlineSkillName?: string
   requestedSkillId?: string  // One explicit native skill in this draft, not a Crew attachment
   planMode?: boolean  // The Plan switch (#3699): each message plans first in the program's own plan mode
   planAwaitingStart?: boolean  // A Codex/Cursor plan reply is waiting for "Start the work"

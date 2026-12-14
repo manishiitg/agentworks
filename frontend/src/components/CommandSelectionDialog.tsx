@@ -142,7 +142,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   // Scroll selected item into view
   useEffect(() => {
     if (listRef.current && selectedIndex >= 0) {
-      const selectedElement = listRef.current.children[selectedIndex] as HTMLElement
+      const selectedElement = listRef.current.querySelector<HTMLElement>('[role="option"][data-selected="true"]')
       if (selectedElement) {
         selectedElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
       }
@@ -193,58 +193,63 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
           </div>
         ) : (
           filteredCommands.map((cmd, index) => (
-            <div
-              key={cmd.command}
-              id={`${optionListId}-${index}`}
-              data-testid={TID.SLASH_OPTION}
-              data-id={cmd.command}
-              data-selected={index === selectedIndex ? 'true' : undefined}
-              role="option"
-              tabIndex={0}
-              aria-selected={index === selectedIndex}
-              onMouseDown={event => event.preventDefault()}
-              className={`group px-3 py-2 cursor-pointer flex items-center gap-2 text-sm transition-colors ${
-                index === selectedIndex
-                  ? 'bg-primary/10 text-primary border-l-2 border-primary'
-                  : 'hover:bg-secondary'
-              }`}
-              onClick={() => onSelectCommand(cmd.command)}
-              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectCommand(cmd.command) } }}
-            >
-              <div className="text-muted-foreground">
-                {cmd.icon}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="font-medium">{cmd.label || `/${cmd.command}`}</div>
-                <div className="text-xs text-muted-foreground truncate">
-                  {cmd.description}
-                </div>
-              </div>
-              {cmd.source === 'user' && (
-                <div className="hidden group-hover:flex items-center gap-1">
-                  {onEditCommand && (
-                    <button
-                      type="button"
-                      className="p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded"
-                      onClick={(e) => { e.stopPropagation(); onEditCommand(cmd) }}
-                      title="Edit command"
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onDeleteCommand && (
-                    <button
-                      type="button"
-                      className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded text-red-500"
-                      onClick={(e) => { e.stopPropagation(); onDeleteCommand(cmd) }}
-                      title="Delete command"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+            <React.Fragment key={cmd.command}>
+              {cmd.skillGroup && cmd.skillGroup !== filteredCommands[index - 1]?.skillGroup && (
+                <div role="presentation" className="border-t border-border px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground truncate">{cmd.skillGroup}</div>
               )}
-            </div>
+              <div
+                id={`${optionListId}-${index}`}
+                data-testid={TID.SLASH_OPTION}
+                data-id={cmd.command}
+                data-selected={index === selectedIndex ? 'true' : undefined}
+                role="option"
+                aria-label={cmd.skillGroup ? cmd.label + ' · ' + cmd.skillGroup : undefined}
+                tabIndex={0}
+                aria-selected={index === selectedIndex}
+                onMouseDown={event => event.preventDefault()}
+                className={`group px-3 py-2 cursor-pointer flex items-center gap-2 text-sm transition-colors ${
+                  index === selectedIndex
+                    ? 'bg-primary/10 text-primary border-l-2 border-primary'
+                    : 'hover:bg-secondary'
+                }`}
+                onClick={() => onSelectCommand(cmd.command)}
+                onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectCommand(cmd.command) } }}
+              >
+                <div className="text-muted-foreground">
+                  {cmd.icon}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-medium">{cmd.label || `/${cmd.command}`}</div>
+                  <div className="text-xs text-muted-foreground truncate">
+                    {cmd.description}
+                  </div>
+                </div>
+                {cmd.source === 'user' && (
+                  <div className="hidden group-hover:flex items-center gap-1">
+                    {onEditCommand && (
+                      <button
+                        type="button"
+                        className="p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded"
+                        onClick={(e) => { e.stopPropagation(); onEditCommand(cmd) }}
+                        title="Edit command"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    )}
+                    {onDeleteCommand && (
+                      <button
+                        type="button"
+                        className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded text-red-500"
+                        onClick={(e) => { e.stopPropagation(); onDeleteCommand(cmd) }}
+                        title="Delete command"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </React.Fragment>
           ))
         )}
       </div>

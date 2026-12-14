@@ -176,7 +176,7 @@ export interface DiscoveredSkill {
   document?: string; files?: string[]
 }
 export interface NativeSkillDiscovery { skills: DiscoveredSkill[]; message: string }
-export interface NativeSkillChoice { id: string; name: string; description: string; source: string; provider: string }
+export interface NativeSkillChoice { argument_hint?: string; id: string; name: string; description: string; source: string; provider: string }
 export interface NativeSkillCatalog { skills: NativeSkillChoice[]; provider: string; prepared: boolean; supported: boolean; message: string }
 
 export default skillsApi;

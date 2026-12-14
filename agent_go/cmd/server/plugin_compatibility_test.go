@@ -31,7 +31,11 @@ func TestPluginCompatibility(t *testing.T) {
 	}
 	v := codingCLIVersion{installed: "1.0.0", status: "supported"}
 	cat.adapter = pluginAdapterFor(provider, "app-server", v)
+	sk.Frontmatter.ArgumentHint = "Optional topic"
 	native := cat.pluginChoice(sk, provider)
+	if native.ArgumentHint != sk.Frontmatter.ArgumentHint {
+		t.Fatal("picker lost argument hint")
+	}
 	if native.NativePath != filepath.Join(folder, "SKILL.md") {
 		t.Fatal("matching release not invocable")
 	}

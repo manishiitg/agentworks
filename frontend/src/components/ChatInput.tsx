@@ -55,6 +55,7 @@ import FileContextDisplay from './FileContextDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
+import { skillArguments, skillDraft, slashSkills } from '../utils/inlineSkills'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
 import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
 import { findCommand, findProductOrUserCommand, findCommandAnyMode, loadAndRegisterUserCommands, type CommandContext, type CommandDefinition } from '../commands'
@@ -1304,7 +1305,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Use tab-specific skills - memoize to prevent re-renders
   const selectedSkills = useMemo(() => tabConfig?.selectedSkills || [], [tabConfig?.selectedSkills])
-  const requestedSkillId = tabConfig?.requestedSkillId
+  const inlineSkillName = tabConfig?.requestedSkillId ? tabConfig.inlineSkillName : undefined
+  const requestedSkillId = inlineSkillName && skillArguments(inputText, inlineSkillName) === undefined
+    ? undefined : tabConfig?.requestedSkillId
 
   // Skill operations (update tab config)
   const onSkillToggle = useCallback((skillFolderName: string) => {
@@ -1542,7 +1545,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     for (const path of attachments) {
       if (!fileContext.some(file => file.path === path)) fileContext.push({ path, name: attachmentDisplayName(path), type: 'file' })
     }
-    store.setTabConfig(activeTabId, { inputText: text, fileContext, requestedSkillId: restoredSkillId })
+    store.setTabConfig(activeTabId, { inputText: text, fileContext, requestedSkillId: restoredSkillId, inlineSkillName: undefined })
     if (visible) {
       latestInputTextRef.current = text
       setLocalInputText(text)
@@ -1641,24 +1644,34 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [showNativeSkillPicker, setShowNativeSkillPicker] = useState(false)
   useEffect(() => { setShowNativeSkillPicker(false) }, [activeTabId])
   const nativeSkillCatalog = useNativeSkillCatalog(customCommandWorkspacePath, tabSessionId || undefined, effectiveProviderForSteer || undefined,
-    activeTab?.metadata?.agentProfileId === 'work' && !slashCommands && (showNativeSkillPicker || Boolean(requestedSkillId) || (showCommandDialog && commandSearchQuery.trim() !== '')))
+    activeTab?.metadata?.agentProfileId === 'work' && !slashCommands && (showNativeSkillPicker || Boolean(requestedSkillId) || showCommandDialog))
   const requestedSkill = nativeSkillCatalog.catalog.skills.find(skill => skill.id === requestedSkillId)
-  // The / menu lists commands, then skills whose NAME starts with the typed
-  // text (also after a plugin's "plugin:" prefix), never description matches
-  // (#3302: those showed unrelated skills). A bare "/" lists no skills.
-  // "Skills…" stays last and opens the full picker.
+  const insertSkill = useCallback((skill: { id: string; name: string }, text: string) => {
+    const draft = skillDraft(skill, text, inlineSkillName)
+    writeComposerText(draft.inputText, draft)
+    requestAnimationFrame(() => {
+      if (inputOwnerTabIdRef.current !== activeTabId || latestInputTextRef.current !== draft.inputText) return
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(draft.inputText.length, draft.inputText.length)
+    })
+  }, [activeTabId, inlineSkillName, writeComposerText])
+
+  // Queued edits and pre-inline drafts carry the ID and arguments separately.
+  useEffect(() => {
+    if (requestedSkill && !inlineSkillName && inputOwnerTabIdRef.current === activeTabId) {
+      insertSkill(requestedSkill, latestInputTextRef.current)
+    }
+  }, [activeTabId, inlineSkillName, insertSkill, requestedSkill])
+
   const nativeSkillCommands = useMemo<CommandDefinition[]>(() => {
     if (activeTab?.metadata?.agentProfileId !== 'work' || slashCommands) return []
-    const query = commandSearchQuery.toLowerCase().trim()
-    const matches: CommandDefinition[] = query ? nativeSkillCatalog.catalog.skills.filter(skill => {
-      const name = skill.name.toLowerCase()
-      return name.startsWith(query) || (name.split(':').pop() ?? '').startsWith(query)
-    }).slice(0, 8).map(skill => ({
-      command: `__native_skill:${skill.id}`, label: skill.name, description: `${skill.description} · ${skill.source}`,
-      icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
-    })) : []
-    return [...matches, { command: '__skills__', label: 'Skills…', description: 'Choose one skill for this message', icon: <Wand2 size={16} />, source: 'builtin', execute: () => {} }]
-  }, [activeTab?.metadata?.agentProfileId, slashCommands, commandSearchQuery, nativeSkillCatalog.catalog.skills])
+    const matches: CommandDefinition[] = showCommandDialog
+      ? slashSkills(nativeSkillCatalog.catalog.skills, commandSearchQuery).map(skill => ({
+        command: '__native_skill:' + skill.id, label: '/' + skill.name, description: skill.description,
+        skillGroup: skill.source, icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
+      })) : []
+    return [...matches, { command: '__skills__', label: 'Skills…', description: 'Browse and refresh skills', icon: <Wand2 size={16} />, source: 'builtin', execute: () => {} }]
+  }, [activeTab?.metadata?.agentProfileId, slashCommands, showCommandDialog, commandSearchQuery, nativeSkillCatalog.catalog.skills])
   const [skillPopupPosition, setSkillPopupPosition] = useState({ bottom: 0, left: 0 })
   const [skillPopupSearchQuery, setSkillPopupSearchQuery] = useState('')
   const [exclamationPosition, setExclamationPosition] = useState(-1)
@@ -1899,7 +1912,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       syncToStoreTimeoutRef.current = null
     }
     if (activeTabId) {
-      setTabConfig(activeTabId, { inputText: '', requestedSkillId: undefined, ...(clearFiles ? { fileContext: [] } : {}) })
+      setTabConfig(activeTabId, { inputText: '', requestedSkillId: undefined, inlineSkillName: undefined, ...(clearFiles ? { fileContext: [] } : {}) })
     }
   }, [activeTabId, setTabConfig])
 
@@ -1996,6 +2009,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (palette && palette.text === textarea.value && palette.start === textarea.selectionStart && palette.end === textarea.selectionEnd) return
     commandPaletteRef.current = null
     let trigger = composingRef.current ? null : getComposerTrigger(textarea.value, textarea.selectionStart, textarea.selectionEnd)
+    if (trigger?.kind === '/' && trigger.start === 0 && inlineSkillName && skillArguments(textarea.value, inlineSkillName) !== undefined) trigger = null
     if (isWorkflowPhaseChat && (trigger?.kind === '!' || trigger?.kind === '$')) trigger = null
     // Profile products configure MCP servers and skills in their right-side
     // Setup panels. Their slash menu is likewise manifest-owned: a product
@@ -2027,7 +2041,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       case '$':
         setDollarPosition(trigger.start); setServerPopupSearchQuery(trigger.query); setServerPopupPosition(position); break
     }
-  }, [isProductProfile, isWorkflowPhaseChat, productCommandsAvailable, slashCommands])
+  }, [isProductProfile, isWorkflowPhaseChat, productCommandsAvailable, slashCommands, inlineSkillName])
 
   // Memoized handlers to prevent re-creation
   const handleTextChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -2048,7 +2062,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const filesChanged = nextFiles.length !== chatFileContext.length
     const workflowContext = tabConfig?.workflowContext || []
     const nextWorkflows = workflowContext.filter(workflow => !textMentionsReference(previousValue, workflow) || textMentionsReference(newValue, workflow))
-    if ((filesChanged || nextWorkflows.length !== workflowContext.length) && activeTabId) {
+    if (inlineSkillName && skillArguments(newValue, inlineSkillName) === undefined) {
+      writeComposerText(newValue, { fileContext: nextFiles, workflowContext: nextWorkflows, requestedSkillId: undefined, inlineSkillName: undefined })
+    } else if ((filesChanged || nextWorkflows.length !== workflowContext.length) && activeTabId) {
       writeComposerText(newValue, { fileContext: nextFiles, workflowContext: nextWorkflows })
     } else if (activeTabId) {
       // Live draft revision was bumped synchronously above via markLiveChatDraftEdited,
@@ -2067,7 +2083,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     adjustTextareaHeight({ allowShrink: newValue.length < previousValue.length })
 
     updateComposerPicker(e.target)
-  }, [chatFileContext, activeTabId, adjustTextareaHeight, isProductSurface, tabConfig?.workflowContext, updateComposerPicker, writeComposerText])
+  }, [inlineSkillName, chatFileContext, activeTabId, adjustTextareaHeight, isProductSurface, tabConfig?.workflowContext, updateComposerPicker, writeComposerText])
 
   const getEffectiveWorkflowModes = useCallback(() => {
     const workflowState = useWorkflowStore.getState()
@@ -2259,7 +2275,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const routeSubmit = useCallback(async (query: string, deliveryOverride?: ChatSubmissionOptions['deliveryMode'], pick?: 'goal' | 'plan'): Promise<boolean> => {
     // Resolves whether the message was taken, so a panel sending into the chat keeps its text when it was not.
     if (!isChatIdentityCurrent(composerIdentityRef.current)) return false
-    if (!hasChatSubmissionContent(query, chatFileContext, pendingComposerAttachments, requestedSkillId)) return false
+    // The server receives only the arguments and the original opaque ID.
+    // A panel submission must not inherit a selection from another draft.
+    const args = inlineSkillName ? skillArguments(query, inlineSkillName) : undefined
+    const selectedId = inlineSkillName && args === undefined ? undefined : requestedSkillId
+    if (selectedId && inlineSkillName) query = args ?? ''
+    if (!hasChatSubmissionContent(query, chatFileContext, pendingComposerAttachments, selectedId)) return false
     if (pendingNativeChoice) {
       addToast('Choose an option above before sending another message.', 'info')
       return false
@@ -2283,7 +2304,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     if (composerTriggerRef.current?.kind === '#') closeComposerPickers()
     // "/plan <task>" plans that task, the same as picking Plan in the Mode menu (#5584).
-    const planCommand = nativePlanSupported && !pick ? query.trim().match(/^\/plan\s+(\S[\s\S]*)$/) : null
+    const planCommand = !selectedId && nativePlanSupported && !pick ? query.trim().match(/^\/plan\s+(\S[\s\S]*)$/) : null
     if (planCommand) { query = planCommand[1].trim(); pick = 'plan' }
     // A next-steps answer can start a plan or a goal for this one message (pick), as if picked in the Mode menu.
     const sendPlan = planOn || pick === 'plan'
@@ -2312,7 +2333,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (hasSubmitTarget) {
         const submittedTabId = activeTabId || undefined
         const submittedDraft = {
-          inputText, requestedSkillId,
+          inputText, requestedSkillId, inlineSkillName,
           fileContext: [...(useChatStore.getState().getTabConfig(submittedTabId || '')?.fileContext || [])],
         }
         if (submittedTabId && submittedDraft.inputText.trim() && deliveryOverride !== 'queue') {
@@ -2332,8 +2353,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         try {
           accepted = await onSubmit(query, {
             sourceTabId: submittedTabId,
-            requestedSkillId,
-            requestedSkillLabel: requestedSkill?.name,
+            requestedSkillId: selectedId,
+            requestedSkillLabel: inlineSkillName ?? requestedSkill?.name,
             pendingAttachments,
             fileContext: submittedDraft.fileContext,
             fileContextConsumed: true,
@@ -2375,7 +2396,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
     if (canSubmitImmediately) {
       const submittedTabId = activeTabId || undefined
-      const submittedDraft = { inputText, requestedSkillId, fileContext: [...(useChatStore.getState().getTabConfig(submittedTabId || '')?.fileContext || [])] }
+      const submittedDraft = { inputText, requestedSkillId, inlineSkillName, fileContext: [...(useChatStore.getState().getTabConfig(submittedTabId || '')?.fileContext || [])] }
       if (submittedTabId && submittedDraft.inputText.trim()) {
         lastSubmittedPromptRef.current = { tabId: submittedTabId, text: submittedDraft.inputText, at: Date.now() }
       }
@@ -2386,7 +2407,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       let accepted: boolean | void
       let restoreRefusedDraft = true
       try {
-        accepted = await onSubmit(query, { sourceTabId: submittedTabId, requestedSkillId, requestedSkillLabel: requestedSkill?.name, fileContext: submittedDraft.fileContext, fileContextConsumed: true, deliveryMode: deliveryOverride ?? 'steer', submissionId,
+        accepted = await onSubmit(query, { sourceTabId: submittedTabId, requestedSkillId: selectedId, requestedSkillLabel: inlineSkillName ?? requestedSkill?.name, fileContext: submittedDraft.fileContext, fileContextConsumed: true, deliveryMode: deliveryOverride ?? 'steer', submissionId,
           ...(sendPlan ? { planMode: true } : {}),
           ...(dictated ? { dictated: true } : {}),
           onRejected: failure => { restoreRefusedDraft = !isAccessRefusal(failure) },
@@ -2407,7 +2428,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const reason = getSubmitBlockReason()
     if (reason) addToast(reason, 'info')
     return false
-  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, requestedSkill?.name, planOn, goalOn, nativePlanSupported])
+  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, inlineSkillName, requestedSkill?.name, planOn, goalOn, nativePlanSupported])
 
   useEffect(() => {
     if (lastSubmittedPromptRef.current && lastSubmittedPromptRef.current.tabId !== activeTabId) {
@@ -2677,11 +2698,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     closeComposerPickers()
 
     if (command === '__skills__' || command.startsWith('__native_skill:')) {
-      writeComposerText(beforeSlash)
-      if (command === '__skills__') setShowNativeSkillPicker(true)
-      else if (nativeSkillCatalog.catalog.skills.some(skill => `__native_skill:${skill.id}` === command)) {
-        setTabConfig(activeTabId, { requestedSkillId: command.slice('__native_skill:'.length) })
-        setTimeout(() => textareaRef.current?.focus(), 0)
+      if (command === '__skills__') {
+        writeComposerText(beforeSlash)
+        setShowNativeSkillPicker(true)
+      } else {
+        const skill = nativeSkillCatalog.catalog.skills.find(item => '__native_skill:' + item.id === command)
+        if (skill) insertSkill(skill, beforeSlash)
       }
       return
     }
@@ -2726,7 +2748,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (cmd?.command !== 'theme' && (cmd?.command !== 'btw' || beforeSlash.trim())) {
       setTimeout(() => textareaRef.current?.focus(), 0)
     }
-  }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, setTabConfig])
+  }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, insertSkill, setTabConfig])
 
   // Command management callbacks
   const handleEditCommand = useCallback((cmd: CommandDefinition) => {
@@ -3504,10 +3526,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId} sessionId={tabSessionId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} footer={tabSessionId && <NextCardForwardLine forwardAt={sessionRuntimeState?.waiting_for_user ? undefined : sessionRuntimeState?.forward_at} parent={sessionRuntimeState?.forward_parent} awaitingFrom={sessionRuntimeState?.awaiting_from} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} />} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
-          {requestedSkillId && <div className="mx-3 my-1 flex items-center gap-2 text-xs">
-            <span className="truncate rounded border border-border bg-muted px-2 py-1" title={requestedSkill ? `${requestedSkill.description} · ${requestedSkill.source}` : nativeSkillCatalog.error || nativeSkillCatalog.catalog.message}>{requestedSkill ? '/' + requestedSkill.name : (nativeSkillCatalog.loading ? 'Loading…' : 'unavailable — refresh Skills')}</span>
-            <button type="button" aria-label="Remove requested skill" onClick={() => activeTabId && setTabConfig(activeTabId, { requestedSkillId: undefined })}><X size={14} /></button>
-          </div>}
+          {inlineSkillName && requestedSkill?.argument_hint && skillArguments(inputText, inlineSkillName) === '' && (
+            <div className="mx-3 my-1 truncate text-xs text-muted-foreground">{requestedSkill.argument_hint}</div>
+          )}
+          {requestedSkillId && !requestedSkill && !nativeSkillCatalog.loading && (
+            <button type="button" className="mx-3 text-xs text-muted-foreground" onClick={() => activeTabId && setTabConfig(activeTabId, { requestedSkillId: undefined, inlineSkillName: undefined })}>Skill unavailable · Remove selection</button>
+          )}
           {tabSessionId && activeTabId && !isViewOnly && <Suspense fallback={null}><DurableChatQueue ref={durableQueueRef} key={tabSessionId} sessionId={tabSessionId} tabId={activeTabId} busy={isTurnInFlight} canEdit={!queryToSubmit.trim() && !requestedSkillId && !isUploadingFiles} onEdit={restoreQueuedDraft} /></Suspense>}
         </>}>
             {uploadingFiles && uploadingFiles.tabId === activeTabId && <UploadingAttachments files={uploadingFiles.files} />}
@@ -4083,7 +4107,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       </div>
 
       {showNativeSkillPicker && <NativeSkillPicker {...nativeSkillCatalog} refresh={nativeSkillCatalog.refresh} close={() => setShowNativeSkillPicker(false)} choose={skill => {
-        if (activeTabId) setTabConfig(activeTabId, { requestedSkillId: skill.id })
+        if (activeTabId) insertSkill(skill, latestInputTextRef.current)
         setShowNativeSkillPicker(false)
         setTimeout(() => textareaRef.current?.focus(), 0)
       }} />}
