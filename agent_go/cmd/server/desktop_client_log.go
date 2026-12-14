@@ -115,14 +115,19 @@ func offerDesktopClientLog(line string) {
 }
 
 // desktopClientLogRoute gives the line as this server should see it: a project named on the Mac becomes this server's
-// project ID, and a line about a project not paired with this server is not sent (false).
-func desktopClientLogRoute(line string, projects map[string]string) (string, bool) {
+// project ID, and a line about a project not paired with this server is not sent (false). A line that names this
+// connection (connection=) is about this server's own project, such as a Team invite not joined yet, so it is sent as
+// it is: Joining a Team logged its steps before the join under the Team's server ID, and those were dropped.
+func desktopClientLogRoute(line string, projects map[string]string, connection string) (string, bool) {
 	m := desktopClientLogProject.FindStringSubmatchIndex(line)
 	if m == nil || line[m[2]:m[3]] == missingServerLogContextValue {
 		return line, true
 	}
 	peer, ok := projects[line[m[2]:m[3]]]
 	if !ok {
+		if connection != "" && slices.Contains(strings.Fields(line), "connection="+connection) {
+			return line, true
+		}
 		return "", false
 	}
 	return line[:m[2]] + peer + line[m[3]:], true
@@ -168,7 +173,7 @@ func desktopClientLogsFor(connection string, after uint64) ([]string, uint64) {
 	projects := desktopClientLogProjects(connection)
 	out := []string{}
 	for _, entry := range pending {
-		if line, ok := desktopClientLogRoute(entry.line, projects); ok {
+		if line, ok := desktopClientLogRoute(entry.line, projects, connection); ok {
 			out = append(out, line)
 		}
 	}

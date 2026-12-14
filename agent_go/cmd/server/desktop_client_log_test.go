@@ -12,8 +12,11 @@ func TestDesktopClientLogRouteSendsOnlyThisServersProjects(t *testing.T) {
 		{"[CLIENT_EVENT] project=- kind=screen_error", "[CLIENT_EVENT] project=- kind=screen_error"},
 		{"[CREW_RELAY] drop reason=x", "[CREW_RELAY] drop reason=x"},
 		{"[CREW_TEAM] project=mac-2 event=x", ""},
+		// A Team invite from this server, before the join pairs it, names this connection (a real join was blind).
+		{"[TEAM_JOIN] project=srv-9 connection=conn-1 event=existing_list_shown", "[TEAM_JOIN] project=srv-9 connection=conn-1 event=existing_list_shown"},
+		{"[TEAM_JOIN] project=srv-9 connection=conn-2 event=existing_list_shown", ""},
 	} {
-		got, ok := desktopClientLogRoute(c.in, projects)
+		got, ok := desktopClientLogRoute(c.in, projects, "conn-1")
 		if c.want == "" {
 			if ok {
 				t.Fatalf("%q was sent as %q; another server's project must stay on the Mac", c.in, got)
