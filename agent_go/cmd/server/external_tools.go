@@ -307,7 +307,6 @@ func externalTools() ([]externalTool, error) {
 		}
 		externalCrewFilesDefinition(add)
 		externalCrewDiagnosticsDefinition(add)
-		externalCrewOwnersDefinition(add)
 		externalBotsDefinition(add)
 		externalCompanySkillsDefinition(add)
 		externalCrewTeamSyncDefinition(add)

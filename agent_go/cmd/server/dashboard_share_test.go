@@ -240,20 +240,6 @@ func TestDashboardShareRequiresMainOwnerNotCoOwner(t *testing.T) {
 	if w.Code != http.StatusOK || !crewDashboardOpenToCompany(externalCommandCrewRoot) {
 		t.Fatalf("owner share: %d %s", w.Code, w.Body.String())
 	}
-	owners := func(user, action string) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"`+action+`","workspace":"`+externalCommandCrewRoot+`","emails":["guest@example.com"]}`, &UserClaims{UserID: user, Username: user}, nil))
-		return w
-	}
-	if w := owners("member", "owner_add"); w.Code != http.StatusForbidden || crewIsCoOwner(externalCommandCrewRoot, "guest") {
-		t.Fatalf("a co-owner added a co-owner: %d %s", w.Code, w.Body.String())
-	}
-	if w := owners("owner", "owner_add"); w.Code != http.StatusOK || !crewIsCoOwner(externalCommandCrewRoot, "guest") {
-		t.Fatalf("owner add co-owner: %d %s", w.Code, w.Body.String())
-	}
-	if w := owners("owner", "owner_remove"); w.Code != http.StatusOK || crewIsCoOwner(externalCommandCrewRoot, "guest") {
-		t.Fatalf("owner remove co-owner: %d %s", w.Code, w.Body.String())
-	}
 }
 
 // A project only on the Mac app (no online copy, no Team) shares nothing: its link stays local (owner, 8 Dec).

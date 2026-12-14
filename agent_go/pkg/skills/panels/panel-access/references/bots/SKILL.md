@@ -3,7 +3,7 @@
 A bot is one agent of a project on the server that its maker shares so other people's agents can call its functions
 without joining the project. Nobody chats with a bot or asks it questions; to work with the agent itself, a person
 joins the project as a User. A bot is not People
-(co-owners and Users work *in* the project: `crew_owners`) and not the dashboard (shared by its link).
+(co-owners and Users work *in* the project: `team_sync action=people`) and not the dashboard (shared by its link).
 
 One bot is one agent chat. A project with five agents has five bots only if all five are switched on; there is no
 project-level bot. Projects on a Mac do not make bots; their agents use bots from the servers the Mac is signed in to.

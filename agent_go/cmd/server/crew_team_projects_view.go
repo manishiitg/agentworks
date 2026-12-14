@@ -10,7 +10,7 @@ import (
 )
 
 // A Team uses a server project only by being in its Users (owner, 26 Nov, #4087): the project's main owner or a
-// co-owner adds or removes a Team they are in on the project's Access page (Users) or with crew_owners team_add / team_remove in its chat, choosing
+// co-owner adds or removes a Team they are in from the project's People list (team_sync people team_add / team_remove), choosing
 // from the Teams they are in on this server. Everyone in the Team then works with the project as a User
 // (crew_co_owners.go). The Team record's Projects list is where it is kept, so the Team panel and Team asks read it
 // as before.

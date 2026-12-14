@@ -9,7 +9,7 @@ import (
 
 // Users of a server project (owner, 25 Nov: "co-owners can always change everything... we should define a user role
 // for this type of user who have limited permission"; replacing the 24 Nov per-co-owner switch). The main owner adds a
-// User from the Access panel or crew_owners. A User works in the project with a co-owner's working power (shell,
+// User from the People list (team_sync people). A User works in the project with a co-owner's working power (shell,
 // files, tools, functions; never Run mode), but:
 //   - the screen shows only their own chats, nothing beside them; the dashboard opens from its own link (crew-sync);
 //   - the project's setup files are locked for their turns: the project instructions, skills, settings and any extra
@@ -119,7 +119,6 @@ var crewSetupLockedTools = map[string]bool{
 	"manage_crew_sync":  true,
 	"manage_crew_model": true,
 	"set_tab_model":     true,
-	"crew_owners":       true,
 	// Automations.
 	"create_project_schedule":   true,
 	"update_project_schedule":   true,

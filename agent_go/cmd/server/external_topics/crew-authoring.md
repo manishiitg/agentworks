@@ -16,8 +16,8 @@ Use the current action families returned by discovery. Project and chat identiti
 A project has a name and no description (each agent has its own purpose). It can have standing instructions (`chat_instructions`), skills, typed **functions**,
 schedules, a dashboard and project files. Memory is optional; existing projects
 keep their setting. A project runs where it is installed. Local workflows stay on the laptop; connecting or syncing a project does not move its workflows or schedules to another server.
-A project has one main owner. A project on the server has co-owners (`crew_owners`, only
-the owner adds or removes them) who build it like the owner and see every chat in it;
+A project has one main owner. A project on the server has co-owners (one People list,
+`team_sync action=people`; only the owner makes or unmakes a co-owner) who build it like the owner and see every chat in it;
 a project on a Mac has its Team instead. People using shared work keep their own caller
 identity.
 Each person's tab controls remain theirs. Other agents send attributed requests,
@@ -26,7 +26,7 @@ Files, conversations, accounts and secrets keep their current server checks;
 sharing never exposes secret values or unrelated private chats.
 
 Read `panel-access` and its Sharing and Team references before changing access.
-On the server, sharing is three things: People who work in the project (`crew_owners`),
+On the server, sharing is three things: People who work in the project (`team_sync action=people`),
 bots, its agents others use without joining with the functions the maker ticks (`bots`),
 and the dashboard, shared with one choice: Team, Specific people, Whole company or Anyone with the link (`share_dashboard`). On a Mac, Share separates the
 Team, sharing agents, Slack and dashboards; People is the Team (invited until they

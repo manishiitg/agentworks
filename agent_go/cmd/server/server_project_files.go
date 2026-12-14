@@ -481,10 +481,10 @@ func (api *StreamingAPI) createOnlineProjectFromMac(ctx context.Context, userID,
 	}
 	if team == "" {
 		out["team"] = "not added: this Mac project's Team is not on the server yet"
-		out["note"] = "The project was made, but this project's Team is not in its Users yet. Turn the Team on (Team panel), then add it on the server: the project's Access page, Users."
-	} else if _, err := callServerTool(ctx, userID, c, "crew_owners", map[string]any{"crew_id": id, "action": "team_add", "team_id": team}); err != nil {
+		out["note"] = "The project was made, but this project's Team is not in its Users yet. Turn the Team on (Team panel), then add it from the project's People list (Team tab, Add a Team you're in)."
+	} else if _, err := callServerTool(ctx, userID, c, externalCrewTeamSyncTool, map[string]any{"crew_id": id, "action": "people", "level": "team_add", "team_id": team, "confirm": true}); err != nil {
 		out["team"] = "not added: " + err.Error()
-		out["note"] = "The project was made, but this project's Team is not in its Users yet. Turn the Team on (Team panel), then add it on the server: the project's Access page, Users."
+		out["note"] = "The project was made, but this project's Team is not in its Users yet. Turn the Team on (Team panel), then add it from the project's People list (Team tab, Add a Team you're in)."
 	} else {
 		out["team"] = "in its Users"
 		out["note"] = "Everyone in this project's Team can use it now. Hand it the job with messages ask to its default agent (team_sync agents lists it); it builds and test-runs it there. Keys it needs are added to that project's own vault."

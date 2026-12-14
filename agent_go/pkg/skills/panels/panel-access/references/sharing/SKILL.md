@@ -18,7 +18,7 @@ not grant permission or another person's tab controls.
 Sharing is three separate things; the right menu shows them as **People**, **Bots** and **Dashboard**:
 
 - **People** work *in* the project: co-owners build it with the main owner, Users work in it through chat with its
-  setup (locked files). Use `crew_owners` and read `references/owners/SKILL.md`. After setting up a shared or Team
+  setup (locked files). Use `team_sync action=people` and read `references/owners/SKILL.md`. After setting up a shared or Team
   project for others, offer once to create `WELCOME.md` with starter buttons so people don't land on a blank screen.
 - **Bots** are its agents whose functions others call without joining (the functions the maker ticks); nobody
   chats with a bot. Use `bots` and read `references/bots/SKILL.md`.

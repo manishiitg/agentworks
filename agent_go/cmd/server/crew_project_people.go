@@ -319,18 +319,18 @@ func (api *StreamingAPI) changeCrewServerPerson(w http.ResponseWriter, claims *U
 	var code, message string
 	switch level {
 	case apicontract.CrewPeopleMoveWorks, apicontract.CrewPeopleMoveMember:
-		_, status, code, message = api.changeCrewUsers(claims, root, p.owner, "user_add", target, nil)
+		status, code, message = api.changeCrewUsers(claims, root, p.owner, "user_add", target, nil)
 	case apicontract.CrewPeopleMoveCoOwner:
-		_, status, code, message = api.changeCrewOwners(claims, root, p.owner, "add", target)
+		status, code, message = api.changeCrewOwners(claims, root, p.owner, "add", target)
 	case apicontract.CrewPeopleMoveFiles:
-		_, status, code, message = api.changeCrewUsers(claims, root, p.owner, "user_files", target, in.LockedPaths)
+		status, code, message = api.changeCrewUsers(claims, root, p.owner, "user_files", target, in.LockedPaths)
 	case apicontract.CrewPeopleMoveTeamAdd, apicontract.CrewPeopleMoveTeamRemove:
-		_, status, code, message = api.changeCrewTeamUsers(claims, root, p.owner, string(level), target)
+		status, code, message = api.changeCrewTeamUsers(claims, root, p.owner, string(level), target)
 	case apicontract.CrewPeopleMoveNone:
 		if role == crewPeopleRoleCoOwner {
-			_, status, code, message = api.changeCrewOwners(claims, root, p.owner, "remove", target)
+			status, code, message = api.changeCrewOwners(claims, root, p.owner, "remove", target)
 		} else {
-			_, status, code, message = api.changeCrewUsers(claims, root, p.owner, "user_remove", target, nil)
+			status, code, message = api.changeCrewUsers(claims, root, p.owner, "user_remove", target, nil)
 		}
 	}
 	if message != "" {

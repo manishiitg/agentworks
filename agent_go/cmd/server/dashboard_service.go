@@ -468,7 +468,6 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		SharedWithMe          bool              `json:"shared_with_me"`
 		SkipQuestionResources bool              `json:"skip_question_resources"`
 		Emails                []string          `json:"emails"`
-		LockedPaths           []string          `json:"locked_paths"`
 		crewAgentShareChange
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20))
@@ -514,7 +513,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if dashboardOwnersAction(args.Action) {
-		api.handleDashboardOwners(w, r, claims, target, args.Action, args.Emails, args.LockedPaths)
+		api.handleDashboardOwners(w, r, claims, target, args.Action, args.Emails)
 		return
 	}
 	if dashboardShareAction(args.Action) {
