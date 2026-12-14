@@ -434,12 +434,6 @@ func selfTriggerTarget(caller triggerLinkCaller) triggerTarget {
 
 // --- call records ---
 
-type crewFunctionProgress struct {
-	At      time.Time `json:"at"`
-	Message string    `json:"message"`
-	Percent *float64  `json:"percent,omitempty"`
-}
-
 type crewFunctionCall struct {
 	mu sync.Mutex
 	// Joined submissions share one completion watcher per caller session.

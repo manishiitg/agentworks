@@ -42,6 +42,12 @@
     "outputPath": "src/generated/condition-triggers.ts"
   },
   {
+    "name": "crew-functions",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/crew-functions.schema.json",
+    "outputPath": "src/generated/crew-functions.ts"
+  },
+  {
     "name": "crew-inspection",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/crew-inspection.schema.json",

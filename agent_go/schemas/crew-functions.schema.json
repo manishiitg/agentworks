@@ -1,0 +1,193 @@
+{
+  "$defs": {
+    "CrewFunction": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_by": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "execution": {
+          "type": "string"
+        },
+        "implicit": {
+          "type": "boolean"
+        },
+        "input_schema": {
+          "type": "object"
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "result_schema": {
+          "type": "object"
+        },
+        "trigger_id": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "CrewFunctionCall": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "call_id": {
+          "type": "string"
+        },
+        "caller_kind": {
+          "type": "string"
+        },
+        "caller_label": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/CrewFunctionFile"
+          },
+          "type": "array"
+        },
+        "finished_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "function": {
+          "type": "string"
+        },
+        "isolated_execution": {
+          "type": "boolean"
+        },
+        "latest_progress": {
+          "$ref": "#/$defs/CrewFunctionProgress"
+        },
+        "progress": {
+          "items": {
+            "$ref": "#/$defs/CrewFunctionProgress"
+          },
+          "type": "array"
+        },
+        "result": true,
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "function",
+        "caller_kind",
+        "caller_label",
+        "status",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "CrewFunctionFile": {
+      "additionalProperties": false,
+      "properties": {
+        "mime_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "size",
+        "mime_type"
+      ],
+      "type": "object"
+    },
+    "CrewFunctionProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "percent": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "at",
+        "message"
+      ],
+      "type": "object"
+    },
+    "CrewFunctionsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/CrewFunctionCall"
+          },
+          "type": "array"
+        },
+        "can_manage": {
+          "type": "boolean"
+        },
+        "functions": {
+          "items": {
+            "$ref": "#/$defs/CrewFunction"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "can_manage",
+        "functions",
+        "calls"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "response": {
+      "$ref": "#/$defs/CrewFunctionsResponse"
+    }
+  },
+  "required": [
+    "response"
+  ],
+  "title": "CrewFunctionsSchema",
+  "type": "object"
+}

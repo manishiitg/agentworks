@@ -7,9 +7,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/gorilla/mux"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Crew functions in the Automation panel (PLAT-357): the Functions tab lists
@@ -60,22 +61,16 @@ func (s *ProjectActionDispatcher) crewFunctionTarget(r *http.Request, manage boo
 	return triggerTarget{Kind: triggerCallerCrew, Path: project.Binding.WorkspacePath, CrewID: projectID, CrewProfile: profileID, CrewOwner: project.OwnerID}, project.OwnedByCaller, 0, ""
 }
 
+// Progress notes and returned files are stored on call records with the same shape the Functions tab reads.
+type (
+	crewFunctionProgress   = apicontract.CrewFunctionProgress
+	structuredFunctionFile = apicontract.CrewFunctionFile
+)
+
+// crewFunctionCallView is a recent call as the Functions tab shows it, plus whether the requester made it (for MCP).
 type crewFunctionCallView struct {
-	CallID            string                   `json:"call_id"`
-	Function          string                   `json:"function"`
-	CallerKind        string                   `json:"caller_kind"`
-	CallerLabel       string                   `json:"caller_label"`
-	Status            string                   `json:"status"`
-	LatestProgress    *crewFunctionProgress    `json:"latest_progress,omitempty"`
-	Progress          []crewFunctionProgress   `json:"progress,omitempty"`
-	Result            interface{}              `json:"result,omitempty"`
-	Answer            string                   `json:"answer,omitempty"`
-	Files             []structuredFunctionFile `json:"files,omitempty"`
-	IsolatedExecution bool                     `json:"isolated_execution,omitempty"`
-	CallerYou         bool                     `json:"-"`
-	Error             string                   `json:"error,omitempty"`
-	StartedAt         time.Time                `json:"started_at"`
-	FinishedAt        *time.Time               `json:"finished_at,omitempty"`
+	apicontract.CrewFunctionCall
+	CallerYou bool `json:"-"`
 }
 
 // recentCrewFunctionCalls is the shared website/MCP history for an admitted
@@ -96,13 +91,13 @@ func recentCrewFunctionCalls(ctx context.Context, targetID, requesterID string) 
 			call.mu.Unlock()
 			continue
 		}
-		view := crewFunctionCallView{
+		view := crewFunctionCallView{CrewFunctionCall: apicontract.CrewFunctionCall{
 			CallID: call.ID, Function: call.Function, CallerKind: call.CallerKind, CallerLabel: call.CallerLabel,
 			Status: call.Status, Result: call.Result, Error: call.Error, StartedAt: call.CreatedAt,
 			Progress: append([]crewFunctionProgress(nil), call.Progress...),
 			Answer:   call.Answer, Files: append([]structuredFunctionFile(nil), call.Files...),
-			IsolatedExecution: call.IsolatedExecution, CallerYou: call.UserID == strings.TrimSpace(requesterID),
-		}
+			IsolatedExecution: call.IsolatedExecution,
+		}, CallerYou: call.UserID == strings.TrimSpace(requesterID)}
 		if len(call.Progress) > 0 {
 			latest := call.Progress[len(call.Progress)-1]
 			view.LatestProgress = &latest
@@ -132,17 +127,20 @@ func (s *ProjectActionDispatcher) listCrewFunctionsHTTP(w http.ResponseWriter, r
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	type functionView struct {
-		crewFunction
-		Implicit bool `json:"implicit,omitempty"`
-	}
-	views := []functionView{}
+	reply := apicontract.CrewFunctionsResponse{CanManage: canManage, Functions: []apicontract.CrewFunction{}, Calls: []apicontract.CrewFunctionCall{}}
 	for _, fn := range offeredCrewFunctions(r.Context(), target, functions) {
 		_, declared := findCrewFunction(functions, fn.Name)
-		views = append(views, functionView{crewFunction: fn, Implicit: !declared})
+		reply.Functions = append(reply.Functions, apicontract.CrewFunction{
+			Name: fn.Name, Description: fn.Description, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema,
+			Instructions: fn.Instructions, CreatedBy: fn.CreatedBy, CreatedAt: fn.CreatedAt, UpdatedAt: fn.UpdatedAt,
+			TriggerID: fn.TriggerID, Execution: fn.Execution, Agent: fn.Agent, Implicit: !declared,
+		})
+	}
+	for _, call := range recentCrewFunctionCalls(r.Context(), target.CrewID, GetUserIDFromContext(r.Context())) {
+		reply.Calls = append(reply.Calls, call.CrewFunctionCall)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"can_manage": canManage, "functions": views, "calls": recentCrewFunctionCalls(r.Context(), target.CrewID, GetUserIDFromContext(r.Context()))})
+	_ = json.NewEncoder(w).Encode(reply)
 }
 
 func (s *ProjectActionDispatcher) deleteCrewFunctionHTTP(w http.ResponseWriter, r *http.Request) {

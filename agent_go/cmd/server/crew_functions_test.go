@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/mux"
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 func muxRouterForCrewFunctions(svc *ProjectActionDispatcher) *mux.Router {
@@ -403,20 +404,17 @@ func TestCrewFunctionsHTTPOwnerChangesTeamMemberOnlyReads(t *testing.T) {
 		router.ServeHTTP(recorder, req)
 		return recorder
 	}
-	type listed struct {
-		CanManage bool `json:"can_manage"`
-		Functions []struct {
-			Name     string `json:"name"`
-			Implicit bool   `json:"implicit"`
-		} `json:"functions"`
-	}
+	// The reply decodes strictly into the wire contract the Functions tab reads (#5139).
+	type listed = apicontract.CrewFunctionsResponse
 	read := func(user string) listed {
 		recorder := call(http.MethodGet, "/api/crew-functions?profile_id=work&project_id=beta", user)
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("%s list status %d: %s", user, recorder.Code, recorder.Body.String())
 		}
 		var out listed
-		if err := json.Unmarshal(recorder.Body.Bytes(), &out); err != nil {
+		decoder := json.NewDecoder(recorder.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&out); err != nil {
 			t.Fatal(err)
 		}
 		return out
