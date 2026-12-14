@@ -168,6 +168,19 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	if !bobRow || !inProject("bob") || !crewIsProjectUser(root, "bob") || crewServerProjectBuilder(project, "bob") {
 		t.Fatalf("a Team member is not a Member via the Team: rows=%+v", view.People)
 	}
+	// Organization › Teams lists the projects a Team works on; the server says whether this viewer may open each.
+	worksOn := func(viewer string) []companyTeamProjectView {
+		t.Helper()
+		for _, row := range companyTeamsListView(&UserClaims{UserID: viewer, Username: viewer}).Teams {
+			if row.ID == team {
+				return row.Projects
+			}
+		}
+		return nil
+	}
+	if got := worksOn("bob"); len(got) != 1 || got[0].ID != project || got[0].Name == "" || !got[0].CanOpen {
+		t.Fatalf("the Team's projects for a member = %+v, want the linked project, openable", got)
+	}
 	for _, person := range []string{"bob", "cara"} {
 		if _, refusal := api.companyTeamsDo(owner, "remove_person", team, "", person); refusal != nil {
 			t.Fatalf("remove %s: %+v", person, refusal)
@@ -178,6 +191,9 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	}
 	if inTeam("bob") {
 		t.Fatal("someone taken off the Team still reads its project's Team chats")
+	}
+	if got := worksOn("bob"); len(got) != 1 || got[0].CanOpen {
+		t.Fatalf("someone taken off the Team may still open its project from Organization › Teams: %+v", got)
 	}
 	if !inProject("cara") || !inTeam("cara") {
 		t.Fatal("someone added directly lost the project when taken off the Team")

@@ -1,14 +1,26 @@
-import { useEffect, useState } from 'react'
-import { Users, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronRight, MoreHorizontal } from 'lucide-react'
 import api from '../../../services/api'
+import { Avatar, type AvatarFields } from '../../../components/ui/Avatar'
+import { openSidebarProject } from '../../../components/workspace/SidebarServerGroup'
 import { teamFailure } from '../teamApi'
+import { useCompanyPageStore } from './companyPageStore'
 
-// Company Teams (#8127): groups of people made once here and added whole to projects' People. The server says whether
-// the feature is on, who may rename or delete each Team, and writes every line; this section only shows and sends.
-type TeamPerson = { user_id: string; name: string; email?: string; you?: boolean }
-type CompanyTeam = { id: string; name: string; people: TeamPerson[]; created_by: string; can_manage?: boolean }
-type CompanyTeamsView = { on: boolean; intro?: string; can_create?: boolean; teams: CompanyTeam[]; note?: string }
-type DirectoryPerson = { id: string; username: string; email?: string }
+// Company Teams (#8127): groups of people made once here and added whole to projects' People. One row per Team, closed
+// by default; opened, it shows its people next to the projects it works on. The server says whether the feature is on,
+// who may rename or delete each Team, which projects each works on and whether the viewer may open them, and (for
+// admins) how many people are in no Team; this section only shows and sends.
+type TeamPerson = AvatarFields & { user_id: string; name: string; email?: string; you?: boolean }
+type TeamProject = { id: string; name: string; can_open?: boolean }
+type CompanyTeam = { id: string; name: string; people: TeamPerson[]; projects?: TeamProject[]; created_by: string; can_manage?: boolean }
+type CompanyTeamsView = { on: boolean; intro?: string; can_create?: boolean; teams: CompanyTeam[]; note?: string; team?: CompanyTeam; unassigned_people?: number }
+type DirectoryPerson = AvatarFields & { id: string; username: string; email?: string }
+type Send = (method: 'post' | 'put' | 'delete', path: string, body?: object) => Promise<CompanyTeamsView | undefined>
+
+const PEOPLE_SHOWN = 5
+const SEARCH_FROM = 8
+const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
+const linkClass = 'text-xs font-medium text-primary hover:underline disabled:opacity-50'
 
 export function CompanyTeamsSection() {
   const [view, setView] = useState<CompanyTeamsView>()
@@ -16,72 +28,235 @@ export function CompanyTeamsSection() {
   const [busy, setBusy] = useState(false)
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
+  const [opened, setOpened] = useState<string[]>([])
   const [adding, setAdding] = useState('')
-  const [directory, setDirectory] = useState<DirectoryPerson[]>([])
-  const [search, setSearch] = useState('')
 
   useEffect(() => {
     let active = true
     api.get<CompanyTeamsView>('/api/company-teams', { skipSessionContext: true }).then(r => { if (active) setView(r.data) }).catch(() => undefined)
     return () => { active = false }
   }, [])
-  useEffect(() => {
-    if (!adding || directory.length) return
-    api.get<{ users: DirectoryPerson[] }>('/api/users/directory', { skipSessionContext: true }).then(r => setDirectory(r.data.users || [])).catch(e => setError(teamFailure(e).message))
-  }, [adding, directory.length])
 
-  const send = async (method: 'post' | 'put' | 'delete', path: string, body?: object) => {
+  const send: Send = async (method, path, body) => {
     setBusy(true)
     setError('')
     try {
       const r = await api.request<CompanyTeamsView>({ method, url: `/api/company-teams${path}`, data: body, skipSessionContext: true })
       setView(r.data)
-      return true
+      return r.data
     } catch (e) {
       setError(teamFailure(e).message)
-      return false
+      return undefined
     } finally {
       setBusy(false)
     }
   }
+  const openTeam = (id: string) => setOpened(list => list.includes(id) ? list : [...list, id])
 
   if (!view?.on) return null
-  const team = view.teams.find(t => t.id === adding)
-  const inTeam = new Set(team?.people.map(p => p.user_id) || [])
-  return <section aria-label="Company Teams" className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6">
-    <div className="flex flex-wrap items-center gap-2">
-      <h2 className="flex-1 text-sm font-semibold">Company Teams</h2>
-      {view.can_create && <button type="button" disabled={busy} onClick={() => setNaming(!naming)} className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">+ New Team</button>}
+  const teamsOf = new Map<string, string[]>()
+  for (const t of view.teams) for (const p of t.people) teamsOf.set(p.user_id, [...(teamsOf.get(p.user_id) || []), t.name])
+  // "Add them": the picker on the viewer's own Team (or the first), with people in no Team listed first.
+  const addThem = () => {
+    const target = view.teams.find(t => t.people.some(p => p.you)) || view.teams[0]
+    if (!target) { setNaming(true); return }
+    openTeam(target.id)
+    setAdding(target.id)
+  }
+  const unassigned = view.unassigned_people
+  return <section aria-label="Company Teams" className="mx-auto w-full max-w-5xl px-4 pt-4 sm:px-6">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        <h2 className="text-sm font-semibold">Teams</h2>
+        {view.intro && <p className="mt-0.5 text-xs text-muted-foreground">{view.intro}</p>}
+      </div>
+      {view.can_create && <button type="button" disabled={busy} onClick={() => setNaming(!naming)} className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">+ New Team</button>}
     </div>
-    {view.intro && <p className="mt-1 text-xs text-muted-foreground">{view.intro}</p>}
-    {naming && <form className="mt-2 flex items-center gap-2" onSubmit={async e => { e.preventDefault(); if (await send('post', '', { name })) { setName(''); setNaming(false) } }}>
-      <input aria-label="Team name" autoFocus placeholder="Engineering" value={name} onChange={e => setName(e.target.value)} className="rounded-md border border-border bg-background px-2 py-1 text-xs" />
-      <button type="submit" disabled={busy || !name.trim()} className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">Create</button>
+    {naming && <form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={async e => {
+      e.preventDefault()
+      const next = await send('post', '', { name })
+      if (next) { setName(''); setNaming(false); if (next.team) openTeam(next.team.id) }
+    }}>
+      <input aria-label="Team name" autoFocus placeholder="Engineering" value={name} onChange={e => setName(e.target.value)} className="min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs" />
+      <button type="submit" disabled={busy || !name.trim()} className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50">Create</button>
+      <button type="button" onClick={() => { setNaming(false); setName('') }} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Cancel</button>
     </form>}
     {view.note && <p className="mt-2 text-xs text-muted-foreground">{view.note}</p>}
     {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
-    {!view.teams.length && <p className="mt-2 text-xs text-muted-foreground">No Teams yet.</p>}
-    <div className="mt-3 grid items-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(18rem,1fr))]">
-      {view.teams.map(t => <div key={t.id} className="min-w-0 rounded-xl border border-border bg-card p-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{t.name}</span>
-          <span className="shrink-0 text-[11px] text-muted-foreground">{t.people.length} {t.people.length === 1 ? 'person' : 'people'}</span>
-          {t.can_manage && <button type="button" aria-label={`Delete the ${t.name} Team`} disabled={busy} onClick={() => { if (window.confirm(`Delete the ${t.name} Team? Its people lose the projects they had only through it.`)) void send('delete', `/${encodeURIComponent(t.id)}`) }} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
-        </div>
-        <ul className="mt-2 space-y-1">
-          {t.people.map(p => <li key={p.user_id} className="flex min-w-0 items-center gap-2 text-xs">
-            <span className="min-w-0 flex-1 truncate">{p.name}{p.you ? <span className="text-muted-foreground"> · you</span> : null}</span>
-            <button type="button" aria-label={`Remove ${p.name} from ${t.name}`} disabled={busy} onClick={() => void send('delete', `/${encodeURIComponent(t.id)}/people/${encodeURIComponent(p.user_id)}`)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3 w-3" /></button>
-          </li>)}
-        </ul>
-        <button type="button" disabled={busy} onClick={() => { setAdding(adding === t.id ? '' : t.id); setSearch('') }} className="mt-2 rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">+ Add person</button>
-        {adding === t.id && <div className="mt-2 rounded-xl border border-border bg-popover">
-          <input aria-label="Find a person" placeholder="Find a person…" className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
-          <div className="max-h-48 overflow-auto">{directory.filter(p => !inTeam.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p =>
-            <button key={p.id} type="button" disabled={busy} onClick={() => void send('post', `/${encodeURIComponent(t.id)}/people`, { person: p.id })} className="block w-full px-3 py-2 text-left text-xs hover:bg-muted">{p.username}</button>)}</div>
-        </div>}
-      </div>)}
-    </div>
+    {view.teams.length > 0
+      ? <ul className="mt-3 divide-y divide-border overflow-hidden rounded-xl border border-border">
+        {view.teams.map(t => <TeamRow key={t.id} team={t} open={opened.includes(t.id)} busy={busy} send={send} teamsOf={teamsOf}
+          adding={adding === t.id} setAdding={on => setAdding(on ? t.id : '')}
+          onToggle={() => setOpened(list => list.includes(t.id) ? list.filter(id => id !== t.id) : [...list, t.id])}
+          onOpen={() => openTeam(t.id)} />)}
+      </ul>
+      : <p className="mt-3 rounded-xl border border-dashed border-border px-4 py-3 text-xs text-muted-foreground">No Teams yet.</p>}
+    {typeof unassigned === 'number' && <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border px-4 py-2.5 text-xs text-muted-foreground">
+      {unassigned === 0
+        ? <><Check aria-hidden="true" className="h-3.5 w-3.5 text-green-600 dark:text-green-400" />Everyone at the company is in a Team.</>
+        : <><span>{unassigned === 1 ? "1 person isn't" : `${unassigned} people aren't`} in a Team</span><span aria-hidden="true">·</span>
+          <button type="button" disabled={busy} onClick={addThem} className={linkClass}>Add them ›</button></>}
+    </div>}
   </section>
+}
+
+function TeamRow({ team, open, busy, send, teamsOf, adding, setAdding, onToggle, onOpen }: {
+  team: CompanyTeam; open: boolean; busy: boolean; send: Send; teamsOf: Map<string, string[]>
+  adding: boolean; setAdding: (on: boolean) => void; onToggle: () => void; onOpen: () => void
+}) {
+  const [renaming, setRenaming] = useState(false)
+  const projects = team.projects || []
+  const youIn = team.people.some(p => p.you)
+  const startAdding = () => { onOpen(); setAdding(true) }
+  const startRenaming = () => { onOpen(); setRenaming(true) }
+  const remove = () => { if (window.confirm(`Delete the ${team.name} Team? People keep their own projects. Anyone who worked in a project only through this Team leaves it.`)) void send('delete', `/${encodeURIComponent(team.id)}`) }
+  const panelId = `company-team-${team.id}`
+  return <li>
+    <div className="flex items-center gap-3 bg-card px-3.5 py-3 hover:bg-muted/50">
+      <button type="button" aria-expanded={open} aria-controls={panelId} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`} />
+        <Faces people={team.people} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{team.name}</span>
+          <span className="block truncate text-xs text-muted-foreground">{people(team.people.length)} · {projects.length ? `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}` : 'no projects yet'}</span>
+        </span>
+        {youIn && <span className="shrink-0 whitespace-nowrap rounded-full border border-green-600/40 px-2 py-px text-[11px] text-green-700 dark:text-green-400">You're in it</span>}
+      </button>
+      <Menu label={`More for the ${team.name} Team`} items={[{ label: 'Add people', run: startAdding },
+        ...(team.can_manage ? [{ label: 'Rename', run: startRenaming }, { label: 'Delete Team', run: remove, danger: true }] : [])]} />
+    </div>
+    {open && <div id={panelId} className="bg-background px-3.5 pb-4 pt-1 sm:pl-[3.25rem]">
+      <div className="grid gap-5 md:grid-cols-[1.3fr_1fr]">
+        <TeamPeople team={team} busy={busy} send={send} teamsOf={teamsOf} adding={adding} setAdding={setAdding} />
+        <div className="min-w-0">
+          <Label>Works on{projects.length ? ` · ${projects.length}` : ''}</Label>
+          {projects.length
+            ? <ul>{projects.map(p => <li key={p.id} className="border-b border-dashed border-border py-1.5 text-xs last:border-b-0">
+              {p.can_open
+                ? <button type="button" onClick={() => { useCompanyPageStore.getState().setOpen(false); openSidebarProject('crew', p.id) }} className="max-w-full truncate text-left hover:underline">{p.name}</button>
+                : <span className="block truncate">{p.name}</span>}
+            </li>)}</ul>
+            : <p className="py-1.5 text-xs text-muted-foreground">No project uses this Team yet. When you start an online project, pick <b className="font-semibold text-foreground">Everyone in {team.name}</b> under "Just me ▾", or add the Team in a project's People.</p>}
+          {team.can_manage
+            ? <>
+              <Label>Team</Label>
+              {renaming
+                ? <RenameForm team={team} busy={busy} send={send} done={() => setRenaming(false)} />
+                : <button type="button" disabled={busy} onClick={() => setRenaming(true)} className="flex w-full items-center justify-between border-b border-dashed border-border py-1.5 text-left text-xs hover:text-foreground">Rename<span aria-hidden="true" className="text-muted-foreground">›</span></button>}
+              <button type="button" disabled={busy} onClick={remove} className="flex w-full flex-wrap items-center justify-between gap-2 py-1.5 text-left text-xs text-destructive">Delete Team<span className="text-muted-foreground">people keep their projects</span></button>
+            </>
+            : <p className="mt-4 text-xs text-muted-foreground">Made by {team.created_by}. Its maker or an admin can rename or delete it.</p>}
+        </div>
+      </div>
+    </div>}
+  </li>
+}
+
+function TeamPeople({ team, busy, send, teamsOf, adding, setAdding }: { team: CompanyTeam; busy: boolean; send: Send; teamsOf: Map<string, string[]>; adding: boolean; setAdding: (on: boolean) => void }) {
+  const [search, setSearch] = useState('')
+  const [all, setAll] = useState(false)
+  const query = search.trim().toLowerCase()
+  const found = query ? team.people.filter(p => `${p.name} ${p.email || ''}`.toLowerCase().includes(query)) : team.people
+  const shown = all || query ? found : found.slice(0, PEOPLE_SHOWN)
+  return <div className="min-w-0">
+    <Label action={<button type="button" disabled={busy} onClick={() => setAdding(!adding)} className={linkClass}>+ Add people</button>}>People · {team.people.length}</Label>
+    {adding && <AddPeople team={team} busy={busy} send={send} teamsOf={teamsOf} close={() => setAdding(false)} />}
+    {team.people.length > SEARCH_FROM && <input aria-label={`Search people in ${team.name}`} placeholder={`Search ${people(team.people.length)}`} value={search} onChange={e => setSearch(e.target.value)} className="mb-1 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs" />}
+    {!team.people.length && <p className="py-1.5 text-xs text-muted-foreground">Nobody is in this Team yet.</p>}
+    {query && !found.length && <p className="py-1.5 text-xs text-muted-foreground">Nobody here matches "{search.trim()}".</p>}
+    <ul>{shown.map(p => <li key={p.user_id} className="flex min-w-0 items-center gap-2.5 rounded-md px-1 py-1 hover:bg-muted/50">
+      <Avatar name={p.name} avatar_url={p.avatar_url} avatar_icon={p.avatar_icon} avatar_color={p.avatar_color} className="h-6 w-6 text-[10px]" />
+      <span className="min-w-0 flex-1 truncate text-xs">{p.name}{p.you ? <span className="text-muted-foreground"> · you</span> : p.email && p.email !== p.name ? <span className="text-muted-foreground"> {p.email}</span> : null}</span>
+      <Menu label={`More for ${p.name}`} items={[{ label: `Remove from ${team.name}`, danger: true, run: () => void send('delete', `/${encodeURIComponent(team.id)}/people/${encodeURIComponent(p.user_id)}`) }]} />
+    </li>)}</ul>
+    {!all && !query && team.people.length > PEOPLE_SHOWN && <button type="button" onClick={() => setAll(true)} className="mt-1 px-1 text-xs text-muted-foreground hover:text-foreground">Show all {team.people.length} ›</button>}
+  </div>
+}
+
+// "+ Add people": tick several people at the company, then add them with the existing one-person route, one call each.
+function AddPeople({ team, busy, send, teamsOf, close }: { team: CompanyTeam; busy: boolean; send: Send; teamsOf: Map<string, string[]>; close: () => void }) {
+  const [directory, setDirectory] = useState<DirectoryPerson[]>()
+  const [failed, setFailed] = useState('')
+  const [search, setSearch] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
+  useEffect(() => {
+    let active = true
+    api.get<{ users: DirectoryPerson[] }>('/api/users/directory', { skipSessionContext: true }).then(r => { if (active) setDirectory(r.data.users || []) }).catch(e => { if (active) setFailed(teamFailure(e).message) })
+    return () => { active = false }
+  }, [])
+  const inTeam = new Set(team.people.map(p => p.user_id))
+  const query = search.trim().toLowerCase()
+  const rows = (directory || []).filter(p => `${p.username} ${p.email || ''}`.toLowerCase().includes(query))
+    .sort((a, b) => Number(inTeam.has(a.id)) - Number(inTeam.has(b.id)) || Number(teamsOf.has(a.id)) - Number(teamsOf.has(b.id)))
+  const toAdd = picked.filter(id => !inTeam.has(id))
+  // Stops at the first refusal and stays open; whoever was added already shows as already in the Team.
+  const add = async () => {
+    for (const id of toAdd) if (!await send('post', `/${encodeURIComponent(team.id)}/people`, { person: id })) return
+    close()
+  }
+  return <div className="mb-2 rounded-xl border border-border bg-popover p-2 shadow-lg">
+    <input aria-label="Search people at the company" autoFocus placeholder="Search people at the company" value={search} onChange={e => setSearch(e.target.value)} className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs" />
+    {failed && <p role="alert" className="px-1.5 pt-2 text-xs text-destructive">{failed}</p>}
+    {!directory && !failed && <p role="status" className="px-1.5 pt-2 text-xs text-muted-foreground">Loading people…</p>}
+    {directory && !rows.length && <p className="px-1.5 pt-2 text-xs text-muted-foreground">Nobody matches "{search.trim()}".</p>}
+    <div className="mt-1 max-h-56 overflow-auto">{rows.map(p => {
+      const already = inTeam.has(p.id)
+      const other = (teamsOf.get(p.id) || []).filter(n => n !== team.name)
+      return <label key={p.id} className={`flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5 text-xs ${already ? 'text-muted-foreground' : 'cursor-pointer hover:bg-muted'}`}>
+        <input type="checkbox" disabled={already || busy} checked={already || picked.includes(p.id)} onChange={e => setPicked(list => e.target.checked ? [...list, p.id] : list.filter(id => id !== p.id))} className="h-3.5 w-3.5 shrink-0 accent-primary" />
+        <span className="min-w-0 truncate">{p.username}<span className="text-muted-foreground">{already ? ` · already in ${team.name}` : other.length ? ` · ${other.join(', ')}` : ''}</span></span>
+      </label>
+    })}</div>
+    <div className="mt-2 flex justify-end gap-2">
+      <button type="button" onClick={close} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Cancel</button>
+      <button type="button" disabled={busy || !toAdd.length} onClick={() => void add()} className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50">{toAdd.length ? `Add ${people(toAdd.length)}` : 'Add people'}</button>
+    </div>
+  </div>
+}
+
+function RenameForm({ team, busy, send, done }: { team: CompanyTeam; busy: boolean; send: Send; done: () => void }) {
+  const [name, setName] = useState(team.name)
+  return <form className="flex flex-wrap items-center gap-2 border-b border-dashed border-border py-1.5" onSubmit={async e => { e.preventDefault(); if (await send('put', `/${encodeURIComponent(team.id)}`, { name })) done() }}>
+    <input aria-label="New Team name" autoFocus value={name} onChange={e => setName(e.target.value)} className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs" />
+    <button type="submit" disabled={busy || !name.trim() || name.trim() === team.name} className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50">Save</button>
+    <button type="button" onClick={done} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Cancel</button>
+  </form>
+}
+
+function Faces({ people: list }: { people: TeamPerson[] }) {
+  const rest = list.length - 3
+  return <span aria-hidden="true" className="flex shrink-0">
+    {list.slice(0, 3).map((p, i) => <Avatar key={p.user_id} name={p.name} avatar_url={p.avatar_url} avatar_icon={p.avatar_icon} avatar_color={p.avatar_color} className={`h-6 w-6 text-[10px] ring-2 ring-card ${i ? '-ml-1.5' : ''}`} />)}
+    {rest > 0 && <span className="-ml-1.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-muted px-1 text-[10px] font-semibold text-muted-foreground ring-2 ring-card">+{rest}</span>}
+  </span>
+}
+
+function Label({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return <div className="mb-1.5 mt-3 flex items-center justify-between gap-2">
+    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{children}</span>
+    {action}
+  </div>
+}
+
+type MenuEntry = { label: string; run: () => void; danger?: boolean }
+
+function Menu({ label, items }: { label: string; items: MenuEntry[] }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
+  }, [open])
+  return <div ref={ref} className="relative shrink-0">
+    <button type="button" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="grid h-6 w-7 place-items-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
+      <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+    </button>
+    {open && <div role="menu" className="absolute right-0 top-7 z-20 w-52 rounded-lg border border-border bg-popover p-1 shadow-lg">
+      {items.map(item => <button key={item.label} type="button" role="menuitem" onClick={() => { setOpen(false); item.run() }} className={`block w-full truncate rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-muted ${item.danger ? 'text-destructive' : ''}`}>{item.label}</button>)}
+    </div>}
+  </div>
 }
