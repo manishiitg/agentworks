@@ -135,10 +135,15 @@ def turn(config, workspace, chat_id, prompt, started, limit, accept, expected):
     query = asked.get("query_id", "")
     after, messages = 0, []
 
+    def strip_runtime_footer(text):
+        # The server appends Chat settings / Turn context footers starting with "\n\n⚙️ ".
+        idx = text.find("\n\n⚙️ ")
+        return text[:idx] if idx >= 0 else text
+
     def mine(message):
         # After a switch of AI program the platform stores its hand-over notice in front of the person's text,
         # which follows "[USER MESSAGE]" (shown as a notice on the website).
-        text = message.get("text") or ""
+        text = strip_runtime_footer(message.get("text") or "")
         return message.get("role") == "you" and (text == prompt or text.endswith("\n[USER MESSAGE]\n" + prompt))
 
     while time.monotonic() - started < limit:
@@ -168,7 +173,7 @@ def turn(config, workspace, chat_id, prompt, started, limit, accept, expected):
     if problems:
         tools = [m.get("text", "") for m in this if m.get("role") == "tool"]
         problems.append("tools: " + (", ".join(tools[:6]) or "none"))
-    notice = any((m.get("text") or "") != prompt for m in sent)
+    notice = any(strip_runtime_footer(m.get("text") or "") != prompt for m in sent)
     return problems, answers[0] if len(answers) == 1 else "", notice
 
 
