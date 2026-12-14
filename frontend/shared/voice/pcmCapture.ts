@@ -32,10 +32,34 @@ registerProcessor('pcm-collector', PcmCollector)
 `
 
 export type PcmCapture = {
+  /** Resolves once the AudioWorklet has delivered its first non-zero audio
+   *  quantum (confirming the hardware microphone stream is live), or after
+   *  `readyTimeoutMs` so a muted/silent input device never stalls startup.
+   *  Also resolves immediately if `stop()` is called first. */
+  ready: Promise<void>
   /** Stops capturing audio. By default flushes any remaining buffered samples
    *  (< PCM_CHUNK_SAMPLES) to `onChunk` so the last ~0–160 ms of speech is not
    *  discarded on stop; pass `false` when cancelling. */
   stop: (flush?: boolean) => void
+}
+
+export type PcmCaptureOptions = {
+  /** Max milliseconds to wait for a non-zero audio quantum before resolving
+   *  `ready` anyway (default 700 ms). */
+  readyTimeoutMs?: number
+}
+
+/** Default cap on waiting for CoreAudio/hardware mic warmup frames before
+ *  entering `listening` anyway (covers muted/silent input devices). */
+export const DEFAULT_PCM_READY_TIMEOUT_MS = 700
+
+const LIVE_SAMPLE_EPSILON = 1e-6
+
+function hasNonZeroSample(samples: Float32Array): boolean {
+  for (let i = 0; i < samples.length; i++) {
+    if (Math.abs(samples[i]) > LIVE_SAMPLE_EPSILON) return true
+  }
+  return false
 }
 
 // Contexts whose worklet module is already registered, so a capture started
@@ -65,6 +89,7 @@ export async function startPcmCapture(
   ctx: AudioContext,
   stream: MediaStream,
   onChunk: (pcm16: ArrayBuffer) => void,
+  options?: PcmCaptureOptions,
 ): Promise<PcmCapture> {
   await ensurePcmWorklet(ctx)
   if (ctx.state === 'suspended') {
@@ -76,12 +101,37 @@ export async function startPcmCapture(
   const source = ctx.createMediaStreamSource(stream)
   const node = new AudioWorkletNode(ctx, 'pcm-collector')
 
+  let resolveReady!: () => void
+  let readySettled = false
+  let readyTimer: ReturnType<typeof setTimeout> | null = null
+  const settleReady = () => {
+    if (readySettled) return
+    readySettled = true
+    if (readyTimer !== null) {
+      clearTimeout(readyTimer)
+      readyTimer = null
+    }
+    resolveReady()
+  }
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
+  const readyTimeoutMs = Math.max(0, options?.readyTimeoutMs ?? DEFAULT_PCM_READY_TIMEOUT_MS)
+  if (readyTimeoutMs === 0) {
+    settleReady()
+  } else {
+    readyTimer = setTimeout(settleReady, readyTimeoutMs)
+  }
+
   // The worklet emits one render quantum (128 frames, ~8ms) at a time — far
   // too small to be worth a websocket send each. Coalesce up to a real chunk
   // first.
   let pending: number[] = []
   const toTarget = createDownsampler(ctx.sampleRate, PCM_SAMPLE_RATE)
   node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+    if (!readySettled && hasNonZeroSample(event.data)) {
+      settleReady()
+    }
     toTarget(event.data, sample => pending.push(sample))
     while (pending.length >= PCM_CHUNK_SAMPLES) {
       const slice = pending.splice(0, PCM_CHUNK_SAMPLES)
@@ -100,7 +150,9 @@ export async function startPcmCapture(
   silence.connect(ctx.destination)
 
   return {
+    ready,
     stop: (flush = true) => {
+      settleReady()
       node.port.onmessage = null
       if (flush && pending.length > 0) {
         const tail = pending

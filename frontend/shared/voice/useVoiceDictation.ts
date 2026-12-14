@@ -73,6 +73,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
   const [transcript, setTranscript] = useState('')
   const wsRef = useRef<WebSocket | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
+  const analyserSourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
   const captureRef = useRef<PcmCapture | null>(null)
   const analyserFrameRef = useRef<number | null>(null)
@@ -93,7 +94,15 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     }
   }, [])
 
-  const stopCapture = useCallback((flush = false) => {
+  const closeAudioContext = useCallback(() => {
+    const ctx = audioCtxRef.current
+    audioCtxRef.current = null
+    if (ctx && ctx.state !== 'closed' && typeof ctx.close === 'function') {
+      void ctx.close()
+    }
+  }, [])
+
+  const stopCapture = useCallback((flush = false, destroyContext = false) => {
     if (analyserFrameRef.current !== null) {
       cancelAnimationFrame(analyserFrameRef.current)
       analyserFrameRef.current = null
@@ -101,15 +110,21 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     levelRef.current = 0
     onLevelRef.current?.(0)
     if (reactiveLevelRef.current) setLevel(0)
+    try { analyserSourceRef.current?.disconnect() } catch { /* already disconnected */ }
+    analyserSourceRef.current = null
     captureRef.current?.stop(flush)
     captureRef.current = null
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop())
     mediaStreamRef.current = null
-    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-      void audioCtxRef.current.close()
+    if (destroyContext) {
+      closeAudioContext()
+    } else if (audioCtxRef.current && audioCtxRef.current.state === 'running' && typeof audioCtxRef.current.suspend === 'function') {
+      // Keep the AudioContext warm (with its AudioWorklet already registered)
+      // so the next press skips cold context + addModule startup. The mic is
+      // already released via MediaStreamTrack.stop() above.
+      void audioCtxRef.current.suspend()
     }
-    audioCtxRef.current = null
-  }, [])
+  }, [closeAudioContext])
 
   const closeSocket = useCallback(() => {
     if (wsRef.current && wsRef.current.readyState <= WebSocket.OPEN) {
@@ -118,14 +133,24 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     wsRef.current = null
   }, [])
 
-  // Leaving a composer must release its microphone, including when the
-  // browser's permission prompt is still open.
+  // Leaving a composer must release its microphone and close the cached
+  // AudioContext, including when the browser's permission prompt is still open.
+  // Also drop an idle cached AudioContext if audio hardware changes (e.g.
+  // AirPods connected/disconnected) so the next press picks up the new rate.
   useEffect(() => {
     mounted.current = true
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined
+    const onDeviceChange = () => {
+      if (stateRef.current === 'idle' || stateRef.current === 'error') {
+        closeAudioContext()
+      }
+    }
+    mediaDevices?.addEventListener?.('devicechange', onDeviceChange)
     return () => {
       mounted.current = false
+      mediaDevices?.removeEventListener?.('devicechange', onDeviceChange)
       clearTailTimer()
-      stopCapture(false)
+      stopCapture(false, true)
       closeSocket()
       abortTailRef.current?.('')
       abortTailRef.current = null
@@ -133,7 +158,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       finishWaiterRef.current = null
       stopPromiseRef.current = null
     }
-  }, [stopCapture, closeSocket, clearTailTimer])
+  }, [stopCapture, closeSocket, clearTailTimer, closeAudioContext])
 
   const start = useCallback(async () => {
     if (stateRef.current === 'starting' || stateRef.current === 'listening' || stateRef.current === 'finishing') return
@@ -145,16 +170,17 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     setTranscript('')
     committedRef.current = ''
     try {
-      // Everything that can start now, starts now, in parallel: the audio
-      // context (created synchronously, inside the click's user activation so
-      // it is not born suspended), the worklet module load, the microphone
-      // prompt, and the socket. Serially these added up to ~3s of "Getting
-      // voice ready" on every click; the slowest of them alone is well under
-      // a second.
+      // Everything that can start now, starts now, in parallel: reuse the warm
+      // AudioContext when still open (else create synchronously inside the
+      // user activation so it is not born suspended), ensure the worklet module
+      // is loaded, open the socket, and request the microphone.
       // The device's own rate: a 16 kHz context made the browser drop audio (a third of the
       // samples arrived), so capture converts to 16 kHz itself (pcmCapture).
-      const audioCtx = new AudioContext()
-      audioCtxRef.current = audioCtx
+      let audioCtx = audioCtxRef.current
+      if (!audioCtx || audioCtx.state === 'closed') {
+        audioCtx = new AudioContext()
+        audioCtxRef.current = audioCtx
+      }
       const workletReady = ensurePcmWorklet(audioCtx)
       workletReady.catch(() => {})
 
@@ -169,13 +195,8 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
       // awaiter; mark it observed so it cannot surface as an unhandled one.
       socketOpen.catch(() => {})
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      if (!mounted.current || sessionSeqRef.current !== seq) { stream.getTracks().forEach(track => track.stop()); return }
-      mediaStreamRef.current = stream
-      await Promise.all([socketOpen, workletReady])
-      if (!mounted.current || sessionSeqRef.current !== seq) { stopCapture(); closeSocket(); return }
-
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return
         let msg: VoiceStreamMessage
         try {
           msg = JSON.parse(event.data as string)
@@ -223,11 +244,47 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
         }
       }
 
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!mounted.current || sessionSeqRef.current !== seq) { stream.getTracks().forEach(track => track.stop()); return }
+      mediaStreamRef.current = stream
+      await workletReady
+      if (!mounted.current || sessionSeqRef.current !== seq) { stopCapture(); closeSocket(); return }
+
+      // Start capturing right away so any audio arriving while the socket
+      // finishes connecting or CoreAudio finishes spinning up is buffered and
+      // sent instead of dropped.
+      const preOpenChunks: ArrayBuffer[] = []
+      const flushPreOpen = () => {
+        if (ws.readyState !== WebSocket.OPEN || preOpenChunks.length === 0) return
+        for (const buffered of preOpenChunks) ws.send(buffered)
+        preOpenChunks.length = 0
+      }
+      const capture = await startPcmCapture(audioCtx, stream, (pcm16) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          flushPreOpen()
+          ws.send(pcm16)
+        } else if (ws.readyState === WebSocket.CONNECTING && preOpenChunks.length < 25) {
+          preOpenChunks.push(pcm16)
+        }
+      })
+      if (!mounted.current || sessionSeqRef.current !== seq) { capture.stop(false); stopCapture(false); closeSocket(); return }
+      captureRef.current = capture
+
+      // Wait until BOTH the WebSocket is open AND the AudioWorklet is actually
+      // delivering live audio frames before flipping the banner to "Listening…".
+      // Without this, CoreAudio/mic warmup (350–600 ms) happens after the UI
+      // tells the user to speak, clipping their opening words.
+      await Promise.all([socketOpen, capture.ready ?? Promise.resolve()])
+      if (!mounted.current || sessionSeqRef.current !== seq) { stopCapture(false); closeSocket(); return }
+      flushPreOpen()
+
       // Peak deviation from silence, normalized — cheap and responsive for a
       // simple "is sound arriving" indicator.
       const analyser = audioCtx.createAnalyser()
       analyser.fftSize = 512
-      audioCtx.createMediaStreamSource(stream).connect(analyser)
+      const analyserSource = audioCtx.createMediaStreamSource(stream)
+      analyserSource.connect(analyser)
+      analyserSourceRef.current = analyserSource
       const timeDomain = new Uint8Array(analyser.frequencyBinCount)
       const tickLevel = () => {
         analyser.getByteTimeDomainData(timeDomain)
@@ -240,12 +297,6 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
         analyserFrameRef.current = requestAnimationFrame(tickLevel)
       }
       tickLevel()
-
-      const capture = await startPcmCapture(audioCtx, stream, (pcm16) => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(pcm16)
-      })
-      if (!mounted.current || sessionSeqRef.current !== seq) { capture.stop(false); stopCapture(false); closeSocket(); return }
-      captureRef.current = capture
 
       setStateBoth('listening')
     } catch (err) {
