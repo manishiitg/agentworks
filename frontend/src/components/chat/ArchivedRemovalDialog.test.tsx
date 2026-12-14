@@ -14,13 +14,17 @@ vi.mock('../../utils/chatIdentity', () => ({
 }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-it('reviews only this archive, requires linked choices, cancels safely and confirms once', async () => {
+it('shows each checked archive effect once before confirming only reviewed agents', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const rows = ['p:chat:a', 'p:chat:b', 'else:chat:c', 'p:chat:a'].map(key => ({ key, name: key }))
+  const rows = ['p:chat:a', 'p:chat:b', 'else:chat:c', 'p:chat:a', 'p:chat:unchecked'].map(key => ({ key, name: key }))
+  const common = ['Remove settings and shared listing', 'Delete saved chats and queued messages', 'Keep project files and other agents']
+  const schedule = 'Its 2 schedules will run in their own chat'
   f.preview.mockImplementation(async (_profile, key) => ({
-    confirmation: key, effects: [], destinations: [{ key: 'p:chat:b', name: 'Also archived' }],
+    confirmation: key === 'p:chat:unchecked' ? '' : key,
+    effects: key === 'p:chat:unchecked' ? ['Unchecked effect'] : key === 'p:chat:a' ? [schedule, ...common] : common,
+    destinations: [{ key: 'p:chat:b', name: 'Also archived' }],
     dependencies: key === 'p:chat:a' ? [{ id: 'dep', kind: 'Channel', name: 'Example', can_reassign: true }] : [],
   }))
   f.remove.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('restored'))
@@ -31,11 +35,19 @@ it('reviews only this archive, requires linked choices, cancels safely and confi
   try {
     await act(async () => root.render(<RemoveArchived project="p" rows={rows}/>))
     await click('Remove all…')
-    expect(f.preview).toHaveBeenCalledTimes(2)
+    expect(f.preview).toHaveBeenCalledTimes(3)
     await click('Cancel')
     expect(f.remove).not.toHaveBeenCalled()
     await click('Remove all…')
-    expect(document.querySelector('dialog')?.textContent).not.toContain('Also archived')
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.textContent).not.toContain('Also archived')
+    expect(dialog.textContent).not.toContain('Unchecked effect')
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('1')
+    for (const effect of [...common, schedule]) {
+      expect(dialog.textContent!.split(effect)).toHaveLength(2)
+      expect(dialog.querySelector('details')?.textContent).not.toContain(effect)
+    }
+    expect([...dialog.querySelectorAll('li')].find(row => row.textContent?.includes(schedule))?.textContent).toContain('p:chat:a')
     await click('Remove 2 agents')
     expect(f.remove).not.toHaveBeenCalled()
     const select = document.querySelector<HTMLSelectElement>('dialog select')!
@@ -43,6 +55,6 @@ it('reviews only this archive, requires linked choices, cancels safely and confi
     await click('Remove 2 agents')
     expect(f.remove).toHaveBeenCalledTimes(2)
     expect(f.remove).toHaveBeenCalledWith('work', 'p:chat:a', 'p:chat:a', { dep: 'remove' }, undefined, 'p')
-    expect(f.toast).toHaveBeenCalledWith(expect.stringContaining('Could not remove 1'), 'error')
+    expect(f.toast).toHaveBeenCalledWith(expect.stringContaining('Could not remove 2'), 'error')
   } finally { act(() => root.unmount()); host.remove() }
 })
