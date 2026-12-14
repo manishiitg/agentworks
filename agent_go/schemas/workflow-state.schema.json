@@ -102,6 +102,21 @@
       ],
       "type": "object"
     },
+    "RunEvidenceResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RunPythonEvidence"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
     "RunFolderInfo": {
       "additionalProperties": false,
       "properties": {
@@ -1029,11 +1044,15 @@
     },
     "response": {
       "$ref": "#/$defs/WorkflowWorkspaceStateResponse"
+    },
+    "run_evidence": {
+      "$ref": "#/$defs/RunEvidenceResponse"
     }
   },
   "required": [
     "active_executions",
-    "response"
+    "response",
+    "run_evidence"
   ],
   "title": "WorkflowStateSchema",
   "type": "object"

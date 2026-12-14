@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 )
@@ -32,6 +33,13 @@ func (api *StreamingAPI) handleWorkspaceRunEvidence(w http.ResponseWriter, r *ht
 		http.Error(w, "Run evidence unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	reply := apicontract.RunEvidenceResponse{Items: make([]apicontract.RunPythonEvidence, 0, len(items))}
+	for _, item := range items {
+		reply.Items = append(reply.Items, apicontract.RunPythonEvidence{
+			StepExecutionID: item.StepExecutionID, StepName: item.StepName, ID: item.ID, Kind: item.Kind, At: item.At,
+			Name: item.Name, OK: item.OK, Detail: item.Detail, SourceCall: item.SourceCall,
+		})
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": items})
+	_ = json.NewEncoder(w).Encode(reply)
 }
