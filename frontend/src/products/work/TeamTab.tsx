@@ -138,6 +138,13 @@ export function teamSettlingServer(projectId: string): string {
 }
 
 type TeamDestination = CrewTeamSection | 'settings' | 'context'
+const olderServerTabs = (macTeam: boolean, todo?: number) => ({
+  open: 'today',
+  tabs: [{ key: 'today', label: 'Catch up' }, { key: 'people', label: 'People' }],
+  more: macTeam
+    ? [{ key: 'onboarding', label: 'Onboarding', count: todo || 0 }, { key: 'context', label: 'Context' }, { key: 'online', label: 'Always-on agents' }, { key: 'sync', label: 'Files' }, { key: 'instructions', label: 'Instructions' }, { key: 'settings', label: 'Team settings' }]
+    : [{ key: 'agents', label: 'Search people and agents' }],
+})
 // Sections inside a tab: Working now and Search agents open People.
 const insidePeople: TeamDestination[] = ['live', 'agents']
 
@@ -172,7 +179,12 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const setups=useTeamSetupsList(target,projectId,macTeam&&!error)
   const requested = section?.project === projectId ? section.tab : undefined
   // The server decides the tabs, what sits under More and the tab the panel opens on (#7830).
-  const panelTabs = view?.panel_tabs
+  // A server older than the app sends no panel_tabs (the Team read goes to the server the Team lives on): show Catch up
+  // and People with every other page as a row, so the panel is never People only.
+  const panelTabs = view?.panel_tabs ?? (hasTeamPanel(view) ? olderServerTabs(macTeam, setups.data?.to_do) : undefined)
+  useEffect(() => {
+    if (view && hasTeamPanel(view) && !view.panel_tabs) console.info('[CREW_TEAM] event=panel_tabs_missing', { project: projectId, kind: view.panel_kind })
+  }, [projectId, view?.panel_kind, !!view?.panel_tabs])
   const teamTabs = (panelTabs?.tabs ?? []) as { key: TeamDestination; label: string; count?: number }[]
   const moreLinks = (panelTabs?.more ?? []) as { key: TeamDestination; label: string; count?: number }[]
   const start = (panelTabs?.open || 'today') as TeamDestination

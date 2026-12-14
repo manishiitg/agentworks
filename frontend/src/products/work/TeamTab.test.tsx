@@ -15,7 +15,7 @@ vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 // The server decides the panel's tabs (#7830); this mirrors crewTeamPanelTabsFor for the cases below.
 const panelTabs = (project: string, todo: number) => {
   const tab = (key: string, label: string, count?: number) => ({ key, label, ...(count ? { count } : {}) })
-  if (project === 'off') return undefined
+  if (project === 'off' || project === 'old-server') return undefined
   if (project === 'server-team') return { open: 'today', tabs: [tab('today', 'Catch up'), tab('people', 'People')], more: [tab('agents', 'Search people and agents')] }
   const onboarding = tab('onboarding', 'Onboarding', todo)
   return { open: todo ? 'onboarding' : 'today', tabs: [...(todo ? [onboarding] : []), tab('today', 'Catch up'), tab('people', 'People')],
@@ -124,6 +124,17 @@ it('keeps activity and agent links inside People, and project tools as rows at t
     await act(async () => root.render(<TeamTab projectId="off" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+// A server older than the app sends no panel_tabs: the panel still shows Catch up and People and the bottom rows, never
+// People only (14 Dec, a Mac on a newer build than its Team's server).
+it('falls back to Catch up, People and rows when the server sends no tabs', async () => {
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<TeamTab projectId="old-server" />))
+    expect([...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['Catch up', 'People'])
+    expect(host.querySelector('nav[aria-label="More for this Team"]')?.textContent).toContain('Team settings')
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
