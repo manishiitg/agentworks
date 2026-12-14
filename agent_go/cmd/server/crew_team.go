@@ -650,7 +650,7 @@ func pruneRemovedCrewTeamAgents(t *crewTeam) {
 		if online && t.hasProject(project) {
 			continue // an online project's agents stay while it is in the Team (#3664)
 		}
-		if crewServerProjectBuilder(t.ProjectID, a.OwnerID) {
+		if crewServerProjectMaker(t.ProjectID, a.OwnerID) {
 			continue // co-owners of a server project keep their agents even when Team is off (#4940, #5108)
 		}
 		if a.OwnerID != t.OwnerID && !slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == a.OwnerID }) {

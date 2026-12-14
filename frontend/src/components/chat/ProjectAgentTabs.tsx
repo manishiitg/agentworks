@@ -15,6 +15,7 @@ import { OverlapChip } from '../../products/work/OverlapChip'
 import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
+import { MoveToTeam } from './MoveToTeam'
 import { ContinueDestinationDialog } from './ContinueDestinationDialog'
 import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
@@ -101,6 +102,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
 }) {
   const activeTabId = useChatStore(state => state.activeTabId)
   const canonicalSessionId = useChatStore(state => state.chatTabs[canonicalTabId]?.sessionId)
+  const [move, setMove] = useState<{ project: string; chat: string; connection?: string } | null>(null)
   const [destination, setDestination] = useState<{ tabId: string; project: string; chatKey: string } | null>(null)
   const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string; sourceProjectId: string; connection?: string } | null>(null)
   const [newTabName, setNewTabName] = useState<string | null>(null)
@@ -438,6 +440,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     return {
       fork: surface === 'work' && isAgentTab(tab) && canControl(tab) ? () => forkChatTab(tab.tabId) : undefined,
       forkToProject: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && sourceProjectId ? () => setForkToProject({ sourceProjectId, connection, tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
+      moveToTeam: surface === 'work' && serverChat && key && sourceProjectId && (!macProject || elsewhere) && isAgentTab(tab)
+        ? () => setMove({ project: sourceProjectId, connection, chat: key }) : undefined,
       continueOnline: surface === 'work' && isAgentTab(tab) && canControl(tab) && macProject && !elsewhere && (tab.metadata?.agentProfileConversationKey || tab.tabId === canonicalTabId)
         ? () => setDestination({ tabId: tab.tabId, project: macProject, chatKey: tab.metadata?.agentProfileConversationKey || macProject }) : undefined,
       terminal: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId, connection) : undefined,
@@ -892,6 +896,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
       {importMcp && placeProject && <LocalMcpImportDialog projectId={placeProject} onClose={() => setImportMcp(false)} />}
+      {move && <MoveToTeam key={move.chat} {...move} close={() => setMove(null)} />}
       {destination && destination.project === macProject && <ContinueDestinationDialog {...destination} close={() => setDestination(null)} />}
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={forkToProject.sourceProjectId} connection={forkToProject.connection} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
