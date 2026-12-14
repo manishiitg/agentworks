@@ -402,11 +402,27 @@ func (c *HelperClient) ServeStream(upgrader *websocket.Upgrader, w http.Response
 		}
 	}()
 
-	// Helper -> Client (JSON partial/final/error transcript frames).
+	// Helper -> Client (JSON partial/final/error transcript frames). The Voice
+	// Vocabulary filter (#7978) rewrites text frames here, the same as the
+	// in-process engine does in ServeStream.
+	filter := textFilterFrom(r.Context())
+	var stats vocabStats
+	defer func() { logVocabApplied(filter, stats) }()
 	go func() {
 		defer wg.Done()
 		for {
 			msgType, data, readErr := upstream.ReadMessage()
+			if readErr == nil && filter != nil && msgType == websocket.TextMessage {
+				var msg StreamMessage
+				if json.Unmarshal(data, &msg) == nil {
+					applyTextFilter(filter, &msg, &stats)
+					if len(msg.Replacements) > 0 {
+						if out, err := json.Marshal(msg); err == nil {
+							data = out
+						}
+					}
+				}
+			}
 			if readErr != nil {
 				_ = client.WriteControl(
 					websocket.CloseMessage,

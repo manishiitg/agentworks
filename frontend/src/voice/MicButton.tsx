@@ -1,8 +1,8 @@
 import { LoadingIndicator } from '../components/ui/LoadingIndicator'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, Check, Clock, Download, Lock, Mic, Square, X } from 'lucide-react'
-import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
+import { useVoiceDictation, type VoiceMark } from '../../shared/voice/useVoiceDictation'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import type { VoiceEngineStatus } from '../services/api-types'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
@@ -26,6 +26,8 @@ interface MicButtonProps {
   /** Product profile whose runtime.capabilities.voice gates the stream, or ''
    * from AgentWorks' own composer (gated by capabilities.voice.available). */
   profileId: string
+  /** The open project ("Crew/<project>"), so its Voice Vocabulary applies (#7978). */
+  vocabularyWorkspace?: string
   /** Fired ONCE per session, on stop, with the whole utterance. `autoSubmit`
    * is true when a hold-to-talk release or explicit action (such as ⌘↵ Queue
    * or phone Queue/Steer) should submit right away; `deliveryMode` says whether
@@ -112,6 +114,7 @@ function isCompactTouchDevice(): boolean {
  */
 export const MicButton = forwardRef(function MicButton({
   profileId,
+  vocabularyWorkspace,
   onText,
   onStateChange,
   chatBusy = false,
@@ -174,8 +177,8 @@ export const MicButton = forwardRef(function MicButton({
   // /api/voice/stream on this agent server. Auth rides in the query because
   // a browser cannot set a custom header on a WebSocket upgrade; profile_id
   // (when set) is what the server gates the product's capability on.
-  const streamUrl = useCallback(() => buildVoiceStreamUrl({ profileId }), [profileId])
-  const { state, error, transcript, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl, onLevel: handleMicLevel })
+  const streamUrl = useCallback(() => buildVoiceStreamUrl({ profileId, workspace: vocabularyWorkspace }), [profileId, vocabularyWorkspace])
+  const { state, error, transcript, marks, start, stop, cancel, clearError } = useVoiceDictation({ streamUrl, onLevel: handleMicLevel })
 
   const micState: MicState =
     state === 'starting' ? 'preparing'
@@ -836,7 +839,7 @@ export const MicButton = forwardRef(function MicButton({
             className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
-            {transcriptPreview || 'Listening…'}
+            {transcriptPreview ? <MarkedTranscript transcript={transcript} preview={transcriptPreview} marks={marks} /> : 'Listening…'}
           </span>
         </span>
         {touchHolding ? (
@@ -926,7 +929,7 @@ export const MicButton = forwardRef(function MicButton({
             className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
-            {transcriptPreview || (recording ? 'Listening…' : 'Finishing…')}
+            {transcriptPreview ? <MarkedTranscript transcript={transcript} preview={transcriptPreview} marks={marks} /> : (recording ? 'Listening…' : 'Finishing…')}
           </span>
           {!transcriptPreview && recording && liveModeHint && (
             <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">
@@ -1083,6 +1086,37 @@ function latestTranscriptPreview(transcript: string, maxChars = 420): string {
   const tail = transcript.slice(-maxChars)
   const firstWordBoundary = tail.search(/\s/)
   return `…${(firstWordBoundary >= 0 ? tail.slice(firstWordBoundary) : tail).trimStart()}`
+}
+
+// Underlines the words Voice Vocabulary changed (#7978): solid when the heard
+// spelling was on a list, dotted when it only sounded like a listed word.
+// `preview` may be the tail of `transcript` (see latestTranscriptPreview).
+function MarkedTranscript({ transcript, preview, marks }: { transcript: string; preview: string; marks?: VoiceMark[] }) {
+  if (!marks || marks.length === 0) return <>{preview}</>
+  const ellipsis = preview.startsWith('…') && preview !== transcript
+  const body = ellipsis ? preview.slice(1) : preview
+  const base = transcript.length - body.length
+  const parts: ReactNode[] = []
+  let at = 0
+  for (const m of [...marks].sort((a, b) => a.start - b.start)) {
+    const start = m.start - base
+    const end = m.end - base
+    if (start < at || end > body.length || body.slice(start, end) !== m.to) continue
+    if (start > at) parts.push(body.slice(at, start))
+    parts.push(
+      <span
+        key={`${start}-${end}`}
+        data-testid="voice-vocab-mark"
+        className={`underline decoration-primary decoration-[1.5px] underline-offset-4 ${m.kind === 'sounds_like' ? 'decoration-dotted' : ''}`}
+        title={m.kind === 'sounds_like' ? `Heard "${m.from}" (sounded like ${m.to})` : `Heard "${m.from}"`}
+      >
+        {body.slice(start, end)}
+      </span>,
+    )
+    at = end
+  }
+  parts.push(body.slice(at))
+  return <>{ellipsis ? '…' : ''}{parts}</>
 }
 
 function phaseFor(status: VoiceEngineStatus | undefined): SetupPhase {

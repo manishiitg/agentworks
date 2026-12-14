@@ -10,11 +10,26 @@ export type VoiceStopOptions = {
   tailMs?: number
 }
 
+/** One Voice Vocabulary change (#7978) the server made to a transcript.
+ *  Offsets are UTF-16 indexes (JavaScript string positions). */
+export type VoiceMark = {
+  from: string
+  to: string
+  start: number
+  end: number
+  kind: 'listed' | 'sounds_like'
+}
+
 type VoiceStreamMessage = {
   type: 'partial' | 'final' | 'error'
   text?: string
   end_of_utterance?: boolean
   error?: string
+  replacements?: VoiceMark[]
+}
+
+function shiftMarks(marks: VoiceMark[] | undefined, by: number): VoiceMark[] {
+  return (marks || []).map((m) => ({ ...m, start: m.start + by, end: m.end + by }))
 }
 
 export type VoiceDictationOptions = {
@@ -71,6 +86,9 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
   reactiveLevelRef.current = reactiveLevel
   const [liveText, setLiveText] = useState('')
   const [transcript, setTranscript] = useState('')
+  // Where the server changed words in `transcript` (committed + live partial).
+  const [marks, setMarks] = useState<VoiceMark[]>([])
+  const committedMarksRef = useRef<VoiceMark[]>([])
   const wsRef = useRef<WebSocket | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const analyserSourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
@@ -168,7 +186,9 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     setError(null)
     setLiveText('')
     setTranscript('')
+    setMarks([])
     committedRef.current = ''
+    committedMarksRef.current = []
     try {
       // Everything that can start now, starts now, in parallel: reuse the warm
       // AudioContext when still open (else create synchronously inside the
@@ -208,10 +228,14 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
           return
         }
         const text = msg.text ?? ''
+        // joinPhrases puts one space between phrases.
+        const offset = committedRef.current && text ? committedRef.current.length + 1 : 0
         if (msg.type === 'final') {
           committedRef.current = joinPhrases(committedRef.current, text)
+          committedMarksRef.current = [...committedMarksRef.current, ...shiftMarks(msg.replacements, offset)]
           setLiveText('')
           setTranscript(committedRef.current)
+          setMarks(committedMarksRef.current)
           if (text) onText?.(text, true)
           if (finishWaiterRef.current) {
             const resolve = finishWaiterRef.current
@@ -223,6 +247,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
         if (!text) return
         setLiveText(text)
         setTranscript(joinPhrases(committedRef.current, text))
+        setMarks([...committedMarksRef.current, ...shiftMarks(msg.replacements, offset)])
         onText?.(text, false)
       }
       ws.onclose = () => {
@@ -399,7 +424,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     if (stateRef.current === 'error') setStateBoth('idle')
   }, [setStateBoth])
 
-  return { state, error, level, liveText, transcript, start, stop, cancel, clearError }
+  return { state, error, level, liveText, transcript, marks, start, stop, cancel, clearError }
 }
 
 function joinPhrases(base: string, text: string): string {
