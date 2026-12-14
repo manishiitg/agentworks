@@ -277,7 +277,10 @@ var (
 	gmailOAuthPending   = map[string]GmailOAuthPending{}
 )
 
-const gmailOAuthPendingTTL = 15 * time.Minute
+const (
+	gmailOAuthPendingTTL  = 15 * time.Minute
+	GmailOAuthStatePrefix = "gmail_"
+)
 
 // BeginGmailOAuth returns the URL the user's browser must visit, and the opaque
 // state tying the eventual callback back to this connection.
@@ -296,7 +299,7 @@ func BeginGmailOAuth(person, connectionID, clientName, redirectURL string, inclu
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("gmail oauth: generate state: %w", err)
 	}
-	state := base64.RawURLEncoding.EncodeToString(buf)
+	state := GmailOAuthStatePrefix + base64.RawURLEncoding.EncodeToString(buf)
 
 	gmailOAuthPendingMu.Lock()
 	for key, pending := range gmailOAuthPending {
@@ -343,6 +346,19 @@ func GmailOAuthPendingConnection(state string) (string, bool) {
 		return "", false
 	}
 	return pending.ConnectionID, true
+}
+
+// GmailOAuthPendingCountForConnection counts live pending sign-ins for connectionID.
+func GmailOAuthPendingCountForConnection(connectionID string) int {
+	gmailOAuthPendingMu.Lock()
+	defer gmailOAuthPendingMu.Unlock()
+	count := 0
+	for _, pending := range gmailOAuthPending {
+		if pending.ConnectionID == connectionID && time.Since(pending.CreatedAt) <= gmailOAuthPendingTTL {
+			count++
+		}
+	}
+	return count
 }
 
 // DiscardGmailOAuthState removes a pending Gmail OAuth state without exchanging any code.
