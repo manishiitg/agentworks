@@ -8,7 +8,11 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
+
+// A changed sync binding changes the project's crew-sync reply; screens wait for this notice instead of polling (#8001).
+func init() { crewroot.OnSyncWritten = publishCrewPanelChanged }
 
 // IDs only; current Crew admission is checked at delivery as well as on GET.
 func publishCrewPanelChanged(project string) {

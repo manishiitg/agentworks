@@ -123,17 +123,27 @@ func ReadSync(id string) (*SyncBinding, error) {
 	return &binding, nil
 }
 
+// OnSyncWritten, when set, is told each project whose sync binding was written. The server uses it to send the
+// project's crew_panel live notice, so screens re-read crew-sync on a change instead of polling it (#8001).
+var OnSyncWritten func(id string)
+
 func WriteSync(id string, binding SyncBinding) error {
-	syncSettingsMu.Lock()
-	defer syncSettingsMu.Unlock()
-	return writeSync(id, binding)
+	return lockedWriteSync(id, binding)
 }
 
 // ReplaceSync writes the binding as given, for the one-off move of older pairs to relay pairs.
 func ReplaceSync(id string, binding SyncBinding) error {
+	return lockedWriteSync(id, binding)
+}
+
+func lockedWriteSync(id string, binding SyncBinding) error {
 	syncSettingsMu.Lock()
-	defer syncSettingsMu.Unlock()
-	return writeSync(id, binding)
+	err := writeSync(id, binding)
+	syncSettingsMu.Unlock()
+	if err == nil && OnSyncWritten != nil {
+		OnSyncWritten(id)
+	}
+	return err
 }
 
 func writeSync(id string, binding SyncBinding) error {

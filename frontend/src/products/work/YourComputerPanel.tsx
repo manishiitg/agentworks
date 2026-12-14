@@ -26,6 +26,7 @@ import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, 
 import type { CrewAccessLine, CrewAsk, CrewCloudState } from '../../generated/crew-panel'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { wakeOnCrewSyncChange } from './crewSyncWake'
 
 type Binding = { connection_id?: string; peer_server?: string; peer_project_id: string; updated_at?: string; editing: 'local' | 'server'; pending_action?: 'update' }
 // What of this Crew the server keeps (owner, 4 Nov "Where your data is"): the server lists it by name, e.g. an agent's
@@ -47,7 +48,7 @@ export type CloudState = CrewCloudState
 export type { CrewAccessLine, CrewAsk }
 import { captureChatIdentity, getAccountScopedStorageKey, isChatIdentityCurrent, onChatIdentityInvalidate, readPersistedChatOwner } from '../../utils/chatIdentity'
 
-type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; timer?: number; abort?: AbortController; load?: () => void; refused?: boolean }
+type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; stopWake?: () => void; abort?: AbortController; load?: () => void; refused?: boolean }
 const placeCache = new Map<string, PlaceEntry>()
 const refusedSyncProjects = new Set<string>()
 
@@ -57,7 +58,7 @@ function placeCacheKey(projectId: string, identity = captureChatIdentity()): str
 
 onChatIdentityInvalidate(() => {
   for (const entry of placeCache.values()) {
-    if (entry.timer !== undefined) window.clearInterval(entry.timer)
+    entry.stopWake?.()
     entry.abort?.abort()
   }
   placeCache.clear()
@@ -114,10 +115,8 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
           if (isSyncRefusalError(cause)) {
             created.refused = true
             if (isChatIdentityCurrent(identity)) refusedSyncProjects.add(key)
-            if (created.timer !== undefined) {
-              window.clearInterval(created.timer)
-              created.timer = undefined
-            }
+            created.stopWake?.()
+            created.stopWake = undefined
           }
         })
     }
@@ -125,7 +124,7 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
     if (!created.refused) {
       load()
       if (!created.refused) {
-        created.timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
+        created.stopWake = wakeOnCrewSyncChange(projectId, load)
       }
     }
   }
@@ -135,7 +134,7 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
   return () => {
     watched.listeners.delete(listener)
     if (watched.listeners.size > 0) return
-    if (watched.timer !== undefined) window.clearInterval(watched.timer)
+    watched.stopWake?.()
     watched.abort?.abort()
     if (placeCache.get(key) === watched) placeCache.delete(key)
   }
@@ -314,14 +313,12 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     const abort = new AbortController()
     const identity = captureChatIdentity()
     const key = placeCacheKey(projectId, identity)
-    let timer: number | undefined
+    let stopWake: (() => void) | undefined
     let stopped = refusedSyncProjects.has(key)
     const stopPolling = () => {
       stopped = true
-      if (timer !== undefined) {
-        window.clearInterval(timer)
-        timer = undefined
-      }
+      stopWake?.()
+      stopWake = undefined
     }
     const load = () => {
       if (!isChatIdentityCurrent(identity) || stopped) return
@@ -352,7 +349,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     if (!stopped) {
       load()
       if (!stopped) {
-        timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
+        stopWake = wakeOnCrewSyncChange(projectId, load)
       }
     }
     window.addEventListener('agentworks:team-updated', onTeamUpdated)
