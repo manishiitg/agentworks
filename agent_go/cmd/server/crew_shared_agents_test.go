@@ -15,6 +15,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costobserver"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -555,5 +556,27 @@ func TestTeamOfflineAskWaitsForTheCallersChoice(t *testing.T) {
 	endpoint := targetMessageEndpoint("other", target)
 	if _, changed, err := f.api.routePublishedAgentMessage(ctx, agentConversation{}, agentMessage{}, agentMessageEndpoint{UserID: "other"}, endpoint, "owner_mac"); err != nil || changed {
 		t.Fatal("direct mail redirected", err)
+	}
+}
+
+// Agent sharing (#8179, owner 14 Dec): a teammate (or their agent) messages someone's agent only when it is Shared;
+// Team alone is read only. Its own person always reaches it. Checks the one rule every send path calls.
+func TestTeamAgentMessagesNeedShared(t *testing.T) {
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}
+	a := crewTeamRegisteredAgent{ID: "team-agent-1", OwnerID: "owner", Name: "Helper", InTeam: true}
+	if err := crewTeamMessageAdmits(team, a, "other", "test"); err == nil || !strings.Contains(err.Error(), "make it Shared") {
+		t.Fatalf("a teammate messaged a Team (read only) agent: %v", err)
+	}
+	if err := crewTeamMessageAdmits(team, a, "owner", "test"); err != nil {
+		t.Fatalf("its own person was refused: %v", err)
+	}
+	a.Shared = true
+	if err := crewTeamMessageAdmits(team, a, "other", "test"); err != nil {
+		t.Fatalf("a teammate could not message a Shared agent: %v", err)
+	}
+	a.InTeam = false // Private is never Shared
+	if err := crewTeamMessageAdmits(team, a, "other", "test"); err == nil {
+		t.Fatal("a teammate messaged a Private agent")
 	}
 }

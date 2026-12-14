@@ -118,8 +118,10 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 
 // crewTeamAgentRuleChange is one change to one of the caller's own agents' Team settings, from its Sharing card, a
 // tool or the agent's own chat (POST /crew-teams/{project}/agent-rule). Nil leaves that part as it is. Share (only_me
-// is Private, team is the whole Team) and in_team are the one Team | Private switch (crew_team_in_team.go); purpose is
-// the agent's current purpose, sent by its own chat with the change.
+// is Private, team is the whole Team reading it, shared also lets people and their agents message it, #8179) and
+// in_team are the one sharing switch (crew_team_in_team.go, crew_team_shared.go); purpose is the agent's current
+// purpose, sent by its own chat with the change. FromChat marks a change from the agent's own chat, which fills its own
+// card in that turn, so the reply carries no fill ask.
 type crewTeamAgentRuleChange struct {
 	Key              string  `json:"agent_key"`
 	InTeam           *bool   `json:"in_team,omitempty"`
@@ -128,19 +130,20 @@ type crewTeamAgentRuleChange struct {
 	WhenOthersAsk    *string `json:"when_others_ask,omitempty"`
 	Share            *string `json:"share,omitempty"`
 	Purpose          *string `json:"purpose,omitempty"`
+	FromChat         bool    `json:"from_chat,omitempty"`
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
 	return c.InTeam == nil && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Share == nil && c.Purpose == nil
 }
 
-// sharingOnly reports whether a change is only how the agent is shared: Private or Team.
+// sharingOnly reports whether a change is only how the agent is shared: Private, Team or Shared.
 func (c crewTeamAgentRuleChange) sharingOnly() bool {
 	return !c.empty() && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Purpose == nil
 }
 
-// errCrewShareUnknown refuses a share other than the two choices.
-var errCrewShareUnknown = errors.New("choose only_me or team")
+// errCrewShareUnknown refuses a share other than the choices (shared only with the agent-sharing flag on).
+var errCrewShareUnknown = errors.New("choose only_me, team or shared")
 
 // applyCrewTeamAgentRule saves one change in a fixed order: the purpose first, Private before the limits, then Team.
 func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crewTeamAgentRuleChange) error {
@@ -148,16 +151,22 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 		return errors.New("use at most 200 characters for features and 320 for responsibilities")
 	}
 	project, person, in.Key = crewTeamProjectRecordTarget(ctx, project, person, in.Key)
+	var shared *bool
 	if in.Share != nil {
-		inTeam := true
+		inTeam, isShared := true, false
 		switch strings.TrimSpace(*in.Share) {
 		case crewShareOnlyMe:
 			inTeam = false
 		case crewShareTeam:
+		case crewShareShared:
+			if !agentSharingOn() {
+				return errCrewShareUnknown
+			}
+			isShared = true
 		default:
 			return errCrewShareUnknown
 		}
-		in.InTeam = &inTeam
+		in.InTeam, shared = &inTeam, &isShared
 	}
 	if in.Purpose != nil {
 		if err := setCrewTeamAgentPurpose(ctx, project, person, in.Key, *in.Purpose); err != nil {
@@ -176,6 +185,12 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 	}
 	if in.InTeam != nil && *in.InTeam {
 		if err := setCrewTeamAgentChoice(ctx, project, person, in.Key, true); err != nil {
+			return err
+		}
+	}
+	// Shared after Team: Shared needs Team (setCrewTeamAgentShared keeps it off a Private row).
+	if shared != nil && agentSharingOn() {
+		if err := setCrewTeamAgentShared(ctx, project, person, in.Key, *shared); err != nil {
 			return err
 		}
 	}
@@ -204,7 +219,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errCrewShareUnknown):
-			externalError(w, 400, "invalid_share", "Choose how it is shared: only_me (Private) or team.")
+			externalError(w, 400, "invalid_share", "Choose how it is shared: only_me (Private), team (the Team reads it) or shared (people and their agents can message it).")
 		case errors.Is(err, errWhenOthersAskTooLong):
 			externalError(w, 400, "rule_too_long", "Keep the limits under 1000 characters.")
 		default:
@@ -226,7 +241,15 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	if onlineProjectSpace(targetProject) != "" {
 		inTeam = onlineAgentInTeam(targetProject, person, reg.ChatKey, reg.InTeam, true)
 	}
-	externalJSON(w, map[string]any{"in_team": inTeam, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "share": crewShareMode(inTeam), "purpose": reg.Purpose, "tab": reg.Tab})
+	share := crewShareMode(inTeam, reg.Shared)
+	out := map[string]any{"in_team": inTeam, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "share": share, "purpose": reg.Purpose, "tab": reg.Tab}
+	// Shared with no card yet: the screen sends fill_ask into the agent's own chat at once, so the agent fills in what
+	// people can ask it and its limits itself (owner, 15 Dec: no typing). A change from that chat fills it in that turn.
+	if share == crewShareShared && in.Share != nil && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "") {
+		out["fill_ask"] = crewTeamSharedFillAsk(crewTeamTabAgent{Purpose: reg.Purpose, WhenOthersAsk: rule.WhenOthersAsk})
+	}
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s share=%s has_purpose=%t has_rule=%t fill_ask=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, share, strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", out["fill_ask"] != nil, in.FromChat)
+	externalJSON(w, out)
 }
 
 // setOwnAgentTeam is an agent's own Team settings from its chat (set_my_agent_identity): its purpose, limits and how

@@ -311,7 +311,10 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 		return errOnlineSpaceRule{space: space}
 	}
 	was := t.agentInTeam(person, stored)
-	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.InTeam = inTeam }); err != nil {
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) {
+		a.InTeam = inTeam
+		a.Shared = a.Shared && inTeam // Private is never Shared (#8179)
+	}); err != nil {
 		return err
 	}
 	if was != inTeam {

@@ -242,7 +242,9 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 	rows = append(rows, own...)
 	teamCache := map[string]crewTeam{}
 	teamSeen := map[string]bool{}
+	shared := true
 	agentMetaFor := func(teamID, agentID string) (crewTeamAgentRule, string) {
+		shared = true
 		if loadTeam == nil || teamID == "" || agentID == "" {
 			return crewTeamAgentRule{}, ""
 		}
@@ -260,7 +262,9 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 		if !ok {
 			return crewTeamAgentRule{}, ""
 		}
-		return t.withProjectRecord(registered).Rule, strings.TrimSpace(registered.OwnerID)
+		projected := t.withProjectRecord(registered)
+		shared = !agentSharingOn() || crewTeamRowShared(projected)
+		return projected.Rule, strings.TrimSpace(registered.OwnerID)
 	}
 	for i, row := range rows {
 		presence := "Offline"
@@ -303,6 +307,9 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 		}
 		if i >= len(rows)-len(own) {
 			item["yours"], item["type"] = true, "Your online agent"
+		} else if !shared {
+			// A Team agent is read only for others (#8179): read its chat, don't message it.
+			item["can_message"], item["type"], item["reach"] = false, "Team agent (read only)", "Read its chat with messages action=history. To message it, its person must make it Shared."
 		}
 		items = append(items, item)
 	}
@@ -610,6 +617,10 @@ func crewTeamBridgeTarget(ctx context.Context, viewer, address string) (triggerT
 	if !ok {
 		return triggerTarget{}, admissionRefused("Team agent unavailable.")
 	}
+	// A new message needs the agent Shared; reading it keeps the Team rule (#8179).
+	if err := crewTeamMessageAdmits(t, a, viewer, "message"); err != nil {
+		return triggerTarget{}, err
+	}
 	if a.Kind == "terminal" {
 		named, err := currentCrewTeamTerminal(ctx, t, a)
 		if err != nil {
@@ -638,6 +649,9 @@ func crewTeamAskTarget(ctx context.Context, viewer string, target triggerTarget,
 	}
 	row, t, err := crewTeamAdmitAddress(ctx, viewer, address)
 	if err != nil {
+		return target, err
+	}
+	if err := crewTeamMessageAdmits(t, t.Agents[row.ID], viewer, "ask"); err != nil {
 		return target, err
 	}
 	askCtx := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: viewer})

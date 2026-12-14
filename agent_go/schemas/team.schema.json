@@ -309,6 +309,9 @@
         "copy_line": {
           "type": "string"
         },
+        "fill_ask": {
+          "type": "string"
+        },
         "fixed": {
           "type": "string"
         },
@@ -2591,6 +2594,9 @@
         "can_fork": {
           "type": "boolean"
         },
+        "can_message": {
+          "type": "boolean"
+        },
         "can_pair_write": {
           "type": "boolean"
         },
@@ -2740,6 +2746,9 @@
         },
         "setup": {
           "$ref": "#/$defs/TeamTabSetup"
+        },
+        "shared": {
+          "type": "boolean"
         },
         "status_label": {
           "type": "string"

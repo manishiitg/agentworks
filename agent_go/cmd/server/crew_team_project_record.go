@@ -57,6 +57,7 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 		return a, true
 	}
 	a.InTeam, a.Rule = onlineAgentInTeamIn(space, project, maker, a.ChatKey, canon.InTeam, true), canon.Rule
+	a.Shared = canon.Shared && a.InTeam
 	if strings.TrimSpace(canon.Purpose) != "" {
 		a.Purpose = canon.Purpose
 	}
@@ -78,7 +79,7 @@ func (t crewTeam) withProjectRecords() crewTeam {
 	var agents map[string]crewTeamRegisteredAgent
 	for id, a := range t.Agents {
 		row, ok := t.projectRecordRow(a)
-		if !ok || row.InTeam == a.InTeam && row.Purpose == a.Purpose && reflect.DeepEqual(row.Rule, a.Rule) {
+		if !ok || row.InTeam == a.InTeam && row.Shared == a.Shared && row.Purpose == a.Purpose && reflect.DeepEqual(row.Rule, a.Rule) {
 			continue
 		}
 		if agents == nil {

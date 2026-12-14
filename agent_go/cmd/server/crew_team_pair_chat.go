@@ -193,6 +193,11 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	now := time.Now().UTC()
 	// A Team agent takes every teammate's messages; a Private one only those of people with a Pair on it (#7998).
 	team, paired := t.teamWrites(a, caller), t.pairAllows(a.ID, caller, now)
+	if !team && !paired && a.InTeam && agentSharingOn() {
+		// Agent sharing (#8179): a Team or Shared agent is read or messaged; typing in its chat needs an approved Pair.
+		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=true shared=%t paired=false outcome=refused reason=pair_needed", project, a.ID, logUsernameForUserID(caller), a.Shared)
+		return crewPairAdmitted{}, http.StatusForbidden, "pair_needed", "Only " + ownerName + " types in this chat. Ask to pair to type here with them."
+	}
 	if !team && !paired {
 		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=%t paired=false outcome=refused reason=private_not_paired", project, a.ID, logUsernameForUserID(caller), a.InTeam)
 		return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_private", ownerName + " stopped pairing. This chat is private again."

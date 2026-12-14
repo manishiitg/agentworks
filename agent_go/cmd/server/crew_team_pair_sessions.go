@@ -115,9 +115,10 @@ func (t crewTeam) activePairForAgent(agentID string, now time.Time) (crewTeamPai
 
 // teamWrites is the Team rule for typing (#7998, owner 14 Dec): an agent shared with the Team lets every teammate
 // type into its chat, with no Pair. Its owner (or, for an online project's agent, its maker) uses their own box.
+// With agent sharing on (#8179, owner 14 Dec) nobody types without an approved Pair, Team or Shared alike.
 func (t crewTeam) teamWrites(a crewTeamRegisteredAgent, viewer string) bool {
 	viewer = strings.TrimSpace(viewer)
-	if !a.InTeam || a.Kind == "terminal" || viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
+	if agentSharingOn() || !a.InTeam || a.Kind == "terminal" || viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
 		return false
 	}
 	return crewPairViewerInScope(t, viewer)

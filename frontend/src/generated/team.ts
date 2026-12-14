@@ -196,6 +196,7 @@ export interface CrewShareAsk {
   chat_private: boolean;
   chat_share: string;
   copy_line?: string;
+  fill_ask?: string;
   fixed?: string;
   limits: string;
   line: string;
@@ -255,6 +256,7 @@ export interface TeamTabAgent {
   can_change: boolean;
   can_edit_rule: boolean;
   can_fork?: boolean;
+  can_message?: boolean;
   can_pair_write?: boolean;
   can_set_purpose: boolean;
   chat_access?: {
@@ -304,6 +306,7 @@ export interface TeamTabAgent {
   reasoning_effort?: string;
   responsibilities?: string;
   setup?: TeamTabSetup;
+  shared?: boolean;
   status_label?: string;
   tab: string;
   title?: string;

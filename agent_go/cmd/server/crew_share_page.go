@@ -227,6 +227,14 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 }
 
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
+	if agentSharingOn() {
+		// Team reads, Shared takes messages (#8179, words as in the approved mockup); the readable state is Team again.
+		return []crewShareChatOption{
+			{Value: crewShareTeam, Label: "Team", Line: "The Team can read it. Default for every agent."},
+			{Value: crewShareOnlyMe, Label: "Private", Line: "Only you see it."},
+			{Value: crewShareShared, Label: "Shared", Line: "People and their agents can message it. It answers in its own chat."},
+		}
+	}
 	team := "Teammates can read its chat, and they and their agents can ask it and hand it work."
 	label := "Team"
 	if companyTeamsOn() {
@@ -423,7 +431,7 @@ func crewCopySize(n int64) string {
 func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange, CanEdit: a.CanEditRule,
 		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
-		Share: crewShareMode(a.InTeam), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
+		Share: crewShareMode(a.InTeam, a.Shared), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
@@ -435,6 +443,15 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	}
 	if a.InTeam {
 		ask.Line = "Teammates can read " + a.Name + "'s chat and ask it for anything, as you would."
+		if agentSharingOn() {
+			ask.Line = "The Team can read " + a.Name + "'s chat."
+		}
+	}
+	if ask.Share == crewShareShared {
+		ask.Line = "People and their agents can message " + a.Name + ". It answers in its own chat."
+		if ask.CanEdit {
+			ask.FillAsk = crewTeamSharedFillAsk(a)
+		}
 	}
 	if !a.CanChange && a.Fixed != "" {
 		ask.Fixed = a.Fixed
