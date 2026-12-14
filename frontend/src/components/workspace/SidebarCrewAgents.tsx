@@ -293,7 +293,10 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (row.can_pair_write) {
       const reach = team?.reachable?.find(item => item.agent_id === row.id)
       if (reach?.online === false) return 'offline'
-      return row.pair?.joined ? 'joined' : 'live'
+      if (row.pair?.joined) return 'joined'
+      // A Team agent takes every teammate's messages without a Pair (#7998), so it is a plain row you open and type
+      // in; "Join" stays for an explicit Pair (a Private chat someone was invited into, or a live Pair session).
+      return row.pair?.active || !row.in_team ? 'live' : undefined
     }
     return row.chat_invited ? 'view' : undefined
   }
