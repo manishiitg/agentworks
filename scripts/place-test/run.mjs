@@ -158,11 +158,12 @@ async function joinAsBen() {
 async function connectMachine() {
   await tid('sidebar-new-project').click()
   await tid('new-project-location').click()
-  await page.getByRole('menuitem', { name: /Connect SSH machine/ }).click()
+  // New project's "Runs on" menu: the SSH machine is added from its button, not a menu item.
+  await page.getByRole('region', { name: 'Choose where this project runs' }).getByRole('button', { name: /^Add SSH machine/ }).click()
   await page.locator('#ssh-target-input').fill(machine.ssh)
   await page.getByRole('button', { name: 'Check machine' }).click()
   const trust = page.getByRole('button', { name: 'Trust this machine' })
-  const setUp = page.getByRole('button', { name: /^(Set up & connect|Connect now)$/ })
+  const setUp = page.getByRole('button', { name: /^(Set up & connect|Set up user & connect|Connect now)$/ })
   await trust.or(setUp).waitFor()
   if (await trust.isVisible()) await trust.click()
   await setUp.click()
@@ -215,7 +216,8 @@ async function startBensApp() {
   await bensPage.getByRole('button', { name: 'Continue to Home' }).click()
   await addAccount({ api: requester(() => bensPage) })
   const invite = bensPage.getByRole('group', { name: /^Team invite/ })
-  await invite.getByRole('button', { name: /^New folder/ }).click({ timeout: 90_000 })
+  // The invite's Join makes the Team its own new project (the old "New folder" choice).
+  await invite.getByRole('button', { name: 'Join', exact: true }).click({ timeout: 90_000 })
   await invite.waitFor({ state: 'detached', timeout: 90_000 })
   await bensPage.locator('[data-testid="sidebar-project"]').filter({ hasText: PROJECT }).first().click()
   await bensPage.waitForTimeout(3000)
