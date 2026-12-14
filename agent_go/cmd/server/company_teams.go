@@ -270,10 +270,19 @@ func companyTeamsCanUse(claims *UserClaims) bool {
 	return claims != nil && claims.UserID != "" && claims.Provider != "bot_route" && crewTeamAccountActive(claims.UserID)
 }
 
+// companyTeamMaker is who made a Team, as people read it. A Team made when an admin added someone on the host
+// (`server add-user --teams`) or by the one-off migration has no maker: only admins rename or delete it.
+func companyTeamMaker(t companyTeam) string {
+	if t.CreatedBy == "" {
+		return "an admin"
+	}
+	return crewPersonShortName(t.CreatedBy)
+}
+
 func companyTeamViewFor(t companyTeam, viewer string, admin bool) companyTeamView {
 	directory, _ := loadUserDirectory()
-	view := companyTeamView{ID: t.ID, Name: t.Name, People: []companyTeamPersonView{}, CreatedBy: crewPersonShortName(t.CreatedBy), CreatedAt: t.CreatedAt,
-		CanManage: admin || t.CreatedBy == viewer}
+	view := companyTeamView{ID: t.ID, Name: t.Name, People: []companyTeamPersonView{}, CreatedBy: companyTeamMaker(t), CreatedAt: t.CreatedAt,
+		CanManage: admin || (t.CreatedBy != "" && t.CreatedBy == viewer)}
 	for _, id := range t.Members {
 		if !crewTeamAccountActive(id) {
 			continue
@@ -376,8 +385,12 @@ func (api *StreamingAPI) companyTeamsDo(claims *UserClaims, op, teamID, name, pe
 		saved = t
 		switch op {
 		case "rename", "delete":
-			if !admin && t.CreatedBy != actor {
-				_, refusal = refuse(http.StatusForbidden, "creator_or_admin", "Only "+crewPersonShortName(t.CreatedBy)+", who made the "+t.Name+" Team, or an admin can "+op+" it.")
+			if !admin && (t.CreatedBy == "" || t.CreatedBy != actor) {
+				line := "Only " + companyTeamMaker(t) + ", who made the " + t.Name + " Team, or an admin can " + op + " it."
+				if t.CreatedBy == "" {
+					line = "Only an admin can " + op + " the " + t.Name + " Team."
+				}
+				_, refusal = refuse(http.StatusForbidden, "creator_or_admin", line)
 				return nil, false, nil
 			}
 			if op == "delete" {
@@ -451,6 +464,131 @@ func newCompanyTeamID() (string, error) {
 		return "", err
 	}
 	return companyTeamIDPrefix + hex.EncodeToString(b), nil
+}
+
+// companyTeamsOffForPeople is the refusal when an admin names Teams for a person on a server without company Teams.
+const companyTeamsOffForPeople = "Company Teams aren't switched on on this server yet, so a person can't be put in Teams. Leave Teams out and add them to projects one by one."
+
+// splitCompanyTeamNames reads "Engineering, QA" (add-user's --teams, a migration CSV cell) as Team names.
+func splitCompanyTeamNames(raw string) []string {
+	out := []string{}
+	for _, name := range strings.Split(raw, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// cleanCompanyTeamNames checks the Team names an admin gave for a person: each once (in any case), each a valid name.
+func cleanCompanyTeamNames(names []string) ([]string, error) {
+	out := []string{}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || len([]rune(name)) > companyTeamNameMax || strings.ContainsAny(name, ",\n\r\t") {
+			return nil, fmt.Errorf("Team names are up to %d characters, without commas, such as Engineering or QA", companyTeamNameMax)
+		}
+		if !slices.ContainsFunc(out, func(seen string) bool { return strings.EqualFold(seen, name) }) {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// setPersonCompanyTeams puts person in the named company Teams, making any Team that doesn't exist yet (owner, 14 Dec:
+// Teams are set when a user is added). actor makes the new Teams; "" is an admin on the host (add-user, the migration),
+// and only admins rename or delete those. replace also takes the person out of every other Team (the users tool's
+// update); otherwise it only adds (add-user, the migration's --assign). It returns the IDs of the Teams they left.
+func setPersonCompanyTeams(actor, person string, names []string, replace bool, source string) ([]string, error) {
+	if !companyTeamsOn() {
+		featureFlagRefused(companyTeamsFlag, "person_teams_"+source)
+		return nil, errors.New(companyTeamsOffForPeople)
+	}
+	person = strings.TrimSpace(person)
+	if person == "" {
+		return nil, errors.New("a person is needed")
+	}
+	names, err := cleanCompanyTeamNames(names)
+	if err != nil {
+		return nil, err
+	}
+	type change struct {
+		event, team string
+		people      int
+	}
+	var changes []change
+	left := []string{}
+	err = changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		changes, left = nil, []string{}
+		next := slices.Clone(teams)
+		for _, name := range names {
+			at := slices.IndexFunc(next, func(t companyTeam) bool { return strings.EqualFold(t.Name, name) })
+			if at < 0 {
+				id, err := newCompanyTeamID()
+				if err != nil {
+					return nil, false, err
+				}
+				next = append(next, companyTeam{ID: id, Name: name, Members: []string{}, CreatedBy: actor, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+				at = len(next) - 1
+				changes = append(changes, change{"created", id, 0})
+			}
+			if !slices.Contains(next[at].Members, person) {
+				next[at].Members = append(slices.Clone(next[at].Members), person)
+				changes = append(changes, change{"person_added", next[at].ID, len(next[at].Members)})
+			}
+		}
+		if replace {
+			for i, t := range next {
+				named := slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(t.Name, name) })
+				if !named && slices.Contains(t.Members, person) {
+					next[i].Members = slices.DeleteFunc(slices.Clone(t.Members), func(id string) bool { return id == person })
+					changes = append(changes, change{"person_removed", t.ID, len(next[i].Members)})
+					left = append(left, t.ID)
+				}
+			}
+		}
+		return next, len(changes) > 0, nil
+	})
+	if err != nil {
+		log.Printf("[COMPANY_TEAMS] event=refused op=person_teams team= project= actor=%s person=%s reason=save_failed source=%s err=%q", companyTeamsActorLabel(actor), logUsernameForUserID(person), source, err.Error())
+		return nil, err
+	}
+	for _, c := range changes {
+		who := logUsernameForUserID(person)
+		if c.event == "created" {
+			who = ""
+		}
+		log.Printf("[COMPANY_TEAMS] event=%s team=%s project= actor=%s person=%s people=%d source=%s", c.event, c.team, companyTeamsActorLabel(actor), who, c.people, source)
+	}
+	return left, nil
+}
+
+func companyTeamsActorLabel(actor string) string {
+	if actor == "" {
+		return "admin_on_host"
+	}
+	return logUsernameForUserID(actor)
+}
+
+// companyTeamNamesByPerson is each person's company Teams by name, for the users tool. Nil while the flag is off.
+func companyTeamNamesByPerson() map[string][]string {
+	if !companyTeamsOn() {
+		return nil
+	}
+	teams, err := readCompanyTeams()
+	if err != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, t := range teams {
+		for _, id := range t.Members {
+			out[id] = append(out[id], t.Name)
+		}
+	}
+	for id := range out {
+		sort.Strings(out[id])
+	}
+	return out
 }
 
 // stopCompanyTeamLeavers stops what people who lost a project through a company Team were running there, unless they

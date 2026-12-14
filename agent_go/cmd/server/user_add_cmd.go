@@ -19,16 +19,23 @@ var addUserCmd = &cobra.Command{
 Prints one JSON line with the account's id. An email already in the directory is not an error: the
 existing account is printed again, so the command is safe to repeat.
 
+--teams puts the person in those company Teams, making any Team that doesn't exist yet (where company
+Teams are switched on; elsewhere the command refuses it). Repeating it with an existing email adds the
+existing account to the Teams.
+
 Run it with the service environment loaded (the deployment's .env), with the workspace service up.`,
 	RunE: runAddUser,
 }
 
-func init() {
-	addUserCmd.Flags().String("email", "", "The person's email address (their sign-in)")
-	addUserCmd.Flags().String("username", "", "Username (defaults to the email address)")
-	addUserCmd.Flags().String("role", UserRoleMember, "admin or member")
-	addUserCmd.Flags().String("products", "work", "Comma-separated products the account may use")
-	addUserCmd.Flags().String("experience-mode", "", "Default UI profile: basic or expert (default: expert)")
+func init() { addUserFlags(addUserCmd) }
+
+func addUserFlags(c *cobra.Command) {
+	c.Flags().String("email", "", "The person's email address (their sign-in)")
+	c.Flags().String("username", "", "Username (defaults to the email address)")
+	c.Flags().String("role", UserRoleMember, "admin or member")
+	c.Flags().String("products", "work", "Comma-separated products the account may use")
+	c.Flags().String("experience-mode", "", "Default UI profile: basic or expert (default: expert)")
+	c.Flags().String("teams", "", "Comma-separated company Teams to put the person in, such as Engineering,QA (made when missing)")
 }
 
 // addDirectoryUser appends a new account to dir, or returns the existing one for that email.
@@ -75,6 +82,16 @@ func runAddUser(cmd *cobra.Command, _ []string) error {
 	if !ok {
 		return fmt.Errorf("experience-mode must be basic or expert")
 	}
+	// Teams are checked before the account is made, so a refusal leaves nothing half done (#8127).
+	teamList, _ := cmd.Flags().GetString("teams")
+	teams, err := cleanCompanyTeamNames(splitCompanyTeamNames(teamList))
+	if err != nil {
+		return err
+	}
+	if len(teams) > 0 && !companyTeamsOn() {
+		featureFlagRefused(companyTeamsFlag, "person_teams_add_user")
+		return fmt.Errorf("%s", companyTeamsOffForPeople)
+	}
 	var products []string
 	for _, p := range strings.Split(productList, ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -114,7 +131,14 @@ func runAddUser(cmd *cobra.Command, _ []string) error {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{
+	out := map[string]any{
 		"id": rec.ID, "username": rec.Username, "email": rec.Email, "role": roleForRecord(&rec), "products": rec.Products, "experience_mode": rec.ExperienceMode, "created": created,
-	})
+	}
+	if len(teams) > 0 {
+		if _, err := setPersonCompanyTeams("", rec.ID, teams, false, "add_user"); err != nil {
+			return fmt.Errorf("the account is saved, but its Teams could not be saved (run the command again): %w", err)
+		}
+		out["teams"] = teams
+	}
+	return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
 }

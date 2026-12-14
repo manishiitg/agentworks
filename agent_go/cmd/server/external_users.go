@@ -20,7 +20,7 @@ func externalUsersAllowed(c *UserClaims) bool {
 
 func externalUsersDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
 	products := map[string]any{"type": "array", "maxItems": 100, "items": externalString("Assignable product ID from list. AgentBridge, Brain and Vault are available to everyone where installed; product lists do not revoke their access.")}
-	add(externalUsersTool, "Administrator account access management, using the Users page's current rules and existing users:manage consent. list/get return account identity, sign-in method, role, products, create permissions, status and review flags; never credentials. update changes existing access or sets a person-supplied password through the app handler. delete removes the account while preserving its files. Use the account tool for AI usage, token limits and allowed models. Omitted fields stay unchanged; clear_create_products restores role defaults. Changing administrator access requires confirm=user_id. Self-demotion, self-disable and removing the last active administrator are refused. update/delete require a stable request_id: for 7 days an identical retry returns the recorded result and different arguments with the same ID are refused. After 7 days the ID is a new update; inspect current access before resending. Every new change is audited with its caller. Builder/Run product access continues to follow existing roles. Accounts are provisioned separately.", false, false, map[string]any{
+	props := map[string]any{
 		"action":   map[string]any{"type": "string", "enum": []any{"list", "get", "update", "delete"}},
 		"user_id":  externalString("Existing account ID; required for get/update/delete."),
 		"role":     map[string]any{"type": "string", "enum": []any{"admin", "member"}, "description": "admin: everything, including managing people. member: creates and owns their own projects and workflows and works in what is shared with them."},
@@ -33,7 +33,15 @@ func externalUsersDefinition(add func(string, string, bool, bool, map[string]any
 		"password":              map[string]any{"type": "string", "minLength": 8, "description": "For update: a new password supplied by the person. Never repeat or log it; only its hash is stored."},
 		"confirm":               externalString("Repeat user_id to confirm a change to administrator access."),
 		"request_id":            map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "description": "Stable mutation retry ID; reuse only with identical arguments within 7 days. After expiration it is a new update."},
-	}, "action")
+	}
+	teamsHelp := ""
+	// Company Teams (#8127): offered only where the flag is on (fixed per installation, so the tool list stays stable).
+	if companyTeamsOn() {
+		props["teams"] = map[string]any{"type": "array", "maxItems": 20, "items": externalString("A company Team's name, such as Engineering."),
+			"description": "For update: the person's company Teams by name. Replaces their Teams; a Team that doesn't exist yet is made; [] takes them out of every Team."}
+		teamsHelp = " update's teams sets the person's company Teams (made when missing); list/get show each person's teams."
+	}
+	add(externalUsersTool, "Administrator account access management, using the Users page's current rules and existing users:manage consent. list/get return account identity, sign-in method, role, products, create permissions, status and review flags; never credentials. update changes existing access or sets a person-supplied password through the app handler. delete removes the account while preserving its files. Use the account tool for AI usage, token limits and allowed models. Omitted fields stay unchanged; clear_create_products restores role defaults. Changing administrator access requires confirm=user_id. Self-demotion, self-disable and removing the last active administrator are refused. update/delete require a stable request_id: for 7 days an identical retry returns the recorded result and different arguments with the same ID are refused. After 7 days the ID is a new update; inspect current access before resending. Every new change is audited with its caller. Builder/Run product access continues to follow existing roles. Accounts are provisioned separately."+teamsHelp, false, false, props, "action")
 }
 
 // Explicit projection: additions to the app account response never expand MCP.
@@ -49,6 +57,8 @@ type externalUserView struct {
 	ExperienceMode string    `json:"experience_mode,omitempty"`
 	CrewReviewer   bool      `json:"crew_reviewer"`
 	VaultReader    bool      `json:"vault_reader"`
+	// Teams are the person's company Teams by name, where company Teams are on (#8127).
+	Teams []string `json:"teams,omitempty"`
 }
 
 // Sign-in words match the Users page: the identity provider's name is not
@@ -64,7 +74,8 @@ func externalSignInMethod(v userAdminView) string {
 }
 
 func externalUserOf(v userAdminView) externalUserView {
-	return externalUserView{v.ID, v.Username, v.Email, externalSignInMethod(v), v.Role, v.Products, v.CreateProducts, v.Disabled, v.ExperienceMode, v.CrewReviewer, v.VaultReader}
+	return externalUserView{ID: v.ID, Username: v.Username, Email: v.Email, SignInMethod: externalSignInMethod(v), Role: v.Role, Products: v.Products, CreateProducts: v.CreateProducts,
+		Disabled: v.Disabled, ExperienceMode: v.ExperienceMode, CrewReviewer: v.CrewReviewer, VaultReader: v.VaultReader, Teams: companyTeamNamesByPerson()[v.ID]}
 }
 
 func userAccessHash(value any) string {
@@ -137,7 +148,7 @@ func (api *StreamingAPI) externalUsersCall(w http.ResponseWriter, r *http.Reques
 	}
 	payload := map[string]any{}
 	fields := []string{}
-	for _, field := range []string{"role", "products", "create_products", "clear_create_products", "disabled", "experience_mode", "crew_reviewer", "vault_reader", "password"} {
+	for _, field := range []string{"role", "products", "create_products", "clear_create_products", "disabled", "experience_mode", "crew_reviewer", "vault_reader", "password", "teams"} {
 		if value, exists := args[field]; exists {
 			payload[field] = value
 			fields = append(fields, field)
