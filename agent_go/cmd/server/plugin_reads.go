@@ -139,6 +139,7 @@ func (b *pluginReadBroker) resolve(ctx context.Context, t pluginReadTarget) (plu
 	}
 	bound, err := bindPluginRead(a, inventory)
 	if err != nil || bound != a {
+		b.revokeScope(a.Actor, a.Package, a.Project, a.Scope)
 		return empty, pluginReadDenied("release_changed")
 	}
 	return pluginReadDecision{t, a}, nil
@@ -253,28 +254,44 @@ func (b *pluginReadBroker) dispatch(ctx context.Context, p pluginReadTicket, rem
 // Invalidate only this actor's package, including work in flight. The
 // connector must also advance its access revision on any revocation.
 func (b *pluginReadBroker) revoke(actor, pkg string) {
+	b.revokeScope(actor, pkg, "", "")
+}
+func (b *pluginReadBroker) revokeScope(actor, pkg, root, scope string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.generation++
-	for id, t := range b.pending {
-		t.Generation = b.generation
-		b.pending[id] = t
+	// A manual revoke also invalidates in-progress proposals. Scoped
+	// package changes are already bound to the installation activation;
+	// do not bump the global generation or interrupt unrelated approvals.
+	if root == "" {
+		b.generation++
+		for id, t := range b.pending {
+			t.Generation = b.generation
+			b.pending[id] = t
+		}
 	}
-	matches := func(a pluginReadAuthority) bool { return a.Actor == actor && a.Package == pkg }
+	affected := 0
+	matches := func(a pluginReadAuthority) bool {
+		return a.Actor == actor && a.Package == pkg && (root == "" || scope == "personal" && a.Scope == "personal" || scope != "personal" && a.Scope == "project" && a.Project == root)
+	}
 	for id, t := range b.pending {
 		if matches(t.Decision.Authority) {
 			delete(b.pending, id)
+			affected++
 		}
 	}
 	for a := range b.grants {
 		if matches(a) {
 			delete(b.grants, a)
+			affected++
 		}
 	}
 	for _, r := range b.active {
 		if matches(r.decision.Authority) {
 			r.cancel()
+			affected++
 		}
 	}
-	log.Printf("[PLUGIN_READ] event=revoked")
+	if affected > 0 || root == "" {
+		log.Printf("[PLUGIN_READ] event=revoked scope=%s affected=%d", scope, affected)
+	}
 }

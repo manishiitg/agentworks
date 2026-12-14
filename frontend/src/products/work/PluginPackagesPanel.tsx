@@ -70,8 +70,10 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       if (request.action !== 'inspect' && request.action !== 'list') {
         onChanged()
         setSource('')
+        if (result.cleanup_incomplete) setError('The change was saved, but some old plugin files could not be removed. Your own files were not changed.')
         setMessage(request.action === 'hide' ? 'Hidden in this project. Other projects are unchanged.' :
           request.action === 'show' ? 'Visible in this project. Project versions still take priority.' :
+          request.action === 'keep' ? 'Local copy saved. It stays off with no permissions or shared updates.' :
           request.action === 'remove' ? 'Plugin removed. Project files kept.' : 'Release active. Open / in chat to choose a skill.')
       }
     } catch (cause) {
@@ -100,7 +102,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {preview ? <>
         <strong className="break-all">{preview.name} · {label(preview)}</strong>
-        <p className="break-all text-xs text-muted-foreground">{preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : preview.source.startsWith('native:') ? 'Local coding app or folder' : 'GitHub · ' + preview.source} · {inspected.current.scope === 'personal' ? 'For me · Across my projects on this host' : 'This project only'}</p>
+        <p className="break-all text-xs text-muted-foreground">{preview.source.startsWith('company-plugin:') ? 'Organization' : preview.source === 'zip' ? 'Local ZIP · Publisher unverified' : preview.source.startsWith('native:') ? 'Local coding app or folder' : 'GitHub · ' + preview.source} · {inspected.current.scope === 'personal' ? 'For me · Across my projects on this host' : 'This project only'}</p>
         {inspected.current.scope === 'personal' && records.some(r => r.scope === 'project' && r.current.id === preview.id) && <p>The project version stays active here.</p>}
         {!!preview.unavailable?.length && <p role="status">Optional features staying off · {preview.unavailable.join(', ')}</p>}
         {!!preview.adapters?.length && <details className="text-xs">
@@ -110,7 +112,12 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
             <strong>{a.provider}</strong> · {a.version || 'Version unverified'} · {a.native_if_prepared ? 'Native when prepared' : a.reason === 'update_required' ? 'Update required for native use' : 'AgentWorks reader'}
           </p>)}
         </details>}
-        {previous && <p>Current release · {label(previous)}</p>}
+        {previous && <div role="status" className="rounded-md border border-border p-2">
+          <p>Current release · {label(previous)}</p>
+          <p>Review changes · {preview.skills.filter(s => !previous.skills.some(old => old.name === s.name)).length} new · {preview.skills.filter(s => previous.skills.some(old => old.name === s.name && old.hash !== s.hash)).length} changed · {dropped.length} to remove</p>
+          <p>The current version becomes your rollback copy. Shared releases still require access. No permissions carry over.</p>
+          {(preview.component_digest !== previous.component_digest || preview.pull_read !== previous.pull_read) && <p>Requested capabilities changed. {preview.pull_read ? 'Pull request reads require separate approval.' : 'No new access is granted.'}</p>}
+        </div>}
         <p className="rounded-md bg-muted p-2 text-xs">Review the source before installing. Scripts are stored as files. Nothing runs during installation.</p>
         <div className="flex gap-2">
           <button type="button" className={button} onClick={() => setSelected(preview.skills.map(s => s.name))}>Select all</button>
@@ -166,9 +173,12 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         </form>}
         {!busy && !records.length && !packageId && !error && <p className="text-xs text-muted-foreground">No community plugins installed. Inspect a package to choose its skills.</p>}
         {packageId && !busy && !error && !records.some(r => r.current.id === packageId) && !message && <p>This plugin is no longer installed.</p>}
-        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope, hidden }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
+        {records.filter(r => !packageId || r.current.id === packageId).map(({ current, previous: last, inventory, scope, hidden, share_state, can_keep, can_rollback, archived }) => <div className="space-y-2 border-t border-border pt-3" key={scope + ':' + current.id}>
           <strong className="break-all">{current.name}</strong>
           <p className="break-all text-xs text-muted-foreground">{scope === 'personal' ? 'For me · ' : 'This project only · '}{label(current)} · {current.source.startsWith('native:') ? 'Local coding app or folder' : current.source}</p>
+          {archived || share_state === 'withdrawn' || share_state === 'unverified' ?
+            <WithdrawalControls key={current.digest + String(can_keep)} current={current} previous={last} scope={scope} archived={archived} can_keep={can_keep} share_state={share_state} run={run} /> : <>
+          {share_state === 'update' && <p role="status">A different release is available. This version is off. Check for updates to review changes before installing.</p>}
           <details><summary className="cursor-pointer">{current.skills.length} skills</summary>
             {current.skills.map(s => {
               const status = inventory?.guides[s.alias]
@@ -177,7 +187,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
                 status === 'content_unavailable' ? 'Guide missing or changed. Inspect the source again.' : undefined
               return <p key={s.name} className="break-words text-xs">/{s.alias} · {reason ?? s.description}</p>
             })}</details>
-          {current.skills.filter(s => s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
+          {current.skills.filter(s => share_state !== 'update' && s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
           {confirm?.id === current.id && confirm.scope === scope ? <div className="space-y-2">
             <p>{confirm.action === 'remove' ? (scope === 'personal' ? 'Remove your personal copy and rollback across your projects on this host? Project pins stay.' : 'Remove this project pin and its rollback copy? Your own files stay in place.') : 'Restore ' + (last && label(last)) + ' and its skill selection?'}</p>
             {confirm.action === 'remove' && scope === 'project' && records.filter(p => p.scope === 'personal' && !p.hidden && p.current.id === current.id).map(p => <p key={p.current.id}>Your personal release · {label(p.current)} will apply here instead.</p>)}
@@ -195,11 +205,52 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
             {scope === 'personal' && <button type="button" className={button} onClick={() => void run({ action: hidden ? 'show' : 'hide', scope, id: current.id, base: current.digest })}>
               {hidden ? 'Show in this project' : 'Hide in this project'}
             </button>}
-            {last && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', scope, id: current.id, base: current.digest })}>Roll back</button>}
+            {last && (can_rollback || !current.source.startsWith('company-plugin:')) && <button type="button" className={button} onClick={() => setConfirm({ action: 'rollback', scope, id: current.id, base: current.digest })}>Roll back</button>}
             <button type="button" className={button} onClick={() => setConfirm({ action: 'remove', scope, id: current.id, base: current.digest })}>Remove…</button>
           </div>}
+          </>}
         </div>)}
       </>}
     </fieldset>
   </section>
+}
+
+function WithdrawalControls({ current, previous, scope, archived, share_state, can_keep, run }: PluginRecord & {
+  run: (action: PackageAction) => Promise<void>
+}) {
+  const [review, setReview] = useState<'keep' | 'remove'>()
+  const files = [...current.skills, ...(previous?.skills ?? [])]
+  const count = files.reduce((total, skill) => total + skill.files, 0)
+  if (share_state === 'unverified') return <div role="status">
+    <p>Couldn’t check company policy. No files were removed. Reconnect to the original account to check access.</p>
+    <button className={button} type="button" onClick={() => void run({ action: 'list' })}>Try again</button>
+  </div>
+  return <div className="space-y-2" aria-live="polite">
+    <strong>{archived ? 'Local copy · Off' : 'No longer shared'}</strong>
+    <p>{archived ? 'This copy is disconnected. It has no permissions or shared updates.' :
+      'Your team stopped sharing this plugin. It’s off. Shared access, updates and permissions have ended. The files are still here.'}</p>
+    <details>
+      <summary className="cursor-pointer">{count} plugin files{previous && ' including rollback'}</summary>
+      <ul className="max-h-44 overflow-auto">{files.map((s, i) => <li key={i} className="break-all">{i >= current.skills.length && 'Rollback · '}/{s.alias} · {s.files} files</li>)}</ul>
+    </details>
+    <div className="rounded-md bg-muted p-2 text-xs">
+      {!archived && !can_keep && <p>Company policy doesn’t allow a local copy here. Ask your administrator about the policy.</p>}
+      <p>Your own files, separate commands and other plugins won’t change.</p>
+    </div>
+    {review ? <>
+      <p>{review === 'keep' ? 'Keep a local copy? These files stay on this device only. The plugin stays off. No permissions or shared updates carry over.' :
+        'Remove from this device? Remove the plugin files and any rollback, skills, commands and automatic actions.'}</p>
+      {scope === 'personal' && <p>This affects your personal copy across projects on this host. Project pins stay.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button className={button} type="button" onClick={() => setReview(undefined)}>Cancel</button>
+        <button className={primary} type="button" onClick={() => {
+          setReview(undefined)
+          void run({ action: review, id: current.id, scope, base: current.digest, source: review === 'keep' ? current.source : undefined })
+        }}>{review === 'keep' ? 'Keep local copy' : 'Remove from this device'}</button>
+      </div>
+    </> : <div className="flex flex-wrap gap-2">
+      <button className={button} type="button" onClick={() => setReview('remove')}>Remove</button>
+      {!archived && can_keep && <button className={primary} type="button" onClick={() => setReview('keep')}>Keep local copy</button>}
+    </div>}
+  </div>
 }

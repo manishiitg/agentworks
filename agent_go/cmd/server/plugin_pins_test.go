@@ -151,6 +151,13 @@ func TestPluginPinConsent(t *testing.T) {
 		t.Fatal("hidden release")
 	}
 	row["hidden"] = false
+	for _, flag := range []string{"archived", "policy_blocked"} {
+		row[flag] = true
+		if _, e := personalPinRelease(result, r.ID, r.Digest); e == nil {
+			t.Fatal("inactive release synced")
+		}
+		delete(row, flag)
+	}
 	if _, e := personalPinRelease(result, r.ID, ""); e == nil {
 		t.Fatal("missing base")
 	}

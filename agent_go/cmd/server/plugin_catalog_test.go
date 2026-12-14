@@ -121,3 +121,29 @@ func TestCatalogLinkStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginWithdrawalPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		binding, version string
+		complete, allow  bool
+		want             string
+		keep             bool
+	}{
+		{"device", "", false, true, "unverified", false},
+		{"other", "", true, true, "unverified", false},
+		{"", "", true, true, "withdrawn", false},
+		{"device", "", true, false, "withdrawn", false},
+		{"device", "", true, true, "withdrawn", true},
+		{"device", "new", true, true, "update", false},
+		{"device", "old", true, true, "active", false},
+	} {
+		policy := pluginSharePolicy{binding: "device", complete: tc.complete, allow: tc.allow, versions: map[string]string{}}
+		if tc.version != "" {
+			policy.versions["company-plugin:kit"] = tc.version
+		}
+		state, keep := policy.status(tc.binding, "company-plugin:kit", "old")
+		if state != tc.want || keep != tc.keep {
+			t.Fatalf("%+v: %s keep=%t", tc, state, keep)
+		}
+	}
+}

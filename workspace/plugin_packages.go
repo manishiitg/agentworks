@@ -23,7 +23,9 @@ import (
 // private to this project and addressed by content, never by archive paths.
 // Normal project edits live separately in skills/ and win name collisions.
 type pluginRecord struct {
-	PolicyBlocked bool `json:"policy_blocked,omitempty"` // response only; derived from operator policy
+	Archived       bool   `json:"archived,omitempty"`
+	CatalogBinding string `json:"catalog_binding,omitempty"`
+	PolicyBlocked  bool   `json:"policy_blocked,omitempty"` // response only; derived from operator policy
 	// Rotate even on rollback to identical bytes: a release digest is not a grant.
 	Activation string          `json:"activation,omitempty"`
 	HiddenIn   map[string]bool `json:"hidden_in,omitempty"` // private index only
@@ -54,6 +56,7 @@ func (w skillWorkspace) pluginGuide(local map[string]bool, s pluginbundle.Skill)
 }
 
 type pluginResult struct {
+	CleanupIncomplete bool                       `json:"cleanup_incomplete,omitempty"`
 	ResolvedScope     string                     `json:"resolved_scope,omitempty"`
 	PolicyStatus      string                     `json:"policy_status,omitempty"`
 	PersonalAvailable bool                       `json:"personal_available,omitempty"`
@@ -227,6 +230,9 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 	if w.hideCatalog && strings.HasPrefix(old.Current.Source, "company-plugin:") {
 		return out, errors.New("plugin unavailable")
 	}
+	if old.Archived && req.Action != "remove" {
+		return out, errors.New("this is an inactive local copy; remove it before reinstalling")
+	}
 	before := idx.keys()
 	var staged []string
 	committed := false
@@ -241,7 +247,7 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 	case "list":
 	case "inspect":
 		out.Preview = &b
-	case "install", "rollback", "remove", "hide", "show":
+	case "install", "rollback", "remove", "hide", "show", "keep":
 		if req.Base != old.Current.Digest || (!exists && req.Action != "install") {
 			return out, errors.New("installed version changed; refresh before continuing")
 		}
@@ -290,7 +296,10 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 					staged = append(staged, key)
 				}
 			}
-			record := pluginRecord{Current: next}
+			record := pluginRecord{Current: next, CatalogBinding: req.CatalogBinding}
+			if exists && old.CatalogBinding != "" && record.CatalogBinding != old.CatalogBinding {
+				return out, errors.New("use the original company account for this plugin")
+			}
 			if exists {
 				record.Previous = &old.Current
 			}
@@ -319,7 +328,16 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 					}
 				}
 			}
-			idx[id] = pluginRecord{Current: *old.Previous, Previous: &old.Current}
+			idx[id] = pluginRecord{Current: *old.Previous, Previous: &old.Current, CatalogBinding: old.CatalogBinding}
+		case "keep":
+			if w.crew == nil || !w.crew.Local || !strings.HasPrefix(req.Source, "company-plugin:") || req.Source != old.Current.Source || !pluginKey.MatchString(req.CatalogBinding) || req.CatalogBinding != old.CatalogBinding || policy.Required[id] != "" {
+				return out, errors.New("cannot save a local copy under this policy or account")
+			}
+			// Preserve both releases and all blobs, but never reactivate either.
+			old.Activation = ""
+			old.Archived = true
+			old.CatalogBinding = ""
+			idx[id] = old
 		case "hide", "show":
 			if req.Scope != "personal" || w.crew == nil || w.crew.ID == "" {
 				return out, errors.New("choose a personal plugin in your own project")
@@ -336,7 +354,7 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 		case "remove":
 			delete(idx, id)
 		}
-		if req.Action != "remove" {
+		if req.Action != "remove" && req.Action != "keep" {
 			record := idx[id]
 			record.Activation = rand.Text()
 			record.HiddenIn = old.HiddenIn
@@ -364,8 +382,11 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 				// Never delete an edited blob or follow a link.
 				if _, err := w.pluginBlob(key); err == nil {
 					if err = os.Remove(filepath.Join(w.pluginDir(), key)); err != nil {
+						out.CleanupIncomplete = true
 						log.Printf("[PLUGINS] event=cleanup reason=remove_failed hash=%s", key)
 					}
+				} else if !os.IsNotExist(err) {
+					out.CleanupIncomplete = true
 				}
 			}
 		}
@@ -390,7 +411,7 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 			}
 			v := pluginInventory{Scope: "project", Digest: p.Current.Digest, Guides: map[string]string{}}
 			for _, skill := range p.Current.Skills {
-				if blocked[id] {
+				if blocked[id] || p.Archived {
 					v.Guides[skill.Alias] = "policy_blocked"
 					continue
 				}
@@ -405,7 +426,7 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 	}
 	out.Installed = []pluginRecord{}
 	for id, p := range idx {
-		p.PolicyBlocked = blocked[id]
+		p.PolicyBlocked = blocked[id] || p.Archived
 		if w.hideCatalog && strings.HasPrefix(p.Current.Source, "company-plugin:") {
 			continue
 		}
@@ -501,7 +522,7 @@ func (idx pluginIndex) validateGuidePins(scope string) error {
 				return 0, errors.New("guide pins require a project installation")
 			}
 			record, ok := idx[child]
-			if !ok || !pluginKey.MatchString(child) || !pluginKey.MatchString(digest) || record.Current.Digest != digest {
+			if !ok || record.Archived || !pluginKey.MatchString(child) || !pluginKey.MatchString(digest) || record.Current.Digest != digest {
 				return 0, fmt.Errorf("plugin %s needs project guide %s at its reviewed digest; install the exact guide first or remove the dependent before changing it", id, child)
 			}
 			r := record.Current

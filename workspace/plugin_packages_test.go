@@ -388,6 +388,7 @@ func TestPersonalPluginScopes(t *testing.T) {
 	catalog["digest"] = result.Preview.Digest
 	catalog["selected"] = []string{"demo"}
 	catalog["action"] = "catalog:install"
+	catalog["catalog_binding"] = strings.Repeat("a", 64)
 	call("other", "other", "/plugins", catalog, 200)
 	check("other", "other", false)
 	call("other", "other", "/files", files, 404)
@@ -400,6 +401,25 @@ func TestPersonalPluginScopes(t *testing.T) {
 	if strings.Contains(call("other", "owner", "/list", map[string]any{"checked": true}, 200), "private-guide") {
 		t.Fatal("other actor saw catalog guide")
 	}
+
+	var prior pluginResult
+	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", map[string]any{"action": "list"}, 200)), &prior); err != nil || len(prior.Installed) != 1 {
+		t.Fatal(err)
+	}
+	r := prior.Installed[0]
+	keep := map[string]any{"action": "catalog:keep", "source": r.Current.Source, "id": r.Current.ID, "base": r.Current.Digest, "checked": true, "catalog_binding": strings.Repeat("b", 64)}
+	call("other", "other", "/plugins", keep, 400)
+	keep["catalog_binding"] = catalog["catalog_binding"]
+	var saved pluginResult
+	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", keep, 200)), &saved); err != nil || len(saved.Installed) != 1 || !saved.Installed[0].Archived || saved.Installed[0].Activation != "" {
+		t.Fatal("archive still active")
+	}
+	if strings.Contains(call("other", "other", "/list", map[string]any{"checked": true}, 200), "private-guide") {
+		t.Fatal("archived guide rediscovered")
+	}
+	call("other", "other", "/files", map[string]any{"checked": true, "name": "demo"}, 404)
+	call("other", "other", "/plugins", map[string]any{"action": "rollback", "id": r.Current.ID, "base": r.Current.Digest}, 400)
+	call("other", "other", "/plugins", map[string]any{"action": "remove", "id": r.Current.ID, "base": r.Current.Digest}, 200)
 
 }
 

@@ -34,8 +34,10 @@ func (d pinDestination) matches(ctx context.Context, root, source string) bool {
 
 func personalPinRelease(result map[string]any, id, base string) (pluginbundle.Release, error) {
 	var rows []struct {
-		Current pluginbundle.Release
-		Hidden  bool
+		Current  pluginbundle.Release
+		Hidden   bool
+		Archived bool
+		Blocked  bool `json:"policy_blocked"`
 	}
 	raw, err := json.Marshal(result["personal"])
 	if result["personal_available"] != true || err != nil || json.Unmarshal(raw, &rows) != nil {
@@ -43,7 +45,7 @@ func personalPinRelease(result map[string]any, id, base string) (pluginbundle.Re
 	}
 	for _, row := range rows {
 		if row.Current.ID == id {
-			if row.Hidden || base == "" || row.Current.Digest != base {
+			if row.Hidden || row.Archived || row.Blocked || base == "" || row.Current.Digest != base {
 				return pluginbundle.Release{}, errors.New("personal plugin hidden or changed; review installed plugins")
 			}
 			return row.Current, nil

@@ -65,7 +65,7 @@ func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPlugi
 		if row.GitHub == "" && len(row.Guides) == 0 {
 			continue
 		}
-		inventory, err := projectPluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
+		inventory, err := workspacePluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
 		if err != nil {
 			return nil, err
 		}
@@ -159,7 +159,18 @@ func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.R
 	}
 	// Resolve on BOTH preview and install. Package bytes and the reviewed
 	// selection digest cannot be supplied as evidence of current access.
-	pkg, err := fetchCompanySkillPackage(ctx, companySkillActor(ctx), root, slug)
+	var pkg *companyskills.SkillPackage
+	var err error
+	if IsLocalMode() {
+		conn, ok, why := companySkillsRemoteServerFor(owner, root)
+		if !ok {
+			return nil, remoteCompanySkillsNotLinkedError(why)
+		}
+		input.CatalogBinding = pluginCatalogBinding(conn)
+		pkg, err = remoteCompanySkillGetFrom(ctx, owner, conn, slug)
+	} else {
+		pkg, err = fetchCompanySkillPackage(ctx, companySkillActor(ctx), root, slug)
+	}
 	if err != nil || pkg == nil || pkg.Slug != slug || !pkg.IsPlugin() {
 		log.Printf("[PLUGINS] event=catalog_refused reason=release_unavailable actor=%s", owner)
 		return nil, errors.New("this published plugin is unavailable")

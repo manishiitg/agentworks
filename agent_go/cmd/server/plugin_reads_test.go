@@ -121,6 +121,8 @@ func TestPluginReadBroker(t *testing.T) {
 	if _, err := b.confirm(ctx, proposal(), true); err != nil {
 		t.Fatal(err)
 	}
+	b.revokeScope("owner", "package", "other", "project")
+	b.revokeScope("owner", "package", "project", "personal")
 	next := target
 	next.Pull++
 	if _, err := b.readGranted(ctx, next); err != nil {
