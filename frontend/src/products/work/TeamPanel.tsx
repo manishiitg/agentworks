@@ -156,12 +156,11 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
    const at=group.item?.today_at
    return {...group,members,day:group.item?.today||'',at,when:at?formatChatClock(at):'',invited:Boolean(group.person?.invited)}
   }
-  const everyone=personGroups.map(withAgents)
-  const you=(g:typeof everyone[number])=>Boolean(g.item?.you||g.person?.you)
-  const others=everyone.filter(g=>!g.invited&&!you(g))
+  // Teammates only (owner, 22:53: "Hide myself from the list"): your own agents are in your left menu.
+  const everyone=personGroups.filter(g=>!g.item?.you&&!g.person?.you).map(withAgents)
   const active=everyone.filter(g=>!g.invited&&g.at)
-  // Teammates active today first (newest first), then the rest; you after teammates (owner 22:51); open invites last.
-  const sorted=[...others.filter(g=>g.at).sort((a,b)=>String(b.at).localeCompare(String(a.at))),...others.filter(g=>!g.at),...everyone.filter(g=>!g.invited&&you(g)),...everyone.filter(g=>g.invited)]
+  // People active today first (newest first), then the rest; open invites last.
+  const sorted=[...active.sort((a,b)=>String(b.at).localeCompare(String(a.at))),...everyone.filter(g=>!g.invited&&!g.at),...everyone.filter(g=>g.invited)]
   const groups=[...sorted,...projectGroups.map(withAgents)]
   const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
   const groupRow=({id,label,item,person,project,members,day,when,invited}:typeof shown[number])=>{
