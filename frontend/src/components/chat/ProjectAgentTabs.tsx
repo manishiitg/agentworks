@@ -22,7 +22,7 @@ import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Cloud, GripVertical, Info, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Info, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -903,11 +903,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
-      {!nativeHeader && !watchingOther && headerAgent?.actions?.continueOnline && !headerAgent.continuedOnline &&
-        <button type="button" onClick={headerAgent.actions.continueOnline} aria-label="Continue online" title="Continue online"
-          className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted">
-          <Cloud aria-hidden size={15} /><span className="hidden lg:inline">Continue online</span>
-        </button>}
       {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
       {/* New agent lives in the left-menu + icon (#7274); crew-new-agent event and ⌥⇧T shortcut remain active. */}
       {/* Work overlaps remain separate from Team presence. */}
