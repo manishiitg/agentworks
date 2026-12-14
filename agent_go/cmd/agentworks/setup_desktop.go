@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,13 +23,14 @@ type desktopSetupApp struct {
 // trust provider hooks, log in, or select a native session on the person's behalf.
 func setupDesktopCommand(o *options) *cobra.Command {
 	var disable bool
+	var only []string
 	cmd := &cobra.Command{Use: "desktop", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		o.setupBatch = true
 		if runtime.GOOS != "darwin" {
 			return json.NewEncoder(o.stdout).Encode(map[string]any{"apps": []desktopSetupApp{}})
 		}
 		cleanups := map[string][]claudePluginCleanup{}
-		apps := setupDesktopApps(cmd.Context(), disable, codingAppInstalled, hooksPluginInstalled, func(ctx context.Context, provider string, hooks bool) error {
+		apps := setupDesktopApps(cmd.Context(), disable, only, codingAppInstalled, hooksPluginInstalled, func(ctx context.Context, provider string, hooks bool) error {
 			child := *o
 			child.stdout, child.stderr, child.stdin = io.Discard, io.Discard, strings.NewReader("")
 			child.setupBatch = true
@@ -49,12 +51,19 @@ func setupDesktopCommand(o *options) *cobra.Command {
 		return json.NewEncoder(o.stdout).Encode(map[string]any{"apps": apps})
 	}}
 	cmd.Flags().BoolVar(&disable, "disable", false, "Remove native hooks, keeping the tools and provider trust choices")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "Set up only these apps (claude, codex); the others answer current")
 	return cmd
 }
 
-func setupDesktopApps(ctx context.Context, disable bool, installed, hooked func(string) bool, setup func(context.Context, string, bool) error) []desktopSetupApp {
+// only (#8077): the app asks again on each start for an app that was not installed last time, so Claude Code or Codex
+// installed after AgentWorks is set up without waiting for the next app update; the apps already set up answer current.
+func setupDesktopApps(ctx context.Context, disable bool, only []string, installed, hooked func(string) bool, setup func(context.Context, string, bool) error) []desktopSetupApp {
 	apps := []desktopSetupApp{}
 	for _, provider := range []string{"claude", "codex"} {
+		if len(only) > 0 && !slices.Contains(only, provider) {
+			apps = append(apps, desktopSetupApp{Provider: provider, Outcome: "current"})
+			continue
+		}
 		outcome := "not_installed"
 		if installed(provider) || (disable && hooked(provider)) {
 			run, cancel := context.WithTimeout(ctx, 3*time.Minute)

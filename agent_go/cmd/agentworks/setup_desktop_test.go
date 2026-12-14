@@ -18,12 +18,12 @@ func TestDesktopSetupIsIndependentAndTurnOffRemovesHooks(t *testing.T) {
 		}
 		return nil
 	}
-	apps := setupDesktopApps(context.Background(), false, func(p string) bool { return p == "codex" }, func(string) bool { return false }, setup)
+	apps := setupDesktopApps(context.Background(), false, nil, func(p string) bool { return p == "codex" }, func(string) bool { return false }, setup)
 	if !reflect.DeepEqual(calls, []string{"codex"}) || apps[0].Outcome != "not_installed" || apps[1].Outcome != "installed" {
 		t.Fatalf("apps=%v calls=%v", apps, calls)
 	}
 	calls = nil
-	apps = setupDesktopApps(context.Background(), true, func(p string) bool { return p == "codex" }, func(p string) bool { return p == "claude" }, func(ctx context.Context, p string, hooks bool) error {
+	apps = setupDesktopApps(context.Background(), true, nil, func(p string) bool { return p == "codex" }, func(p string) bool { return p == "claude" }, func(ctx context.Context, p string, hooks bool) error {
 		if hooks {
 			t.Fatal("Turn off requested full hooks")
 		}

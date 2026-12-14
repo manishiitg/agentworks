@@ -195,14 +195,14 @@ function createNativeAutoSetup({ stateFile, bin, version, home = os.homedir(), p
   };
   const report = (provider, outcome) => log(`[NATIVE_CONNECT] event=auto_setup outcome=${outcome} provider=${provider}`);
   let pending;
-  async function apply(disable) {
+  async function apply(disable, only = []) {
     try {
-      const { stdout } = await run(bin, ['setup', 'desktop', ...(disable ? ['--disable'] : [])], {
+      const { stdout } = await run(bin, ['setup', 'desktop', ...(disable ? ['--disable'] : []), ...(only.length ? ['--only', only.join(',')] : [])], {
         env: { ...withoutDesktopBootstrap(env), PATH: path.join(home, '.local', 'bin') + path.delimiter + (env.PATH || '') },
         cwd: home, timeout: 390000, maxBuffer: 65536, windowsHide: true,
       });
       const { apps } = JSON.parse(stdout);
-      if (!Array.isArray(apps) || apps.length !== 2 || !['claude', 'codex'].every(p => apps.some(a => a.provider === p && ['installed', 'removed', 'not_installed', 'failed'].includes(a.outcome)))) throw new Error('Invalid setup receipt');
+      if (!Array.isArray(apps) || apps.length !== 2 || !['claude', 'codex'].every(p => apps.some(a => a.provider === p && ['installed', 'removed', 'not_installed', 'failed', 'current'].includes(a.outcome)))) throw new Error('Invalid setup receipt');
       for (const a of apps) {
         report(a.provider, a.outcome);
         if (a.provider === 'claude' && Array.isArray(a.cleanup)) for (const c of a.cleanup) {
@@ -213,6 +213,8 @@ function createNativeAutoSetup({ stateFile, bin, version, home = os.homedir(), p
       const complete = apps.every(a => a.outcome !== 'failed');
       if (disable) state.removed = complete;
       else {
+        // An app not installed now is asked about again on the next start (#8077), not only after an app update.
+        state.missing = apps.filter(a => a.outcome === 'not_installed').map(a => a.provider);
         if (complete) state.version = version;
         if (complete && apps.some(a => a.outcome === 'installed')) state.ready = true;
       }
@@ -233,6 +235,7 @@ function createNativeAutoSetup({ stateFile, bin, version, home = os.homedir(), p
           if (!state.removed) await apply(true);
           else { report('claude', 'disabled'); report('codex', 'disabled'); }
         } else if (state.version !== version) await apply(false);
+        else if (Array.isArray(state.missing) && state.missing.length) await apply(false, state.missing.filter(p => p === 'claude' || p === 'codex'));
         else { report('claude', 'current'); report('codex', 'current'); }
       })();
       return pending;
