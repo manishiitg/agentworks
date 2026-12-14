@@ -52,5 +52,7 @@ export function startFakeAI(log = () => {}) {
       res.end('data: [DONE]\n\n')
     })
   })
-  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })))
+  // The throwaway company server's Pi template points here before this process starts.
+  const port = process.env.GITHUB_ACTIONS === 'true' ? 18092 : 0
+  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port })))
 }

@@ -9,6 +9,13 @@ sudo useradd --create-home --shell /bin/bash company
 sudo -u company mkdir -p -m 700 "$app" "$app/docs" "$app/state" "$app/logs"
 sudo -u company tar -xz -C "$app" < "$bundle"
 
+# Team chats use the company Pi account even for their maker (#8100).
+# Use the same loopback model as the personal accounts, not a real login.
+sudo -u company mkdir -m 700 "$app/test-pi"
+sudo -u company tee "$app/test-pi/models.json" >/dev/null <<'MODEL'
+{"providers":{"openai-compatible":{"baseUrl":"http://127.0.0.1:18092/v1","api":"openai-completions","apiKey":"$OPENAI_COMPATIBLE_API_KEY","models":[{"id":"place-test","name":"Test AI","reasoning":false}]}}}
+MODEL
+
 # Anna uses the app and owns the project; Ben is a teammate on the website. The passwords live only on this runner.
 secret() { local value; value="$(openssl rand -hex 24)"; echo "::add-mask::$value" >&2; printf %s "$value"; }
 anna="$(secret)" ben="$(secret)"
@@ -42,6 +49,8 @@ AGENTWORKS_MCP_BUILDER_ENABLED=true
 AGENTWORKS_CREW_SHARED_ROOT=on
 AGENTWORKS_BROWSER_STAGING_NAMESPACE=company
 SUPPORTED_LLM_PROVIDERS=pi-cli
+PI_CLI_AGENT_TEMPLATE_DIR=$app/test-pi
+OPENAI_COMPATIBLE_API_KEY=not-a-key
 AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS=1
 APP_NAME=AgentWorks
 ENV
