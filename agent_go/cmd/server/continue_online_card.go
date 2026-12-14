@@ -521,6 +521,18 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		})
 		finish(n, "Made "+plan.ProjectName)
 	}
+	// Everything the chat used moves with it (owner, 14 Dec, #8025): GitHub login, SSH keys and the project's keys.
+	if !plan.Machine && plan.ProjectID != "" {
+		if items := api.continueOnlineKeyItems(ctx, userID, plan); len(items) > 0 {
+			n := step("Moving " + continueOnlineCount(len(items), "key"))
+			saved, failed := api.continueOnlineCarryKeys(ctx, userID, plan, items)
+			text := "Moved " + continueOnlineCount(saved, "key")
+			if len(failed) > 0 {
+				text += "; not moved: " + strings.Join(failed, ", ")
+			}
+			finish(n, text)
+		}
+	}
 	// Do not let a destination ignore an explicit account choice.
 	if plan.model != nil {
 		if check, err := plan.checkOnlineProject(ctx, userID); err != nil || !check.SupportsAIChoice {

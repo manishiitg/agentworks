@@ -13,6 +13,8 @@ type ContinueOnlinePlan = {
   machine?: boolean; server: string; project_name: string; new_project: boolean; chat: string; messages: number
   repos: Repo[]; files: Line[]; setup: Line[]; skipped: string[]; problem?: string; ready: boolean
   can_add_key?: boolean; owner_name?: string
+  /** What moves besides files (#8025): the server's one plain line. */
+  carry?: { github: boolean; ssh_keys: number; keys: number; line: string }
   id?: string; status?: 'proposed' | 'moving' | 'moved' | 'failed'; note?: string
   steps?: { text: string; state: 'running' | 'done' | 'failed' }[]
   done?: { project: string; project_name: string; agent: string; chat_id: string; reply?: string; still_working?: boolean; follow_up?: string }
@@ -154,6 +156,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
           {plan.files.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
           {editing ? plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line)) : setupKept > 0 && <li className="flex gap-2 py-0.5"><span aria-hidden className="w-3 text-emerald-600">✓</span>Instructions, memory and {count(setupKept, 'setup file')} → from-mac/setup/</li>}
         </ul>
+        {plan.carry?.line && <><p className={section}>Keys</p><p className="pl-1">{plan.carry.line}</p></>}
         <p className={section}>Conversation</p>
         <details className="pl-1"><summary className="cursor-pointer">{count(plan.messages, 'message')} and the agent's handoff note</summary><p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2">{plan.note}</p></details>
         {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
