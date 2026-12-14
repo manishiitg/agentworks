@@ -16,7 +16,7 @@ import (
 
 func crewChecklistAction(action string) bool {
 	switch action {
-	case "context", "context_save", "context_remove", "context_version", "setup_list", "setup_get", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip":
+	case "context", "context_save", "context_remove", "context_version", "setup_list", "setup_get", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip":
 		return true
 	}
 	return false
@@ -50,7 +50,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	if len(externalArg(args, "setup_id")) > 128 {
 		return nil, fmt.Errorf("Choose a setup from setup_list")
 	}
-	write := action == "setup_plugin_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
+	write := action == "setup_plugin_dismiss" || action == "setup_hint_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
 	team, err := crewChecklistTeam(claims, project, write)
 	if err != nil {
 		return nil, err
@@ -66,6 +66,11 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 			return nil, fmt.Errorf("Choose a shared plugin notice")
 		}
 		return crewTeamPlugins(team, claims.UserID, notice)
+	case "setup_hint_dismiss":
+		if err := crewTeamDismissOnboardingHint(claims.UserID, team.ProjectID); err != nil {
+			return nil, fmt.Errorf("Couldn't save that. Try again")
+		}
+		return map[string]any{"dismissed": true}, nil
 	case "setup_kit":
 		return api.crewTeamKit(ctx, claims, project, team)
 	case "setup_targets":

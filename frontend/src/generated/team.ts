@@ -234,6 +234,8 @@ export interface TeamTabPerson {
   name: string;
   note?: TeamTabPersonNote;
   presence?: TeamTabPresence;
+  today?: string;
+  today_at?: string;
   user_id: string;
   you: boolean;
 }
@@ -823,6 +825,7 @@ export interface TeamTabView {
   stop_confirm?: TeamConfirm;
   sync?: TeamTabSync;
   team: Team;
+  team_panel?: TeamPanelView;
   trackers?: TeamTracker[];
 }
 export interface TeamConfirm {
@@ -851,6 +854,7 @@ export interface TeamPanelTab {
     | "settings"
     | "agents";
   label: string;
+  note?: string;
 }
 export interface TeamPendingFork {
   created_at?: string;
@@ -884,6 +888,12 @@ export interface Team {
   revision: number;
   server_data?: TeamServerData;
   where?: SidebarProjectWhere;
+}
+export interface TeamPanelView {
+  menu: TeamPanelTab[];
+  onboarding?: number;
+  online: number;
+  set_up_onboarding?: boolean;
 }
 export interface TeamTracker {
   found?: boolean;

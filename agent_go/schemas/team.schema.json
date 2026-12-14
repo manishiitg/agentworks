@@ -2224,6 +2224,9 @@
         },
         "label": {
           "type": "string"
+        },
+        "note": {
+          "type": "string"
         }
       },
       "required": [
@@ -2255,6 +2258,31 @@
         "tabs",
         "more",
         "open"
+      ],
+      "type": "object"
+    },
+    "TeamPanelView": {
+      "additionalProperties": false,
+      "properties": {
+        "menu": {
+          "items": {
+            "$ref": "#/$defs/TeamPanelTab"
+          },
+          "type": "array"
+        },
+        "onboarding": {
+          "type": "integer"
+        },
+        "online": {
+          "type": "integer"
+        },
+        "set_up_onboarding": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "online",
+        "menu"
       ],
       "type": "object"
     },
@@ -2870,6 +2898,12 @@
         "presence": {
           "$ref": "#/$defs/TeamTabPresence"
         },
+        "today": {
+          "type": "string"
+        },
+        "today_at": {
+          "type": "string"
+        },
         "user_id": {
           "type": "string"
         },
@@ -3107,6 +3141,9 @@
         },
         "team": {
           "$ref": "#/$defs/Team"
+        },
+        "team_panel": {
+          "$ref": "#/$defs/TeamPanelView"
         },
         "trackers": {
           "items": {
