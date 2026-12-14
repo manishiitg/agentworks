@@ -70,6 +70,15 @@ describe('execution prompt transcript messages', () => {
 })
 
 describe('long user messages', () => {
+  it('summarizes the generated online request without folding a typed instruction (#8139)', () => {
+    const typed = 'Continue this chat online. Call server_project_files action=continue_online_plan to see what would move.'
+    const generated = typed + ' Pass server="pick:example" on every continuation call. Never substitute another destination.'
+    expect(shouldCollapseTranscriptUserMessage(typed)).toBe(false)
+    expect(shouldCollapseTranscriptUserMessage(generated)).toBe(true)
+    expect(transcriptUserMessagePreview(generated)).not.toContain('server_project_files')
+  })
+
+
   it('collapses long task briefs but leaves ordinary chat messages alone', () => {
     expect(shouldCollapseTranscriptUserMessage('Can you check this?')).toBe(false)
     expect(shouldCollapseTranscriptUserMessage(Array.from({ length: 7 }, (_, index) => `line ${index}`).join('\n'))).toBe(true)

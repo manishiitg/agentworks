@@ -281,14 +281,22 @@ function textField(value: unknown): string {
  */
 const USER_MESSAGE_PREVIEW_LIMIT = 480
 
+// #8139: only the generated request has both the planner and the selected
+// destination reference. The expanded card still renders the original text.
+function isContinueOnlineRequest(content: string): boolean {
+  return content.startsWith('Continue this chat online. Call server_project_files action=continue_online_plan ') &&
+    content.includes(' Pass server="pick:') && content.endsWith('Never substitute another destination.')
+}
+
 export function transcriptUserMessagePreview(content: string): string {
+  if (isContinueOnlineRequest(content.trim())) return 'Moving this chat online…'
   return `${content.split(/\r?\n/).slice(0, 6).join('\n').slice(0, USER_MESSAGE_PREVIEW_LIMIT).trimEnd()}…`
 }
 
 export function shouldCollapseTranscriptUserMessage(content: string): boolean {
   const normalized = content.trim()
   if (!normalized) return false
-  return normalized.length > USER_MESSAGE_PREVIEW_LIMIT || normalized.split(/\r?\n/).length > 6
+  return isContinueOnlineRequest(normalized) || normalized.length > USER_MESSAGE_PREVIEW_LIMIT || normalized.split(/\r?\n/).length > 6
 }
 
 /**
