@@ -63,3 +63,12 @@ export function skillShortcutRow(row: PluginShortcut | undefined, name: string, 
   const choices = row.choices.filter(choice => choice.id !== builtin)
   return { ...row, choices }
 }
+
+export type SkillSendTrigger = 'enter' | 'queue' | 'send' | 'voice' | 'form' | 'limit' | 'panel'
+
+// The draft ref changes synchronously on consumption, before React re-renders.
+export function skillSendBlock(trigger: SkillSendTrigger, submitted: string, current: string, args: string) {
+  if (submitted !== current) return 'stale'
+  if (!args.trim() && (trigger === 'form' || trigger === 'voice' || trigger === 'panel')) return 'implicit'
+  return undefined
+}

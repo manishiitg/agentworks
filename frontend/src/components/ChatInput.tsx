@@ -56,7 +56,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
 import { useShowSkillsInSlashMenu } from '../hooks/useShowSkillsInSlashMenu'
-import { typedSkillDraft, isDollarSkillQuery, skillShortcutRow, skillArguments, skillDraft, skillSuggestions, slashToken, needsShortcutCatalog } from '../utils/inlineSkills'
+import { skillSendBlock, type SkillSendTrigger, typedSkillDraft, isDollarSkillQuery, skillShortcutRow, skillArguments, skillDraft, skillSuggestions, slashToken, needsShortcutCatalog } from '../utils/inlineSkills'
 import { PluginShortcut } from './skills/PluginShortcut'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
 import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
@@ -862,7 +862,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (voiceSubmitTimeoutRef.current !== null) window.clearTimeout(voiceSubmitTimeoutRef.current)
       voiceSubmitTimeoutRef.current = window.setTimeout(() => {
         voiceSubmitTimeoutRef.current = null
-        if (inputOwnerTabIdRef.current !== submitTabId) {
+        if (inputOwnerTabIdRef.current !== submitTabId || latestInputTextRef.current !== joined) {
           pendingVoiceDeliveryRef.current = undefined
           return
         }
@@ -1696,13 +1696,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const requestedSkill = nativeSkillCatalog.catalog.skills.find(skill => skill.id === requestedSkillId)
   const insertSkill = useCallback((skill: { id: string; name: string }, text: string, prefix: '/' | '$' = '/') => {
     const draft = skillDraft(skill, text, inlineSkillName, prefix)
+    recordChatSubmissionTelemetry('send_decision', tabSessionId || 'pending:' + activeTabId, randomUUID(), {
+      tabId: activeTabId || undefined, deliveryStatus: 'skill_selected', transport: 'draft',
+      deliverySource: skillDiagnostic(skill.name, prefix === '$' ? 'dollar' : 'slash', skillArguments(draft.inputText, skill.name) ?? ''),
+    })
     writeComposerText(draft.inputText, draft)
     requestAnimationFrame(() => {
       if (inputOwnerTabIdRef.current !== activeTabId || latestInputTextRef.current !== draft.inputText) return
       textareaRef.current?.focus()
       textareaRef.current?.setSelectionRange(draft.inputText.length, draft.inputText.length)
     })
-  }, [activeTabId, inlineSkillName, writeComposerText])
+  }, [activeTabId, inlineSkillName, writeComposerText, tabSessionId])
 
   const shortcut = requestedSkill ? requestedSkill.shortcut : typedShortcut
   const shortcutRows = nativeSkillCatalog.catalog.shortcuts
@@ -2400,13 +2404,24 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Cursor sessions each own their native live-vs-next-turn behavior.
   //
   // STRUCTURED / NON-INTERACTIVE — keep the ordinary steer-or-queue behavior.
-  const routeSubmit = useCallback(async (query: string, deliveryOverride?: ChatSubmissionOptions['deliveryMode'], pick?: 'goal' | 'plan'): Promise<boolean> => {
+  const routeSubmit = useCallback(async (query: string, deliveryOverride?: ChatSubmissionOptions['deliveryMode'], pick?: 'goal' | 'plan', trigger: SkillSendTrigger = 'panel'): Promise<boolean> => {
     // Resolves whether the message was taken, so a panel sending into the chat keeps its text when it was not.
     if (!isChatIdentityCurrent(composerIdentityRef.current)) return false
     // The server receives only the arguments and the original opaque ID.
     // A panel submission must not inherit a selection from another draft.
     const args = inlineSkillName ? skillArguments(query, inlineSkillName) : undefined
-    const selectedId = inlineSkillName && args === undefined ? undefined : requestedSkillId
+    const selectedId = trigger === 'panel' || (inlineSkillName && args === undefined) ? undefined : requestedSkillId
+    const skillName = requestedSkill?.name ?? inlineSkillName
+    if (selectedId) {
+      const reason = skillSendBlock(trigger, query, latestInputTextRef.current, args ?? query)
+      if (reason) {
+        recordChatSubmissionTelemetry('send_decision', tabSessionId || 'pending:' + activeTabId, randomUUID(), {
+          tabId: activeTabId || undefined, transport: 'blocked', deliveryStatus: 'skill_blocked',
+          deliverySource: skillDiagnostic(skillName, trigger, args ?? query) + ' reason=' + reason,
+        })
+        return false
+      }
+    }
     if (selectedId && inlineSkillName) query = args ?? ''
     if (!hasChatSubmissionContent(query, chatFileContext, pendingComposerAttachments, selectedId)) return false
     if (pendingNativeChoice) {
@@ -2454,6 +2469,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const submissionId = randomUUID()
     recordChatSubmissionTelemetry('send_decision', tabSessionId || `pending:${activeTabId ?? 'tab'}`, submissionId, {
       tabId: activeTabId || undefined,
+      ...(selectedId ? { deliveryStatus: 'skill_submit', deliverySource: skillDiagnostic(skillName, trigger, query) } : {}),
       transport: sendToServer ? (hasSubmitTarget ? 'server' : 'blocked:no-target') : (canSubmitImmediately ? 'server:new' : 'blocked:init'),
     })
 
@@ -2627,6 +2643,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composingRef.current) { e.stopPropagation(); return }
+    // The selection key can keep repeating after the picker unmounts.
+    if (e.key === 'Enter' && e.repeat && (showCommandDialog || requestedSkillId)) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     if (showCrewReferences && crewReferencePickerRef.current?.handleKeyDown(e.nativeEvent)) {
       e.preventDefault()
       e.stopPropagation()
@@ -2712,7 +2734,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && isTurnInFlight) {
       e.preventDefault()
       if (micStateRef.current === 'recording') { micRef.current?.stopDictation('queue'); return }
-      if (!executeSlashCommandFromQuery(queryToSubmit.trim())) void routeSubmit(queryToSubmit, 'queue')
+      if (!executeSlashCommandFromQuery(queryToSubmit.trim())) void routeSubmit(queryToSubmit, 'queue', undefined, 'queue')
       return
     }
 
@@ -2733,7 +2755,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         return
       }
 
-      void routeSubmit(queryToSubmit)
+      void routeSubmit(queryToSubmit, undefined, undefined, 'enter')
     }
     // Handle CTRL+Enter (Windows/Linux) or CMD+Enter (Mac) to add new line
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -2777,7 +2799,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
-    void routeSubmit(queryToSubmit, deliveryOverride)
+    void routeSubmit(queryToSubmit, deliveryOverride, undefined, dictatedDraftRef.current ? 'voice' : 'form')
   }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit])
 
   const handleSendButtonClick = useCallback(() => {
@@ -2786,7 +2808,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
-    void routeSubmit(queryToSubmit)
+    void routeSubmit(queryToSubmit, undefined, undefined, 'send')
   }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit])
 
   // The toolbar opens the palette without inserting a slash or changing the draft.
@@ -4182,7 +4204,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     const query = latestInputTextRef.current
                     if (!query.trim() || !await changeChatContext(tabSessionId, { next_message_limit: limit })) return
                     // While work runs it goes as its own queued message, so the limit is that message's alone.
-                    if (!executeSlashCommandFromQuery(query.trim())) await routeSubmit(query, isTurnInFlight ? 'queue' : undefined)
+                    if (!executeSlashCommandFromQuery(query.trim())) await routeSubmit(query, isTurnInFlight ? 'queue' : undefined, undefined, 'limit')
                   })() }} />}
                 {developerMode && (nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
@@ -4424,3 +4446,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 ChatInputComponent.displayName = 'ChatInput'
 
 export const ChatInput = React.memo(ChatInputComponent)
+
+
+// Only catalog identifiers and fixed categories, never draft content or paths.
+function skillDiagnostic(name: string | undefined, trigger: SkillSendTrigger | 'slash' | 'dollar', args: string) {
+  const skill = name && /^[a-zA-Z0-9_:.+-]{1,96}$/.test(name) ? name : 'unknown'
+  return `skill=${skill} trigger=${trigger} empty=${!args.trim()}`
+}

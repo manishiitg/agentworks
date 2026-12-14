@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { skillSuggestions, typedSkillDraft, skillShortcutRow, skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
+import { skillSendBlock, skillSuggestions, typedSkillDraft, skillShortcutRow, skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
 import { skillMessageLabel } from './chatMessageContent'
 
 const skills = Array.from({ length: 42 }, (_, i) => ({
@@ -97,5 +97,17 @@ it('hides only slash suggestions and groups dollar suggestions by plugin or sour
     const entries = [local, plugin]
     expect(skillSuggestions(entries, '', '/', show)?.length ?? 0).toBe(show ? 2 : 0)
     expect(skillSuggestions(entries, '', '$', show)?.map(skill => skill.group?.name)).toEqual(['Review', 'Workspace'])
+  }
+})
+
+it('only sends skill-only drafts on a distinct deliberate action', () => {
+  for (const draft of ['/brainstorming ', '$brainstorming ']) {
+    const args = skillArguments(draft, 'brainstorming')!
+    expect(skillSendBlock('form', draft, draft, args)).toBe('implicit')
+    expect(skillSendBlock('voice', draft, draft, args)).toBe('implicit')
+    expect(skillSendBlock('enter', draft, '', args)).toBe('stale')
+    expect(skillSendBlock('enter', draft, draft, args)).toBeUndefined()
+    expect(skillSendBlock('send', draft, draft, args)).toBeUndefined()
+    expect(skillSendBlock('voice', draft+'plan', draft+'plan', 'plan')).toBeUndefined()
   }
 })
