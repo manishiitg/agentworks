@@ -126,3 +126,43 @@ func TestSpaceLinkReviewOwnerAndAudience(t *testing.T) {
 		t.Fatal("stale audience accepted")
 	}
 }
+
+// #8136: a Mac owner with Team off must be able to continue privately
+// without creating a Team project or reactivating a dormant link.
+func TestContinueOnlineTeamOff(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	view := continueTeamView{CanSwitch: true}
+	if view.teamPlace("source", "server").Problem == "" {
+		t.Fatal("off Team offered")
+	}
+	view.Team.On = true
+	if view.teamPlace("source", "server").Problem != "" {
+		t.Fatal("owner cannot create with active Team")
+	}
+	view.CanSwitch = false
+	if view.teamPlace("source", "server").Problem == "" {
+		t.Fatal("nonmember offered Team creation")
+	}
+	view.CanLeave = true
+	if view.teamPlace("source", "server").Problem != "" {
+		t.Fatal("joined member cannot create")
+	}
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	team := crewTeam{ProjectID: "source", OwnerID: "owner", People: []crewTeamPerson{{UserID: "other"}}, Projects: []crewTeamProject{{ProjectID: "team"}}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: crewProfileID, Folder: "personal", ProjectID: "personal", OwnerID: "owner", Private: true, Shared: true, MineFor: "team:source"}); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	f.api.handleMineSpace(w, adminRequest("POST", "/?via=team", "{}", owner, map[string]string{"project": "source"}))
+	var got mineSpaceView
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Project != "personal" || got.Created {
+		t.Fatalf("retry did not find own space: %d %s", w.Code, w.Body.String())
+	}
+	if continuationSpace(team, owner, "personal") != onlineSpaceMine || continuationSpace(team, owner, "team") != "" || continuationSpace(team, &UserClaims{UserID: "other"}, "personal") != "" {
+		t.Fatal("inactive Team must allow only the owner's personal target")
+	}
+}
