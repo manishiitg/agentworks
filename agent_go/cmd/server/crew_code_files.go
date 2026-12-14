@@ -5,16 +5,14 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The files in a workflow's code folder, for the Files tab: its main file, script.json, each task's Python file and
 // any helper. Hidden files and caches are left out.
 
-type crewCodeFile struct {
-	Name  string `json:"name"`
-	Size  int    `json:"size"`
-	Lines int    `json:"lines"`
-}
+type crewCodeFile = apicontract.CrewCodeFile
 
 func crewCodeFileHidden(name string) bool {
 	for _, part := range strings.Split(name, "/") {
@@ -52,5 +50,5 @@ func (api *StreamingAPI) handleCrewCodeFiles(w http.ResponseWriter, r *http.Requ
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"files": files})
+	json.NewEncoder(w).Encode(apicontract.CrewCodeFilesResponse{Files: files})
 }

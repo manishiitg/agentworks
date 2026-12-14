@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/mcpagent/mcpclient"
 )
@@ -22,23 +23,11 @@ func workflowRunSecretSelection(requested, saved *[]string) *[]string {
 	return requested
 }
 
-type crewWorkflowUsesItem struct {
-	Name  string `json:"name"`
-	Value string `json:"value,omitempty"`
-	// Ready is whether a run started now would get it. Key values are never returned.
-	Ready bool `json:"ready"`
-}
+type crewWorkflowUsesItem = apicontract.CrewWorkflowUsesItem
 
 // crewWorkflowUses is what a saved Crew workflow uses, for its page: where it runs, its inputs and presets, the keys
 // its script declares, the apps and skills a run gets.
-type crewWorkflowUses struct {
-	Place   string                 `json:"place"`
-	Inputs  []crewWorkflowUsesItem `json:"inputs"`
-	Presets []string               `json:"presets"`
-	Keys    []crewWorkflowUsesItem `json:"keys"`
-	Apps    []crewWorkflowUsesItem `json:"apps"`
-	Skills  []string               `json:"skills"`
-}
+type crewWorkflowUses = apicontract.CrewWorkflowUses
 
 func (api *StreamingAPI) handleCrewWorkflowUses(w http.ResponseWriter, r *http.Request) {
 	binding := api.crewScriptAuthoringBinding(w, r)

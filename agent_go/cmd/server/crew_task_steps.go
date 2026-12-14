@@ -6,19 +6,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The steps written in a workflow's Python files, read from the code without running it. The Tasks tab uses them to
 // list every step of a task before it has run, with what each step does.
 
-type crewTaskStep struct {
-	Title string `json:"title"`
-	// Description is the first line of the step function's docstring.
-	Description string `json:"description,omitempty"`
-	// Kind is "agent" when the function calls agent(...), otherwise "script".
-	Kind string `json:"kind"`
-	Line int    `json:"line"`
-}
+type crewTaskStep = apicontract.CrewTaskStep
 
 var (
 	stepDecoratorPattern = regexp.MustCompile(`^@step\(\s*(?:title\s*=\s*)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)\s*$`)
@@ -63,10 +58,10 @@ func crewTaskStepsOf(source string) []crewTaskStep {
 			}
 			body = append(body, lines[j])
 		}
-		kind := "script"
+		kind := apicontract.CrewTaskStepKindScript
 		for _, line := range body {
 			if stepAgentCall.MatchString(stripPythonComment(line)) {
-				kind = "agent"
+				kind = apicontract.CrewTaskStepKindAgent
 				break
 			}
 		}
@@ -136,5 +131,5 @@ func (api *StreamingAPI) handleCrewTaskSteps(w http.ResponseWriter, r *http.Requ
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"files": files})
+	json.NewEncoder(w).Encode(apicontract.CrewTaskStepsResponse{Files: files})
 }

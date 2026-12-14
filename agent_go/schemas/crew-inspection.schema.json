@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "CrewCodeFile": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "size",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "CrewCodeFilesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/CrewCodeFile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "CrewRunFileItem": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "size"
+      ],
+      "type": "object"
+    },
+    "CrewRunFilesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/CrewRunFileItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "CrewTaskStep": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewTaskStepKind"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "kind",
+        "line"
+      ],
+      "type": "object"
+    },
+    "CrewTaskStepKind": {
+      "enum": [
+        "script",
+        "agent"
+      ],
+      "title": "CrewTaskStepKind",
+      "type": "string"
+    },
+    "CrewTaskStepsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/CrewTaskStep"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "CrewWorkflowUses": {
+      "additionalProperties": false,
+      "properties": {
+        "apps": {
+          "items": {
+            "$ref": "#/$defs/CrewWorkflowUsesItem"
+          },
+          "type": "array"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/CrewWorkflowUsesItem"
+          },
+          "type": "array"
+        },
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/CrewWorkflowUsesItem"
+          },
+          "type": "array"
+        },
+        "place": {
+          "type": "string"
+        },
+        "presets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "place",
+        "inputs",
+        "presets",
+        "keys",
+        "apps",
+        "skills"
+      ],
+      "type": "object"
+    },
+    "CrewWorkflowUsesItem": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ready"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "code_file": {
+      "$ref": "#/$defs/CrewCodeFile"
+    },
+    "code_files_response": {
+      "$ref": "#/$defs/CrewCodeFilesResponse"
+    },
+    "run_file": {
+      "$ref": "#/$defs/CrewRunFileItem"
+    },
+    "run_files_response": {
+      "$ref": "#/$defs/CrewRunFilesResponse"
+    },
+    "task_step": {
+      "$ref": "#/$defs/CrewTaskStep"
+    },
+    "task_step_kind": {
+      "$ref": "#/$defs/CrewTaskStepKind"
+    },
+    "task_steps_response": {
+      "$ref": "#/$defs/CrewTaskStepsResponse"
+    },
+    "workflow_uses": {
+      "$ref": "#/$defs/CrewWorkflowUses"
+    },
+    "workflow_uses_item": {
+      "$ref": "#/$defs/CrewWorkflowUsesItem"
+    }
+  },
+  "required": [
+    "code_file",
+    "code_files_response",
+    "run_file",
+    "run_files_response",
+    "task_step",
+    "task_step_kind",
+    "task_steps_response",
+    "workflow_uses",
+    "workflow_uses_item"
+  ],
+  "title": "CrewInspectionSchema",
+  "type": "object"
+}

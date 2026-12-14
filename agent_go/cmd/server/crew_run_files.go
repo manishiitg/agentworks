@@ -10,18 +10,14 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // A run keeps its own bookkeeping next to what the script made. These files are the platform's, not the run's output.
 var crewRunBookkeeping = map[string]bool{"inputs.json": true, "run_metadata.json": true, "webhook_progress.json": true}
 
-type crewRunFile struct {
-	Name string `json:"name"`
-	// Path is the workspace path a person can open, such as Workflow/<id>/runs/<run>/report.md.
-	Path string `json:"path"`
-	Size int64  `json:"size"`
-}
+type crewRunFile = apicontract.CrewRunFileItem
 
 // listCrewRunFiles lists the plain files a script run made directly in its run folder (a report, for example).
 // Folders, hidden files, links and the platform's own bookkeeping files are left out. The run folder must be a
@@ -78,5 +74,5 @@ func (api *StreamingAPI) handleCrewRunFiles(w http.ResponseWriter, r *http.Reque
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"files": files})
+	json.NewEncoder(w).Encode(apicontract.CrewRunFilesResponse{Files: files})
 }
