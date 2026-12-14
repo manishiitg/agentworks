@@ -7,6 +7,7 @@ import {
   type CompanySkillSummary, type PluginNotice,
 } from '../../api/companySkills'
 import { skillsApi } from '../../api/skills'
+import { teamUpdateMatchesProject } from '../../products/work/teamApi'
 
 type CompanySkillSourceMarker = {
   slug?: string
@@ -312,7 +313,10 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
   const [rows, setRows] = useState<Notice[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const inflightRef = useRef(false)
   const generation = useRef(0)
+  const refreshRef = useRef<() => void>(() => {})
   useEffect(() => {
     const refreshDrafts = () => setRows(current => [...current])
     window.addEventListener('agentworks:plugin-drafted', refreshDrafts)
@@ -339,37 +343,47 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
     }).sort((a, b) => Number(b.audience === 'Team') - Number(a.audience === 'Team'))
   }
 
+  // Single event-driven trigger (#7919): load once per (workspace, project) and
+  // recheck only on matching team-updated events or explicit Retry (no 60s/focus/visibility loops).
   useEffect(() => {
-    const refresh = () => {
-      if (document.hidden || busy) return
+    const refresh = (force = false) => {
+      if (!force && (document.hidden || busyRef.current || inflightRef.current)) return
       const seq = ++generation.current
+      inflightRef.current = true
       void load().then(next => {
         if (generation.current === seq) setRows(next)
-      }).catch(() => { if (generation.current === seq) setRows([]) })
+      }).catch(() => {
+        if (generation.current === seq) setRows([])
+      }).finally(() => {
+        if (generation.current === seq) inflightRef.current = false
+      })
     }
+    refreshRef.current = () => refresh(true)
     refresh()
-    const timer = window.setInterval(refresh, 60000)
-    window.addEventListener('focus', refresh)
-    window.addEventListener('agentworks:team-updated', refresh)
-    document.addEventListener('visibilitychange', refresh)
+    const onTeamUpdated = (event: Event) => {
+      if (!teamUpdateMatchesProject(event, project)) return
+      refresh()
+    }
+    window.addEventListener('agentworks:team-updated', onTeamUpdated)
     return () => {
       ++generation.current
-      window.clearInterval(timer)
-      window.removeEventListener('focus', refresh)
-      window.removeEventListener('agentworks:team-updated', refresh)
-      document.removeEventListener('visibilitychange', refresh)
+      inflightRef.current = false
+      window.removeEventListener('agentworks:team-updated', onTeamUpdated)
     }
-  }, [workspace, project, busy]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [workspace, project]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (dismiss: boolean) => {
-    if (!active || busy) return
+    if (!active || busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
+      const seq = ++generation.current
+      inflightRef.current = false
       const next = await load(dismiss ? active.notice : undefined)
-      setRows(next)
+      if (generation.current === seq) setRows(next)
       if (dismiss) {
-        window.dispatchEvent(new Event('agentworks:team-updated'))
+        window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project } }))
         return
       }
       const fresh = next.find(item => item.notice === active.notice && item.id === active.id && item.digest === active.digest)
@@ -379,7 +393,10 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
     } catch {
       setRows([])
       setError('Could not check shared plugins. Reconnect and try again.')
-    } finally { setBusy(false) }
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
   }
 
   if (!active && !error) return null
@@ -411,6 +428,6 @@ function SharedPluginNotice({ workspace, project, draft }: { workspace: string; 
         </div>
       </div>}
     </>}
-    {error && <p role="alert" className="w-full text-muted-foreground">{error} <button type="button" className="text-primary" onClick={() => { setError(''); window.dispatchEvent(new Event('agentworks:team-updated')) }}>Retry</button></p>}
+    {error && <p role="alert" className="w-full text-muted-foreground">{error} <button type="button" className="text-primary" onClick={() => { setError(''); refreshRef.current() }}>Retry</button></p>}
   </div>
 }
