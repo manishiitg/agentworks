@@ -1880,6 +1880,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       setViewNavigationRevision(value => value + 1)
     }
   }, [])
+  const handleMobilePaneChange = useCallback((pane: 'chat' | 'workspace') => {
+    if (pane === 'chat') handleOpenChat()
+    else selectWorkspaceView('context')
+  }, [handleOpenChat, selectWorkspaceView])
 
   useEffect(() => {
     const open = (event: Event) => {
@@ -2889,7 +2893,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               // Full-screen project pages (Autopilot) have Back to the chat; no edge Chat tab there (owner, 9 Dec).
               showChatReopenControl={!isShared && !teamHubFullWidth}
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
-              onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
+              onMobilePaneChange={panelHidden || toolTabActive ? undefined : handleMobilePaneChange}
               onOpenChat={handleOpenChat} onOpenWorkspace={handleOpenWorkspace}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader status={projectStatus} selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}

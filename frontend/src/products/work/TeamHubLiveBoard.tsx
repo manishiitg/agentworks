@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Globe } from 'lucide-react'
 import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { Avatar } from '../../components/ui/Avatar'
@@ -29,7 +30,14 @@ export function TeamHubLiveBoard({
   onSelectTab: (tab: CrewTeamSection) => void
   onRefusalNote: (note: string) => void
 }) {
-  const activeTab = useChatStore(state => state.activeTabId ? state.chatTabs[state.activeTabId] : undefined)
+  const activeTabMeta = useChatStore(useShallow(state => {
+    const meta = state.activeTabId ? state.chatTabs[state.activeTabId]?.metadata : undefined
+    return {
+      canWrite: meta?.agentProfileTabCanWrite,
+      ownerId: meta?.agentProfileTabOwnerID,
+      conversationKey: meta?.agentProfileConversationKey,
+    }
+  }))
   const liveRows = useMemo(() => {
     return (view.reachable || []).map(row => {
       const match = view.agents.find(a => a.id === row.agent_id)
@@ -37,9 +45,9 @@ export function TeamHubLiveBoard({
       const inChat = Boolean(
         match?.can_pair_write &&
         watchKey &&
-        activeTab?.metadata?.agentProfileTabCanWrite === false &&
-        (!match.owner_id || activeTab.metadata.agentProfileTabOwnerID === match.owner_id) &&
-        (activeTab.metadata.agentProfileConversationKey === watchKey || activeTab.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`)),
+        activeTabMeta.canWrite === false &&
+        (!match.owner_id || activeTabMeta.ownerId === match.owner_id) &&
+        (activeTabMeta.conversationKey === watchKey || activeTabMeta.conversationKey?.endsWith(`:team:${watchKey}`)),
       )
       return {
         ...row,
@@ -54,7 +62,7 @@ export function TeamHubLiveBoard({
         match,
       }
     })
-  }, [view.reachable, view.agents, activeTab])
+  }, [view.reachable, view.agents, activeTabMeta])
 
   const workingRows = useMemo(
     () => liveRows.filter(r => r.activity === 'running' || r.activity === 'waiting'),

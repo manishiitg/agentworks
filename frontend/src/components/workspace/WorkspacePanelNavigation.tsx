@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useWorkspacePanelNavigationStore, useWorkspacePanelScope, type WorkspacePanelChatTarget } from '../../stores/useWorkspacePanelNavigationStore'
 import { WorkspaceViewIconButton } from '../workflow/WorkspaceViewIconButton'
@@ -15,7 +15,8 @@ export function WorkspacePanelNavigationProvider({ workspacePath, view, children
   onOpenChat?: () => void
 }) {
   const scope = useWorkspacePanelScope(workspacePath, view)
-  return <WorkspacePanelNavigationContext.Provider value={{ scope, chatTarget, onOpenChat }}><WorkspacePanelHeaderSlotsProvider>{children}</WorkspacePanelHeaderSlotsProvider></WorkspacePanelNavigationContext.Provider>
+  const value = useMemo(() => ({ scope, chatTarget, onOpenChat }), [scope, chatTarget, onOpenChat])
+  return <WorkspacePanelNavigationContext.Provider value={value}><WorkspacePanelHeaderSlotsProvider>{children}</WorkspacePanelHeaderSlotsProvider></WorkspacePanelNavigationContext.Provider>
 }
 
 /** Panel actions prepare a draft in the displayed chat, without sending it. */
