@@ -287,7 +287,7 @@ func startModelProxySignIn(provider string) (*modelProxySignIn, error) {
 }
 
 // startSignIn runs this proxy's own sign-in for a program (see startModelProxySignIn).
-func (p *modelProxyInstance) startSignIn(provider string) (*modelProxySignIn, error) {
+func (p *modelProxyInstance) startSignIn(provider string, onSignedIn ...func()) (*modelProxySignIn, error) {
 	login, ok := modelProxyLogins[provider]
 	binary := modelProxyBinary()
 	if !ok || binary == "" {
@@ -350,7 +350,20 @@ func (p *modelProxyInstance) startSignIn(provider string) (*modelProxySignIn, er
 		}
 		_ = cmd.Wait()
 		close(signIn.exited)
-		log.Printf("[MODEL_PROXY] %s sign-in ended (signed in: %v)%s", provider, p.signedInAs(provider) != "", p.logOwner())
+		signedIn := p.signedInAs(provider) != ""
+		if signedIn {
+			if p.owner == "" {
+				accountID := "global:" + provider
+				forgetProviderAccountStatus(accountID)
+				accountSignIns.clear(provider, accountID, "model_proxy_sign_in")
+			}
+			for _, fn := range onSignedIn {
+				if fn != nil {
+					fn()
+				}
+			}
+		}
+		log.Printf("[MODEL_PROXY] %s sign-in ended (signed in: %v)%s", provider, signedIn, p.logOwner())
 	}()
 	go func() { time.Sleep(10 * time.Minute); _ = cmd.Process.Kill() }()
 	select {
@@ -494,6 +507,7 @@ func (api *StreamingAPI) handleModelProxyMacApp(w http.ResponseWriter, r *http.R
 					return
 				}
 				rememberProviderAccountStatus("global:"+provider, providerAccountStatus{State: "signed_in", Identity: safeIdentity(identity), CheckedAt: time.Now().UTC()})
+				accountSignIns.clear(provider, "global:"+provider, "adopted_server_login")
 				log.Printf("[MODEL_PROXY] event=lending_enabled provider=%s by=%s source=adopted_server_login identity=%q", provider, actor, safeIdentity(identity))
 				break
 			} else {

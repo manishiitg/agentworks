@@ -188,6 +188,28 @@ func (c *accountSignInCache) record(provider, account string, failed bool, reaso
 	return changed
 }
 
+// clear removes a pending sign-in-needed mark after the account is re-authenticated,
+// given a new credential, verified live, signed out, or deleted. Unlike record(..., false),
+// it leaves lastWorked untouched because no model turn ran.
+func (c *accountSignInCache) clear(provider, account, reason string) bool {
+	if provider == "" || account == "" {
+		return false
+	}
+	key := accountLimitKey(provider, account)
+	c.Lock()
+	c.loadLocked()
+	if !c.accounts[key].Needed {
+		c.Unlock()
+		return false
+	}
+	delete(c.accounts, key)
+	c.saveLocked()
+	c.Unlock()
+	log.Printf("[ACCOUNT_HEALTH] account=%s provider=%s state=ok reason=%s", account, provider, firstNonEmptyTrimmed(reason, "cleared"))
+	livefeed.Default.Publish(livefeed.AccountLimits, "")
+	return true
+}
+
 // signInNeededAccounts is how many accounts the caller can see that need a new
 // sign-in; the monitor badge and Settings use it.
 func signInNeededAccounts(views []accountLimitsView) int {

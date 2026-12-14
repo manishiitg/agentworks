@@ -665,11 +665,19 @@ func (api *StreamingAPI) handleProviderConnection(w http.ResponseWriter, r *http
 				modelProxyFor(target.OwnerUserID).signOut(target.Provider)
 				log.Printf("[SERVER_LOGIN] %s's own %s login removed with account %s", target.OwnerUserID, target.Provider, id)
 			}
+			forgetProviderAccountStatus(id)
+			accountSignIns.clear(target.Provider, id, "account_deleted")
 			log.Printf("[PROVIDER_ACCOUNT] %s removed account %s (owner %s)", userID, id, target.OwnerUserID)
-		} else if request.AllowedModels != nil {
-			log.Printf("[PROVIDER_ACCOUNT] %s set the allowed models of account %s (owner %s): %d", userID, id, target.OwnerUserID, len(allowedModels))
-		} else if request.Sharing != nil {
-			log.Printf("[PROVIDER_ACCOUNT] %s set sharing of account %s (owner %s): %s", userID, id, target.OwnerUserID, sharingSummary(sharing))
+		} else {
+			if request.Credential != nil {
+				forgetProviderAccountStatus(id)
+				accountSignIns.clear(target.Provider, id, "credential_updated")
+			}
+			if request.AllowedModels != nil {
+				log.Printf("[PROVIDER_ACCOUNT] %s set the allowed models of account %s (owner %s): %d", userID, id, target.OwnerUserID, len(allowedModels))
+			} else if request.Sharing != nil {
+				log.Printf("[PROVIDER_ACCOUNT] %s set sharing of account %s (owner %s): %s", userID, id, target.OwnerUserID, sharingSummary(sharing))
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return

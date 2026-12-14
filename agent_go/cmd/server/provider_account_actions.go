@@ -610,6 +610,9 @@ func (api *StreamingAPI) handleProviderAccountStatus(w http.ResponseWriter, r *h
 	verify := r.URL.Query().Get("verify") == "1" && manager
 	status := checkProviderAccountStatus(r.Context(), target, verify)
 	rememberProviderAccountStatus(target.ID, status)
+	if verify && status.State == "signed_in" {
+		accountSignIns.clear(target.Provider, target.ID, "status_verified")
+	}
 	_ = json.NewEncoder(w).Encode(status)
 }
 
@@ -697,6 +700,7 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 		envManaged := serverAccountHasEnvKey(target.Provider)
 		status := checkProviderAccountStatus(r.Context(), target, false)
 		rememberProviderAccountStatus(target.ID, status)
+		accountSignIns.clear(target.Provider, target.ID, "signed_out")
 		log.Printf("[PROVIDER_ACCOUNT] event=company_disconnect provider=%s person=%s cli_signout=%t mac_app_stopped=%t key_cleared=%t env_managed=%t sessions_closed=%d",
 			target.Provider, caller, cliSignedOut, macAppStopped, keyCleared, envManaged, closed)
 		_ = json.NewEncoder(w).Encode(apicontract.SignOutAccountResult{
@@ -717,6 +721,7 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 		log.Printf("[SERVER_LOGIN] %s signed out %s's own %s login (account %s, stopped %d session(s))", caller, target.Record.OwnerUserID, target.Provider, target.ID, closed)
 		status := serverLoginStatus(*target.Record)
 		rememberProviderAccountStatus(target.ID, status)
+		accountSignIns.clear(target.Provider, target.ID, "signed_out")
 		_ = json.NewEncoder(w).Encode(apicontract.SignOutAccountResult{SignedOut: true, Status: &status})
 		return
 	}
@@ -748,6 +753,7 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 	}
 	status := checkProviderAccountStatus(r.Context(), target, false)
 	rememberProviderAccountStatus(target.ID, status)
+	accountSignIns.clear(target.Provider, target.ID, "signed_out")
 	_ = json.NewEncoder(w).Encode(apicontract.SignOutAccountResult{SignedOut: true, Status: &status})
 }
 

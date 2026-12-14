@@ -143,6 +143,7 @@ func (api *StreamingAPI) handleServerLoginMoveIn(w http.ResponseWriter, r *http.
 	proxy.restart() // only this person's proxy, so it serves the new login at once
 	proxy.upstream()
 	rememberProviderAccountStatus(record.ID, serverLoginStatus(record))
+	accountSignIns.clear(input.Provider, record.ID, "server_login_moved")
 	log.Printf("[SERVER_LOGIN] %s moved their %s login from the Mac into account %s", caller, input.Provider, record.ID)
 	desktopJSON(w, map[string]string{"account_id": record.ID, "signed_in_as": proxy.signedInAs(input.Provider)})
 }
@@ -435,6 +436,8 @@ func (api *StreamingAPI) handlePromoteServerLoginToCompany(w http.ResponseWriter
 
 	signedInAs := companyProxy.signedInAs(target.Provider)
 	rememberProviderAccountStatus("global:"+target.Provider, providerAccountStatus{State: "signed_in", Identity: signedInAs, CheckedAt: time.Now().UTC()})
+	accountSignIns.clear(target.Provider, "global:"+target.Provider, "promoted_to_company")
+	accountSignIns.clear(target.Provider, target.ID, "promoted_to_company")
 	log.Printf("[PROVIDER_ACCOUNT] event=promoted_to_company provider=%s account=%s person=%s signed_in_as=%q sessions_closed=%d",
 		target.Provider, target.ID, caller, signedInAs, closed)
 	desktopJSON(w, apicontract.PromoteServerLoginResult{
