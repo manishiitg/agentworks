@@ -16,12 +16,12 @@ import (
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/projectfile"
 )
 
 type nativeSkillChoice struct {
 	ArgumentHint string `json:"argument_hint,omitempty"`
 	pluginPath   string
-	generated    bool
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Description  string `json:"description"`
@@ -31,13 +31,14 @@ type nativeSkillChoice struct {
 }
 
 type nativeSkillCatalog struct {
-	projected map[string]preparedPlugin
-	adapter   pluginAdapter
-	Skills    []nativeSkillChoice `json:"skills"`
-	Provider  string              `json:"provider"`
-	Prepared  bool                `json:"prepared"`
-	Supported bool                `json:"supported"`
-	Message   string              `json:"message"`
+	guidesOnly int
+	projected  map[string]preparedPlugin
+	adapter    pluginAdapter
+	Skills     []nativeSkillChoice `json:"skills"`
+	Provider   string              `json:"provider"`
+	Prepared   bool                `json:"prepared"`
+	Supported  bool                `json:"supported"`
+	Message    string              `json:"message"`
 }
 
 // Program/transport support is a server fact. Import discovery is broader and
@@ -142,15 +143,18 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 		if snapshot.Provider == "claude-code" && !claudecode.NativeSkillInvocable(name) {
 			continue
 		}
-		generated := false
+		// A session attachment is guidance, not an action declaration. Only
+		// the installed catalog may register a command for a projected plugin.
+		marker := path.Join(path.Dir(skill.FilePath), projectfile.SkillMarkerFile)
+		managed, validMarker := false, false
 		for _, f := range skill.Files {
-			if f.Path == path.Join(path.Dir(skill.FilePath), ".agentworks-managed") && f.Error == "" {
-				generated = true
+			if f.Path == marker {
+				managed, validMarker = true, f.Error == ""
 				break
 			}
 		}
 		if skill.PluginRelease != "" {
-			if !generated || projectOnly || !skills.PluginRuntimeDocumentsOnly(skill) {
+			if !validMarker || projectOnly || !skills.PluginRuntimeDocumentsOnly(skill) {
 				continue
 			}
 			if out.projected == nil {
@@ -160,8 +164,14 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 			out.projected[name] = preparedPlugin{release: skill.PluginRelease, body: skill.Content, file: native.Path}
 			continue
 		}
+		if managed || skill.Builtin || skill.Managed || skills.IsBuiltinSkill(skill.FolderName) {
+			out.guidesOnly++
+			continue
+		}
+		// The remaining native files are owned by the CLI user. Explicit
+		// user-invocable: false was already respected above.
 		hash := sha256.Sum256([]byte(snapshot.SessionID + "\x00" + snapshot.Provider + "\x00" + snapshot.Directory + "\x00" + skill.FilePath))
-		out.Skills = append(out.Skills, nativeSkillChoice{generated: generated, ID: hex.EncodeToString(hash[:16]), Name: name, Description: skill.Frontmatter.Description, Source: "Prepared for this chat", Provider: snapshot.Provider, NativePath: native.Path})
+		out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: name, Description: skill.Frontmatter.Description, ArgumentHint: skill.Frontmatter.ArgumentHint, Source: "Native CLI skills", Provider: snapshot.Provider, NativePath: native.Path})
 	}
 	for _, skill := range out.Skills {
 		listed[skill.Name] = true
@@ -183,7 +193,7 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 		}
 	}
 	appendMCPSkills()
-	out.Message = "Choose one skill for this message. Selection requests native invocation; it is not proof the skill ran. This chat's prepared skills and, on this Mac, your own skills and turned-on plugins are listed."
+	out.Message = "Choose one skill for this message. Selection requests native invocation; it is not proof the skill ran. Agent instructions do not create slash commands."
 	if projectOnly {
 		out.Message = "Claude can explicitly invoke project skills, your own skills and your turned-on plugins here. Private attached instructions are not native slash skills; they remain available through read_skill."
 	}
@@ -264,20 +274,6 @@ func appendProjectSkillChoices(r *http.Request, out *nativeSkillCatalog, request
 	if err != nil || inv == nil || len(inv.Skills) == 0 {
 		return
 	}
-	// A legacy managed copy without a release marker cannot take precedence.
-	aliases := map[string]bool{}
-	for _, s := range inv.Skills {
-		if s.SourceType == "plugin" {
-			aliases[strings.ToLower(s.FolderName)] = true
-		}
-	}
-	kept := out.Skills[:0]
-	for _, c := range out.Skills {
-		if !c.generated || !aliases[strings.ToLower(c.Name)] {
-			kept = append(kept, c)
-		}
-	}
-	out.Skills = kept
 	listed := make(map[string]bool, len(out.Skills)*2)
 	for _, existing := range out.Skills {
 		if n := strings.ToLower(strings.TrimSpace(existing.Name)); n != "" {
@@ -356,7 +352,7 @@ func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *htt
 			hints++
 		}
 	}
-	log.Printf("[PLUGINS] event=slash_catalog session=%s choices=%d plugin_commands=%d hints=%d", snapshot.SessionID, len(catalog.Skills), plugins, hints)
+	log.Printf("[PLUGINS] event=slash_catalog session=%s choices=%d plugin_commands=%d hints=%d guides_only=%d", snapshot.SessionID, len(catalog.Skills), plugins, hints, catalog.guidesOnly)
 	writeUsersJSON(w, 200, catalog)
 }
 
