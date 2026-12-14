@@ -84,12 +84,13 @@ it('opens Working now and Search agents on the people list, and Files as a sheet
 
 // A Team server older than the app sends no team_panel: the same panel with its header and ⚙ menu, never only a
 // people list (14 Dec, a Mac on a newer build than its Team's server).
-it('shows the panel header and menu when the server sends no team_panel', async () => {
+it('shows the panel menu, and no client-side count, when the server sends no team_panel', async () => {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   try {
     await act(async () => root.render(<TeamTab projectId="old-server" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
-    expect(host.textContent).toContain('0 online')
+    // No client-side count (owner, 19:38): only the server's team_panel.online is shown.
+    expect(host.textContent).not.toMatch(/\d+ online/)
     expect(host.querySelector('[aria-label="Team menu"]')).not.toBeNull()
   } finally { await act(async () => root.unmount()); host.remove() }
 })

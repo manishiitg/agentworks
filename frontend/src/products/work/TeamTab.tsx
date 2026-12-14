@@ -31,8 +31,7 @@ import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 import { InviteShareList } from './InviteShareList'
-import { TeamPanelHeader, TeamPanelLines } from './TeamPanelShell'
-import type { TeamPanelView } from '../../generated/team'
+import { TeamPanelHeader, TeamPanelLines, teamPanelMenu } from './TeamPanelShell'
 import { CatchUpSheet } from './CatchUpSheet'
 import { teamCanReadChat } from './catchUpDraft'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from './inviteShares'
@@ -142,13 +141,6 @@ export function teamSettlingServer(projectId: string): string {
 type TeamDestination = CrewTeamSection | 'settings' | 'context'
 // Places inside the people list itself (Working now, Search agents) open the list, not a sheet.
 const insidePeople: TeamDestination[] = ['people', 'live', 'agents']
-// A Team server older than the app sends no team_panel (a Mac reads its Team from the Team's server): the same panel,
-// counted from the people the server sent, with the full menu, so it is never only a people list.
-const panelFrom = (view: TeamTabView): TeamPanelView => view.team_panel ?? {
-  online: view.people.filter(person => person.you || person.presence?.online).length,
-  menu: [{ key: 'context', label: 'Team context' }, { key: 'sync', label: 'Files', note: 'Instructions' },
-    ...(view.panel_kind === 'mac_team' ? [{ key: 'onboarding' as const, label: 'Onboarding steps' }] : []), { key: 'settings', label: 'Team settings' }],
-}
 
 export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void, list?: PeopleListSlot) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
@@ -164,8 +156,14 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
       if (inline && detail?.teamSection !== 'onboarding' && detail?.teamSection !== 'online') return
       if (detail?.projectId === projectId) setSection(detail.teamSection ? { project: projectId, tab: detail.teamSection } : undefined)
     }
+    // The sidebar's ⚙ menu lives on the footer's Team row, outside this panel.
+    const sheet = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; key: TeamDestination }>).detail
+      if (detail?.projectId === projectId) { inline?.select(undefined); setSection({ project: projectId, tab: detail.key }) }
+    }
     window.addEventListener('agentworks:open-crew-access', open)
-    return () => window.removeEventListener('agentworks:open-crew-access', open)
+    window.addEventListener('agentworks:team-panel-sheet', sheet)
+    return () => { window.removeEventListener('agentworks:open-crew-access', open); window.removeEventListener('agentworks:team-panel-sheet', sheet) }
   }, [projectId, !!inline])
   const { view, target, error } = state
   // While going online, a failed first read is tried again instead of shown.
@@ -234,7 +232,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const online = !team.on && !!people
   // The Team panel (owner approved mockup and "new mock is final", 14 Dec, #8102): no tabs; the people list is the page,
   // and everything else is a sheet from the ⚙ menu with ‹ Back.
-  const shell = !online && hasTeamPanel(view) ? panelFrom(view) : undefined
+  const shell = !online && hasTeamPanel(view) ? view.team_panel ?? {} : undefined
   const sheet = shell && requested && !insidePeople.includes(requested) ? requested : undefined
   const selected: TeamDestination = sheet ?? (requested && insidePeople.includes(requested) ? requested : 'people')
   const current = shell && !sheet ? 'home' : sheet ? '' : 'people'
@@ -253,8 +251,9 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const catchUp = (users?: string[]) => setCatchUpPeople(users)
   const teamName = team.name || 'This Team'
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
-    {shell && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 border-b border-border bg-background px-3 py-2'}>
-      <TeamPanelHeader name={team.name} panel={shell} back={inline ? undefined : back} pin={inline ? undefined : <PagePinMenu projectId={projectId} page="team"/>} onPick={key => choose(key as TeamDestination)} />
+    {/* One title (owner, 19:38): in the sidebar the footer's Team row is the header and holds the ⚙ menu. */}
+    {shell && !inline && <div className="sticky top-0 z-10 border-b border-border bg-background px-3 py-2">
+      <TeamPanelHeader name={team.name} online={view.team_panel?.online} menu={teamPanelMenu(view)} back={back} pin={<PagePinMenu projectId={projectId} page="team"/>} onPick={key => choose(key as TeamDestination)} />
     </div>}
     {online && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
       {!inline && <div className="flex items-center gap-2">
