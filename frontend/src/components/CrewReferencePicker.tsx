@@ -14,6 +14,7 @@ import { LINKED_PROJECTS_CHANGED_EVENT } from '../products/work/WorkLinkedProjec
 import { remoteProjectConnection } from '../utils/remoteSessions'
 import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../products/productSurfaceConfig'
+import { openCrewAccess } from '../products/work/MacSharedAgents'
 import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/work/siblingSshMachines'
 import { useTeamTab, type TeamTabPerson } from '../products/work/teamApi'
 import {
@@ -89,12 +90,25 @@ export interface MentionPickerLinkedGroup {
   agents: MentionPickerItem[]
 }
 
+export interface MentionPickerSearchHint {
+  agent_name: string
+  project_id: string
+  project_name: string
+  workspace_path?: string
+  can_link: boolean
+  owner_name?: string
+}
+
 export interface MentionPickerPayload {
   project_id: string
+  can_link?: boolean
+  owner_name?: string
+  footer_hint?: string
   own_agents: MentionPickerItem[]
   team_members: MentionPickerItem[]
   team_agents: MentionPickerItem[]
   linked_projects: MentionPickerLinkedGroup[]
+  search_hint?: MentionPickerSearchHint
 }
 
 export function buildGroupsFromMentionPicker(
@@ -1756,13 +1770,85 @@ export function CrewReferencePicker({
     }
   }, [activeOption, selectedIndex])
 
+  const [fetchedSearchHint, setFetchedSearchHint] = useState<{ query: string; status: 'loading' | 'ready'; hint?: MentionPickerSearchHint } | null>(null)
+  const [linkingHintProject, setLinkingHintProject] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen || source || !trimmedProjectId || !query || flatItems.length > 0 || !activeMentionPicker) {
+      setFetchedSearchHint(null)
+      return
+    }
+    let cancelled = false
+    setFetchedSearchHint({ query, status: 'loading' })
+    const timer = window.setTimeout(() => {
+      const connOpt = remoteConnId ? { workspaceConnectionId: remoteConnId } : {}
+      void api
+        .get<{ mention_picker?: MentionPickerPayload }>('/api/agent-directory', {
+          skipSessionContext: true,
+          params: {
+            crew: trimmedProjectId,
+            view: 'mention',
+            query,
+            ...(currentConversationKey ? { current_chat: currentConversationKey } : {}),
+          },
+          ...connOpt,
+        })
+        .then(res => {
+          if (cancelled) return
+          setFetchedSearchHint({ query, status: 'ready', hint: res.data?.mention_picker?.search_hint })
+        })
+        .catch(() => {
+          if (cancelled) return
+          setFetchedSearchHint({ query, status: 'ready', hint: undefined })
+        })
+    }, 150)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [isOpen, source, trimmedProjectId, query, flatItems.length, activeMentionPicker, remoteConnId, currentConversationKey])
+
+  const effectiveSearchHint =
+    query && flatItems.length === 0
+      ? (source ? activeMentionPicker?.search_hint : fetchedSearchHint?.query === query ? fetchedSearchHint.hint : undefined)
+      : undefined
+  const searchHintLoading =
+    !source && Boolean(query && flatItems.length === 0 && activeMentionPicker && fetchedSearchHint?.query === query && fetchedSearchHint.status === 'loading')
+
+  const handleOpenTeamLinkedProjects = () => {
+    if (!trimmedProjectId) return
+    onClose()
+    const el = document.getElementById(`team-linked-projects-${trimmedProjectId}`)
+    window.dispatchEvent(new CustomEvent('agentworks:open-team-linked-projects', { detail: { projectId: trimmedProjectId } }))
+    if (!el) {
+      openCrewAccess(trimmedProjectId, '', 'team')
+    }
+  }
+
+  const handleLinkFromSearchHint = async (hint: MentionPickerSearchHint) => {
+    if (!trimmedProjectId || !hint.workspace_path || linkingHintProject) return
+    setLinkingHintProject(true)
+    try {
+      const connOpt = remoteConnId ? { workspaceConnectionId: remoteConnId } : {}
+      await api.post(
+        `/api/crews/${encodeURIComponent(trimmedProjectId)}/linked-projects`,
+        { workspace_path: hint.workspace_path },
+        { skipSessionContext: true, ...connOpt },
+      )
+      setFetchedSearchHint(null)
+      clearCrewReferenceCache()
+    } finally {
+      setLinkingHintProject(false)
+    }
+  }
+
   const loadingReferences = effectiveDrillProject
     ? (!drillState || drillState.status === 'loading')
     : activeMentionPicker
       ? false
       : cacheStatus === 'loading'
   const loadError = effectiveDrillProject ? drillState?.status === 'error' : activeMentionPicker ? false : cacheStatus === 'error'
-  const nothingMatches = !effectiveDrillProject && isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0
+  const nothingMatches = !effectiveDrillProject && isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0 && !effectiveSearchHint && !searchHintLoading
 
   // Keyboard-first picker: Enter / Tab pick the active row, arrows & Ctrl+N/P
   // wrap through matches, ArrowRight drills into a project's agents, ArrowLeft
@@ -1868,19 +1954,42 @@ export function CrewReferencePicker({
       {/* List */}
       <div ref={listRef} id={listId} role="listbox" aria-label="References" className="max-h-72 overflow-y-auto">
         {flatItems.length === 0 ? (
-          <div className="px-2.5 py-3.5 text-center text-xs text-muted-foreground">
-            {loadingReferences
-              ? effectiveDrillProject
-                ? `Loading agents in ${effectiveDrillProject.label}…`
-                : 'Loading… You can still send.'
-              : loadError
-                ? (effectiveDrillProject && drillState?.errorMessage) || 'Could not load references. You can still send.'
-                : effectiveDrillProject
-                  ? effectiveDrillQuery
-                    ? `No matching agents in ${effectiveDrillProject.label}.`
-                    : `No selectable agents in ${effectiveDrillProject.label}.`
-                  : 'No available references. You can still send.'}
-          </div>
+          effectiveSearchHint ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs text-foreground" data-mention-search-hint>
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{effectiveSearchHint.agent_name}</span> is in{' '}
+                <span className="font-medium">{effectiveSearchHint.project_name}</span>.{' '}
+                {effectiveSearchHint.can_link
+                  ? `Link ${effectiveSearchHint.project_name} to use it here`
+                  : `Ask ${effectiveSearchHint.owner_name || 'the project owner'} to link it`}
+              </span>
+              {effectiveSearchHint.can_link && effectiveSearchHint.workspace_path && (
+                <button
+                  type="button"
+                  disabled={linkingHintProject}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => void handleLinkFromSearchHint(effectiveSearchHint)}
+                  className="shrink-0 rounded bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {linkingHintProject ? 'Linking…' : 'Link'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="px-2.5 py-3.5 text-center text-xs text-muted-foreground">
+              {loadingReferences || searchHintLoading
+                ? effectiveDrillProject
+                  ? `Loading agents in ${effectiveDrillProject.label}…`
+                  : 'Loading… You can still send.'
+                : loadError
+                  ? (effectiveDrillProject && drillState?.errorMessage) || 'Could not load references. You can still send.'
+                  : effectiveDrillProject
+                    ? effectiveDrillQuery
+                      ? `No matching agents in ${effectiveDrillProject.label}.`
+                      : `No selectable agents in ${effectiveDrillProject.label}.`
+                    : 'No available references. You can still send.'}
+            </div>
+          )
         ) : (
           groups.map((group, groupIndex) => (
             <div key={group.key}>
@@ -2000,6 +2109,23 @@ export function CrewReferencePicker({
       {flatItems.length > 0 && loadingReferences && (
         <div className="mt-1 border-t border-border/60 px-2.5 pt-1 text-[11px] text-muted-foreground" role="status">
           Loading…
+        </div>
+      )}
+
+      {!effectiveDrillProject && activeMentionPicker?.footer_hint && (
+        <div className="mt-1 border-t border-border/60 px-2.5 pt-1.5 pb-1 text-[11.5px]" data-mention-footer-hint>
+          {activeMentionPicker.can_link ? (
+            <button
+              type="button"
+              onMouseDown={e => e.preventDefault()}
+              onClick={handleOpenTeamLinkedProjects}
+              className="w-full text-left text-muted-foreground hover:text-primary"
+            >
+              {activeMentionPicker.footer_hint}
+            </button>
+          ) : (
+            <span className="text-muted-foreground/80">{activeMentionPicker.footer_hint}</span>
+          )}
         </div>
       )}
 

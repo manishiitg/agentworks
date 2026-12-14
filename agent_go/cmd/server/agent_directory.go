@@ -102,7 +102,7 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		}
 		outW.Header().Set("Cache-Control", "no-store")
 		if view == "mention" && project != "" {
-			out["mention_picker"] = buildMentionPickerPayload(req.Context(), claims, project, crewProjectRootByID(project), currentChat, query, out)
+			out["mention_picker"] = buildMentionPickerPayload(req.Context(), claims, api, project, crewProjectRootByID(project), currentChat, query, out)
 		} else {
 			applyAgentDirectoryViewAndQuery(out, view, query)
 		}

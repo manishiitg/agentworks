@@ -59,6 +59,21 @@ export function TeamLinkedProjectsSection({
     void load()
   }, [load])
 
+  useEffect(() => {
+    const trimmed = projectId.trim()
+    if (!trimmed) return
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      if (detail?.projectId && detail.projectId !== trimmed) return
+      setPickerOpen(true)
+      window.setTimeout(() => {
+        document.getElementById(`team-linked-projects-${trimmed}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }, 50)
+    }
+    window.addEventListener('agentworks:open-team-linked-projects', handler)
+    return () => window.removeEventListener('agentworks:open-team-linked-projects', handler)
+  }, [projectId])
+
   const handleLink = async (item: LinkedProjectRow) => {
     const trimmed = projectId.trim()
     if (!trimmed || busyPath) return
@@ -120,7 +135,7 @@ export function TeamLinkedProjectsSection({
   if (!canEdit && linked.length === 0) return null
 
   return (
-    <section aria-label="Linked projects" className="space-y-1.5 border-t border-border/60 pt-2">
+    <section id={`team-linked-projects-${projectId.trim()}`} aria-label="Linked projects" className="space-y-1.5 border-t border-border/60 pt-2">
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
           <Link2 aria-hidden="true" className="h-3 w-3" />

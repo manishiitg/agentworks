@@ -269,3 +269,115 @@ func TestExternalSettingsLinkedProjectsMCP(t *testing.T) {
 		t.Fatalf("expected 0 linked projects after unlink, got %+v", unlinkedResp.LinkedProjects)
 	}
 }
+
+func TestMentionPickerFooterAndSearchMissHints(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	f.WithSharing(true)
+
+	// Unlinked Project C owned by fixtureUserA (not accessible to fixtureUserB).
+	gammaRoot := f.Layout.CrewPhysical(fixtureUserA, "gamma-folder")
+	f.put(gammaRoot+"/product.json", `{"schema_version":1,"product":"work","id":"gamma-crew","title":"Secret Gamma","session_id":"work:project:gamma-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(gammaRoot+"/workflow.json", `{"schema_version":1,"id":"gamma-crew","label":"Secret Gamma","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "gamma-folder", OwnerID: fixtureUserA, ProjectID: "gamma-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unlinked Project D owned by fixtureUserB (accessible to fixtureUserB, NOT to fixtureUserA).
+	deltaRoot := f.Layout.CrewPhysical(fixtureUserB, "delta-folder")
+	f.put(deltaRoot+"/product.json", `{"schema_version":1,"product":"work","id":"delta-crew","title":"Delta Ops","session_id":"work:project:delta-crew","owner_id":"`+fixtureUserB+`"}`)
+	f.put(deltaRoot+"/workflow.json", `{"schema_version":1,"id":"delta-crew","label":"Delta Ops","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "delta-folder", OwnerID: fixtureUserB, ProjectID: "delta-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	agentMessageMu.Lock()
+	store, err := readAgentMessageStore(t.Context())
+	if err == nil {
+		now := time.Now().UTC()
+		store.Agents = append(store.Agents,
+			namedMessageAgent{ID: "c-secret", UserID: fixtureUserA, Name: "gamma-agent", CreatedAt: now,
+				Attachment: &namedAgentAttachment{ID: "att-c-secret", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: "gamma-crew"}}},
+			namedMessageAgent{ID: "d-ops", UserID: fixtureUserB, Name: "delta-bot", CreatedAt: now,
+				Attachment: &namedAgentAttachment{ID: "att-d-ops", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: "delta-crew"}}},
+		)
+		err = saveAgentMessageStore(t.Context(), store)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeCrewTeam(crewTeam{
+		ProjectID: fixtureCrewID,
+		Name:      "Alpha Team",
+		OwnerID:   fixtureUserA,
+		On:        true,
+		People:    []crewTeamPerson{{UserID: fixtureUserB}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Footer hint: owner sees link action, non-owner Team member sees ask-owner hint.
+	wA := httptest.NewRecorder()
+	f.API.handleAgentDirectory(wA, httptest.NewRequest(http.MethodGet, "/api/agent-directory?crew="+fixtureCrewID+"&view=mention", nil).WithContext(f.Ctx(fixtureUserA)))
+	var respA struct {
+		MentionPicker mentionPickerPayload `json:"mention_picker"`
+	}
+	if err := json.Unmarshal(wA.Body.Bytes(), &respA); err != nil {
+		t.Fatal(err)
+	}
+	if !respA.MentionPicker.CanLink || respA.MentionPicker.FooterHint != "Need an agent from another project? Link a project" {
+		t.Fatalf("unexpected owner footer hint: %+v", respA.MentionPicker)
+	}
+
+	wB := httptest.NewRecorder()
+	f.API.handleAgentDirectory(wB, httptest.NewRequest(http.MethodGet, "/api/agent-directory?crew="+fixtureCrewID+"&view=mention", nil).WithContext(f.Ctx(fixtureUserB)))
+	var respB struct {
+		MentionPicker mentionPickerPayload `json:"mention_picker"`
+	}
+	if err := json.Unmarshal(wB.Body.Bytes(), &respB); err != nil {
+		t.Fatal(err)
+	}
+	if respB.MentionPicker.CanLink || respB.MentionPicker.FooterHint != "Ask the project owner to link a project" {
+		t.Fatalf("unexpected non-owner footer hint: %+v", respB.MentionPicker)
+	}
+
+	// 2. Search-miss hint: owner searching "gamma" gets SearchHint with can_link=true + workspace_path.
+	wSearchA := httptest.NewRecorder()
+	f.API.handleAgentDirectory(wSearchA, httptest.NewRequest(http.MethodGet, "/api/agent-directory?crew="+fixtureCrewID+"&view=mention&query=gamma", nil).WithContext(f.Ctx(fixtureUserA)))
+	var searchRespA struct {
+		MentionPicker mentionPickerPayload `json:"mention_picker"`
+	}
+	if err := json.Unmarshal(wSearchA.Body.Bytes(), &searchRespA); err != nil {
+		t.Fatal(err)
+	}
+	if searchRespA.MentionPicker.SearchHint == nil || searchRespA.MentionPicker.SearchHint.ProjectID != "gamma-crew" || !searchRespA.MentionPicker.SearchHint.CanLink || searchRespA.MentionPicker.SearchHint.WorkspacePath == "" {
+		t.Fatalf("expected owner search_hint for gamma-crew with can_link=true, got %+v", searchRespA.MentionPicker.SearchHint)
+	}
+
+	// 3. Search-miss hint NEVER exposes projects the viewer cannot open: User B searching "gamma" gets nil.
+	wSearchBDeny := httptest.NewRecorder()
+	f.API.handleAgentDirectory(wSearchBDeny, httptest.NewRequest(http.MethodGet, "/api/agent-directory?crew="+fixtureCrewID+"&view=mention&query=gamma", nil).WithContext(f.Ctx(fixtureUserB)))
+	var searchRespBDeny struct {
+		MentionPicker mentionPickerPayload `json:"mention_picker"`
+	}
+	if err := json.Unmarshal(wSearchBDeny.Body.Bytes(), &searchRespBDeny); err != nil {
+		t.Fatal(err)
+	}
+	if searchRespBDeny.MentionPicker.SearchHint != nil {
+		t.Fatalf("must never expose inaccessible project gamma-crew to User B, got %+v", searchRespBDeny.MentionPicker.SearchHint)
+	}
+
+	// 4. Non-owner User B searching "delta" (their own accessible project) gets SearchHint with can_link=false and no workspace_path.
+	wSearchB := httptest.NewRecorder()
+	f.API.handleAgentDirectory(wSearchB, httptest.NewRequest(http.MethodGet, "/api/agent-directory?crew="+fixtureCrewID+"&view=mention&query=delta", nil).WithContext(f.Ctx(fixtureUserB)))
+	var searchRespB struct {
+		MentionPicker mentionPickerPayload `json:"mention_picker"`
+	}
+	if err := json.Unmarshal(wSearchB.Body.Bytes(), &searchRespB); err != nil {
+		t.Fatal(err)
+	}
+	if searchRespB.MentionPicker.SearchHint == nil || searchRespB.MentionPicker.SearchHint.ProjectID != "delta-crew" || searchRespB.MentionPicker.SearchHint.CanLink || searchRespB.MentionPicker.SearchHint.WorkspacePath != "" {
+		t.Fatalf("expected non-owner search_hint for delta-crew with can_link=false and empty workspace_path, got %+v", searchRespB.MentionPicker.SearchHint)
+	}
+}
