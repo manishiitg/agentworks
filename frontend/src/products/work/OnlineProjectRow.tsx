@@ -29,7 +29,7 @@ export function OnlineProjectRow({ target, current }: { target: TeamTarget; curr
   }
   return <section className="my-2 space-y-1 border-t border-border/60 pt-2 text-sm" aria-label="Online project">
     <div className="font-medium">Online project</div>
-    {current && <div>Online: {current}</div>}
+    {current && <div>Online: {current} (Team project)</div>}
     {!rows && <button type="button" disabled={busy} className="text-primary" onClick={() => void link()}>Link online project…</button>}
     {rows && !picked && (rows.length ? rows.map(row => <div key={row.id}>
       {row.owner ? <span>{row.name} · Ask {row.owner} to link it.</span> :
