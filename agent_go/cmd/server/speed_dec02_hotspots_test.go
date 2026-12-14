@@ -469,6 +469,28 @@ func TestServerBuildRevisionParsesVCSAndLDFlags(t *testing.T) {
 	if rev != "unknown" || dirty {
 		t.Fatalf("empty build info got (%q, %t), want (unknown, false)", rev, dirty)
 	}
+
+	// #7914: release directory and SOURCE_REVISIONS fallback when build info has no VCS revision.
+	root := t.TempDir()
+	releaseDir := filepath.Join(root, "releases", "app-b2382a1d-20261214045608")
+	binPath := filepath.Join(releaseDir, "bin", "app-agent")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	if err := os.WriteFile(binPath, []byte("bin"), 0o755); err != nil {
+		t.Fatalf("write bin: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(releaseDir, "SOURCE_REVISIONS"), []byte("mcp-agent-builder-go=b2382a1d67651c094ee6204f786a79a0a3767b93\n"), 0o644); err != nil {
+		t.Fatalf("write SOURCE_REVISIONS: %v", err)
+	}
+	currentLink := filepath.Join(root, "current")
+	if err := os.Symlink(releaseDir, currentLink); err != nil {
+		t.Fatalf("symlink current: %v", err)
+	}
+	rel, relRev := serverReleaseInfoFromExe(filepath.Join(currentLink, "bin", "app-agent"))
+	if rel != "app-b2382a1d-20261214045608" || relRev != "b2382a1d67651c094ee6204f786a79a0a3767b93" {
+		t.Fatalf("release info got (%q, %q), want (app-b2382a1d-20261214045608, b2382a1d67651c094ee6204f786a79a0a3767b93)", rel, relRev)
+	}
 }
 
 func TestChatStatusPRFallbackCacheAndBackgroundLiveRefresh(t *testing.T) {

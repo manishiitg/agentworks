@@ -1593,7 +1593,14 @@ func runServer(cmd *cobra.Command, args []string) {
 	}
 
 	rev, dirty := serverBuildRevision(nil)
-	log.Printf("[SERVER] event=startup pid=%d port=%d revision=%s dirty=%t", os.Getpid(), actualPort, rev, dirty)
+	release, releaseRev := serverReleaseInfoFromExe("")
+	if rev == "unknown" && releaseRev != "" {
+		rev = releaseRev
+	}
+	if release == "" {
+		release = "local"
+	}
+	log.Printf("[SERVER] event=startup pid=%d port=%d release=%s revision=%s dirty=%t", os.Getpid(), actualPort, release, rev, dirty)
 	fmt.Printf("✅ Server started on %s:%d\n", config.Host, actualPort)
 	fmt.Printf("DynamicPort: %d\n", actualPort)
 	fmt.Printf("🔗 API endpoint: http://%s:%d/api/query\n", config.Host, actualPort)
@@ -6851,4 +6858,54 @@ func serverBuildRevision(info *debug.BuildInfo) (string, bool) {
 		}
 	}
 	return "unknown", false
+}
+
+// serverReleaseInfoFromExe inspects the resolved binary path for a rootless
+// release layout (<releases>/<release-dir>/bin/<binary> + SOURCE_REVISIONS) so
+// startup logs always identify the running release directory and commit SHA
+// even when Go build info has no embedded VCS revision (#7914).
+func serverReleaseInfoFromExe(exePath string) (string, string) {
+	if strings.TrimSpace(exePath) == "" {
+		var err error
+		exePath, err = os.Executable()
+		if err != nil || strings.TrimSpace(exePath) == "" {
+			return "", ""
+		}
+	}
+	resolved := exePath
+	if target, err := filepath.EvalSymlinks(exePath); err == nil && strings.TrimSpace(target) != "" {
+		resolved = target
+	}
+	binDir := filepath.Dir(resolved)
+	if filepath.Base(binDir) != "bin" {
+		return "", ""
+	}
+	releaseDir := filepath.Dir(binDir)
+	raw, err := os.ReadFile(filepath.Join(releaseDir, "SOURCE_REVISIONS"))
+	var rev string
+	if err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok {
+				continue
+			}
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if k == "mcp-agent-builder-go" && v != "" {
+				rev = v
+				break
+			}
+			if rev == "" && v != "" {
+				rev = v
+			}
+		}
+	}
+	if err == nil || filepath.Base(filepath.Dir(releaseDir)) == "releases" {
+		return filepath.Base(releaseDir), rev
+	}
+	return "", ""
 }
