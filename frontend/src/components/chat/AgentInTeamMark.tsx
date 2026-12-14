@@ -52,9 +52,10 @@ export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { i
 }
 
 /** Only display the server's admitted own-row sharing state; this is not an access gate.
- * Private agents stay clean; Team agents render a crisp icon revealed on hover in the Calm left menu (#4889, #6638). */
-export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; className?: string }) {
-  const word = useChatShareWord()
+ * Private agents stay clean; Team agents render a crisp icon revealed on hover in the Calm left menu (#4889, #6638).
+ * connection: the server hosting the row's project, whose company Teams setting picks the word (#8127). */
+export function AgentInTeamMark({ on, share, connection, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; connection?: string; className?: string }) {
+  const word = useChatShareWord(connection)
   const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined), word)
   if (!info) return null
   return (

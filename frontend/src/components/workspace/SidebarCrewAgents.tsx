@@ -571,7 +571,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         }
       }
     }
-    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} pendingDrafts={pendingDraftsFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
+    return <AgentRow key={agent.tabId} projectId={projectId} connection={connectionId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} pendingDrafts={pendingDraftsFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
       dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn(''); setTopDrop(null) }}
       draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={clearDrag}
       topDropSlot={topDropSlot}
@@ -902,7 +902,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
 
   function closedRow(agent: CrewClosedAgent) {
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine agentId={agent.key} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} continuedOnline={agent.continuedOnline} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} projectId={projectId} connection={connectionId} name={agent.name} continuedFromMac={agent.continuedFromMac} continuedOnline={agent.continuedOnline} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }

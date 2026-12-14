@@ -89,6 +89,8 @@ export function DropInsertionLine({ edge, indented = false, label }: { edge: 'se
 
 type AgentRowProps = {
   projectId: string
+  /** The server hosting the project, when it is not this window's own (#8127 share word). */
+  connection?: string
   editable: boolean
   popup: boolean
   reordering: boolean
@@ -124,7 +126,7 @@ type AgentRowProps = {
 }
 
 export function AgentRow({
-  projectId, editable, agent, workerFor, status, pairJoin, teamProvider,
+  projectId, connection, editable, agent, workerFor, status, pairJoin, teamProvider,
   watches, pendingDrafts, active, containsActive, nested, trailing, dragging,
   onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop,
   popup, reordering, onSelect, person, groupMenu, canNest, onNest,
@@ -232,7 +234,7 @@ export function AgentRow({
     )}
     <div className="flex min-w-0 items-center">
       <div className="relative min-w-0 flex-1">
-        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} continuedOnline={agent.continuedOnline} workerFor={workerFor} forwardAt={forwardAt} pendingDraftCount={pendingDrafts?.count} pendingDraftLabel={pendingDrafts?.label} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} connection={connection} name={agent.name} continuedFromMac={agent.continuedFromMac} continuedOnline={agent.continuedOnline} workerFor={workerFor} forwardAt={forwardAt} pendingDraftCount={pendingDrafts?.count} pendingDraftLabel={pendingDrafts?.label} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
           place={agent.place} placeLabel={agent.placeLabel} space={agent.space} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} onPrefetch={agent.onPrefetch} />
         {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
           className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>

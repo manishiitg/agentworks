@@ -51,9 +51,11 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, continuedFromMac, continuedOnline, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, connection, name, continuedFromMac, continuedOnline, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
+  /** The server hosting this row's project (an online project on a Mac): its company Teams setting picks the share word (#8127). */
+  connection?: string
   name: string
   continuedFromMac?: string
   /** This Mac chat's online sibling (#8053): it runs on its own and either can message the other. */
@@ -103,7 +105,7 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, conti
   // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest, while Team sharing mark (except during live
   // pairing so there is at most one people icon), schedule clock, coding CLI icon and last-active age reveal inline on
   // hover/focus alongside the full row tooltip.
-  const shareWord = useChatShareWord()
+  const shareWord = useChatShareWord(connection)
   const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined), shareWord) : null
   const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
   const automations = enabledAgentAutomations(setup)
@@ -155,7 +157,7 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, conti
     {pendingDraftCount > 0 && <span data-testid="sidebar-pending-draft" title={draftLine} aria-label={draftLine} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">{pendingDraftCount > 1 ? `${pendingDraftCount} drafts` : 'Draft'}</span>}
     {nextPick && pendingDraftCount === 0 && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
     {/* Team sharing mark (skipped while Pairing shows its people icon), schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
-    {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
+    {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} connection={connection} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
