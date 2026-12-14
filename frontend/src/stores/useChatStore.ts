@@ -791,12 +791,18 @@ export interface ChatState extends StoreActions {
 }
 
 
+export const STREAMING_FIRST_CHUNK_FLUSH_MS = 16
+export const STREAMING_COALESCE_FLUSH_MS = 65
+
 type PendingStreamingChunk = { chunkIndex: number; chunk: string; meta?: StreamingChunkMeta }
 const _pendingStreamingChunks: Record<string, PendingStreamingChunk[]> = {}
+const _streamingPerfStats: Record<string, { chunks: number; flushes: number }> = {}
 let _streamingFlushHandle: ReturnType<typeof setTimeout> | null = null
+let _streamingFlushDelayMs = STREAMING_COALESCE_FLUSH_MS
 
 function clearPendingStreamingChunksForSession(sessionId: string): void {
   delete _pendingStreamingChunks[sessionId]
+  delete _streamingPerfStats[sessionId]
   if (_streamingInactivityTimers[sessionId]) {
     clearTimeout(_streamingInactivityTimers[sessionId])
     delete _streamingInactivityTimers[sessionId]
@@ -818,7 +824,9 @@ function clearAllRuntimeTimersAndBuffers(state: Pick<ChatState, 'sseConnections'
     clearTimeout(_streamingFlushHandle)
     _streamingFlushHandle = null
   }
+  _streamingFlushDelayMs = STREAMING_COALESCE_FLUSH_MS
   for (const key of Object.keys(_pendingStreamingChunks)) delete _pendingStreamingChunks[key]
+  for (const key of Object.keys(_streamingPerfStats)) delete _streamingPerfStats[key]
   Object.values(_streamingInactivityTimers).forEach((timer) => clearTimeout(timer))
   Object.keys(_streamingInactivityTimers).forEach((key) => delete _streamingInactivityTimers[key])
   Object.values(_executionStreamingInactivityTimers).forEach((timer) => clearTimeout(timer))
@@ -835,14 +843,21 @@ function clearAllRuntimeTimersAndBuffers(state: Pick<ChatState, 'sseConnections'
   previousDurableChatState = null
 }
 
-function scheduleStreamingFlush() {
-  if (_streamingFlushHandle !== null) return
-  // setTimeout (not requestAnimationFrame) so a hidden tab still applies pieces and tests can use
-  // fake timers; 16 ms is one frame.
+function scheduleStreamingFlush(delayMs: number) {
+  if (_streamingFlushHandle !== null) {
+    if (delayMs >= _streamingFlushDelayMs) return
+    clearTimeout(_streamingFlushHandle)
+    _streamingFlushHandle = null
+  }
+  // setTimeout (not requestAnimationFrame) so hidden tabs still apply pieces and tests
+  // can drive fake timers. First chunk flushes in 16 ms; active streams coalesce at 65 ms
+  // (~15 fps) so Markdown re-parses and Virtuoso live-row measurements drop ~4x (#7898).
+  _streamingFlushDelayMs = delayMs
   _streamingFlushHandle = setTimeout(() => {
     _streamingFlushHandle = null
+    _streamingFlushDelayMs = STREAMING_COALESCE_FLUSH_MS
     useChatStore.getState().flushStreamingChunks()
-  }, 16)
+  }, delayMs)
 }
 
 // applyStreamingChunk is the per-piece update, applied in order by flushStreamingChunks.
@@ -1920,11 +1935,14 @@ export const useChatStore = create<ChatState>()(
         // Reset the inactivity auto-clear timer.
         armStreamingInactivityClear(sessionId)
 
-        // Pieces are applied at most once per frame: one store update per piece re-rendered the
-        // whole chat for every few characters, which read as flicker and small scroll jumps when a
-        // CLI (or a background agent in the same session) streamed many small pieces at once.
+        // Coalesce rapid streaming chunks so the live Markdown row and Virtuoso
+        // measurements don't re-run at 60 Hz during active generation (#7898).
+        // First chunk of a turn still flushes in 16 ms; ongoing chunks coalesce at 65 ms.
         ;(_pendingStreamingChunks[sessionId] ||= []).push({ chunkIndex, chunk, meta })
-        scheduleStreamingFlush()
+        const stats = (_streamingPerfStats[sessionId] ||= { chunks: 0, flushes: 0 })
+        stats.chunks += 1
+        const isFirstChunk = !get().streamingText[sessionId] || chunkIndex === 0 || chunkIndex === 1
+        scheduleStreamingFlush(isFirstChunk ? STREAMING_FIRST_CHUNK_FLUSH_MS : STREAMING_COALESCE_FLUSH_MS)
       },
 
       flushStreamingChunks: (sessionId?: string) => {
@@ -1935,7 +1953,7 @@ export const useChatStore = create<ChatState>()(
         for (const [id] of work) delete _pendingStreamingChunks[id]
         if (work.length === 0) return
         set((initial) => {
-          // Mutate shallow-cloned working maps once per frame instead of cloning full ChatState per chunk.
+          // Mutate shallow-cloned working maps once per batch instead of cloning full ChatState per chunk.
           const working: ChatState = {
             ...initial,
             streamingText: { ...initial.streamingText },
@@ -1946,15 +1964,20 @@ export const useChatStore = create<ChatState>()(
           }
           let changed = false
           for (const [id, pending] of work) {
+            let sessionChanged = false
             for (const piece of pending!) {
               const patch = applyStreamingChunk(working, id, piece.chunkIndex, piece.chunk, piece.meta)
               if (Object.keys(patch).length === 0) continue
               changed = true
+              sessionChanged = true
               if (patch.streamingText) working.streamingText = patch.streamingText
               if (patch.streamingStatus) working.streamingStatus = patch.streamingStatus
               if (patch.streamingChatUIMode) working.streamingChatUIMode = patch.streamingChatUIMode
               if (patch.lastStreamingChunkIndex) working.lastStreamingChunkIndex = patch.lastStreamingChunkIndex
               if (patch.completedStreamingText) working.completedStreamingText = patch.completedStreamingText
+            }
+            if (sessionChanged && _streamingPerfStats[id]) {
+              _streamingPerfStats[id].flushes += 1
             }
           }
           if (!changed) return initial
@@ -2035,6 +2058,13 @@ export const useChatStore = create<ChatState>()(
 
       clearStreamingText: (sessionId: string) => {
         useChatStore.getState().flushStreamingChunks(sessionId)
+        const streamPerf = _streamingPerfStats[sessionId]
+        delete _streamingPerfStats[sessionId]
+        if (streamPerf && streamPerf.flushes > 0) {
+          console.info(
+            `[MESSAGE_LIST_PERF] event=stream_coalesce chunks=${streamPerf.chunks} flushes=${streamPerf.flushes} coalesce_ms=${STREAMING_COALESCE_FLUSH_MS}`
+          )
+        }
         // Cancel any pending inactivity timer
         if (_streamingInactivityTimers[sessionId]) {
           clearTimeout(_streamingInactivityTimers[sessionId])

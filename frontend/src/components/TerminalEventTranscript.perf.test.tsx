@@ -8,31 +8,54 @@ import { WorkingStatus } from './chat/WorkingStatus'
 import { ChatDiagram } from './ui/ChatDiagram'
 import { NativeBackgroundTaskLine } from './events/NativeBackgroundTaskLine'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
+import { useChatStore, STREAMING_COALESCE_FLUSH_MS, STREAMING_FIRST_CHUNK_FLUSH_MS } from '../stores/useChatStore'
 import * as describeToolStepMod from '../utils/describeToolStep'
 
 const loadingIndicatorRenderSpy = vi.fn()
+const virtuosoContextRefs: unknown[] = []
+const virtuosoItemContentRefs: unknown[] = []
 
 vi.mock('react-virtuoso', () => ({
   Virtuoso: ({
     data,
+    context,
+    components,
     itemContent,
     computeItemKey,
     firstItemIndex = 0,
   }: {
     data: { key: string }[]
+    context?: unknown
+    components?: { Footer?: React.ComponentType<{ context?: unknown }> }
     firstItemIndex?: number
     itemContent: (index: number, item: { key: string }) => React.ReactNode
     computeItemKey: (index: number, item: { key: string }) => string
-  }) => (
-    <div data-testid="mock-virtuoso" data-first-item-index={String(firstItemIndex)}>
-      {data.map((item, index) => (
-        <React.Fragment key={computeItemKey(index, item)}>
-          {itemContent(firstItemIndex + index, item)}
-        </React.Fragment>
-      ))}
-    </div>
-  ),
+  }) => {
+    virtuosoContextRefs.push(context)
+    virtuosoItemContentRefs.push(itemContent)
+    const Footer = components?.Footer
+    return (
+      <div data-testid="mock-virtuoso" data-first-item-index={String(firstItemIndex)}>
+        {data.map((item, index) => (
+          <React.Fragment key={computeItemKey(index, item)}>
+            {itemContent(firstItemIndex + index, item)}
+          </React.Fragment>
+        ))}
+        {Footer && <Footer context={context} />}
+      </div>
+    )
+  },
 }))
+
+const mockScrollFns = {
+  scrollerRef: vi.fn(),
+  layoutChanged: vi.fn(),
+  heightChanged: vi.fn(),
+  jumpToLatest: vi.fn(),
+  jumpToKey: vi.fn(),
+  preserveDisclosure: vi.fn(),
+  preserveReadingPosition: vi.fn(),
+}
 
 vi.mock('./useTranscriptScroll', async original => ({
   ...(await original<typeof import('./useTranscriptScroll')>()),
@@ -40,13 +63,7 @@ vi.mock('./useTranscriptScroll', async original => ({
     following: true,
     settled: true,
     positioned: true,
-    scrollerRef: vi.fn(),
-    layoutChanged: vi.fn(),
-    heightChanged: vi.fn(),
-    jumpToLatest: vi.fn(),
-    jumpToKey: vi.fn(),
-    preserveDisclosure: vi.fn(),
-    preserveReadingPosition: vi.fn(),
+    ...mockScrollFns,
   }),
 }))
 
@@ -84,7 +101,10 @@ function makeEvent(id: string, type: string, fields: Record<string, unknown>, se
 describe('message_list timer and nested-update regressions (#7593)', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
     loadingIndicatorRenderSpy.mockClear()
+    virtuosoContextRefs.length = 0
+    virtuosoItemContentRefs.length = 0
     vi.mocked(describeToolStepMod.describeToolStep).mockClear()
     useChatDisplayStore.setState({ showThinking: false, showTools: false })
   })
@@ -315,6 +335,130 @@ describe('message_list timer and nested-update regressions (#7593)', () => {
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       await act(async () => root.unmount())
+    }
+  })
+
+  it('keeps Virtuoso context and itemContent stable across volatile footer updates and logs [MESSAGE_LIST_PERF] (#7898)', async () => {
+    const phases: string[] = []
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const events: PollingEvent[] = [
+      makeEvent('u1', 'user_message', { content: 'Check logs' }, 1, '2026-12-14T10:00:00.000Z'),
+      makeEvent(
+        'tp1',
+        'turn_phase',
+        {
+          phase: 'running',
+          text: 'Working',
+          since: '2026-12-14T10:00:00.000Z',
+          turn_started_at: '2026-12-14T10:00:00.000Z',
+          last_activity_at: '2026-12-14T10:00:02.000Z',
+        },
+        2,
+        '2026-12-14T10:00:02.000Z',
+      ),
+    ]
+
+    try {
+      await act(async () => {
+        root.render(
+          <Profiler id="message_list" onRender={(_id, phase) => phases.push(phase)}>
+            <TerminalEventTranscript
+              terminal={{
+                session_id: 'perf-chat',
+                status: { status_meta: { context_used_tokens: 10_000, context_window_tokens: 200_000 } },
+              } as never}
+              events={events}
+              runtimeActivity={{ state: 'running', label: 'running' }}
+              scrollKey="perf-footer-stable"
+            />
+          </Profiler>,
+        )
+      })
+      expect(host.querySelector('[data-testid="transcript-context-meter"]')?.textContent).toContain('5%')
+
+      // Volatile footer updates (usage, fresh runtimeActivity object with same values) must update the footer
+      // without changing Virtuoso's context or itemContent reference.
+      await act(async () => {
+        root.render(
+          <Profiler id="message_list" onRender={(_id, phase) => phases.push(phase)}>
+            <TerminalEventTranscript
+              terminal={{
+                session_id: 'perf-chat',
+                status: { status_meta: { context_used_tokens: 40_000, context_window_tokens: 200_000 } },
+              } as never}
+              events={events}
+              runtimeActivity={{ state: 'running', label: 'running' }}
+              scrollKey="perf-footer-stable"
+            />
+          </Profiler>,
+        )
+      })
+      expect(host.querySelector('[data-testid="transcript-context-meter"]')?.textContent).toContain('20%')
+      expect(new Set(virtuosoContextRefs).size).toBe(1)
+      expect(new Set(virtuosoItemContentRefs).size).toBe(1)
+
+      // Ending the turn emits the turn_footer_summary log showing 0 Virtuoso context invalidations.
+      await act(async () => {
+        root.render(
+          <Profiler id="message_list" onRender={(_id, phase) => phases.push(phase)}>
+            <TerminalEventTranscript
+              terminal={{
+                session_id: 'perf-chat',
+                status: { status_meta: { context_used_tokens: 40_000, context_window_tokens: 200_000 } },
+              } as never}
+              events={events}
+              runtimeActivity={{ state: 'ready', label: 'ready' }}
+              scrollKey="perf-footer-stable"
+            />
+          </Profiler>,
+        )
+      })
+      expect(new Set(virtuosoContextRefs).size).toBe(1)
+      expect(phases).not.toContain('nested-update')
+
+      const perfLogs = infoSpy.mock.calls
+        .map(args => String(args[0] ?? ''))
+        .filter(line => line.startsWith('[MESSAGE_LIST_PERF]'))
+      expect(perfLogs.some(line => /event=turn_footer_summary footer_updates=[1-9]\d* virtuoso_context_changes=0/.test(line))).toBe(true)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('coalesces active streaming chunks at 65ms while flushing the first chunk in 16ms (#7898)', () => {
+    vi.useFakeTimers()
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const sid = 'perf-stream-coalesce'
+    const store = useChatStore.getState()
+    store.clearStreamingText(sid)
+
+    try {
+      store.appendStreamingChunk(sid, 1, 'Hello')
+      vi.advanceTimersByTime(STREAMING_FIRST_CHUNK_FLUSH_MS)
+      expect(useChatStore.getState().streamingText[sid]).toBe('Hello')
+
+      // Rapid chunks during active prose stream coalesce into a single 65ms flush instead of 16ms flushes.
+      store.appendStreamingChunk(sid, 2, ' world')
+      vi.advanceTimersByTime(16)
+      expect(useChatStore.getState().streamingText[sid]).toBe('Hello')
+
+      store.appendStreamingChunk(sid, 3, ' from')
+      store.appendStreamingChunk(sid, 4, ' batched')
+      store.appendStreamingChunk(sid, 5, ' stream')
+      vi.advanceTimersByTime(STREAMING_COALESCE_FLUSH_MS - 16)
+      expect(useChatStore.getState().streamingText[sid]).toBe('Hello world from batched stream')
+
+      store.clearStreamingText(sid)
+      const perfLogs = infoSpy.mock.calls
+        .map(args => String(args[0] ?? ''))
+        .filter(line => line.startsWith('[MESSAGE_LIST_PERF]'))
+      expect(perfLogs).toContain(
+        `[MESSAGE_LIST_PERF] event=stream_coalesce chunks=5 flushes=2 coalesce_ms=${STREAMING_COALESCE_FLUSH_MS}`,
+      )
+    } finally {
+      store.clearStreamingText(sid)
     }
   })
 })

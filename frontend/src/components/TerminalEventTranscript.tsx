@@ -46,7 +46,7 @@ import { currentTurnActivity, currentTurnPhase, type TurnPhase } from '../utils/
 import { codingAgentQuestionCards, planChangesText, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { AgentRuntimeActivityIndicator } from './AgentRuntimeActivityIndicator'
 import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
-import React, { memo, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
 import { AlertCircle, ArrowUpRight, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
@@ -173,10 +173,7 @@ function groupWorkingSteps(items: TranscriptItem[], showThinking?: boolean): Tra
   return out
 }
 
-type TranscriptHistoryContext = {
-  hasOlder: boolean
-  loadingOlder: boolean
-  onLoadOlder: () => void
+type TranscriptFooterSnapshot = {
   activity?: ChatRuntimeActivity
   hasPinnedBackgroundTask?: boolean
   usage?: LiveUsageSummary
@@ -184,6 +181,58 @@ type TranscriptHistoryContext = {
   lastOutputAt?: number
   turnPhase?: TurnPhase
   nextStepsSlot?: string
+}
+
+class TranscriptFooterStore {
+  private snapshot: TranscriptFooterSnapshot
+  private listeners = new Set<() => void>()
+
+  constructor(initial: TranscriptFooterSnapshot) {
+    this.snapshot = initial
+  }
+
+  getSnapshot = () => this.snapshot
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  publish(next: TranscriptFooterSnapshot): boolean {
+    const prev = this.snapshot
+    if (
+      prev.activity?.state === next.activity?.state &&
+      prev.activity?.label === next.activity?.label &&
+      prev.hasPinnedBackgroundTask === next.hasPinnedBackgroundTask &&
+      prev.usage === next.usage &&
+      prev.turnStartedAt === next.turnStartedAt &&
+      prev.lastOutputAt === next.lastOutputAt &&
+      prev.turnPhase?.phase === next.turnPhase?.phase &&
+      prev.turnPhase?.text === next.turnPhase?.text &&
+      prev.turnPhase?.since === next.turnPhase?.since &&
+      prev.turnPhase?.waitingFor === next.turnPhase?.waitingFor &&
+      prev.turnPhase?.quietMinutes === next.turnPhase?.quietMinutes &&
+      prev.nextStepsSlot === next.nextStepsSlot
+    ) {
+      return false
+    }
+    this.snapshot = next
+    for (const listener of this.listeners) listener()
+    return true
+  }
+}
+
+const EMPTY_FOOTER_SNAPSHOT: TranscriptFooterSnapshot = {}
+const subscribeNoopFooter = () => () => {}
+const getEmptyFooterSnapshot = () => EMPTY_FOOTER_SNAPSHOT
+
+type TranscriptHistoryContext = {
+  hasOlder: boolean
+  loadingOlder: boolean
+  onLoadOlder: () => void
+  footerStore: TranscriptFooterStore
 }
 
 const BACKGROUND_ACTIVITY_LABELS = new Set(['background running', 'waiting for background agents'])
@@ -266,21 +315,27 @@ const ACTIVITY_TEXT: Record<string, string> = {
 // The right side of the same row carries the chat's live context fill (PLAT-554), a
 // single truncating line inside the min-h-7 row; it grows by one small line only when a tip appears under the working line.
 const TranscriptActivityFooter = ({ context }: { context?: TranscriptHistoryContext }) => {
-  const activity = context?.activity
+  const footerStore = context?.footerStore
+  const footer = useSyncExternalStore(
+    footerStore ? footerStore.subscribe : subscribeNoopFooter,
+    footerStore ? footerStore.getSnapshot : getEmptyFooterSnapshot,
+    footerStore ? footerStore.getSnapshot : getEmptyFooterSnapshot,
+  )
+  const activity = footer.activity
   // When a background task already has a pinned card above the composer, drop the
   // redundant background-only footer line (#5506) instead of repeating it.
   const hideBackgroundActivity = Boolean(
-    context?.hasPinnedBackgroundTask && activity && BACKGROUND_ACTIVITY_LABELS.has(activity.label),
+    footer.hasPinnedBackgroundTask && activity && BACKGROUND_ACTIVITY_LABELS.has(activity.label),
   )
   const working = activity !== undefined && activity.state !== 'ready' && !hideBackgroundActivity
-  const usage = context?.usage
+  const usage = footer.usage
   return <>
-  {context?.nextStepsSlot && <NextStepsSlotHost slotId={context.nextStepsSlot} />}
+  {footer.nextStepsSlot && <NextStepsSlotHost slotId={footer.nextStepsSlot} />}
   <div data-testid="transcript-activity-footer" className="flex min-h-7 min-w-0 items-center gap-2 px-3 py-0.5 text-xs text-muted-foreground">
     {working && <>
       {activity.label === 'running'
         // WorkingStatus owns the one shared working indicator.
-        ? <WorkingStatus className="truncate" startedAt={context?.turnStartedAt} lastOutputAt={context?.lastOutputAt} phase={context?.turnPhase} />
+        ? <WorkingStatus className="truncate" startedAt={footer.turnStartedAt} lastOutputAt={footer.lastOutputAt} phase={footer.turnPhase} />
         : <>
           <AgentRuntimeActivityIndicator state={activity.state} label={activity.label} />
           <span className="truncate">{ACTIVITY_TEXT[activity.label] ?? activity.label}</span>
@@ -1965,10 +2020,18 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const keptKinds = productRows?.kinds.join('\u0000') ?? ''
   const keepInteractionKinds = useMemo(() => new Set(keptKinds ? keptKinds.split('\u0000') : []), [keptKinds])
   const renderInteraction = productRows?.render
+  // selectTerminalEvents only reads terminal identity fields (never volatile
+  // status/status_meta poll fields). Keying on identity prevents every terminal
+  // poll from rebuilding scoped -> items -> listData -> Virtuoso itemContent (#7898).
+  const terminalScopeKey = terminal
+    ? `${terminal.session_id ?? ''}\u0000${terminal.terminal_id ?? ''}\u0000${terminal.execution_id ?? ''}\u0000${terminal.execution_kind ?? ''}\u0000${terminal.owner_id ?? ''}\u0000${terminal.step_id ?? ''}`
+    : ''
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const scopedTerminal = useMemo(() => terminal, [terminalScopeKey])
   // The main chat pins its goal above the conversation, so the goal card is not repeated inside it.
   const scoped = useMemo(
-    () => selectTerminalEvents(searchable ? events?.filter(event => event.type !== 'native_goal_updated') : events, terminal, siblingTerminals, keepInteractionKinds),
-    [events, terminal, siblingTerminals, keepInteractionKinds, searchable],
+    () => selectTerminalEvents(searchable ? events?.filter(event => event.type !== 'native_goal_updated') : events, scopedTerminal, siblingTerminals, keepInteractionKinds),
+    [events, scopedTerminal, siblingTerminals, keepInteractionKinds, searchable],
   )
   const telemetrySessionKey = terminal?.session_id || terminal?.terminal_id || ''
   const sessionOpenedAtRef = useRef<{ key: string; at: number }>({ key: telemetrySessionKey, at: Date.now() })
@@ -2396,11 +2459,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     }
   }, [initialPosition])
 
+  const { preserveReadingPosition } = scroll
   const handleEarlierMessages = useCallback(() => {
     if (!hasOlder) return
-    scroll.preserveReadingPosition()
+    preserveReadingPosition()
     onLoadOlder?.()
-  }, [hasOlder, onLoadOlder, scroll])
+  }, [hasOlder, onLoadOlder, preserveReadingPosition])
 
   const statusMeta = terminal?.status?.status_meta as Record<string, unknown> | undefined
   const usageKey = statusMeta ? JSON.stringify([statusMeta.context_used_tokens, statusMeta.context_window_tokens]) : ''
@@ -2419,13 +2483,31 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     return workingNow && last !== undefined && (last.kind === 'tools' || last.kind === 'working') && pairToolCalls(last.events).some(tool => tool.status === 'running')
   }, [items, workingNow])
   const waitingOnPinnedBackground = Boolean(hasPinnedBackgroundTask && serverPhase?.waitingFor === 'a background command')
-  const turnPhase = useMemo(() => serverPhase?.waitingFor && (runningStepShown || waitingOnPinnedBackground)
-    ? { ...serverPhase, text: `Still working · no update for ${serverPhase.quietMinutes ?? 0} min` }
-    : serverPhase, [serverPhase, runningStepShown, waitingOnPinnedBackground])
-  const historyContext = useMemo<TranscriptHistoryContext>(() => ({
-    hasOlder: Boolean(hasOlder && onLoadOlder),
-    loadingOlder,
-    onLoadOlder: handleEarlierMessages,
+  const prevTurnPhaseRef = useRef<TurnPhase | undefined>(undefined)
+  const turnPhase = useMemo(() => {
+    const next = serverPhase?.waitingFor && (runningStepShown || waitingOnPinnedBackground)
+      ? { ...serverPhase, text: `Still working · no update for ${serverPhase.quietMinutes ?? 0} min` }
+      : serverPhase
+    const prev = prevTurnPhaseRef.current
+    if (
+      prev === next ||
+      (prev !== undefined && next !== undefined &&
+        prev.phase === next.phase &&
+        prev.text === next.text &&
+        prev.since === next.since &&
+        prev.waitingFor === next.waitingFor &&
+        prev.quietMinutes === next.quietMinutes)
+    ) {
+      return prev
+    }
+    prevTurnPhaseRef.current = next
+    return next
+  }, [serverPhase, runningStepShown, waitingOnPinnedBackground])
+
+  // Deliver volatile footer state through a per-instance external store so
+  // activity/usage/timestamp updates only re-render TranscriptActivityFooter
+  // instead of invalidating Virtuoso's context and re-measuring the list (#7898).
+  const footerSnapshot = useMemo<TranscriptFooterSnapshot>(() => ({
     activity: runtimeActivity,
     hasPinnedBackgroundTask,
     usage,
@@ -2433,7 +2515,219 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     lastOutputAt,
     turnPhase,
     nextStepsSlot,
-  }), [hasOlder, loadingOlder, onLoadOlder, handleEarlierMessages, runtimeActivity, hasPinnedBackgroundTask, usage, turnStartedAt, lastOutputAt, turnPhase, nextStepsSlot])
+  }), [runtimeActivity, hasPinnedBackgroundTask, usage, turnStartedAt, lastOutputAt, turnPhase, nextStepsSlot])
+  const footerStoreRef = useRef<TranscriptFooterStore | null>(null)
+  if (!footerStoreRef.current) {
+    footerStoreRef.current = new TranscriptFooterStore(footerSnapshot)
+  }
+  const footerStore = footerStoreRef.current
+  const footerPerfRef = useRef({ footerUpdates: 0, contextChanges: 0, wasWorking: false })
+  useEffect(() => {
+    if (footerStore.publish(footerSnapshot)) {
+      footerPerfRef.current.footerUpdates += 1
+    }
+  }, [footerStore, footerSnapshot])
+
+  const historyContext = useMemo<TranscriptHistoryContext>(() => ({
+    hasOlder: Boolean(hasOlder && onLoadOlder),
+    loadingOlder,
+    onLoadOlder: handleEarlierMessages,
+    footerStore,
+  }), [hasOlder, loadingOlder, onLoadOlder, handleEarlierMessages, footerStore])
+
+  const prevHistoryContextRef = useRef<TranscriptHistoryContext | null>(null)
+  useEffect(() => {
+    if (prevHistoryContextRef.current !== null && prevHistoryContextRef.current !== historyContext) {
+      footerPerfRef.current.contextChanges += 1
+    }
+    prevHistoryContextRef.current = historyContext
+  }, [historyContext])
+
+  useEffect(() => {
+    const perf = footerPerfRef.current
+    if (perf.wasWorking && !workingNow && perf.footerUpdates > 0) {
+      console.info(
+        `[MESSAGE_LIST_PERF] event=turn_footer_summary footer_updates=${perf.footerUpdates} virtuoso_context_changes=${perf.contextChanges}`
+      )
+      perf.footerUpdates = 0
+      perf.contextChanges = 0
+    }
+    perf.wasWorking = workingNow
+  }, [workingNow])
+
+  const hasRuntimeActivity = Boolean(runtimeActivity)
+  const itemsCount = items.length
+  const streamingNativeBlock = streamingGeneration?.nativeBlock
+  const terminalSessionId = terminal?.session_id
+  const renderTranscriptItem = useCallback((absoluteIndex: number, item: TranscriptRenderItem) => {
+    const index = absoluteIndex - firstItemIndex
+    // Contain message margins inside the measured row. Collapsed margins
+    // otherwise leave unmeasured space at the end of the virtual list.
+    const slot = turnSlots[index]
+    const testId = item.kind === 'event' ? `terminal-clear-event-${item.event.id || item.key}` : undefined
+    const question = item.kind === 'event' ? questions.cards.get(item.event.id) : undefined
+    const questionPrompt = question ? withClosedQuestions(question, closedCodingAgentQuestions) : question
+    const planChanges = questionPrompt ? planChangesText(questionPrompt) : ''
+    const body = questionPrompt
+      ? <>
+        <CodingAgentQuestionCard prompt={questionPrompt} onAnswer={onAnswerCodingAgentQuestion} docked={questionPrompt.promptId === dockedCodingAgentQuestion} />
+        {planChanges && <UserTranscriptMessage content={planChanges} timestamp={questionPrompt.answeredAt && Number.isFinite(Date.parse(questionPrompt.answeredAt)) ? formatChatClock(questionPrompt.answeredAt) : ''} sessionId={item.kind === 'event' ? item.event.session_id : undefined} />}
+      </>
+      : item.kind === 'live'
+      ? <LiveAssistantTranscript nativeBlock={streamingNativeBlock} chatUIStreamMode={streamingChatUIMode} sessionId={item.sessionId} text={item.text} status={item.status} showWriting={!hasRuntimeActivity} />
+      : item.kind === 'message_group'
+      ? <CompactMessages item={item} renderEvent={event => <TranscriptEvent event={event} setupMode={index > latestUserIndex ? setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />} />
+      : item.kind === 'shell_group'
+      ? <CompactShells item={item} />
+      : item.kind === 'working'
+      ? <WorkingGroup item={item} live={workingNow && index === itemsCount - 1 && !hasLiveText} phase={turnPhase} toolLayout={toolLayout} />
+      : item.kind === 'tools'
+      ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === itemsCount - 1 && !hasLiveText} turnWorking={workingNow && index > latestUserIndex} />
+      : item.kind === 'thinking'
+        ? <ThinkingBatch item={item} live={index === itemsCount - 1 && !hasLiveText} showText={searchable && showThinking} />
+        : (
+          <TranscriptEvent
+            event={item.event}
+            itemKey={item.key}
+            onSendMessage={onSendMessage}
+            onResendMessage={onResendMessage}
+            onFixVisual={onFixVisual}
+            onRetryLastMessage={item === retryItem ? onRetryLastMessage : undefined}
+            compactUserBottom={listData[index + 1]?.kind === 'tools' || listData[index + 1]?.kind === 'working'}
+            inTurn={Boolean(slot?.agent)}
+            renderInteraction={renderInteraction}
+            assistantLabel={assistantLabel}
+            assistantIcon={assistantIcon}
+            hideTimestamp={!(slot?.showTime ?? true)}
+            setupMode={index > latestUserIndex ? setupMode : undefined}
+            latestUser={item.key === latestUserKey}
+            turnUserEventId={slot?.turnUserEventId}
+            turnSavedKey={slot?.turnSavedKey}
+          />
+        )
+    const match = searchMatch?.key === item.key ? searchMatch.query : null
+    const origins = item.kind === 'event' ? replyAliases.get(item.event.id) || [item.event.id] : []
+    const changeRef = origins.map(id => fileChanges.get(id)).find(Boolean)
+    const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
+    const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
+    const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
+    const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
+    const emailSendOffersHere = item.kind === 'event' ? origins.map(id => emailSendOfferRows.get(id)).find(Boolean) : undefined
+    const linkWatchOffersHere = item.kind === 'event' ? origins.map(id => linkWatchOfferRows.get(id)).find(Boolean) : undefined
+    const turnStreamingNow = Boolean(workingNow && index === turnSlots.length - 1)
+    const replySessionId = item.kind === 'event' ? item.event.session_id || terminalSessionId || '' : ''
+    const displayedBody = (
+      <SearchMatchContext.Provider value={match}>
+        {body}
+        {changeRef && <ReplyFileChanges reference={changeRef} />}
+        {linkedPRs && item.kind === 'event' && (
+          <ReplyLinkedPullRequests
+            pullRequests={linkedPRs}
+            sessionId={replySessionId}
+            workspacePath={changeRef?.workspacePath}
+            cardGroups={changeRef?.summary?.groups}
+          />
+        )}
+        {slackWaitsHere && (
+          <ReplySlackWaits
+            waits={slackWaitsHere}
+            sessionId={slackSessionId}
+            onChange={refreshSlackWaits}
+          />
+        )}
+        {slackReadOffersHere && (
+          <ReplySlackReadOffers
+            offers={slackReadOffersHere}
+            sessionId={slackSessionId}
+            streaming={turnStreamingNow}
+            onStarted={refreshSlackWaits}
+          />
+        )}
+        {!slackReadOffersHere && emailSendOffersHere && (
+          <ReplyEmailWatchOffers
+            offers={emailSendOffersHere}
+            sessionId={slackSessionId}
+            streaming={turnStreamingNow}
+          />
+        )}
+        {!slackWaitsHere && !slackReadOffersHere && !emailSendOffersHere && linkWatchOffersHere && linkWatchOffersHere.length > 0 && (
+          <ReplyLinkWatchOffers
+            offers={linkWatchOffersHere}
+            sessionId={slackSessionId}
+            streaming={turnStreamingNow}
+            onStarted={refreshSlackWaits}
+          />
+        )}
+        {reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}
+      </SearchMatchContext.Provider>
+    )
+    const matchStyle = match
+      ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5'
+      : railJumpKey === item.key
+        ? 'rounded-lg ring-1 ring-inset ring-primary/50 bg-primary/5 transition-colors duration-300'
+        : ''
+    if (!slot?.agent) {
+      return <div data-theme-chat-row="" data-transcript-key={item.key} data-testid={testId} className={`flow-root px-3 py-0.5 ${matchStyle}`}>{displayedBody}</div>
+    }
+    // One block per agent turn: the header once at the top, then every
+    // tool batch, thought and reply of that turn on the same rail.
+    return (
+      <div data-theme-chat-row="" data-transcript-key={item.key} data-testid={testId} className={`flow-root px-2 max-md:px-3 ${matchStyle}`}>
+        <div className={`${AGENT_BLOCK_CLASS} ${slot.first ? 'mt-4' : ''} ${slot.last ? 'mb-2' : ''}`}>
+          {slot.first && <AssistantTurnHeader event={slot.header} label={assistantLabel} />}
+          <ChatElementDisclosureContext.Provider value={disclosureContextFor(disclosureValues, slot.widgetScope ?? item.key)}>
+            {displayedBody}
+          </ChatElementDisclosureContext.Provider>
+          {/* The server's active turn also owns replies before a queued user bubble. */}
+          {slot.last && slot.done && !(turnStartedAt !== undefined && Date.parse(slot.done.at) >= turnStartedAt) && !(workingNow && index === turnSlots.length - 1) && <TurnDoneSummary done={slot.done} />}
+        </div>
+      </div>
+    )
+  }, [
+    firstItemIndex,
+    turnSlots,
+    questions,
+    closedCodingAgentQuestions,
+    onAnswerCodingAgentQuestion,
+    dockedCodingAgentQuestion,
+    streamingNativeBlock,
+    streamingChatUIMode,
+    hasRuntimeActivity,
+    latestUserIndex,
+    setupMode,
+    onSendMessage,
+    onResendMessage,
+    onFixVisual,
+    renderInteraction,
+    assistantLabel,
+    assistantIcon,
+    workingNow,
+    itemsCount,
+    hasLiveText,
+    turnPhase,
+    toolLayout,
+    searchable,
+    showThinking,
+    retryItem,
+    onRetryLastMessage,
+    listData,
+    latestUserKey,
+    searchMatch,
+    replyAliases,
+    fileChanges,
+    linkedPullRequests,
+    reviewOutcomes,
+    slackWaitRows,
+    slackReadOfferRows,
+    emailSendOfferRows,
+    linkWatchOfferRows,
+    terminalSessionId,
+    slackSessionId,
+    refreshSlackWaits,
+    railJumpKey,
+    disclosureValues,
+    turnStartedAt,
+  ])
 
   if (listData.length === 0) {
     const state = (terminal?.state || '').trim().toLowerCase()
@@ -2549,7 +2843,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         components={transcriptComponents}
         context={historyContext}
         className={`min-h-0 flex-1 [overflow-anchor:none] ${searchable ? 'no-scrollbar' : 'custom-scrollbar'}`}
-        style={scroll.positioned ? undefined : { visibility: 'hidden' }}
+        style={scroll.positioned ? undefined : VIRTUOSO_HIDDEN_STYLE}
         scrollerRef={handleScrollerRef}
         rangeChanged={showTurnRail ? handleRangeChanged : undefined}
         atBottomStateChange={setIsAtTranscriptEnd}
@@ -2564,131 +2858,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
         initialTopMostItemIndex={initialPosition ?? 0}
         computeItemKey={computeTranscriptItemKey}
-        itemContent={(absoluteIndex, item) => {
-          const index = absoluteIndex - firstItemIndex
-          // Contain message margins inside the measured row. Collapsed margins
-          // otherwise leave unmeasured space at the end of the virtual list.
-          const slot = turnSlots[index]
-          const testId = item.kind === 'event' ? `terminal-clear-event-${item.event.id || item.key}` : undefined
-          const question = item.kind === 'event' ? questions.cards.get(item.event.id) : undefined
-          const questionPrompt = question ? withClosedQuestions(question, closedCodingAgentQuestions) : question
-          const planChanges = questionPrompt ? planChangesText(questionPrompt) : ''
-          const body = questionPrompt
-            ? <>
-              <CodingAgentQuestionCard prompt={questionPrompt} onAnswer={onAnswerCodingAgentQuestion} docked={questionPrompt.promptId === dockedCodingAgentQuestion} />
-              {planChanges && <UserTranscriptMessage content={planChanges} timestamp={questionPrompt.answeredAt && Number.isFinite(Date.parse(questionPrompt.answeredAt)) ? formatChatClock(questionPrompt.answeredAt) : ''} sessionId={item.kind === 'event' ? item.event.session_id : undefined} />}
-            </>
-            : item.kind === 'live'
-            ? <LiveAssistantTranscript nativeBlock={streamingGeneration?.nativeBlock} chatUIStreamMode={streamingChatUIMode} sessionId={item.sessionId} text={item.text} status={item.status} showWriting={!runtimeActivity} />
-            : item.kind === 'message_group'
-            ? <CompactMessages item={item} renderEvent={event => <TranscriptEvent event={event} setupMode={index>latestUserIndex ? setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />} />
-            : item.kind === 'shell_group'
-            ? <CompactShells item={item} />
-            : item.kind === 'working'
-            ? <WorkingGroup item={item} live={workingNow && index === items.length - 1 && !hasLiveText} phase={turnPhase} toolLayout={toolLayout} />
-            : item.kind === 'tools'
-            ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === items.length - 1 && !hasLiveText} turnWorking={workingNow && index > latestUserIndex} />
-            : item.kind === 'thinking'
-              ? <ThinkingBatch item={item} live={index === items.length - 1 && !hasLiveText} showText={searchable && showThinking} />
-              : (
-                <TranscriptEvent
-                  event={item.event}
-                  itemKey={item.key}
-                  onSendMessage={onSendMessage}
-                  onResendMessage={onResendMessage}
-                  onFixVisual={onFixVisual}
-                  onRetryLastMessage={item === retryItem ? onRetryLastMessage : undefined}
-                  compactUserBottom={listData[index + 1]?.kind === 'tools' || listData[index + 1]?.kind === 'working'}
-                  inTurn={Boolean(slot?.agent)}
-                  renderInteraction={renderInteraction}
-                  assistantLabel={assistantLabel}
-                  assistantIcon={assistantIcon}
-                  hideTimestamp={!(slot?.showTime ?? true)}
-                  setupMode={index>latestUserIndex ? setupMode : undefined}
-                  latestUser={item.key === latestUserKey}
-                  turnUserEventId={slot?.turnUserEventId}
-                  turnSavedKey={slot?.turnSavedKey}
-                />
-              )
-          const match = searchMatch?.key === item.key ? searchMatch.query : null
-          const origins = item.kind === 'event' ? replyAliases.get(item.event.id) || [item.event.id] : []
-          const changeRef = origins.map(id => fileChanges.get(id)).find(Boolean)
-          const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
-          const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
-          const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
-          const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
-          const emailSendOffersHere = item.kind === 'event' ? origins.map(id => emailSendOfferRows.get(id)).find(Boolean) : undefined
-          const linkWatchOffersHere = item.kind === 'event' ? origins.map(id => linkWatchOfferRows.get(id)).find(Boolean) : undefined
-          const turnStreamingNow = Boolean(workingNow && index === turnSlots.length - 1)
-          const replySessionId = item.kind === 'event' ? item.event.session_id || terminal?.session_id || '' : ''
-          const displayedBody = (
-            <SearchMatchContext.Provider value={match}>
-              {body}
-              {changeRef && <ReplyFileChanges reference={changeRef} />}
-              {linkedPRs && item.kind === 'event' && (
-                <ReplyLinkedPullRequests
-                  pullRequests={linkedPRs}
-                  sessionId={replySessionId}
-                  workspacePath={changeRef?.workspacePath}
-                  cardGroups={changeRef?.summary?.groups}
-                />
-              )}
-              {slackWaitsHere && (
-                <ReplySlackWaits
-                  waits={slackWaitsHere}
-                  sessionId={slackSessionId}
-                  onChange={refreshSlackWaits}
-                />
-              )}
-              {slackReadOffersHere && (
-                <ReplySlackReadOffers
-                  offers={slackReadOffersHere}
-                  sessionId={slackSessionId}
-                  streaming={turnStreamingNow}
-                  onStarted={refreshSlackWaits}
-                />
-              )}
-              {!slackReadOffersHere && emailSendOffersHere && (
-                <ReplyEmailWatchOffers
-                  offers={emailSendOffersHere}
-                  sessionId={slackSessionId}
-                  streaming={turnStreamingNow}
-                />
-              )}
-              {!slackWaitsHere && !slackReadOffersHere && !emailSendOffersHere && linkWatchOffersHere && linkWatchOffersHere.length > 0 && (
-                <ReplyLinkWatchOffers
-                  offers={linkWatchOffersHere}
-                  sessionId={slackSessionId}
-                  streaming={turnStreamingNow}
-                  onStarted={refreshSlackWaits}
-                />
-              )}
-              {reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}
-            </SearchMatchContext.Provider>
-          )
-          const matchStyle = match
-            ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5'
-            : railJumpKey === item.key
-              ? 'rounded-lg ring-1 ring-inset ring-primary/50 bg-primary/5 transition-colors duration-300'
-              : ''
-          if (!slot?.agent) {
-            return <div data-theme-chat-row="" data-transcript-key={item.key} data-testid={testId} className={`flow-root px-3 py-0.5 ${matchStyle}`}>{displayedBody}</div>
-          }
-          // One block per agent turn: the header once at the top, then every
-          // tool batch, thought and reply of that turn on the same rail.
-          return (
-            <div data-theme-chat-row="" data-transcript-key={item.key} data-testid={testId} className={`flow-root px-2 max-md:px-3 ${matchStyle}`}>
-              <div className={`${AGENT_BLOCK_CLASS} ${slot.first ? 'mt-4' : ''} ${slot.last ? 'mb-2' : ''}`}>
-                {slot.first && <AssistantTurnHeader event={slot.header} label={assistantLabel} />}
-                <ChatElementDisclosureContext.Provider value={disclosureContextFor(disclosureValues, slot.widgetScope ?? item.key)}>
-                  {displayedBody}
-                </ChatElementDisclosureContext.Provider>
-                {/* The server's active turn also owns replies before a queued user bubble. */}
-                {slot.last && slot.done && !(turnActivity && Date.parse(slot.done.at) >= turnActivity.turnStartedAt) && !(workingNow && index === turnSlots.length - 1) && <TurnDoneSummary done={slot.done} />}
-              </div>
-            </div>
-          )
-        }}
+        itemContent={renderTranscriptItem}
       />
       <SlackDraftCards
         sessionId={slackSessionId}
@@ -2737,6 +2907,7 @@ const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; sessionId?: str
 })
 
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 1200, bottom: 600 }
+const VIRTUOSO_HIDDEN_STYLE: React.CSSProperties = { visibility: 'hidden' }
 const computeTranscriptItemKey = (_: number, item: TranscriptRenderItem) => item.key
 const disclosureContextCache = new WeakMap<Map<string, boolean>, Map<string, { values: Map<string, boolean>; scope: string }>>()
 function disclosureContextFor(values: Map<string, boolean> | null | undefined, scope: string) {
