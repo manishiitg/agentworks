@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -27,8 +29,27 @@ type teamSource struct {
 	Title   string `json:"title"`
 	Purpose string `json:"purpose,omitempty"`
 	URL     string `json:"url,omitempty"`
+	// Path is a Brain folder (the Team brain) or page (a company page this Team relies on), never fetched here.
+	Path    string `json:"path,omitempty"`
 	Version uint64 `json:"version,omitempty"`
 }
+
+// The Team brain is the Team's own folder in the company Brain (#7831): one per Team, first in Context. Company pages
+// are Brain pages the Team relies on. Both are references only; reading and writing them uses the person's own Brain
+// access, and every person on the server can already edit Shared/ (one company per server), so nothing grants access.
+const (
+	teamBrainKind = "Team brain"
+	brainPageKind = "Brain page"
+)
+
+func teamBrainPath(raw string) (string, error) {
+	p := strings.Trim(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")), "/")
+	if p == "" || len(p) > 500 || strings.Contains(p, "..") || strings.ContainsAny(p, "\r\n\t") {
+		return "", fmt.Errorf("Choose a Brain folder or page by its path, for example Shared/Company/pricing.md")
+	}
+	return p, nil
+}
+
 type teamSourceBook struct {
 	Version uint64            `json:"version"`
 	Sources []teamSource      `json:"sources"`
@@ -42,6 +63,87 @@ type teamSourceView struct {
 	Full        bool         `json:"full"`
 	Available   []teamSource `json:"available,omitempty"`
 	Unavailable []string     `json:"unavailable,omitempty"`
+	// Guide tells agents how to use the Team brain. It rides on the context result, never on every turn's prompt.
+	Guide string `json:"team_brain_guide,omitempty"`
+}
+
+func teamBrainGuide(sources []teamSource) string {
+	for _, s := range sources {
+		if s.Kind == teamBrainKind {
+			return "Team brain: the Brain folder " + s.Path + " holds what this Team knows. For Team questions, search it first (brain_read action=search folder_path=" + s.Path + "), then the whole Brain without folder_path; dedupe by entry, and say which pages came from the Team brain and which from the company Brain. Read its README.md for the Team's filing rules before saving. Save there only when the person asks, and only to this Team's brain unless they name another Team: draft the page, show it, and save when they agree. Keep replaced pages; mark them status: replaced and link the new page with replaces: \"[[path]]\". If a request goes against an active decision page, say so once with its link, then do what was asked. For what changed, use brain_browse action=changes folder_path=" + s.Path + ". To share a Team page with the company when asked, move it (brain_update action=move, which keeps its history) to a folder under Shared/ they choose (default Shared/Company/), then save a one-line page at the old path linking to the new one. Kind \"Brain page\" sources are company pages this Team relies on; check them too."
+		}
+	}
+	return ""
+}
+
+// teamBrainStarter is the README a new Team brain starts with. The Team edits it; agents follow it when saving.
+func teamBrainStarter(team string) string {
+	return "# " + team + " Team brain\n\nWhat this Team knows, kept by the Team. Change these rules any time; agents read them before saving.\n\n" +
+		"- `decisions/` one page per decision: what, why, who decided, and what it replaces. Keep replaced pages and mark them `status: replaced`.\n" +
+		"- `how-we-work/` how we release, review and hand over.\n" +
+		"- `projects/` one page per piece of work: status, owner, links.\n" +
+		"- `people/` who decides and who knows what.\n\n" +
+		"A decision page can start like this:\n\n```\n---\ntype: decision\nstatus: active\nreplaces: \"[[decisions/older-page]]\"\n---\n```\n"
+}
+
+// prepareTeamBrain checks a Brain reference as the person, with their own Brain access, before it is saved: a Team
+// brain folder must open (or is created under Shared/Teams/<team-id> with a starter README), a company page must
+// read. It returns the path to save.
+func prepareTeamBrain(ctx context.Context, c *UserClaims, t crewTeam, brain bool, raw string) (string, error) {
+	ctx = context.WithValue(ctx, UserContextKey, c)
+	refuse := func(reason string, err error) (string, error) {
+		log.Printf("[TEAM_CONTEXT] event=team_brain_refused project=%s person=%s brain=%t reason=%s", t.ProjectID, c.UserID, brain, reason)
+		if !knowledgebaseMCPAllowed(c) {
+			return "", fmt.Errorf("Brain isn't turned on for you on this server. Ask an administrator to turn it on")
+		}
+		return "", fmt.Errorf("Couldn't open that in Brain with your access (%v). Pick a folder or page you can open", err)
+	}
+	if !knowledgebaseMCPAllowed(c) {
+		return refuse("no_brain", nil)
+	}
+	brainCall := func(tool string, args map[string]any) error {
+		_, err := knowledgebaseExecute(ctx, c.UserID, false, tool, args)
+		var kb *knowledgebase.Error
+		if errors.As(err, &kb) && kb.Code == "NAME_CONFLICT" || err != nil && strings.Contains(err.Error(), "NAME_CONFLICT") {
+			return nil // already there: someone started it first
+		}
+		return err
+	}
+	if !brain {
+		path, err := teamBrainPath(raw)
+		if err != nil {
+			return "", err
+		}
+		if err = brainCall(knowledgebase.ToolRead, map[string]any{"action": "read", "path": path, "start_line": 1, "end_line": 1}); err != nil {
+			return refuse("no_access", err)
+		}
+		return path, nil
+	}
+	if strings.TrimSpace(raw) != "" {
+		path, err := teamBrainPath(raw)
+		if err != nil {
+			return "", err
+		}
+		if err = brainCall(knowledgebase.ToolBrowse, map[string]any{"action": "entries", "folder_path": path, "depth": 0, "limit": 1}); err != nil {
+			return refuse("no_access", err)
+		}
+		return path, nil
+	}
+	path := "Shared/Teams/" + t.ProjectID
+	for _, step := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{knowledgebase.ToolUpdate, map[string]any{"action": "create_folder", "folder_path": "Shared", "name": "Teams"}},
+		{knowledgebase.ToolUpdate, map[string]any{"action": "create_folder", "folder_path": "Shared/Teams", "name": t.ProjectID}},
+		{knowledgebase.ToolUpdate, map[string]any{"action": "create", "path": path + "/README.md", "type": "note", "title": firstNonEmptyTrimmed(t.Name, "Team") + " Team brain", "content": teamBrainStarter(firstNonEmptyTrimmed(t.Name, "This"))}},
+	} {
+		if err := brainCall(step.tool, step.args); err != nil {
+			return refuse("start_failed", err)
+		}
+	}
+	log.Printf("[TEAM_CONTEXT] event=team_brain_started project=%s person=%s folder=%s", t.ProjectID, c.UserID, path)
+	return path, nil
 }
 
 func teamSourceLink(raw string) (string, string, error) {
@@ -96,16 +198,36 @@ func (b *teamSourceBook) change(action string, args map[string]any) error {
 		}
 		b.Removed[id] = next
 	} else {
-		kind, link, err := teamSourceLink(externalArg(args, "source_url"))
-		if err != nil {
-			return err
-		}
 		title, why := strings.TrimSpace(externalArg(args, "source_title")), strings.TrimSpace(externalArg(args, "source_purpose"))
+		var kind, link, path string
+		if brain, _ := args["team_brain"].(bool); brain || externalArg(args, "source_path") != "" {
+			p, err := teamBrainPath(externalArg(args, "source_path"))
+			if err != nil {
+				return err
+			}
+			path, kind = p, brainPageKind
+			if brain {
+				kind = teamBrainKind
+				for i, s := range b.Sources {
+					if s.Kind == teamBrainKind && idx < 0 {
+						idx, id = i, s.ID
+					}
+				}
+				title, why = firstNonEmptyTrimmed(title, "Team brain"), firstNonEmptyTrimmed(why, "The Team's own pages: decisions, how we work, projects and people. Search it first.")
+			} else {
+				title, why = firstNonEmptyTrimmed(title, strings.TrimSuffix(filepath.Base(p), ".md")), firstNonEmptyTrimmed(why, "A company page this Team relies on")
+			}
+		} else {
+			var err error
+			if kind, link, err = teamSourceLink(externalArg(args, "source_url")); err != nil {
+				return err
+			}
+		}
 		if title == "" || why == "" || len([]rune(title)) > 90 || len([]rune(why)) > 200 {
 			return fmt.Errorf("Give a short name and say when to use this source")
 		}
 		for i, s := range b.Sources {
-			if i != idx && s.URL == link {
+			if i != idx && (link != "" && s.URL == link || path != "" && s.Path == path) {
 				return fmt.Errorf("This source is already in Team context")
 			}
 		}
@@ -117,11 +239,15 @@ func (b *teamSourceBook) change(action string, args map[string]any) error {
 			idx = len(b.Sources)
 			b.Sources = append(b.Sources, teamSource{})
 		}
-		s := teamSource{ID: id, Kind: kind, Title: title, Purpose: why, URL: link, Version: next}
-		if prior := b.Sources[idx]; prior.URL == s.URL && prior.Title == title && prior.Purpose == why {
+		s := teamSource{ID: id, Kind: kind, Title: title, Purpose: why, URL: link, Path: path, Version: next}
+		if prior := b.Sources[idx]; prior.Kind == kind && prior.URL == s.URL && prior.Path == path && prior.Title == title && prior.Purpose == why {
 			return nil
 		}
 		b.Sources[idx] = s
+		if kind == teamBrainKind && idx > 0 {
+			// The Team brain is always the first source.
+			b.Sources = append([]teamSource{s}, append(b.Sources[:idx], b.Sources[idx+1:]...)...)
+		}
 	}
 	b.Version = next
 	return nil
@@ -174,6 +300,19 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			return nil, err
 		}
 		before := b.Version
+		brain, _ := args["team_brain"].(bool)
+		if action == "context_save" && (brain || externalArg(args, "source_path") != "") {
+			path, err := prepareTeamBrain(ctx, c, t, brain, externalArg(args, "source_path"))
+			if err != nil {
+				return nil, err
+			}
+			copied := map[string]any{}
+			for k, v := range args {
+				copied[k] = v
+			}
+			copied["source_path"] = path
+			args = copied
+		}
 		if err = b.change(action, args); err != nil {
 			return nil, err
 		}
@@ -181,9 +320,11 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team-context.json"), b, 0600); err != nil {
 				return nil, err
 			}
-			log.Printf("[TEAM_CONTEXT] event=%s project=%s person=%s version=%d count=%d", action, t.ProjectID, c.UserID, b.Version, len(b.Sources))
+			log.Printf("[TEAM_CONTEXT] event=%s project=%s person=%s version=%d count=%d team_brain=%t path=%q", action, t.ProjectID, c.UserID, b.Version, len(b.Sources), brain, externalArg(args, "source_path"))
 		}
-		return b.view(0, true), nil
+		v := b.view(0, true)
+		v.Guide = teamBrainGuide(b.Sources)
+		return v, nil
 	}
 	b, err := readTeamSources(dir)
 	if err != nil {
@@ -196,6 +337,7 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 	if v.Full {
 		api.discoverTeamSources(ctx, c, t, &v)
 	}
+	v.Guide = teamBrainGuide(b.Sources)
 	logOnChange("context|"+t.ProjectID+"|"+c.UserID, "[TEAM_CONTEXT] event=resolved project=%s person=%s version=%d full=%t sources=%d available=%d gaps=%d", t.ProjectID, c.UserID, b.Version, v.Full, len(v.Sources), len(v.Available), len(v.Unavailable))
 	return v, nil
 }

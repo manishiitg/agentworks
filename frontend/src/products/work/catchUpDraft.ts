@@ -17,6 +17,7 @@ export const CATCH_UP_SINCE = [
 export type CatchUpSince = typeof CATCH_UP_SINCE[number][0]
 
 export const CATCH_UP_BUILT_IN: CatchUpButton[] = [
+  { id: 'know_team', kind: 'me', name: 'what I should know about this Team', prompt: 'what I should know about this Team: how it works, the decisions that apply now, the current work and who knows what' },
   { id: 'needs_me', kind: 'me', name: 'what needs me', prompt: 'what needs my attention or a decision from me, and what changed in my work' },
   { id: 'blocked', kind: 'me', name: 'what’s blocking me', prompt: 'what is blocking me or my work, who can unblock it and what is still unknown' },
   { id: 'my_updates', kind: 'me', name: 'updates on my work', prompt: 'updates from others on things I own, asked for or am waiting on' },
@@ -55,14 +56,14 @@ export function catchUpPrompt(c: CatchUpChoice) {
   if (c.kind === 'me') {
     const scope = c.allTeams ? 'all my Teams' : teamWords(c.teams)
     return `Catch me up on what matters to me in ${scope}, ${sinceWords[c.since]}: ${ask}\n` +
-      `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check. For relevant sources, use team_sync action=context only for the requested Teams. Keep private results out of shared chats.`
+      `Use the Team's shared work (team_sync search${c.allTeams ? ' with project="all"' : ''}), give each point its source and time, and say what you couldn't check. For relevant sources, use team_sync action=context only for the requested Teams; when it returns a team_brain_guide, also check that Team brain (and what changed in it) as the guide says. Keep private results out of shared chats.`
   }
   const who = [...c.people, ...(c.teams.length ? [teamWords(c.teams)] : [])]
   const person = c.teamProjects?.length
     ? ` separately for only the selected Teams (project IDs in order: ${c.teamProjects.join(', ')}). Do not include any other Team`
     : c.people.length ? ' (project="all", person set to each person, so their work in every Team counts)' : ''
   return `What did ${names(who)} do, ${sinceWords[c.since]}? Tell me ${ask}\n` +
-    `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check. For relevant sources, use team_sync action=context only for the requested Teams. Keep private results out of shared chats.`
+    `Use team_sync search${person}, give each point its Team, source and time, and say what you couldn't check. For relevant sources, use team_sync action=context only for the requested Teams; when it returns a team_brain_guide, also check that Team brain (and what changed in it) as the guide says. Keep private results out of shared chats.`
 }
 
 /** Repeat on a schedule (owner, 12 Dec: "less UI, more agents"): the person says when in their own words (any time or
