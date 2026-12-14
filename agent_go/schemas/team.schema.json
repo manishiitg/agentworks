@@ -2260,6 +2260,9 @@
     "TeamPanelView": {
       "additionalProperties": false,
       "properties": {
+        "header": {
+          "type": "string"
+        },
         "menu": {
           "items": {
             "$ref": "#/$defs/TeamPanelMenuItem"

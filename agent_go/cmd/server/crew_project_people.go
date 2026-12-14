@@ -24,6 +24,7 @@ type crewServerPeopleRoles struct {
 	users    []string            // direct Members
 	viaTeam  map[string]string   // person -> the first Team name they are here through
 	viaID    map[string]string   // person -> that Team's ID
+	viaNames map[string][]string // person -> every Team name they are here through, for the People list's tags (#8127)
 	teams    []crewProjectInTeam // Teams used by the project
 	// companyTeams are the company Teams in the project's People (#8127), read live; none while the flag is off.
 	companyTeams []companyTeam
@@ -35,7 +36,7 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 	if root == "" || !ok {
 		return crewServerPeopleRoles{}, ""
 	}
-	roles := crewServerPeopleRoles{owner: rec.OwnerID, coOwners: crewCoOwnersOnly(root), viaTeam: map[string]string{}, viaID: map[string]string{}, teams: crewProjectInTeams(project, viewer)}
+	roles := crewServerPeopleRoles{owner: rec.OwnerID, coOwners: crewCoOwnersOnly(root), viaTeam: map[string]string{}, viaID: map[string]string{}, viaNames: map[string][]string{}, teams: crewProjectInTeams(project, viewer)}
 	for _, id := range rec.Users {
 		if id != rec.OwnerID && crewTeamAccountActive(id) && !containsID(roles.users, id) {
 			roles.users = append(roles.users, id)
@@ -44,21 +45,31 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 	for _, t := range crewTeamsJoinedByRecord(project) {
 		name := crewTeamProjectName(t.ProjectID)
 		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
-			if _, seen := roles.viaTeam[id]; id != "" && !seen && crewTeamAccountActive(id) {
-				roles.viaTeam[id], roles.viaID[id] = name, t.ProjectID
-			}
+			roles.via(id, name, t.ProjectID)
 		}
 	}
 	// Company Teams count each person once too: direct wins (role), else the first Team they are in.
 	roles.companyTeams = companyTeamsLinked(rec)
 	for _, t := range roles.companyTeams {
 		for _, id := range t.Members {
-			if _, seen := roles.viaTeam[id]; id != "" && !seen && crewTeamAccountActive(id) {
-				roles.viaTeam[id], roles.viaID[id] = t.Name, t.ID
-			}
+			roles.via(id, t.Name, t.ID)
 		}
 	}
 	return roles, root
+}
+
+// via records that id is here through the Team (name, teamID): the first such Team is their via_team, and every one
+// is a tag (someone in through two Teams gets both).
+func (p *crewServerPeopleRoles) via(id, name, teamID string) {
+	if id == "" || !crewTeamAccountActive(id) {
+		return
+	}
+	if _, seen := p.viaTeam[id]; !seen {
+		p.viaTeam[id], p.viaID[id] = name, teamID
+	}
+	if !slices.Contains(p.viaNames[id], name) {
+		p.viaNames[id] = append(p.viaNames[id], name)
+	}
 }
 
 func (p crewServerPeopleRoles) role(id string) string {
@@ -100,7 +111,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 		case person.Role == crewPeopleRoleCoOwner:
 			person.Note = "Can change the setup"
 		case person.Role == crewPeopleRoleMember && !p.direct(id):
-			person.Note, person.ViaTeam = "Member via the "+team+" Team", p.viaID[id]
+			person.Note, person.ViaTeam, person.ViaTeams = "Member via the "+team+" Team", p.viaID[id], p.viaNames[id]
 		}
 		if person.Role == crewPeopleRoleMember && containsID(p.users, id) && isBuilder {
 			_, person.LockedPaths = crewSetupLockFor(root, id)
@@ -108,7 +119,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 		person.Actions = crewServerPeopleActions(p, viewer, isOwner, isBuilder, id)
 		return person
 	}
-	view := crewPeopleView{Kind: crewKindServer, TeamOn: true, CanAdd: true, Owner: row(p.owner), People: []crewPeoplePerson{}, Teams: []apicontract.CrewPeopleTeam{}}
+	view := crewPeopleView{Kind: crewKindServer, TeamOn: true, CanAdd: true, Owner: row(p.owner), People: []crewPeoplePerson{}, Teams: []apicontract.CrewPeopleTeam{}, CompanyTeams: companyTeamsOn()}
 	seen := []string{p.owner}
 	add := func(id string) {
 		if !containsID(seen, id) {
@@ -184,6 +195,9 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 		if !p.direct(person.UserID) {
 			viaTeam++
 		}
+	}
+	if view.CompanyTeams {
+		logCompanyTeamsPanelView(project, viewer, view.Kind, len(view.People), viaTeam)
 	}
 	logOnChange("project_people_shown|"+project+"|"+viewer, "[PROJECT_PEOPLE] event=people_shown project=%s viewer=%s viewer_role=%s co_owners=%d members=%d via_team=%d teams=%d company_teams=%d team_invited=%d", project, logUsernameForUserID(viewer), in, len(p.coOwners), len(view.People)-len(p.coOwners), viaTeam, len(view.Teams), len(p.companyTeams), invitedTotal)
 	return view, true

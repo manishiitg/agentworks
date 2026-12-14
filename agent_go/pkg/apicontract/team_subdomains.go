@@ -215,6 +215,9 @@ type CrewPeoplePerson struct {
 	// ViaTeam is the Team (its team_id in teams: a project's Team or a company Team) a Member is here through when not
 	// added directly; the People list shows them inside that Team's row (#8102), not as a row of their own.
 	ViaTeam string `json:"via_team,omitempty"`
+	// ViaTeams are the names of every Team a Member is here through when not added directly; where company Teams are
+	// on, the People list tags the person with them (#8127). Someone added directly has none.
+	ViaTeams []string `json:"via_teams,omitempty"`
 	// Actions are the row's menu, as the server allows them for this viewer; none when the viewer can't change the row.
 	Actions []CrewPeopleAction `json:"actions,omitempty"`
 	// LockedPaths are the extra files this Member can't change (online projects; shown to the owner and co-owners).
@@ -253,6 +256,9 @@ type CrewPeopleView struct {
 	// Teams used by an online project, and the Teams the viewer may add (online projects only).
 	Teams       []CrewPeopleTeam `json:"teams,omitempty"`
 	TeamChoices []CrewPeopleTeam `json:"team_choices,omitempty"`
+	// CompanyTeams: company Teams are on on the server that hosts this project (#8127). The People list then tags each
+	// person with via_teams instead of a row per Team, and the Teams in the project sit in the Add box.
+	CompanyTeams bool `json:"company_teams,omitempty"`
 	// AlwaysLocked are the files no Member can change, shown beside a Member's own locked files.
 	AlwaysLocked []string `json:"always_locked,omitempty"`
 }

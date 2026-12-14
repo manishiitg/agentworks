@@ -150,6 +150,24 @@ it('bounds the invite confirmation independently of utility sizing and preserves
  } finally {await act(async()=>root.unmount());host.remove();directory.mockRestore();vi.mocked(crewPeople).mockImplementation(()=>new Promise(()=>{}));vi.mocked(changeCrewPerson).mockReset()}
 })
 
+// #8127: where the server has company Teams on, the Add button offers a person or Team and holds the Teams already in
+// the project, each with Remove.
+it('offers a person or Team and lists the project\'s Teams in the Add box where company Teams are on',async()=>{
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+ const directory=vi.spyOn(api,'get').mockResolvedValue({data:{users:[]}})
+ vi.mocked(crewPeople).mockResolvedValue({kind:'server',team_on:true,intro:'',can_add:true,company_teams:true,owner:{user_id:'owner',name:'Owner',owner:true,role:'owner'},people:[],teams:[{team_id:'team-1',name:'Engineering',owner:'',people:2,company:true,can_remove:true}]})
+ vi.mocked(changeCrewPerson).mockResolvedValue({changed:true})
+ const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()===label)
+ try {
+  await act(async()=>{openCrewAccess('company-project','','team','people');root.render(<TeamTab projectId="company-project"/>);await Promise.resolve()})
+  expect(button('+ Add a person')).toBeUndefined()
+  await act(async()=>{button('+ Add a person or Team')!.click();await Promise.resolve()})
+  expect(host.textContent).toContain('Engineering · in this project')
+  await act(async()=>{button('Remove')!.click();await Promise.resolve()})
+  expect(changeCrewPerson).toHaveBeenLastCalledWith({project:'company-project'},{person:'',level:'team_remove',team:'team-1'})
+ } finally {await act(async()=>root.unmount());host.remove();directory.mockRestore();vi.mocked(crewPeople).mockImplementation(()=>new Promise(()=>{}));vi.mocked(changeCrewPerson).mockReset()}
+})
+
 // #6057: Team › Today Online agents includes the creator's own shared online-project agents (excluded from view.reachable).
 it('shows all own online-project agents in Always-on agents, Only-me ones marked (#6057; owner, 9 Dec)', async () => {
   teamViewOverride.online_projects = [{ id: 'project:srv-1', project_id: 'srv-1', name: 'Ops online', line: 'Online 24/7 on the server' }]

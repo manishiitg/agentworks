@@ -211,6 +211,12 @@ func crewCompanyTeamUserIDs(rec projectOwnerRecord) []string {
 	return ids
 }
 
+// logCompanyTeamsPanelView records what the Team panel's People list shows where company Teams are on (#8127): the
+// header is the project, people rows, and how many carry a Team tag.
+func logCompanyTeamsPanelView(project, viewer, kind string, people, viaTeam int) {
+	logOnChange("company_teams_panel_view|"+project+"|"+viewer, "[COMPANY_TEAMS] event=panel_view project=%s viewer=%s kind=%s header=project people=%d via_team=%d", project, logUsernameForUserID(viewer), kind, people, viaTeam)
+}
+
 // companyTeamActivePeople counts a Team's people who can use projects here.
 func companyTeamActivePeople(t companyTeam) int {
 	n := 0

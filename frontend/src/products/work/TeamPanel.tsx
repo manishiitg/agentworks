@@ -42,8 +42,10 @@ const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.pl
 /** The one People list (#7981) the roster shows: everyone in the project with their role, each person's ••• menu, and
  * the list's end (the Teams in it, Add a person, Add a Team you're in). TeamTab reads it; the roster only lays it out. */
 /** The People list's rows from the server's /people: each person's actions (shown when their row is open), the Teams in
- * the project (one row each, with their people inside, #8102) and the end of the list (Add a person and its boxes). */
-export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; teams: CrewPeopleTeam[]; teamMenu: (team: CrewPeopleTeam) => ReactNode; footer: ReactNode }
+ * the project (one row each, with their people inside, #8102) and the end of the list (Add a person and its boxes).
+ * Where the server has company Teams on (companyTeams, #8127) every person is a row with a tag per Team that brought
+ * them (via_teams), as in the approved mockup, and the Teams in the project are in the Add box instead of rows. */
+export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; teams: CrewPeopleTeam[]; teamMenu: (team: CrewPeopleTeam) => ReactNode; footer: ReactNode; companyTeams?: boolean }
 
 export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
  inline?:boolean
@@ -143,8 +145,10 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
   const needle=query.trim().toLowerCase()
   // One list (#7981), laid out as the approved Team panel (#8102): people, not agents. Each row is photo, name, what they
   // did today (or "Quiet today") and when; their agents show only after a click. Always-on agents is the last row.
-  // A Team in the project is one row with its people inside (#8102), so its Members are not rows of their own.
-  const teamIds=new Set((list?.teams||[]).map(team=>team.team_id))
+  // A Team in the project is one row with its people inside (#8102), so its Members are not rows of their own; where
+  // company Teams are on everyone is a row with their Team tags instead (#8127).
+  const tagged=Boolean(list?.companyTeams)
+  const teamIds=new Set(tagged?[]:(list?.teams||[]).map(team=>team.team_id))
   const listed=list?.people.length?list.people.filter(person=>!person.via_team||!teamIds.has(person.via_team)):undefined
   const personGroups=(listed
    ?listed.map(person=>({id:person.user_id,label:person.you?person.name+' (you)':person.name,item:people.find(item=>item.user_id===person.user_id&&item.note!=='invited'),person:person as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined}))
@@ -176,7 +180,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
        <Avatar {...face} name={face.name} connection={avatarConnection} className="h-7 w-7 rounded-full text-[10px]"/>
        {item?.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
       </span>:globeBadge}
-      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span></span>
+      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>{tagged&&person?.via_teams?.map(name=><span key={name} className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{name}</span>)}</span>
        {sub&&<span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
       </span>
       {time&&<span className="shrink-0 text-[10.5px] text-muted-foreground">{time}</span>}
@@ -227,7 +231,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
    {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
    {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
    {shown.filter(g=>!g.project).map(groupRow)}
-   {!needle&&(list?.teams||[]).map(teamRow)}
+   {!needle&&!tagged&&(list?.teams||[]).map(teamRow)}
    {shown.filter(g=>g.project).map(groupRow)}
    {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
        way to create it here, never a second row after the files. */}

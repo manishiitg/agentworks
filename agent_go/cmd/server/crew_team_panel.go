@@ -65,6 +65,14 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Onboarding steps"})
 	}
 	panel.SetUpOnboarding = owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
+	// Where company Teams are on (#8127) the panel is titled with the project, not "Team · <name>". This server hosts the
+	// Team, so a Mac project's panel follows this server's switch, not the Mac's.
+	if companyTeamsOn() {
+		panel.Header = crewTeamProjectName(t.ProjectID)
+		if panel.Header == "Project" && strings.TrimSpace(t.Name) != "" {
+			panel.Header = strings.TrimSpace(t.Name) // a Mac project's name, as its Team was named after it
+		}
+	}
 	panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "settings", Label: "Team settings"})
 	keys := make([]string, 0, len(panel.Menu))
 	for _, item := range panel.Menu {

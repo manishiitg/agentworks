@@ -47,6 +47,11 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   await act(async()=>root.render(<TeamPanelHeader view={view} onCatchUp={catchUpClick}/>))
   const catchUpBtn=[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Catch up')!
   await act(async()=>catchUpBtn.click());expect(catchUpClick).toHaveBeenCalledOnce()
+  // #8127: where the hosting server has company Teams on it sends the project as the header: "<project> · N online".
+  await act(async()=>root.render(<TeamPanelHeader view={{...view,team_panel:{online:2}}}/>))
+  expect(host.textContent).toContain('Team · Design workspace')
+  await act(async()=>root.render(<TeamPanelHeader view={{...view,team_panel:{online:2,header:'Example project'}}}/>))
+  expect(host.textContent).toContain('Example project· 2 online');expect(host.textContent).not.toContain('Team ·')
   await act(async()=>root.render(<TeamPanelHeader fallback="Team off"/>))
   expect(host.textContent).toBe('Team off');expect(host.querySelector('[role="img"]')).toBeNull()
  } finally {await act(async()=>root.unmount())}

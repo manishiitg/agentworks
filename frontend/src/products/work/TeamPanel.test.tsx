@@ -49,6 +49,26 @@ it('keeps agents behind the person row and excludes helpers from the count',asyn
  await click('Review');expect(ask).toHaveBeenCalledWith(agents[1])
 })
 
+// #8127: where the server has company Teams on, everyone is a row and a Team-added person carries that Team's tag;
+// with the flag off the Team stays one row with its people inside (#8102).
+it('tags people with their Teams where company Teams are on, and keeps Team rows with the flag off',async()=>{
+ const people=[
+  {user_id:'person-1',name:'Colleague',role:'member' as const,via_team:'team-1',via_teams:['Engineering']},
+  {user_id:'person-2',name:'Alex',role:'member' as const},
+ ]
+ const teams=[{team_id:'team-1',name:'Engineering',owner:'',people:1,company:true}]
+ const draw=(companyTeams:boolean)=>act(async()=>root.render(<TeamPanel inline scope="person" agents={[]} onNavigate={navigate} onAsk={ask}
+  list={{people,teams,menu:()=>null,teamMenu:()=>null,footer:null,companyTeams}}/>))
+ await draw(true)
+ const row=(id:string)=>host.querySelector(`[aria-label="Team people"] [data-id="${id}"]`)
+ expect(row('person-1')?.textContent).toContain('Engineering')
+ expect(row('person-2')?.textContent).not.toContain('Engineering')
+ expect(host.textContent).not.toContain('Engineering Team')
+ await draw(false)
+ expect(row('person-1')).toBeNull()
+ expect(host.textContent).toContain('Engineering Team')
+})
+
 it('opens searchable agent details through right-panel navigation, with status and the same admitted ask row',async()=>{
  await render('agents')
  expect(host.querySelector('[aria-label="Team people"]')).toBeNull()

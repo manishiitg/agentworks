@@ -113,6 +113,12 @@
         "via_team": {
           "type": "string"
         },
+        "via_teams": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "you": {
           "type": "boolean"
         }
@@ -198,6 +204,9 @@
         },
         "change_on_mac": {
           "type": "string"
+        },
+        "company_teams": {
+          "type": "boolean"
         },
         "intro": {
           "type": "string"
