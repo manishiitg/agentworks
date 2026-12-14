@@ -714,6 +714,9 @@ type TeamTabPerson struct {
 	Presence    *TeamTabPresence   `json:"presence,omitempty"`
 	// Doing is the one line of what this person is on, in the server's words; empty when nothing is known.
 	Doing string `json:"doing,omitempty"`
+	// Today and TodayAt: what this person's agents last did in the past day and when (#8102); empty is "Quiet today".
+	Today   string `json:"today,omitempty"`
+	TodayAt string `json:"today_at,omitempty"`
 }
 
 // TeamAgentUse is one app or secret (by name) that an agent uses.
@@ -887,6 +890,18 @@ type TeamTabView struct {
 	Trackers        []TeamTracker     `json:"trackers,omitempty"`
 	PendingForks    []TeamPendingFork `json:"pending_forks,omitempty"`
 	PanelTabs       *TeamPanelTabs    `json:"panel_tabs,omitempty"`
+	TeamPanel       *TeamPanelView    `json:"team_panel,omitempty"`
+}
+
+// TeamPanelView is the Team panel without tabs (owner approved 14 Dec, #8102): a Catch me up button, one people list,
+// and a ⚙ menu. The server decides the menu and the slim lines; the app only shows them.
+type TeamPanelView struct {
+	Online int            `json:"online"`
+	Menu   []TeamPanelTab `json:"menu"`
+	// Onboarding is how many onboarding steps the viewer has left: one slim line while it is above zero.
+	Onboarding int `json:"onboarding,omitempty"`
+	// SetUpOnboarding: the owner sees "Set up onboarding for new teammates" while the Team has no steps, until Not now.
+	SetUpOnboarding bool `json:"set_up_onboarding,omitempty"`
 }
 
 // TeamPanelTab is one entry of the Team panel's tab row or its More list (#7830).
@@ -894,6 +909,7 @@ type TeamPanelTab struct {
 	Key   string `json:"key" jsonschema:"enum=requests,enum=onboarding,enum=today,enum=people,enum=context,enum=more,enum=online,enum=sync,enum=instructions,enum=settings,enum=agents"`
 	Label string `json:"label"`
 	Count int    `json:"count,omitempty"`
+	Note  string `json:"note,omitempty"`
 }
 
 // TeamPanelTabs is the server's choice of the Team panel's tabs for this viewer: the tab row (Catch up and People plus
