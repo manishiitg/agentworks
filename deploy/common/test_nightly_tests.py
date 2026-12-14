@@ -482,6 +482,8 @@ exit 0
         self.assertIn("-p IOSchedulingClass=idle", src)
         self.assertIn("NIGHTLY_CPU_QUOTA:-200%", src)
         self.assertIn("NIGHTLY_MEMORY_MAX:-6G", src)
+        # #7986: shards run inside the same capped unit; they don't raise the live host's limits.
+        self.assertIn('shards="${NIGHTLY_SHARDS:-6}"', src)
         self.assertIn("--open-issue", src)
         self.assertIn("gh issue create", src)
 

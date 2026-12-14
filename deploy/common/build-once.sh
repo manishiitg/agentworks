@@ -134,11 +134,12 @@ verify_change_remote() {
 }
 
 # Runs the full server test suite on the build host at idle CPU/IO priority (#4340) and reports only failures new since
-# the previous run. Never deploys and never takes a verify slot lock.
+# the previous run. Never deploys and never takes a verify slot lock. cmd/server runs as 6 side-by-side shards by default
+# (--shards N; #7986): the tests mostly wait, so 6 shards fit the same 200% CPU cap (14 Dec: 1,582 s -> ~10 min).
 nightly_tests_remote() {
   local disk_override
   disk_override="$(build_disk_override_arg)" || return $?
-  local branch="main" sha="" packages="./..." timeout="30m" report_issue="" open_issue=0 include_baseline=0 no_save_state=0 shards="${NIGHTLY_SHARDS:-1}"
+  local branch="main" sha="" packages="./..." timeout="30m" report_issue="" open_issue=0 include_baseline=0 no_save_state=0 shards="${NIGHTLY_SHARDS:-6}"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --branch) branch="$2"; shift 2 ;;
