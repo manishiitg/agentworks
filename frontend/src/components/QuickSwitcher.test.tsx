@@ -7,6 +7,7 @@ import { WorkspaceProjectsProvider } from './workspace/WorkspaceProjectsProvider
 import { usePanelSwitcherStore } from '../stores/usePanelSwitcherStore'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
 import { localConnection, useConnectedWorkStore } from '../stores/useConnectedWorkStore'
+import { remoteRequestConnection, setServerProjectList, setWindowProjectList } from '../utils/remoteSessions'
 import { captureChatIdentity } from '../utils/chatIdentity'
 
 const fixture = vi.hoisted(() => ({
@@ -118,14 +119,13 @@ it('includes projects in Quick, groups agents under their projects, and searches
   }
 })
 
-it('matches the left menu project list in Quick across local, User-role shared, and connected server projects', async () => {
+it('lists shared projects and routes same-name projects in Quick, preferring this window on an ID clash', async () => {
   fixture.loadWorkSessionsIncludingShared.mockClear()
   fixture.listWorkspaceNavigation.mockResolvedValueOnce({
     workspaces: [
       { id: 'owned-proj', name: 'Ops Hub', profile_id: 'work', mode: 'builder', role: 'owner', owned_by_caller: true, workspace_id: 'work:owned-proj', workspace_path: 'Crew/owned-proj' },
       { id: 'user-shared', name: 'Ops Shared User', profile_id: 'work', mode: 'run', role: 'user', owned_by_caller: false, owner_name: 'Teammate', shared_line: 'Shared by Teammate', workspace_id: 'work:user-shared', workspace_path: 'Crew/user-shared' },
       { id: 'reader-dash', name: 'Ops Shared Dashboard', profile_id: 'work', mode: 'run', role: 'reader', owned_by_caller: false, owner_name: 'Teammate', workspace_id: 'work:reader-dash', workspace_path: 'Crew/reader-dash' },
-      { id: 'remote-in-place', name: 'Ops Remote Copy', profile_id: 'work', mode: 'builder', role: 'owner', owned_by_caller: true, workspace_id: 'work:remote-in-place', workspace_path: 'Crew/remote-in-place' },
     ],
   })
   const prevConnected = useConnectedWorkStore.getState()
@@ -136,11 +136,18 @@ it('matches the left menu project list in Quick across local, User-role shared, 
       'srv-1': {
         status: 'connected',
         projects: [
-          { id: 'remote-in-place', name: 'Ops Remote Copy', kind: 'crew', mode: 'builder', role: 'co_owner', owned_by_caller: false },
+          { id: 'owned-proj', name: 'Ops Server Copy', kind: 'crew', mode: 'builder', role: 'owner', owned_by_caller: true },
+          { id: 'remote-in-place', name: 'Ops Hub', kind: 'crew', mode: 'builder', role: 'co_owner', owned_by_caller: false },
           { id: 'remote-reader', name: 'Ops Remote Dashboard', kind: 'crew', mode: 'run', role: 'reader', owned_by_caller: false },
         ],
       },
     },
+  })
+  // Direct store seeding skips the inventory refresh that normally records these routes.
+  const serverProjects = useConnectedWorkStore.getState().inventory['srv-1'].projects!
+  setServerProjectList('srv-1', serverProjects.map(project => project.id))
+  const destination = (id: string) => remoteRequestConnection({
+    url: '/api/agent-profiles/work/side-chats', params: { project_id: id },
   })
   const host = document.createElement('div'), root = createRoot(host)
   try {
@@ -154,14 +161,19 @@ it('matches the left menu project list in Quick across local, User-role shared, 
     })
     await act(async () => { await Promise.resolve() })
     expect(fixture.loadWorkSessionsIncludingShared).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-navigation-id="crew-project:owned-proj"]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-navigation-id="crew-project:owned-proj"]')).toHaveLength(1)
+    expect(host.querySelector('[data-navigation-id="crew-network:srv-1:owned-proj"]')).toBeNull()
+    expect(destination('owned-proj')).toBeUndefined()
     expect(host.querySelector('[data-navigation-id="crew-project:user-shared"]')).not.toBeNull()
     expect(host.querySelector('[data-navigation-id="crew-project:reader-dash"]')).toBeNull()
-    expect(host.querySelector('[data-navigation-id="crew-network:srv-1:remote-in-place"]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-navigation-id="crew-network:srv-1:remote-in-place"]')).toHaveLength(1)
+    expect(destination('remote-in-place')).toBe('srv-1')
     expect(host.querySelector('[data-navigation-id="crew-project:remote-in-place"]')).toBeNull()
     expect(host.querySelector('[data-navigation-id="crew-network:srv-1:remote-reader"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
+    setWindowProjectList([])
+    setServerProjectList('srv-1', [])
     useConnectedWorkStore.setState({
       identity: prevConnected.identity,
       connections: prevConnected.connections,
