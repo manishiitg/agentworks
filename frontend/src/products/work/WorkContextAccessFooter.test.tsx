@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { Globe } from 'lucide-react'
 
 vi.mock('./TeamTab', () => ({ TeamTab: () => <div>Inline tabs</div> }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
-vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: () => <div>Team header</div> }))
+vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: ({ menu }: { menu?: ReactNode }) => <div>Team header{menu}</div> }))
 vi.mock('../../components/chat/PendingAgentForks', () => ({ PendingAgentForks: () => null }))
 
 import { WorkContextAccessFooter } from './WorkContextAccessFooter'
