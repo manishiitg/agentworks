@@ -21,7 +21,7 @@ func TestVaultOAuthIndividualIdentityRefreshAndRevocation(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL", "")
 	t.Setenv("AGENTWORKS_ADMIN_ONLY_PRODUCT_SURFACES", "")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"alice","role":"viewer","products":["mcp-gateway"]},{"id":"bob","role":"viewer","products":["mcp-gateway"]},{"id":"outsider","role":"viewer","products":["code"]},{"id":"former","role":"viewer","products":["mcp-gateway"],"disabled":true}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"alice","role":"member","products":["mcp-gateway"]},{"id":"bob","role":"member","products":["mcp-gateway"]},{"id":"outsider","role":"member","products":["code"]},{"id":"former","role":"member","products":["mcp-gateway"],"disabled":true}]}`)
 	var calls []string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/admin/runtime/external-mcp" || r.Header.Get("Authorization") != "Bearer service-test-private-token-at-least-32-characters" || r.Header.Get("X-Vault-Platform-User") != "1" || !strings.HasPrefix(r.Header.Get("X-Vault-OAuth-Client"), "mcp_client_") || r.Header.Get("Cookie") != "" || r.Header.Get("X-Vault-Connector") != "" || r.URL.RawQuery != "" {
@@ -155,7 +155,7 @@ func TestVaultOAuthIndividualIdentityRefreshAndRevocation(t *testing.T) {
 	if w := request("POST", start(), `{"decision":"approve"}`, login("former")); w.Code != 403 {
 		t.Fatal("disabled account approved consent")
 	}
-	*directory = `{"users":[{"id":"alice","role":"viewer","products":["mcp-gateway"],"disabled":true},{"id":"bob","role":"viewer","products":["mcp-gateway"]}]}`
+	*directory = `{"users":[{"id":"alice","role":"member","products":["mcp-gateway"],"disabled":true},{"id":"bob","role":"member","products":["mcp-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	count := len(calls)
 	if w := request("POST", vaultMCPPath, `{}`, alice["access_token"].(string)); w.Code != 401 || len(calls) != count {

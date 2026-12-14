@@ -12,11 +12,10 @@ func TestWorkflowAccessResolution(t *testing.T) {
 	withMemoryUserDirectory(t, `{"users":[
 	  {"id":"a1","username":"alice","admin":true,"can_create":true,"products":[]},
 	  {"id":"b2","username":"bob","can_create":true,"products":[]},
-	  {"id":"c3","username":"carol","can_create":false,"products":[]},
-	  {"id":"d4","username":"dan","can_create":true,"products":[]},
-	  {"id":"e5","username":"erin","can_create":false,"can_edit":true,"products":["agentworks"]}
+	  {"id":"c3","username":"carol","role":"member","products":[]},
+	  {"id":"d4","username":"dan","can_create":true,"products":[]}
 	]}`)
-	alice, bob, carol, dan, erin := &UserClaims{UserID: "a1"}, &UserClaims{UserID: "b2"}, &UserClaims{UserID: "c3"}, &UserClaims{UserID: "d4"}, &UserClaims{UserID: "e5"}
+	alice, bob, carol, dan := &UserClaims{UserID: "a1"}, &UserClaims{UserID: "b2"}, &UserClaims{UserID: "c3"}, &UserClaims{UserID: "d4"}
 
 	owned := &WorkflowManifest{ID: "w1", CreatedBy: "b2", Access: &WorkflowAccess{Owners: []string{"b2"}, Readers: []string{"c3"}}}
 	if got := workflowAccessForManifest(bob, owned); got != WorkflowAccessOwner {
@@ -30,13 +29,6 @@ func TestWorkflowAccessResolution(t *testing.T) {
 	}
 	if got := workflowAccessForManifest(alice, owned); got != WorkflowAccessOwner {
 		t.Fatalf("admin is owner of everything: %s", got)
-	}
-	contributorOwned := &WorkflowManifest{ID: "w5", Access: &WorkflowAccess{Owners: []string{"e5"}}}
-	if got := workflowAccessForManifest(erin, contributorOwned); got != WorkflowAccessOwner {
-		t.Fatalf("contributor may own an assigned workflow: %s", got)
-	}
-	if userAccessForClaims(erin).CanCreate {
-		t.Fatal("contributor must not be able to create workflows")
 	}
 
 	// created_by alone names the owner on manifests written before the access block existed.
@@ -52,15 +44,6 @@ func TestWorkflowAccessResolution(t *testing.T) {
 	unowned := &WorkflowManifest{ID: "w3"}
 	if got := workflowAccessForManifest(bob, unowned); got != WorkflowAccessWrite {
 		t.Fatalf("unowned for a member: %s", got)
-	}
-	if got := workflowAccessForManifest(carol, unowned); got != WorkflowAccessRead {
-		t.Fatalf("unowned for a read-only account: %s", got)
-	}
-
-	// A read-only account listed as owner is still only a reader.
-	listedReadOnly := &WorkflowManifest{ID: "w4", Access: &WorkflowAccess{Owners: []string{"c3"}}}
-	if got := workflowAccessForManifest(carol, listedReadOnly); got != WorkflowAccessRead {
-		t.Fatalf("read-only account can never edit: %s", got)
 	}
 }
 
@@ -85,14 +68,16 @@ func TestFilterAnnotatesMyAccessAndHidesUnshared(t *testing.T) {
 	}
 }
 
-func TestContributorCanEditButCannotCreate(t *testing.T) {
+// PLAT-767 with two roles (#7974): an admin may keep a member from creating workflows (create_products without
+// agentworks); the member still builds a workflow they own.
+func TestMemberKeptFromCreatingWorkflowsStillEditsOwnedOne(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"e5","username":"erin","can_create":false,"can_edit":true,"products":["agentworks"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"e5","username":"erin","role":"member","create_products":["work"],"products":["agentworks"]}]}`)
 	claims := &UserClaims{UserID: "e5", Username: "erin"}
 
 	owned := &WorkflowManifest{ID: "owned", Access: &WorkflowAccess{Owners: []string{"e5"}}}
 	if got := workflowAccessForManifest(claims, owned); got != WorkflowAccessOwner {
-		t.Fatalf("assigned contributor access = %s, want owner", got)
+		t.Fatalf("owned workflow access = %s, want owner", got)
 	}
 
 	createCalled := false
@@ -103,7 +88,7 @@ func TestContributorCanEditButCannotCreate(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handler(rec, adminRequest(http.MethodPost, "/api/workflows/manifest", `{}`, claims, nil))
 	if createCalled || rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"required_access":"create"`) {
-		t.Fatalf("contributor create gate = code %d body %s called=%v", rec.Code, rec.Body.String(), createCalled)
+		t.Fatalf("narrowed member create gate = code %d body %s called=%v", rec.Code, rec.Body.String(), createCalled)
 	}
 
 	writeCalled := false
@@ -114,7 +99,7 @@ func TestContributorCanEditButCannotCreate(t *testing.T) {
 	rec = httptest.NewRecorder()
 	writeHandler(rec, adminRequest(http.MethodPut, "/api/workflows/manifest", `{}`, claims, nil))
 	if !writeCalled || rec.Code != http.StatusNoContent {
-		t.Fatalf("contributor write gate = code %d called=%v", rec.Code, writeCalled)
+		t.Fatalf("narrowed member write gate = code %d called=%v", rec.Code, writeCalled)
 	}
 }
 
@@ -170,20 +155,19 @@ func TestWorkflowEditorsGrant(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
 	  {"id":"b2","username":"bob","can_create":true,"products":[]},
-	  {"id":"c3","username":"carol","can_create":false,"products":[]},
-	  {"id":"e5","username":"erin","can_create":false,"can_edit":true,"products":["agentworks"]}
+	  {"id":"c3","username":"carol","role":"member","products":[]},
+	  {"id":"e5","username":"erin","role":"member","products":["agentworks"]}
 	]}`)
 	bob, carol, erin := &UserClaims{UserID: "b2"}, &UserClaims{UserID: "c3"}, &UserClaims{UserID: "e5"}
 
 	shared := &WorkflowManifest{ID: "w1", Access: &WorkflowAccess{
-		Owners: []string{"b2", "e5", "c3"}, Readers: []string{"c3"},
+		Owners: []string{"b2", "e5"}, Readers: []string{"c3"},
 	}}
 	if got := workflowAccessForManifest(erin, shared); got != WorkflowAccessOwner {
 		t.Fatalf("second owner: %s", got)
 	}
-	// An account that may not edit caps at read even when listed as an owner.
 	if got := workflowAccessForManifest(carol, shared); got != WorkflowAccessRead {
-		t.Fatalf("non-editing account listed as owner: %s", got)
+		t.Fatalf("person who can use it: %s", got)
 	}
 	if got := workflowAccessForManifest(bob, shared); got != WorkflowAccessOwner {
 		t.Fatalf("owner: %s", got)

@@ -25,11 +25,11 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
-		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]},
-		{"id":"u-dev","username":"dev","role":"creator","products":["work"]},
-		{"id":"u-outsider","username":"outsider","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"member","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"member","products":["work"]},
+		{"id":"u-dev","username":"dev","role":"member","products":["work"]},
+		{"id":"u-outsider","username":"outsider","role":"member","products":["work"]}
 	]}`)
 
 	const project = "proj-search-test"
@@ -263,10 +263,10 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"u-manager","username":"manager","role":"creator","products":["work"]},
-		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
-		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]},
-		{"id":"u-outsider","username":"outsider","role":"creator","products":["work"]}
+		{"id":"u-manager","username":"manager","role":"member","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"member","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"member","products":["work"]},
+		{"id":"u-outsider","username":"outsider","role":"member","products":["work"]}
 	]}`)
 
 	const (
@@ -528,8 +528,8 @@ func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-asha","username":"asha","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"member","products":["work"]}
 	]}`)
 
 	const (

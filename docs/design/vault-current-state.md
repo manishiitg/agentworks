@@ -151,8 +151,7 @@ consumers. People > Users reuses the existing Users & access editor; there is no
 separate external-user directory or email-only account creation flow. Group
 membership binds active central account IDs to gateway authorization records.
 Vault uses the shared editor's `vaultOnly` mode: new accounts always submit
-`role=viewer`, `admin=false`, `can_create=false`, `can_edit=false` and
-`products=["mcp-gateway"]`. The form shows email and a Vault-only badge, with no
+`role=member` and `products=["mcp-gateway"]`. The form shows email and a Vault-only badge, with no
 platform role picker or choices for Goals, Relays, Crew or Code. Existing accounts'
 roles/products are read-only in Vault, and the Code reviewer toggle is absent.
 MCP read/write permissions and secret grants are configured through groups.

@@ -135,8 +135,8 @@ func TestCrewReviewerInspectsEveryCodeAudited(t *testing.T) {
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"owner","username":"owner","can_create":true},
 		{"id":"other","username":"other","can_create":true},
-		{"id":"rev","username":"rev","role":"viewer","crew_reviewer":true},
-		{"id":"gone","username":"gone","role":"viewer","crew_reviewer":true,"disabled":true}]}`)
+		{"id":"rev","username":"rev","role":"member","crew_reviewer":true},
+		{"id":"gone","username":"gone","role":"member","crew_reviewer":true,"disabled":true}]}`)
 	project := map[string]string{"owner": "owner", "project_id": "c0de0001-0000"}
 
 	for _, caller := range []string{"other", "gone"} {

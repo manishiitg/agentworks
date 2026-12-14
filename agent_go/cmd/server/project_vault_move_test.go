@@ -18,7 +18,7 @@ import (
 // names only and has nothing left to do the second time.
 func TestProjectVaultMoveKeepsOwnerLentRuns(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"e2","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"e2","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
 	vault := newOwnerVaultFake(t)
 	store, err := chathistory.NewFilesystemStore(t.TempDir())
 	if err != nil {

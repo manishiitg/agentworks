@@ -120,7 +120,11 @@ func setDirectoryAdmin(t *testing.T, id string, admin bool) {
 		t.Fatalf("no directory user %s: %v", id, err)
 	}
 	rec := dir.byID(id)
-	rec.Admin, rec.Role = admin, ""
+	role := UserRoleMember
+	if admin {
+		role = UserRoleAdmin
+	}
+	applyRoleToRecord(rec, role)
 	if err := saveUserDirectory(dir); err != nil {
 		t.Fatal(err)
 	}

@@ -110,13 +110,13 @@ func TestSplitRelayCreationRemainsAdmitted(t *testing.T) {
 	}
 }
 
-// #7308: Start Team for your own Mac project makes its server copy (crewSync create). An editor without create
-// permission got 409 there. The copy needs every account check except create permission; ordinary creation still
-// needs it, and disabled accounts, accounts that cannot edit and narrow tokens stay refused.
+// #7308: Start Team for your own Mac project makes its server copy (crewSync create). An account without create
+// permission got 409 there. The copy needs every account check except create permission (here a member an admin kept
+// from creating projects); ordinary creation still needs it, and disabled accounts and narrow tokens stay refused.
 func TestTeamLinkNeedsEditNotCreatePermission(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	withMemoryUserDirectory(t, `{"users":[{"id":"editor","username":"editor","role":"editor","products":["work"]},{"id":"viewer","username":"viewer","role":"viewer","products":["work"]},{"id":"gone","username":"gone","role":"editor","products":["work"],"disabled":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"editor","username":"editor","role":"member","create_products":["agentworks"],"products":["work"]},{"id":"gone","username":"gone","role":"member","products":["work"],"disabled":true}]}`)
 	link := func(claims *UserClaims, source string) (crewSyncReply, error) {
 		ctx := context.WithValue(t.Context(), UserContextKey, claims)
 		return f.api.crewSync(ctx, claims, "new", crewSyncRequest{Action: "create", PairID: "pair-" + source, SourceID: source, Name: "Example " + source})
@@ -134,7 +134,6 @@ func TestTeamLinkNeedsEditNotCreatePermission(t *testing.T) {
 		t.Fatal("a Team link without its relay binding was created")
 	}
 	for name, claims := range map[string]*UserClaims{
-		"cannot edit":  {UserID: "viewer", Username: "viewer"},
 		"disabled":     {UserID: "gone", Username: "gone"},
 		"narrow token": {UserID: "editor", Username: "editor", AccessToken: &accesstokens.Token{Scopes: []string{"crews:read"}, AllCrews: true}},
 	} {

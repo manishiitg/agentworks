@@ -22,7 +22,7 @@ func TestAdminOnlyProviderAdmitsOnlyAdministrators(t *testing.T) {
 	authProviders = map[string]AuthProvider{"supabase-google": google, "oidc": company}
 	t.Cleanup(func() { authProviders = original })
 	initial := `{"users":[{"id":"boss","username":"boss","email":"boss@example.com","role":"admin","products":[]},` +
-		`{"id":"member","username":"member","email":"member@example.com","role":"creator","products":["work"]}]}`
+		`{"id":"member","username":"member","email":"member@example.com","role":"member","products":["work"]}]}`
 	content := withMemoryUserDirectory(t, initial)
 
 	signIn := func(state, googleID, email string) *httptest.ResponseRecorder {
@@ -63,7 +63,7 @@ func TestAdminOnlySignInRefusedDecision(t *testing.T) {
 	t.Setenv("ADMIN_USERS", "owner@example.net")
 	admin := &UserRecord{ID: "a", Role: UserRoleAdmin}
 	legacyAdmin := &UserRecord{ID: "l", Admin: true}
-	member := &UserRecord{ID: "m", Role: UserRoleCreator}
+	member := &UserRecord{ID: "m", Role: UserRoleMember}
 	for _, tc := range []struct {
 		provider string
 		rec      *UserRecord
@@ -95,7 +95,7 @@ func TestAdminOnlyPasswordSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	withMemoryUserDirectory(t, `{"users":[{"id":"boss","username":"boss","role":"admin","password_hash":"`+hash+`","products":[]},`+
-		`{"id":"member","username":"member","role":"creator","password_hash":"`+hash+`","products":["work"]}]}`)
+		`{"id":"member","username":"member","role":"member","password_hash":"`+hash+`","products":["work"]}]}`)
 	login := func(username string) *httptest.ResponseRecorder {
 		body := `{"username":"` + username + `","password":"correct-horse-battery","provider":"simple"}`
 		w := httptest.NewRecorder()

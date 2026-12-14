@@ -25,7 +25,7 @@ func TestAgentUsageAuthenticatedLifecycle(t *testing.T) {
 	t.Setenv("AGENT_PRODUCTS", "")
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("AGENTWORKS_ENABLED_PRODUCT_SURFACES", "agentworks,bullpen")
-	if err := saveUserDirectory(&userDirectory{Users: []UserRecord{{ID: "owner", Username: "owner", Role: UserRoleCreator}, {ID: "other", Username: "other", Role: UserRoleCreator}}}); err != nil {
+	if err := saveUserDirectory(&userDirectory{Users: []UserRecord{{ID: "owner", Username: "owner", Role: UserRoleMember}, {ID: "other", Username: "other", Role: UserRoleMember}}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(invalidateUserDirectoryCache)

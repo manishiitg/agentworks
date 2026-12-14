@@ -271,7 +271,7 @@ func TestOIDCProviderListedWithLabel(t *testing.T) {
 	}
 }
 
-// Decision 2026-12-12: a member of the required group gets an account at first sign-in (creator, work by
+// Decision 2026-12-12: a member of the required group gets an account at first sign-in (member, work by
 // default, never admin); the second sign-in reuses it; the email domain limit and a bad role setting still refuse.
 func TestOIDCGroupMemberGetsAccountAtFirstSignIn(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -321,7 +321,7 @@ func TestOIDCGroupMemberGetsAccountAtFirstSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := dir.byEmail("new.member@example.com")
-	if rec == nil || rec.ID != "kc-new-1" || rec.Username != "new.member" || rec.Admin || roleForRecord(rec) != UserRoleCreator ||
+	if rec == nil || rec.ID != "kc-new-1" || rec.Username != "new.member" || rec.Admin || roleForRecord(rec) != UserRoleMember ||
 		strings.Join(rec.Products, ",") != "work" || rec.SSO == nil || rec.SSO.Provider != "oidc" || rec.SSO.ExternalID != "kc-new-1" {
 		t.Fatalf("new account %+v", rec)
 	}

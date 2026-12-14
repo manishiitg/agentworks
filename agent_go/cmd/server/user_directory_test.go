@@ -76,7 +76,6 @@ func TestPasswordHashRoundTrip(t *testing.T) {
 }
 
 func TestAccessForRecordProductSemantics(t *testing.T) {
-	canEdit := true
 	cases := []struct {
 		name       string
 		rec        UserRecord
@@ -85,12 +84,9 @@ func TestAccessForRecordProductSemantics(t *testing.T) {
 		canCreate  bool
 		canEdit    bool
 	}{
-		{"admin ignores list", UserRecord{Admin: true, Products: []string{"example-product"}}, false, 0, true, true},
-		{"member no list = all", UserRecord{CanCreate: true}, false, 0, true, true},
-		{"member with list", UserRecord{CanCreate: true, Products: []string{"example-product"}}, true, 1, true, true},
-		{"contributor with product", UserRecord{CanEdit: &canEdit, Products: []string{"agentworks"}}, true, 1, false, true},
-		{"read-only no list = none", UserRecord{}, true, 0, false, false},
-		{"read-only with list", UserRecord{Products: []string{"agentworks"}}, true, 1, false, false},
+		{"admin ignores list", UserRecord{Role: UserRoleAdmin, Products: []string{"example-product"}}, false, 0, true, true},
+		{"member no list = all", UserRecord{Role: UserRoleMember}, false, 0, true, true},
+		{"member with list", UserRecord{Role: UserRoleMember, Products: []string{"example-product"}}, true, 1, true, true},
 	}
 	for _, c := range cases {
 		acc := accessForRecord(&c.rec)
@@ -105,7 +101,7 @@ func TestDirectoryDrivesWorkflowTierAndProducts(t *testing.T) {
 	withMemoryUserDirectory(t, `{"users":[
 	  {"id":"a1","username":"alice","admin":true,"can_create":true,"products":[]},
 	  {"id":"b2","username":"bob","admin":false,"can_create":true,"products":["example-product"]},
-	  {"id":"c3","username":"carol","admin":false,"can_create":false,"products":[]}
+	  {"id":"c3","username":"carol","role":"member","products":["example-product"]}
 	]}`)
 	if got := workflowAccessForIdentity("a1", "alice", ""); got != WorkflowAccessOwner {
 		t.Fatalf("admin tier = %s", got)
@@ -113,20 +109,12 @@ func TestDirectoryDrivesWorkflowTierAndProducts(t *testing.T) {
 	if got := workflowAccessForIdentity("b2", "bob", ""); got != WorkflowAccessWrite {
 		t.Fatalf("member tier = %s", got)
 	}
-	if got := workflowAccessForIdentity("", "carol", ""); got != WorkflowAccessRead {
-		t.Fatalf("read-only tier (by username) = %s", got)
+	if got := workflowAccessForIdentity("", "carol", ""); got != WorkflowAccessWrite {
+		t.Fatalf("member tier (by username) = %s", got)
 	}
 	bob := &UserClaims{UserID: "b2", Username: "bob"}
 	if !userAllowedProduct(bob, "example-product") || userAllowedProduct(bob, "finance") {
 		t.Fatal("bob's product list not applied")
-	}
-	carol := &UserClaims{UserID: "c3", Username: "carol"}
-	if userAllowedProduct(carol, "example-product") {
-		t.Fatal("read-only user with no products must not open a product")
-	}
-	fields := productAccessResponseFields(carol)
-	if list, ok := fields["allowed_products"].([]string); !ok || strings.Join(list, ",") != strings.Join(sharedUserProducts(), ",") {
-		t.Fatalf("account without product grants must advertise only shared services, got %#v", fields["allowed_products"])
 	}
 	if fields := productAccessResponseFields(&UserClaims{UserID: "a1", Username: "alice"}); fields["allowed_products"] != nil {
 		t.Fatal("admin must be unrestricted (null)")
@@ -176,7 +164,7 @@ func TestBootstrapImportsAuthUsersAndAdmins(t *testing.T) {
 	for _, u := range f.Users {
 		byName[u.Username] = u
 	}
-	if !byName["root"].Admin || byName["eve"].Admin {
+	if byName["root"].Role != UserRoleAdmin || byName["eve"].Role != UserRoleMember {
 		t.Fatalf("ADMIN_USERS not applied: %+v", byName)
 	}
 	if strings.Contains(*content, "rootpass123") {
@@ -226,7 +214,7 @@ func TestSSOSignInNeverCreatesAnAccountForAStranger(t *testing.T) {
 	}
 
 	boss := ensureDirectoryUserForExternal("g-boss", &ExternalUser{ExternalID: "g-boss", Email: "Boss@customer.example", Username: "Boss", Provider: "supabase-google"})
-	if boss == nil || !boss.Admin || !boss.CanCreate {
+	if boss == nil || roleForRecord(boss) != UserRoleAdmin {
 		t.Fatalf("a configured administrator could not bootstrap: %+v", boss)
 	}
 }
@@ -275,17 +263,17 @@ func TestAdminCannotCreateUsersFromTheApp(t *testing.T) {
 func TestAdminUserCRUDAndGuards(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	daveID := userIDForUsername("dave")
-	withMemoryUserDirectory(t, `{"users":[{"id":"a1","username":"alice","admin":true,"can_create":true,"products":[]},{"id":"`+daveID+`","username":"dave","can_edit":true,"products":["example-product"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"a1","username":"alice","admin":true,"can_create":true,"products":[]},{"id":"`+daveID+`","username":"dave","role":"member","products":["example-product"]}]}`)
 	api := &StreamingAPI{}
 	alice := &UserClaims{UserID: "a1", Username: "alice"}
 	created := userAdminView{ID: daveID}
 	rec := httptest.NewRecorder()
-	// dave (read-only) cannot use the admin API
+	// dave (a member) cannot use the admin API
 	dave := &UserClaims{UserID: created.ID, Username: "dave"}
 	rec = httptest.NewRecorder()
 	requireAdmin(api.handleAdminListUsers)(rec, adminRequest(http.MethodGet, "/api/admin/users", "", dave, nil))
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("read-only user reached admin list: %d", rec.Code)
+		t.Fatalf("member reached admin list: %d", rec.Code)
 	}
 	// update: disable dave, then the middleware-facing check sees it
 	rec = httptest.NewRecorder()
@@ -299,7 +287,7 @@ func TestAdminUserCRUDAndGuards(t *testing.T) {
 	}
 	// alice cannot demote or disable herself
 	rec = httptest.NewRecorder()
-	requireAdmin(api.handleAdminUpdateUser)(rec, adminRequest(http.MethodPut, "/api/admin/users/a1", `{"admin":false}`, alice, map[string]string{"id": "a1"}))
+	requireAdmin(api.handleAdminUpdateUser)(rec, adminRequest(http.MethodPut, "/api/admin/users/a1", `{"role":"member"}`, alice, map[string]string{"id": "a1"}))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("self-demotion allowed: %d", rec.Code)
 	}
@@ -354,59 +342,38 @@ func TestChangeOwnPassword(t *testing.T) {
 	}
 }
 
-func TestRoleForRecordMapsLegacyBooleans(t *testing.T) {
-	canEdit := true
-	noEdit := false
+// #7974: two roles. The one-off migration reads every older role, and a role-less record with the old flags, as
+// member (a role-less admin stays admin), and the next save persists it.
+func TestOldRolesMigrateToMember(t *testing.T) {
 	cases := []struct {
 		name string
 		rec  UserRecord
 		want string
 	}{
-		{"explicit role wins", UserRecord{Role: "editor", Admin: true}, UserRoleEditor},
-		{"admin", UserRecord{Admin: true}, UserRoleAdmin},
-		{"can_create", UserRecord{CanCreate: true}, UserRoleCreator},
-		{"can_edit", UserRecord{CanEdit: &canEdit}, UserRoleEditor},
-		{"neither", UserRecord{}, UserRoleViewer},
-		{"explicit no-edit", UserRecord{CanEdit: &noEdit}, UserRoleViewer},
-		{"create without edit maps to creator", UserRecord{CanCreate: true, CanEdit: &noEdit}, UserRoleCreator},
-		{"unknown role falls back", UserRecord{Role: "superuser", CanCreate: true}, UserRoleCreator},
+		{"admin", UserRecord{Role: "admin"}, UserRoleAdmin},
+		{"member", UserRecord{Role: "member"}, UserRoleMember},
+		{"creator", UserRecord{Role: "creator"}, UserRoleMember},
+		{"editor flagged admin", UserRecord{Role: "editor", Admin: true}, UserRoleMember},
+		{"viewer", UserRecord{Role: "viewer"}, UserRoleMember},
+		{"role-less admin flag", UserRecord{Admin: true}, UserRoleAdmin},
+		{"role-less, no flags", UserRecord{}, UserRoleMember},
 	}
 	for _, tc := range cases {
 		if got := roleForRecord(&tc.rec); got != tc.want {
 			t.Fatalf("%s: role=%s want %s", tc.name, got, tc.want)
 		}
 	}
-}
-
-func TestApplyRoleWriteStampsAndDualWrites(t *testing.T) {
-	rec := UserRecord{ID: "b2", Username: "bob"}
+	content := withMemoryUserDirectory(t, `{"users":[{"id":"v1","username":"vera","role":"member","products":[]},{"id":"a1","username":"alice","admin":true,"products":[]}]}`)
+	dir, err := readUserDirectoryFile()
+	if err != nil || saveUserDirectory(dir) != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !strings.Contains(*content, `"role": "member"`) || !strings.Contains(*content, `"role": "admin"`) || strings.Contains(*content, `"viewer"`) || strings.Contains(*content, `"admin": true`) {
+		t.Fatalf("migration not persisted: %s", *content)
+	}
 	role := "creator"
-	if err := applyRoleWrite(&rec, userWriteRequest{Role: &role}); err != nil {
-		t.Fatalf("role write: %v", err)
-	}
-	if rec.Role != UserRoleCreator || rec.Admin || !rec.CanCreate {
-		t.Fatalf("creator not stamped: %+v", rec)
-	}
-	if rec.CanEdit == nil || !*rec.CanEdit {
-		t.Fatalf("creator must dual-write can_edit: %+v", rec)
-	}
-	if acc := accessForRecord(&rec); !acc.CanCreate || !acc.CanEdit || acc.Admin {
-		t.Fatalf("creator access: %+v", acc)
-	}
-
-	bad := "superuser"
-	if err := applyRoleWrite(&rec, userWriteRequest{Role: &bad}); err == nil {
-		t.Fatal("invalid role was accepted")
-	}
-
-	// A legacy-boolean write clears the stamped role so the booleans win.
-	admin := false
-	create := false
-	if err := applyRoleWrite(&rec, userWriteRequest{Admin: &admin, CanCreate: &create}); err != nil {
-		t.Fatalf("legacy write: %v", err)
-	}
-	if rec.Role != "" || roleForRecord(&rec) != UserRoleEditor {
-		t.Fatalf("legacy write should clear role and map from booleans: %+v", rec)
+	if err := applyRoleWrite(&UserRecord{}, userWriteRequest{Role: &role}); err == nil {
+		t.Fatal("an old role was accepted on write")
 	}
 }
 
@@ -430,20 +397,20 @@ func TestAdminAddUserByEmail(t *testing.T) {
 		return rec, created, err
 	}
 
-	bobRec, created, err := add("bob@example.com", "bob@example.com", "viewer", []string{"code"})
+	bobRec, created, err := add("bob@example.com", "bob@example.com", "member", []string{"code"})
 	if err != nil || !created {
 		t.Fatalf("add by email: %v created=%v", err, created)
 	}
 	bob := viewOf(bobRec)
-	if !bob.Invited || bob.HasPassword || bob.Role != "viewer" || len(bob.Products) != 1 {
+	if !bob.Invited || bob.HasPassword || bob.Role != UserRoleMember || len(bob.Products) != 1 {
 		t.Fatalf("invited view: %+v", bob)
 	}
 
 	// SSO resolves the account by email, so an address belongs to one account.
-	if _, created, err := add("BOB@example.com", "bob2", "viewer", nil); err != nil || created {
+	if _, created, err := add("BOB@example.com", "bob2", "member", nil); err != nil || created {
 		t.Fatalf("duplicate email must return the existing account: created=%v err=%v", created, err)
 	}
-	if _, _, err := add("Carol <carol@example.com>", "carol", "viewer", nil); err == nil {
+	if _, _, err := add("Carol <carol@example.com>", "carol", "member", nil); err == nil {
 		t.Fatal("display-name email was accepted")
 	}
 	rec := httptest.NewRecorder()
@@ -473,7 +440,7 @@ func TestSSOFirstLoginNeverLinksByDisplayName(t *testing.T) {
 
 	// An invited person whose Google name equals the admin's username.
 	rec := ensureDirectoryUserForExternal("g-evil", &ExternalUser{ExternalID: "g-evil", Email: "evil@gmail.com", Username: "Boss", Provider: "supabase-google"})
-	if rec == nil || rec.ID != "inv1" || rec.Admin || rec.SSO == nil || rec.SSO.ExternalID != "g-evil" {
+	if rec == nil || rec.ID != "inv1" || roleForRecord(rec) != UserRoleMember || rec.SSO == nil || rec.SSO.ExternalID != "g-evil" {
 		t.Fatalf("the invited account was not the one linked: %+v", rec)
 	}
 
@@ -486,7 +453,7 @@ func TestSSOFirstLoginNeverLinksByDisplayName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if boss := dir.byID("adm"); boss == nil || !boss.Admin || boss.SSO == nil || boss.SSO.ExternalID != "g-boss" {
+	if boss := dir.byID("adm"); boss == nil || roleForRecord(boss) != UserRoleAdmin || boss.SSO == nil || boss.SSO.ExternalID != "g-boss" {
 		t.Fatalf("the admin's account changed: %+v", boss)
 	}
 	seen := map[string]bool{}

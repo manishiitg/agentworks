@@ -18,7 +18,7 @@ func TestExternalSignInAppsUsesAdminGuardsAndSealedStore(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	withMCPConnectionsRoot(t)
 	api, _ := newCodePrivacyFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"admin"},{"id":"other","username":"other","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"admin"},{"id":"other","username":"other","role":"member"}]}`)
 	api.logger = loggerv2.NewNoop()
 	api.mcpConfigPath = filepath.Join(t.TempDir(), "mcp.json")
 	if err := os.WriteFile(api.mcpConfigPath, []byte(`{"mcpServers":{"Slack":{"url":"https://mcp.slack.com/mcp","protocol":"http","oauth":{"auth_url":"https://slack.com/oauth/v2_user/authorize","token_url":"https://slack.com/api/oauth.v2.user.access","scopes":["chat:write","im:read","chat:write"]}}}}`), 0600); err != nil {

@@ -488,7 +488,7 @@ func macCrewOnlineCopy(t *testing.T, project string) {
 func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]}]}`)
 	activateTestAccounts(t, "other")
 	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
@@ -697,7 +697,7 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]}]}`)
 	activateTestAccounts(t, "other")
 	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
 		t.Fatal(err)

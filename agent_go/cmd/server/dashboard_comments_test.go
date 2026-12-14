@@ -222,7 +222,7 @@ func TestArtifactCommentsA1A2VisibilityAndTitlePrivacy(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AUTH_SECRET", "artifact-comments-a1a2-secret")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator","products":["work"]},{"id":"coowner","username":"coowner","role":"editor","products":["work"]},{"id":"viewer","username":"viewer","role":"viewer","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"coowner","username":"coowner","role":"member","products":["work"]},{"id":"viewer","username":"viewer","role":"member","products":["work"]}]}`)
 	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "coowner"); err != nil {
 		t.Fatal(err)
 	}

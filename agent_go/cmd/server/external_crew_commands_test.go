@@ -47,7 +47,7 @@ func newExternalCrewCommandFixture(t *testing.T, configure ...func(*gin.Engine))
 	t.Setenv("AGENTWORKS_PROJECT_SHARING", "on")
 	t.Setenv("AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL", "")
 	t.Setenv("WORKSPACE_API_TOKEN", "crew-command-test-token")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
 	owners := withProjectOwnerRegistry(t)
 	if err := owners.Register(projectOwnerRecord{Product: "work", Folder: "test-team", ProjectID: "team", OwnerID: "owner", Shared: true}); err != nil {
 		t.Fatal(err)
@@ -231,12 +231,10 @@ func TestExternalCrewMemorySkillsAndCommandsFollowRoles(t *testing.T) {
 	call(readOnlyToken, "skills", map[string]any{"crew_id": "team", "action": "commands_list"}, 200)
 	call(boundedToken, "skills", map[string]any{"crew_id": "team", "action": "commands_list"}, 403)
 	call(crewWriter("other"), "files", map[string]any{"action": "write", "crew_id": "team", "path": "shared/other/input.md", "content": "Input"}, 200)
-	for _, role := range []string{"viewer", "disabled", "no-product"} {
-		record := `{"id":"owner","role":"viewer","products":["work"]}`
-		if role == "disabled" {
-			record = `{"id":"owner","role":"editor","products":["work"],"disabled":true}`
-		} else if role == "no-product" {
-			record = `{"id":"owner","role":"editor","products":["code"]}`
+	for _, role := range []string{"disabled", "no-product"} {
+		record := `{"id":"owner","role":"member","products":["work"],"disabled":true}`
+		if role == "no-product" {
+			record = `{"id":"owner","role":"member","products":["code"]}`
 		}
 		withMemoryUserDirectory(t, `{"users":[`+record+`]}`)
 		for _, path := range []string{"MEMORY.md", "skills/review/SKILL.md"} {

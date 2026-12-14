@@ -849,7 +849,7 @@ func TestCrewTeamReadChatOwnChatHint(t *testing.T) {
 // teammates), keeps the sender's Pair revocable by the recipient, and exposes pending forks only to sender/recipient.
 func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"recipient","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"recipient","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
 	team := crewTeam{
 		RegistryVersion: 1,
 		ProjectID:       "team",

@@ -19,9 +19,9 @@ import (
 func TestTeamCollabSavedToBtwAndBoundariesAcceptance(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-riya","username":"riya","role":"creator","products":["work"]},
-		{"id":"u-priya","username":"priya","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-riya","username":"riya","role":"member","products":["work"]},
+		{"id":"u-priya","username":"priya","role":"member","products":["work"]}
 	]}`)
 
 	const (

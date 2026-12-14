@@ -105,15 +105,6 @@ func TestVaultActorCanManageRefusesNonOwnerAdminOnVaultConnection(t *testing.T) 
 		t.Fatal("Crew vault co-owner unexpectedly refused")
 	}
 
-	// Read-only account cannot manage even if listed in vault owners.
-	logBuf.Reset()
-	if api.vaultActorCanManage(ctx, "readonly", crewConn) {
-		t.Fatal("read-only account unexpectedly allowed to manage vault connection")
-	}
-	if !strings.Contains(logBuf.String(), "allowed=false reason=read_only_account") {
-		t.Fatalf("expected read_only_account log, got: %s", logBuf.String())
-	}
-
 	// Platform-level (non-vault) connections remain manageable by platform Vault admins only.
 	if !api.vaultActorCanManage(ctx, "admin", platformConn) {
 		t.Fatal("platform Vault admin unexpectedly refused on non-vault platform connection")

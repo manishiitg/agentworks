@@ -15,7 +15,7 @@ func TestUserAccessToolsPermissionsAndRevocation(t *testing.T) {
 	api := f.api
 	f.write(t, accessWorkspace+"/workflow.json", `{"id":"wf_shared","label":"Renewals","created_by":"a1","access":{"owners":["a1"],"readers":["c3"]}}`)
 	registerWorkflowOwner(accessWorkspace, "a1")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin"},{"id":"a1","username":"owner","email":"owner@example.com","role":"creator"},{"id":"c3","username":"reader","email":"reader@example.com","role":"viewer"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin"},{"id":"a1","username":"owner","email":"owner@example.com","role":"member"},{"id":"c3","username":"reader","email":"reader@example.com","role":"member"}]}`)
 	policy := workflowChatPolicy{Capabilities: map[string]bool{"user_management": true}}
 	register := func(id string) recordedTool {
 		t.Helper()
@@ -65,14 +65,14 @@ func TestUserAccessToolsPermissionsAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := addDirectoryUser(dir, "newreader@example.com", "newreader", "viewer", nil); err != nil {
+	if _, _, err := addDirectoryUser(dir, "newreader@example.com", "newreader", "member", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := saveUserDirectory(dir); err != nil {
 		t.Fatal(err)
 	}
-	output, err := admin.exec(ctx, map[string]interface{}{"action": "update_user", "user_id": userIDForUsername("newreader"), "can_create": true})
-	if err != nil || !strings.Contains(output, `"can_create":true`) {
+	output, err := admin.exec(ctx, map[string]interface{}{"action": "update_user", "user_id": userIDForUsername("newreader"), "role": "member", "disabled": true})
+	if err != nil || !strings.Contains(output, `"disabled":true`) {
 		t.Fatalf("account update: %v", err)
 	}
 	if output, err := admin.exec(ctx, map[string]interface{}{"action": "delete_user", "user_id": userIDForUsername("newreader")}); err != nil || !strings.Contains(output, `"status":"deleted"`) {
@@ -82,7 +82,7 @@ func TestUserAccessToolsPermissionsAndRevocation(t *testing.T) {
 	if _, err := admin.exec(ctx, map[string]interface{}{"action": "list_users"}); err == nil {
 		t.Fatal("demoted non-owner retained directory authority")
 	}
-	if _, err := admin.exec(ctx, map[string]interface{}{"action": "update_user", "user_id": userIDForUsername("newreader"), "can_create": false}); err == nil {
+	if _, err := admin.exec(ctx, map[string]interface{}{"action": "update_user", "user_id": userIDForUsername("newreader"), "disabled": false}); err == nil {
 		t.Fatal("demoted admin retained mutation authority")
 	}
 }
@@ -120,7 +120,7 @@ func TestAccessToolSharesSameDefaultDashboardAsShare(t *testing.T) {
 		t.Run(origin, func(t *testing.T) {
 			t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 			f := newExternalToolsFixture(t)
-			withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","email":"owner@example.com","role":"creator","products":["agentworks"]},{"id":"reader","username":"reader","email":"reader@example.com","role":"viewer","products":["agentworks"]}]}`)
+			withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","email":"owner@example.com","role":"member","products":["agentworks"]},{"id":"reader","username":"reader","email":"reader@example.com","role":"member","products":["agentworks"]}]}`)
 			ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
 			request := dashboards.Request{Root: "Workflow/invoices", Action: "list", Edit: true}
 			before, err := dashboardWorkspaceRequest(ctx, request)

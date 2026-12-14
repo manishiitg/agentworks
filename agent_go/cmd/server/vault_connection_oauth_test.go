@@ -308,7 +308,7 @@ func TestVaultConnectionOAuthAccountsAreIsolated(t *testing.T) {
 
 func TestVaultConnectionChatRechecksAdministratorAccess(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin","products":[]},{"id":"member","role":"creator","products":["mcp-gateway"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin","products":[]},{"id":"member","role":"member","products":["mcp-gateway"]}]}`)
 	api := &StreamingAPI{}
 	for _, user := range []string{"", "member", "unknown"} {
 		for _, op := range []string{"sign_in_connection", "connection_status", "sync_connection", "disconnect_connection"} {
@@ -317,7 +317,7 @@ func TestVaultConnectionChatRechecksAdministratorAccess(t *testing.T) {
 			}
 		}
 	}
-	*directory = `{"users":[{"id":"admin","role":"viewer","products":["mcp-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","role":"member","products":["mcp-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	if _, err := api.capLayerConnectionAccess(context.Background(), "admin", "sign_in_connection", json.RawMessage(`{"connection_id":"c-11111111"}`)); err == nil {
 		t.Fatal("revoked admin retained sign-in authority")

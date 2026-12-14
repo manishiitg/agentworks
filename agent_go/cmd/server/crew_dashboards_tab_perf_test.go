@@ -20,7 +20,7 @@ import (
 func TestCrewDashboardsTabMotionAndSidebarSkipSharedArtifacts(t *testing.T) {
 	logs := captureLogs(t)
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"member","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"member","role":"member","products":["work"]}]}`)
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: "team",
 		OwnerID:   "owner",

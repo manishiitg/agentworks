@@ -30,7 +30,7 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"teammate","username":"teammate","role":"editor","products":["work"]},{"id":"outsider","username":"outsider","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"teammate","username":"teammate","role":"member","products":["work"]},{"id":"outsider","username":"outsider","role":"member","products":["work"]}]}`)
 
 	// Register two server-side online projects owned by "owner":
 	// online-ops is linked to the Team; unlinked-ops is NOT linked.

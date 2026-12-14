@@ -87,9 +87,8 @@ func userProductAccessForClaims(claims *UserClaims) (UserProductAccess, bool) {
 
 // userProductPolicy is the one answer to "which products may this identity
 // open". The user directory wins when it knows the identity (see
-// accessForRecord: admins and members with no list are unrestricted, a
-// read-only account with no list gets NONE, an explicit list restricts to
-// it). Otherwise the legacy config/user-product-access.json applies, where
+// accessForRecord: admins and members with no list are unrestricted, an
+// explicit list restricts a member to it). Otherwise the legacy config/user-product-access.json applies, where
 // an absent entry or empty list means unrestricted. restricted=false means
 // "all products"; restricted=true with an empty list means "no products".
 func userProductPolicy(userID, username, email string) (products []string, restricted bool) {
@@ -184,9 +183,8 @@ func assignableUserProducts() []string {
 }
 
 // productAvailableToAll provides a deployment-owned baseline product set.
-// It is useful for a product backed entirely by per-user storage: even a
-// read-only AgentWorks account can use that product without gaining permission
-// to create or edit shared workflows.
+// It is useful for a product backed entirely by per-user storage: a member
+// narrowed to other products still uses it.
 func productAvailableToAll(product string) bool {
 	for _, candidate := range strings.Split(os.Getenv("AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL"), ",") {
 		if strings.EqualFold(strings.TrimSpace(candidate), strings.TrimSpace(product)) {
@@ -321,7 +319,8 @@ func productAccessResponseFields(claims *UserClaims) map[string]interface{} {
 		}
 		if !access.Admin && strings.TrimSpace(os.Getenv("AGENTWORKS_ADMIN_ONLY_PRODUCT_SURFACES")) != "" {
 			if !restricted {
-				products = knownProductIDs()
+				// Shared services are everyone's, also for an account with no product list.
+				products = appendProductsAvailableToAll(knownProductIDs())
 			}
 			products = filterAdminOnlyProducts(products)
 			restricted = true

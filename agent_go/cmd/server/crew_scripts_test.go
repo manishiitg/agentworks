@@ -42,7 +42,7 @@ func TestCrewScriptSourceUsesParentAuthorityAndReferencesStayInCrew(t *testing.T
 	resetCrewOwnerCache()
 	t.Cleanup(resetCrewOwnerCache)
 	t.Setenv("AUTH_SECRET", "crew-script-test-auth-secret-01234567890123456789")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"},{"id":"runner","username":"runner","role":"creator"}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"runner","username":"runner","role":"member"}]}`)
 	for _, record := range []projectOwnerRecord{{Product: "work", Folder: "lab", ProjectID: "crew-lab", OwnerID: "owner", Shared: true, Private: true, AudienceConfigured: true, RunPeople: []string{"runner"}}, {Product: "work", Folder: "other", ProjectID: "crew-other", OwnerID: "owner", Shared: true, Private: true, AudienceConfigured: true}} {
 		if err := defaultProjectOwners().Register(record); err != nil {
 			t.Fatal(err)
@@ -261,9 +261,9 @@ sys.exit(1)
 	// PLAT-746-265 / PR498: ownership alone cannot restore revoked account rights.
 	originalDirectory := *directory
 	for _, record := range []string{
-		`{"id":"owner","username":"owner","role":"viewer"}`,
-		`{"id":"owner","username":"owner","role":"creator","disabled":true}`,
-		`{"id":"owner","username":"owner","role":"creator","products":["agentworks"]}`,
+		`{"id":"owner","username":"owner","role":"member"}`,
+		`{"id":"owner","username":"owner","role":"member","disabled":true}`,
+		`{"id":"owner","username":"owner","role":"member","products":["agentworks"]}`,
 	} {
 		*directory = `{"users":[` + record + `]}`
 		invalidateUserDirectoryCache()

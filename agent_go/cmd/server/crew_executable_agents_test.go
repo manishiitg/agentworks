@@ -158,7 +158,7 @@ func TestCrewExecutableAgentConfigurationCannotCrossCrewOrImportChatHistory(t *t
 	}
 	configure("manage_webhooks", map[string]interface{}{"action": "delete", "id": hook.ID})
 	originalDirectory := *directory
-	*directory = `{"users":[{"id":"owner","username":"owner","role":"viewer"},{"id":"stranger","username":"stranger","can_create":true}]}`
+	*directory = `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"stranger","username":"stranger","can_create":true}]}`
 	invalidateUserDirectoryCache()
 	for _, action := range []string{"create", "write", "edit"} {
 		if _, err := edit(ctx, map[string]interface{}{"action": action, "workspace_path": child.Root, "file": "code/report/main.py", "content": "denied"}); err == nil || !strings.Contains(err.Error(), "account cannot edit") {

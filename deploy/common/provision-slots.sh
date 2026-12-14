@@ -469,9 +469,9 @@ PY
 # never creates an account. The account is created by the server's own `add-user` command with the
 # service environment, so it has the same shape as one made in the Users panel.
 cmd_adduser() {
-  local email="${1:-}" role="${2:-editor}" products="${3:-code}"
-  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "usage: adduser <email> [admin|creator|editor|viewer] [products]" >&2; exit 2; }
-  [[ "$role" =~ ^(admin|creator|editor|viewer)$ ]] || { echo "role must be admin, creator, editor or viewer" >&2; exit 2; }
+  local email="${1:-}" role="${2:-member}" products="${3:-code}"
+  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "usage: adduser <email> [admin|member] [products]" >&2; exit 2; }
+  [[ "$role" =~ ^(admin|member)$ ]] || { echo "role must be admin or member" >&2; exit 2; }
   [[ "$products" =~ ^[a-z0-9_,-]+$ ]] || { echo "products must be a comma-separated list like code" >&2; exit 2; }
   [[ -x "$HOME_DIR/current/bin/$PRODUCT-agent" ]] || { echo "No $PRODUCT-agent in $HOME_DIR/current/bin." >&2; exit 1; }
   local out id

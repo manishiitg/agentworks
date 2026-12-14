@@ -14,7 +14,7 @@ const codeReviewDirectory = `{"users":[
 	{"id":"owner","username":"owner","can_create":true},
 	{"id":"other","username":"other","can_create":true},
 	{"id":"boss","username":"boss","admin":true,"can_create":true},
-	{"id":"rev","username":"rev","role":"viewer","crew_reviewer":true}]}`
+	{"id":"rev","username":"rev","role":"member","crew_reviewer":true}]}`
 
 func codeReviewCall(api *StreamingAPI, claims *UserClaims, name string, args map[string]any) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]any{"name": name, "arguments": args})

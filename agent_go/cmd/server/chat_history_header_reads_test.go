@@ -19,7 +19,7 @@ func TestChatHistoryRuntimeAndSnapshotsUseHeaderOnlyWithoutReadingLog(t *testing
 	priorDocs := viper.Get("docs-dir")
 	viper.Set("docs-dir", docs)
 	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
 
 	const root = "Workflow/example"
 	const session = "header-only-meta-test"

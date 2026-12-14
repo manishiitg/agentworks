@@ -448,7 +448,7 @@ func TestCrewPanelNoticeAdmissionAvoidsRuntimeExpansionAndKeepsCurrentAccess(t *
 	if !f.api.crewPanelNoticeAllowed(t.Context(), owner, notice) {
 		t.Fatal("restored metadata remained refused")
 	}
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"],"disabled":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"],"disabled":true}]}`)
 	if f.api.crewPanelNoticeAllowed(t.Context(), owner, notice) {
 		t.Fatal("disabled account received Crew notice")
 	}

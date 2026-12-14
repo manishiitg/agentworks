@@ -48,7 +48,7 @@ func TestReportRunMCPSessionScope(t *testing.T) {
 // PLAT-746: current Crew roots use registry ownership/sharing, not retired personal paths (8106ccb9de).
 func TestReportRunCrewAccess(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"reader","role":"editor","products":["work"]},{"id":"outsider","role":"editor","products":["agentworks"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"reader","role":"member","products":["work"]},{"id":"outsider","role":"member","products":["agentworks"]}]}`)
 	post := func(user, root string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", reportPreviewAPIPrefix+"run", strings.NewReader(`{"workspace":"`+root+`","path":"code/x.py"}`))
 		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))

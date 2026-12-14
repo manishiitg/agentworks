@@ -12,8 +12,8 @@ import (
 func TestWorkflowManifestBlockedWriteForNonOwner(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"alice","username":"alice","role":"creator"},
-		{"id":"bob","username":"bob","role":"editor","products":["agentworks"]}]}`)
+		{"id":"alice","username":"alice","role":"member"},
+		{"id":"bob","username":"bob","role":"member","products":["agentworks"]}]}`)
 	shared, _ := json.Marshal(WorkflowManifest{ID: "shared", Label: "Shared", Access: &WorkflowAccess{Owners: []string{"alice"}, Readers: []string{"bob"}}})
 	workspace := &mockWorkspaceAPI{files: map[string]string{manifestPath("Workflow/shared"): string(shared)}}
 	host := httptest.NewServer(workspace)

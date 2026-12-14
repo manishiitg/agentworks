@@ -176,7 +176,7 @@ func TestRegisterAgentProfileToolsDeclaresResolvedPublicNameToGate(t *testing.T)
 		t.Fatalf("register Work profile runtime: %v", err)
 	}
 	profile := workproduct.BuiltinAgentProfile()
-	withMemoryUserDirectory(t, `{"users":[{"id":"user-1","role":"creator","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"user-1","role":"member","products":["work"]}]}`)
 	resolved := &resolvedAgentProfile{Definition: profile, ToolCallerClaims: &UserClaims{UserID: "user-1"}}
 	gate := newProductToolGate(resolved)
 	registrar := &gateRecordingRegistrar{gate: gate}

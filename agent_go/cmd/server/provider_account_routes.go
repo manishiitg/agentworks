@@ -1039,13 +1039,12 @@ func (api *StreamingAPI) handleProviderShareTargets(w http.ResponseWriter, r *ht
 	}
 	// People: the same list every signed-in user already sees in the
 	// workflow and Code share dialogs (/api/users/directory: enabled
-	// accounts), minus read-only accounts unless the caller is an admin.
+	// accounts).
 	people := []target{}
-	admin := currentUserIsAdmin(r)
 	if dir, err := loadUserDirectory(); err == nil && dir != nil {
 		for i := range dir.Users {
 			rec := dir.Users[i]
-			if rec.Disabled || (!admin && roleForRecord(&rec) == UserRoleViewer) {
+			if rec.Disabled {
 				continue
 			}
 			// The caller is listed too, marked self: sharing your own account

@@ -27,7 +27,7 @@ func personVaultActive(person string) bool {
 	}
 	claims := &UserClaims{UserID: person}
 	access := userAccessForClaims(claims)
-	return person != "" && !access.Disabled && userAllowedProduct(claims, "mcp-gateway") && workflowAccessForClaims(claims) != WorkflowAccessRead
+	return person != "" && !access.Disabled && userAllowedProduct(claims, "mcp-gateway")
 }
 
 // vaultOwnerOf reports whether person owns vaultID, according to the Vault service.
@@ -60,10 +60,6 @@ func (api *StreamingAPI) vaultActorCanManage(ctx context.Context, person, connec
 			return true
 		}
 		log.Printf("[VAULT] event=manage_check person=%s connection=%s vault=platform allowed=false reason=not_vault_admin", logUsernameForUserID(person), connectionID)
-		return false
-	}
-	if workflowAccessForClaims(&UserClaims{UserID: person}) == WorkflowAccessRead {
-		log.Printf("[VAULT] event=manage_check person=%s connection=%s vault=%s allowed=false reason=read_only_account", logUsernameForUserID(person), connectionID, c.VaultID)
 		return false
 	}
 	if vaultOwnerOf(ctx, person, c.VaultID) {

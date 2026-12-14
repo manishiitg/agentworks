@@ -141,7 +141,7 @@ func TestDashboardShareKeepsAuthoredPageAndRefreshesStandardPage(t *testing.T) {
 // disabled account gets nothing. Without it a stranger has none (no change).
 func TestWorkflowRunEveryoneGivesReaderOnlyWhenTheOwnerSharedIt(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"stranger","username":"stranger","products":["agentworks"]},{"id":"nolicense","username":"nolicense"},{"id":"gone","username":"gone","disabled":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"stranger","username":"stranger","products":["agentworks"]},{"id":"nolicense","username":"nolicense","products":["work"]},{"id":"gone","username":"gone","disabled":true}]}`)
 	m := NewWorkflowManifest("Shared run")
 	m.CreatedBy = "owner"
 	m.Access = &WorkflowAccess{Owners: []string{"owner"}}
@@ -210,7 +210,7 @@ func TestDashboardShareRequiresMainOwnerNotCoOwner(t *testing.T) {
 	if err := defaultProjectOwners().SetPrivate("work", "test-team", true); err != nil {
 		t.Fatal(err)
 	}
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"member","role":"editor","products":["work"]},{"id":"guest","email":"guest@example.com","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"member","role":"member","products":["work"]},{"id":"guest","email":"guest@example.com","role":"member","products":["work"]}]}`)
 	joinCrewTeam(t, "test-team", "member")
 	member := &UserClaims{UserID: "member", Username: "member"}
 	ref, ok := resolveCrewPath(context.Background(), "member", externalCommandCrewRoot)

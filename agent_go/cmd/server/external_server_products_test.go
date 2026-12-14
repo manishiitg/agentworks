@@ -21,7 +21,7 @@ func TestExternalServerProductManagementAuthority(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("AGENT_PRODUCTS", "llm-gateway,work")
 	t.Setenv("AGENTWORKS_ENABLED_PRODUCT_SURFACES", "llm-gateway,work")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","email":"admin@example.com","role":"admin","products":["llm-gateway"]},{"id":"member","role":"creator","products":["llm-gateway"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","email":"admin@example.com","role":"admin","products":["llm-gateway"]},{"id":"member","role":"member","products":["llm-gateway"]}]}`)
 	calls := 0
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/admin/users/sync" {
@@ -131,7 +131,7 @@ func TestExternalServerProductManagementAuthority(t *testing.T) {
 	if w := call(admin, args); w.Code != 503 || calls != 2 {
 		t.Fatal("unaudited management forwarded", w.Code, calls)
 	}
-	*directory = `{"users":[{"id":"admin","role":"viewer","products":["llm-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","role":"member","products":["llm-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	if w := call(admin, args); w.Code != 403 || calls != 2 {
 		t.Fatal("revoked role retained", w.Code, calls)

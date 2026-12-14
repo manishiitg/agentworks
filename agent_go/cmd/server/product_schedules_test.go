@@ -115,7 +115,6 @@ func TestUsersWithProductFollowsDirectoryAccess(t *testing.T) {
 		{"id":"admin1","username":"admin","admin":true,"can_create":true,"products":[]},
 		{"id":"member1","username":"m","can_create":true,"products":[]},
 		{"id":"scoped1","username":"s","can_create":true,"products":["finance"]},
-		{"id":"reader1","username":"r","can_create":false,"products":[]},
 		{"id":"off1","username":"o","admin":true,"disabled":true}
 	]}`)
 	got := usersWithProduct("example-product")

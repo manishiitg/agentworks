@@ -71,9 +71,9 @@ func TestTeammateBtwToolGuardRefusesAllTools(t *testing.T) {
 func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-priya","username":"priya","role":"creator","products":["work"]},
-		{"id":"u-outsider","username":"outsider","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-priya","username":"priya","role":"member","products":["work"]},
+		{"id":"u-outsider","username":"outsider","role":"member","products":["work"]}
 	]}`)
 
 	const project = "proj-btw-test"
@@ -214,8 +214,8 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 func TestTeammateBtwMacOfflineRefusesWithoutEscalation(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"owner","username":"owner","role":"creator","products":["work"]},
-		{"id":"u-priya","username":"priya","role":"creator","products":["work"]}
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-priya","username":"priya","role":"member","products":["work"]}
 	]}`)
 
 	const project = "proj-btw-mac-offline"

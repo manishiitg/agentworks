@@ -56,7 +56,7 @@ func workspaceSkillRoute(write bool, handler http.HandlerFunc) http.HandlerFunc 
 			return
 		}
 		if write && workflowAccessForClaims(claims) == WorkflowAccessRead {
-			http.Error(w, "read-only accounts cannot change workspace skills", http.StatusForbidden)
+			http.Error(w, "this connection cannot change workspace skills; sign in to your own account to change them", http.StatusForbidden)
 			return
 		}
 		// The panels send folder paths with a trailing slash ("Workflow/<name>/"); that names the same workspace. Every

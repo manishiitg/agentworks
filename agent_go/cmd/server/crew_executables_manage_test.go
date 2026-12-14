@@ -116,33 +116,6 @@ func TestCrewWorkflowRenameAndDeleteStayInsideTheCrew(t *testing.T) {
 	}
 }
 
-// Rename and delete need the same edit access as creating a workflow.
-func TestCrewWorkflowRenameAndDeleteNeedEditAccess(t *testing.T) {
-	// Local mode first: the setup saves the mode's default browser, and local mode refuses the server's (#3324).
-	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
-	svc, _, ctx := newCrewCreationTestEnv(t)
-	t.Setenv("AGENT_PRODUCTS", "work,agentworks")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
-	crew, err := svc.CreateCrewProject(ctx, CreateCrewRequest{UserID: "owner", WorkflowPath: "Workflow/build", Title: "Reports", Purpose: "Run reports", IdempotencyKey: "edit-access"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := &StreamingAPI{projectActions: svc}
-	workflow := createCrewWorkflowForTest(t, api, ctx, crew.CrewID, "Daily report")
-
-	*directory = `{"users":[{"id":"owner","username":"owner","role":"viewer"}]}`
-	invalidateUserDirectoryCache()
-	if w := crewWorkflowRequest(api, ctx, http.MethodPatch, crew.CrewID, "", `{"id":"`+workflow.ID+`","name":"Renamed"}`); w.Code != http.StatusForbidden {
-		t.Errorf("demoted owner rename: HTTP%d %s, want 403", w.Code, w.Body)
-	}
-	if w := crewWorkflowRequest(api, ctx, http.MethodDelete, crew.CrewID, "&id="+workflow.ID, ""); w.Code != http.StatusForbidden {
-		t.Errorf("demoted owner delete: HTTP%d %s, want 403", w.Code, w.Body)
-	}
-	if found, err := findCrewExecutableByID(workflow.ID); err != nil || found == nil {
-		t.Fatalf("a refused delete must keep the workflow: %v", err)
-	}
-}
-
 // Removing a workflow frees the Crew's one workflow slot, and only for that workflow.
 func TestRemoveCrewExecutableBindingRemovesOnlyThatWorkflow(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())

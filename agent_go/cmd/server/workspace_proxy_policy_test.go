@@ -20,8 +20,8 @@ func TestWorkspaceProxyPolicy(t *testing.T) {
 	registerTestCrew(t, "test-crew", "alice", false)
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"root","username":"root","role":"admin"},
-		{"id":"alice","username":"alice","role":"creator"},
-		{"id":"bob","username":"bob","role":"editor","products":["agentworks"]}]}`)
+		{"id":"alice","username":"alice","role":"member"},
+		{"id":"bob","username":"bob","role":"member","products":["agentworks"]}]}`)
 	private, _ := json.Marshal(WorkflowManifest{ID: "private", Label: "Private", Access: &WorkflowAccess{Owners: []string{"alice"}}})
 	shared, _ := json.Marshal(WorkflowManifest{ID: "shared", Label: "Shared", Access: &WorkflowAccess{Owners: []string{"alice"}}, Team: &WorkflowTeam{LeaderID: "alice", Revision: 1, Contributors: []WorkflowContributor{{UserID: "bob", Run: true}}}})
 	workspace := &mockWorkspaceAPI{files: map[string]string{
@@ -113,8 +113,8 @@ func TestWorkspaceProxyPolicy(t *testing.T) {
 func TestWorkflowRoutesCheckTheNamedWorkflow(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
-		{"id":"alice","username":"alice","role":"creator"},
-		{"id":"bob","username":"bob","role":"editor","products":["agentworks"]}]}`)
+		{"id":"alice","username":"alice","role":"member"},
+		{"id":"bob","username":"bob","role":"member","products":["agentworks"]}]}`)
 	private, _ := json.Marshal(WorkflowManifest{ID: "private", Label: "Private", Access: &WorkflowAccess{Owners: []string{"alice"}}})
 	shared, _ := json.Marshal(WorkflowManifest{ID: "shared", Label: "Shared", Access: &WorkflowAccess{Owners: []string{"alice"}}, Team: &WorkflowTeam{LeaderID: "alice", Revision: 1, Contributors: []WorkflowContributor{{UserID: "bob", Run: true}}}})
 	workspace := &mockWorkspaceAPI{files: map[string]string{

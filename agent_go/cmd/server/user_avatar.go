@@ -235,7 +235,7 @@ func saveOwnAvatar(user, username, email string, next *userAvatar, stamp string)
 			log.Printf("[PROFILE_AVATAR] user=%q action=refused reason=unregistered_account", user)
 			return 409, "Sign in to a registered account to change your picture."
 		}
-		dir.Users = append(dir.Users, UserRecord{ID: user, Username: username, Email: email, Admin: true, CanCreate: true, Role: UserRoleAdmin, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+		dir.Users = append(dir.Users, UserRecord{ID: user, Username: username, Email: email, Role: UserRoleAdmin, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
 		rec = &dir.Users[len(dir.Users)-1]
 	}
 	rec.Avatar, rec.AvatarUpdatedAt = next, stamp

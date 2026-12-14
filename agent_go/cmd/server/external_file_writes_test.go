@@ -63,12 +63,11 @@ func TestExternalWritesRequireScopeLiveRoleAndWorkflowGrant(t *testing.T) {
 	f := newExternalToolsFixture(t)
 	t.Setenv("AGENTWORKS_MCP_BUILDER_ENABLED", "true")
 	withMemoryUserDirectory(t, `{"users":[
- {"id":"owner","username":"owner","role":"creator","products":["agentworks"]},
- {"id":"reader","username":"reader","role":"editor","products":["agentworks"]},
- {"id":"readonly-owner","username":"readonly-owner","role":"viewer","products":["agentworks"]},
- {"id":"disabled","username":"disabled","role":"creator","disabled":true,"products":["agentworks"]},
- {"id":"outsider","username":"outsider","role":"creator","products":["agentworks"]}]}`)
-	f.write(t, "Workflow/invoices/workflow.json", `{"id":"invoices","access":{"owners":["owner","readonly-owner","disabled"],"readers":["reader"]}}`)
+ {"id":"owner","username":"owner","role":"member","products":["agentworks"]},
+ {"id":"reader","username":"reader","role":"member","products":["agentworks"]},
+ {"id":"disabled","username":"disabled","role":"member","disabled":true,"products":["agentworks"]},
+ {"id":"outsider","username":"outsider","role":"member","products":["agentworks"]}]}`)
+	f.write(t, "Workflow/invoices/workflow.json", `{"id":"invoices","access":{"owners":["owner","disabled"],"readers":["reader"]}}`)
 	for _, tc := range []struct {
 		user   string
 		scopes []string
@@ -78,7 +77,6 @@ func TestExternalWritesRequireScopeLiveRoleAndWorkflowGrant(t *testing.T) {
 		{"owner", []string{"workflows:read", "files:read"}, []string{"invoices"}, 403},
 		{"owner", []string{"workflows:read", "files:read", "files:write"}, []string{"invoices"}, 403},
 		{"reader", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 403},
-		{"readonly-owner", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 403},
 		{"disabled", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 403},
 		{"outsider", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 404},
 		{"owner", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"secret"}, 404},

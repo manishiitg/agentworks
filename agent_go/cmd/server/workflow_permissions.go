@@ -43,22 +43,15 @@ func workflowAccessForClaims(claims *UserClaims) WorkflowAccessLevel {
 }
 
 func workflowAccessForIdentity(userID, username, email string) WorkflowAccessLevel {
-	// The user directory (config/users.json) is authoritative for anyone it
-	// knows: an admin is owner, a creator or editor is write, and a viewer
-	// is read. Creation is intentionally separate so an editor can own an
-	// assigned workflow without creating new ones.
-	// Unknown identities retain the account capability floor below. Per-item
-	// access still comes from workflow owners, editors and sharing.
+	// The user directory is authoritative for anyone it knows: an admin is
+	// owner and a member is write. Unknown identities retain the account
+	// capability floor below. Per-item access still comes from workflow
+	// owners and sharing.
 	if rec := directoryUserFor(userID, username, email); rec != nil {
-		acc := accessForRecord(rec)
-		switch {
-		case acc.Admin:
+		if accessForRecord(rec).Admin {
 			return WorkflowAccessOwner
-		case acc.CanEdit:
-			return WorkflowAccessWrite
-		default:
-			return WorkflowAccessRead
 		}
+		return WorkflowAccessWrite
 	}
 	// An identity outside an existing directory is not the deployment owner.
 	if userDirectoryHasUsers() {
@@ -98,8 +91,9 @@ func userInfoWithWorkflowPermissions(info UserInfo) UserInfo {
 		info.AllowedWorkflowIDs = productAccess.WorkflowIDs
 	}
 	if rec := directoryUserFor(info.ID, info.Username, info.Email); rec != nil {
-		info.IsAdmin = rec.Admin
-		info.CanCreate = rec.Admin || rec.CanCreate
+		acc := accessForRecord(rec)
+		info.IsAdmin = acc.Admin
+		info.CanCreate = acc.CanCreate
 		info.IsCrewReviewer = rec.CrewReviewer && !rec.Disabled
 		info.IsVaultReader = rec.VaultReader && !rec.Disabled
 	} else {

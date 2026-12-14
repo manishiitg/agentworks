@@ -23,7 +23,7 @@ import (
 
 func TestExternalVaultCatalogScopeAndLiveRole(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin"},{"id":"member","role":"creator","products":["mcp-gateway"]}]}`)
+	directory := withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin"},{"id":"member","role":"member","products":["mcp-gateway"]}]}`)
 	catalog, err := externalTools()
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestExternalVaultCatalogScopeAndLiveRole(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("global operation tried workflow resolution: %d %s", w.Code, w.Body)
 	}
-	*directory = `{"users":[{"id":"admin","role":"viewer","products":["mcp-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","role":"member","products":["mcp-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	w = request("vault", map[string]any{"action": "shared_secrets"})
 	if w.Code != 403 {
@@ -150,7 +150,7 @@ func TestExternalVaultLocalAndOAuthScope(t *testing.T) {
 		t.Fatalf("Vault-only token requires workflow bounds: %v", err)
 	}
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin"},{"id":"member","role":"viewer","products":["mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin"},{"id":"member","role":"member","products":["mcp-gateway"]}]}`)
 	for _, tc := range []struct {
 		user string
 		want int
@@ -197,7 +197,7 @@ func TestExternalVaultThroughMainMCPDiscoveryAndInvocation(t *testing.T) {
 	if !strings.Contains(raw, "TEST_KEY") || strings.Contains(raw, "dummy-value-must-not-appear") {
 		t.Fatalf("secret projection: %s", raw)
 	}
-	*directory = `{"users":[{"id":"admin","role":"viewer","products":["mcp-gateway"]}]}`
+	*directory = `{"users":[{"id":"admin","role":"member","products":["mcp-gateway"]}]}`
 	invalidateUserDirectoryCache()
 	cli = reconnectAfterCatalogChange(t, ctx, cli, srv.URL)
 	result = callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": "vault", "arguments": map[string]any{"action": "shared_secrets"}})
@@ -209,7 +209,7 @@ func TestExternalVaultThroughMainMCPDiscoveryAndInvocation(t *testing.T) {
 // it reaches the service; tools with no read operation are not offered.
 func TestVaultReadLevelReadsButNeverChanges(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin"},{"id":"auditor","role":"viewer","products":["mcp-gateway"],"vault_reader":true},{"id":"member","role":"viewer","products":["mcp-gateway"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","role":"admin"},{"id":"auditor","role":"member","products":["mcp-gateway"],"vault_reader":true},{"id":"member","role":"member","products":["mcp-gateway"]}]}`)
 	api := &StreamingAPI{}
 	call := func(claims *UserClaims, name string, args map[string]any) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(map[string]any{"name": name, "arguments": args})
@@ -238,19 +238,6 @@ func TestVaultReadLevelReadsButNeverChanges(t *testing.T) {
 	}
 	if !externalTokenAllows(token("admin", "vault:manage"), externalTool{Name: "mutate_vault_db"}) {
 		t.Fatal("manager lost manage tools")
-	}
-}
-
-// A Run account cannot manage Vaults through the direct settings routes.
-// The retired Code-only product is now Crew and is not a separate access role.
-func TestRunOnlyAccountCannotManageVaults(t *testing.T) {
-	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"coder","role":"viewer","products":["work"]}]}`)
-	api := &StreamingAPI{}
-	w := httptest.NewRecorder()
-	api.handleMyVaultsOp(w, adminRequest("POST", "/api/my-vaults/op", `{"operation":"laptops"}`, &UserClaims{UserID: "coder"}, nil))
-	if w.Code != 403 {
-		t.Fatalf("Run-only direct Vault request: %d %s", w.Code, w.Body)
 	}
 }
 

@@ -34,7 +34,7 @@ func TestPublicNetworkSignupAndConsent(t *testing.T) {
 		t.Fatalf("registration: %d", got)
 	}
 	rec := validateDirectoryCredentials("person", "test-password-long-enough")
-	if rec == nil || rec.Admin || rec.CanCreate || rec.Email != "" || !slices.Equal(rec.Products, []string{"bullpen"}) {
+	if rec == nil || roleForRecord(rec) != UserRoleMember || rec.Email != "" || !slices.Equal(rec.Products, []string{"bullpen"}) {
 		t.Fatalf("unexpected public account: %+v", rec)
 	}
 	if got := register(`{"username":"person","password":"another-long-password"}`); got != 409 {
@@ -46,7 +46,7 @@ func TestPublicNetworkSignupAndConsent(t *testing.T) {
 	}
 	ext.EmailVerified = true
 	google := ensureDirectoryUserForExternal(ext.ExternalID, ext)
-	if google == nil || google.Admin || isConfiguredAdmin(google) || google.CanCreate || google.ID == rec.ID || strings.Contains(google.Username, "@") {
+	if google == nil || roleForRecord(google) != UserRoleMember || isConfiguredAdmin(google) || google.ID == rec.ID || strings.Contains(google.Username, "@") {
 		t.Fatal("Google display name granted account authority")
 	}
 

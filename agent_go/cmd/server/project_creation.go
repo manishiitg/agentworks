@@ -28,8 +28,8 @@ func projectCreationGate(claims *UserClaims, profileID string) (int, string) {
 
 // projectLinkGate admits the server copy made when someone starts a Team for their own Mac project (#7308): the link
 // the Team needs, not a new project of their choosing. It keeps every check of projectCreationGate (signed in, the
-// product, not disabled, may edit, the connection's token) except the account's create permission, so an editor
-// can start a Team without being allowed to create ordinary projects. reason names the check that refused.
+// product, not disabled, may edit, the connection's token) except the account's create permission, so a member an
+// admin kept from creating in the product can still start a Team. reason names the check that refused.
 func projectLinkGate(claims *UserClaims, profileID string) (status int, message, reason string) {
 	return projectGate(claims, profileID, false)
 }

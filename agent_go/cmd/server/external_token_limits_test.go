@@ -21,7 +21,7 @@ func TestTokenLimitToolsAdminSetsReviewerReadsOthersRefused(t *testing.T) {
 	api, mock := newCodeAdminFixture(t, true)
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"boss","username":"boss","admin":true,"can_create":true},
-		{"id":"rev","username":"rev","role":"viewer","crew_reviewer":true},
+		{"id":"rev","username":"rev","role":"member","crew_reviewer":true},
 		{"id":"tl-alice","username":"tl-alice","email":"alice@example.com","can_create":true}]}`)
 	ledger, err := costledger.NewSQLiteLedger(filepath.Join(t.TempDir(), "costs.sqlite"))
 	if err != nil {
@@ -135,7 +135,7 @@ func TestAllowedModelsPersonOverrideDecidesTheTurnModel(t *testing.T) {
 	api, mock := newCodeAdminFixture(t, true)
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"boss","username":"boss","admin":true,"can_create":true},
-		{"id":"rev","username":"rev","role":"viewer","crew_reviewer":true},
+		{"id":"rev","username":"rev","role":"member","crew_reviewer":true},
 		{"id":"am-alice","username":"am-alice","email":"am-alice@example.com","can_create":true},
 		{"id":"am-bob","username":"am-bob","can_create":true}]}`)
 	ids := providerModelIDs("codex-cli")

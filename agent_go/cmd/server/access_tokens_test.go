@@ -26,7 +26,7 @@ func tokenTestSetup(t *testing.T) *StreamingAPI {
 func TestKnowledgebaseTokenToolAdmission(t *testing.T) {
 	tokenTestSetup(t)
 	t.Setenv("AGENT_PRODUCTS", "knowledgebase")
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","admin":true},{"id":"priya","username":"priya","role":"viewer","products":["knowledgebase"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","admin":true},{"id":"priya","username":"priya","role":"member","products":["knowledgebase"]}]}`)
 	read := &UserClaims{UserID: "owner", AccessToken: &accesstokens.Token{Scopes: []string{"knowledgebase:read"}}}
 	write := &UserClaims{UserID: "priya", AccessToken: &accesstokens.Token{Scopes: []string{"knowledgebase:read", "knowledgebase:write"}}}
 	workflow := &UserClaims{UserID: "owner", AccessToken: &accesstokens.Token{Scopes: []string{"workflows:read", "files:read"}, AllWorkflows: true}}
@@ -55,7 +55,7 @@ func TestKnowledgebaseTokenHTTPScopesServiceIdentityAndRevocation(t *testing.T) 
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENT_PRODUCTS", "knowledgebase")
 	t.Setenv("AGENTWORKS_KNOWLEDGEBASE_ROOT", filepath.Join(t.TempDir(), "knowledgebase"))
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","admin":true},{"id":"priya","username":"priya","role":"viewer","products":["knowledgebase"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","admin":true},{"id":"priya","username":"priya","role":"member","products":["knowledgebase"]}]}`)
 	service, err := knowledgebaseService()
 	if err != nil {
 		t.Fatal(err)

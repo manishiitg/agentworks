@@ -76,8 +76,6 @@ func saveOwnExperienceMode(user, username, email, mode string) (int, string) {
 			ID:        user,
 			Username:  username,
 			Email:     email,
-			Admin:     true,
-			CanCreate: true,
 			Role:      UserRoleAdmin,
 			CreatedAt: now,
 			UpdatedAt: now,

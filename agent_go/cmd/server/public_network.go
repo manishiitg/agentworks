@@ -141,7 +141,7 @@ func (api *StreamingAPI) registerPublicNetworkUser(w http.ResponseWriter, r *htt
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	// Password sign-up does not claim an unverified email or link an SSO identity.
-	rec := UserRecord{ID: uuid.NewString(), Username: name, PasswordHash: hash, Products: []string{"bullpen"}, CreatedAt: now, UpdatedAt: now}
+	rec := UserRecord{ID: uuid.NewString(), Username: name, PasswordHash: hash, Role: UserRoleMember, Products: []string{"bullpen"}, CreatedAt: now, UpdatedAt: now}
 	dir.Users = append(dir.Users, rec)
 	if err := saveUserDirectory(dir); err != nil {
 		writeUsersError(w, http.StatusServiceUnavailable, "Could not save the account. Try again shortly.")

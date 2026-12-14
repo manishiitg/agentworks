@@ -19,7 +19,7 @@ func TestGoalMessageScheduleRunsInOwnersTab(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	root := t.TempDir()
 	t.Setenv("WORKSPACE_DOCS_PATH", root)
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"creator","can_edit":true,"can_create":true},{"id":"bob","username":"bob","role":"creator","can_edit":true,"can_create":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"member","can_edit":true,"can_create":true},{"id":"bob","username":"bob","role":"member","can_edit":true,"can_create":true}]}`)
 	workspace := &mockWorkspaceAPI{files: map[string]string{"Workflow/demo/workflow.json": `{"id":"wf","created_by":"alice","access":{"owners":["alice","bob"]}}`}}
 	srv := httptest.NewServer(workspace)
 	defer srv.Close()

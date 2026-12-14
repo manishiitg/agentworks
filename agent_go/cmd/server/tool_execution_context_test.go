@@ -242,20 +242,6 @@ func TestToolExecutionContextTopologyMatrix(t *testing.T) {
 	})
 	t.Run("registered and forged workflow children/MCP custom HTTP invocation", TestToolExecutionContextAdmitsRegisteredWorkflowChildSession)
 	t.Run("real MCP stdio bridge and HTTP custom-tool transport", TestWorkflowStepDatabaseToolsThroughMCPBridge)
-	t.Run("interactive reader remains read-only", func(t *testing.T) {
-		t.Setenv("MULTI_USER_MODE", "true")
-		withMemoryUserDirectory(t, `{"users":[{"id":"reader","username":"reader","can_create":false}]}`)
-		requestCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "reader", Username: "reader", Provider: "local"})
-		api := &StreamingAPI{}
-		read := api.bindToolExecutionContext(requestCtx, "reader-session", QueryRequest{}, true)
-		if _, err := read(executor.WithSessionID(context.Background(), "reader-session"), "get_workflow_config"); err != nil {
-			t.Fatalf("reader read tool rejected: %v", err)
-		}
-		write := api.bindToolExecutionContext(requestCtx, "reader-session", QueryRequest{}, false)
-		if _, err := write(executor.WithSessionID(context.Background(), "reader-session"), "execute_shell_command"); err == nil {
-			t.Fatal("reader was widened to builder authority")
-		}
-	})
 	t.Run("Slack Run principal/read-only custom tool", TestToolExecutionContextRetainsBotIdentityAndRevalidatesRoute)
 	t.Run("WhatsApp paired owner", TestToolExecutionContextAdmitsTheWhatsAppOwnerPrincipal)
 	t.Run("missing authenticated principal fails closed", TestToolExecutionContextNeverInventsLocalOwner)

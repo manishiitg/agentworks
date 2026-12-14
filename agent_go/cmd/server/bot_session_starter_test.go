@@ -35,7 +35,7 @@ func TestInternalBotRequestContextUsesThePairedAccountsLiveRole(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[
 	  {"id":"owner-1","username":"owner","admin":true,"can_create":true,"products":[]},
-	  {"id":"reader-1","username":"reader","can_create":false,"products":["agentworks"]}
+	  {"id":"member-1","username":"member","role":"member","products":["agentworks"]}
 	]}`)
 
 	tests := []struct {
@@ -44,7 +44,7 @@ func TestInternalBotRequestContextUsesThePairedAccountsLiveRole(t *testing.T) {
 		access   WorkflowAccessLevel
 	}{
 		{userID: "owner-1", username: "owner", access: WorkflowAccessOwner},
-		{userID: "reader-1", username: "reader", access: WorkflowAccessRead},
+		{userID: "member-1", username: "member", access: WorkflowAccessWrite},
 	}
 	for _, test := range tests {
 		ctx := internalBotRequestContext(context.Background(), test.userID)

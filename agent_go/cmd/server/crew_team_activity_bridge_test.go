@@ -14,7 +14,7 @@ import (
 func TestCrewTeamActivityBridgePreviewSeenAndOwnerThread(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]},{"id":"observer","username":"observer","role":"editor","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]},{"id":"observer","username":"observer","role":"member","products":["work"]}]}`)
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}, {UserID: "observer"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"left": true}, "other": {"right": true}})}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
