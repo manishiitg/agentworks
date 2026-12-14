@@ -9,6 +9,8 @@ import { TeamSetups, type TeamSetupList } from './TeamSetups'
 import { TeamSchedules } from './TeamSchedules'
 import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { TeamThemes } from './TeamThemes'
+import { TeamSharedPlugins } from './TeamSharedPlugins'
+import { captureChatIdentity } from '../../utils/chatIdentity'
 import { TID } from '../../testids'
 
 // Setup and optional additions share a list. Only the server decides what's missing.
@@ -100,9 +102,10 @@ function ByPerson({ view }: { view: TeamKitView }) {
   </div>
 }
 
-export function TeamKit({ target, projectId, list, refreshKey, folder, workspacePath, onPlugins }: { onPlugins?: () => void; workspacePath?: string; target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
+export function TeamKit({ target, projectId, list, refreshKey, folder, workspacePath, onPlugins, sharedPlugins }: { sharedPlugins?: boolean; onPlugins?: () => void; workspacePath?: string; target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
   const { view, error } = useTeamKit(target, refreshKey)
   const [line, setLine] = useState('')
+  const [optionalCount, setOptionalCount] = useState(0)
   const names = Object.fromEntries((view?.people ?? []).map(p => [p.person_id, p.you ? 'You' : p.name]))
   const sharePlugin = () => {
     const prompt = `Help me share a plugin as an onboarding step for Team ${target.project}. Ask which plugin and who the step is for. Check that its approved source is accessible to those people. Show me the source, included skills and commands, audience and checklist before sharing. After I confirm, use team_sync setup_share with instructions in the Team folder that reference the plugin, not copied files. Each recipient reviews and installs the plugin themselves. Do not grant access, install anything or share credentials.`
@@ -131,7 +134,10 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
     ? <details><summary className="cursor-pointer font-medium">Connections by person</summary><ByPerson view={view} /></details>
     : null
   return <div data-testid={TID.TEAM_KIT} className="min-w-0 text-sm">
-    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress} pluginActions={pluginActions}>
+    <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress} pluginActions={pluginActions}
+      optionalCount={sharedPlugins ? optionalCount : 0}
+      optional={sharedPlugins && <TeamSharedPlugins key={[captureChatIdentity(), projectId, target.connection, target.sshConnection, target.project, workspacePath].join(':')}
+        target={target} projectId={projectId} workspacePath={workspacePath} setup onCount={setOptionalCount} />}>
       {error && !view && <p role="alert" className="text-destructive">{error}</p>}
       {setUp.length > 0 && <section aria-label="Connections" className="space-y-2">
         <h4 className="font-semibold">Connections</h4>

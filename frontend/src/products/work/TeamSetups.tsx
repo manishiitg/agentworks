@@ -90,7 +90,7 @@ const SetupPeople = ({rows}:{rows:SetupPerson[]}) => <section aria-label="Who is
 </section>
 
 /** No timer: the parent uses the existing visible Team refresh. Progress is never edited in the browser. */
-export function TeamSetups({target,projectId,list,refreshKey,children,progressDetails,pluginActions}:{pluginActions?:React.ReactNode;progressDetails?:React.ReactNode;children?:React.ReactNode;target:TeamTarget;projectId:string;list?:TeamSetupList;refreshKey:number}) {
+export function TeamSetups({target,projectId,list,refreshKey,children,progressDetails,pluginActions,optional,optionalCount=0}:{optional?:React.ReactNode;optionalCount?:number;pluginActions?:React.ReactNode;progressDetails?:React.ReactNode;children?:React.ReactNode;target:TeamTarget;projectId:string;list?:TeamSetupList;refreshKey:number}) {
  const rows=list?.setups ?? []
  const pending=rows.filter(row=>row.pending)
  const other=rows.filter(row=>!row.pending)
@@ -227,7 +227,9 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
   {!list?<p>Loading setup steps…</p>:!rows.length?null:<>
    {list.to_do > 0
     ? <p className="text-muted-foreground">{list.to_do} {list.to_do === 1 ? 'step' : 'steps'} left for you</p>
-    : <p className="text-muted-foreground">No steps left for you</p>}
+    : optionalCount > 0
+     ? <p className="text-muted-foreground">No steps left for you · {optionalCount} optional {optionalCount === 1 ? 'plugin' : 'plugins'} to install</p>
+     : <p className="text-muted-foreground">No steps left for you</p>}
    {hasWork&&<div className="grid min-w-0 gap-2">
     {!automatic&&targets.length>0&&<select name="team-setup-agent" aria-label="Your connected agent" className="w-full min-w-0 max-w-full rounded-lg border border-border bg-background p-2" value={agent} disabled={busy||!targets.length} onChange={e=>{setChoice({scope,id:e.target.value});setNotice('')}}>
      <option value="">Choose your agent</option>
@@ -240,6 +242,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    {error&&<p role="alert" className="text-destructive">{error}</p>}
    {pending.length>0&&<ul className="space-y-2">{pending.map(stepRow)}</ul>}
   </>}
+  {optional}
    {!!other.length&&<details open={showOther} onToggle={e=>setShowOther(e.currentTarget.open)} className="border-t border-border pt-3">
     <summary className="cursor-pointer text-sm font-medium">{other.every(row=>row.for_you && (finished(row)||row.skipped))
      ? [other.filter(finished).length + ' done', other.filter(row=>row.skipped).length + ' skipped'].join(' · ')
