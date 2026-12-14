@@ -40,7 +40,7 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 	// 1. GitHub: only when the turn receives project secrets (not guest asks).
 	if !crewAskOnly && owner != "" {
 		if rec, err := projectGitHubConnection(ctx, owner, workspacePath); err == nil && rec != nil && strings.TrimSpace(rec.Login) != "" {
-			lines = append(lines, "- **GitHub**: connected as `"+strings.TrimSpace(rec.Login)+"` (use `integrations action=github` or `$SECRET_GITHUB_TOKEN`)")
+			lines = append(lines, "- **GitHub**: connected as `"+strings.TrimSpace(rec.Login)+"` (use `integrations action=github operation=...` or `$SECRET_GITHUB_TOKEN`)")
 		}
 	}
 

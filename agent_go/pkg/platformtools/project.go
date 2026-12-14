@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log"
 	"reflect"
 	"slices"
 	"strings"
@@ -142,6 +143,11 @@ func Project(tools []mcpagent.ToolDefinition, selections ...Selection) ([]mcpage
 			}
 			lines = append(lines, line)
 			memberProps, _ := member.tool.InputSchema["properties"].(map[string]any)
+			// The group's action picks the member and is never passed on, so a member whose
+			// projected schema still has its own action field can never be called (#7989).
+			if _, has := memberProps["action"]; has {
+				log.Printf("[TOOLS] event=member_action_collision family=%s member=%s reason=own_action_field", family, key)
+			}
 			if member.tool.InputSchema["additionalProperties"] == true {
 				passThrough = true
 			}
