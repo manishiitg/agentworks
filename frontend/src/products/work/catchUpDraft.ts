@@ -49,8 +49,25 @@ const sinceWords: Record<CatchUpSince, string> = {
 const names = (list: string[]) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
 const teamWords = (teams: string[]) => `the ${names(teams)} Team${teams.length > 1 ? 's' : ''}`
 
+/** A catch-up request starts with this marker and a short label (#8102), so the chat shows it as one "Catch me up"
+ * card with "Preparing…" while the agent works, instead of the whole request. */
+export const CATCH_UP_MARKER = '[CATCH-UP]'
+
+/** The label and the full request of a catch-up message, or undefined for any other message. */
+export function catchUpRequest(content: string): { label: string; detail: string } | undefined {
+  const text = content.trimStart()
+  if (!text.startsWith(CATCH_UP_MARKER)) return undefined
+  const [first, ...rest] = text.split('\n')
+  return { label: first.slice(CATCH_UP_MARKER.length).trim() || 'Catch me up', detail: rest.join('\n').trim() }
+}
+
 /** The message the agent gets; the window shows it before sending. */
 export function catchUpPrompt(c: CatchUpChoice) {
+  const who = c.kind === 'me' ? [] : [...c.people, ...(c.teams.length ? [teamWords(c.teams)] : [])]
+  return `${CATCH_UP_MARKER} Catch me up${who.length ? ' on ' + names(who) : ''}\n${catchUpRequestText(c)}`
+}
+
+function catchUpRequestText(c: CatchUpChoice) {
   const extra = c.extra.trim() ? ` ${c.extra.trim().replace(/([^.!?])$/, '$1.')}` : ''
   const ask = `${c.button.prompt.trim().replace(/[.!?]$/, '')}.${extra}`
   if (c.kind === 'me') {
