@@ -844,14 +844,15 @@ func readCrewTeamOrNew(project, caller string) (crewTeam, error) {
 
 func readCrewTeamOrNewCtx(ctx context.Context, project, caller string) (crewTeam, error) {
 	t, err := readCrewTeamCtx(ctx, project)
-	if os.IsNotExist(err) && crewProjectOwnedByCallerStrict(caller, crewProjectRootByID(project)) {
+	if os.IsNotExist(err) && (crewProjectOwnedByCallerStrict(caller, crewProjectRootByID(project)) || remoteRouteOwnedBy(project, caller)) {
 		return crewTeam{ProjectID: project, OwnerID: ownerOfCrewProjectID(project), People: []crewTeamPerson{}}, nil
 	}
 	return t, err
 }
 
 func crewTeamCanManage(t crewTeam, user string) bool {
-	return user != "" && crewTeamAccountActive(user) && (t.member(user) || crewProjectOwnedByCallerStrict(user, crewProjectRootByID(t.ProjectID)))
+	// A Remote Route's owner sets up its Team (Start Team on the Mac); their first Team save promotes it (#7963).
+	return user != "" && crewTeamAccountActive(user) && (t.member(user) || crewProjectOwnedByCallerStrict(user, crewProjectRootByID(t.ProjectID)) || remoteRouteOwnedBy(t.ProjectID, user))
 }
 
 // crewTeamOwnerOnlyChange is the refusal for a save by someone other than the Crew's main owner that changes what only
@@ -1090,7 +1091,8 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 				externalJSON(w, crewTeam{ProjectID: project, OwnerID: route.OwnerID, People: []crewTeamPerson{}})
 				return
 			}
-		} else if r.Method == http.MethodPut && mux.Vars(r)["op"] == "" && crewTeamPutTurnsOn(r) {
+		} else if r.Method == http.MethodPut && mux.Vars(r)["op"] == "" {
+			// Only Start Team writes a Team for a project that has none; any save from its owner promotes the route.
 			if e := api.promoteRemoteRoute(r.Context(), claims, route); e != nil {
 				externalError(w, 409, "team_link_failed", "This project's Team could not be started on the server. Try again.")
 				return
@@ -1896,14 +1898,4 @@ func noteCrewTeamGetRequest(r *http.Request) {
 		parts = append(parts, fmt.Sprintf("%s=%d", k, snapshot[k]))
 	}
 	log.Printf("[CREW_TEAM] event=get window=%s total=%d callers=%s", elapsed, total, strings.Join(parts, ","))
-}
-
-// crewTeamPutTurnsOn reads whether a Team write turns the Team on, leaving the body for the handler.
-func crewTeamPutTurnsOn(r *http.Request) bool {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	var in struct {
-		On bool `json:"on"`
-	}
-	return err == nil && json.Unmarshal(body, &in) == nil && in.On
 }

@@ -77,10 +77,26 @@ func TestRemoteControlMakesRouteNotProject(t *testing.T) {
 		}
 	}
 
-	// Start Team promotes it in place: same ID and pair, now a server Team record.
-	route, _ := remoteRouteByID(id)
-	if err := f.api.promoteRemoteRoute(ctx, claims, route); err != nil {
-		t.Fatal(err)
+	// Start Team on the Mac (App test regression after the first #7963 change): the owner opens the Team tab of a
+	// project without a Team, the setup wizard saves the Team, and that save promotes the route in place: same ID and
+	// pair, now a server Team record. Anyone else is refused.
+	tab := func(c *UserClaims) int {
+		rec := httptest.NewRecorder()
+		f.api.handleCrewTeamTab(rec, adminRequest(http.MethodGet, "/api/crew-teams/"+id+"/tab", "", c, map[string]string{"project": id}))
+		return rec.Code
+	}
+	if code := tab(claims); code != http.StatusOK {
+		t.Fatalf("owner cannot open the Team tab of their route: %d", code)
+	}
+	if code := tab(other); code == http.StatusOK {
+		t.Fatal("another person opened the Team tab of the owner's route")
+	}
+	save := adminRequest(http.MethodPut, "/api/crew-teams/"+id, `{"on":true}`, claims, map[string]string{"project": id})
+	save.Header.Set(crewMacPairHeader, "pair-a")
+	saved := httptest.NewRecorder()
+	f.api.handleCrewTeam(saved, save)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("Start Team save failed: %d %s", saved.Code, saved.Body.String())
 	}
 	if _, ok := remoteRouteByID(id); ok {
 		t.Fatal("promoted route still listed as a route")

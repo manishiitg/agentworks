@@ -93,6 +93,12 @@ func remoteRoutesLoad() (string, map[string]remoteControlRoute) {
 	return dir, byID
 }
 
+// remoteRouteOwnedBy: project is a Remote Route of user's.
+func remoteRouteOwnedBy(project, user string) bool {
+	route, ok := remoteRouteByID(project)
+	return ok && user != "" && route.OwnerID == user
+}
+
 func remoteRouteByID(id string) (remoteControlRoute, bool) {
 	if id == "" {
 		return remoteControlRoute{}, false
