@@ -137,13 +137,12 @@ it('hides Send a copy from the normal agent menu and ForkToTeammate sends only t
   const dialog=[...document.querySelectorAll('[role="dialog"]')].find(node=>node.textContent?.includes('Fork Helper to a teammate'))!
   expect(dialog.textContent).toContain('Fork Helper to a teammate')
   expect(teamRequest).not.toHaveBeenCalled()
-  const select=dialog.querySelector('select')!
-  expect([...select.options].map(option=>option.value)).toEqual(['','peer'])
-  expect([...dialog.querySelectorAll('button')].find(button=>button.textContent==='Send fork')!.disabled).toBe(true)
-  await act(async()=>{select.value='peer';select.dispatchEvent(new Event('change',{bubbles:true}))})
-  await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Send fork')!.click())
+  // One click on a teammate sends the fork: no picker, note or history switch (owner, 14 Dec).
+  const peer=[...dialog.querySelectorAll('button')].find(button=>button.textContent?.startsWith('Teammate'))!
+  expect([...dialog.querySelectorAll('button')].some(button=>button.textContent?.startsWith('Invited'))).toBe(false)
+  await act(async()=>peer.click())
   expect(teamRequest).toHaveBeenCalledOnce()
-  expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer',pair_with_sender:true,note:undefined})
+  expect(teamRequest).toHaveBeenCalledWith({project:'local-crew'},'/agent-fork-local','POST',{operation:'send',agent_id:'own-agent',recipient_id:'peer',pair_with_sender:true})
   expect(dialog.textContent).toContain('Fork sent')
   await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='Done')!.click())
   expect([...document.querySelectorAll('[role="dialog"]')].find(node=>node.textContent?.includes('Fork sent'))).toBeUndefined()
