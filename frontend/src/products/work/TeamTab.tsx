@@ -175,7 +175,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   }, [error, projectId, retryTeam])
   const activity = useCatchUpActivity(view, target)
   const macTeam = view?.panel_kind === 'mac_team'
-  const setups=useTeamSetupsList(target,projectId,macTeam&&!error)
+  const setups=useTeamSetupsList(target,projectId,hasTeamPanel(view)&&!error)
   const requested = section?.project === projectId ? section.tab : undefined
   useEffect(() => {
     if (view && hasTeamPanel(view) && !view.team_panel) console.info('[CREW_TEAM] event=team_panel_missing', { project: projectId, kind: view.panel_kind })

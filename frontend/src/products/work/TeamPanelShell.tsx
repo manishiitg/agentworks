@@ -10,7 +10,7 @@ type MenuKey = TeamPanelMenuItem['key']
 /** The ⚙ menu's rows: the server's, or the full menu from a Team server older than the app. */
 export function teamPanelMenu(view: Pick<TeamTabView, 'team_panel' | 'panel_kind'>): TeamPanelMenuItem[] {
   return view.team_panel?.menu ?? [{ key: 'context', label: 'Team context' }, { key: 'sync', label: 'Files', note: 'Instructions' },
-    ...(view.panel_kind === 'mac_team' ? [{ key: 'onboarding' as const, label: 'Onboarding steps' }] : []), { key: 'settings', label: 'Team settings' }]
+    { key: 'onboarding', label: 'Onboarding steps' }, { key: 'settings', label: 'Team settings' }]
 }
 
 /** Opens a ⚙ menu sheet in the sidebar's Team panel, whose title row sits outside it (owner, 19:38: one header). */

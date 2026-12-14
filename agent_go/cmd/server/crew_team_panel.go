@@ -16,8 +16,9 @@ const crewTeamTodayWindow = 24 * time.Hour
 // crewTeamPanelFor is the Team panel without tabs (owner approved 14 Dec, #8102), for everyone (owner, 19:14: no test flag): each
 // person's today line, how many people are online, the ⚙ menu and the slim onboarding lines. The app only shows it.
 func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewTeamTabReply) *apicontract.TeamPanelView {
-	macTeam := out.PanelKind == "mac_team"
-	if !macTeam && out.PanelKind != "online_team" {
+	// One ⚙ menu for a Mac Team and an online Team (owner via Team Module Manager, 14 Dec): Team context, setups and
+	// Team files all live in the same Team folder for both kinds.
+	if out.PanelKind != "mac_team" && out.PanelKind != "online_team" {
 		return nil
 	}
 	crewTeamFillToday(out, time.Now())
@@ -32,35 +33,33 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 		}
 	}
 	steps := 0
-	if macTeam {
-		claims := GetUserFromContext(ctx)
-		if claims == nil || claims.UserID != viewer {
-			claims = &UserClaims{UserID: viewer}
-		}
-		panel.Onboarding, _ = crewChecklistToDo(claims, t)
-		if data, err := readCrewChecklists(t.ProjectID); err == nil {
-			steps = len(data.Setups)
-		}
-		sources := 0
-		if dir, err := crewTeamDir(t.ProjectID); err == nil {
-			if book, err := readTeamSources(dir); err == nil {
-				sources = len(book.Sources)
-			}
-		}
-		note := "Add a source"
-		if sources == 1 {
-			note = "1 source"
-		} else if sources > 1 {
-			note = fmt.Sprintf("%d sources", sources)
-		}
-		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "context", Label: "Team context", Note: note},
-			apicontract.TeamPanelMenuItem{Key: "sync", Label: "Files", Note: "Instructions"})
-		owner := viewer == t.OwnerID
-		if owner || steps > 0 {
-			panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Onboarding steps"})
-		}
-		panel.SetUpOnboarding = owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
+	claims := GetUserFromContext(ctx)
+	if claims == nil || claims.UserID != viewer {
+		claims = &UserClaims{UserID: viewer}
 	}
+	panel.Onboarding, _ = crewChecklistToDo(claims, t)
+	if data, err := readCrewChecklists(t.ProjectID); err == nil {
+		steps = len(data.Setups)
+	}
+	sources := 0
+	if dir, err := crewTeamDir(t.ProjectID); err == nil {
+		if book, err := readTeamSources(dir); err == nil {
+			sources = len(book.Sources)
+		}
+	}
+	note := "Add a source"
+	if sources == 1 {
+		note = "1 source"
+	} else if sources > 1 {
+		note = fmt.Sprintf("%d sources", sources)
+	}
+	panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "context", Label: "Team context", Note: note},
+		apicontract.TeamPanelMenuItem{Key: "sync", Label: "Files", Note: "Instructions"})
+	owner := viewer == t.OwnerID
+	if owner || steps > 0 {
+		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Onboarding steps"})
+	}
+	panel.SetUpOnboarding = owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
 	panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "settings", Label: "Team settings"})
 	keys := make([]string, 0, len(panel.Menu))
 	for _, item := range panel.Menu {
