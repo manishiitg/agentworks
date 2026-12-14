@@ -156,6 +156,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
         onClose()
       } else if (event.key === 'Enter') {
         event.preventDefault()
+        if (event.repeat) return
         // Exact retained shortcuts remain directly executable even though the
         // search results point to the consolidated command's focus picker.
         const shortcut = commands ? undefined : agentProfileId
@@ -255,7 +256,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
                     : 'hover:bg-secondary'
                 }`}
                 onClick={() => onSelectCommand(cmd.command)}
-                onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectCommand(cmd.command) } }}
+                onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); if (!event.repeat) onSelectCommand(cmd.command) } }}
               >
                 <div className="text-muted-foreground">
                   {cmd.icon}

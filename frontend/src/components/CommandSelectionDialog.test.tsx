@@ -74,6 +74,11 @@ it('keeps app commands first, name-matched skills next and the Skills entry last
  expect(headings()).toEqual(['Helpers'])
  const skill=document.querySelector<HTMLElement>('[role="option"]')!
  expect(skill.textContent).toContain('plugin:understand')
+ select.mockClear()
+ const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true })
+ await act(async () => { document.dispatchEvent(held) })
+ expect(held.defaultPrevented).toBe(true)
+ expect(select).not.toHaveBeenCalled()
  await act(async () => skill.click())
  expect(select).toHaveBeenCalledWith('__native_skill:opaque')
  act(() => root.unmount()); host.remove()
