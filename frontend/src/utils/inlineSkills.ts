@@ -10,6 +10,15 @@ export function slashSkills(skills: readonly NativeSkillChoice[], search: string
     || a.source.localeCompare(b.source) || a.name.localeCompare(b.name))
 }
 
+// Undefined hides both the suggestions and the slash-only browse entry.
+export function skillSuggestions(skills: readonly NativeSkillChoice[], search: string, prefix: '/' | '$', showInSlash: boolean) {
+  if (prefix === '/' && !showInSlash) return undefined
+  const matches = slashSkills(skills, search)
+  return prefix === '/' ? matches : matches.map(skill => skill.group || !skill.source ? skill : {
+    ...skill, group: { id: 'source:' + skill.source, name: skill.source },
+  })
+}
+
 // Reserve currency and shell-like tokens for ordinary text in Work chats.
 export function isDollarSkillQuery(query: string) {
   return !query || /^[a-z][a-zA-Z0-9_:-]*$/.test(query)
@@ -36,9 +45,14 @@ export function skillArguments(text: string, name: string): string | undefined {
   return rest && !/^\s/.test(rest) ? undefined : rest.trimStart()
 }
 
+// Binding a typed shortcut must not move the caret or rewrite a partial name.
+export function typedSkillDraft(inputText: string, inlineSkillName: string, requestedSkillId: string) {
+  return { inputText, inlineSkillName, requestedSkillId }
+}
+
 export function skillDraft(skill: Pick<NativeSkillChoice, 'name' | 'id'>, text: string, previous?: string, prefix: '/' | '$' = '/') {
   const args = previous ? skillArguments(text, previous) ?? text : text
-  return { inputText: prefix + skill.name + ' ' + args.trim(), requestedSkillId: skill.id, inlineSkillName: skill.name }
+  return typedSkillDraft(prefix + skill.name + ' ' + args.trim(), skill.name, skill.id)
 }
 
 // A slash default may point to a built-in. Never run or offer it for $,
@@ -47,5 +61,5 @@ export function skillShortcutRow(row: PluginShortcut | undefined, name: string, 
   if (!row || prefix === '/') return row
   const builtin = 'agentworks.' + name
   const choices = row.choices.filter(choice => choice.id !== builtin)
-  return row.selected === builtin ? { choices, saved: false, selected: undefined } : { ...row, choices }
+  return { ...row, choices }
 }

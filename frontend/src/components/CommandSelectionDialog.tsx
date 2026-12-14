@@ -23,6 +23,7 @@ interface CommandSelectionDialogProps extends ComposerPickerProps, ComposerCatal
   onEditCommand?: (command: CommandDefinition) => void
   onDeleteCommand?: (command: CommandDefinition) => void
   skillsOnly?: boolean
+  preserveTypedShortcut?: boolean
   skillStatus?: string
   skillCommands?: CommandDefinition[]
 }
@@ -77,7 +78,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   onCreateCommand,
   onEditCommand,
   onDeleteCommand, inputRef, listId, onActiveOptionChange,
-  nativeGoalSupported = false, nativePlanSupported = false, standalone = false, onSearchQueryChange, triggerRef, commands: suppliedCommands, skillsOnly, skillStatus, skillCommands = EMPTY_SKILL_COMMANDS
+  nativeGoalSupported = false, nativePlanSupported = false, standalone = false, onSearchQueryChange, triggerRef, commands: suppliedCommands, skillsOnly, preserveTypedShortcut, skillStatus, skillCommands = EMPTY_SKILL_COMMANDS
 }) => {
   const commands = skillsOnly ? EMPTY_SKILL_COMMANDS : suppliedCommands
   const [selectedIndex, setSelectedIndex] = useState(0)
@@ -132,9 +133,10 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
 
     // Keep Enter on the best search match even when its section comes later.
     const rows = groupCommands(filtered, skillCommands, skillsOnly)
-    const initialIndex = filtered.length ? rows.findIndex(row => row.cmd === filtered[0]) : 0
+    // Keep longer matches browsable without guessing a source for an exact token.
+    const initialIndex = preserveTypedShortcut ? -1 : filtered.length ? rows.findIndex(row => row.cmd === filtered[0]) : 0
     return { filteredCommands: rows, initialIndex }
-  }, [nativeGoalSupported, nativePlanSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands, skillsOnly])
+  }, [nativeGoalSupported, nativePlanSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands, skillsOnly, preserveTypedShortcut])
 
   useEffect(() => { setSelectedIndex(initialIndex) }, [searchQuery, isOpen, filteredCommands, initialIndex])
   useEffect(() => {
@@ -159,7 +161,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
         const shortcut = commands ? undefined : agentProfileId
           ? findProductOrUserCommand(searchQuery.trim(), modeCategory, workshopMode, canWriteWorkflow)
           : findCommand(searchQuery.trim(), modeCategory, workshopMode, canWriteWorkflow)
-        if (selectedIndex === initialIndex && shortcut?.menuHidden) {
+        if (selectedIndex >= 0 && selectedIndex === initialIndex && shortcut?.menuHidden) {
           onSelectCommand(shortcut.command)
           return
         }

@@ -54,6 +54,18 @@ it('keeps app commands first, name-matched skills next and the Skills entry last
  expect(select).toHaveBeenLastCalledWith('__native_skill:1')
  await act(async () => root.render(<CommandSelectionDialog {...props} skillsOnly searchQuery="fork" skillCommands={[]} />))
  expect(list.textContent).toContain('No skills found')
+ // Exact shortcuts leave Enter to the source chooser, not the first suggestion.
+ for (const skillsOnly of [false, true]) {
+  const close = vi.fn()
+  select.mockClear()
+  await act(async () => root.render(<CommandSelectionDialog {...props} onClose={close} skillsOnly={skillsOnly} preserveTypedShortcut searchQuery="fork" skillCommands={dollar} />))
+  await press('Enter')
+  expect(select).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalled()
+  await press('ArrowDown')
+  await press('Enter')
+  expect(select).toHaveBeenCalled()
+ }
  // A partial match in the first section must not steal Enter from an exact match.
  await act(async () => root.render(<CommandSelectionDialog {...props} commands={[...commands, cmd('mine-more')]} searchQuery="mine" />))
  await press('Enter')
