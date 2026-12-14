@@ -228,12 +228,18 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
 	team := "Teammates can read its chat, and they and their agents can ask it and hand it work."
+	label := "Team"
+	if companyTeamsOn() {
+		// "Team" means only a company group now (#8127, owner 14 Dec): a chat's audience reads Shared / Private.
+		// Only the words change; the value stays team.
+		team, label = "Everyone in this project can read its chat, and they and their agents can ask it and hand it work.", "Shared"
+	}
 	if onMac {
 		team += " It answers while your Mac is on."
 	}
 	return []crewShareChatOption{
 		{Value: crewShareOnlyMe, Label: "Private", Line: "Only you can ask it or see its chat. Nothing is copied to the server."},
-		{Value: crewShareTeam, Label: "Team", Line: team},
+		{Value: crewShareTeam, Label: label, Line: team},
 	}
 }
 

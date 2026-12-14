@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,7 +122,9 @@ func companyTeamLink(t *testing.T, api *StreamingAPI, project, team string, leve
 }
 
 // #8127: everyone in a company Team that is in an online project's People is a Member there, read live from the Team:
-// removed from the Team, they lose the project unless they were also added directly.
+// removed from the Team, they lose the project unless they were also added directly. Phase 2b: the project's Team
+// features (Team chats, the Team agents' audience, the shared folder) read that People too, not team.json, so they
+// follow the same add and removal.
 func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	api, project, root := companyTeamsTestProject(t, "test")
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
@@ -145,6 +148,18 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 		_, ok := crewServerPeopleView(project, id)
 		return ok && crewIsCoOwner(root, id) && crewSharedWithTeamSet(root, id, buildCrewCallerTeamProjectSet(id))
 	}
+	// The project's Team record as the migration leaves it: switched on, with no people of its own.
+	if err := writeCrewTeam(crewTeam{ProjectID: project, OwnerID: "owner", On: true, People: []crewTeamPerson{}, Folder: crewTeamFolder{ID: "f1", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	inTeam := func(id string) bool {
+		tr, err := readCrewTeam(project)
+		listed := slices.ContainsFunc(tr.peopleRows(), func(p crewTeamPerson) bool { return p.UserID == id })
+		return err == nil && tr.member(id) && tr.edits(id) && tr.seesAgent(id, "owner", "chat-a") && crewTeamAgentsVisible(tr, id) && listed
+	}
+	if !inTeam("bob") || !inTeam("cara") {
+		t.Fatal("a company Team member of an online project has no Team chats or Team agents")
+	}
 	view, _ := crewServerPeopleView(project, "owner")
 	bobRow := false
 	for _, p := range view.People {
@@ -161,7 +176,10 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	if inProject("bob") || crewIsProjectUser(root, "bob") {
 		t.Fatal("someone taken off the Team still works in its project")
 	}
-	if !inProject("cara") {
+	if inTeam("bob") {
+		t.Fatal("someone taken off the Team still reads its project's Team chats")
+	}
+	if !inProject("cara") || !inTeam("cara") {
 		t.Fatal("someone added directly lost the project when taken off the Team")
 	}
 }
@@ -179,7 +197,14 @@ func TestCompanyTeamsRefusedWhileTheFlagIsOff(t *testing.T) {
 	if code := companyTeamLink(t, api, project, created.Team.ID, apicontract.CrewPeopleMoveTeamAdd); code != http.StatusOK {
 		t.Fatalf("team_add: %d", code)
 	}
+	// With the flag off the project's Team still reads team.json: its own person is in, the company Team's is not.
+	if err := writeCrewTeam(crewTeam{ProjectID: project, OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "cara"}}}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("AGENTWORKS_INSTALL_RING", "")
+	if tr, err := readCrewTeam(project); err != nil || !tr.member("cara") || tr.member("bob") {
+		t.Fatalf("flag off: the Team did not read team.json (err=%v)", err)
+	}
 	if _, refusal := api.companyTeamsDo(owner, "create", "", "QA", ""); refusal == nil || refusal.code != "feature_off" {
 		t.Fatalf("create with the flag off: %+v", refusal)
 	}

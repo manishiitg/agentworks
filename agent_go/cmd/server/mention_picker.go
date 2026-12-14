@@ -329,7 +329,7 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 		if team.OwnerID != "" && team.OwnerID != claims.UserID {
 			addTeamMember(team.OwnerID, firstNonEmptyTrimmed(crewPersonShortName(team.OwnerID), crewOwnerDisplayName(team.OwnerID)), false)
 		}
-		for _, m := range team.People {
+		for _, m := range team.peopleRows() {
 			if !m.Invited && m.UserID != "" && m.UserID != claims.UserID {
 				addTeamMember(m.UserID, firstNonEmptyTrimmed(crewPersonShortName(m.UserID), crewOwnerDisplayName(m.UserID)), false)
 			}

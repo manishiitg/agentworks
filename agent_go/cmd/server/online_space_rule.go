@@ -87,6 +87,10 @@ func onlineAgentInTeamIn(space, project, maker, chatKey string, saved, registere
 type errOnlineSpaceRule struct{ space string }
 
 func (e errOnlineSpaceRule) Error() string {
+	if e.space == onlineSpaceTeam && companyTeamsOn() {
+		// With company Teams a chat's audience reads Shared / Private (#8127); the value stays team.
+		return "Every agent in an online project with more than one person is Shared, so there is no Private switch here. For a chat only you see, bring it online as Just me instead."
+	}
 	if e.space == onlineSpaceTeam {
 		return "Every agent in a Team online project is Team, so there is no Private switch here. For a chat only you see, bring it online as Just me instead."
 	}
@@ -96,6 +100,8 @@ func (e errOnlineSpaceRule) Error() string {
 // onlineSpaceFixedLine is what an online agent's own Share shows in place of the switch.
 func onlineSpaceFixedLine(space string, inTeam bool) string {
 	switch {
+	case space == onlineSpaceTeam && inTeam && companyTeamsOn():
+		return "Shared: every agent in this online project is shared with everyone in it."
 	case space == onlineSpaceTeam && inTeam:
 		return "Team: every agent in this online project is shared with everyone in it."
 	case space == onlineSpaceTeam:

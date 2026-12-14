@@ -19,7 +19,7 @@ func crewAccessSummary(team *crewTeam, unknown ...bool) string {
 		parts = append(parts, "Team off")
 	} else {
 		people := 0
-		for _, p := range team.People {
+		for _, p := range team.peopleRows() {
 			if !p.Invited && p.UserID != team.OwnerID {
 				people++
 			}
@@ -46,7 +46,7 @@ func crewAccessSummary(team *crewTeam, unknown ...bool) string {
 // "Team · demo's Crew · 3 people" was cut off in the side panel).
 func crewMemberAccessSummary(t crewTeam) string {
 	people := 1 // the owner
-	for _, p := range t.People {
+	for _, p := range t.peopleRows() {
 		if !p.Invited && p.UserID != t.OwnerID {
 			people++
 		}

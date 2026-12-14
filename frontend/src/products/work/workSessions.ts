@@ -6,6 +6,7 @@ import type { LLMProvider, PresetLLMConfig, SharedProjectSummary } from '../../s
 import { loadAgentProfileProviderOptions } from '../../utils/agentProfileCapabilities'
 import { llmConfigService } from '../../services/llm-config-api'
 import { CREW_PRODUCT, projectProductConfig, type ProjectProductConfig, type ProjectProductId } from './projectProduct'
+import type { WhoWorksHere } from './WhoWorksHereChip'
 
 export type WorkSession = ProductProject<ProjectProductId>
 
@@ -43,12 +44,12 @@ export async function loadWorkSessions(product: ProjectProductConfig = CREW_PROD
   return sessions
 }
 
-export async function createWorkSession(title: string, description: string, product: ProjectProductConfig = CREW_PRODUCT, runsOn?: WorkLLMSelection, rootPath?: string, firstMessage?: string, connection?: string, newFolder?: boolean): Promise<WorkSession> {
+export async function createWorkSession(title: string, description: string, product: ProjectProductConfig = CREW_PRODUCT, runsOn?: WorkLLMSelection, rootPath?: string, firstMessage?: string, connection?: string, newFolder?: boolean, whoWorksHere?: WhoWorksHere): Promise<WorkSession> {
   // On a server (#4491) the server picks the model unless the person chose one (SSH machines, #6258).
   if (connection) {
     const llmConfig = runsOn?.provider && runsOn.modelId ? workLLMConfigFromSelection(runsOn) : undefined
     const project = await createProductProject({
-      root: product.projectsRoot, rootPath, newFolder, firstMessage, product: product.profileId, title, description: product.hasIdentity ? description : '',
+      root: product.projectsRoot, rootPath, newFolder, firstMessage, whoWorksHere, product: product.profileId, title, description: product.hasIdentity ? description : '',
       sessionPrefix: product.sessionPrefix, slugFallback: product.slugFallback, commitLabel: `Create ${product.noun} project`,
       llmConfig, runtimeManifestName: 'workflow.json', connection,
     })
@@ -80,6 +81,7 @@ export async function createWorkSession(title: string, description: string, prod
     rootPath,
     newFolder,
     firstMessage,
+    whoWorksHere,
     product: product.profileId,
     title,
     description: product.hasIdentity ? description : '',

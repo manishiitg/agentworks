@@ -75,6 +75,7 @@ import { PluginOnboarding } from './PluginOnboarding'
 import { importFolderChats, importFolderSetup, type FolderSetupResult, type MacSchedule } from './FolderSetup'
 import { FOLDER_CHAT_IMPORTED_EVENT, type ImportedFolderChat } from './agentStartOption'
 import { StartPage, type StartFolder, type StartServer } from './StartPage'
+import type { WhoWorksHere } from './WhoWorksHereChip'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { prepareCrewOnboarding } from './crewOnboarding'
 import type { CrewOnboarding } from './crewStarterTypes'
@@ -346,8 +347,8 @@ function useWorkSessions(product: ProjectProductConfig) {
     void refresh().catch(() => {})
   }, [loading, missingSelectedId, refresh])
 
-  const create = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, rootPath?: string, firstMessage?: string, connection?: string, newFolder?: boolean) => {
-    const session = await createWorkSession(title, description, product, runsOn, rootPath, firstMessage, connection, newFolder)
+  const create = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, rootPath?: string, firstMessage?: string, connection?: string, newFolder?: boolean, whoWorksHere?: WhoWorksHere) => {
+    const session = await createWorkSession(title, description, product, runsOn, rootPath, firstMessage, connection, newFolder, whoWorksHere)
     if (runsOn?.provider) rememberRunsOn(product.profileId, runsOn.provider)
     // A folder that already has a project returns that project (one folder, one project): list it once.
     updateSessions((current) => [session, ...current.filter(item => !(item.product === session.product && item.id === session.id))])
@@ -2485,7 +2486,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [setSplitRatio])
   const resetDashboardPaneWidth = useCallback(() => setSplitRatio(0.5, true), [setSplitRatio])
 
-  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }, firstMessage?: string, connection?: string, setupIds?: string[], newFolder?: boolean) => {
+  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }, firstMessage?: string, connection?: string, setupIds?: string[], newFolder?: boolean, whoWorksHere?: WhoWorksHere) => {
     if (creating) return
     const user = useAuthStore.getState().user
     const server = useWorkspaceConnectionStore.getState().activeWorkspaceId
@@ -2494,7 +2495,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setCreating(true)
     setCreateError(null)
     try {
-      const created = await create(title, description, icon, runsOn, rootPath, firstMessage, connection, newFolder)
+      const created = await create(title, description, icon, runsOn, rootPath, firstMessage, connection, newFolder, whoWorksHere)
       if (!isCurrent()) return
       const pinScope = connectedWorkHistoryScope()
       if (pinScope && product.profileId === 'work' && !created.existing) {
@@ -2717,7 +2718,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     setCreateOpen(false)
                     openProjectInPlace(project.connection || getRawActiveWorkspaceId(), { surface: 'work', id: project.id }, 'new_thread')
                   }}
-                  onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id, undefined, newFolder) }}
+                  onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection, newFolder?: boolean, whoWorksHere?: WhoWorksHere) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id, undefined, newFolder, whoWorksHere) }}
                   onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer, chats?: { chats: LocalChat[]; claudeDir?: string; schedules?: MacSchedule[] }) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, chats, undefined, server?.id, ids) } : undefined} />
               </div>
             </div>

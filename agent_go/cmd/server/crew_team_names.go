@@ -11,7 +11,7 @@ func crewTeamPersonLabels(t crewTeam) map[string]string {
 	raw := map[string]string{}
 	label := shareOwnerLabeler()
 	raw[t.OwnerID] = label(t.OwnerID)
-	for _, p := range t.People {
+	for _, p := range t.peopleRows() {
 		raw[p.UserID] = label(p.UserID)
 	}
 	return crewTeamDistinctNames(raw)

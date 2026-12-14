@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -229,6 +230,147 @@ func crewCompanyTeamHas(rec projectOwnerRecord, target string) bool {
 		}
 	}
 	return false
+}
+
+// --- Phase 2b (#8127): an online project's Team features (Team chats and agents, the shared folder's sync, the Team
+// vault) read who is in it from the project's People, not from team.json, while company_teams is on. So people moved
+// out of team.json into People (the migration) or into a company Team keep every Team feature, and someone taken off
+// the Team loses them at once. A Mac project's Team (Phase 4), a Remote Route's and every Team while the flag is off
+// keep reading team.json. The Team's on/off switch, folder and agents' Team/Private choices stay as they are.
+
+// crewTeamPeopleFromProject says whether t's people come from its online project's People.
+func crewTeamPeopleFromProject(t crewTeam) bool {
+	if t.ProjectID == "" || !companyTeamsOn() {
+		return false
+	}
+	source, reason := "people", "online_project"
+	_, found := crewOwnerRecord(t.ProjectID)
+	online := found && crewLivesOnServer(t.ProjectID)
+	switch {
+	case !found:
+		source, reason = "team_json", "no_project"
+	case !online:
+		source, reason = "team_json", "mac_project"
+	}
+	logOnChangeEvery("company_teams_people_source|"+t.ProjectID, logOnChangeSteady, "[COMPANY_TEAMS] event=people_source project=%s source=%s reason=%s", t.ProjectID, source, reason)
+	return online
+}
+
+// crewProjectPeopleHas says whether user is in an online project's People: its owner, a co-owner, a direct Member or a
+// Member through a Team (company or linked project Team), read live, with an active account.
+func crewProjectPeopleHas(project, user string) bool {
+	rec, ok := crewOwnerRecord(project)
+	if !ok || strings.TrimSpace(user) == "" {
+		return false
+	}
+	if user == rec.OwnerID {
+		return true
+	}
+	// Direct places first; the Teams' people (a scan of the Team records) only when not found there.
+	if containsID(rec.CoOwners, user) || containsID(rec.Users, user) {
+		return crewTeamAccountActive(user)
+	}
+	return containsID(crewProjectTeamUserIDs(rec), user) && crewTeamAccountActive(user)
+}
+
+// crewProjectPeopleIDs are everyone in an online project's People besides its owner (co-owners, direct Members, then
+// Members through a Team), each once, with an active account.
+func crewProjectPeopleIDs(rec projectOwnerRecord) []string {
+	ids := []string{}
+	for _, id := range append(append(append([]string{}, rec.CoOwners...), rec.Users...), crewProjectTeamUserIDs(rec)...) {
+		if id != "" && id != rec.OwnerID && !containsID(ids, id) && crewTeamAccountActive(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// peopleRows are the Team's people as its features list them (who gets its folder synced, whose agents are listed,
+// who is in its vault): team.json's people, or for an online project with company_teams on, its People as joined
+// people (keeping a person's saved team.json entry, such as their Mac, when they still have one).
+func (t crewTeam) peopleRows() []crewTeamPerson {
+	if !crewTeamPeopleFromProject(t) {
+		return t.People
+	}
+	rec, ok := crewOwnerRecord(t.ProjectID)
+	if !ok {
+		return nil
+	}
+	out := []crewTeamPerson{}
+	for _, id := range crewProjectPeopleIDs(rec) {
+		if id == t.OwnerID {
+			continue
+		}
+		row := crewTeamPerson{UserID: id}
+		if at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == id && !p.Invited }); at >= 0 {
+			row = t.People[at]
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// newProjectPeople is the New screen's optional "Who works here" (#8127, owner 14 Dec: a new project starts private;
+// the maker may pick Teams and people in the form). Empty keeps the project private.
+type newProjectPeople struct {
+	Teams  []string `json:"teams,omitempty"`
+	People []string `json:"people,omitempty"`
+}
+
+const newProjectPeopleMax = 50
+
+// addNewProjectPeople puts the chosen Teams and people in a just-made online project's People through the People
+// list's own change path (changeCrewServerPerson, confirmed), so the checks and log lines are the panel's. It returns
+// one plain warning when something could not be added; the project itself is made either way.
+func (api *StreamingAPI) addNewProjectPeople(claims *UserClaims, project string, in *newProjectPeople) []string {
+	if in == nil || claims == nil || len(in.Teams)+len(in.People) == 0 {
+		return nil
+	}
+	refuse := func(reason, line string) []string {
+		log.Printf("[COMPANY_TEAMS] event=who_works_here project=%s actor=%s teams=%d people=%d added=0 outcome=refused reason=%s", project, logUsernameForUserID(claims.UserID), len(in.Teams), len(in.People), reason)
+		return []string{line}
+	}
+	switch {
+	case !companyTeamsOn():
+		featureFlagRefused(companyTeamsFlag, "who_works_here")
+		return refuse("feature_off", "Your project is ready and private. Add people from its People list.")
+	case !crewLivesOnServer(project):
+		return refuse("not_online", "Your project is ready and private: people are added to projects that work online.")
+	case len(in.Teams)+len(in.People) > newProjectPeopleMax:
+		return refuse("too_many", fmt.Sprintf("Your project is ready and private. Pick up to %d Teams and people, or add them from its People list.", newProjectPeopleMax))
+	}
+	changes := []crewPeopleChange{}
+	for _, id := range in.Teams {
+		if id = strings.TrimSpace(id); isCompanyTeamID(id) {
+			changes = append(changes, crewPeopleChange{Level: apicontract.CrewPeopleMoveTeamAdd, Team: id, Confirm: true})
+		}
+	}
+	for _, id := range in.People {
+		if id = strings.TrimSpace(id); id != "" && id != claims.UserID {
+			changes = append(changes, crewPeopleChange{Level: apicontract.CrewPeopleMoveWorks, Person: id, Confirm: true})
+		}
+	}
+	added, failed := 0, []string{}
+	for _, change := range changes {
+		rec := httptest.NewRecorder()
+		api.changeCrewServerPerson(rec, claims, project, change)
+		if rec.Code == http.StatusOK {
+			added++
+			continue
+		}
+		var body map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		failed = append(failed, externalErrorMessage(body, "One choice could not be added."))
+	}
+	outcome := "added"
+	if len(failed) > 0 {
+		outcome = "partly_added"
+	}
+	log.Printf("[COMPANY_TEAMS] event=who_works_here project=%s actor=%s teams=%d people=%d added=%d refused=%d outcome=%s", project, logUsernameForUserID(claims.UserID), len(in.Teams), len(in.People), added, len(failed), outcome)
+	if len(failed) == 0 {
+		return nil
+	}
+	return []string{"Your project is ready, but not everyone you picked could be added: " + strings.Join(failed, " ") + " Add them from the project's People list."}
 }
 
 // --- The Teams themselves: list, create, rename, delete, add and remove a person. One set of checks for the routes and

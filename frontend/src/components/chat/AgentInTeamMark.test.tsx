@@ -131,10 +131,8 @@ describe('AgentHeaderLine agent access', () => {
       expect(sharing?.getAttribute('data-agent-key')).toBe('design')
       expect(sharing?.getAttribute('data-default-open')).toBe('true')
       expect(sharing?.getAttribute('data-bare')).toBe('true')
-      const forkButton = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent?.includes('Send a copy to a teammate…'))
-      expect(forkButton).toBeTruthy()
-      await act(async () => forkButton!.click())
-      expect(forkTo).toHaveBeenCalledOnce()
+      // Send a copy to a teammate… left this menu in #7540 (Fork to a teammate lives in the Team box).
+      expect([...(dialog?.querySelectorAll('button') || [])].some(b => b.textContent?.includes('Send a copy to a teammate…'))).toBe(false)
     } finally {
       await act(async () => root.unmount())
     }
