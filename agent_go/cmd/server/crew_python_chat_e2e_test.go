@@ -535,7 +535,7 @@ child.wait()
 		if ctx.Err() != nil {
 			t.Fatal("Crew workflow Stop did not settle terminal evidence/claim")
 		}
-		assertCrewPythonHeartbeatStops(t, ctx, heartbeat, stoppedAt)
+		assertCrewPythonHeartbeatStops(t, ctx, heartbeat, stoppedAt, pids.Child)
 		runsWorkspace, err := api.projectActions.RunsWorkspace(ctx, job)
 		if err != nil {
 			t.Fatal(err)
@@ -742,7 +742,7 @@ child.wait()
 			t.Fatal("Python worker did not return after its Stop")
 		}
 	}
-	assertCrewPythonHeartbeatStops(t, ctx, heartbeat, stoppedAt)
+	assertCrewPythonHeartbeatStops(t, ctx, heartbeat, stoppedAt, pids.Child)
 
 	if entry == "trigger" {
 		// A timer has no originating chat: it remains a normal durable Crew run,
@@ -784,7 +784,7 @@ child.wait()
 	}
 }
 
-func assertCrewPythonHeartbeatStops(t *testing.T, ctx context.Context, heartbeat string, stoppedAt time.Time) {
+func assertCrewPythonHeartbeatStops(t *testing.T, ctx context.Context, heartbeat string, stoppedAt time.Time, childPID int) {
 	t.Helper()
 	// Cancellation is asynchronous: wait for the actual process's writes to stop,
 	// rather than treating a registry status alone as proof it ended.
@@ -805,16 +805,40 @@ func assertCrewPythonHeartbeatStops(t *testing.T, ctx context.Context, heartbeat
 	if stable < 10 {
 		t.Fatal("Python kept writing after the authenticated HTTP Stop")
 	}
-	if remaining := time.Until(stoppedAt.Add(5 * time.Second)); remaining > 0 {
+	// #7986: once the writer process has exited it cannot write again, so there is no need to sleep out the whole
+	// Stop +5s window (5.3 s per call). Without proof of exit, wait out the window as before.
+	settle := 300 * time.Millisecond
+	if crewPythonChildExited(ctx, childPID, stoppedAt.Add(5*time.Second)) {
+		settle = 0
+	} else if remaining := time.Until(stoppedAt.Add(5 * time.Second)); remaining > 0 {
 		time.Sleep(remaining)
 	}
 	before, err := os.Stat(heartbeat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(settle)
 	after, err := os.Stat(heartbeat)
 	if err != nil || !after.ModTime().Equal(before.ModTime()) || after.ModTime().After(stoppedAt.Add(5*time.Second)) {
 		t.Fatalf("actual child heartbeat advanced after Stop +5s: before=%v after=%v err=%v", before, after, err)
 	}
+}
+
+// crewPythonChildExited waits until the process is gone or a zombie (Linux /proc), up to deadline. Elsewhere it
+// reports false and the caller waits out the window.
+func crewPythonChildExited(ctx context.Context, pid int, deadline time.Time) bool {
+	if runtime.GOOS != "linux" || pid <= 0 {
+		return false
+	}
+	for ctx.Err() == nil && time.Now().Before(deadline) {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if i := bytes.LastIndexByte(raw, ')'); err == nil && i >= 0 && i+2 < len(raw) && raw[i+2] == 'Z' {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
 }

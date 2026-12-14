@@ -35,7 +35,25 @@ import (
 
 // PLAT-746-265: authenticated Run-person admission crosses HTTP, uses the live
 // parent owner, and executes real Python with no model turn or saved plan.
+// Only a project on the server has Run people; a project on a Mac is its owner's alone. Each Google scope is its own
+// top-level test (~60 s of real Python each) so side-by-side nightly shards can run them at once (#7986).
 func TestSharedCrewScriptRunPersonHTTPExecutesRealPython(t *testing.T) {
+	sharedCrewScriptHTTPFixtureTmp(t)
+	checkSharedCrewScriptHTTP(t, "shared_default")
+}
+
+func TestSharedCrewScriptRunPersonHTTPSelectedWorkflowGoogle(t *testing.T) {
+	sharedCrewScriptHTTPFixtureTmp(t)
+	checkSharedCrewScriptHTTP(t, "selected_workflow")
+}
+
+func TestSharedCrewScriptRunPersonHTTPUnselectedPrivateGoogle(t *testing.T) {
+	sharedCrewScriptHTTPFixtureTmp(t)
+	checkSharedCrewScriptHTTP(t, "unselected_private")
+}
+
+func sharedCrewScriptHTTPFixtureTmp(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "linux" {
 		// Hosted storage is outside the launcher's writable private /tmp.
 		// A rebound fixture beneath /tmp inherits that scratch grant.
@@ -49,10 +67,6 @@ func TestSharedCrewScriptRunPersonHTTPExecutesRealPython(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(root) })
 		t.Setenv("TMPDIR", root)
-	}
-	// Only a project on the server has Run people; a project on a Mac is its owner's alone.
-	for _, googleScope := range []string{"shared_default", "selected_workflow", "unselected_private"} {
-		t.Run(googleScope, func(t *testing.T) { checkSharedCrewScriptHTTP(t, googleScope) })
 	}
 }
 
