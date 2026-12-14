@@ -221,7 +221,7 @@ func pluginCommand(o *options) *cobra.Command {
 				}
 				req.AttachmentID = status.Attachment.ID
 			}
-			if req.Provider != "pi" && (req.Action == "share" || req.Action == "unshare" || req.Action == "agents") {
+			if req.Provider != "pi" && (req.Action == "share" || req.Action == "unshare" || req.Action == "agents" || req.Action == "private") {
 				// A chat that went offline (CLI update, bridge restart, closed and resumed)
 				// is reconnected as part of the command: same name, same login.
 				if msg := reconnectOffline(ctx, root, req); msg != "" {
@@ -260,6 +260,8 @@ func pluginCommand(o *options) *cobra.Command {
 				}
 			case "share", "unshare":
 				return pluginBlock(o, personShareCommand(ctx, root, o, req, words))
+			case "private":
+				return pluginBlock(o, personPrivateCommand(ctx, root, o, req, words))
 			case "detach", "agents":
 				if len(words) == 4 && words[1] == "detach" && words[2] == "--from" {
 					req.Network = words[3]
@@ -348,6 +350,10 @@ func pluginCommand(o *options) *cobra.Command {
 				hookLog(root, "event=%s outcome=connect_failed detail=%q", input.Event, e.Error())
 			}
 		}
+		if input.Event == "SessionStart" && o.teamJoinNote != "" {
+			// The chat joined its person's Team on its own (#8077): say so once, to the person and the model.
+			return json.NewEncoder(o.stdout).Encode(map[string]any{"systemMessage": o.teamJoinNote, "hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": o.teamJoinNote}})
+		}
 		if input.Event == "SessionStart" {
 			req.Action = "status"
 			req.RefreshRoute = true // a chat starting can bring its route: look at once
@@ -386,6 +392,9 @@ func pluginCommand(o *options) *cobra.Command {
 			if again, e := bridgeCall(ctx, root, o, req); e == nil {
 				out = again
 			}
+		}
+		if out.Attached && req.WantNotice && o.teamJoinNote != "" {
+			out.Notice = strings.TrimSpace(out.Notice + "\n" + o.teamJoinNote) // joined on this prompt, not at start
 		}
 		if out.Attached && req.WantNotice {
 			// What the CLI did on its own (an update) or needs from the person, said on a prompt, at most once a day.

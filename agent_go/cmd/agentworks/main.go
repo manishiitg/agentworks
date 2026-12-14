@@ -42,6 +42,8 @@ type options struct {
 	pluginCleanup  []claudePluginCleanup
 	// reconnectNote is set when a bare attach took back an earlier agent of the folder.
 	reconnectNote string
+	// teamJoinNote is what a chat that joined (or must choose) a Team on its own says once, at its start (#8077).
+	teamJoinNote string
 	// newAgentWhy is set when a bare attach created a new agent although the person may have expected an earlier one back.
 	newAgentWhy string
 	// reconnectAlt are the other free earlier agents, tried when a bare attach loses a race for the first.
