@@ -526,6 +526,19 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if inTeam, _ := crewServerCoOwnerRule("team", "owner", ownerChat.ConversationKey); !inTeam {
 		t.Fatal("a new agent in a Team project did not start Team")
 	}
+	// Finding an older agent (the owner's agent list registers what it finds) is not making it: it stays Private.
+	olderChat := chat("owner", "team:chat:older")
+	if found, err := readCrewTeamOrNew("team", "owner"); err != nil {
+		t.Fatal(err)
+	} else {
+		crewTeamSoloAgents(ownerCtx, found, crewTabSetupSource{}, crewOwnerDefaultAgentKey("team"))
+	}
+	if inTeam, _ := crewServerCoOwnerRule("team", "owner", olderChat.ConversationKey); inTeam {
+		t.Fatal("discovering an older online agent shared it")
+	}
+	if inTeam, _ := crewServerCoOwnerRule("team", "owner", ownerChat.ConversationKey); !inTeam {
+		t.Fatal("discovery changed a Team agent")
+	}
 	var spaceRule errOnlineSpaceRule
 	if err := share(ownerCtx, "owner", ownerChat.ConversationKey, crewShareOnlyMe); !errors.As(err, &spaceRule) {
 		t.Fatalf("an agent in a Team project was switched to Private: %v", err)
