@@ -467,7 +467,7 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 		logOnChange("user_input|"+sessionID, "[USER_INPUT] event=state session=%s waiting=%t source=%s", sessionID, waiting, firstNonEmptyTrimmed(source, "none"))
 	}
 	snapshot.NextCard = api.activeNextCard(sessionID)
-	snapshot.NextCardWaiting = snapshot.NextCard != nil
+	snapshot.NextCardWaiting = nextCardIsHigh(snapshot.NextCard)
 	if !snapshot.WaitingForUser {
 		snapshot.AwaitingFrom = api.workerAwaitingParent(sessionID)
 		snapshot.ForwardAt, snapshot.ForwardParent = workerNextCardDue(sessionID)

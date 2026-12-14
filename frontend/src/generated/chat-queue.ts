@@ -134,6 +134,7 @@ export interface RuntimeForegroundSnapshot {
 export interface RuntimeNextCard {
   event_id?: string;
   options: RuntimeNextCardOption[];
+  priority?: string;
   question: string;
   summary?: string;
 }

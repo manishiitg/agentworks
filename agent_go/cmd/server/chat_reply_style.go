@@ -39,7 +39,7 @@ const chatNextStepsBlock = "When a reply has a clear next step or waits on a cho
 
 const chatNextStepsModes = " For multi-step work only, an option may be {\"goal\":\"clear done check\",\"label\":\"plain answer\"} (Start as goal) or {\"plan\":\"what to plan\",\"label\":\"...\"} (Plan first)."
 
-const chatNextStepsEnd = " Omit on quick answers with no clear follow-up; never mention the block."
+const chatNextStepsEnd = " Add \"priority\":\"high\" only when you cannot continue without the person (an approval, a choice between real options, a blocker); otherwise leave it out. Omit on quick answers with no clear follow-up; never mention the block."
 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
