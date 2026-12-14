@@ -9,7 +9,7 @@ import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import SkillsManagerPanel from '../../components/skills/SkillsManagerPanel'
 import { useChatStore } from '../../stores/useChatStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
-import { PluginPackagesPanel } from './PluginPackagesPanel'
+import { PluginCleanupWarning, PluginPackagesPanel } from './PluginPackagesPanel'
 import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { useProjectProduct } from './projectProduct'
 
@@ -174,6 +174,8 @@ function ProjectPluginList({ workspacePath, ...props }: {
 } & Omit<React.ComponentProps<typeof InstalledPlugins>, 'catalog' | 'packages' | 'pending'>) {
   const { catalog, error } = useDefaultPlugins(workspacePath)
   const [records, setRecords] = useState<PluginRecord[]>()
+  const [cleanupIncomplete, setCleanupIncomplete] = useState(false)
+  const [personalAvailable, setPersonalAvailable] = useState(false)
   const [withdrawals, setWithdrawals] = useState<string[]>([])
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -182,8 +184,12 @@ function ProjectPluginList({ workspacePath, ...props }: {
     const load = () => {
       const request = ++generation
       void skillsApi.packages(workspacePath, { action: 'list' }, true).then(result => {
-        if (request === generation) setWithdrawals((result.withdrawals ?? []).filter(id => !reviewedWithdrawal(id)))
-        if (request === generation) { setRecords([...result.installed, ...(result.personal ?? []).filter(p => p.archived || (p.share_state && p.share_state !== 'active') || !result.installed.some(pin => pin.current.id === p.current.id)).map(p => ({ ...p, scope: 'personal' as const }))]); setFailed(false) }
+        if (request !== generation) return
+        setCleanupIncomplete(!!result.cleanup_incomplete)
+        setPersonalAvailable(result.personal_available === true)
+        setWithdrawals((result.withdrawals ?? []).filter(id => !reviewedWithdrawal(id)))
+        setRecords([...result.installed, ...(result.personal ?? []).filter(p => p.archived || (p.share_state && p.share_state !== 'active') || !result.installed.some(pin => pin.current.id === p.current.id)).map(p => ({ ...p, scope: 'personal' as const }))])
+        setFailed(false)
       }).catch(() => { if (request === generation) setFailed(true) })
     }
     load()
@@ -194,9 +200,10 @@ function ProjectPluginList({ workspacePath, ...props }: {
   return <div>
     {pending && <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>}
     {(error || failed) && <p role="alert" className="mb-2 text-xs text-destructive">Some plugins couldn’t load. Refresh to try again.</p>}
+    {catalog?.can_manage && !error && !failed && cleanupIncomplete && <PluginCleanupWarning />}
     {catalog?.can_manage && !error && !failed && withdrawals.length > 0 && <section className="mb-3 space-y-1 rounded-md border border-border p-3 text-xs">
-      <strong>Nothing to remove here</strong>
-      <p>Shared access ended for {withdrawals.length === 1 ? 'a plugin' : withdrawals.length + ' plugins'} not installed in this project or your personal library.</p>
+      <strong>{personalAvailable ? 'Nothing to remove here' : 'Shared access ended'}</strong>
+      <p>Shared access ended for {withdrawals.length === 1 ? 'a plugin' : withdrawals.length + ' plugins'}{personalAvailable ? ' not installed in this project or your personal library.' : '. Your personal library could not be checked.'}</p>
       <p>Review any installed copies in other projects or on other devices.</p>
       <button type="button" className="rounded-md bg-primary px-3 py-1 text-primary-foreground" onClick={() => {
         withdrawals.forEach(id => reviewedWithdrawal(id, true))

@@ -271,11 +271,12 @@ func visiblePluginCatalog(ctx context.Context, person, root string) ([]companysk
 		if e != nil {
 			return nil, policy, errors.New("the plugin catalog is unavailable")
 		}
-		items, err = store.ListFor(companySkillActor(ctx), "")
-		if err == nil && ctx.Value(pluginWithdrawalListKey{}) == true {
+		actor, complete := companyCatalogActor(ctx)
+		items, err = store.ListFor(actor, "")
+		policy.complete = complete && actor.UserID == person
+		if err == nil && policy.complete && ctx.Value(pluginWithdrawalListKey{}) == true {
 			policy.withdrawals = pluginWithdrawals(person, items)
 		}
-		policy.complete = true
 	}
 	if err != nil {
 		return nil, pluginSharePolicy{}, errors.New("the plugin catalog is unavailable")
