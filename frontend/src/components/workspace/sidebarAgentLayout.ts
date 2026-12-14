@@ -12,3 +12,5 @@ export const sidebarContainsActiveRowClass = 'bg-card/70 font-medium text-foregr
 // (#3369). Its own size: the row's text-[13px] would win over an appended one.
 export const sidebarGroupHeaderClass = 'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-7 text-left text-[11px] font-medium uppercase leading-4 tracking-wide text-muted-foreground/80 hover:bg-muted hover:text-foreground max-md:min-h-10 max-md:text-xs'
 export const sidebarAgentDisclosureClass = 'mt-1 flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground/80 hover:bg-muted hover:text-foreground max-md:min-h-11 max-md:text-sm'
+export const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs max-md:min-h-10 max-md:text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+export const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'

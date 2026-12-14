@@ -493,6 +493,14 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   expect(childForkParent).not.toHaveBeenCalled()
   let moveDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Topic under Parent"]')!
   expect(moveDialog).toBeTruthy()
+  // Escape cancels without moving; a new drag starts a fresh confirmation.
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  expect(moveDialog.isConnected).toBe(false)
+  expect(childForkParent).not.toHaveBeenCalled()
+  await act(async () => drag('dragstart', topicRow))
+  await act(async () => drag('dragover', parentRow, 118))
+  await act(async () => drag('drop', parentRow, 118))
+  moveDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Topic under Parent"]')!
   let makeWorkerBox = moveDialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
   expect(makeWorkerBox.checked).toBe(true)
   expect(moveDialog.textContent).toContain('Make worker')
