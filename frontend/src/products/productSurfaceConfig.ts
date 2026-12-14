@@ -31,8 +31,8 @@ export function isProductSurface(value: unknown): value is ProductSurface {
  * selections. Source development can explicitly opt in; packaged local assets
  * remain restricted. Server defaults and dedicated allowlists are preserved.
  */
-export function enabledProductSurfaces(): ProductSurface[] {
-  if (getRawActiveWorkspaceId() !== 'local') return ['agentworks', 'work']
+export function enabledProductSurfaces(serverBrain = false): ProductSurface[] {
+  if (getRawActiveWorkspaceId() !== 'local') return serverBrain ? ['agentworks', 'work', 'knowledgebase'] : ['agentworks', 'work']
   const configured = runtimeConfig()?.enabledProductSurfaces
   if (isLocalProductInstallation()) {
     const local = Array.isArray(configured) ? configured.filter(isProductSurface).filter(surface => surface === 'agentworks' || surface === 'work' || surface === 'bullpen') : []
@@ -53,8 +53,8 @@ export function deploymentDefaultProductSurface(): ProductSurface {
     : enabled[0]
 }
 
-export function isEnabledProductSurface(surface: ProductSurface): boolean {
-  return enabledProductSurfaces().includes(surface)
+export function isEnabledProductSurface(surface: ProductSurface, serverBrain = false): boolean {
+  return enabledProductSurfaces(serverBrain).includes(surface)
 }
 
 export function isSingleProductDeployment(): boolean {
@@ -121,12 +121,12 @@ export function intersectAllowedProductSurfaces(
 }
 
 /** Product switcher entries in stable UI order for the current user. */
-export function visibleProductSurfaceIDs(allowedProducts?: string[] | null): ProductSurface[] {
-  const enabled = new Set(enabledProductSurfaces())
+export function visibleProductSurfaceIDs(allowedProducts?: string[] | null, serverBrain = false): ProductSurface[] {
+  const enabled = new Set(enabledProductSurfaces(serverBrain))
   return intersectAllowedProductSurfaces(PRODUCT_SURFACES.filter(surface => enabled.has(surface)), allowedProducts)
 }
 
 /** One Crew entry over the permitted legacy origins; never use this for access checks. */
-export function navigationProductSurfaceIDs(allowedProducts?: string[] | null): ProductSurface[] {
-  return visibleProductSurfaceIDs(allowedProducts)
+export function navigationProductSurfaceIDs(allowedProducts?: string[] | null, serverBrain = false): ProductSurface[] {
+  return visibleProductSurfaceIDs(allowedProducts, serverBrain)
 }

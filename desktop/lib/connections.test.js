@@ -135,6 +135,7 @@ test('development window selects connections on Vite and sends proof only to its
         return e.returnValue;
       } },
     }),
+    process: { platform: "darwin" },
     window: { location: { origin: appOrigin } },
   });
   assert.equal(bridge.getDesktopApiBaseUrl(), origin);
@@ -247,4 +248,21 @@ test('a notification click opens a Crew in place while the window is on this Mac
   // Other pages still switch the window to that server.
   await api.open(server, '/');
   assert.deepEqual(loaded, ['http://127.0.0.1:1/']);
+});
+
+test('Brain opens only at the fixed server route in the trusted frame', async () => {
+  const origin = 'http://127.0.0.1:18743';
+  const frame = { url: origin + '/projects' };
+  const contents = { mainFrame: frame };
+  const event = { sender: contents, senderFrame: frame };
+  let open, loaded;
+  installDesktopConnections({ session: { webRequest: { onBeforeSendHeaders() {} } },
+    ipcMain: { on() {}, handle(name, fn) { if (name === 'open-desktop-connection') open = fn; } },
+    getWindow: () => ({ webContents: contents, loadURL(url) { loaded = url; } }), getOrigin: () => origin });
+  const id = 'a'.repeat(32);
+  await assert.rejects(open(event, 'local', '/brain'), /Unknown project/);
+  await assert.rejects(open(event, id, '/brain?agent=x'), /Unknown project/);
+  await assert.rejects(open({ ...event, senderFrame: { ...frame } }, id, '/brain'), /main app window/);
+  await open(event, id, '/brain');
+  assert.equal(loaded, origin + '/brain');
 });

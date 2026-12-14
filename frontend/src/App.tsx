@@ -149,6 +149,7 @@ function AppWorkspace() {
   const returnNote = useWorkspaceReturnStore(state => state.note || state.saveError)
   const productSurface = useProductSurfaceStore(state => state.productSurface)
   const setProductSurface = useProductSurfaceStore(state => state.setProductSurface)
+  const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowedProducts = useAuthStore(state => state.user?.allowed_products)
   const mcpAccount = useAuthStore(state => state.isAuthenticated ? state.user?.id : undefined)
   useEffect(() => { if (mcpAccount) void useMCPStore.getState().refreshTools() }, [mcpAccount])
@@ -160,11 +161,11 @@ function AppWorkspace() {
   useEffect(() => {
     if (dashboardsOpen) return
     const userAllowedSurfaces = intersectAllowedProductSurfaces([productSurface], allowedProducts)
-    if (userAllowedSurfaces.length === 0 || !isEnabledProductSurface(productSurface)) {
-      const fallback = intersectAllowedProductSurfaces(enabledProductSurfaces(), allowedProducts)
+    if (userAllowedSurfaces.length === 0 || !isEnabledProductSurface(productSurface, serverBrain)) {
+      const fallback = intersectAllowedProductSurfaces(enabledProductSurfaces(serverBrain), allowedProducts)
       setProductSurface(fallback[0] ?? deploymentDefaultProductSurface())
     }
-  }, [productSurface, setProductSurface, allowedProducts, dashboardsOpen])
+  }, [productSurface, setProductSurface, allowedProducts, serverBrain, dashboardsOpen])
 
   // Store subscriptions
   const { hasCompletedInitialSetup, selectedModeCategory, setModeCategory, completeInitialSetup } = useModeStore(useShallow(state => ({

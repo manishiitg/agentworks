@@ -45,9 +45,9 @@ export function quickNavigationItems(
   current: ProductSurface,
   isMultiUserMode = useAuthStore.getState().isMultiUserMode,
 ): QuickNavigationItem[] {
-  const products = visibleProductSurfaceIDs(user?.allowed_products)
+  const products = visibleProductSurfaceIDs(user?.allowed_products, user?.brain_available)
   const common = { lastAccessedAt: 0, hasLocalActivity: false as const }
-  const items: QuickNavigationItem[] = navigationProductSurfaceIDs(user?.allowed_products).map(surface => ({
+  const items: QuickNavigationItem[] = navigationProductSurfaceIDs(user?.allowed_products, user?.brain_available).map(surface => ({
     ...common, type: 'product', id: `product:${surface}`, label: PRODUCT_SURFACE_LABELS[surface],
     ...((surface === 'work') ? { searchText: 'Code project workspace' } : {}),
     subtitle: surface === 'knowledgebase' ? 'Product · shared knowledge for your agents' : 'Product · open workspace', isActive: surface === current, surface,
@@ -114,7 +114,7 @@ export function openQuickNavigation(item: QuickNavigationItem): boolean {
     window.dispatchEvent(new CustomEvent('vault-open-panel', { detail: panel }))
     return true
   }
-  const products = visibleProductSurfaceIDs(user?.allowed_products)
+  const products = visibleProductSurfaceIDs(user?.allowed_products, user?.brain_available)
   const destinations = item.action === 'schedules' ? ['agentworks', 'work'] : GLOBAL_PAGE_SURFACES
   const destination = destinations.includes(current) && products.includes(current) ? current
     : products.find(surface => destinations.includes(surface))
