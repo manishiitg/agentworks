@@ -103,6 +103,8 @@ type continueOnlinePlan struct {
 	// The online project's GITHUB_TOKEN: whether the person may add it (owner or co-owner), else who to ask.
 	CanAddKey bool   `json:"can_add_key,omitempty"`
 	OwnerName string `json:"owner_name,omitempty"`
+	// Carry is what moves with the chat besides files: the GitHub login, SSH keys and the project's keys (#8025).
+	Carry *continueOnlineCarry `json:"carry,omitempty"`
 
 	// The card: set by continue_online_propose, then by the move.
 	ID     string               `json:"id,omitempty"`
@@ -241,6 +243,14 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 		}
 	} else {
 		api.continueOnlineFetchCheck(ctx, userID, plan)
+		// The GitHub login moves with the chat, so the online agent can fetch a private repository (#8025).
+		if plan.Carry = carrySummary(api.continueOnlineKeyItems(ctx, userID, plan)); plan.Carry != nil && plan.Carry.GitHub {
+			for i := range plan.Repos {
+				if plan.Repos[i].Fetch == "needs_key" || plan.Repos[i].Fetch == "unknown" {
+					plan.Repos[i].Fetch = "ok"
+				}
+			}
+		}
 	}
 	plan.Ready = plan.Problem == ""
 	return plan, nil
@@ -1255,7 +1265,7 @@ func (api *StreamingAPI) continueOnlineTurn(ctx context.Context, userID, key, te
 }
 
 func continueOnlineFirstTurnNote(agentName, source string) string {
-	return fmt.Sprintf("[This chat is %q, which continues the person's own chat from their Mac project %q. The conversation above is theirs: those replies were written by the agent on the Mac, and you now carry on its work here on the server, where it keeps running with the Mac closed. You do not share files with the Mac: work on the copies and branches the handoff names.]", agentName, source)
+	return fmt.Sprintf("[This chat is %q, which continues the person's own chat from their Mac project %q. The conversation above is theirs: those replies were written by the agent on the Mac, and you now carry on its work here on the server, where it keeps running with the Mac closed. You do not share files with the Mac: work on the copies and branches the handoff names. Their GitHub login, SSH keys and the project's keys came along in this project's Vault and are set up for git and gh at every turn; save any new key or login you get here to this project's Vault so it is kept after a restart.]", agentName, source)
 }
 
 // continueOnlineCount says "1 file" or "7 files".

@@ -1,0 +1,343 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Moving a chat online carries what it used on the Mac (owner, 14 Dec, #8025): the Mac project's selected Vault keys,
+// the person's GitHub login and their SSH keys go into the online project's Vault, and every online turn sets them up
+// again in the agent's own home. The move card says so in one plain line; nothing asks. Values travel only through the
+// Vault's set_secret over the signed-in Mac connection and are never logged, shown or returned: logs carry names.
+
+const (
+	onlineKeySSHPrefix     = "SSH_KEY_"
+	onlineKeyKnownHosts    = "SSH_KNOWN_HOSTS"
+	onlineKeyGitHub        = "GITHUB_TOKEN"
+	onlineKeySSHFileLimit  = 64 * 1024
+	onlineKeySSHMaxFiles   = 16
+	onlineKeysHomeDir      = ".agentworks/keys"
+	onlineKeysGitConfig    = ".agentworks/keys/gitconfig"
+	onlineKeysGitHubToken  = ".agentworks/keys/github-token"
+	onlineKeysKnownHosts   = ".agentworks/keys/known_hosts"
+	onlineKeysGitIncludeOK = "# agentworks keys"
+)
+
+var onlineKeyNameUnsafe = regexp.MustCompile(`[^A-Z0-9_]+`)
+
+type onlineKeyItem struct {
+	kind  string // secret, github or ssh
+	name  string
+	value string
+}
+
+// continueOnlineCarry is what the card says moves with the chat: counts only.
+type continueOnlineCarry struct {
+	GitHub bool   `json:"github"`
+	SSH    int    `json:"ssh_keys"`
+	Keys   int    `json:"keys"`
+	Line   string `json:"line"`
+}
+
+// sshKeySecretName is the Vault name for an SSH key file: id_ed25519 -> SSH_KEY_ID_ED25519.
+func sshKeySecretName(file string) string {
+	name := onlineKeyNameUnsafe.ReplaceAllString(strings.ToUpper(strings.TrimSpace(file)), "_")
+	name = strings.Trim(name, "_")
+	if name == "" {
+		return ""
+	}
+	return onlineKeySSHPrefix + name
+}
+
+// sshKeyFileName is the file an SSH_KEY_ secret is restored to: SSH_KEY_ID_ED25519 -> id_ed25519.
+func sshKeyFileName(secret string) string {
+	return strings.ToLower(strings.TrimPrefix(secret, onlineKeySSHPrefix))
+}
+
+// macSSHKeys reads the person's private SSH keys (files whose text is a private key) and known_hosts from ~/.ssh on
+// this Mac. ~/.ssh/config stays: its Host lines name Mac paths. Values stay in memory for the Vault call only.
+func macSSHKeys(home string) []onlineKeyItem {
+	dir := filepath.Join(home, ".ssh")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := []onlineKeyItem{}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), ".pub") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.Size() == 0 || info.Size() > onlineKeySSHFileLimit {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		text := string(data)
+		switch {
+		case entry.Name() == "known_hosts":
+			out = append(out, onlineKeyItem{kind: "ssh", name: onlineKeyKnownHosts, value: text})
+		case strings.Contains(text, "-----BEGIN") && strings.Contains(text, "PRIVATE KEY-----"):
+			if name := sshKeySecretName(entry.Name()); name != "" && len(out) < onlineKeySSHMaxFiles {
+				out = append(out, onlineKeyItem{kind: "ssh", name: name, value: text})
+			}
+		}
+	}
+	return out
+}
+
+// continueOnlineKeyItems is everything the Mac chat used that moves: the project's selected Vault keys, the GitHub
+// login and the SSH keys. A name is sent once; the GitHub login wins over a Vault key of the same name.
+func (api *StreamingAPI) continueOnlineKeyItems(ctx context.Context, userID string, plan *continueOnlinePlan) []onlineKeyItem {
+	items := []onlineKeyItem{}
+	seen := map[string]bool{}
+	add := func(item onlineKeyItem) {
+		if item.name == "" || item.value == "" || seen[item.name] || !vaultSecretUserName.MatchString(item.name) {
+			return
+		}
+		seen[item.name] = true
+		items = append(items, item)
+	}
+	if token := api.macGitHubToken(ctx, userID, plan.macRoot); token != "" {
+		add(onlineKeyItem{kind: "github", name: onlineKeyGitHub, value: token})
+	}
+	if inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot); err == nil && len(inv.Shared) > 0 {
+		names := append([]string(nil), inv.Shared...)
+		for _, secret := range api.mergeGlobalSecretsFor(ctx, userID, &names) {
+			add(onlineKeyItem{kind: "secret", name: secret.Name, value: secret.Value})
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, item := range macSSHKeys(home) {
+			add(item)
+		}
+	}
+	return items
+}
+
+// macGitHubToken is the GitHub login this Mac project uses: its GitHub connection, a GITHUB_TOKEN Vault key, or the
+// gh CLI login of the Mac's own person.
+func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string) string {
+	if rec, _ := projectGitHubConnection(ctx, userID, root); rec != nil {
+		if token := githubTokenValue(rec); token != "" {
+			return token
+		}
+	}
+	for _, secret := range api.mergeGlobalSecretsFor(ctx, userID, &[]string{onlineKeyGitHub}) {
+		if secret.Name == onlineKeyGitHub && secret.Value != "" {
+			return secret.Value
+		}
+	}
+	if githubCLIAvailable(userID) {
+		if accounts, err := githubReadCLIAccounts(ctx); err == nil && len(accounts) > 0 {
+			if token, err := githubReadCLIToken(ctx, accounts[0]); err == nil {
+				return token
+			}
+		}
+	}
+	return ""
+}
+
+// carrySummary counts items for the card's plain line.
+func carrySummary(items []onlineKeyItem) *continueOnlineCarry {
+	out := &continueOnlineCarry{}
+	for _, item := range items {
+		switch {
+		case item.kind == "github":
+			out.GitHub = true
+		case item.kind == "ssh" && item.name != onlineKeyKnownHosts:
+			out.SSH++
+		case item.kind == "secret":
+			out.Keys++
+		}
+	}
+	parts := []string{}
+	if out.GitHub {
+		parts = append(parts, "your GitHub login")
+	}
+	if out.SSH > 0 {
+		parts = append(parts, continueOnlineCount(out.SSH, "SSH key"))
+	}
+	if out.Keys > 0 {
+		parts = append(parts, continueOnlineCount(out.Keys, "key"))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	list := parts[0]
+	if len(parts) > 1 {
+		list = strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+	}
+	out.Line = strings.ToUpper(list[:1]) + list[1:] + " move with this chat. Anyone working in it uses them."
+	return out
+}
+
+// continueOnlineCarryKeys saves every item in the online project's Vault (set_secret, replacing an older value). It
+// returns how many were saved and the names that were not.
+func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID string, plan *continueOnlinePlan, items []onlineKeyItem) (int, []string) {
+	saved, failed := 0, []string{}
+	for _, item := range items {
+		_, err := callServerTool(ctx, userID, plan.conn, "manage_my_vaults", map[string]any{"operation": "set_secret", "crew_id": plan.ProjectID, "name": item.name, "value": item.value, "replace": true})
+		outcome, reason := "ok", ""
+		if err != nil {
+			outcome, reason = "failed", laptopActionErrorText(err.Error())
+			failed = append(failed, item.name)
+		} else {
+			saved++
+		}
+		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=%s name=%s outcome=%s reason=%q", plan.ProjectID, logUsernameForUserID(userID), item.kind, item.name, outcome, reason)
+	}
+	return saved, failed
+}
+
+// restoreOnlineKeys sets up an online project's carried keys in a turn's private home, every turn: SSH keys and
+// known_hosts under ~/.agentworks/keys, and a git config that git reads from $HOME (ssh itself reads the account's
+// home, so git uses the keys through core.sshCommand). GitHub works for git over https through a credential helper
+// that reads the token file, and for gh through its hosts file. Files are group-readable for the person's slot, as
+// the secret-read file is; ssh accepts a key it does not own.
+func restoreOnlineKeys(project, person, home string, secrets []resolvedSecret) {
+	if strings.TrimSpace(home) == "" {
+		return
+	}
+	keys := map[string]string{}
+	for _, secret := range secrets {
+		if secret.Name == onlineKeyGitHub || secret.Name == onlineKeyKnownHosts || strings.HasPrefix(secret.Name, onlineKeySSHPrefix) {
+			keys[secret.Name] = secret.Value
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	dir := filepath.Join(home, onlineKeysHomeDir)
+	if err := os.MkdirAll(dir, 0o2770); err != nil {
+		logOnChange("online_keys_restore|"+project+"|"+person, "[ONLINE_KEYS] event=restored project=%s maker=%s outcome=failed reason=mkdir", project, logUsernameForUserID(person))
+		return
+	}
+	mode := onlineKeyFileMode(home)
+	write := func(rel, value string, perm os.FileMode) bool {
+		path := filepath.Join(home, rel)
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte(value), perm); err != nil || os.Chmod(tmp, perm) != nil || os.Rename(tmp, path) != nil {
+			_ = os.Remove(tmp)
+			return false
+		}
+		return true
+	}
+	names := make([]string, 0, len(keys))
+	for name := range keys {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	idents, failed, git := []string{}, 0, []string{onlineKeysGitIncludeOK}
+	for _, name := range names {
+		value := keys[name]
+		switch {
+		case strings.HasPrefix(name, onlineKeySSHPrefix):
+			rel := filepath.Join(onlineKeysHomeDir, sshKeyFileName(name))
+			if !strings.HasSuffix(value, "\n") {
+				value += "\n"
+			}
+			if write(rel, value, mode) {
+				idents = append(idents, filepath.Join(home, rel))
+			} else {
+				failed++
+			}
+		case name == onlineKeyKnownHosts:
+			if !write(onlineKeysKnownHosts, value, 0o660) {
+				failed++
+			}
+		case name == onlineKeyGitHub:
+			if write(onlineKeysGitHubToken, strings.TrimSpace(value)+"\n", mode) {
+				tokenFile := filepath.Join(home, onlineKeysGitHubToken)
+				git = append(git, "[credential \"https://github.com\"]", fmt.Sprintf("\thelper = \"!f() { echo username=x-access-token; printf 'password='; cat '%s'; }; f\"", tokenFile))
+				ghDir := filepath.Join(home, ".config", "gh")
+				if _, err := os.Stat(filepath.Join(ghDir, "hosts.yml")); os.IsNotExist(err) && os.MkdirAll(ghDir, 0o2770) == nil {
+					_ = write(filepath.Join(".config", "gh", "hosts.yml"), "github.com:\n    oauth_token: "+strings.TrimSpace(value)+"\n    git_protocol: https\n", mode)
+				}
+			} else {
+				failed++
+			}
+		}
+	}
+	if len(idents) > 0 {
+		command := "ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + filepath.Join(home, onlineKeysKnownHosts)
+		for _, ident := range idents {
+			command += " -i " + ident
+		}
+		git = append(git, "[core]", "\tsshCommand = "+command)
+	}
+	include := false
+	if len(git) > 1 && write(onlineKeysGitConfig, strings.Join(git, "\n")+"\n", 0o640) {
+		include = ensureGitInclude(filepath.Join(home, ".gitconfig"), filepath.Join(home, onlineKeysGitConfig))
+	}
+	logOnChange("online_keys_restore|"+project+"|"+person, "[ONLINE_KEYS] event=restored project=%s maker=%s kind=ssh count=%d github=%t git_include=%t failed=%d outcome=ok",
+		project, logUsernameForUserID(person), len(idents), keys[onlineKeyGitHub] != "", include, failed)
+}
+
+// onlineKeyFileMode is 0600 when this process is the home's owner (a single-account server) and 0640 when the home
+// belongs to the person's slot group, so the slot can read it and nobody else can.
+func onlineKeyFileMode(home string) os.FileMode {
+	if info, err := os.Stat(home); err == nil && info.Mode()&os.ModeSetgid != 0 {
+		return 0o640
+	}
+	return 0o600
+}
+
+// ensureGitInclude makes ~/.gitconfig include the keys' git config once. A .gitconfig this process cannot change is
+// left alone (the agent can still use the keys file by path).
+func ensureGitInclude(gitconfig, include string) bool {
+	line := "[include]\n\tpath = " + include + "\n"
+	data, err := os.ReadFile(gitconfig)
+	switch {
+	case os.IsNotExist(err):
+		return os.WriteFile(gitconfig, []byte(line), 0o660) == nil
+	case err != nil:
+		return false
+	case strings.Contains(string(data), include):
+		return true
+	}
+	f, err := os.OpenFile(gitconfig, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = f.WriteString("\n" + line)
+	return err == nil
+}
+
+// restoreOnlineTurnKeys is the turn-start hook: on the server, for an online project's chat, it reads the project's
+// Vault keys and restores the carried ones in the turn's private home.
+func (api *StreamingAPI) restoreOnlineTurnKeys(ctx context.Context, person, workspace, home string) {
+	if IsLocalMode() {
+		return
+	}
+	project := serverCrewForPath(workspace)
+	if project == "" {
+		return
+	}
+	wanted := false
+	for _, name := range api.crewVaultSecretNames(ctx, project) {
+		short := vaultSecretShortName(name)
+		if short == onlineKeyGitHub || short == onlineKeyKnownHosts || strings.HasPrefix(short, onlineKeySSHPrefix) {
+			wanted = true
+			break
+		}
+	}
+	if !wanted {
+		return
+	}
+	secrets, err := api.projectRunSecrets(ctx, person, workspace, nil)
+	if err != nil {
+		logOnChange("online_keys_read|"+project+"|"+person, "[ONLINE_KEYS] event=restored project=%s maker=%s outcome=failed reason=vault_read", project, logUsernameForUserID(person))
+		return
+	}
+	restoreOnlineKeys(project, person, home, secrets)
+}
