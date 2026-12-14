@@ -3,7 +3,7 @@
 #
 #   nightly-tests.sh --url <https git url> [--branch main] [--sha <40-hex>]
 #                    [--builds-dir /srv/_builds] [--packages './...']
-#                    [--timeout 30m] [--no-save-state]
+#                    [--timeout 30m] [--no-save-state] [--shards N]
 #
 # Designed never to slow down people's `./deploy.sh verify` runs or deploys:
 #   - takes its own single-instance lock (<builds>/.nightly-test.lock), never any verify slot lock (.verify.lock.1..4);
@@ -35,6 +35,7 @@ while [[ $# -gt 0 ]]; do
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --no-save-state) NO_SAVE_STATE=1; shift ;;
     --report-script) REPORT_SCRIPT="$2"; shift 2 ;;
+    --shards) NIGHTLY_SHARDS="$2"; shift 2 ;;
     --inner) INNER=1; shift ;;
     --work) WORK="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -43,6 +44,7 @@ done
 
 [[ -n "$URL" ]] || { echo "--url is required" >&2; exit 2; }
 [[ -z "$SHA" || "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "--sha must be a 40-hex commit" >&2; exit 2; }
+[[ "${NIGHTLY_SHARDS:-1}" =~ ^[1-9][0-9]?$ ]] || { echo "--shards must be 1-99" >&2; exit 2; }
 USER_AS="${VERIFY_AS:-nobody}"
 export PATH="$BUILDS/.toolchain/go/bin:$HOME/.local/go/bin:/usr/local/go/bin:$PATH"
 STARTED="${NIGHTLY_STARTED:-$(date +%s)}"
@@ -231,6 +233,9 @@ if [[ "$INNER" == 0 ]]; then
       "NIGHTLY_GOMAXPROCS=${NIGHTLY_GOMAXPROCS:-2}" \
       "NIGHTLY_GO_TEST_P=${NIGHTLY_GO_TEST_P:-2}" \
       "NIGHTLY_GO_TEST_PARALLEL=${NIGHTLY_GO_TEST_PARALLEL:-2}" \
+      "NIGHTLY_SHARDS=${NIGHTLY_SHARDS:-1}" \
+      "NIGHTLY_STATE_FILE=$STATE_FILE" \
+      "NIGHTLY_REPORT_SCRIPT=$REPORT_SCRIPT" \
       "NIGHTLY_GOCACHE_MAX_MIB=${NIGHTLY_GOCACHE_MAX_MIB:-2048}" \
       "NIGHTLY_GOCACHE_TARGET_MIB=${NIGHTLY_GOCACHE_TARGET_MIB:-1536}" \
       bash "$WORK/nightly-tests.sh" --inner --work "$WORK" --url "$URL" --sha "$SHA" --builds-dir "$BUILDS" --packages "$PACKAGES" --timeout "$TIMEOUT" || run_rc=$?
@@ -243,6 +248,9 @@ if [[ "$INNER" == 0 ]]; then
       "NIGHTLY_GOMAXPROCS=${NIGHTLY_GOMAXPROCS:-2}" \
       "NIGHTLY_GO_TEST_P=${NIGHTLY_GO_TEST_P:-2}" \
       "NIGHTLY_GO_TEST_PARALLEL=${NIGHTLY_GO_TEST_PARALLEL:-2}" \
+      "NIGHTLY_SHARDS=${NIGHTLY_SHARDS:-1}" \
+      "NIGHTLY_STATE_FILE=$STATE_FILE" \
+      "NIGHTLY_REPORT_SCRIPT=$REPORT_SCRIPT" \
       "NIGHTLY_GOCACHE_MAX_MIB=${NIGHTLY_GOCACHE_MAX_MIB:-2048}" \
       "NIGHTLY_GOCACHE_TARGET_MIB=${NIGHTLY_GOCACHE_TARGET_MIB:-1536}" \
       bash "$WORK/nightly-tests.sh" --inner --work "$WORK" --url "$URL" --sha "$SHA" --builds-dir "$BUILDS" --packages "$PACKAGES" --timeout "$TIMEOUT" || run_rc=$?
@@ -322,6 +330,7 @@ EXTRACT_FAILS
     --duration "$DURATION"
     --log-path "$KEPT_LOG"
     --history-dir "$HIST_DIR"
+    --shards-file "$WORK/shards.tsv"
   )
   [[ "$NO_SAVE_STATE" != 1 ]] || report_args+=(--no-save-state)
 
@@ -345,5 +354,69 @@ trim_gocache "$GOCACHE" "${NIGHTLY_GOCACHE_MAX_MIB:-2048}" "${NIGHTLY_GOCACHE_TA
 [[ ! -x "$WORK/landlock-runner" ]] || export AGENTWORKS_LANDLOCK_RUNNER="$WORK/landlock-runner"
 
 cd "$WORK/repo/agent_go"
+
+# One package split into NIGHTLY_SHARDS test processes that run side by side (#7986): the package is compiled once,
+# its top-level tests are split by the previous run's times, and each shard gets its own HOME, TMPDIR and test root.
+# The shard outputs are joined into one go test -json stream, so the report and diff are unchanged.
+run_sharded() {
+  local pkg="$1" shards="$2" import_path short i pids=() rc
+  import_path="$(go list "$pkg")"
+  short="${import_path#github.com/manishiitg/coding-agent-loop/agent_go/}"
+  if ! go test -c -o "$WORK/pkg.test" "$pkg" 2>"$WORK/go-stderr.log"; then
+    printf '{"Action":"build-fail","ImportPath":"%s"}\n' "$import_path" >"$WORK/events.jsonl"
+    return 1
+  fi
+  (cd "$pkg" && "$WORK/pkg.test" -test.list '.*') >"$WORK/tests.txt"
+  python3 "${NIGHTLY_REPORT_SCRIPT:-$WORK/repo/deploy/common/nightly_tests_report.py}" plan-shards --tests-file "$WORK/tests.txt" \
+    --state "${NIGHTLY_STATE_FILE:-}" --package "$short" --shards "$shards" --out-dir "$WORK/shards"
+  : >"$WORK/shards.tsv"
+  for ((i = 0; i < shards; i++)); do
+    [[ -s "$WORK/shards/shard-$i.run" ]] || continue
+    mkdir -p "$WORK/shard-$i/home" "$WORK/shard-$i/tmp" "$WORK/shard-$i/linux-test-root"
+    (
+      start="$(date +%s)" shard_rc=0
+      cd "$pkg"
+      HOME="$WORK/shard-$i/home" TMPDIR="$WORK/shard-$i/tmp" AGENTWORKS_LINUX_TEST_ROOT="$WORK/shard-$i/linux-test-root" \
+        go tool test2json -t -p "$import_path" "$WORK/pkg.test" -test.v=test2json -test.count=1 -test.timeout "$TIMEOUT" \
+        -test.parallel "${NIGHTLY_GO_TEST_PARALLEL:-2}" -test.run "$(cat "$WORK/shards/shard-$i.run")" \
+        >"$WORK/shard-$i.jsonl" 2>"$WORK/shard-$i.stderr" || shard_rc=$?
+      echo "$i $(cat "$WORK/shards/shard-$i.count") $(( $(date +%s) - start )) $shard_rc" >>"$WORK/shards.tsv"
+      exit "$shard_rc"
+    ) &
+    pids+=("$!")
+  done
+  rc=0
+  for i in "${pids[@]}"; do wait "$i" || rc=1; done
+  cat "$WORK"/shard-*.jsonl >"$WORK/events.jsonl"
+  cat "$WORK"/shard-*.stderr >>"$WORK/go-stderr.log" 2>/dev/null || true
+  return "$rc"
+}
+
+# The server package is the long pole (one binary, ~3,800 tests run one after another): with NIGHTLY_SHARDS > 1 it runs
+# as shards while every other selected package runs in one ordinary go test next to it.
+SHARD_PKG="./cmd/server"
+server_import="$(go list -e "$SHARD_PKG")"
+others=()
+has_server=0
 # shellcheck disable=SC2086
-go test -json -count=1 -timeout "$TIMEOUT" -p "${NIGHTLY_GO_TEST_P:-2}" -parallel "${NIGHTLY_GO_TEST_PARALLEL:-2}" $PACKAGES >"$WORK/events.jsonl" 2>"$WORK/go-stderr.log"
+while IFS= read -r p; do
+  [[ -n "$p" ]] || continue
+  if [[ "$p" == "$server_import" ]]; then has_server=1; else others+=("$p"); fi
+done < <(go list -e $PACKAGES)
+if [[ "${NIGHTLY_SHARDS:-1}" -gt 1 && "$has_server" == 1 ]]; then
+  rest_rc=0
+  if [[ ${#others[@]} -gt 0 ]]; then
+    go test -json -count=1 -timeout "$TIMEOUT" -p "${NIGHTLY_GO_TEST_P:-2}" -parallel "${NIGHTLY_GO_TEST_PARALLEL:-2}" "${others[@]}" \
+      >"$WORK/rest.jsonl" 2>"$WORK/rest.stderr" &
+    rest_pid=$!
+  fi
+  shard_rc=0
+  run_sharded "$SHARD_PKG" "$NIGHTLY_SHARDS" || shard_rc=$?
+  [[ ${#others[@]} -eq 0 ]] || wait "$rest_pid" || rest_rc=$?
+  [[ ! -f "$WORK/rest.jsonl" ]] || cat "$WORK/rest.jsonl" >>"$WORK/events.jsonl"
+  [[ ! -f "$WORK/rest.stderr" ]] || cat "$WORK/rest.stderr" >>"$WORK/go-stderr.log"
+  [[ "$shard_rc" == 0 && "$rest_rc" == 0 ]]
+else
+  # shellcheck disable=SC2086
+  go test -json -count=1 -timeout "$TIMEOUT" -p "${NIGHTLY_GO_TEST_P:-2}" -parallel "${NIGHTLY_GO_TEST_PARALLEL:-2}" $PACKAGES >"$WORK/events.jsonl" 2>"$WORK/go-stderr.log"
+fi
