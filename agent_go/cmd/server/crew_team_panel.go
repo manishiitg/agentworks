@@ -15,19 +15,22 @@ const crewTeamTodayWindow = 24 * time.Hour
 
 // crewTeamPanelFor is the Team panel without tabs (owner approved 14 Dec, #8102), for everyone (owner, 19:14: no test flag): each
 // person's today line, how many people are online, the ⚙ menu and the slim onboarding lines. The app only shows it.
-func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewTeamTabReply) *apicontract.TeamPanelView {
+func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewTeamTabReply, people []crewTeamAgentsPerson) *apicontract.TeamPanelView {
 	// One ⚙ menu for a Mac Team and an online Team (owner via Team Module Manager, 14 Dec): Team context, setups and
 	// Team files all live in the same Team folder for both kinds.
 	if out.PanelKind != "mac_team" && out.PanelKind != "online_team" {
 		return nil
 	}
-	counts := crewTeamFillToday(out, time.Now())
+	counts := crewTeamFillToday(out, people, time.Now())
 	panel := &apicontract.TeamPanelView{Menu: []apicontract.TeamPanelMenuItem{}}
 	today := 0
 	byPerson := make([]string, 0, len(out.People))
 	for _, p := range out.People {
 		byPerson = append(byPerson, fmt.Sprintf("%s:%d", p.UserID, counts[p.UserID]))
-		if p.You || (p.Presence != nil && p.Presence.Online) {
+		if p.You {
+			continue // the panel lists teammates only (owner, 22:53: "Hide myself from the list"); counts follow it
+		}
+		if p.Presence != nil && p.Presence.Online {
 			panel.Online++
 		}
 		if p.Today != "" {
@@ -71,10 +74,11 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	return panel
 }
 
-// crewTeamFillToday sets each person's today line from their agents' newest work the viewer already sees: teammates'
-// reach rows and the viewer's own agents (without them "you" was always Quiet today, owner 22:51). The chat title, else
-// the last message, with when it happened; no line means "Quiet today". It returns each person's agents active today.
-func crewTeamFillToday(out *crewTeamTabReply, now time.Time) map[string]int {
+// crewTeamFillToday sets each person's today line from all their registered agents' newest work (owner, 22:51-22:53: the
+// line read only the rows the viewer can reach, so someone working in their own chats read Quiet today). A chat the
+// viewer may see gives its title, else its last message; a chat private to its person still counts, as "Working in a
+// private chat", so its title never leaks. No line means "Quiet today". It returns each person's agents active today.
+func crewTeamFillToday(out *crewTeamTabReply, people []crewTeamAgentsPerson, now time.Time) map[string]int {
 	type latest struct {
 		line string
 		at   time.Time
@@ -94,9 +98,23 @@ func crewTeamFillToday(out *crewTeamTabReply, now time.Time) map[string]int {
 	for _, row := range out.Reachable {
 		consider(row.PersonID, row.SidebarMessagePreview)
 	}
+	seen := map[string]bool{}
+	for _, row := range out.Reachable {
+		seen[row.ID] = row.ID != ""
+	}
 	for _, row := range out.Agents {
-		if row.Mine {
+		if row.ID == "" || !seen[row.ID] {
+			seen[row.ID] = true
 			consider(row.OwnerID, row.SidebarMessagePreview)
+		}
+	}
+	for _, p := range people {
+		for _, a := range p.Agents {
+			if a.ID == "" || seen[a.ID] || a.lastWorkedAt.IsZero() {
+				continue
+			}
+			seen[a.ID] = true
+			consider(p.UserID, apicontract.SidebarMessagePreview{Title: "Working in a private chat", LastMessageAt: a.lastWorkedAt.UTC().Format(time.RFC3339)})
 		}
 	}
 	for i := range out.People {

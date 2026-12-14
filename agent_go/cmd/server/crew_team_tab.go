@@ -268,7 +268,8 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 
 func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, recordedLocal bool) (out crewTeamTabReply) {
 	// The panel follows everything else in the reply, on every return path (#8102).
-	defer func() { out.TeamPanel = crewTeamPanelFor(ctx, t, viewer, &out) }()
+	var everyone []crewTeamAgentsPerson // every person's agents, for the panel's today lines
+	defer func() { out.TeamPanel = crewTeamPanelFor(ctx, t, viewer, &out, everyone) }()
 	// #2965 speed: where a slow Team tab spends its time (cumulative ms at each step).
 	start, laps := time.Now(), []string{}
 	lap := func(step string) { laps = append(laps, fmt.Sprintf("%s=%d", step, time.Since(start).Milliseconds())) }
@@ -348,6 +349,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		scope.preloadTerminals(ctx, []crewTeam{t})
 	}
 	byPerson := teamAgentsByPersonWithDefault(ctx, t, viewer, defaultKey)
+	everyone = byPerson
 	lap("agents")
 	// One reach answer per request for the header and the panel (#2965 speed).
 	reachRows := crewTeamReachableFrom(ctx, t, viewer, byPerson)
