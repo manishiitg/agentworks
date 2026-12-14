@@ -366,7 +366,7 @@ func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.
 	appendCompanySkillChoices(r, &catalog, requestedProvider)
 	appendProjectSkillChoices(r, &catalog, requestedProvider)
 	if err := catalog.shortcuts(r, change); err != nil {
-		log.Printf("[PLUGINS] event=shortcut_refused session=%s reason=%q", snapshot.SessionID, err)
+		logOnChange("shortcut_refused|"+snapshot.SessionID, "[PLUGINS] event=shortcut_refused session=%s reason=%q", snapshot.SessionID, err)
 		if change {
 			http.Error(w, "Refresh your commands and choose an available plugin.", 409)
 			return

@@ -33,18 +33,18 @@ func workspaceSkillOperation(ctx context.Context, workspaceAPIURL, operation, wo
 
 type pluginActorKey struct{}
 type catalogCheckKey struct{}
-type catalogCheck func(source, version string) bool
+type catalogCheck func(source, version, binding string) bool
 
 // The callback is scoped to one read. A missing check is never a grant.
-func WithCatalogCheck(ctx context.Context, check func(string, string) bool) context.Context {
+func WithCatalogCheck(ctx context.Context, check func(string, string, string) bool) context.Context {
 	return context.WithValue(ctx, catalogCheckKey{}, catalogCheck(check))
 }
-func catalogAllowed(ctx context.Context, source, version string) bool {
-	if source == "" && version == "" {
+func catalogAllowed(ctx context.Context, source, version, binding string) bool {
+	if source == "" && version == "" && binding == "" {
 		return true
 	}
 	check, _ := ctx.Value(catalogCheckKey{}).(catalogCheck)
-	return check != nil && source != "" && version != "" && check(source, version)
+	return check != nil && source != "" && version != "" && check(source, version, binding)
 }
 
 func WithPluginActor(ctx context.Context, actor string) context.Context {
@@ -80,7 +80,7 @@ func workspaceSkillCall(ctx context.Context, workspaceAPIURL, operation string, 
 		_ = json.NewDecoder(resp.Body).Decode(&failure)
 		return fmt.Errorf("workspace skills: %s (status %d)", failure.Error, resp.StatusCode)
 	}
-	if operation == "files" && !catalogAllowed(ctx, resp.Header.Get("X-Plugin-Catalog-Source"), resp.Header.Get("X-Plugin-Catalog-Version")) {
+	if operation == "files" && !catalogAllowed(ctx, resp.Header.Get("X-Plugin-Catalog-Source"), resp.Header.Get("X-Plugin-Catalog-Version"), resp.Header.Get("X-Plugin-Catalog-Binding")) {
 		return fmt.Errorf("plugin access unavailable")
 	}
 	if result != nil {
@@ -147,6 +147,7 @@ func discoverSkillDocuments(ctx context.Context, workspaceAPIURL, workspacePath,
 	var raw struct {
 		Documents []struct {
 			CatalogSource  string   `json:"catalog_source"`
+			CatalogBinding string   `json:"catalog_binding"`
 			CatalogVersion string   `json:"catalog_version"`
 			Name           string   `json:"folder_name"`
 			FilePath       string   `json:"file_path"`
@@ -168,7 +169,7 @@ func discoverSkillDocuments(ctx context.Context, workspaceAPIURL, workspacePath,
 		if only != "" && doc.Name != only {
 			continue
 		} // Older workspaces return the whole inventory.
-		if !catalogAllowed(ctx, doc.CatalogSource, doc.CatalogVersion) {
+		if !catalogAllowed(ctx, doc.CatalogSource, doc.CatalogVersion, doc.CatalogBinding) {
 			delete(result.Usage, doc.Name)
 			continue
 		}

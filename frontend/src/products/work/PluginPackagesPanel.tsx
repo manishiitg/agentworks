@@ -115,7 +115,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
         {previous && <div role="status" className="rounded-md border border-border p-2">
           <p>Current release · {label(previous)}</p>
           <p>Review changes · {preview.skills.filter(s => !previous.skills.some(old => old.name === s.name)).length} new · {preview.skills.filter(s => previous.skills.some(old => old.name === s.name && old.hash !== s.hash)).length} changed · {dropped.length} to remove</p>
-          <p>The current version becomes your rollback copy. Shared releases still require access. No permissions carry over.</p>
+          <p>We keep the previous version. You can restore a shared version only while the publisher still shares that version with you. No permissions carry over.</p>
           {(preview.component_digest !== previous.component_digest || preview.pull_read !== previous.pull_read) && <p>Requested capabilities changed. {preview.pull_read ? 'Pull request reads require separate approval.' : 'No new access is granted.'}</p>}
         </div>}
         <p className="rounded-md bg-muted p-2 text-xs">Review the source before installing. Scripts are stored as files. Nothing runs during installation.</p>

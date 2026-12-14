@@ -146,13 +146,14 @@ func SelectedPluginReader(ctx context.Context, url, root, selected, release stri
 			Names   []string `json:"names"`
 			Source  string   `json:"catalog_source"`
 			Version string   `json:"catalog_version"`
+			Binding string   `json:"catalog_binding"`
 		}
 		err = workspaceSkillCall(ctx, url, "files", map[string]string{"workspace_path": root, "name": name, "plugin_path": release, "only_path": rel}, &out)
 		if err != nil {
 			return InstalledSkillFile{}, err
 		}
 		// Older workspaces return files without release evidence. Never retry by alias.
-		if out.Path != release || !catalogAllowed(ctx, out.Source, out.Version) || len(out.Names) == 0 || out.Names[0] != SkillFileName || !utf8.Valid(out.Content) {
+		if out.Path != release || !catalogAllowed(ctx, out.Source, out.Version, out.Binding) || len(out.Names) == 0 || out.Names[0] != SkillFileName || !utf8.Valid(out.Content) {
 			log.Printf("[PLUGINS] event=read_refused project=%q reason=unverified_selected_file", root)
 			return InstalledSkillFile{}, fmt.Errorf("plugin release or file unavailable; select it again")
 		}

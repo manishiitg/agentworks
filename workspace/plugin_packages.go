@@ -27,9 +27,10 @@ type pluginRecord struct {
 	CatalogBinding string `json:"catalog_binding,omitempty"`
 	PolicyBlocked  bool   `json:"policy_blocked,omitempty"` // response only; derived from operator policy
 	// Rotate even on rollback to identical bytes: a release digest is not a grant.
-	Activation string          `json:"activation,omitempty"`
-	HiddenIn   map[string]bool `json:"hidden_in,omitempty"` // private index only
-	Hidden     bool            `json:"hidden,omitempty"`    // response for the current project
+	Activation         string            `json:"activation,omitempty"`
+	VisibilityRevision map[string]string `json:"visibility_revision,omitempty"` // private index only
+	HiddenIn           map[string]bool   `json:"hidden_in,omitempty"`           // private index only
+	Hidden             bool              `json:"hidden,omitempty"`              // response for the current project
 
 	Current  pluginbundle.Release  `json:"current"`
 	Previous *pluginbundle.Release `json:"previous,omitempty"`
@@ -92,6 +93,9 @@ func (w skillWorkspace) pluginBlob(key string) ([]byte, error) {
 		return nil, err
 	}
 	raw, err := os.ReadFile(name)
+	if os.IsNotExist(err) {
+		return nil, os.ErrNotExist
+	}
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != key {
 		return nil, errors.New("plugin content changed or missing; inspect the source again")
 	}
@@ -224,9 +228,15 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 		if req.Scope == "personal" {
 			data = append([]byte("personal\x00"), data...)
 		}
+		if req.CatalogBinding != "" {
+			data = append([]byte(req.CatalogBinding+"\x00"), data...)
+		}
 		b.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
 	}
 	old, exists := idx[id]
+	if strings.HasPrefix(old.Current.Source, "company-plugin:") && (req.Action == "inspect" || req.Action == "install" || req.Action == "rollback") && (old.CatalogBinding != req.CatalogBinding || old.Current.Source != req.Source) {
+		return out, errors.New("use the original company account for this plugin")
+	}
 	if w.hideCatalog && strings.HasPrefix(old.Current.Source, "company-plugin:") {
 		return out, errors.New("plugin unavailable")
 	}
@@ -297,9 +307,6 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 				}
 			}
 			record := pluginRecord{Current: next, CatalogBinding: req.CatalogBinding}
-			if exists && old.CatalogBinding != "" && record.CatalogBinding != old.CatalogBinding {
-				return out, errors.New("use the original company account for this plugin")
-			}
 			if exists {
 				record.Previous = &old.Current
 			}
@@ -307,6 +314,9 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 		case "rollback":
 			if old.Previous == nil {
 				return out, errors.New("no previous release")
+			}
+			if strings.HasPrefix(old.Current.Source, "company-plugin:") && (req.Digest != old.Previous.Digest || old.Previous.Source != old.Current.Source) {
+				return out, errors.New("previous release changed; refresh before continuing")
 			}
 			for _, s := range old.Previous.Skills {
 				if _, err := w.pluginBlob(s.GuideHash); err != nil {
@@ -356,7 +366,14 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 		}
 		if req.Action != "remove" && req.Action != "keep" {
 			record := idx[id]
-			record.Activation = rand.Text()
+			if req.Action == "hide" || req.Action == "show" {
+				if record.VisibilityRevision == nil {
+					record.VisibilityRevision = map[string]string{}
+				}
+				record.VisibilityRevision[visibilityKey(w.crew.ID)] = rand.Text()
+			} else {
+				record.Activation = rand.Text()
+			}
 			record.HiddenIn = old.HiddenIn
 			idx[id] = record
 		}
@@ -379,14 +396,23 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 		retained := idx.keys()
 		for key := range before {
 			if !retained[key] && pluginKey.MatchString(key) {
-				// Never delete an edited blob or follow a link.
-				if _, err := w.pluginBlob(key); err == nil {
-					if err = os.Remove(filepath.Join(w.pluginDir(), key)); err != nil {
-						out.CleanupIncomplete = true
-						log.Printf("[PLUGINS] event=cleanup reason=remove_failed hash=%s", key)
+				// Retry one transient unlink failure before releasing the index lock.
+				// Recheck content on both attempts; never sweep unrelated files.
+				for attempt := 1; attempt <= 2; attempt++ {
+					if _, err := w.pluginBlob(key); err != nil {
+						if !os.IsNotExist(err) {
+							out.CleanupIncomplete = true
+							log.Printf("[PLUGINS] event=cleanup reason=changed_or_unreadable hash=%s", key)
+						}
+						break
 					}
-				} else if !os.IsNotExist(err) {
-					out.CleanupIncomplete = true
+					if err := os.Remove(filepath.Join(w.pluginDir(), key)); err == nil || os.IsNotExist(err) {
+						break
+					}
+					log.Printf("[PLUGINS] event=cleanup reason=remove_failed hash=%s attempt=%d", key, attempt)
+					if attempt == 2 {
+						out.CleanupIncomplete = true
+					}
 				}
 			}
 		}
@@ -431,9 +457,14 @@ func (w skillWorkspace) changeIndexedPlugin(idx pluginIndex, req pluginbundle.Re
 			continue
 		}
 		if req.Scope == "personal" && w.crew != nil {
-			p.Hidden = p.HiddenIn[visibilityKey(w.crew.ID)]
+			key := visibilityKey(w.crew.ID)
+			p.Hidden = p.HiddenIn[key]
+			if revision := p.VisibilityRevision[key]; revision != "" && p.Activation != "" {
+				p.Activation += ":" + revision
+			}
 		}
 		p.HiddenIn = nil
+		p.VisibilityRevision = nil
 		out.Installed = append(out.Installed, p)
 	}
 	sort.Slice(out.Installed, func(i, j int) bool { return out.Installed[i].Current.ID < out.Installed[j].Current.ID })

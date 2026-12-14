@@ -162,7 +162,11 @@ func (api *StreamingAPI) requestPluginSource(ctx context.Context, root string, i
 					scope = input.Scope
 				}
 				if input.ID != "" {
-					api.pluginReadService().revokeScope(actor, input.ID, root, scope)
+					affectedRoot := root
+					if scope == "personal" && input.Action != "hide" && input.Action != "show" {
+						affectedRoot = ""
+					}
+					api.pluginReadService().revokeScope(actor, input.ID, affectedRoot, scope)
 				}
 			}
 			api.revokeInactiveShares(actor, root, result)
@@ -172,7 +176,7 @@ func (api *StreamingAPI) requestPluginSource(ctx context.Context, root string, i
 }
 func (api *StreamingAPI) applyPluginRequest(ctx context.Context, root string, input pluginbundle.Request) (map[string]any, error) {
 	if input.Action == "rollback" {
-		records, err := projectPluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
+		records, err := workspacePluginRequest(ctx, root, pluginbundle.Request{Action: "list"})
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +189,22 @@ func (api *StreamingAPI) applyPluginRequest(ctx context.Context, root string, in
 			record, _ := item.(map[string]any)
 			current, _ := record["current"].(map[string]any)
 			source, _ := current["source"].(string)
-			if current["id"] == input.ID && strings.HasPrefix(source, catalogBundlePrefix) && record["can_rollback"] != true {
+			if current["id"] == input.ID && strings.HasPrefix(source, catalogBundlePrefix) {
+				owner, reason := catalogCaller(ctx, root)
+				if reason != "" {
+					return nil, catalogCallerError("rollback", reason)
+				}
+				policy := currentSharePolicy(ctx, root)
+				binding, _ := record["catalog_binding"].(string)
+				prior, _ := record["previous"].(map[string]any)
+				version, _ := prior["version"].(string)
+				state, _ := policy.status(binding, source, version)
+				if state == "active" && prior["source"] == source {
+					input.Source = source
+					input.CatalogBinding = binding
+					input.Digest, _ = prior["digest"].(string)
+					return projectPluginRequest(withCatalogReader(ctx, owner, root), root, input)
+				}
 				log.Printf("[PLUGINS] event=rollback_refused project=%q reason=previous_release_unavailable", root)
 				return nil, fmt.Errorf("the previous release is not shared with you")
 			}

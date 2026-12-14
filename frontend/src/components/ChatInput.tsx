@@ -55,7 +55,7 @@ import FileContextDisplay from './FileContextDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
-import { skillArguments, skillDraft, slashSkills } from '../utils/inlineSkills'
+import { skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from '../utils/inlineSkills'
 import { PluginShortcut } from './skills/PluginShortcut'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
 import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
@@ -1645,7 +1645,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [showNativeSkillPicker, setShowNativeSkillPicker] = useState(false)
   useEffect(() => { setShowNativeSkillPicker(false) }, [activeTabId])
   const typedShortcut = agentProfileId === 'work' && !slashCommands && tabSessionId && customCommandWorkspacePath
-    ? inputText.match(/^\/([^\s/]+)(?=\s|$)/)?.[1] : undefined
+    ? slashToken(inputText) : undefined
   const nativeSkillCatalog = useNativeSkillCatalog(customCommandWorkspacePath, tabSessionId || undefined, effectiveProviderForSteer || undefined,
     activeTab?.metadata?.agentProfileId === 'work' && !slashCommands && (!!typedShortcut || showNativeSkillPicker || Boolean(requestedSkillId) || showCommandDialog))
   const requestedSkill = nativeSkillCatalog.catalog.skills.find(skill => skill.id === requestedSkillId)
@@ -1671,8 +1671,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const selectedShortcut = requestedSkillId || (builtinChoice === shortcutKey ? builtinID : shortcutRow?.selected)
   const chosen = shortcutRow?.choices.find(choice => choice.id === selectedShortcut)
   const choosingShortcut = Boolean(shortcutRow && (!chosen || openShortcut === shortcutKey))
-  const shortcutError = !!typedShortcut && !requestedSkillId && (nativeSkillCatalog.error || nativeSkillCatalog.catalog.shortcut_error)
-  const checkingShortcut = !!typedShortcut && !requestedSkillId && !nativeSkillCatalog.ready
+  const needsCatalog = !!typedShortcut && !requestedSkillId && needsShortcutCatalog(typedShortcut, findCommandAnyMode(typedShortcut)?.source)
+  const shortcutError = needsCatalog && (nativeSkillCatalog.error || nativeSkillCatalog.catalog.shortcut_error)
+  const checkingShortcut = needsCatalog && !nativeSkillCatalog.ready
   const shortcutBlocked = Boolean(checkingShortcut || shortcutError || choosingShortcut || savingShortcut ||
     (chosen && chosen.id !== builtinID && !requestedSkillId) || (requestedSkillId && !requestedSkill && inlineSkillName))
 

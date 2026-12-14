@@ -136,7 +136,7 @@ func (catalog *nativeSkillCatalog) shortcuts(r *http.Request, change bool) error
 	}
 	for name, row := range rows {
 		if row.Saved || len(row.Choices) > 1 {
-			log.Printf("[PLUGINS] event=shortcut project=%s user=%s shortcut=%q choices=%d default=%t stale=%t", root, user, name, len(row.Choices), row.Selected != "", row.Saved && row.Selected == "")
+			logOnChange("plugin_shortcut|"+user+"|"+root+"|"+name, "[PLUGINS] event=shortcut project=%s user=%s shortcut=%q choices=%d default=%t stale=%t", root, user, name, len(row.Choices), row.Selected != "", row.Saved && row.Selected == "")
 		}
 	}
 	catalog.Shortcuts = rows

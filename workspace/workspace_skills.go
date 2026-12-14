@@ -32,6 +32,7 @@ type workspaceSkillRequest struct {
 	Name          string `json:"name,omitempty"`
 }
 type workspaceSkillDocument struct {
+	CatalogBinding string   `json:"catalog_binding,omitempty"`
 	CatalogSource  string   `json:"catalog_source,omitempty"`
 	CatalogVersion string   `json:"catalog_version,omitempty"`
 	Name           string   `json:"folder_name"`
@@ -421,7 +422,7 @@ func handleWorkspaceSkillList(c *gin.Context) {
 					log.Printf("[PLUGINS] event=skip project=%s package=%s reason=content_missing", req.WorkspacePath, p.Current.ID)
 					continue
 				}
-				documents = append(documents, workspaceSkillDocument{CatalogSource: source, CatalogVersion: version, Name: s.Alias, FilePath: pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias), Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
+				documents = append(documents, workspaceSkillDocument{CatalogBinding: p.CatalogBinding, CatalogSource: source, CatalogVersion: version, Name: s.Alias, FilePath: pluginDocumentPath(p.Current.ID, p.Current.Digest, s.Alias), Content: string(guide), Source: p.Current.Name, SourceType: "plugin", UsedBy: used[s.Alias]})
 			}
 		}
 	}
@@ -655,6 +656,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 						break
 					}
 					c.Header("X-Plugin-Catalog-Source", p.Current.Source)
+					c.Header("X-Plugin-Catalog-Binding", p.CatalogBinding)
 					c.Header("X-Plugin-Catalog-Version", p.Current.Version)
 				}
 				files, err := p.store.pluginFiles(s)
@@ -684,7 +686,7 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 					}
 					sort.Strings(names[1:])
 					log.Printf("[PLUGINS] event=selected_file project=%q package=%s before_requests=2 after_requests=1 bytes=%d", req.WorkspacePath, p.Current.ID, len(content))
-					c.JSON(200, gin.H{"plugin_path": req.PluginPath, "content": content, "names": names, "catalog_source": c.Writer.Header().Get("X-Plugin-Catalog-Source"), "catalog_version": c.Writer.Header().Get("X-Plugin-Catalog-Version")})
+					c.JSON(200, gin.H{"plugin_path": req.PluginPath, "content": content, "names": names, "catalog_binding": c.Writer.Header().Get("X-Plugin-Catalog-Binding"), "catalog_source": c.Writer.Header().Get("X-Plugin-Catalog-Source"), "catalog_version": c.Writer.Header().Get("X-Plugin-Catalog-Version")})
 					return
 				}
 				var result []gin.H

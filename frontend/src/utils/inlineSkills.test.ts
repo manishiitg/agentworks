@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { skillArguments, skillDraft, slashSkills } from './inlineSkills'
+import { skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
 import { skillMessageLabel } from './chatMessageContent'
 
 const skills = Array.from({ length: 42 }, (_, i) => ({
@@ -39,4 +39,14 @@ it('drops the old binding on token edits and replaces rather than stacking comma
 it('finds the original shortcut even when the plugin has a collision alias', () => {
   const aliased = { ...skills[0], name: 'p-12345678-check', shortcut: 'check' }
   expect(slashSkills([aliased], 'check')).toEqual([aliased])
+})
+
+it('matches the submitted slash command even with leading whitespace', () => {
+  for (const input of ['  /review topic', '\n/  review topic']) {
+    expect(slashToken(input)).toBe('review')
+    expect(skillArguments(input, 'review')).toBe('topic')
+  }
+  expect(needsShortcutCatalog('compact', 'builtin')).toBe(false)
+  expect(needsShortcutCatalog('review', 'builtin')).toBe(true)
+  expect(needsShortcutCatalog('check', undefined)).toBe(true)
 })

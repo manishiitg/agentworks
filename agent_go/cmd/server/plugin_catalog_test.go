@@ -116,7 +116,10 @@ func TestCatalogLinkStatus(t *testing.T) {
 	}
 	for i, state := range []string{"partial", "installed"} {
 		inv := map[string]any{"installed": []any{map[string]any{"current": map[string]any{"source": "company-plugin:kit", "version": "v1", "upstream_skills": 2, "skills": make([]struct{}, i+1)}}}}
-		if err := matchCatalogBundles(rows, inv); err != nil || rows[0].State != state {
+		if err := matchCatalogBundles(rows, inv, "other"); err != nil || rows[0].State != "policy_blocked" {
+			t.Fatal("another account matched an installed release", rows, err)
+		}
+		if err := matchCatalogBundles(rows, inv, ""); err != nil || rows[0].State != state {
 			t.Fatalf("expected %s: %v %v", state, rows, err)
 		}
 	}
@@ -131,7 +134,9 @@ func TestPluginWithdrawalPolicy(t *testing.T) {
 	}{
 		{"device", "", false, true, "unverified", false},
 		{"other", "", true, true, "unverified", false},
-		{"", "", true, true, "withdrawn", false},
+		{"", "", true, true, "unverified", false},
+		{"", "old", true, true, "unverified", false},
+		{"other", "old", true, true, "unverified", false},
 		{"device", "", true, false, "withdrawn", false},
 		{"device", "", true, true, "withdrawn", true},
 		{"device", "new", true, true, "update", false},
