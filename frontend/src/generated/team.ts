@@ -875,6 +875,7 @@ export interface Team {
   where?: SidebarProjectWhere;
 }
 export interface TeamPanelView {
+  header?: string;
   menu: TeamPanelMenuItem[];
   onboarding?: number;
   online: number;

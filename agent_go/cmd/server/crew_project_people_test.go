@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -163,8 +164,25 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	view, _ := crewServerPeopleView(project, "owner")
 	bobRow := false
 	for _, p := range view.People {
-		bobRow = bobRow || p.UserID == "bob" && p.Role == crewPeopleRoleMember && p.ViaTeam == team
+		// The Team panel tags a Team-added person with the Team's name (#8127); someone added directly has no tag.
+		bobRow = bobRow || p.UserID == "bob" && p.Role == crewPeopleRoleMember && p.ViaTeam == team && slices.Equal(p.ViaTeams, []string{"Engineering"})
+		if p.UserID == "cara" && len(p.ViaTeams) > 0 {
+			t.Fatalf("someone added directly carries Team tags: %+v", p)
+		}
 	}
+	// The panel is titled with the project where company Teams are on, and stays "Team · <name>" with the flag off.
+	panelHeader := func() string {
+		tr, _ := readCrewTeam(project)
+		return crewTeamPanelFor(context.Background(), tr, "owner", &crewTeamTabReply{PanelKind: "online_team"}, nil).Header
+	}
+	if got := panelHeader(); got == "" {
+		t.Fatal("company Teams on: the Team panel has no project header")
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "")
+	if got := panelHeader(); got != "" {
+		t.Fatalf("company Teams off: the Team panel header changed to %q", got)
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
 	if !bobRow || !inProject("bob") || !crewIsProjectUser(root, "bob") || crewServerProjectBuilder(project, "bob") {
 		t.Fatalf("a Team member is not a Member via the Team: rows=%+v", view.People)
 	}

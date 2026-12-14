@@ -67,6 +67,7 @@ export interface CrewPeoplePerson {
   role: "owner" | "co_owner" | "member";
   user_id: string;
   via_team?: string;
+  via_teams?: string[];
   you?: boolean;
 }
 export interface CrewPeopleAction {
@@ -93,6 +94,7 @@ export interface CrewPeopleView {
   blocked?: string;
   can_add: boolean;
   change_on_mac?: string;
+  company_teams?: boolean;
   intro: string;
   kind: "server" | "mac_online" | "mac_never_online";
   owner: CrewPeoplePerson;

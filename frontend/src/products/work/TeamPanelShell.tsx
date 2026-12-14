@@ -33,12 +33,13 @@ export function TeamPanelMenu({ menu, onPick }: { menu: TeamPanelMenuItem[]; onP
   </DropdownMenu.Root>
 }
 
-/** The full-page Team header: "Team · name · N online" (the server's count) and the ⚙ menu. In the sidebar the
- * footer's Team row is the only title, so this is not shown there. */
-export function TeamPanelHeader({ name, online, menu, back, pin, onPick }: { name: string; online?: number; menu: TeamPanelMenuItem[]; back?: ReactNode; pin?: ReactNode; onPick: (key: MenuKey) => void }) {
+/** The full-page Team header: "Team · name · N online" (the server's count) and the ⚙ menu, or "<project> · N online"
+ * where the server sends a header (company Teams on, #8127). In the sidebar the footer's Team row is the only title,
+ * so this is not shown there. */
+export function TeamPanelHeader({ name, header, online, menu, back, pin, onPick }: { name: string; header?: string; online?: number; menu: TeamPanelMenuItem[]; back?: ReactNode; pin?: ReactNode; onPick: (key: MenuKey) => void }) {
   return <div className="flex items-center gap-2">
     {back}
-    <p className="min-w-0 flex-1 truncate"><span className="font-semibold">Team{name ? ' · ' + name : ''}</span>
+    <p className="min-w-0 flex-1 truncate"><span className="font-semibold">{header || 'Team' + (name ? ' · ' + name : '')}</span>
       {online !== undefined && <span className="text-xs text-muted-foreground"> · {online} online</span>}</p>
     {pin}
     <TeamPanelMenu menu={menu} onPick={onPick} />

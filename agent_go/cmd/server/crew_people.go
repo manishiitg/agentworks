@@ -89,7 +89,7 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 		}
 		return ""
 	}
-	view := crewPeopleView{Kind: kind, TeamOn: t.On, CanAdd: kind != crewKindMacNever && canManage, People: []crewPeoplePerson{}}
+	view := crewPeopleView{Kind: kind, TeamOn: t.On, CanAdd: kind != crewKindMacNever && canManage, People: []crewPeoplePerson{}, CompanyTeams: companyTeamsOn()}
 	if kind == crewKindMacNever {
 		view.Blocked = crewPeopleNeverOnlineLine
 	}
@@ -100,6 +100,10 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 		}
 		view.People = append(view.People, crewPeoplePerson{UserAvatarFields: avatarFieldsFor(p.UserID, project), UserID: p.UserID, Name: labels[p.UserID], Email: email(p.UserID),
 			Note: crewPeopleNote(p.Invited), Invited: p.Invited, You: p.UserID == claims.UserID, Role: crewPeopleRoleMember, Actions: crewPeopleAction(kind, canManage, p, claims.UserID)})
+	}
+	// A Mac project's people are its Team's own (company Teams reach Mac projects in Phase 4), so none has a Team tag.
+	if view.CompanyTeams {
+		logCompanyTeamsPanelView(project, claims.UserID, kind, len(view.People), 0)
 	}
 	return view
 }

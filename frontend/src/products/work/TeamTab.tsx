@@ -253,12 +253,12 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {/* One title (owner, 19:38): in the sidebar the footer's Team row is the header and holds the ⚙ menu. */}
     {shell && !inline && <div className="sticky top-0 z-10 border-b border-border bg-background px-3 py-2">
-      <TeamPanelHeader name={team.name} online={view.team_panel?.online} menu={teamPanelMenu(view)} back={back} pin={<PagePinMenu projectId={projectId} page="team"/>} onPick={key => choose(key as TeamDestination)} />
+      <TeamPanelHeader name={team.name} header={view.team_panel?.header} online={view.team_panel?.online} menu={teamPanelMenu(view)} back={back} pin={<PagePinMenu projectId={projectId} page="team"/>} onPick={key => choose(key as TeamDestination)} />
     </div>}
     {online && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
       {!inline && <div className="flex items-center gap-2">
         {back}
-        <h2 className="min-w-0 flex-1 truncate font-semibold">Team{team.name ? ' · ' + team.name : ''}</h2>
+        <h2 className="min-w-0 flex-1 truncate font-semibold">{view.team_panel?.header || 'Team' + (team.name ? ' · ' + team.name : '')}</h2>
         <PagePinMenu projectId={projectId} page="team"/>
       </div>}
     </div>}
@@ -792,20 +792,27 @@ function ProfilePhotoDialog({ connection, onClose }: { connection?: string; onCl
   </ModalPortal>
 }
 
-/** The "Add a person" box: find someone in the company, then ask. */
-function AddPerson({ target, pending, known, onPick, teams = [], onPickTeam }: { target: TeamTarget; pending: string; known: Set<string>; onPick: (id: string) => void; teams?: CrewPeopleTeam[]; onPickTeam?: (id: string) => void }) {
+/** The "Add a person" box: find someone in the company, then ask. Where company Teams are on (#8127) it also holds the
+ * Teams already in the project (linked), each with Remove, so the list itself shows only people with Team tags. */
+function AddPerson({ target, pending, known, onPick, teams = [], onPickTeam, linked = [], orTeam = false, onRemoveTeam }: { target: TeamTarget; pending: string; known: Set<string>; onPick: (id: string) => void; teams?: CrewPeopleTeam[]; onPickTeam?: (id: string) => void; linked?: CrewPeopleTeam[]; orTeam?: boolean; onRemoveTeam?: (id: string) => void }) {
   const [adding, setAdding] = useState(false)
   const [search, setSearch] = useState('')
   const [failure, setFailure] = useState('')
   const directory = useCompanyDirectory(target, adding, setFailure)
   const pick = (id: string) => { setAdding(false); setSearch(''); onPick(id) }
   const pickTeam = (id: string) => { setAdding(false); setSearch(''); onPickTeam?.(id) }
+  const removeTeam = (id: string) => { setAdding(false); setSearch(''); onRemoveTeam?.(id) }
+  const withTeams = orTeam || teams.length > 0
   // Company Teams the server offers (#8127) are listed first, so a whole Team is one pick.
   const matching = teams.filter(team => team.name.toLowerCase().includes(search.toLowerCase()))
   return <>
-    <span className="inline-flex items-center gap-2"><button type="button" disabled={Boolean(pending)} onClick={() => setAdding(!adding)} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">{teams.length ? '+ Add a person or Team' : '+ Add a person'}</button></span>
+    <span className="inline-flex items-center gap-2"><button type="button" disabled={Boolean(pending)} onClick={() => setAdding(!adding)} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">{withTeams ? '+ Add a person or Team' : '+ Add a person'}</button></span>
     {adding && <div className="rounded-xl border border-border bg-popover">
-      <input aria-label="Find a person" placeholder={teams.length ? 'Find a person or Team…' : 'Find a person…'} className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
+      <input aria-label="Find a person" placeholder={withTeams ? 'Find a person or Team…' : 'Find a person…'} className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
+      {linked.length > 0 && <div className="border-b border-border py-1">{linked.map(team => <div key={team.team_id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+        <span className="min-w-0 flex-1 truncate">{team.name} · in this project</span>
+        {team.can_remove && <button type="button" disabled={Boolean(pending)} onClick={() => removeTeam(team.team_id)} className="shrink-0 text-destructive hover:underline disabled:opacity-50">Remove</button>}
+      </div>)}</div>}
       <div className="max-h-48 overflow-auto">{matching.map(team => <button key={team.team_id} type="button" disabled={Boolean(pending)} onClick={() => pickTeam(team.team_id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Team</span>{team.name} · {team.people} {team.people === 1 ? 'person' : 'people'}</button>)}{directory.filter(p => !known.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p => <button key={p.id} type="button" disabled={Boolean(pending)} onClick={() => pick(p.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><Avatar {...p} name={p.username} connection={target.connection} />{shortName(p.username)}</button>)}</div>
       {failure && <p role="alert" className="px-3 py-2 text-xs text-destructive">{failure}</p>}
     </div>}
@@ -859,7 +866,8 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
     {people?.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
     {/* The approved Team panel (#8102): + Add a person right under the people and Always-on agents, then the Teams. */}
-    {people?.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} teams={(people.team_choices || []).filter(item => item.company)} onPickTeam={id => void propose('', 'team_add', id)} />}
+    {people?.can_add && !closed && <AddPerson target={at} pending={pending} known={known} onPick={id => void propose(id, 'works')} teams={(people.team_choices || []).filter(item => item.company)} onPickTeam={id => void propose('', 'team_add', id)}
+      linked={people.company_teams ? people.teams || [] : []} orTeam={Boolean(people.company_teams && people.teams?.some(item => item.company))} onRemoveTeam={id => void propose('', 'team_remove', id)} />}
     {!!people?.team_choices?.some(item => !item.company) && <div className="flex flex-wrap items-center gap-2">
       <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
         className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
@@ -873,7 +881,7 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
       {ask.level === 'works' && !online && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
     </TeamConfirmDialog>}
   </div>
-  const slot: PeopleListSlot | undefined = people ? { people: everyone, menu, teams: people.teams || [], teamMenu, footer } : undefined
+  const slot: PeopleListSlot | undefined = people ? { people: everyone, menu, teams: people.teams || [], teamMenu, footer, companyTeams: Boolean(people.company_teams) } : undefined
   return { slot, people, change, online, everyone, closed, onAction }
 }
 

@@ -911,6 +911,9 @@ type TeamPanelView struct {
 	Onboarding int `json:"onboarding,omitempty"`
 	// SetUpOnboarding: the owner sees "Set up onboarding for new teammates" while the Team has no steps, until Not now.
 	SetUpOnboarding bool `json:"set_up_onboarding,omitempty"`
+	// Header is the panel's title where company Teams are on on the server that hosts the Team (#8127): the project's
+	// name, shown with the online count ("ai-work · 2 online"). Empty elsewhere, where the title stays "Team · <name>".
+	Header string `json:"header,omitempty"`
 }
 
 // TeamPanelMenuItem is one row of the Team panel's ⚙ menu; each opens as a sheet with ‹ Back (#8102).
