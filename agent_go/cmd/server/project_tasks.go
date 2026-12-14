@@ -83,17 +83,17 @@ type projectTask struct {
 	Goal        string                              `json:"goal,omitempty"`         // the goal it works toward (a goal id)
 	Draft       string                              `json:"draft,omitempty"`        // what the lead wants to send or post, shown in full for approval
 	DraftTarget *apicontract.ProjectTaskDraftTarget `json:"draft_target,omitempty"` // structured target for 1-click approve_draft (#6961)
-	Chase    string              `json:"chase,omitempty"`
-	ChaseAt  int64               `json:"chase_at,omitempty"`
-	From     string              `json:"from,omitempty"`
-	Tasks    []projectTaskLink   `json:"tasks,omitempty"`
-	Checks   []projectTaskCheck  `json:"checklist,omitempty"`
-	Sources  []projectTaskRef    `json:"sources,omitempty"`
-	Links    []projectTaskRef    `json:"links,omitempty"`
-	Activity []projectTaskEvent  `json:"activity,omitempty"`
-	History  []conditionFeedMove `json:"history,omitempty"`
-	Created  int64               `json:"created_at"`
-	Updated  int64               `json:"updated_at"`
+	Chase       string                              `json:"chase,omitempty"`
+	ChaseAt     int64                               `json:"chase_at,omitempty"`
+	From        string                              `json:"from,omitempty"`
+	Tasks       []projectTaskLink                   `json:"tasks,omitempty"`
+	Checks      []projectTaskCheck                  `json:"checklist,omitempty"`
+	Sources     []projectTaskRef                    `json:"sources,omitempty"`
+	Links       []projectTaskRef                    `json:"links,omitempty"`
+	Activity    []projectTaskEvent                  `json:"activity,omitempty"`
+	History     []conditionFeedMove                 `json:"history,omitempty"`
+	Created     int64                               `json:"created_at"`
+	Updated     int64                               `json:"updated_at"`
 }
 
 // projectTaskSorted is one decision the lead made about something a Watcher found.
@@ -641,7 +641,11 @@ func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor s
 		if len(sorted) > 20 {
 			sorted = sorted[len(sorted)-20:]
 		}
-		return map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus, "goals": projectGoalViews(list, false), "tasks": out, "recently_sorted": sorted}, nil
+		result := map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus, "goals": projectGoalViews(list, false), "tasks": out, "recently_sorted": sorted}
+		if refs := autopilotTeamContext(project); len(refs) > 0 {
+			result["team_context"] = refs
+		}
+		return result, nil
 	}
 
 	by := feedText(args["by"], 60)
