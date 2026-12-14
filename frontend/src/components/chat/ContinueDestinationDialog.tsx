@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Cloud, Terminal, X } from 'lucide-react'
+import { ArrowRight, Cloud, Terminal, X } from 'lucide-react'
 import { teamFailure, teamRequest } from '../../products/work/teamApi'
 import { sendToTab } from '../../utils/agentPurposeDraft'
 import { CONTINUE_ONLINE_ASK } from './ContinueOnline'
@@ -28,8 +28,17 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
     const request = new AbortController()
     setError('')
     setPlaces(undefined)
+    choose(undefined)
     teamRequest<{ places: Place[] }>({ project }, route, 'GET', undefined, false, request.signal)
-      .then(data => { if (!request.signal.aborted) setPlaces(data.places) })
+      .then(data => {
+        if (request.signal.aborted) return
+        const usable = (data.places || []).filter(row => !row.problem)
+        usable.sort((a, b) => Number(a.kind === 'ssh') - Number(b.kind === 'ssh'))
+        console.info(`[CONTINUE_ONLINE] event=destination auto=${usable.length === 1} count=${usable.length}`)
+        setPlaces(usable)
+        choose(usable[0])
+        if (!usable.length) setError(data.places?.find(row => row.problem)?.problem || 'No destination is available right now.')
+      })
       .catch(e => { if (!request.signal.aborted) setError(teamFailure(e).message) })
     return () => request.abort()
   }, [project, attempt])
@@ -59,11 +68,22 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
   return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-foreground/20"
     onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <div className="mb-3 flex items-center gap-2">
-      {choice && <button disabled={busy} aria-label="Back" onClick={() => { choose(undefined); retry(n => n + 1) }}><ArrowLeft size={16} /></button>}
-      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{choice ? choice.name : 'Where should this chat continue?'}</h2>
+      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : 'Continue online'}</h2>
       <button disabled={busy} aria-label="Close" onClick={close}><X size={16} /></button>
     </div>
-    {choice ? <>
+    {places && places.length > 1 && <div className="max-h-[45vh] overflow-y-auto">
+      {places?.map(row => {
+        const Icon = row.kind === 'ssh' ? Terminal : Cloud
+        return <button key={[row.kind, row.space, row.connection, row.project].join(':')} aria-pressed={choice === row} disabled={busy} onClick={() => { choose(row); setError('') }}
+          className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted aria-pressed:bg-primary/10 disabled:opacity-60">
+          <Icon size={18} className="shrink-0" />
+          <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>
+            <span className="text-xs text-muted-foreground">{(row.kind === 'ssh' ? 'SSH · ' : 'Organization server · ') + row.project_name}</span>
+          </span>
+        </button>
+      })}
+    </div>}
+    {choice && <>
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
         ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
@@ -71,20 +91,8 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
         <span className="truncate">{busy ? 'Getting ready to move…' : choice.kind === 'ssh' ? 'Continue on ' + choice.name : 'Continue · ' + choice.name}</span><ArrowRight size={15} />
       </button>
-    </> : <div className="max-h-[55vh] overflow-y-auto">
-      {!places && !error && <p role="status">Getting ready to move… Checking destinations.</p>}
-      {places?.map(row => {
-        const Icon = row.kind === 'ssh' ? Terminal : Cloud
-        return <button key={[row.kind, row.space, row.connection, row.project].join(':')} disabled={!!row.problem} onClick={() => choose(row)}
-          className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted disabled:opacity-60">
-          <Icon size={18} className="shrink-0" />
-          <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>
-            <span className="text-xs text-muted-foreground">{row.problem || (row.kind === 'ssh' ? 'SSH · ' : 'Organization server · ') + row.project_name}</span>
-          </span>
-        </button>
-      })}
-    </div>}
+    </>}
     {error && <p role="alert" className="mt-2 text-xs text-destructive">{error} Nothing moved. This chat keeps working on your Mac.</p>}
-    {!choice && (!!error || places?.some(row => row.problem)) && <button className="mt-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>}
+    {!choice && !!error && <button className="mt-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>}
   </dialog>
 }
