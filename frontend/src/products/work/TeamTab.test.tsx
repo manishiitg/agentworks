@@ -16,9 +16,9 @@ vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 const panelTabs = (project: string, todo: number) => {
   const tab = (key: string, label: string, count?: number) => ({ key, label, ...(count ? { count } : {}) })
   if (project === 'off') return undefined
-  if (project === 'server-team') return { open: 'today', tabs: [tab('today', 'Catch up'), tab('people', 'People'), tab('more', 'More')], more: [tab('agents', 'Search people and agents')] }
+  if (project === 'server-team') return { open: 'today', tabs: [tab('today', 'Catch up'), tab('people', 'People')], more: [tab('agents', 'Search people and agents')] }
   const onboarding = tab('onboarding', 'Onboarding', todo)
-  return { open: todo ? 'onboarding' : 'today', tabs: [...(todo ? [onboarding] : []), tab('today', 'Catch up'), tab('people', 'People'), tab('more', 'More')],
+  return { open: todo ? 'onboarding' : 'today', tabs: [...(todo ? [onboarding] : []), tab('today', 'Catch up'), tab('people', 'People')],
     more: [...(todo ? [] : [onboarding]), tab('context', 'Context'), tab('online', 'Always-on agents'), tab('sync', 'Files'), tab('instructions', 'Instructions'), tab('settings', 'Team settings')] }
 }
 vi.mock('./teamApi', () => ({
@@ -78,11 +78,11 @@ it.each(['inline', 'server-team'])('keeps the %s roster independent of full-page
     expect(host.textContent).toContain('Roster')
     await act(async () => tab('Catch up').click())
     expect(host.querySelector('[role="dialog"]')).toBeNull()
-    const modes = host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] button')
-    await act(async () => modes[1].click())
-    expect(modes[1].getAttribute('aria-checked')).toBe('true')
+    // One Catch up view (owner, 14 Dec): no since, kind or Customize controls.
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull()
+    expect(host.querySelector('select[aria-label="Since"]')).toBeNull()
     expect(host.querySelector('select[aria-label="Send to"]')).not.toBeNull()
-    await act(async () => tab('More').click())
+    expect(tab('More')).toBeUndefined()
     expect(host.textContent).not.toContain('Roster')
     if (project === 'server-team') {
       expect(host.textContent).not.toContain('Team settings')
@@ -93,7 +93,7 @@ it.each(['inline', 'server-team'])('keeps the %s roster independent of full-page
   } finally { await act(async () => root.unmount()) }
 })
 
-it('keeps activity and agent links inside People, and project tools under More (#7552)', async () => {
+it('keeps activity and agent links inside People, and project tools as rows at the bottom (#7552)', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -103,8 +103,7 @@ it('keeps activity and agent links inside People, and project tools under More (
     expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
     await act(async () => tab('Catch up').click())
     expect(host.querySelector('section[aria-label="Catch up"]')).not.toBeNull()
-    await act(async () => tab('More').click())
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Always-on agents')!.click())
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('nav[aria-label="More for this Team"] button')].find(b => b.textContent === 'Always-on agents')!.click())
     expect(host.querySelector('section[aria-label="Always-on agents"]')).not.toBeNull()
     expect(host.querySelector('section[aria-label="Always-on schedules"]')).not.toBeNull()
     // People is one list (#7981): the roster with its own search and Working now, not separate board or agent boxes.
@@ -115,7 +114,8 @@ it('keeps activity and agent links inside People, and project tools under More (
       expect(host.querySelector('section[aria-label="Live team board"]')).toBeNull()
     }
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
-    expect(tab('More').getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')).toBeNull()
+    expect(host.querySelector('nav[aria-label="More for this Team"] [aria-current="page"]')?.textContent).toBe('Files')
     // An online project shows the same People card as a Mac project (#7981), not a separate co-owners list.
     await act(async () => root.render(<TeamTab projectId="off" people={<p>Old people page</p>} agents={<p>My agents</p>} />))
     expect(host.textContent).toContain('My agents')
@@ -128,8 +128,8 @@ it('keeps activity and agent links inside People, and project tools under More (
 })
 
 // The compact link must select the one existing Team strip, not an in-card page.
-// Owner, 14 Dec (#7830): Onboarding (was Setup) is a tab only while the viewer has unfinished steps, else under More.
-it('opens Onboarding while steps are left and finds it under More once done',async()=>{
+// Owner, 14 Dec (#7830): Onboarding (was Setup) is a tab only while the viewer has unfinished steps, else a bottom row.
+it('opens Onboarding while steps are left and keeps it as a row once done',async()=>{
  setupState.data={to_do:1,setups:[{id:'setup',pending:true,title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  try {
@@ -137,7 +137,7 @@ it('opens Onboarding while steps are left and finds it under More once done',asy
   expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Onboarding (1)')
   await act(async()=>{openCrewAccess('setups-project','','team','onboarding');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Onboarding (1)','Catch up','People','More'])
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Onboarding (1)','Catch up','People'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Onboarding'))
   expect(setup()!.getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('1 of 2')
@@ -146,8 +146,7 @@ it('opens Onboarding while steps are left and finds it under More once done',asy
   setupState.data={setups:[],to_do:0}
   await act(async()=>{openCrewAccess('setups-project','','team','onboarding');root.render(<TeamTab projectId="setups-project"/>)})
   expect(setup()).toBeUndefined()
-  expect(tabs()[2].textContent).toBe('More')
-  expect(tabs()[2].getAttribute('aria-selected')).toBe('true')
+  expect(host.querySelector('nav[aria-label="More for this Team"] [aria-current="page"]')?.textContent).toBe('Onboarding')
  } finally {setupState.data={setups:[],to_do:0};await act(async()=>root.unmount());host.remove()}
 })
 

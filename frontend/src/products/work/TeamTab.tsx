@@ -137,7 +137,7 @@ export function teamSettlingServer(projectId: string): string {
   return entry && Date.now() - entry.at < SETTLE_MS ? entry.server : ''
 }
 
-type TeamDestination = CrewTeamSection | 'more' | 'settings' | 'context'
+type TeamDestination = CrewTeamSection | 'settings' | 'context'
 // Sections inside a tab: Working now and Search agents open People.
 const insidePeople: TeamDestination[] = ['live', 'agents']
 
@@ -174,7 +174,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   // The server decides the tabs, what sits under More and the tab the panel opens on (#7830).
   const panelTabs = view?.panel_tabs
   const teamTabs = (panelTabs?.tabs ?? []) as { key: TeamDestination; label: string; count?: number }[]
-  const moreLinks = (panelTabs?.more ?? []) as { key: TeamDestination; label: string }[]
+  const moreLinks = (panelTabs?.more ?? []) as { key: TeamDestination; label: string; count?: number }[]
   const start = (panelTabs?.open || 'today') as TeamDestination
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
   const [personId, setPersonId] = useState<string>()
@@ -229,7 +229,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const destination = requested && known(requested) ? requested : start
   const selected: TeamDestination = showTabs ? destination : 'people'
   const underMore = moreLinks.some(link => link.key === selected) && !insidePeople.includes(selected)
-  const current = insidePeople.includes(selected) ? 'people' : underMore ? 'more' : selected
+  const current = insidePeople.includes(selected) ? 'people' : underMore ? '' : selected
   const working = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const choose = (tab: TeamDestination) => {
     if (inline) {
@@ -270,14 +270,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     </div>}
     <div className={inline ? "min-w-0 space-y-3 pt-2" : "min-w-0 space-y-3 p-3"}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
-      <div role={showTabs ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={showTabs ? tabId + current : undefined} className="min-w-0 space-y-3">
-        {selected === 'more' && <div className="divide-y divide-border">
-          {moreLinks.map(link => <button key={link.key} type="button" onClick={() => choose(link.key)}
-            className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left font-medium hover:bg-muted">
-            {link.label}<ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-          </button>)}
-        </div>}
-        {underMore && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
+      <div role={showTabs ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={showTabs && current ? tabId + current : undefined} className="min-w-0 space-y-3">
+        {underMore && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose(start)}>‹ Back</button>}
         {selected === 'requests' && <TeamRequests view={view} target={target} />}
         {selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
         {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) }, peopleList)}
@@ -332,6 +326,13 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Files" className={card}><div className="flex flex-wrap items-center gap-2"><h3 className="flex-1 font-semibold">Files</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="team-open-files inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
         })()}
       </div>
+      {/* No More tab (owner, 14 Dec 17:28): what isn't a tab is a row at the bottom of the panel, as the server lists it. */}
+      {showTabs && moreLinks.length > 0 && <nav aria-label="More for this Team" className="divide-y divide-border border-t border-border pt-1">
+        {moreLinks.map(link => <button key={link.key} type="button" aria-current={selected === link.key ? 'page' : undefined} onClick={() => choose(link.key)}
+          className={`flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium hover:bg-muted ${selected === link.key ? 'text-primary' : ''}`}>
+          {link.label}{!!link.count && <span className="ml-1 text-primary">({link.count})</span>}<ChevronRight aria-hidden="true" className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
+        </button>)}
+      </nav>}
     </div>
   </div>
 }

@@ -57,12 +57,14 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
   onTeamSent?: () => void
   onClose?: () => void
 }) {
-  const [kind, setKind] = useState<CatchUpKind>(initialKind)
+  // Inline (the Team panel's Catch up, owner 14 Dec): always "for me, since my last catch up", unless a teammate was
+  // picked from People; the dialog keeps every choice.
+  const [kind, setKind] = useState<CatchUpKind>(inline && !initialPeople?.length ? 'me' : initialKind)
   const [mine, setMine] = useState<CatchUpButton[]>([])
   const [failure, setFailure] = useState('')
   const [open, setOpen] = useState('')
   const kept = useMemo(() => ({ me: savedCatchUpChoice('me'), others: savedCatchUpChoice('others') }), [])
-  const [since, setSince] = useState(kept[initialKind].since)
+  const [since, setSince] = useState(inline ? 'since_last' : kept[initialKind].since)
   const [button, setButton] = useState(kept[initialKind].button || '')
   const [scope, setScope] = useState(here || ALL) // For me: a Team name or all
   // What others did: one person ("p:<id>") or one Team ("t:<name>").
@@ -209,52 +211,14 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
         {!inline && sendButton}
       </div>
   </>
-  if (inline) return <div className="team-catch-inline min-w-0 space-y-2 text-xs text-muted-foreground">
-      <select aria-label="Since" className="max-w-full cursor-pointer bg-transparent text-foreground" value={since} onChange={e => setSince(e.target.value as typeof since)}>
-        {CATCH_UP_SINCE.map(([value,label]) => <option key={value} value={value}>{value === 'since_last' ? 'Since my last catch up' : label.charAt(0).toUpperCase() + label.slice(1)}</option>)}
-      </select>
-      <div role="radiogroup" aria-label="Catch up on" className="grid grid-cols-[2fr_3fr] gap-1">
-        {(['me','others'] as const).map(value => <button key={value} type="button" role="radio" aria-checked={kind === value}
-          onClick={() => switchKind(value)} className="rounded-lg border border-border px-1 py-1.5 text-xs font-medium aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary">
-          {value === 'me' ? 'For me' : 'Team activity'}
-        </button>)}
-      </div>
-      {!me && <details className="rounded-lg border border-border px-2 py-1.5">
-        <summary className="cursor-pointer text-foreground [overflow-wrap:anywhere]">
-          {teamMode ? selectedTeams.map(t => t.name).join(', ') || 'Choose Teams' : whoName}
-        </summary>
-        <div className="max-h-52 overflow-y-auto">
-          <p className="mt-2 font-medium">Teams</p>
-          {teamPicker?.(teamMode ? selectedTeams : [], rows => { setWho(''); setSelectedTeams(rows) })}
-          {people.length > 0 && <p className="mt-2 border-t border-border pt-2 font-medium">Or choose a teammate</p>}
-          {people.map(([id,name]) => <label key={id} className="flex items-center gap-2 py-1.5">
-            <input type="radio" name="catch-up-person" checked={who === 'p:'+id} onChange={() => setWho('p:'+id)} />
-            {name}
-          </label>)}
-        </div>
-      </details>}
-      {otherTeams && shared && <p className="text-warning">This shared chat will see updates from other Teams. <button type="button" className="text-primary" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></p>}
-      <div className="space-y-1.5">
-        {!target && to !== NEW_CHAT ? destination : sendButton}
-        <p className="flex min-w-0 flex-wrap items-center justify-center gap-x-1 text-center">
-          {to === NEW_CHAT ? 'New private chat' : !target ? null :
-            <span className="max-w-full truncate" title={target.name}>To: {target.name}</span>}
-          {shared && !otherTeams && <>
-            <span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>
-            <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button>
-          </>}
-        </p>
-      </div>
-      <details className="space-y-2 border-t border-border pt-2">
-        <summary className="cursor-pointer font-medium text-foreground">Customize{picked && picked.id !== buttons[0]?.id ? ' · ' + picked.name : ''}{repeat !== null ? ' · Repeat' : ''}</summary>
-        <label className="block">Show me
-          <select className={selectClass} value={picked?.id || ''} onChange={e => { setButton(e.target.value); setEditing(null) }}>
-            {buttons.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-        </label>
-        {shortcuts}
-        {options}
-      </details>
+  // One button (owner, 14 Dec 17:28: "we need to simplify"): no since, kind, destination line or Customize here.
+  if (inline) return <div className="team-catch-inline min-w-0 space-y-1.5 text-xs text-muted-foreground">
+      {!me && whoName && <p className="flex items-center gap-1 text-foreground">About {whoName}
+        <button type="button" aria-label="Catch up for me instead" className="text-muted-foreground hover:text-foreground" onClick={() => { setWho(''); switchKind('me'); setSince('since_last') }}><X className="h-3 w-3" /></button></p>}
+      {!target && to !== NEW_CHAT ? destination : sendButton}
+      {shared && <p className="text-center"><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>{' '}
+        <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></p>}
+      {failure && <p role="alert" className="text-destructive">{failure}</p>}
   </div>
   const content = <>
 

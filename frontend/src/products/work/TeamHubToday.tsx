@@ -1,6 +1,7 @@
-import { useTeamCrews } from '../../components/workspace/TeamMonitor'
 import { CatchUpSheet } from './CatchUpSheet'
 import { teamCanReadChat } from './catchUpDraft'
+import { TeamRequests } from './TeamRequests'
+import { formatRelativeIso } from '../../utils/relativeTime'
 import './TeamHubToday.css'
 import {
   type TeamTabState,
@@ -8,7 +9,8 @@ import {
   type TeamTarget,
 } from './teamApi'
 
-/** Team Catch up stays in the tab. The overview can still open the same form as a dialog. */
+/** Team Catch up (owner, 14 Dec 17:28: "we need to simplify"): one view. The Catch me up button on top, then what
+ * needs you (only if anything does), then what teammates' agents did lately, all from the Team read. */
 export function TeamHubToday({
   target,
   projectId,
@@ -25,14 +27,16 @@ export function TeamHubToday({
   initialPeople?: string[]
 }) {
   const teamName = view.team.name || 'This Team'
-
-  const current = { id: target.project, name: teamName }
+  const me = view.people.find(person => person.you)?.user_id
+  const recent = (view.reachable || [])
+    .filter(row => row.person_id !== me && row.last_message_at && (row.last_message || row.title))
+    .sort((a, b) => (b.last_message_at || '').localeCompare(a.last_message_at || ''))
+    .slice(0, 8)
   return (
     <section aria-label="Catch up" className="team-hub-today space-y-4">
-      <CatchUpSheet onTeamSent={onTeamSent} inline key={target.project}
+      <CatchUpSheet onTeamSent={onTeamSent} inline key={target.project + ':' + (initialPeople?.join(',') || '')}
           projectId={projectId}
-          currentTeam={current}
-          teamPicker={(selected, change) => <ActivityTeams current={current} selected={selected} change={change} />}
+          currentTeam={{ id: target.project, name: teamName }}
           here={teamName}
           initialPeople={initialPeople}
           initialKind={initialPeople?.length ? "others" : "me"}
@@ -40,29 +44,17 @@ export function TeamHubToday({
           isShared={tab => teamCanReadChat(teamState, tab)}
           sharedWith={view.team.name}
         />
+      <TeamRequests view={view} target={target} title="Needs you" />
+      <div className="space-y-1">
+        <h4 className="text-xs font-medium text-muted-foreground">Recent Team activity</h4>
+        {recent.length ? <ol className="divide-y divide-border">
+          {recent.map(row => <li key={row.address || row.agent_id} className="py-1.5 text-xs">
+            <p className="flex min-w-0 items-baseline gap-1"><span className="min-w-0 truncate font-medium">{row.person ? row.person + ' · ' : ''}{row.name}</span>
+              <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{formatRelativeIso(row.last_message_at || '')}</span></p>
+            <p className="line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">{row.title || row.last_message}</p>
+          </li>)}
+        </ol> : <p className="text-xs text-muted-foreground">Nothing from teammates yet.</p>}
+      </div>
     </section>
   )
-}
-
-type Choice = { id: string; name: string }
-
-// Only subscribe to the Teams overview while Team activity is visible.
-function ActivityTeams({ current, selected, change }: { current: Choice; selected: Choice[]; change: (rows: Choice[]) => void }) {
-  const { sources, loading, notice } = useTeamCrews()
-  const choices = new Map([[current.id, current]])
-  for (const source of sources) for (const crew of source.crews) {
-    if (!crew.team_live || !crew.id || choices.has(crew.id)) continue
-    choices.set(crew.id, { id: crew.id, name: crew.name })
-  }
-  const rows = [...choices.values()]
-  return <div className="mt-1">
-      {rows.map(row => {
-        const checked = selected.some(item => item.id === row.id)
-        return <label className="flex items-center gap-2 py-1.5" key={row.id}>
-          <input type="checkbox" checked={checked} onChange={() => change(checked ? selected.filter(item => item.id !== row.id) : [...selected, row])} />
-          <span className="break-words">{row.name}{row.id === current.id ? ' (this Team)' : ''}</span>
-        </label>
-      })}
-      {loading ? 'Loading Teams…' : notice || null}
-  </div>
 }

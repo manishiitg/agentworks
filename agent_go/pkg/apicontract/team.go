@@ -896,8 +896,8 @@ type TeamPanelTab struct {
 	Count int    `json:"count,omitempty"`
 }
 
-// TeamPanelTabs is the server's choice of the Team panel's tabs for this viewer: the tab row (at most 4, More last),
-// what sits under More, and the tab the panel opens on (#7830).
+// TeamPanelTabs is the server's choice of the Team panel's tabs for this viewer: the tab row (Catch up and People plus
+// at most one more), the rows at the bottom of the panel (More), and the tab the panel opens on (#7830).
 type TeamPanelTabs struct {
 	Tabs []TeamPanelTab `json:"tabs"`
 	More []TeamPanelTab `json:"more"`
