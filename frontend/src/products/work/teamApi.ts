@@ -55,9 +55,11 @@ import type {
 } from '../../generated/team'
 
 import type {
+  CrewPeopleAction,
   CrewPeopleChange,
   CrewPeopleMoveLevel,
   CrewPeoplePerson,
+  CrewPeopleTeam,
   TeamConfirm,
   CrewPeopleReply,
   CrewPeopleView,
@@ -105,9 +107,11 @@ export type {
   CrewDashboardsTabFilter,
   CrewDashboardsTabItem,
   CrewDashboardsTabKind,
+  CrewPeopleAction,
   CrewPeopleChange,
   CrewPeopleMoveLevel,
   CrewPeoplePerson,
+  CrewPeopleTeam,
   TeamConfirm,
   CrewPeopleReply,
   CrewPeopleView,
@@ -658,6 +662,13 @@ export function teamFailure(cause: unknown): { code: string; reason: string; sta
     status,
     message: error?.message || (typeof data?.error === 'string' ? data.error : '') || teamError(cause),
   }
+}
+
+/** An online project's Team target without reading its Team tab first (an online project has no Mac binding). */
+export function onlineTeamTarget(project: string): TeamTarget {
+  const workspace = getRawActiveWorkspaceId()
+  const resolved = workspace === 'local' ? (remoteProjectConnection(project) ?? workspace) : workspace
+  return { project, ...(resolved !== workspace ? { connection: resolved } : {}) }
 }
 
 export function crewPeople(target: TeamTarget): Promise<CrewPeopleView> {

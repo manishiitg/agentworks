@@ -26,8 +26,8 @@ func (api *StreamingAPI) handleCrewTeamPeople(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var in crewPeopleChange
-	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
-		externalError(w, 400, "invalid_person", "Choose one person and a level: works, dashboards or none.")
+	if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in) != nil {
+		externalError(w, 400, "invalid_person", "Choose one person and a level: works or none.")
 		return
 	}
 	api.changeCrewPerson(w, r, claims, project, in)

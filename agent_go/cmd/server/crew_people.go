@@ -25,6 +25,10 @@ const (
 	crewPeopleWorks = "works"
 	crewPeopleNone  = "none"
 
+	crewPeopleRoleOwner   = "owner"
+	crewPeopleRoleCoOwner = "co_owner"
+	crewPeopleRoleMember  = "member"
+
 	crewKindServer    = "server"
 	crewKindMacOnline = "mac_online"
 	crewKindMacNever  = "mac_never_online"
@@ -60,14 +64,14 @@ func crewPeopleNote(invited bool) string {
 
 // crewPeopleAction is a row's one button for this viewer: anyone who manages the Team removes a member or cancels an
 // invite; nobody removes the owner, and you leave yourself with Leave this Team.
-func crewPeopleAction(kind string, canManage bool, person crewTeamPerson, viewer string) string {
+func crewPeopleAction(kind string, canManage bool, person crewTeamPerson, viewer string) []apicontract.CrewPeopleAction {
 	if kind == crewKindMacNever || !canManage || person.UserID == viewer {
-		return ""
+		return nil
 	}
 	if person.Invited {
-		return "Cancel invite"
+		return []apicontract.CrewPeopleAction{{Level: apicontract.CrewPeopleMoveNone, Label: "Cancel invite", Danger: true}}
 	}
-	return "Remove"
+	return []apicontract.CrewPeopleAction{{Level: apicontract.CrewPeopleMoveNone, Label: "Remove", Danger: true}}
 }
 
 func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewPeopleView {
@@ -89,19 +93,24 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 	if kind == crewKindMacNever {
 		view.Blocked = crewPeopleNeverOnlineLine
 	}
-	view.Owner = crewPeoplePerson{UserAvatarFields: avatarFieldsFor(t.OwnerID, project), UserID: t.OwnerID, Name: labels[t.OwnerID], Email: email(t.OwnerID), Owner: true, You: owner}
+	view.Owner = crewPeoplePerson{UserAvatarFields: avatarFieldsFor(t.OwnerID, project), UserID: t.OwnerID, Name: labels[t.OwnerID], Email: email(t.OwnerID), Owner: true, You: owner, Role: crewPeopleRoleOwner}
 	for _, p := range t.People {
 		if !crewTeamAccountActive(p.UserID) {
 			continue
 		}
 		view.People = append(view.People, crewPeoplePerson{UserAvatarFields: avatarFieldsFor(p.UserID, project), UserID: p.UserID, Name: labels[p.UserID], Email: email(p.UserID),
-			Note: crewPeopleNote(p.Invited), Invited: p.Invited, You: p.UserID == claims.UserID, Action: crewPeopleAction(kind, canManage, p, claims.UserID)})
+			Note: crewPeopleNote(p.Invited), Invited: p.Invited, You: p.UserID == claims.UserID, Role: crewPeopleRoleMember, Actions: crewPeopleAction(kind, canManage, p, claims.UserID)})
 	}
 	return view
 }
 
 // handleCrewPeopleView is GET /crew-teams/{project}/people: the one People list, for the owner and the Team.
 func (api *StreamingAPI) handleCrewPeopleView(w http.ResponseWriter, r *http.Request) {
+	// An online project's one list (#7981): everyone who works in it reads it, not only the Team tab's readers.
+	if project := mux.Vars(r)["project"]; crewLivesOnServer(project) {
+		api.handleCrewServerPeopleView(w, r, project)
+		return
+	}
 	t, claims, ok := crewTeamForTab(w, r, false)
 	if !ok {
 		return
@@ -183,6 +192,10 @@ func crewTeamStopConfirm(t crewTeam) *crewTeamConfirm {
 
 // changeCrewPerson adds (invites) or removes one person. Nothing is saved until the person confirms what it does.
 func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request, claims *UserClaims, project string, in crewPeopleChange) {
+	if crewLivesOnServer(project) {
+		api.changeCrewServerPerson(w, claims, project, in)
+		return
+	}
 	person, level := strings.TrimSpace(in.Person), strings.TrimSpace(string(in.Level))
 	actor := logUsernameForUserID(claims.UserID)
 	if person == "" || !slices.Contains([]string{crewPeopleWorks, crewPeopleNone}, level) {

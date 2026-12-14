@@ -5,7 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type CrewPeopleMoveLevel = "works" | "none";
+export type CrewPeopleMoveLevel = "works" | "none" | "co_owner" | "member" | "team_add" | "team_remove" | "files";
 export type TeamDigestCadence = "daily" | "weekdays" | "weekly";
 
 export interface TeamSubdomainsSchema {
@@ -49,20 +49,29 @@ export interface TeamSubdomainsSchema {
 export interface CrewPeopleChange {
   confirm?: boolean;
   level: CrewPeopleMoveLevel;
+  locked_paths?: string[];
   person: string;
+  team?: string;
 }
 export interface CrewPeoplePerson {
-  action?: string;
+  actions?: CrewPeopleAction[];
   avatar_color?: string;
   avatar_icon?: string;
   avatar_url?: string;
   email?: string;
   invited?: boolean;
+  locked_paths?: string[];
   name: string;
   note?: string;
   owner?: boolean;
+  role: "owner" | "co_owner" | "member";
   user_id: string;
   you?: boolean;
+}
+export interface CrewPeopleAction {
+  danger?: boolean;
+  label: string;
+  level: CrewPeopleMoveLevel;
 }
 export interface CrewPeopleReply {
   changed?: boolean;
@@ -79,6 +88,7 @@ export interface TeamConfirm {
   title: string;
 }
 export interface CrewPeopleView {
+  always_locked?: string[];
   blocked?: string;
   can_add: boolean;
   change_on_mac?: string;
@@ -86,7 +96,16 @@ export interface CrewPeopleView {
   kind: "server" | "mac_online" | "mac_never_online";
   owner: CrewPeoplePerson;
   people: CrewPeoplePerson[];
+  team_choices?: CrewPeopleTeam[];
   team_on: boolean;
+  teams?: CrewPeopleTeam[];
+}
+export interface CrewPeopleTeam {
+  can_remove?: boolean;
+  name: string;
+  owner: string;
+  people: number;
+  team_id: string;
 }
 export interface TeamDigestConfig {
   active_inbox_id?: string;

@@ -17,7 +17,7 @@ import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { openTeamSetupChat } from './teamSetupChat'
 import { openAppPage } from '../../utils/appNavigation'
 import ModalPortal from '../../components/ui/ModalPortal'
-import { answerTeamInvite, changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeoplePerson, type CrewPeopleView, type TeamConfirm, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
+import { answerTeamInvite, changeCrewPerson, onlineTeamTarget, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleAction, type CrewPeopleChange, type CrewPeoplePerson, type CrewPeopleView, type TeamConfirm, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
 import { TeamSyncPanel } from './TeamSyncPanel'
 import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
@@ -286,7 +286,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {!resolving && selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
         {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
         {current === 'people' && !inline && <>
-          {online ? people : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
+          {online ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} /> : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
             ? <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
                 onPersonSelect={setPersonId} onPanelView={() => choose('people')} />
             : <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />}
@@ -647,7 +647,7 @@ export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm,
   </ModalPortal>
 }
 
-type PeopleAsk = { person: string; level: CrewPeopleChange['level']; preview: TeamConfirm }
+type PeopleAsk = { person: string; level: CrewPeopleChange['level']; team?: string; preview: TeamConfirm }
 
 /** One People change: first the server's box (what happens, what stays); only its button saves it. */
 function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplied?: (ask: PeopleAsk) => Promise<string>) {
@@ -656,17 +656,23 @@ function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplie
   const [askError, setAskError] = useState('')
   const saving = useSave()
   const { run } = saving
-  const propose = (person: string, to: CrewPeopleChange['level']) => run(`change:${person}`, async () => {
+  const propose = (person: string, to: CrewPeopleChange['level'], team?: string) => run(`change:${person || team}`, async () => {
     setNote(''); setAskError('')
-    const reply = await changeCrewPerson(target, { person, level: to })
-    if (reply.confirm_needed && reply.preview) setAsk({ person, level: to, preview: reply.preview })
+    const reply = await changeCrewPerson(target, { person, level: to, ...(team ? { team } : {}) })
+    if (reply.confirm_needed && reply.preview) setAsk({ person, level: to, team, preview: reply.preview })
     else setNote(reply.note || '')
+  })
+  // A Member's locked files save at once: the list itself is what the owner reviews.
+  const setFiles = (person: string, paths: string[]) => run(`change:${person}`, async () => {
+    setNote('')
+    const reply = await changeCrewPerson(target, { person, level: 'files', locked_paths: paths, confirm: true })
+    setNote(reply.note || 'Saved.')
   })
   const apply = () => run('confirm', async () => {
     if (!ask) return
     setAskError('')
     try {
-      const reply = await changeCrewPerson(target, { person: ask.person, level: ask.level, confirm: true })
+      const reply = await changeCrewPerson(target, { person: ask.person, level: ask.level, ...(ask.team ? { team: ask.team } : {}), confirm: true })
       // An invite also saves the inviter's "Share your agents" ticks; a refused share shows as the note.
       const shareFailure = beforeApplied ? await beforeApplied(ask) : ''
       setAsk(undefined); setNote(shareFailure || reply.note || ''); onApplied()
@@ -675,7 +681,7 @@ function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplie
     }
   })
   const cancel = () => { setAsk(undefined); setAskError('') }
-  return { ...saving, note, setNote, ask, askError, propose, apply, cancel }
+  return { ...saving, note, setNote, ask, askError, propose, setFiles, apply, cancel }
 }
 
 /** The People list the server writes, re-read whenever the Team changes, including a teammate's change made
@@ -714,7 +720,7 @@ function useCompanyDirectory(target: TeamTarget, open: boolean, onError: (messag
 }
 
 /** One person: name, note, whether they are active, and the row's one button (Remove or Cancel invite) when the server offers it. */
-function PersonLine({ connection, person, activity, pending, closed, onRemove, onPerson }: { onPerson?: (id: string) => void; connection?: string; person: CrewPeoplePerson; activity?: TeamTabPerson; pending: string; closed: boolean; onRemove: () => void }) {
+function PersonLine({ connection, person, activity, pending, closed, onAction, onPerson }: { onPerson?: (id: string) => void; connection?: string; person: CrewPeoplePerson; activity?: TeamTabPerson; pending: string; closed: boolean; onAction: (action: CrewPeopleAction) => void }) {
   const saving = pending === `change:${person.user_id}`
   const [photo, setPhoto] = useState(false)
   return <div className={`flex items-center gap-2 py-2 ${saving ? 'opacity-60' : ''}`}>
@@ -722,21 +728,21 @@ function PersonLine({ connection, person, activity, pending, closed, onRemove, o
     <span className="min-w-0 flex-1">
       <span className="block [overflow-wrap:anywhere]">{onPerson && activity && activity.note !== 'invited'
         ? <button type="button" aria-label={`Show ${person.name}'s agents`} className="text-left font-medium hover:text-primary hover:underline" onClick={() => onPerson(person.user_id)}>{person.name}<ChevronRight aria-hidden="true" className="inline h-3 w-3" /></button>
-        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
+        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
       {person.note && <span className="block text-xs text-muted-foreground">{person.note}</span>}
       {/* Where they are and when (owner, 13 Nov): shown as text, not only as the dot's tooltip. */}
       {activity?.active_label && <span className="block [overflow-wrap:anywhere] text-xs text-muted-foreground">{activity.active_label}</span>}
     </span>
     {activity && <Dot on={activity.active} />}
     <Saving on={saving}>{null}</Saving>
-    {(person.you || (person.action && !closed)) && <DropdownMenu.Root>
+    {(person.you || (!!person.actions?.length && !closed)) && <DropdownMenu.Root>
       <DropdownMenu.Trigger aria-label={`Actions for ${person.name}`} className="rounded-md px-1.5 py-1 text-xs hover:bg-muted">•••</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8}
           className="z-[9999] rounded-lg border border-border bg-background p-1 text-sm text-foreground shadow-lg">
           {person.you && <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 outline-none focus:bg-muted" onSelect={() => setPhoto(true)}>Change photo</DropdownMenu.Item>}
-          {person.action && !closed && <DropdownMenu.Item disabled={Boolean(pending)} onSelect={onRemove}
-            className="cursor-pointer rounded-md px-3 py-2 text-destructive outline-none focus:bg-muted data-[disabled]:opacity-50">{person.action}</DropdownMenu.Item>}
+          {!closed && person.actions?.map(action => <DropdownMenu.Item key={action.level} disabled={Boolean(pending)} onSelect={() => onAction(action)}
+            className={`cursor-pointer rounded-md px-3 py-2 outline-none focus:bg-muted data-[disabled]:opacity-50 ${action.danger ? 'text-destructive' : ''}`}>{action.label}</DropdownMenu.Item>)}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>}
@@ -777,25 +783,52 @@ function AddPerson({ target, pending, known, onPick }: { target: TeamTarget; pen
   </>
 }
 
+/** The files one Member can't change, besides the ones no Member changes (an online project's owner and co-owners set it). */
+function LockedFilesDialog({ person, alwaysLocked, saving, onCancel, onSave }: { person: CrewPeoplePerson; alwaysLocked: string[]; saving: boolean; onCancel: () => void; onSave: (paths: string[]) => void }) {
+  const [text, setText] = useState((person.locked_paths || []).join('\n'))
+  return <ModalPortal>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-overlay/50 p-4" onClick={onCancel}>
+      <div role="dialog" aria-modal="true" aria-label={`Files ${person.name} can't change`} onClick={event => event.stopPropagation()} className="w-full max-w-md space-y-3 rounded-xl border border-border bg-card p-5 text-sm shadow-md">
+        <h3 className="text-[15px] font-semibold">Files {person.name} can't change</h3>
+        {alwaysLocked.length > 0 && <p className="text-xs text-muted-foreground">No Member changes {alwaysLocked.join(', ')}.</p>}
+        <label className="block text-xs font-medium">Also these, one file or folder per line<textarea aria-label="Locked files" value={text} onChange={event => setText(event.target.value)} rows={5} placeholder="briefs/" className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs" /></label>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" disabled={saving} onClick={onCancel}>Cancel</Button>
+          <Button size="sm" disabled={saving} onClick={() => onSave(text.split('\n').map(line => line.trim()).filter(Boolean))}>Save</Button>
+        </div>
+      </div>
+    </div>
+  </ModalPortal>
+}
+
+/** An online project's People list where its Team tab can't be read (#7981): the same card, from the project alone. */
+export function OnlinePeople({ projectId }: { projectId: string }) {
+  return <PeopleCard target={onlineTeamTarget(projectId)} projectId={projectId} onPerson={() => undefined} />
+}
+
 /** The People card (owner, 8 Dec, approved mockup "team-people-simple-mockup"): the Team's people as the server's
  * /people writes them, each with one button (Remove or Cancel invite), and Add a person. Every change first shows the
  * server's box of what happens and what stays. Stopping or leaving the Team is its own button at the end of the page.
  * While the Team is stopped the owner gets Start Team here. */
-function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: string) => void; view: TeamTabView; target: TeamTarget; projectId: string }) {
-  const { team } = view
-  // Inviting someone lists the inviter's agents here, all ticked (owner, 12 Dec, #7510).
-  const shares = useInviteShareTicks(shareableAgents(view.agents))
-  const change = usePeopleChange(target, () => undefined, ask => ask.level === 'works' ? applyInviteShares(target, shares.agents, shares.ticked) : Promise.resolve(''))
-  const { pending, error, setError, run, note, setNote, ask, askError, propose, apply, cancel } = change
+function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: string) => void; view?: TeamTabView; target: TeamTarget; projectId: string }) {
+  const team = view?.team
+  // Inviting someone lists the inviter's agents here, all ticked (owner, 12 Dec, #7510). An online project's agents
+  // follow the project (#7878), so there is nothing to tick there.
+  const shares = useInviteShareTicks(shareableAgents(view?.agents || []))
+  const [online, setOnline] = useState(false)
+  const change = usePeopleChange(target, () => undefined, ask => ask.level === 'works' && !online ? applyInviteShares(target, shares.agents, shares.ticked) : Promise.resolve(''))
+  const { pending, error, setError, run, note, setNote, ask, askError, propose, setFiles, apply, cancel } = change
   const people = usePeopleView(target, setError)
+  useEffect(() => setOnline(people?.kind === 'server'), [people?.kind])
+  const [files, setFilesFor] = useState<CrewPeoplePerson>()
   const start = () => run('team', async () => {
     setNote('')
     // The owner's own Mac app switches through its Mac, which applies the record at once.
-    await switchTeam(target, true, Boolean(view.can_switch && target.localProject))
+    await switchTeam(target, true, Boolean(view?.can_switch && target.localProject))
   })
   const everyone = people ? [people.owner, ...people.people] : []
   const known = new Set(everyone.map(person => person.user_id))
-  const live = (id: string) => view.people.find(person => person.user_id === id)
+  const live = (id: string) => view?.people.find(person => person.user_id === id)
   const closed = Boolean(people?.blocked)
   return <section aria-label="People" className={card}>
     <div className="flex items-center gap-2">
@@ -803,19 +836,34 @@ function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: stri
       <AskButton projectId={projectId} card="team" />
     </div>
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
-    {!team.on && <div className="space-y-2">
+    {team && !team.on && !online && <div className="space-y-2">
       <p className="text-xs text-muted-foreground">The Team is stopped. Only you work here.</p>
-      {view.can_switch && <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={() => void start()}><Saving on={pending === 'team'}>{null}</Saving>Start Team</Button>}
+      {view?.can_switch && <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={() => void start()}><Saving on={pending === 'team'}>{null}</Saving>Start Team</Button>}
     </div>}
     {people && <>
       {people.intro && <p className="text-xs text-muted-foreground">{people.intro}</p>}
       {people.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
-      <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{everyone.map(person => <PersonLine onPerson={team.on ? onPerson : undefined} connection={target.connection} key={person.user_id} person={person} activity={live(person.user_id)} pending={pending} closed={closed} onRemove={() => void propose(person.user_id, 'none')} />)}</div>
-      {people.can_add && !closed && <AddPerson target={target} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
+      <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{everyone.map(person => <PersonLine onPerson={team?.on ? onPerson : undefined} connection={target.connection} key={person.user_id} person={person} activity={live(person.user_id)} pending={pending} closed={closed}
+        onAction={action => { if (action.level === 'files') setFilesFor(person); else void propose(person.user_id, action.level) }} />)}</div>
+      {!!people.teams?.length && <ul aria-label="Teams in this project" className="space-y-1.5">
+        {people.teams.map(item => <li key={item.team_id} className="flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-xs">
+          <span className="min-w-0 flex-1"><span className="block truncate font-medium">{item.name} Team</span><span className="block truncate text-muted-foreground">{item.owner}'s Team · everyone in it is a Member · {item.people} {item.people === 1 ? 'person' : 'people'}</span></span>
+          {item.can_remove && <button type="button" aria-label={`Remove the ${item.name} Team`} disabled={Boolean(pending)} onClick={() => void propose('', 'team_remove', item.team_id)} className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
+        </li>)}
+      </ul>}
+      <div className="flex flex-wrap items-center gap-2">
+        {people.can_add && !closed && <AddPerson target={target} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
+        {!!people.team_choices?.length && <select aria-label="Add a Team you're in" value="" disabled={Boolean(pending)} onChange={event => { const id = event.target.value; if (id) void propose('', 'team_add', id) }}
+          className="rounded-full border border-dashed border-border bg-background px-3 py-1 text-xs">
+          <option value="">+ Add a Team you're in</option>
+          {people.team_choices.map(item => <option key={item.team_id} value={item.team_id}>{item.name} · {item.owner}'s Team · {item.people} {item.people === 1 ? 'person' : 'people'}</option>)}
+        </select>}
+      </div>
     </>}
+    {files && <LockedFilesDialog person={files} alwaysLocked={people?.always_locked || []} saving={pending === `change:${files.user_id}`} onCancel={() => setFilesFor(undefined)} onSave={paths => { void setFiles(files.user_id, paths); setFilesFor(undefined) }} />}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     {ask && <TeamConfirmDialog confirm={ask.preview} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={() => void apply()}>
-      {ask.level === 'works' && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
+      {ask.level === 'works' && !online && <InviteShareList agents={shares.agents} ticked={shares.ticked} toggle={shares.toggle} disabled={pending === 'confirm'} />}
     </TeamConfirmDialog>}
   </section>
 }

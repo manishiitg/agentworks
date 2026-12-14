@@ -105,9 +105,11 @@ it('keeps activity and agent links inside People, and project tools under More (
     }
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
     expect(tab('More').getAttribute('aria-selected')).toBe('true')
-    await act(async () => root.render(<TeamTab projectId="off" people={<p>Co-owners</p>} agents={<p>My agents</p>} />))
+    // An online project shows the same People card as a Mac project (#7981), not a separate co-owners list.
+    await act(async () => root.render(<TeamTab projectId="off" people={<p>Old people page</p>} agents={<p>My agents</p>} />))
     expect(host.textContent).toContain('My agents')
-    expect(host.textContent).toContain('Co-owners')
+    expect(host.textContent).not.toContain('Old people page')
+    expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
     await act(async () => root.render(<TeamTab projectId="off" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
@@ -141,7 +143,7 @@ it('deep-links into Setup with progress and keeps the tab when the server lists 
 it('bounds the invite confirmation independently of utility sizing and preserves Cancel and Invite',async()=>{
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  const directory=vi.spyOn(api,'get').mockResolvedValue({data:{users:[{id:'colleague',username:'Colleague'}]}})
- vi.mocked(crewPeople).mockResolvedValue({kind:'server',team_on:true,intro:'',can_add:true,owner:{user_id:'owner',name:'Owner',owner:true},people:[]})
+ vi.mocked(crewPeople).mockResolvedValue({kind:'server',team_on:true,intro:'',can_add:true,owner:{user_id:'owner',name:'Owner',owner:true,role:'owner'},people:[]})
  const preview={title:'Invite Colleague to this Team?',happens:['Shared files','Shared agents'],stays:['They join when they accept.'],button:'Invite'}
  vi.mocked(changeCrewPerson).mockResolvedValue({confirm_needed:true,preview})
  const click=async(label:string)=>{await act(async()=>{const button=[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim().endsWith(label));expect(button,`reachable ${label}`).toBeTruthy();button!.click();await Promise.resolve();await Promise.resolve()})}

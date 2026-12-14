@@ -27,18 +27,30 @@ func (TeamDigestCadence) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "TeamDigestCadence", Type: "string", Enum: values}
 }
 
-// CrewPeopleMoveLevel is a person's change on a Crew's People list: add them to the Team (works) or take them off (none).
+// CrewPeopleMoveLevel is one change on a project's People list (#7981): add a person as a Member (works) or take them
+// off (none, also leaving); on an online project also make them a co-owner or a member again, add or remove a Team
+// (team_add, team_remove with team) and set the files a Member can't change (files with locked_paths).
 type CrewPeopleMoveLevel string
 
 const (
-	CrewPeopleMoveWorks CrewPeopleMoveLevel = "works"
-	CrewPeopleMoveNone  CrewPeopleMoveLevel = "none"
+	CrewPeopleMoveWorks      CrewPeopleMoveLevel = "works"
+	CrewPeopleMoveNone       CrewPeopleMoveLevel = "none"
+	CrewPeopleMoveCoOwner    CrewPeopleMoveLevel = "co_owner"
+	CrewPeopleMoveMember     CrewPeopleMoveLevel = "member"
+	CrewPeopleMoveTeamAdd    CrewPeopleMoveLevel = "team_add"
+	CrewPeopleMoveTeamRemove CrewPeopleMoveLevel = "team_remove"
+	CrewPeopleMoveFiles      CrewPeopleMoveLevel = "files"
 )
 
 func AllCrewPeopleMoveLevels() []CrewPeopleMoveLevel {
 	return []CrewPeopleMoveLevel{
 		CrewPeopleMoveWorks,
 		CrewPeopleMoveNone,
+		CrewPeopleMoveCoOwner,
+		CrewPeopleMoveMember,
+		CrewPeopleMoveTeamAdd,
+		CrewPeopleMoveTeamRemove,
+		CrewPeopleMoveFiles,
 	}
 }
 
@@ -198,8 +210,28 @@ type CrewPeoplePerson struct {
 	Invited bool   `json:"invited,omitempty"`
 	Owner   bool   `json:"owner,omitempty"`
 	You     bool   `json:"you,omitempty"`
-	// Action is the one button on the row ("Remove", or "Cancel invite" while invited); empty when the viewer can't.
-	Action string `json:"action,omitempty"`
+	// Role is owner, co_owner (online projects only) or member (#7981).
+	Role string `json:"role" jsonschema:"enum=owner,enum=co_owner,enum=member"`
+	// Actions are the row's menu, as the server allows them for this viewer; none when the viewer can't change the row.
+	Actions []CrewPeopleAction `json:"actions,omitempty"`
+	// LockedPaths are the extra files this Member can't change (online projects; shown to the owner and co-owners).
+	LockedPaths []string `json:"locked_paths,omitempty"`
+}
+
+// CrewPeopleAction is one item of a People row's menu: the level it sends and its label.
+type CrewPeopleAction struct {
+	Level  CrewPeopleMoveLevel `json:"level"`
+	Label  string              `json:"label"`
+	Danger bool                `json:"danger,omitempty"`
+}
+
+// CrewPeopleTeam is a Team used by an online project: everyone in it is a Member (#7981).
+type CrewPeopleTeam struct {
+	TeamID    string `json:"team_id"`
+	Name      string `json:"name"`
+	Owner     string `json:"owner"`
+	People    int    `json:"people"`
+	CanRemove bool   `json:"can_remove,omitempty"`
 }
 
 type CrewPeopleView struct {
@@ -211,12 +243,20 @@ type CrewPeopleView struct {
 	CanAdd      bool               `json:"can_add"`
 	Owner       CrewPeoplePerson   `json:"owner"`
 	People      []CrewPeoplePerson `json:"people"`
+	// Teams used by an online project, and the Teams the viewer may add (online projects only).
+	Teams       []CrewPeopleTeam `json:"teams,omitempty"`
+	TeamChoices []CrewPeopleTeam `json:"team_choices,omitempty"`
+	// AlwaysLocked are the files no Member can change, shown beside a Member's own locked files.
+	AlwaysLocked []string `json:"always_locked,omitempty"`
 }
 
 type CrewPeopleChange struct {
 	Person  string              `json:"person"`
 	Level   CrewPeopleMoveLevel `json:"level"`
 	Confirm bool                `json:"confirm,omitempty"`
+	// Team is the Team for team_add and team_remove; LockedPaths the complete list for files.
+	Team        string   `json:"team,omitempty"`
+	LockedPaths []string `json:"locked_paths,omitempty"`
 }
 
 type CrewPeopleReply struct {

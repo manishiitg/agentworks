@@ -20,7 +20,7 @@ const externalCrewOwnersTool = "crew_owners"
 const crewOwnersServerOnly = "Only a project on the server has co-owners and users. People work on a Mac project with you through its Team."
 
 func externalCrewOwnersDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(externalCrewOwnersTool, "List, add or remove the co-owners and users of a project on the server. Co-owners build it like its owner and change everything: files, agents, memory, instructions, skills, settings, automations and sharing; they see every chat in it. Users work in it through chat with the setup you made: they see only their own chats (the project's dashboard opens from its own link), run on your last-used model, and cannot change its instructions, skills, settings, automations or sharing, nor the extra locked_paths you name (user_files). A User can also be a whole Team: team_add puts a Team you are in (from list's team_choices) into the Users, so everyone in it works here as a User and its people's agents can ask this project's agents; team_remove takes it out; list shows, for each Team, the project's agents it can use. With more than one person in it the project is a Team project: every agent in it is Team, with no Private switch. Only the project's owner adds or removes people; the owner or a co-owner adds or removes a Team they are in; the owner cannot be removed. Give the person's account email or user id, or the Team's team_id.", true, false, map[string]any{
+	add(externalCrewOwnersTool, "List, add or remove the co-owners and users of a project on the server. Co-owners build it like its owner and change everything: files, agents, memory, instructions, skills, settings, automations and sharing; they see every chat in it. Users work in it through chat with the setup you made: they see only their own chats (the project's dashboard opens from its own link), run on your last-used model, and cannot change its instructions, skills, settings, automations or sharing, nor the extra locked_paths you name (user_files). A User can also be a whole Team: team_add puts a Team you are in (from list's team_choices) into the Users, so everyone in it works here as a User and its people's agents can ask this project's agents; team_remove takes it out; list shows, for each Team, the project's agents it can use. With more than one person in it the project is a Team project: every agent in it is Team, with no Private switch. Everyone in the project adds and removes users (Members) and may leave; only the owner adds or removes co-owners; the owner and co-owners set user_files; the owner or a co-owner adds or removes a Team they are in; the owner cannot be removed. The Team panel's People list and team_sync people do the same in one list. Give the person's account email or user id, or the Team's team_id.", true, false, map[string]any{
 		"crew_id":      externalString("Project ID from crew action=list."),
 		"action":       map[string]any{"type": "string", "enum": []any{"list", "add", "remove", "user_add", "user_remove", "user_files", "team_add", "team_remove"}},
 		"email":        externalString("The person's account email or user id; every action except list and the team ones."),
@@ -139,12 +139,20 @@ func (api *StreamingAPI) changeCrewUsers(claims *UserClaims, root, ownerID, acti
 	if !found || !crewLivesOnServer(rec.ProjectID) {
 		return crewOwnersState{}, http.StatusConflict, "mac_crew", crewOwnersServerOnly
 	}
-	if !crewProjectOwnedByCallerStrict(claims.UserID, root) {
-		return crewOwnersState{}, http.StatusForbidden, "owner_only", "Only the project's owner adds or removes users. Ask " + crewOwnerDisplayName(ownerID) + "."
-	}
 	target, ok := resolveCrewPerson(who)
 	if !ok {
 		return crewOwnersState{}, http.StatusNotFound, "not_found", "That person hasn't signed in to this server yet. Ask them to sign in once, then add them."
+	}
+	// Who changes Members (owner, 14 Dec, #7981): everyone in the project adds and removes Members, as on a Mac, and
+	// anyone leaves; only the owner turns a co-owner back into a Member; the owner and co-owners set locked files.
+	owner := crewProjectOwnedByCallerStrict(claims.UserID, root)
+	switch {
+	case action == "user_files" && !owner && !crewIsCoOwnerOnly(root, claims.UserID):
+		return crewOwnersState{}, http.StatusForbidden, "owner_only", "Only the project's owner and co-owners set the files a Member can't change. Ask " + crewOwnerDisplayName(ownerID) + "."
+	case action == "user_add" && !owner && crewIsCoOwnerOnly(root, target.ID):
+		return crewOwnersState{}, http.StatusForbidden, "owner_only", "Only the project's owner makes a co-owner a member again. Ask " + crewOwnerDisplayName(ownerID) + "."
+	case !owner && sanitizeUserIDForPath(target.ID) != sanitizeUserIDForPath(claims.UserID) && !crewServerProjectMaker(rec.ProjectID, claims.UserID):
+		return crewOwnersState{}, http.StatusForbidden, "not_in_project", "Only people who work in this project add or remove its Members. Ask " + crewOwnerDisplayName(ownerID) + "."
 	}
 	name := firstNonEmptyTrimmed(target.Username, target.Email)
 	if sanitizeUserIDForPath(target.ID) == sanitizeUserIDForPath(ownerID) {
@@ -216,15 +224,17 @@ func (api *StreamingAPI) changeCrewOwners(claims *UserClaims, root, ownerID, act
 	if !found || !crewLivesOnServer(rec.ProjectID) {
 		return crewOwnersState{}, http.StatusConflict, "mac_crew", crewOwnersServerOnly
 	}
-	if !crewProjectOwnedByCallerStrict(claims.UserID, root) {
-		return crewOwnersState{}, http.StatusForbidden, "owner_only", "Only the project's owner adds or removes co-owners. Ask " + crewOwnerDisplayName(ownerID) + "."
-	}
 	if email == "" {
 		return crewOwnersState{}, http.StatusBadRequest, "invalid_arguments", "Give the person's email."
 	}
 	target, found := resolveCrewPerson(email)
 	if !found {
 		return crewOwnersState{}, http.StatusNotFound, "not_found", "That person hasn't signed in to this server yet. Ask them to sign in once, then add them."
+	}
+	// Only the owner adds or removes co-owners; a co-owner may leave (#7981).
+	leaving := action == "remove" && sanitizeUserIDForPath(target.ID) == sanitizeUserIDForPath(claims.UserID)
+	if !leaving && !crewProjectOwnedByCallerStrict(claims.UserID, root) {
+		return crewOwnersState{}, http.StatusForbidden, "owner_only", "Only the project's owner adds or removes co-owners. Ask " + crewOwnerDisplayName(ownerID) + "."
 	}
 	if action == "add" && !crewTeamAccountActive(target.ID) {
 		return crewOwnersState{}, http.StatusConflict, "inactive", firstNonEmptyTrimmed(target.Username, target.Email) + " can't use projects on this server, so they can't be a co-owner. Ask an admin to give them project access first."
