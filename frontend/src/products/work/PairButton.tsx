@@ -1,3 +1,4 @@
+import { hasTeamPanel } from './teamPanelKind'
 import { useChatPresence } from './useChatPresence'
 import { TID } from '../../testids'
 import { ChatAccess } from './ChatAccess'
@@ -129,7 +130,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
               <button type="button" className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground active:scale-95" aria-label="Close chat access" onClick={close}><X className="h-5 w-5" /></button>
             </div>
             <div className="p-4">
-              {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
+              {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : hasTeamPanel(view)
                 ? <>
                   {here.length > 0 && <div data-testid={TID.CHAT_PRESENCE} data-count={here.length} className="mb-2 break-words text-xs text-muted-foreground">Here now · {here.map(p => p.name).join(', ')}</div>}
                   <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />
@@ -143,7 +144,7 @@ export function ChatShareButton({ state, agent, projectId, sessionId }: {
         <div ref={panel} role="dialog" tabIndex={-1} aria-label="Team" data-workspace-collapse-ignore="true"
           className="fixed z-[110] w-[364px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
           <button type="button" className="absolute right-2 top-2 rounded-md p-2 text-muted-foreground hover:bg-muted" aria-label="Close chat access" onClick={close}><X className="h-4 w-4" /></button>
-            {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : view?.team?.on || view?.shared_in
+            {offer === scope && me && agent.in_team ? <Suspense fallback={null}><ProfileNudge key={scope} connection={connection} user={me.user_id} close={close} /></Suspense> : hasTeamPanel(view)
               ? <>
                 {here.length > 0 && <div data-testid={TID.CHAT_PRESENCE} data-count={here.length} className="mb-2 break-words pr-7 text-xs text-muted-foreground">Here now · {here.map(p => p.name).join(', ')}</div>}
                 <ChatAccess projectId={projectId} target={target} agent={agent} people={people} requests={view?.pair_requests} close={close} />

@@ -4,12 +4,12 @@ import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
 import { TID } from '../../testids'
 
-type HeaderView = { panel_kind?: string; team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
+type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
 
 /** Metadata from the same admitted Team read as the panel; no second presence count. */
 export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0,hints}:{hints?:ReactNode;onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
  const [more,setMore]=useState(false)
- if(!view || (!view.team.on && !view.shared_in && view.panel_kind!=='online_team')) return <span className="min-w-0 truncate">{fallback}</span>
+ if(!view) return <span className="min-w-0 truncate">{fallback}</span>
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
  const names=people.map(person=>person.name).join(', ')
  const toggle=()=>{setMore(false);(onToggle||onOpen)?.()}

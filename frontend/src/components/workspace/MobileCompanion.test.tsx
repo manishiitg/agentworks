@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   openGlobalTab: vi.fn(() => true),
   openGlobalActivitySession: vi.fn().mockResolvedValue(undefined),
   sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue(undefined),
-  teamState: { target: { project: "proj-1" }, view: undefined as undefined | { team?: { on?: boolean }; shared_in?: unknown; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
+  teamState: { target: { project: "proj-1" }, view: undefined as undefined | { team?: { on?: boolean }; panel_kind?: string; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
   teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; chat_share?: string },
   computerPlace: 'online' as 'online' | 'mac' | 'mac_off' | null,
   teammateIdentity: null as null | { name: string; person: string; online?: boolean; working?: boolean; canPairWrite?: boolean },

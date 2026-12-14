@@ -55,7 +55,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
   const panel = useRef<HTMLDivElement>(null)
   const me = view?.people?.find(person => person.you)
   const teammates = (view?.people || []).filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
-  const teamName = view?.team?.name || view?.shared_in || 'This Team'
+  const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
   const inTeam = Boolean(agent?.in_team)
   // Paired state (#7538): active Pair session or persistent Pair grant, shown clearly even when the teammate is offline.

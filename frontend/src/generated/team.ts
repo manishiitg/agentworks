@@ -234,9 +234,6 @@ export interface TeamTabPerson {
   name: string;
   note?: TeamTabPersonNote;
   presence?: TeamTabPresence;
-  project_agents?: {
-    [k: string]: string;
-  };
   user_id: string;
   you: boolean;
 }
@@ -716,6 +713,7 @@ export interface TeamPanelReachableAgent {
   person?: string;
   person_id?: string;
   place?: string;
+  project_tab?: string;
   purpose?: string;
   reasoning_effort?: string;
   task_state?: string;
@@ -824,7 +822,6 @@ export interface TeamTabView {
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
   reachable: TeamPanelReachableAgent[];
-  shared_in?: string;
   stop_confirm?: TeamConfirm;
   sync?: TeamTabSync;
   team: Team;

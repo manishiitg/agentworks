@@ -14,7 +14,7 @@ const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[]
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
-    panel_kind: project === 'server-team' ? 'online_team' : undefined,
+    panel_kind: project === 'server-team' ? 'online_team' : project === 'off' ? undefined : 'mac_team',
     team: { on: project !== 'off' && project !== 'server-team', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
   } }),
   crewPeople: vi.fn(() => new Promise(() => {})),

@@ -69,9 +69,6 @@ type crewTeamTabReply struct {
 	// viewer's own agent; empty for a viewer who changes nothing here, and then the page shows no button.
 	Help    []crewTeamHelpLine `json:"help"`
 	HelpAsk string             `json:"help_ask,omitempty"`
-	// SharedIn names the Team a server project's agents are shared through when its own Team is off: the project is in
-	// that Team's Users, and the rows carry that Team's sharing, so the header shows it like a Mac Team agent's.
-	SharedIn string `json:"shared_in,omitempty"`
 	// PairRequests lists pending incoming Pair requests from teammates for this viewer's own agents (#5108).
 	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
 	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
@@ -325,7 +322,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			out.AgentsLine = "Your agents work on your Mac. Add an agent to the Team to let teammates ask it."
 		}
 	}
-	out.NewTeam = crewTeamIsNew(t, viewer)
+	out.NewTeam = out.PanelKind == "" && crewTeamIsNew(t, viewer)
 	if !t.On {
 		// Server project with unified 4-level sharing (#4940): owner and co-owners get own agents + other builders'
 		// visible agents and unified sharing controls with no separate Team needed.

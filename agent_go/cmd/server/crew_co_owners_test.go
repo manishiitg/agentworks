@@ -639,6 +639,15 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if panel.PanelKind != "online_team" || len(panel.People) != 2 {
 		t.Fatalf("expected owner and User in online Team panel: kind=%s people=%d", panel.PanelKind, len(panel.People))
 	}
+	foundUserAgent := false
+	for _, row := range panel.Reachable {
+		if row.PersonID == "other" && row.ProjectTab == crewAgentKeyTab(otherChat.ConversationKey) {
+			foundUserAgent = true
+		}
+	}
+	if !foundUserAgent {
+		t.Fatal("User's Team agent missing from the common roster")
+	}
 	if _, err := f.api.resolveBridgeMessageAgent(otherCtx, &UserClaims{UserID: "other", Username: "other"}, ownerAddress, otherAgent.ID); err == nil {
 		t.Fatal("a User reached the owner's agent")
 	}
@@ -721,10 +730,10 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Co-owner gets own agents + the owner's Team agent + SharedIn = "Co-owners".
+	// Co-owner gets own agents + the owner's Team agent in the common panel.
 	otherTab := crewTeamTabFor(otherCtx, teamRecord, "other")
-	if otherTab.SharedIn != "Co-owners" {
-		t.Fatalf("expected SharedIn=Co-owners, got %q", otherTab.SharedIn)
+	if otherTab.PanelKind != "online_team" {
+		t.Fatalf("expected online Team, got %q", otherTab.PanelKind)
 	}
 	sawOwn, sawOwner := false, false
 	for _, a := range otherTab.Agents {

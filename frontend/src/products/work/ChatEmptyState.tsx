@@ -1,3 +1,4 @@
+import { hasTeamPanel } from './teamPanelKind'
 import { useEffect, useState } from 'react'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -58,7 +59,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   const macOff = useYourComputerSummary(tab?.metadata?.agentProfileChatLocation === 'mac', projectId) === 'mac_off'
   const team = useTeamTab(projectId)
   const agent = own ? teamAgentForTab(team, tab?.metadata?.agentProfileConversationKey, isDefault, own) : undefined
-  const shared = Boolean((team.view?.team.on || team.view?.shared_in) && agent?.in_team)
+  const shared = Boolean(hasTeamPanel(team.view) && agent?.in_team)
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
   const welcome = useProjectWelcome(own && !macOff ? projectId : undefined)
   const starting = own && !isDefault && !macOff && Boolean(projectId && tabId)

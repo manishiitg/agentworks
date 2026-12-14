@@ -240,20 +240,20 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		if !reg.InTeam || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
 			continue
 		}
-		if binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey); ok {
-			for i := range out.People {
-				person := &out.People[i]
-				if person.UserID == binding.StorageUser {
-					if person.ProjectAgents == nil {
-						person.ProjectAgents = make(map[string]string)
-					}
-					person.ProjectAgents[crewAgentKeyTab(reg.ChatKey)] = binding.Title
-					break
-				}
-			}
+		binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey)
+		if !ok {
+			continue
 		}
+		out.Reachable = append(out.Reachable, crewTeamPanelReach{
+			ProjectTab: crewAgentKeyTab(reg.ChatKey),
+			TeamReachableAgent: crewTeamReachableAgent{
+				UserAvatarFields: avatarFieldsFor(binding.StorageUser, t.ProjectID),
+				Team:             t.ProjectID, ID: reg.ID, Kind: "agent", Name: binding.Title,
+				PersonID: binding.StorageUser, Person: crewPersonShortName(binding.StorageUser),
+				Place: "server", Online: true, Audience: crewTeamAudienceWholeTeam,
+			},
+		})
 	}
-	out.SharedIn = crewServerProjectSharedInLabel(t.ProjectID)
 
 	// 1. Viewer's own agents (never auto-register unconfigured agents on read so existing co-owner visibility stays intact).
 	ownAgents := memberTeamAgentsWithDefault(ctx, t, viewer, viewer, defaultKey)

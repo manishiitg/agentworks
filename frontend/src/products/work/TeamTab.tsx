@@ -1,3 +1,4 @@
+import { hasTeamPanel } from './teamPanelKind'
 import { TeamContext } from './TeamContext'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { TeamInstructions } from './TeamInstructions'
@@ -172,10 +173,10 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   }, [error, projectId, retryTeam])
   const activity = useCatchUpActivity(view, target)
   const onlineTeam = view?.panel_kind === 'online_team'
-  const macTeam = !!view?.team.on && !onlineTeam
+  const macTeam = view?.panel_kind === 'mac_team'
   const setups=useTeamSetupsList(target,projectId,macTeam&&!error)
   const requested = section?.project === projectId ? section.tab : undefined
-  const remaining = setups.data?.to_do
+  const remaining = macTeam ? setups.data?.to_do : undefined
   const resolving = macTeam && !requested && !setups.data && !setups.error
   const start = remaining ? 'setups' : 'today'
   useEffect(() => {
@@ -229,10 +230,9 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   if (!view || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
   const online = !team.on && !!people
-  const showTabs = onlineTeam || team.on
-  const selected: TeamDestination = onlineTeam
-    ? requested && teamTabs.includes(requested) ? requested : requested === 'agents' || requested === 'live' ? 'people' : 'today'
-    : team.on ? requested ?? start : 'people'
+  const showTabs = hasTeamPanel(view)
+  const destination = requested && (!moreLinks.includes(requested) || macTeam) ? requested : start
+  const selected: TeamDestination = showTabs ? destination : 'people'
   const current = selected === 'live' || selected === 'agents' ? 'people' : moreLinks.includes(selected) ? 'more' : selected
   const working = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const choose = (tab: TeamDestination) => {
@@ -245,7 +245,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     setSection({ project: projectId, tab })
   }
   if (team.on) wentOnline.delete(projectId)
-  if (!onlineTeam && view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
+  if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {(showTabs || online) && <div className={inline ? 'pb-1' : 'sticky top-0 z-10 space-y-2 border-b border-border bg-background px-3 py-2'}>
       {!inline && <div className="flex items-center gap-2">
@@ -314,7 +314,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             />
           </div>
           </details>}
-          {(team.on || online) && <details key={'search-' + selected} open={selected === 'agents' || online && (requested === 'agents' || !!view.shared_in)} className={card}>
+          {(team.on || online) && <details key={'search-' + selected} open={selected === 'agents' || online && requested === 'agents'} className={card}>
             <summary className="cursor-pointer font-medium">Search agents</summary>
             <section aria-label="Agents" className="pt-2">{agents}</section>
           </details>}
