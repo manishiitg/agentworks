@@ -26,7 +26,7 @@ func DiscoverCommandsAt(workspaceAPIURL, commandsPath string) ([]Command, error)
 		return []Command{}, nil
 	}
 
-	var cmds []Command
+	cmds := make([]Command, 0)
 
 	for _, entry := range entries {
 		if entry.Type != "folder" {
@@ -48,6 +48,9 @@ func DiscoverCommandsAt(workspaceAPIURL, commandsPath string) ([]Command, error)
 			continue
 		}
 
+		if isRetiredStarter(*cmd) {
+			continue
+		}
 		cmds = append(cmds, *cmd)
 	}
 
@@ -232,19 +235,17 @@ func isValidNameChar(c rune) bool {
 		c == '-' || c == '_'
 }
 
-// Every Crew starts with one flagged command. It is a normal command: it can
-// be renamed or removed. Crew creation and the one-off deploy migration add it
-// (alongside CardDefaultMarker, so a deleted default is never added again);
-// listing never writes.
+// Older projects received this as a regular command, in both quoted and
+// unquoted YAML. Leave the file intact and keep any customized command visible.
+func isRetiredStarter(cmd Command) bool {
+	fm := cmd.Frontmatter
+	return cmd.FolderName == DefaultCardCommandName && fm.Name == DefaultCardCommandName &&
+		fm.Description == "Simplify this change" && fm.Icon == "sparkles" && fm.ShowOnCard &&
+		len(fm.Modes) == 1 && fm.Modes[0] == "multi-agent" &&
+		cmd.Content == DefaultCardCommandMessage+"\n\n"+ContextPlaceholder
+}
+
 const (
 	DefaultCardCommandName    = "simplify-this-change"
 	DefaultCardCommandMessage = "Simplify the files you changed in this reply. Reuse code that already exists instead of duplicating it, remove complexity the change does not need, and cut wasted work. Make those fixes without changing what the code does, then tell me in a few lines what you changed and anything you chose to leave."
-	CardDefaultMarker         = ".card-default-seeded"
 )
-
-// DefaultCardCommandContent is the COMMAND.md text of the default card command.
-func DefaultCardCommandContent() string {
-	fm := &CommandFrontmatter{Name: DefaultCardCommandName, Description: "Simplify this change", Icon: "sparkles", Modes: []string{"multi-agent"}, ShowOnCard: true}
-	content, _ := SerializeCommandFile(fm, DefaultCardCommandMessage)
-	return EnsureContextPlaceholder(content)
-}

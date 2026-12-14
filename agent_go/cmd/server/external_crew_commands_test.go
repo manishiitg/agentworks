@@ -133,9 +133,10 @@ func TestExternalCrewCommandsOverMCP(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.docs, externalCommandCrewRoot, "commands")); !os.IsNotExist(err) {
 		t.Fatalf("listing wrote files: %v", err)
 	}
-	// What Crew creation writes: the flagged default plus its marker.
-	f.write(t, externalCommandCrewRoot+"/commands/custom/"+commands.DefaultCardCommandName+"/COMMAND.md", commands.DefaultCardCommandContent())
-	f.write(t, externalCommandCrewRoot+"/commands/custom/"+commands.CardDefaultMarker, "seeded\n")
+	// A stock command from an older project stays on disk, not in the menu.
+	legacyPath := externalCommandCrewRoot + "/commands/custom/" + commands.DefaultCardCommandName + "/COMMAND.md"
+	legacy := "---\nname: simplify-this-change\ndescription: \"Simplify this change\"\nicon: \"sparkles\"\nmodes: [multi-agent]\nshow_on_card: true\n---\n\n" + commands.DefaultCardCommandMessage + "\n\n{{context}}\n"
+	f.write(t, legacyPath, legacy)
 	call(map[string]any{"action": "create", "name": "review", "description": "Review work", "prompt": "Review this work.", "icon": "zap"})
 	commandPath := externalCommandCrewRoot + "/commands/custom/review/COMMAND.md"
 	if saved := f.read(t, commandPath); !strings.Contains(saved, "{{context}}") || !strings.Contains(saved, "Review this work.") {
@@ -148,15 +149,15 @@ func TestExternalCrewCommandsOverMCP(t *testing.T) {
 	w := httptest.NewRecorder()
 	listCommandsHandler(workspaceURL)(w, adminRequest(http.MethodGet, "/commands?workspace_path="+externalCommandCrewRoot, "", crewWriter("owner"), nil))
 	var menu commands.ListCommandsResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &menu); err != nil || w.Code != 200 || menu.Total != 2 {
+	if err := json.Unmarshal(w.Body.Bytes(), &menu); err != nil || w.Code != 200 || menu.Total != 1 || len(menu.Commands) != 1 {
 		t.Fatalf("app slash menu = %d %s (%v)", w.Code, w.Body.String(), err)
 	}
-	// The created Crew has one flagged default; commands created by hand stay off the card.
-	for _, c := range menu.Commands {
-		wantOn := c.Frontmatter.Name == commands.DefaultCardCommandName
-		if c.Frontmatter.ShowOnCard != wantOn || (wantOn && c.Content != commands.DefaultCardCommandMessage+"\n\n{{context}}") {
-			t.Fatalf("card flag/message wrong for %s: %+v", c.Frontmatter.Name, c)
-		}
+	if c := menu.Commands[0]; c.Frontmatter.Name != "review" || c.Frontmatter.ShowOnCard || f.read(t, legacyPath) != legacy {
+		t.Fatal("listing should omit the starter without rewriting files or enabling other buttons")
+	}
+	f.write(t, legacyPath, strings.Replace(legacy, commands.DefaultCardCommandMessage, "My custom review.", 1))
+	if listed := call(map[string]any{"action": "list"}); !strings.Contains(listed, commands.DefaultCardCommandName) {
+		t.Fatal("customized starter was hidden")
 	}
 	call(map[string]any{"action": "update", "name": "review", "show_on_card": true})
 	if saved := f.read(t, commandPath); !strings.Contains(saved, "show_on_card: true") || !strings.Contains(saved, "Review this work.") {

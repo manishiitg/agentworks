@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/commands"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 
 	"github.com/google/uuid"
@@ -488,20 +487,6 @@ func writeCrewCreationManifests(ctx context.Context, userID string, profile agen
 		return CreatedCrew{}, err
 	}
 	// No code/ folder (#4009): it is the person's own; the platform keeps its scripts in .agentworks/.
-	// Restored projects receive their own authored commands through sync.
-	if !settings.Restore {
-		// Every new Crew starts with one reply-card command and the marker that keeps it deleted once removed.
-		commandDir := filepath.ToSlash(filepath.Join(workspacePath, commands.CustomCommandsSubPath))
-		if err := createWorkspaceFolder(ctx, commandDir+"/"+commands.DefaultCardCommandName); err != nil {
-			return CreatedCrew{}, fmt.Errorf("initialize crew commands: %w", err)
-		}
-		if err := writeRawFileToWorkspace(ctx, commandDir+"/"+commands.DefaultCardCommandName+"/"+commands.CommandFileName, commands.DefaultCardCommandContent()); err != nil {
-			return CreatedCrew{}, fmt.Errorf("write default crew command: %w", err)
-		}
-		if err := writeRawFileToWorkspace(ctx, commandDir+"/"+commands.CardDefaultMarker, "seeded\n"); err != nil {
-			return CreatedCrew{}, fmt.Errorf("write default crew command marker: %w", err)
-		}
-	}
 	// A Crew at the shared root gets its owner's slot group (the owner's tree gave that implicitly).
 	if folder, shared := workspaceref.MustParse(filepath.ToSlash(workspacePath)).SharedProject(); shared {
 		ensureSharedCrewFolderAccess(folder, userID)
