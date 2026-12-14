@@ -659,9 +659,15 @@ func SendAgyInteractiveInput(ctx context.Context, sessionID, message string) err
 	return sendAgyInteractiveMessage(ctx, sessionID, message)
 }
 
-// SendAgyInteractiveControlKey injects Escape (interrupt the running turn)
-// or Enter (confirm the focused gate option) into the owner's sidecar.
+// SendAgyInteractiveControlKey interrupts a running ACP turn (Escape/C-c) or
+// injects Escape/Enter into a legacy tmux sidecar.
 func SendAgyInteractiveControlKey(ctx context.Context, sessionID, key string) error {
+	if AgyACPSessionActive(sessionID) {
+		if key != "Escape" && key != "C-c" {
+			return fmt.Errorf("agy ACP only supports interruption (want Escape|C-c)")
+		}
+		return CancelAgyACPTurn(sessionID)
+	}
 	session, ok := activeAgyInteractiveSession(sessionID)
 	if !ok {
 		return fmt.Errorf("no agy interactive session for owner %q", sessionID)

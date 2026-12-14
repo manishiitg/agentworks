@@ -18,6 +18,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 
 	mcpagent "github.com/manishiitg/mcpagent/agent"
@@ -40,6 +41,10 @@ var deliverCLIPaneInterrupt = func(ctx context.Context, provider llmproviders.Pr
 // museMSPSessionActiveCheck reports whether sessionID has a live `muse serve`
 // MSP session (overridable in tests).
 var museMSPSessionActiveCheck = musecli.MuseMSPSessionActive
+
+// agyACPSessionActiveCheck reports whether sessionID has a live `agy acp`
+// session (overridable in tests).
+var agyACPSessionActiveCheck = agycli.AgyACPSessionActive
 
 // A conversational Stop is a CLI interrupt, not a terminal teardown, for every terminal coding CLI (Pi, Codex,
 // Claude, Cursor, Muse, Agy): Escape goes to the provider's pane. Deliver it before canceling the Go turn: after
@@ -72,6 +77,8 @@ func (api *StreamingAPI) interruptInteractiveCLITurn(sessionID string, hasGoTurn
 		method = "esc"
 		if provider == string(llmproviders.ProviderMuseCLI) && museMSPSessionActiveCheck(sessionID) {
 			method = "msp"
+		} else if provider == string(llmproviders.ProviderAgyCLI) && agyACPSessionActiveCheck(sessionID) {
+			method = "acp"
 		}
 		err = deliverCLITurnInterrupt(ctx, agent, sessionID)
 	case museMSPSessionActiveCheck(sessionID):
@@ -81,6 +88,12 @@ func (api *StreamingAPI) interruptInteractiveCLITurn(sessionID string, hasGoTurn
 		provider = string(llmproviders.ProviderMuseCLI)
 		method = "msp"
 		err = deliverCLIPaneInterrupt(ctx, llmproviders.ProviderMuseCLI, sessionID)
+	case agyACPSessionActiveCheck(sessionID):
+		// A live `agy acp` session has no tmux pane. Deliver ACP session/cancel
+		// even when runningAgents has not registered or already cleared the wrapper.
+		provider = string(llmproviders.ProviderAgyCLI)
+		method = "acp"
+		err = deliverCLIPaneInterrupt(ctx, llmproviders.ProviderAgyCLI, sessionID)
 	default:
 		snapshot, live := api.liveMainCodingTmuxSnapshot(sessionID)
 		if !live {
