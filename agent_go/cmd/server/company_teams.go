@@ -1,0 +1,655 @@
+package server
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+)
+
+// Company Teams (#8127, Phase 1; spec deployments docs/teams-and-projects.md): a Team is a group of people in the
+// company (Engineering, QA), made once in Organization › Teams, that works on many projects. An online project's one
+// People list (crew_project_people.go, #7981) can hold whole company Teams: everyone in the Team is a Member there
+// "via <Team>", read live from the Team at every check and never copied per person. Adding a person to the Team gives
+// them every project that has it; removing them takes it away unless they were also added directly.
+//
+// The Teams live in the app's STATE area (<state root>/company-teams/teams.json: 0700 directory, 0600 file), where
+// neither a person nor an agent turn can write them, like ownership/projects.json. Any company member creates a Team
+// and adds or removes its people; its creator or an admin renames or deletes it. Behind the company_teams flag: off,
+// the store is never read and nothing anywhere changes.
+
+const (
+	companyTeamsFlag     = "company_teams"
+	companyTeamsDir      = "company-teams"
+	companyTeamsFileName = "teams.json"
+	companyTeamIDPrefix  = "cteam_"
+	companyTeamNameMax   = 60
+	companyTeamsOffLine  = "Company Teams aren't switched on on this server yet. Add people to the project one by one for now."
+)
+
+// companyTeamsOn: the flag, on a server only (Mac projects come later, Phase 4).
+func companyTeamsOn() bool { return !IsLocalMode() && featureflags.On(companyTeamsFlag) }
+
+// companyTeam is one company Team as saved.
+type companyTeam struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Members   []string `json:"members"`
+	CreatedBy string   `json:"created_by"`
+	CreatedAt string   `json:"created_at"`
+}
+
+type companyTeamsFile struct {
+	SchemaVersion int           `json:"schema_version"`
+	Teams         []companyTeam `json:"teams"`
+}
+
+func isCompanyTeamID(id string) bool {
+	return strings.HasPrefix(strings.TrimSpace(id), companyTeamIDPrefix)
+}
+
+// companyTeamsStore keeps the parsed file while it is unchanged: the project-people resolver reads it on access checks.
+var companyTeamsStore struct {
+	sync.Mutex
+	path  string
+	size  int64
+	mtime time.Time
+	teams []companyTeam
+}
+
+func companyTeamsPath() (string, error) {
+	// A test binary never touches the real state area (as defaultProjectOwners).
+	if testing.Testing() && strings.TrimSpace(os.Getenv("AGENTWORKS_STATE_ROOT")) == "" {
+		return "", errors.New("no state area")
+	}
+	root, err := workflowCLIStateRoot()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, companyTeamsDir, companyTeamsFileName), nil
+}
+
+// readCompanyTeams is every company Team. A missing file is none.
+func readCompanyTeams() ([]companyTeam, error) {
+	path, err := companyTeamsPath()
+	if err != nil {
+		return nil, err
+	}
+	companyTeamsStore.Lock()
+	defer companyTeamsStore.Unlock()
+	return readCompanyTeamsLocked(path)
+}
+
+func readCompanyTeamsLocked(path string) ([]companyTeam, error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return []companyTeam{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s := &companyTeamsStore
+	if s.path == path && s.size == info.Size() && s.mtime.Equal(info.ModTime()) {
+		return slices.Clone(s.teams), nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var file companyTeamsFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, fmt.Errorf("company Teams file unreadable: %w", err)
+	}
+	s.path, s.size, s.mtime, s.teams = path, info.Size(), info.ModTime(), file.Teams
+	return slices.Clone(file.Teams), nil
+}
+
+// changeCompanyTeams applies fn to the Teams and saves the result atomically when fn reports a change.
+func changeCompanyTeams(fn func([]companyTeam) ([]companyTeam, bool, error)) error {
+	path, err := companyTeamsPath()
+	if err != nil {
+		return err
+	}
+	companyTeamsStore.Lock()
+	defer companyTeamsStore.Unlock()
+	companyTeamsStore.path = "" // read fresh
+	teams, err := readCompanyTeamsLocked(path)
+	if err != nil {
+		return err
+	}
+	next, changed, err := fn(teams)
+	if err != nil || !changed {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(companyTeamsFile{SchemaVersion: 1, Teams: next}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".teams-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(append(encoded, '\n'))
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(name, 0o600)
+	}
+	if werr == nil {
+		werr = os.Rename(name, path)
+	}
+	if werr != nil {
+		_ = os.Remove(name)
+		return werr
+	}
+	companyTeamsStore.path = ""
+	return nil
+}
+
+func findCompanyTeam(teams []companyTeam, id string) (companyTeam, bool) {
+	for _, t := range teams {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return companyTeam{}, false
+}
+
+// companyTeamsLinked are the company Teams in an online project's People that still exist, in the order added. None
+// while the flag is off.
+func companyTeamsLinked(rec projectOwnerRecord) []companyTeam {
+	if len(rec.CompanyTeams) == 0 || !companyTeamsOn() {
+		return nil
+	}
+	teams, err := readCompanyTeams()
+	if err != nil {
+		logOnChange("company_teams_read_failed", "[COMPANY_TEAMS] event=refused reason=read_failed err=%q", err.Error())
+		return nil
+	}
+	out := []companyTeam{}
+	for _, id := range rec.CompanyTeams {
+		if t, ok := findCompanyTeam(teams, id); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// crewCompanyTeamUserIDs are the people a project has through its company Teams, without its owner and co-owners (they
+// keep their own place), as crewProjectTeamUserIDs does for project Teams. Active accounts are checked by the callers.
+func crewCompanyTeamUserIDs(rec projectOwnerRecord) []string {
+	ids := []string{}
+	for _, t := range companyTeamsLinked(rec) {
+		for _, id := range t.Members {
+			if id != "" && id != rec.OwnerID && !containsID(rec.CoOwners, id) && !containsID(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// companyTeamActivePeople counts a Team's people who can use projects here.
+func companyTeamActivePeople(t companyTeam) int {
+	n := 0
+	for _, id := range t.Members {
+		if crewTeamAccountActive(id) {
+			n++
+		}
+	}
+	return n
+}
+
+// crewCompanyTeamHas says whether target (a sanitized id) is an active member of one of rec's company Teams.
+func crewCompanyTeamHas(rec projectOwnerRecord, target string) bool {
+	for _, id := range crewCompanyTeamUserIDs(rec) {
+		if sanitizeUserIDForPath(id) == target && crewTeamAccountActive(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- The Teams themselves: list, create, rename, delete, add and remove a person. One set of checks for the routes and
+// the team_sync / crew_team_sync tools.
+
+type companyTeamPersonView struct {
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+	Email  string `json:"email,omitempty"`
+	You    bool   `json:"you,omitempty"`
+}
+
+type companyTeamView struct {
+	ID        string                  `json:"id"`
+	Name      string                  `json:"name"`
+	People    []companyTeamPersonView `json:"people"`
+	CreatedBy string                  `json:"created_by"`
+	CreatedAt string                  `json:"created_at"`
+	// CanManage: the viewer renames and deletes it (its creator or an admin). Everyone adds and removes people.
+	CanManage bool `json:"can_manage,omitempty"`
+}
+
+type companyTeamsView struct {
+	On        bool              `json:"on"`
+	Intro     string            `json:"intro,omitempty"`
+	CanCreate bool              `json:"can_create,omitempty"`
+	Teams     []companyTeamView `json:"teams"`
+	Changed   *bool             `json:"changed,omitempty"`
+	Note      string            `json:"note,omitempty"`
+	Team      *companyTeamView  `json:"team,omitempty"`
+}
+
+type companyTeamsRefusal struct {
+	status        int
+	code, message string
+}
+
+func companyTeamsCanUse(claims *UserClaims) bool {
+	return claims != nil && claims.UserID != "" && claims.Provider != "bot_route" && crewTeamAccountActive(claims.UserID)
+}
+
+func companyTeamViewFor(t companyTeam, viewer string, admin bool) companyTeamView {
+	directory, _ := loadUserDirectory()
+	view := companyTeamView{ID: t.ID, Name: t.Name, People: []companyTeamPersonView{}, CreatedBy: crewPersonShortName(t.CreatedBy), CreatedAt: t.CreatedAt,
+		CanManage: admin || t.CreatedBy == viewer}
+	for _, id := range t.Members {
+		if !crewTeamAccountActive(id) {
+			continue
+		}
+		person := companyTeamPersonView{UserID: id, Name: crewPersonShortName(id), You: id == viewer}
+		if directory != nil {
+			if record := directory.byID(id); record != nil {
+				person.Email = record.Email
+			}
+		}
+		view.People = append(view.People, person)
+	}
+	return view
+}
+
+func companyTeamsListView(claims *UserClaims) companyTeamsView {
+	if !companyTeamsOn() {
+		return companyTeamsView{Teams: []companyTeamView{}}
+	}
+	teams, _ := readCompanyTeams()
+	sort.SliceStable(teams, func(i, j int) bool { return strings.ToLower(teams[i].Name) < strings.ToLower(teams[j].Name) })
+	admin := claimsIsAdmin(claims)
+	view := companyTeamsView{On: true, CanCreate: companyTeamsCanUse(claims), Teams: []companyTeamView{},
+		Intro: "A Team is a group of people who work on many projects. Add a whole Team to a project's People and everyone in it works there."}
+	for _, t := range teams {
+		view.Teams = append(view.Teams, companyTeamViewFor(t, claims.UserID, admin))
+	}
+	return view
+}
+
+// companyTeamsDo runs one Team operation for claims: list, create (name), rename (team, name), delete (team),
+// add_person or remove_person (team, person: email or user id). It returns the fresh list, or a refusal.
+func (api *StreamingAPI) companyTeamsDo(claims *UserClaims, op, teamID, name, person string) (companyTeamsView, *companyTeamsRefusal) {
+	actor := ""
+	if claims != nil {
+		actor = claims.UserID
+	}
+	teamID, name, person = strings.TrimSpace(teamID), strings.TrimSpace(name), strings.TrimSpace(person)
+	refuse := func(status int, reason, message string) (companyTeamsView, *companyTeamsRefusal) {
+		log.Printf("[COMPANY_TEAMS] event=refused op=%s team=%s project= actor=%s person=%s reason=%s", op, teamID, logUsernameForUserID(actor), logUsernameForUserID(person), reason)
+		return companyTeamsView{}, &companyTeamsRefusal{status: status, code: reason, message: message}
+	}
+	if !companyTeamsOn() {
+		featureFlagRefused(companyTeamsFlag, "company_teams_"+op)
+		if op == "list" {
+			return companyTeamsListView(claims), nil
+		}
+		return refuse(http.StatusNotFound, "feature_off", companyTeamsOffLine)
+	}
+	if !companyTeamsCanUse(claims) {
+		return refuse(http.StatusForbidden, "not_company_member", "Only people with project access on this server use company Teams. Ask an admin to give you project access.")
+	}
+	if op == "list" {
+		return companyTeamsListView(claims), nil
+	}
+	if (op == "create" || op == "rename") && (name == "" || len([]rune(name)) > companyTeamNameMax) {
+		return refuse(http.StatusBadRequest, "invalid_name", fmt.Sprintf("Give the Team a name, up to %d characters, such as Engineering.", companyTeamNameMax))
+	}
+	var target runSharePerson
+	if op == "add_person" || op == "remove_person" {
+		found, ok := resolveCrewPerson(person)
+		if !ok && op == "remove_person" && person != "" {
+			// Someone whose account is gone can still be taken off a Team by their id.
+			found, ok = runSharePerson{ID: person}, true
+		}
+		if !ok {
+			return refuse(http.StatusNotFound, "not_found", "That person hasn't signed in to this server yet. Ask them to sign in once, then add them.")
+		}
+		if op == "add_person" && !crewTeamAccountActive(found.ID) {
+			return refuse(http.StatusConflict, "inactive", firstNonEmptyTrimmed(found.Username, found.Email)+" can't use projects on this server. Ask an admin to give them project access first.")
+		}
+		target, person = found, found.ID
+	}
+	admin := claimsIsAdmin(claims)
+	var refusal *companyTeamsRefusal
+	var saved companyTeam
+	changed, note, event := false, "", ""
+	err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		if op == "create" {
+			for _, t := range teams {
+				if strings.EqualFold(t.Name, name) {
+					_, refusal = refuse(http.StatusConflict, "name_taken", "There is already a Team called "+t.Name+". Add people to it, or pick another name.")
+					return nil, false, nil
+				}
+			}
+			id, err := newCompanyTeamID()
+			if err != nil {
+				return nil, false, err
+			}
+			saved = companyTeam{ID: id, Name: name, Members: []string{actor}, CreatedBy: actor, CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+			teamID, changed, event = id, true, "created"
+			return append(teams, saved), true, nil
+		}
+		at := slices.IndexFunc(teams, func(t companyTeam) bool { return t.ID == teamID })
+		if at < 0 {
+			_, refusal = refuse(http.StatusNotFound, "team_not_found", "That Team doesn't exist any more. Pick one from Organization › Teams.")
+			return nil, false, nil
+		}
+		t := teams[at]
+		saved = t
+		switch op {
+		case "rename", "delete":
+			if !admin && t.CreatedBy != actor {
+				_, refusal = refuse(http.StatusForbidden, "creator_or_admin", "Only "+crewPersonShortName(t.CreatedBy)+", who made the "+t.Name+" Team, or an admin can "+op+" it.")
+				return nil, false, nil
+			}
+			if op == "delete" {
+				changed, event = true, "deleted"
+				return slices.Delete(slices.Clone(teams), at, at+1), true, nil
+			}
+			for _, other := range teams {
+				if other.ID != t.ID && strings.EqualFold(other.Name, name) {
+					_, refusal = refuse(http.StatusConflict, "name_taken", "There is already a Team called "+other.Name+".")
+					return nil, false, nil
+				}
+			}
+			if t.Name == name {
+				return nil, false, nil
+			}
+			t.Name, changed, event = name, true, "renamed"
+		case "add_person":
+			if slices.Contains(t.Members, person) {
+				note = crewPersonShortName(person) + " is already in the " + t.Name + " Team."
+				return nil, false, nil
+			}
+			t.Members, changed, event = append(slices.Clone(t.Members), person), true, "person_added"
+		case "remove_person":
+			if !slices.Contains(t.Members, person) {
+				note = crewPersonShortName(person) + " isn't in the " + t.Name + " Team."
+				return nil, false, nil
+			}
+			t.Members = slices.DeleteFunc(slices.Clone(t.Members), func(id string) bool { return id == person })
+			changed, event = true, "person_removed"
+		default:
+			_, refusal = refuse(http.StatusBadRequest, "invalid_op", "Choose list, create, rename, delete, add_person or remove_person.")
+			return nil, false, nil
+		}
+		saved = t
+		next := slices.Clone(teams)
+		next[at] = t
+		return next, true, nil
+	})
+	if refusal != nil {
+		return companyTeamsView{}, refusal
+	}
+	if err != nil {
+		log.Printf("[COMPANY_TEAMS] event=refused op=%s team=%s project= actor=%s person= reason=save_failed err=%q", op, teamID, logUsernameForUserID(actor), err.Error())
+		return companyTeamsView{}, &companyTeamsRefusal{status: http.StatusInternalServerError, code: "save_failed", message: "The Team could not be saved. Try again."}
+	}
+	if changed {
+		log.Printf("[COMPANY_TEAMS] event=%s team=%s project= actor=%s person=%s people=%d", event, teamID, logUsernameForUserID(actor), logUsernameForUserID(target.ID), len(saved.Members))
+		switch event {
+		case "person_removed":
+			api.stopCompanyTeamLeavers(saved.ID, []string{person}, nil)
+		case "deleted":
+			had, err := defaultProjectOwners().DropCompanyTeam(saved.ID)
+			if err != nil {
+				log.Printf("[COMPANY_TEAMS] event=refused op=delete team=%s project= actor=%s person= reason=projects_not_updated err=%q", saved.ID, logUsernameForUserID(actor), err.Error())
+			}
+			api.stopCompanyTeamLeavers(saved.ID, saved.Members, had)
+		}
+	}
+	view := companyTeamsListView(claims)
+	view.Changed, view.Note = &changed, note
+	if event != "deleted" {
+		one := companyTeamViewFor(saved, actor, admin)
+		view.Team = &one
+	}
+	return view, nil
+}
+
+func newCompanyTeamID() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return companyTeamIDPrefix + hex.EncodeToString(b), nil
+}
+
+// stopCompanyTeamLeavers stops what people who lost a project through a company Team were running there, unless they
+// are still in it another way. projects are the records that had the Team (a deleted Team); nil reads them now.
+func (api *StreamingAPI) stopCompanyTeamLeavers(teamID string, people []string, projects []projectOwnerRecord) {
+	if projects == nil {
+		all, err := defaultProjectOwners().All()
+		if err != nil {
+			return
+		}
+		for _, rec := range all {
+			if slices.Contains(rec.CompanyTeams, teamID) {
+				projects = append(projects, rec)
+			}
+		}
+	}
+	for _, rec := range projects {
+		root := crewProjectRootByID(rec.ProjectID)
+		if root == "" {
+			continue
+		}
+		for _, id := range people {
+			if id != "" && id != rec.OwnerID && !crewIsCoOwner(root, id) {
+				api.stopRemovedOwnerSessions(id, root)
+			}
+		}
+	}
+}
+
+// --- Routes: GET/POST /api/company-teams, PUT/DELETE /api/company-teams/{team}, POST /api/company-teams/{team}/people,
+// DELETE /api/company-teams/{team}/people/{person}.
+
+func (api *StreamingAPI) handleCompanyTeams(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	claims := GetUserFromContext(r.Context())
+	if claims == nil {
+		externalError(w, http.StatusUnauthorized, "unauthorized", "Sign in to AgentWorks.")
+		return
+	}
+	vars := mux.Vars(r)
+	var in struct {
+		Name   string `json:"name"`
+		Person string `json:"person"`
+	}
+	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut) {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in)
+	}
+	team, person := vars["team"], firstNonEmptyTrimmed(vars["person"], in.Person)
+	op := "list"
+	switch {
+	case team == "" && r.Method == http.MethodPost:
+		op = "create"
+	case team != "" && strings.HasSuffix(r.URL.Path, "/people") && r.Method == http.MethodPost:
+		op = "add_person"
+	case team != "" && vars["person"] != "" && r.Method == http.MethodDelete:
+		op = "remove_person"
+	case team != "" && r.Method == http.MethodPut:
+		op = "rename"
+	case team != "" && r.Method == http.MethodDelete:
+		op = "delete"
+	}
+	view, refusal := api.companyTeamsDo(claims, op, team, in.Name, person)
+	if refusal != nil {
+		externalError(w, refusal.status, refusal.code, refusal.message)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	externalJSON(w, view)
+}
+
+// companyTeamsTool is the company Team actions of the team_sync chat tool and the crew_team_sync MCP tool.
+func (api *StreamingAPI) companyTeamsTool(claims *UserClaims, action string, args map[string]any) (any, *companyTeamsRefusal) {
+	ops := map[string]string{"company_teams_list": "list", "company_team_create": "create", "company_team_rename": "rename", "company_team_delete": "delete",
+		"company_team_add_person": "add_person", "company_team_remove_person": "remove_person"}
+	view, refusal := api.companyTeamsDo(claims, ops[action], externalArg(args, "team_id"), externalArg(args, "name"), externalArg(args, "person"))
+	if refusal != nil {
+		return nil, refusal
+	}
+	return view, nil
+}
+
+// companyTeamsToolActions are the tool actions, offered only where the flag is on (a flag is fixed per installation,
+// so the tool list stays the same from turn to turn).
+func companyTeamsToolActions() []string {
+	if !companyTeamsOn() {
+		return nil
+	}
+	return []string{"company_teams_list", "company_team_create", "company_team_rename", "company_team_delete", "company_team_add_person", "company_team_remove_person"}
+}
+
+func companyTeamsToolHelp() string {
+	if !companyTeamsOn() {
+		return ""
+	}
+	return " Company Teams (groups of people, like Engineering, that work on many projects): company_teams_list; company_team_create (name); company_team_rename and company_team_delete (team_id; its maker or an admin); company_team_add_person and company_team_remove_person (team_id, person = user_id from directory). people with level team_add / team_remove and a company Team's team_id adds or removes the whole Team in this online project: everyone in it is a Member."
+}
+
+// --- A company Team in an online project's People (team_add / team_remove on the one People list).
+
+// changeCompanyTeamInProject adds or removes a whole company Team in an online project. Who may: anyone who works in the
+// project, the same rule as adding a Member (owner, 14 Dec, #7981). The caller checked that the actor is in it.
+func (api *StreamingAPI) changeCompanyTeamInProject(w http.ResponseWriter, claims *UserClaims, project string, p crewServerPeopleRoles, root string, level apicontract.CrewPeopleMoveLevel, teamID string, confirm bool) {
+	actor := claims.UserID
+	adding := level == apicontract.CrewPeopleMoveTeamAdd
+	refuse := func(status int, reason, line string) {
+		log.Printf("[COMPANY_TEAMS] event=refused op=%s team=%s project=%s actor=%s person= reason=%s", level, teamID, project, logUsernameForUserID(actor), reason)
+		log.Printf("[PROJECT_PEOPLE] event=person_change project=%s actor=%s level=%s outcome=refused reason=%s", project, logUsernameForUserID(actor), level, reason)
+		externalError(w, status, reason, line)
+	}
+	if !companyTeamsOn() {
+		featureFlagRefused(companyTeamsFlag, "project_people")
+		refuse(http.StatusNotFound, "feature_off", companyTeamsOffLine)
+		return
+	}
+	id, ok := projectIdentityOf(root)
+	rec, found := crewOwnerRecord(project)
+	if !ok || !found {
+		refuse(http.StatusConflict, "mac_crew", crewOwnersServerOnly)
+		return
+	}
+	teams, _ := readCompanyTeams()
+	team, exists := findCompanyTeam(teams, teamID)
+	if !exists {
+		refuse(http.StatusNotFound, "team_not_found", "That Team doesn't exist any more. Pick one from Organization › Teams.")
+		return
+	}
+	linked := slices.Contains(rec.CompanyTeams, teamID)
+	if linked == adding {
+		changed := false
+		note := "The " + team.Name + " Team is already in this project."
+		if !adding {
+			note = "The " + team.Name + " Team isn't in this project."
+		}
+		view, _ := crewServerPeopleView(project, actor)
+		externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, Note: note, View: &view})
+		return
+	}
+	if !confirm {
+		people := companyTeamActivePeople(team)
+		preview := crewTeamConfirm{Title: fmt.Sprintf("Add the %s Team to this project?", team.Name), Button: "Add Team",
+			Happens: []string{fmt.Sprintf("Everyone in it (%d %s) works here as a Member, and so does anyone added to the Team later.", people, plural(people, "person", "people"))},
+			Stays:   []string{"They can't change the setup: instructions, skills, settings, automations and keys.", "The Team itself and its other projects."}}
+		if !adding {
+			preview = crewTeamConfirm{Title: fmt.Sprintf("Remove the %s Team from this project?", team.Name), Button: "Remove Team",
+				Happens: []string{"Its people are no longer Members here, unless they were added on their own.", "Anything they are running in this project stops."},
+				Stays:   []string{"The Team itself and its other projects.", "Co-owners stay co-owners."}}
+		}
+		externalJSON(w, apicontract.CrewPeopleReply{ConfirmNeeded: true, Preview: &preview,
+			Next: "Nothing changed yet. Show the person this box in plain words (what happens, what stays) and ask. Change it only when they agree: call again with the same arguments and confirm=true."})
+		return
+	}
+	if _, err := defaultProjectOwners().SetCompanyTeam(id.Product, id.Folder, teamID, adding); err != nil {
+		log.Printf("[COMPANY_TEAMS] event=refused op=%s team=%s project=%s actor=%s person= reason=save_failed err=%q", level, teamID, project, logUsernameForUserID(actor), err.Error())
+		externalError(w, http.StatusInternalServerError, "failed", "The change could not be saved. Try again.")
+		return
+	}
+	event := "project_team_added"
+	if !adding {
+		event = "project_team_removed"
+		for _, m := range team.Members {
+			if m != rec.OwnerID && !crewIsCoOwner(root, m) {
+				api.stopRemovedOwnerSessions(m, root)
+			}
+		}
+	}
+	log.Printf("[COMPANY_TEAMS] event=%s team=%s project=%s actor=%s person= people=%d", event, teamID, project, logUsernameForUserID(actor), len(team.Members))
+	log.Printf("[PROJECT_PEOPLE] event=person_change project=%s actor=%s actor_role=%s person= team=%s level=%s from=none outcome=changed", project, logUsernameForUserID(actor), p.role(actor), teamID, level)
+	changed := true
+	reply := apicontract.CrewPeopleReply{Changed: &changed}
+	if view, ok := crewServerPeopleView(project, actor); ok {
+		reply.View = &view
+	} else {
+		reply.Note = "You were here through the " + team.Name + " Team, so you are no longer in this project."
+	}
+	externalJSON(w, reply)
+}
+
+func companyTeamsToolActionsAny() []any {
+	out := []any{}
+	for _, action := range companyTeamsToolActions() {
+		out = append(out, action)
+	}
+	return out
+}
+
+// withCompanyTeamsChatProps lets the team_sync chat tool's people action add or remove a whole company Team where the
+// flag is on (team_id, level team_add / team_remove); off, the tool's schema is unchanged.
+func withCompanyTeamsChatProps(props map[string]any) map[string]any {
+	if !companyTeamsOn() {
+		return props
+	}
+	props["team_id"] = externalString("people with level team_add / team_remove, and the company_team actions: the company Team's team_id (from company_teams_list, or people's team_choices).")
+	if level, ok := props["level"].(map[string]any); ok {
+		if enum, ok := level["enum"].([]string); ok {
+			level["enum"] = append(slices.Clone(enum), "team_add", "team_remove")
+		}
+	}
+	return props
+}

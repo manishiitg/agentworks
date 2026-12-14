@@ -24,6 +24,8 @@ type crewServerPeopleRoles struct {
 	users    []string            // direct Members
 	viaTeam  map[string]string   // person -> the first Team name they are here through
 	teams    []crewProjectInTeam // Teams used by the project
+	// companyTeams are the company Teams in the project's People (#8127), read live; none while the flag is off.
+	companyTeams []companyTeam
 }
 
 func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, string) {
@@ -43,6 +45,15 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
 			if _, seen := roles.viaTeam[id]; id != "" && !seen && crewTeamAccountActive(id) {
 				roles.viaTeam[id] = name
+			}
+		}
+	}
+	// Company Teams count each person once too: direct wins (role), else the first Team they are in.
+	roles.companyTeams = companyTeamsLinked(rec)
+	for _, t := range roles.companyTeams {
+		for _, id := range t.Members {
+			if _, seen := roles.viaTeam[id]; id != "" && !seen && crewTeamAccountActive(id) {
+				roles.viaTeam[id] = t.Name
 			}
 		}
 	}
@@ -89,6 +100,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 			person.Note = "Can change the setup"
 		case person.Role == crewPeopleRoleMember && !p.direct(id):
 			person.Note = "Member via the " + team + " Team"
+			person.ViaTeam = team
 		}
 		if person.Role == crewPeopleRoleMember && containsID(p.users, id) && isBuilder {
 			_, person.LockedPaths = crewSetupLockFor(root, id)
@@ -117,6 +129,13 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 			}
 		}
 	}
+	for _, t := range p.companyTeams {
+		for _, id := range t.Members {
+			if p.viaTeam[id] != "" {
+				add(id)
+			}
+		}
+	}
 	// A Team's open invites are not Members until they accept, so they are not rows; the Team row counts them so an
 	// owner who expected them sees why they are missing.
 	invited, invitedTotal := map[string]int{}, 0
@@ -136,6 +155,21 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 	for _, t := range crewProjectTeamChoices(project, viewer) {
 		view.TeamChoices = append(view.TeamChoices, apicontract.CrewPeopleTeam{TeamID: t.TeamID, Name: t.Name, Owner: t.Owner, People: t.People})
 	}
+	// Company Teams (#8127): anyone in the project adds or removes one, the same rule as adding a Member.
+	linked := []string{}
+	for _, t := range p.companyTeams {
+		linked = append(linked, t.ID)
+		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: t.ID, Name: t.Name, People: companyTeamActivePeople(t), CanRemove: true, Company: true})
+		names = append(names, t.Name)
+	}
+	if companyTeamsOn() {
+		all, _ := readCompanyTeams()
+		for _, t := range all {
+			if !slices.Contains(linked, t.ID) {
+				view.TeamChoices = append(view.TeamChoices, apicontract.CrewPeopleTeam{TeamID: t.ID, Name: t.Name, People: companyTeamActivePeople(t), Company: true})
+			}
+		}
+	}
 	if isBuilder {
 		view.AlwaysLocked = append([]string{}, crewSetupLockedDefaultPaths...)
 	}
@@ -151,7 +185,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 			viaTeam++
 		}
 	}
-	logOnChange("project_people_shown|"+project+"|"+viewer, "[PROJECT_PEOPLE] event=people_shown project=%s viewer=%s viewer_role=%s co_owners=%d members=%d via_team=%d teams=%d team_invited=%d", project, logUsernameForUserID(viewer), in, len(p.coOwners), len(view.People)-len(p.coOwners), viaTeam, len(view.Teams), invitedTotal)
+	logOnChange("project_people_shown|"+project+"|"+viewer, "[PROJECT_PEOPLE] event=people_shown project=%s viewer=%s viewer_role=%s co_owners=%d members=%d via_team=%d teams=%d company_teams=%d team_invited=%d", project, logUsernameForUserID(viewer), in, len(p.coOwners), len(view.People)-len(p.coOwners), viaTeam, len(view.Teams), len(p.companyTeams), invitedTotal)
 	return view, true
 }
 
@@ -265,6 +299,10 @@ func (api *StreamingAPI) changeCrewServerPerson(w http.ResponseWriter, claims *U
 		target = strings.TrimSpace(in.Team)
 		if target == "" {
 			refuse(http.StatusBadRequest, "invalid_team", "Pick the Team.")
+			return
+		}
+		if isCompanyTeamID(target) {
+			api.changeCompanyTeamInProject(w, claims, project, p, root, level, target, in.Confirm)
 			return
 		}
 		name = crewTeamProjectName(target)

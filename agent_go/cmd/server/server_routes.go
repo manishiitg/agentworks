@@ -281,6 +281,11 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/admin/company-apps-vault", requireAdmin(api.handleCompanyAppsVault)).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/company-apps-vault-shared", requireAdmin(api.handleCompanyAppsVaultShared)).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/company-app-requests/{id}", requireAdmin(api.handleCompanyAppRequestDone)).Methods("DELETE", "OPTIONS")
+	// Company Teams (#8127): groups of people made once, added whole to online projects' People (company_teams.go).
+	apiRouter.HandleFunc("/company-teams", api.handleCompanyTeams).Methods("GET", "POST", "OPTIONS")
+	apiRouter.HandleFunc("/company-teams/{team}", api.handleCompanyTeams).Methods("PUT", "DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/company-teams/{team}/people", api.handleCompanyTeams).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/company-teams/{team}/people/{person}", api.handleCompanyTeams).Methods("DELETE", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps", api.handlePersonCompanyApps).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps/view", api.handleCompanyAppsView).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps/connect", api.handleConnectCompanyApp).Methods("POST", "OPTIONS")

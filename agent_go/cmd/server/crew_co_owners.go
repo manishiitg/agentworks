@@ -149,15 +149,22 @@ func crewProjectTeamUserIDs(rec projectOwnerRecord) []string {
 }
 
 func crewProjectTeamUserIDsWithTeamSet(rec projectOwnerRecord, teamSet *crewCallerTeamProjectSet) []string {
-	if teamSet != nil {
-		return teamSet.teamUserIDsForProject(rec)
-	}
 	ids := []string{}
-	for _, t := range crewTeamsJoinedByRecord(rec.ProjectID) {
-		for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
-			if id != "" && id != rec.OwnerID && !containsID(rec.CoOwners, id) && !containsID(ids, id) {
-				ids = append(ids, id)
+	if teamSet != nil {
+		ids = teamSet.teamUserIDsForProject(rec)
+	} else {
+		for _, t := range crewTeamsJoinedByRecord(rec.ProjectID) {
+			for _, id := range append([]string{t.OwnerID}, crewTeamJoinedPeople(t)...) {
+				if id != "" && id != rec.OwnerID && !containsID(rec.CoOwners, id) && !containsID(ids, id) {
+					ids = append(ids, id)
+				}
 			}
+		}
+	}
+	// The project's company Teams (#8127): their people are Members the same way, read live from the Team.
+	for _, id := range crewCompanyTeamUserIDs(rec) {
+		if !containsID(ids, id) {
+			ids = append(ids, id)
 		}
 	}
 	return ids
@@ -278,6 +285,9 @@ func (s *crewCallerTeamProjectSet) hasActiveTeamUser(rec projectOwnerRecord) boo
 	if s == nil {
 		return false
 	}
+	if crewCompanyTeamHas(rec, s.callerTarget) {
+		return true
+	}
 	for _, id := range s.projects[rec.ProjectID] {
 		if id != "" && id != rec.OwnerID && !containsID(rec.CoOwners, id) && crewTeamAccountActive(id) {
 			return true
@@ -291,6 +301,9 @@ func (s *crewCallerTeamProjectSet) hasActiveTeamUser(rec projectOwnerRecord) boo
 func (s *crewCallerTeamProjectSet) hasActiveTeamUserFor(rec projectOwnerRecord, target string) bool {
 	if s == nil || target == "" {
 		return false
+	}
+	if crewCompanyTeamHas(rec, target) {
+		return true
 	}
 	if s.callerTarget == target {
 		return s.hasActiveTeamUser(rec)

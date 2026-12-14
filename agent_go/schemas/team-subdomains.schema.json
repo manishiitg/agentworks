@@ -110,6 +110,9 @@
         "user_id": {
           "type": "string"
         },
+        "via_team": {
+          "type": "string"
+        },
         "you": {
           "type": "boolean"
         }
@@ -149,6 +152,9 @@
       "additionalProperties": false,
       "properties": {
         "can_remove": {
+          "type": "boolean"
+        },
+        "company": {
           "type": "boolean"
         },
         "invited": {
