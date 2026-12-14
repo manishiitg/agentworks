@@ -155,7 +155,19 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 		}
 		s.rpc.process.Launched(nil, launchReason)
 		s.fingerprint, s.parts = fingerprint, parts
-		if agent.SessionMeta != nil || (resume != "" && s.currentSessionID() == resume) {
+		if s.resumed {
+			if s.baseInstructions != nil {
+				if base, ok := s.baseInstructions(s.currentSessionID()); ok {
+					s.instructions.Started(base)
+					log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s event=loaded_instructions source=store chars=%d matches=%t", owner, agent.ID, s.currentSessionID(), len(base), base == system)
+				} else {
+					s.instructions.Started("")
+					log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s event=loaded_instructions source=unavailable reason=store_unreadable", owner, agent.ID, s.currentSessionID())
+				}
+			} else {
+				s.instructions.Started(system)
+			}
+		} else if agent.SessionMeta != nil {
 			s.instructions.Started(system)
 		} else {
 			s.instructions.Started("")
@@ -215,6 +227,13 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 	if !command {
 		var delivery instructions.Delivery
 		delivery, deliveredInstructions = s.instructions.Next(system)
+		if delivery.Kind != instructions.None {
+			kind := "diff"
+			if delivery.Kind == instructions.Full {
+				kind = "full"
+			}
+			log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s event=instructions_delivered kind=%s chars=%d of=%d", owner, agent.ID, s.currentSessionID(), kind, len(delivery.Text), len(system))
+		}
 		prompt = instructions.InMessage(delivery, prompt)
 	}
 	if planTurn && !command && s.agent.ID == "agy" {
@@ -273,6 +292,7 @@ func launch(ctx context.Context, agent Agent, opts *llmtypes.CallOptions, owner,
 		s.questionPrefix = spec.QuestionIDPrefix
 		s.preApproved = spec.PreApproved
 		s.outcome = spec.Outcome
+		s.baseInstructions = spec.BaseInstructions
 		s.generatedImageRoot = spec.GeneratedImageRoot
 		s.additionalDirs = spec.AdditionalDirectories
 		if spec.NoSessionMCP {
