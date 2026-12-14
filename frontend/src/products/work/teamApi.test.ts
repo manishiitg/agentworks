@@ -48,7 +48,7 @@ vi.mock('../../utils/desktopConnection', () => ({
   getRawActiveWorkspaceId: () => 'local',
 }))
 
-import { forgetOnlineProjects, isSteadyTeamRefusal, linkedAgentProjects, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, teamSideChats, useChatTeam, useTeamTab } from './teamApi'
+import { crewTerminalTarget, forgetOnlineProjects, isSteadyTeamRefusal, linkedAgentProjects, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, teamSideChats, useChatTeam, useTeamTab } from './teamApi'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -303,7 +303,7 @@ it('ignores unscoped sessions notices and reuses resolved crew-sync binding acro
     // Unscoped global sessions notice must NOT trigger a reload.
     await act(async () => {
       vi.advanceTimersByTime(20_000)
-      liveCallbacks.at(-1)?.({ kind: 'sessions', project: '' })
+      liveCallbacks.forEach(cb => cb({ kind: 'sessions', project: '' }))
       vi.advanceTimersByTime(100)
       await flushMicrotasks()
     })
@@ -312,7 +312,7 @@ it('ignores unscoped sessions notices and reuses resolved crew-sync binding acro
 
     // Scoped crew_panel notice reloads /tab WITHOUT re-fetching /api/crew-sync/{project}.
     await act(async () => {
-      liveCallbacks.at(-1)?.({ kind: 'crew_panel', project: 'mac-proj' })
+      liveCallbacks.forEach(cb => cb({ kind: 'crew_panel', project: 'mac-proj' }))
       vi.advanceTimersByTime(0)
       await flushMicrotasks()
     })
@@ -329,6 +329,35 @@ it('ignores unscoped sessions notices and reuses resolved crew-sync binding acro
     await act(async () => { root.unmount() })
     vi.useRealTimers()
   }
+})
+
+// #8074: every sidebar/terminal/agents caller re-read GET /api/crew-sync/{project} on each load
+// (1,231 reads/h on one Mac). One read is now shared until the binding can change.
+it('shares one crew-sync binding read across callers until crew_panel or team-updated (#8074)', async () => {
+  get.mockResolvedValue({ data: { binding: { connection_id: 'conn-1', peer_project_id: 'peer-1', side: 'local' } } })
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  const expected = { connection: 'conn-1', project: 'peer-1', localProject: 'mac-proj' }
+  await expect(Promise.all([crewTerminalTarget('mac-proj', 'local'), crewTerminalTarget('mac-proj', 'local')])).resolves.toEqual([expected, expected])
+  await expect(crewTerminalTarget('mac-proj', 'local')).resolves.toEqual(expected)
+  expect(get).toHaveBeenCalledTimes(1)
+
+  // The server announces a binding write with a crew_panel notice for the project.
+  liveCallbacks.forEach(cb => cb({ kind: 'crew_panel', project: 'mac-proj' }))
+  expect(info).toHaveBeenCalledWith('[CREW_TEAM] event=mac_binding_shared', { project: 'mac-proj', callers: 3, reads: 1, reason: 'crew_panel' })
+  get.mockResolvedValueOnce({ data: {} })
+  await expect(crewTerminalTarget('mac-proj', 'local')).resolves.toEqual({ project: 'mac-proj' })
+  expect(get).toHaveBeenCalledTimes(2)
+
+  teamChanged('mac-proj')
+  await expect(crewTerminalTarget('mac-proj', 'local')).resolves.toEqual(expected)
+  expect(get).toHaveBeenCalledTimes(3)
+
+  // A failed read is not kept: the next caller reads again.
+  get.mockRejectedValueOnce(Object.assign(new Error('down'), { response: { status: 502 } }))
+  teamChanged('mac-proj')
+  await expect(crewTerminalTarget('mac-proj', 'local')).rejects.toThrow('down')
+  await expect(crewTerminalTarget('mac-proj', 'local')).resolves.toEqual(expected)
+  expect(get).toHaveBeenCalledTimes(5)
 })
 
 it('never sends an SSH machine server connection ID directly to this Mac proxy in linkedAgentProjects/teamSideChats (#7913)', async () => {
