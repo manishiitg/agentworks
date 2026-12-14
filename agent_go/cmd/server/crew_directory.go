@@ -221,6 +221,9 @@ func (api *StreamingAPI) handleListOwnSharedProjects(w http.ResponseWriter, r *h
 		Title         string `json:"title,omitempty"`
 		WorkspacePath string `json:"workspace_path"`
 		FilesPath     string `json:"files_path"`
+		// RemoteRoute: a project on the caller's own computer reached through this server (#7963); it has no files
+		// here and is not an online project, so the screen opens it by ID and reads nothing at its workspace path.
+		RemoteRoute bool `json:"remote_route,omitempty"`
 	}
 	rows := []ownProject{}
 	forEachProjectOfOwner(r.Context(), claims, profile, claims.UserID, false, readCrewProjectMetadata, func(root string, project productProjectManifest) {
@@ -229,6 +232,13 @@ func (api *StreamingAPI) handleListOwnSharedProjects(w http.ResponseWriter, r *h
 		}
 		rows = append(rows, ownProject{ID: project.ID, Title: project.Title, WorkspacePath: root, FilesPath: crewFilesPath(root)})
 	})
+	// The owner's own browser and phone open their Remote Routes like their other projects; an app or agent signed in
+	// with a token (the Mac app lists its own machines itself) does not get them.
+	if !IsLocalMode() && claims.AccessToken == nil && profile.ID == crewProfileID {
+		for _, row := range remoteRouteNavigationItems(claims, "") {
+			rows = append(rows, ownProject{ID: row.route.ID, Title: firstNonEmptyTrimmed(row.route.Title, "Mac project"), WorkspacePath: remoteRouteWorkspacePrefix + row.route.ID, RemoteRoute: true})
+		}
+	}
 
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].WorkspacePath < rows[j].WorkspacePath })
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"projects": rows})

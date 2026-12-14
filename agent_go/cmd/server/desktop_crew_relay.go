@@ -90,6 +90,9 @@ func (api *StreamingAPI) existingCrewRelayTwin(ctx context.Context, claims *User
 		if entry.IsDir() || !ok || strings.HasSuffix(id, "-files") {
 			continue
 		}
+		if _, route := remoteRouteByID(id); route {
+			continue // Remote Routes are matched by createOrRefreshRemoteRoute, per machine
+		}
 		b, e := crewroot.ReadSync(id)
 		if e != nil || b == nil || b.Side != "server" || b.Mode != "relay" || b.PeerProjectID != source {
 			continue

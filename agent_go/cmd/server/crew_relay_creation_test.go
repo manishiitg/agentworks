@@ -2,111 +2,161 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
+	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// PLAT-746-972: a newly created split-folder twin lost its manifests when
-// WriteSync changed the settings root AFTER creation. Use real HTTP/disk storage.
-func TestSplitRelayCreationRemainsAdmitted(t *testing.T) {
+// #7963: Remote Control for a project without a Team made a full online project (owners registry entry and a Crew
+// folder of settings files), which counted with the server's online projects. It must make a Remote Route: owner-only,
+// no project record, listed only in the owner's own navigation, removed with its pair, promoted in place by Start Team.
+func TestRemoteControlMakesRouteNotProject(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	// PLAT-856-572: sync admission used to discover projects and expand every
-	// runtime action on each relay round. Count real workspace GETs, not mocks.
-	previousClient := workspaceHTTPClient
-	client := *previousClient
-	transport := previousClient.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	var readsMu sync.Mutex
-	reads := map[string]int{}
-	client.Transport = inspectionRoundTripper(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/documents") {
-			readsMu.Lock()
-			reads[r.URL.Path]++
-			readsMu.Unlock()
-		}
-		return transport.RoundTrip(r)
-	})
-	workspaceHTTPClient = &client
-	t.Cleanup(func() { workspaceHTTPClient = previousClient })
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"other","username":"other","can_create":true,"products":["work"]}]}`)
-	for _, split := range []bool{false, true} {
-		name := "plain"
-		if split {
-			name = "split"
+	claims := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(t.Context(), UserContextKey, claims)
+	request := crewSyncRequest{Action: "create", PairID: "pair-a", SourceID: "local-a", Name: "Example", MacID: "machine-a", MacName: "Laptop A"}
+	created, err := f.api.crewSync(ctx, claims, "new", request)
+	if err != nil || created.ProjectID == "" || created.Binding == nil || created.Binding.PairID != "pair-a" {
+		t.Fatalf("create: %+v %v", created, err)
+	}
+	id := created.ProjectID
+	if _, registered := crewOwnerRecord(id); registered || crewProjectRootByID(id) != "" {
+		t.Fatal("Remote Control made an online project (registry entry or Crew folder)")
+	}
+	if route, ok := remoteRouteByID(id); !ok || route.OwnerID != "owner" || route.SourceProjectID != "local-a" || route.MachineID != "machine-a" {
+		t.Fatalf("route not saved: %+v %t", route, ok)
+	}
+	if err := f.api.crewRelayAdmit(ctx, claims, crewRelayCrew{Project: id, Pair: "pair-a"}); err != nil {
+		t.Fatalf("owner's Mac cannot connect: %v", err)
+	}
+	other := &UserClaims{UserID: "other", Username: "other"}
+	if err := f.api.crewRelayAdmit(context.WithValue(t.Context(), UserContextKey, other), other, crewRelayCrew{Project: id, Pair: "pair-a"}); err == nil || !strings.Contains(err.Error(), "not the owner") {
+		t.Fatalf("another account was not told it is not the owner: %v", err)
+	}
+	if again, err := f.api.crewSync(ctx, claims, "new", request); err != nil || again.ProjectID != id {
+		t.Fatalf("retry made another route: %+v %v", again, err)
+	}
+	// The same project folder on a second machine gets its own route, never the first machine's.
+	second := request
+	second.MacID, second.PairID = "machine-b", "pair-b"
+	if b, err := f.api.crewSync(ctx, claims, "new", second); err != nil || b.ProjectID == id {
+		t.Fatalf("second machine reused the first machine's route: %+v %v", b, err)
+	}
+
+	// Only the owner's own browser lists it, as a project on a machine.
+	list := func(c *UserClaims) []apicontract.WorkspaceNavigationItem {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces", nil).WithContext(context.WithValue(t.Context(), UserContextKey, c))
+		f.api.listExternalWorkspaces(rec, req, map[string]any{}, true)
+		var out apicontract.WorkspaceNavigationResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
 		}
-		claims := &UserClaims{UserID: "owner", Username: "owner"}
-		ctx := context.WithValue(t.Context(), UserContextKey, claims)
-		request := crewSyncRequest{Action: "create", SplitFiles: split, PairID: "pair-" + name, SourceID: "local-" + name, Name: "Example " + name}
-		created, err := f.api.crewSync(ctx, claims, "new", request)
+		return out.Workspaces
+	}
+	found := false
+	for _, item := range list(claims) {
+		if item.ID == id {
+			found = item.Location == apicontract.SidebarProjectLocationMac && item.WorkspacePath == remoteRouteWorkspacePrefix+id
+		}
+	}
+	if !found {
+		t.Fatal("owner's navigation does not list the route as a machine project")
+	}
+	for _, item := range list(other) {
+		if item.ID == id {
+			t.Fatal("another person's navigation lists the owner's route")
+		}
+	}
+
+	// Start Team promotes it in place: same ID and pair, now a server Team record.
+	route, _ := remoteRouteByID(id)
+	if err := f.api.promoteRemoteRoute(ctx, claims, route); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := remoteRouteByID(id); ok {
+		t.Fatal("promoted route still listed as a route")
+	}
+	if roots, err := f.api.crewSyncRoots(ctx, claims, id); err != nil || roots.ID != id {
+		t.Fatalf("promoted project not on the server under the same ID: %v", err)
+	}
+	if b, _ := crewroot.ReadSync(id); b == nil || b.PairID != "pair-a" {
+		t.Fatalf("promotion lost the pair: %+v", b)
+	}
+
+	// Remote Control off from the Mac that holds the pair removes the route and its binding; another account cannot.
+	routeB, ok := remoteRouteFor("owner", "machine-b", "local-a")
+	if !ok {
+		t.Fatal("second machine's route missing")
+	}
+	unpair := func(c *UserClaims, pair string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(context.WithValue(t.Context(), UserContextKey, c))
+		f.api.unpairCrewRelayTwin(rec, req, routeB.ID, pair, "project_deleted")
+		return rec.Code
+	}
+	if code := unpair(other, "pair-b"); code < 400 {
+		t.Fatalf("another account removed the route: %d", code)
+	}
+	if code := unpair(claims, "wrong"); code < 400 {
+		t.Fatalf("a wrong pair removed the route: %d", code)
+	}
+	if code := unpair(claims, "pair-b"); code != http.StatusOK {
+		t.Fatalf("owner could not remove the route: %d", code)
+	}
+	if _, ok := remoteRouteByID(routeB.ID); ok {
+		t.Fatal("route still saved after Remote Control off")
+	}
+	if b, _ := crewroot.ReadSync(routeB.ID); b != nil {
+		t.Fatal("route's relay binding still saved after Remote Control off")
+	}
+}
+
+// #7963: the empty online copies older servers made become Remote Routes on the same ID and pair; one with a Team stays.
+func TestLegacyRelayTwinMigratesToRoute(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]}]}`)
+	claims := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(t.Context(), UserContextKey, claims)
+	legacy := func(source string) string {
+		binding := crewroot.SyncBinding{Mode: "relay", PairID: "pair-" + source, Side: "server", Editing: "local", PeerProjectID: source, MacID: "machine-a"}
+		id, err := f.api.createWorkspace(ctx, claims, crewProfileID, crewSpec{Name: "Legacy " + source}, false, workspaceCreation{SyncBinding: &binding, TeamLink: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		readsMu.Lock()
-		reads = map[string]int{}
-		readsMu.Unlock()
-		roots, err := f.api.crewSyncRoots(ctx, claims, created.ProjectID)
-		if err != nil {
-			t.Fatalf("new twin cannot be opened: %v", err)
-		}
-		readsMu.Lock()
-		gotReads := reads
-		reads = map[string]int{}
-		readsMu.Unlock()
-		metadataReads := 0
-		for route, count := range gotReads {
-			if strings.HasSuffix(route, "/product.json") {
-				metadataReads += count
-				continue
-			}
-			if strings.HasSuffix(route, "/user-product-access.json") && count <= 1 {
-				continue
-			}
-			t.Fatalf("sync resolved more than roots and fresh access: %s count=%d", route, count)
-		}
-		if metadataReads != 1 {
-			t.Fatalf("identity reads=%d, want one: %v", metadataReads, gotReads)
-		}
-		for _, filename := range []string{"product.json", "workflow.json"} {
-			if _, err := os.Stat(filepath.Join(roots.SettingsDir(), filename)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := f.api.crewRelayAdmit(ctx, claims, crewRelayCrew{Project: created.ProjectID, Pair: request.PairID}); err != nil {
-			t.Fatalf("new twin cannot connect: %v", err)
-		}
-		again, err := f.api.crewSync(ctx, claims, "new", request)
-		if err != nil || again.ProjectID != created.ProjectID {
-			t.Fatalf("retry created another twin: %+v %v", again, err)
-		}
-		other := &UserClaims{UserID: "other", Username: "other"}
-		if err := f.api.crewRelayAdmit(context.WithValue(t.Context(), UserContextKey, other), other, crewRelayCrew{Project: created.ProjectID, Pair: request.PairID}); err == nil || !strings.Contains(err.Error(), "not the owner") {
-			// #2916: a confirmed other owner is the only case that asks the Mac for a new copy.
-			t.Fatalf("another account was not told it is not the owner: %v", err)
-		}
-		// A read failure for the correct owner is NOT an account change and
-		// must never trigger the Mac's create-another-copy repair loop.
-		if err := os.Remove(filepath.Join(roots.SettingsDir(), "product.json")); err != nil {
+		if err := crewroot.WriteSync(id, binding); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.api.crewRelayAdmit(ctx, claims, crewRelayCrew{Project: created.ProjectID, Pair: request.PairID}); err == nil || strings.Contains(err.Error(), "not the owner") {
-			t.Fatalf("unavailable settings misreported as account switch: %v", err)
-		}
-
-		// #2796: a temporary settings failure must not mint a second project
-		// and Team/home for the same owner's original Mac Crew.
-		if duplicate, err := f.api.crewSync(ctx, claims, "new", request); err == nil || duplicate.ProjectID != "" {
-			t.Fatal("unreadable existing twin was replaced by a duplicate")
-		}
-
+		return id
+	}
+	empty, teamed := legacy("local-empty"), legacy("local-team")
+	if err := writeCrewTeam(crewTeam{ProjectID: teamed, OwnerID: "owner", On: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.api.migrateLegacyRelayTwins(ctx)
+	if route, ok := remoteRouteByID(empty); !ok || route.SourceProjectID != "local-empty" || route.OwnerID != "owner" {
+		t.Fatalf("empty copy not migrated: %+v", route)
+	}
+	if _, registered := crewOwnerRecord(empty); registered || crewProjectRootByID(empty) != "" {
+		t.Fatal("migrated copy still an online project")
+	}
+	if b, _ := crewroot.ReadSync(empty); b == nil || b.PairID != "pair-local-empty" {
+		t.Fatalf("migration lost the pair: %+v", b)
+	}
+	if _, ok := remoteRouteByID(teamed); ok {
+		t.Fatal("a copy with its Team on was migrated")
+	}
+	if _, registered := crewOwnerRecord(teamed); !registered {
+		t.Fatal("a copy with its Team on lost its project record")
 	}
 }
 

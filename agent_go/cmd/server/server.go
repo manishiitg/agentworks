@@ -1590,6 +1590,9 @@ func runServer(cmd *cobra.Command, args []string) {
 	}
 	if IsLocalMode() {
 		go directRemote.AutoStartIfEnabled(context.Background())
+	} else {
+		// Once the workspace service is up: older empty online copies made for Remote Control become Remote Routes (#7963).
+		time.AfterFunc(30*time.Second, func() { api.migrateLegacyRelayTwins(context.Background()) })
 	}
 
 	rev, dirty := serverBuildRevision(nil)

@@ -814,6 +814,9 @@ func crewProjectDisplayName(ctx context.Context, project string) string {
 	}
 	root := crewProjectRootByID(project)
 	if root == "" {
+		if route, ok := remoteRouteByID(project); ok {
+			return strings.TrimSpace(route.Title)
+		}
 		return ""
 	}
 	manifest, err := readCrewProjectMetadata(ctx, crewProfileID, root)

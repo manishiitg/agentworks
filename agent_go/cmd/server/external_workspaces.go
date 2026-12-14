@@ -518,6 +518,49 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			items = append(items, item)
 		}
 	}
+	// The caller's Remote Routes (#7963): their Mac and machine projects reached through this server. Only their own
+	// phone and browser list them, under the machine's name; they are not online projects, so no other list has them
+	// and an app or agent signed in with a token (the Mac app lists its own machines itself) does not get them.
+	if navigation && !IsLocalMode() && claims.AccessToken == nil {
+		query := strings.ToLower(strings.TrimSpace(externalArg(args, "query")))
+		for _, row := range remoteRouteNavigationItems(claims, query) {
+			route, relay := row.route, row.binding
+			key := product.ProfileID + ":" + route.ID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			lastSeen, seenAt := crewMacLastSeen(claims.UserID, route.ID, relay.PairID), ""
+			if !lastSeen.IsZero() {
+				seenAt = lastSeen.UTC().Format(time.RFC3339)
+			}
+			device, name := crewMacDisplayIdentity(claims.UserID, route.ID, relay.PairID, relay.MacID, firstNonEmptyTrimmed(route.MachineName, relay.MacName))
+			machineKind, _ := crewMachineForProject(route.ID)
+			item := apicontract.WorkspaceNavigationItem{
+				WorkspaceID:   key,
+				ID:            route.ID,
+				ProfileID:     apicontract.SidebarProfileID(product.ProfileID),
+				Name:          firstNonEmptyTrimmed(route.Title, "Mac project"),
+				OwnedByCaller: true,
+				OwnerName:     strings.SplitN(logUsernameForUserID(claims.UserID), "@", 2)[0],
+				Mode:          apicontract.SidebarProjectModeBuilder,
+				Location:      apicontract.SidebarProjectLocationMac,
+				WorkspacePath: remoteRouteWorkspacePrefix + route.ID,
+				Role:          "owner",
+				Mac: &apicontract.SidebarMacInfo{
+					DeviceID:    device,
+					Name:        name,
+					MachineKind: firstNonEmptyTrimmed(machineKind, route.MachineKind),
+					Online:      !lastSeen.IsZero() && time.Since(lastSeen) <= crewRelayDropAfter,
+					LastSeen:    seenAt,
+				},
+			}
+			if state := readCrewMacState(route.ID); state != nil {
+				item.State = state
+			}
+			items = append(items, item)
+		}
+	}
 	if navigation {
 		macRelays := 0
 		for _, item := range items {

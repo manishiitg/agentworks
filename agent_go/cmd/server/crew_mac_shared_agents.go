@@ -592,8 +592,14 @@ func crewOwnerRecord(project string) (projectOwnerRecord, bool) {
 }
 
 func ownerOfCrewProjectID(project string) string {
-	record, _ := crewOwnerRecord(project)
-	return record.OwnerID
+	if record, _ := crewOwnerRecord(project); record.OwnerID != "" {
+		return record.OwnerID
+	}
+	// A Remote Route is no project, but its owner is the one person who may reach it (#7963).
+	if route, ok := remoteRouteByID(project); ok {
+		return route.OwnerID
+	}
+	return ""
 }
 
 // macAgentRow is one agent on the Mac app's Access page: the default agent or a side tab, with its purpose from the tab itself.

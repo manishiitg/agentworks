@@ -1483,7 +1483,7 @@ export const agentApi = {
   },
 
   /** The Crews the signed-in user owns that live at the shared root (Crew/<folder>); older servers have none. */
-  listOwnSharedProjects: async (profileId: string, connection?: string): Promise<{ projects: Array<{ id: string; title?: string; workspace_path: string; files_path: string }> }> => {
+  listOwnSharedProjects: async (profileId: string, connection?: string): Promise<{ projects: Array<{ id: string; title?: string; workspace_path: string; files_path: string; remote_route?: boolean }> }> => {
     const response = await api.get(
       `/api/agent-profiles/${encodeURIComponent(profileId)}/own-shared-projects`, { connection },
     )

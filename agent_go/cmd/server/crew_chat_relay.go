@@ -134,7 +134,7 @@ func (api *StreamingAPI) crewChatPair(r *http.Request, project, pair string) (*c
 		member.PairID = memberPair
 		return &member, nil
 	}
-	if _, err := api.crewSyncRoots(r.Context(), c, project); err != nil {
+	if err := api.crewRelayOwnerGate(r.Context(), c, project); err != nil {
 		return nil, err
 	}
 	b, err := crewroot.ReadSync(project)
@@ -272,7 +272,7 @@ func (api *StreamingAPI) routeCrewMainChat(w http.ResponseWriter, r *http.Reques
 			return false
 		}
 	} else {
-		if _, err := api.crewSyncRoots(r.Context(), GetUserFromContext(r.Context()), project); err != nil {
+		if err := api.crewRelayOwnerGate(r.Context(), GetUserFromContext(r.Context()), project); err != nil {
 			return false
 		}
 		b, err := crewroot.ReadSync(project)

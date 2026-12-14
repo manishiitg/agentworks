@@ -100,6 +100,10 @@ func serverOwnedWrite(clean string) bool {
 func (p workspaceProxyPolicy) denies(key, raw string) string {
 	write := p.write && !workspaceProxySourceKeys[key]
 	clean := workspaceProxyCleanPath(raw)
+	// A Remote Route's workspace path names nothing on the server (#7963): its files stay on its machine.
+	if clean == strings.TrimSuffix(remoteRouteWorkspacePrefix, "/") || strings.HasPrefix(clean, remoteRouteWorkspacePrefix) {
+		return "this project's files are on its owner's computer, not on the server"
+	}
 	if isDirectTunnelContext(p.ctx) {
 		if reason := directRemote.WorkspaceProxyRefusal(clean); reason != "" {
 			return reason
