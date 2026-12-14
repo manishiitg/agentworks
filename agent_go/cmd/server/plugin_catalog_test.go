@@ -152,3 +152,25 @@ func TestPluginWithdrawalPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginRollbackPolicy(t *testing.T) {
+	const source = "company-plugin:kit"
+	p := pluginSharePolicy{binding: "device", complete: true, versions: map[string]string{source: "current"}, previous: map[string]string{source: "prior"}}
+	if state, _ := p.status("device", source, "prior"); state != "active" {
+		t.Fatal("authorized previous release blocked")
+	}
+	for _, tc := range []struct {
+		binding, version string
+		complete         bool
+	}{{"other", "prior", true}, {"device", "unknown", true}, {"device", "prior", false}, {"device", "", true}} {
+		p.complete = tc.complete
+		if state, _ := p.status(tc.binding, source, tc.version); state == "active" {
+			t.Fatal("unverified history accepted", tc)
+		}
+	}
+	p.complete = true
+	delete(p.versions, source)
+	if state, _ := p.status("device", source, "prior"); state != "withdrawn" {
+		t.Fatal("withdrawal ignored")
+	}
+}

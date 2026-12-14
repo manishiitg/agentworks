@@ -457,6 +457,42 @@ func TestPersonalPluginScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := prior.Installed[0]
+	// Change release and restore through the same authenticated workspace route.
+	var next bytes.Buffer
+	writer := zip.NewWriter(&next)
+	for path, body := range map[string]string{"pkg/plugin.json": `{"name":"demo-pack","version":"2","skills":"./skills"}`, "pkg/skills/demo/SKILL.md": "---\nname: demo\ndescription: demo\n---\nsecond"} {
+		f, err := writer.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	catalog["archive"] = next.Bytes()
+	catalog["action"] = "catalog:inspect"
+	var reviewed, updated, restored pluginResult
+	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", catalog, 200)), &reviewed); err != nil || reviewed.Preview == nil {
+		t.Fatal(err)
+	}
+	catalog["base"] = r.Current.Digest
+	catalog["digest"] = reviewed.Preview.Digest
+	catalog["action"] = "catalog:install"
+	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", catalog, 200)), &updated); err != nil || len(updated.Installed) != 1 {
+		t.Fatal(err)
+	}
+	rollback := map[string]any{"action": "catalog:rollback", "id": r.Current.ID, "source": r.Current.Source, "catalog_binding": catalog["catalog_binding"], "base": updated.Installed[0].Current.Digest, "digest": r.Current.Digest}
+	call("other", "other", "/plugins", rollback, 400)
+	rollback["checked"] = true
+	rollback["digest"] = "wrong"
+	call("other", "other", "/plugins", rollback, 400)
+	rollback["digest"] = r.Current.Digest
+	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", rollback, 200)), &restored); err != nil || len(restored.Installed) != 1 || restored.Installed[0].Current.Digest != r.Current.Digest || restored.Installed[0].Activation == r.Activation {
+		t.Fatal("rollback did not restore only the reviewed bytes")
+	}
 	keep := map[string]any{"action": "catalog:keep", "source": r.Current.Source, "id": r.Current.ID, "base": r.Current.Digest, "checked": true, "catalog_binding": strings.Repeat("b", 64)}
 	call("other", "other", "/plugins", keep, 400)
 	keep["catalog_binding"] = catalog["catalog_binding"]

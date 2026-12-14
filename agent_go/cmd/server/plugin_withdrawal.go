@@ -16,6 +16,7 @@ type pluginSharePolicy struct {
 	binding         string
 	complete, allow bool
 	versions        map[string]string
+	previous        map[string]string
 }
 
 func pluginCatalogBinding(c desktopConnection) string {
@@ -42,7 +43,7 @@ func (p pluginSharePolicy) status(binding, source, version string) (string, bool
 		if v == "" {
 			return "unverified", false
 		}
-		if v != version {
+		if v != version && !(p.complete && version != "" && p.previous[source] == version) {
 			return "update", false
 		}
 		return "active", false
@@ -75,13 +76,16 @@ func markPluginShares(ctx context.Context, root string, result map[string]any) {
 			version, _ := release["version"].(string)
 			state, keep := policy.status(binding, source, version)
 			record["share_state"] = state
+			if state == "active" && policy.versions[source] != version {
+				record["update_available"] = true
+			}
 			prev, _ := record["previous"].(map[string]any)
 			if prior, _ := prev["version"].(string); prior != "" && prev["source"] == source {
 				priorState, _ := policy.status(binding, source, prior)
-				record["can_rollback"] = priorState == "active"
+				record["can_rollback"] = policy.complete && priorState == "active"
 			}
 			if id, _ := release["id"].(string); id != "" {
-				logOnChange("plugin_share|"+root+"|"+key+"|"+id, "[PLUGINS] event=share_status project=%q scope=%s package=%s state=%s keep=%t", root, key, id, state, keep)
+				logOnChange("plugin_share|"+root+"|"+key+"|"+id, "[PLUGINS] event=share_status project=%q scope=%s package=%s state=%s keep=%t rollback=%t update=%t", root, key, id, state, keep, record["can_rollback"] == true, record["update_available"] == true)
 			}
 			if state != "active" {
 				record["policy_blocked"] = true

@@ -278,9 +278,15 @@ func visiblePluginCatalog(ctx context.Context, person, root string) ([]companysk
 		return nil, pluginSharePolicy{}, errors.New("the plugin catalog is unavailable")
 	}
 	policy.versions = map[string]string{}
+	policy.previous = map[string]string{}
 	for _, item := range items {
 		if item.IsPlugin() {
-			policy.versions[catalogBundlePrefix+item.Slug] = item.Version
+			source := catalogBundlePrefix + item.Slug
+			if _, duplicate := policy.versions[source]; duplicate {
+				return nil, pluginSharePolicy{}, errors.New("duplicate plugin release; refresh the catalog")
+			}
+			policy.versions[source] = item.Version
+			policy.previous[source] = item.PluginPreviousVersion
 		}
 	}
 	return items, policy, nil
