@@ -43,8 +43,6 @@ const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.pl
  * the list's end (the Teams in it, Add a person, Add a Team you're in). TeamTab reads it; the roster only lays it out. */
 export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; footer: ReactNode }
 
-const roleBadge: Record<string, string> = { owner: 'Owner', co_owner: 'Co-owner', member: 'Member' }
-
 export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
  inline?:boolean
  connection?:string
@@ -169,21 +167,22 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
    {shown.map(({id,label,item,person,project,visible})=>{
     const open=selectedPerson===id
     const face=item||person
-    const line=item?.doing||item?.presence?.line||person?.note||project?.line
-    const badge=person?.role?roleBadge[person.role]:undefined
+    // One line per row (owner, 14 Dec): the name alone; only an open invite gets a second line. What they are on and how
+    // they are here stay in the row's tooltip.
+    const invited=Boolean(person?.invited)
+    const hint=[item?.doing||item?.presence?.line,person?.note,project?.line].filter(Boolean).join(' · ')
     return <div key={id} className="border-b border-border/60 pb-1">
      <div className="flex min-w-0 items-center gap-0.5">
      <button type="button" data-testid={TID.TEAM_MEMBER} data-id={id} aria-expanded={open}
-      onClick={()=>onPersonSelect?.(open?undefined:id)} className={personRow}>
+      onClick={()=>onPersonSelect?.(open?undefined:id)} title={hint||undefined} className={personRow}>
       {face?<span className="relative shrink-0">
        <Avatar {...face} name={face.name} connection={avatarConnection} className="h-6 w-6 rounded-full text-[10px]"/>
        {item?.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
       </span>:globeBadge}
-      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-medium">{label}</span>
-       {badge&&<span className={`shrink-0 rounded-full border px-1.5 py-px text-[10px] ${person?.role==='co_owner'?'border-primary/40 text-primary':'border-border text-muted-foreground'}`}>{badge}</span>}</span>
-       {line&&<span className="block truncate text-[11px] text-muted-foreground" title={line}>{line}</span>}
+      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{label}</span>
+       {invited&&<span className="block truncate text-[11px] text-muted-foreground">Invited, not joined yet</span>}
       </span>
-      {countLabel(visible.length)}<ChevronRight aria-hidden className={open?'h-3 w-3 rotate-90':'h-3 w-3'}/>
+      {!invited&&countLabel(visible.length)}<ChevronRight aria-hidden className={open?'h-3 w-3 shrink-0 rotate-90':'h-3 w-3 shrink-0'}/>
      </button>
      {person&&list?.menu(person)}
      </div>
