@@ -49,7 +49,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
   name: string
@@ -67,6 +67,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   inTeam?: { on?: boolean; share?: AgentTeamShare }
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
   place?: 'mac' | 'server' | 'ssh' | 'laptop'
+  /** An online row's space from the server (#7878): team or mine. */
+  space?: string
   placeLabel?: string
   status?: string
   /** Teammate Chat together joinability (#4952, #6031), view-only shared chat (#7540), or owner's own live Pair session (#5968). */
@@ -127,7 +129,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
-    <AgentPlaceMark place={place} label={placeLabel} />
+    <AgentPlaceMark place={place} label={placeLabel} space={space} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
     {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); worker status lives in the tooltip and header (owner, 8 Dec). */}

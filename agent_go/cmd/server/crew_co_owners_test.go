@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"github.com/gorilla/mux"
 	"mime/multipart"
 	"net/http"
@@ -515,12 +516,22 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	share := func(ctx context.Context, person, key, mode string) error {
 		return applyCrewTeamAgentRule(ctx, "team", person, crewTeamAgentRuleChange{Key: key, Share: &mode})
 	}
-	// PLAT-746-2191: an online agent never switched is Private; its maker's Team switch shares it.
+	// #7878 (owner, 14 Dec): a project with a co-owner is a Team project. An older agent never registered stays its
+	// maker's only (it waits to move to their own space); an agent registered when it is made is Team. There is no
+	// switch.
 	if inTeam, _ := crewServerCoOwnerRule("team", "owner", ownerChat.ConversationKey); inTeam {
-		t.Fatal("an online agent never switched started Team")
+		t.Fatal("an older online agent never registered was shared")
+	}
+	crewServerRegisterNewAgent(ownerCtx, "team", "owner", ownerChat.ConversationKey, "Lead")
+	if inTeam, _ := crewServerCoOwnerRule("team", "owner", ownerChat.ConversationKey); !inTeam {
+		t.Fatal("a new agent in a Team project did not start Team")
+	}
+	var spaceRule errOnlineSpaceRule
+	if err := share(ownerCtx, "owner", ownerChat.ConversationKey, crewShareOnlyMe); !errors.As(err, &spaceRule) {
+		t.Fatalf("an agent in a Team project was switched to Private: %v", err)
 	}
 	if err := share(ownerCtx, "owner", ownerChat.ConversationKey, crewShareTeam); err != nil {
-		t.Fatal(err)
+		t.Fatalf("asking for the value it already has failed: %v", err)
 	}
 	ownerAddress := bridgeChatAddress("owner", "work", "team", ownerChat.ConversationKey)
 	// A co-owner's own chat is a hosted agent like the owner's (its project is the owner's).
@@ -579,10 +590,8 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if w := projectRequest("owner", "GET", "?tab=helper"); w.Code != 403 {
 		t.Fatalf("Private chat visible: %d", w.Code)
 	}
-	// The co-owner's Team switch is the share: no review, no move to the owner (owner, 13 Dec).
-	if err := share(otherCtx, "other", otherChat.ConversationKey, crewShareTeam); err != nil {
-		t.Fatal(err)
-	}
+	// The co-owner's new agent is Team: no switch, no review, no move to the owner.
+	crewServerRegisterNewAgent(otherCtx, "team", "other", otherChat.ConversationKey, "Helper")
 	// Its maker already has it in their own agent list; everyone else gets a row for it.
 	for _, person := range []string{"owner", "other"} {
 		w := projectRequest(person, "GET", "")
@@ -616,33 +625,16 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 			t.Fatalf("a thread outlived the co-owner seat (from %d)", from)
 		}
 	}
-	// Anyone in the project shares their own agent (owner, 13 Dec): a User's Team agent stays shared, in their own
-	// conversation, and a User switches it themselves with no approval.
+	// A User's Team agent stays shared, in their own conversation, and a User cannot make it Private.
 	if a, ok := projectAgentForViewer(ownerCtx, "team", "owner", otherChat.ConversationKey); !ok || a.StorageUser != "other" {
 		t.Fatal("a User's Team agent was not shared")
 	}
-	if err := share(otherCtx, "other", otherChat.ConversationKey, crewShareOnlyMe); err != nil {
-		t.Fatalf("a User could not set their agent to Private: %v", err)
-	}
-	if _, ok := projectAgentForViewer(ownerCtx, "team", "owner", otherChat.ConversationKey); ok {
-		t.Fatal("a User's Private agent stayed shared")
-	}
-	if err := share(otherCtx, "other", otherChat.ConversationKey, crewShareTeam); err != nil {
-		t.Fatalf("a User could not set their agent to Team: %v", err)
+	if err := share(otherCtx, "other", otherChat.ConversationKey, crewShareOnlyMe); !errors.As(err, &spaceRule) {
+		t.Fatalf("a User switched their agent in a Team project to Private: %v", err)
 	}
 	// A User works in the owner's Team agent, in the owner's own conversation.
 	if a, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); !ok || a.StorageUser != "owner" || a.Session != ownerChat.SessionID {
 		t.Fatal("a User cannot use the owner's Team agent")
-	}
-	// Private hides it at once.
-	if err := share(ownerCtx, "owner", ownerChat.ConversationKey, crewShareOnlyMe); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); ok {
-		t.Fatal("a Private agent stayed shared")
-	}
-	if err := share(ownerCtx, "owner", ownerChat.ConversationKey, crewShareTeam); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := defaultProjectOwners().RemoveUser("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
@@ -692,10 +684,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	crewServerRegisterNewAgent(t.Context(), "team", "other", newPrivateChat.ConversationKey, "Fresh")
 
 	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
-	ownerShare := crewShareTeam
-	if err := applyCrewTeamAgentRule(ownerCtx, "team", "owner", crewTeamAgentRuleChange{Key: ownerChat.ConversationKey, Share: &ownerShare}); err != nil {
-		t.Fatal(err)
-	}
+	crewServerRegisterNewAgent(ownerCtx, "team", "owner", ownerChat.ConversationKey, "Lead")
 	teamRecord, err := readCrewTeamOrNew("team", "owner")
 	if err != nil {
 		t.Fatal(err)
@@ -707,12 +696,12 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	}
 	sawOwn, sawOwner := false, false
 	for _, a := range otherTab.Agents {
-		if a.Mine && a.WatchKey == otherChat.ConversationKey && a.CanChange {
+		if a.Mine && a.WatchKey == otherChat.ConversationKey {
 			sawOwn = true
-			// An own online agent never switched shows Private, as it reads everywhere else (live 14 Dec: an
-			// app-created agent's row said Team while it was Private).
-			if a.InTeam {
-				t.Fatalf("an own online agent never switched showed Team: %+v", a)
+			// #7878: an online agent has no switch; an older one never registered shows Private, as it reads everywhere
+			// else (live 14 Dec: an app-created agent's row said Team while it was Private).
+			if a.InTeam || a.CanChange || a.Fixed == "" {
+				t.Fatalf("an own older online agent showed Team or a switch: %+v", a)
 			}
 		}
 		if !a.Mine && a.WatchKey == ownerChat.ConversationKey && a.InTeam && a.Place == "server" {
@@ -722,33 +711,35 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if !sawOwn || !sawOwner {
 		t.Fatalf("co-owner tab missing own (%v) or owner's agent (%v): %+v", sawOwn, sawOwner, otherTab.Agents)
 	}
-	// Server-project sharing card must keep CanChange=true and show active summary even though t.On is false.
+	// The Share card shows the project's rule in place of a switch (#7878).
 	for _, a := range otherTab.Agents {
 		if a.Mine && a.WatchKey == otherChat.ConversationKey {
 			card := crewShareAgentCard(teamRecord, a)
-			if card.Ask == nil || !card.Ask.CanChange {
-				t.Fatalf("server project sharing card disabled CanChange when t.On is false: %+v", card.Ask)
+			if card.Ask == nil || card.Ask.CanChange || card.Ask.Fixed == "" {
+				t.Fatalf("an online agent's Share card offered a switch: %+v", card.Ask)
 			}
-
 		}
 	}
 	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {
 		t.Fatalf("co-owner tab missing online readable reach row: %+v", otherTab.Reachable)
 	}
-	// A new online agent starts Private (owner, 13 Dec, PLAT-746-2191): the owner does not see it.
+	// A new agent in a Team project starts Team (#7878): the owner sees it.
 	ownerTab := crewTeamTabFor(ownerCtx, teamRecord, "owner")
+	sawNew := false
 	for _, a := range ownerTab.Agents {
-		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey {
-			t.Fatalf("a new online agent started Team: %+v", a)
+		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey && a.InTeam {
+			sawNew = true
 		}
 	}
-	// Co-owner shares their agent with Team and starts a standalone Pair session (#5108); owner sees CanPairWrite=true.
-	shareTeam := "team"
+	if !sawNew {
+		t.Fatalf("a new agent in a Team project did not start Team: %+v", ownerTab.Agents)
+	}
+	// Co-owner's agent is Team and they start a standalone Pair session (#5108); owner sees CanPairWrite=true.
+	crewServerRegisterNewAgent(otherCtx, "team", "other", otherChat.ConversationKey, "Helper")
 	purpose := "Helps with debugging"
 	limits := "Answer questions only"
 	if err := applyCrewTeamAgentRule(otherCtx, "team", "other", crewTeamAgentRuleChange{
 		Key:           otherChat.ConversationKey,
-		Share:         &shareTeam,
 		Purpose:       &purpose,
 		WhenOthersAsk: &limits,
 	}); err != nil {

@@ -26,7 +26,9 @@ type crewDashboardsTabItem struct {
 	Path  string `json:"path"`
 	// Workspace is set for a dashboard of an online project in this Team (it lives in that project, not this one).
 	Workspace string `json:"workspace,omitempty"`
-	Kind      string `json:"kind"` // dashboard, artifact or motion
+	// Space is that online project's "team" or "mine" (#7878), for its left-menu mark.
+	Space string `json:"space,omitempty"`
+	Kind  string `json:"kind"` // dashboard, artifact or motion
 	// Line is "Dashboard · updated 5 min ago", written here.
 	Line string `json:"line"`
 	// Who says who can open it: the Team always, and the people the owner shared the Crew with.
@@ -369,7 +371,7 @@ func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, 
 			if row.UpdatedAt > 0 {
 				updated = time.Unix(row.UpdatedAt, 0)
 			}
-			items = append(items, crewDashboardsTabItem{ID: row.ID, Title: row.Title, Path: row.Path, Workspace: root, Kind: key, Line: label + " · from " + name, Who: "Everyone in the Team", Group: crewDashboardsGroup(updated, time.Now()), updated: updated})
+			items = append(items, crewDashboardsTabItem{ID: row.ID, Title: row.Title, Path: row.Path, Workspace: root, Space: t.onlineSpaceOf(p.ProjectID), Kind: key, Line: label + " · from " + name, Who: "Everyone in the Team", Group: crewDashboardsGroup(updated, time.Now()), updated: updated})
 		}
 	}
 	return items

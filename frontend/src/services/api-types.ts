@@ -274,6 +274,8 @@ export type OnlineProjectRef = {
   machineName?: string
   /** Where its files are on this Mac or the SSH machine, when known. */
   folder?: string
+  /** An online project's space from the server (#7878): team or mine. */
+  space?: string
 }
 
 /** An open side tab of a Code or Crew project (generated wire SidebarAgent plus client-only online_project overlay). */

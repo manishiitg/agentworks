@@ -17,6 +17,7 @@ func (api *StreamingAPI) handleTeamSidebarWorkflows(w http.ResponseWriter, r *ht
 		ProjectID string `json:"projectId"`
 		Workspace string `json:"workspacePath"`
 		Title     string `json:"title"`
+		Space     string `json:"space,omitempty"` // the online project's "team" or "mine" (#7878), for its left-menu mark
 	}
 	rows := []row{}
 	skipped := 0
@@ -40,8 +41,9 @@ func (api *StreamingAPI) handleTeamSidebarWorkflows(w http.ResponseWriter, r *ht
 			logOnChange("team_workflow_skip|"+team.ProjectID+"|"+id+"|"+claims.UserID, "[CREW_EXECUTABLES] event=team_project_skipped project=%s member=%s viewer=%s reason=list_unavailable", team.ProjectID, id, claims.UserID)
 			continue
 		}
+		space := team.onlineSpaceOf(id)
 		for _, v := range list.Items {
-			rows = append(rows, row{v.ID, id, v.Workspace, firstNonEmptyTrimmed(v.Manifest.Label, v.ID)})
+			rows = append(rows, row{v.ID, id, v.Workspace, firstNonEmptyTrimmed(v.Manifest.Label, v.ID), space})
 		}
 	}
 	logOnChange("team_workflows|"+team.ProjectID+"|"+claims.UserID, "[CREW_EXECUTABLES] event=team_projects_listed project=%s viewer=%s projects=%d skipped=%d listed=%d", team.ProjectID, claims.UserID, len(team.Projects), skipped, len(rows))

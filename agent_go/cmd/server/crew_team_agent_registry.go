@@ -21,18 +21,18 @@ const crewTeamAgentIDPrefix = "team-agent-"
 // Team identity is independent of the chat binding and of where the agent runs.
 // Native keys remain transport details, never the public Team message address.
 type crewTeamRegisteredAgent struct {
-	ChatTeam   bool              `json:"chat_team,omitempty"`
-	ChatPeople []string          `json:"chat_people,omitempty"`
-	Kind       string            `json:"kind,omitempty"`
-	Terminal   *crewTeamTerminal `json:"terminal,omitempty"`
-	ID         string            `json:"id"`
-	OwnerID    string            `json:"owner_id"`
-	Tab        string            `json:"tab"`
-	ChatKey    string            `json:"chat_key"`
-	Name       string            `json:"name"`
-	Purpose    string            `json:"purpose,omitempty"`
-	Examples   []string          `json:"examples,omitempty"`
-	Place      string            `json:"place"`
+	ChatTeam          bool              `json:"chat_team,omitempty"`
+	ChatPeople        []string          `json:"chat_people,omitempty"`
+	Kind              string            `json:"kind,omitempty"`
+	Terminal          *crewTeamTerminal `json:"terminal,omitempty"`
+	ID                string            `json:"id"`
+	OwnerID           string            `json:"owner_id"`
+	Tab               string            `json:"tab"`
+	ChatKey           string            `json:"chat_key"`
+	Name              string            `json:"name"`
+	Purpose           string            `json:"purpose,omitempty"`
+	Examples          []string          `json:"examples,omitempty"`
+	Place             string            `json:"place"`
 	InTeam            bool              `json:"in_team"`
 	Rule              crewTeamAgentRule `json:"rule"`
 	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`
@@ -61,19 +61,25 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 }
 
 // crewTeamNewAgentInTeam is how person's new agent in t starts. An online project's agent (on its own record, or a
-// Team's copy of it) follows the online rule (crewServerNewAgentInTeam); a Mac Team's: an explicit choice wins,
-// otherwise Team unless its maker chose Private for their new agents.
+// Team's copy of it) is Team in a Team project and its maker's only in their own space (crewServerNewAgentInTeam);
+// an explicit choice saves an older agent as it was. A Mac Team's: an explicit choice wins, otherwise Team unless its
+// maker chose Private for their new agents.
 func crewTeamNewAgentInTeam(t crewTeam, person string, choice *bool) bool {
-	saved := crewTeamNewAgentDefault(t, person)
+	online := func(project, maker string) bool {
+		if choice != nil && !*choice {
+			return false
+		}
+		return crewServerNewAgentInTeam(project, maker)
+	}
 	if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
-		return crewServerNewAgentInTeam(t.ProjectID, person, choice, saved)
+		return online(t.ProjectID, person)
 	}
 	if project, ok := crewTeamMemberProjectID(person); ok && project != t.ProjectID {
 		if maker := crewTeamProjectMaker(person); maker != "" && !IsLocalMode() {
-			return crewServerNewAgentInTeam(project, maker, choice, saved)
+			return online(project, maker)
 		}
 	}
-	return crewTeamDefaultInTeam(choice) && saved != crewShareOnlyMe
+	return crewTeamDefaultInTeam(choice) && t.AgentDefaults[person] != crewShareOnlyMe
 }
 
 // A new agent has no rule of its own: no limits (it helps teammates as it helps its person). Saved agents keep theirs.

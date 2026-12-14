@@ -4,23 +4,19 @@ import (
 	"context"
 	"log"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 )
 
 // Online project chats in a linked Team always use the project's own record (#4940, #6102). A Team that includes an
 // online project keeps a row for each of the project's agents (owner project:<id>/<maker>) so the agent has an ID
 // and an address there. Whether it is shared, at which chat level and with which limits is saved once, on
 // the project's own team.json by (maker, chat), and every read of the Team takes it from there. Changes made from the
-// Team are saved on the project's record, and the Teams are told to read again. An agent the project's record does
-// not have yet (its maker never switched it there) is shared as an online agent starts (crewServerNewAgentInTeam), not
-// as the Team's copy says: one agent has one Team / Private value, and several Teams may use one project (live 14 Dec,
-// PLAT-746-2191: a Team copy said Team while the project, and so its sharing, said Private). Its limits and purpose
-// stay the Team row's own.
+// Team are saved on the project's record, and the Teams are told to read again. Whether it is Team follows the
+// project (onlineAgentInTeam, #7878), never the Team's copy: one agent has one Team value, and several Teams may use
+// one project (live 14 Dec, PLAT-746-2191: a Team copy said Team while the project, and so its sharing, said
+// Private). Its limits and purpose stay the Team row's own.
 
 // crewTeamProjectRecordAgent is the project's own saved row for maker's chat, read as saved (no other record
 // applied), or false when the project has none for it.
@@ -54,13 +50,13 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 	if IsLocalMode() {
 		return a, false
 	}
+	space := t.onlineSpaceOf(project)
 	canon, ok := crewTeamProjectRecordAgent(project, maker, a.ChatKey)
 	if !ok {
-		pt, _ := crewTeamProjectRecordRaw(project)
-		a.InTeam = crewServerNewAgentInTeam(project, maker, nil, pt.AgentDefaults[maker])
+		a.InTeam = onlineAgentInTeamIn(space, project, maker, a.ChatKey, false, false)
 		return a, true
 	}
-	a.InTeam, a.Rule = canon.InTeam, canon.Rule
+	a.InTeam, a.Rule = onlineAgentInTeamIn(space, project, maker, a.ChatKey, canon.InTeam, true), canon.Rule
 	if strings.TrimSpace(canon.Purpose) != "" {
 		a.Purpose = canon.Purpose
 	}
@@ -96,18 +92,6 @@ func (t crewTeam) withProjectRecords() crewTeam {
 		t.Agents = agents
 	}
 	return t
-}
-
-// crewTeamNewAgentDefault is how owner's new agents start in t: for an online project's maker, the choice saved on
-// the project's own record; otherwise t's own.
-func crewTeamNewAgentDefault(t crewTeam, owner string) string {
-	if project, ok := crewTeamMemberProjectID(owner); ok && project != t.ProjectID {
-		if maker := crewTeamProjectMaker(owner); maker != "" {
-			pt, _ := crewTeamProjectRecordRaw(project)
-			return pt.AgentDefaults[maker]
-		}
-	}
-	return t.AgentDefaults[owner]
 }
 
 // crewTeamProjectRecordTarget moves a change to an online project's agent made from a Team that includes the
@@ -154,45 +138,4 @@ func crewServerNotifyLinkedTeams(project string) {
 		pushCrewTeamRecordChangedForce(jt)
 	}
 	queueCrewOfflineLinkedCopies(project)
-}
-
-// setCrewTeamProjectAgentDefault saves how maker's new agents in the online project start (only_me or whole_team;
-// "" is the online default, crewServerAgentsStartInTeam), on the project's own record.
-func setCrewTeamProjectAgentDefault(project, maker, value string) error {
-	dir, err := crewTeamDir(project)
-	if err != nil {
-		return err
-	}
-	if _, err = os.Stat(filepath.Join(dir, "team.json")); os.IsNotExist(err) {
-		if value == "" {
-			return nil
-		}
-		owner := ownerOfCrewProjectID(project)
-		if owner == "" {
-			return errCrewTeamAgentNotYours
-		}
-		if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
-			return err
-		}
-		mu := crewTeamRecordMutex(dir)
-		mu.Lock()
-		defer mu.Unlock()
-		t := crewTeam{RegistryVersion: 1, ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}, Agents: map[string]crewTeamRegisteredAgent{}, AgentDefaults: map[string]string{maker: value}, Revision: 1}
-		return writeCrewTeamFileAtomic(dir, t)
-	}
-	_, err = updateCrewTeam(project, func(t *crewTeam) (bool, error) {
-		if t.AgentDefaults[maker] == value {
-			return false, nil
-		}
-		if value != "" {
-			if t.AgentDefaults == nil {
-				t.AgentDefaults = map[string]string{}
-			}
-			t.AgentDefaults[maker] = value
-		} else {
-			delete(t.AgentDefaults, maker)
-		}
-		return true, nil
-	})
-	return err
 }

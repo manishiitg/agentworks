@@ -14,36 +14,20 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// A server agent is shared one way: its Team / Private switch (owner, 13 Dec, PLAT-746-2191). A Team agent is used
-// by everyone in the project (owners, co-owners, Users and linked Teams) in its maker's own conversation, as if they
-// were its maker, on the project's company AI account and never with anyone's personal keys. Private is its maker
-// only. Anyone in the project shares their own agent this way, with no approval.
+// An online agent's sharing follows its project (owner, 14 Dec, #7878, replacing the 13 Dec Team / Private switch of
+// PLAT-746-2191): the project is the privacy line, not the agent. In a Team project (onlineProjectSpace) every agent
+// is Team: used by everyone in the project in its maker's own conversation, as if they were its maker, on the
+// project's company AI account and never with anyone's personal keys. In a person's own space only they are there.
+// There is no switch for online agents (onlineAgentInTeam).
 
-// crewServerAgentsStartInTeam is how a new online agent, and one never switched, starts. This is the one place to
-// flip it (owner, 13 Dec, PLAT-746-2191: Private).
-const crewServerAgentsStartInTeam = false
-
-// crewServerNewAgentInTeam decides how maker's new agent in an online project starts: never Team for someone not in
-// the project, else an explicit choice, else the maker's saved default for new agents, else the default.
-func crewServerNewAgentInTeam(project, maker string, choice *bool, saved string) bool {
-	if !crewServerProjectMaker(project, maker) {
-		return false
-	}
-	if choice != nil {
-		return *choice
-	}
-	switch saved {
-	case crewShareOnlyMe:
-		return false
-	case crewTeamAudienceWholeTeam:
-		return true
-	}
-	return crewServerAgentsStartInTeam
+// crewServerNewAgentInTeam is how maker's new agent in an online project starts: Team in a Team project, its maker's
+// only in their own space, never Team for someone not in the project.
+func crewServerNewAgentInTeam(project, maker string) bool {
+	return crewServerProjectMaker(project, maker) && onlineProjectSpace(project) == onlineSpaceTeam
 }
 
 // crewServerProjectMaker says whether user works in the online project (an owner, co-owner, User or linked Team's
-// person): anyone who does makes agents there and shares their own with its Team switch, with no approval (owner,
-// 13 Dec, PLAT-746-2191).
+// person): anyone who does makes agents there, Team in a Team project (owner, 13 Dec, PLAT-746-2191; #7878).
 func crewServerProjectMaker(project, user string) bool {
 	if IsLocalMode() || project == "" || user == "" || !crewLivesOnServer(project) {
 		return false
@@ -70,11 +54,11 @@ type projectAgentBinding struct {
 	Title       string
 }
 
-// projectTeamAgents are the online project's Team agents by chat key, each on its maker's current chat in this
+// projectTeamAgents are a Team project's Team agents by chat key, each on its maker's current chat in this
 // project. A chat key held by two makers is left out rather than guessed.
 func projectTeamAgents(ctx context.Context, project string) map[string]projectAgentBinding {
 	rows := map[string]projectAgentBinding{}
-	if IsLocalMode() || project == "" || !crewLivesOnServer(project) {
+	if onlineProjectSpace(project) != onlineSpaceTeam {
 		return rows
 	}
 	t, ok := readCrewServerTeamCached(project)
@@ -83,7 +67,10 @@ func projectTeamAgents(ctx context.Context, project string) map[string]projectAg
 	}
 	seen := map[string]int{}
 	for _, a := range t.Agents {
-		if a.InTeam && strings.HasPrefix(a.ChatKey, project+codeChatSideMarker) {
+		if !strings.HasPrefix(a.ChatKey, project+codeChatSideMarker) {
+			continue
+		}
+		if onlineAgentInTeam(project, a.OwnerID, a.ChatKey, a.InTeam, true) {
 			seen[a.ChatKey]++
 		}
 	}
@@ -101,6 +88,9 @@ func projectTeamAgents(ctx context.Context, project string) map[string]projectAg
 
 // projectTeamAgentFor resolves one chat key of t to its Team agent's live conversation.
 func projectTeamAgentFor(ctx context.Context, t crewTeam, project, key string) (projectAgentBinding, bool) {
+	if onlineProjectSpace(project) != onlineSpaceTeam {
+		return projectAgentBinding{}, false
+	}
 	var reg crewTeamRegisteredAgent
 	found := 0
 	for _, a := range t.Agents {
@@ -166,8 +156,8 @@ var migrateProjectAgentsOnce sync.Once
 
 // migrateProjectAgentsToTeam is the one-off migration (owner, 13 Dec, PLAT-746-2191; delete once every server has
 // run it): each agent of the old project agents list (project-agents.json) becomes Team under the person its chat
-// is stored under, and, while online agents start Private, every other online agent becomes Private, since Team
-// now shares the whole conversation. The old list is kept as a plain backup and the migration runs once per server.
+// is stored under. Other online agents keep their saved value: in a Team project every agent is Team (#7878), so the
+// 13 Dec reset to Private is gone. The old list is kept as a plain backup and the migration runs once per server.
 func migrateProjectAgentsToTeam() {
 	if IsLocalMode() {
 		return
@@ -209,8 +199,7 @@ func migrateProjectAgentsOf(ctx context.Context, project string) {
 			return
 		}
 	}
-	shared, private := 0, 0
-	team := map[string]bool{}
+	shared := 0
 	for key, a := range listed {
 		_, id, err := crewServerEnsureOwnAgent(ctx, project, a.StorageUser, key)
 		if err == nil {
@@ -220,24 +209,8 @@ func migrateProjectAgentsOf(ctx context.Context, project string) {
 			log.Printf("[CREW_SHARED_AGENT] event=migration_agent_skipped project=%q chat=%q maker=%s reason=%q", project, key, logUsernameForUserID(a.StorageUser), err.Error())
 			continue
 		}
-		team[id] = true
 		shared++
 		log.Printf("[CREW_SHARED_AGENT] event=migrated_team project=%q agent=%s owner=%s", project, id, logUsernameForUserID(a.StorageUser))
-	}
-	if !crewServerAgentsStartInTeam {
-		if t, err := readCrewTeam(project); err == nil {
-			for id, a := range t.Agents {
-				if !a.InTeam || team[id] || !strings.HasPrefix(a.ChatKey, project+codeChatSideMarker) {
-					continue
-				}
-				if err := updateCrewTeamRegisteredAgent(project, a.OwnerID, id, func(r *crewTeamRegisteredAgent) { r.InTeam = false }); err != nil {
-					log.Printf("[CREW_SHARED_AGENT] event=migration_agent_skipped project=%q agent=%s owner=%s reason=%q", project, id, logUsernameForUserID(a.OwnerID), err.Error())
-					continue
-				}
-				private++
-				log.Printf("[CREW_SHARED_AGENT] event=migrated_private project=%q agent=%s name=%q owner=%s", project, id, a.Name, logUsernameForUserID(a.OwnerID))
-			}
-		}
 	}
 	if len(listed) > 0 {
 		backup := file + ".backup-" + time.Now().UTC().Format("20060102T150405Z")
@@ -245,9 +218,9 @@ func migrateProjectAgentsOf(ctx context.Context, project string) {
 			log.Printf("[CREW_SHARED_AGENT] event=migration_backup_failed project=%q reason=%q", project, err.Error())
 		}
 	}
-	if shared > 0 || private > 0 {
+	if shared > 0 {
 		publishCrewPanelChanged(project)
 		crewServerNotifyLinkedTeams(project)
 	}
-	log.Printf("[CREW_SHARED_AGENT] event=migrated project=%q listed=%d made_team=%d made_private=%d", project, len(listed), shared, private)
+	log.Printf("[CREW_SHARED_AGENT] event=migrated project=%q listed=%d made_team=%d", project, len(listed), shared)
 }

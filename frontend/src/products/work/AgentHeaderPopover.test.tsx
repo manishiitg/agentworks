@@ -64,7 +64,9 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS team')
   expect(host.textContent).not.toContain("First, tell teammates what it's for")
   await act(async () => root.render(<ShareAgentCard agent={{...agent,ask:{...agent.ask,can_change:false,fixed:'Keep one shared'}}} target={{project:'crew'}} projectId="crew" compact />))
-  for(const button of host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]')) expect(button.disabled).toBe(true)
+  // #7878: a fixed share (an online agent's project decides) shows the server's line, not a switch.
+  expect(host.querySelector('[role="radiogroup"][aria-label="Share with the team"]')).toBeNull()
+  expect(host.textContent).toContain('Keep one shared')
   expect(host.querySelector('[role="note"]')?.textContent).toBe('SERVER CURRENT CHOICES')
   await act(async () => root.render(<ShareAgentCard key="off" agent={{...agent,ask:{...agent.ask,on:false}}} target={{project:'crew'}} projectId="crew" compact />))
   await act(async () => openSharing().click())

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -446,28 +447,29 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	// change checked the row owner (project:<id>/<maker>) as an account; it is checked as the maker.
 	ctx := context.Background()
 	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, false); err != nil {
-		t.Fatalf("the maker could not set their online agent to Only me: %v", err)
+		t.Fatalf("asking for the value an older online agent already has (Private, waiting to move) failed: %v", err)
 	}
-	// Sharing all of one's agents at once and the default for new ones are the maker's own (owner, 26 Nov).
-	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "ann", "", crewTeamAudienceWholeTeam); err != nil || n != 0 {
-		t.Fatalf("a teammate's share-all changed another maker's agents: n=%d err=%v", n, err)
+	// #7878 (owner, 14 Dec): an online project with a Team is a Team project; its agents have no Team / Private
+	// switch, from the Team or the project.
+	var spaceRule errOnlineSpaceRule
+	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, true); !errors.As(err, &spaceRule) {
+		t.Fatalf("an online agent was switched to Team by hand: %v", err)
 	}
-	if _, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "carl", crewTeamAudienceWholeTeam, ""); err == nil {
-		t.Fatal("someone outside the Team and the project set how agents there start")
-	}
-	// #7509 (owner, 12 Dec): sharing needs no purpose or limits.
-	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "bob", crewTeamAudienceWholeTeam, crewTeamAudienceWholeTeam); err != nil || n != 1 {
-		t.Fatalf("share-all did not share the maker's agent: n=%d err=%v", n, err)
-	}
-	purpose, limits, share, cleared := "Builds the app", "Answer questions only.", crewShareTeam, ""
-	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, Purpose: &purpose, WhenOthersAsk: &limits, Share: &share}); err != nil {
-		t.Fatalf("sharing with a purpose and limits in the same change: %v", err)
+	purpose, limits, cleared := "Builds the app", "Answer questions only.", ""
+	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, Purpose: &purpose, WhenOthersAsk: &limits}); err != nil {
+		t.Fatalf("setting an online agent's purpose and limits: %v", err)
 	}
 	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, WhenOthersAsk: &cleared}); err != nil {
-		t.Fatalf("a Team agent's limits could not be cleared: %v", err)
+		t.Fatalf("an online agent's limits could not be cleared: %v", err)
 	}
-	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new chats start Team (owner, 12 Dec, #7509): only Only me is saved
-		t.Fatalf("share-all or the new-agent default was not saved: err=%v", err)
+	if saved, err := readCrewTeam("mac"); err != nil || saved.withProjectRecord(saved.Agents[id]).InTeam {
+		t.Fatalf("an older online agent read as Team: err=%v", err)
+	}
+	// A Team agent of the project (as a new agent there is registered) is Team for the Team's people.
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "srv", OwnerID: "bob", Agents: map[string]crewTeamRegisteredAgent{
+		srvID: {ID: srvID, OwnerID: "bob", Tab: "t1", ChatKey: team.Agents[id].ChatKey, Name: "Builder", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 	// Live 2 Dec: a teammate's Pair request on an online agent reached no one, as its maker (bob) is not in the Team.
 	// The maker sees it in their project and answers it on the Team; nobody else can.

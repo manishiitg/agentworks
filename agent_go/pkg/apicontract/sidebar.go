@@ -228,6 +228,8 @@ type SidebarAgent struct {
 type SidebarOnlineProject struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Space is "team" for a Team online project and "mine" for the person's own online space (#7878).
+	Space string `json:"space,omitempty"`
 }
 
 // AgentGroupEdit describes one mutation to a person's left-menu agent groups.

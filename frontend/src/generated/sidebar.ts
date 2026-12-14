@@ -68,6 +68,7 @@ export interface SidebarAgent {
 export interface SidebarOnlineProject {
   id: string;
   name: string;
+  space?: string;
 }
 export interface SidebarWorkContext {
   branch?: string;

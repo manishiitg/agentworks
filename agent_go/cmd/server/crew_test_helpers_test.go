@@ -95,6 +95,7 @@ func resetCrewOwnerCache() {
 	crewOwners.mu.Lock()
 	crewOwners.entries = map[string]crewOwnerEntry{}
 	crewOwners.mu.Unlock()
+	onlineProjectSpaces.Range(func(key, _ any) bool { onlineProjectSpaces.Delete(key); return true })
 }
 
 func materializeWorkspaceFixtureFile(t *testing.T, workspace *mockWorkspaceAPI, docs, logical string) {

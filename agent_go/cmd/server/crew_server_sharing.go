@@ -82,14 +82,10 @@ func crewServerProjectRule(project, maker, chatKey string) (inTeam bool, rule cr
 	return a.InTeam, a.Rule, true
 }
 
-// crewServerCoOwnerRule returns the effective rule for co-owners of a server project: the saved rule if registered,
-// else how an agent never switched starts (crewServerNewAgentInTeam), with no rule.
+// crewServerCoOwnerRule returns an online agent's one Team value (onlineAgentInTeam) and its saved rule.
 func crewServerCoOwnerRule(project, maker, chatKey string) (bool, crewTeamAgentRule) {
-	if inTeam, rule, registered := crewServerProjectRule(project, maker, chatKey); registered {
-		return inTeam, rule
-	}
-	t, _ := readCrewServerTeamCached(project)
-	return crewServerNewAgentInTeam(project, maker, nil, t.AgentDefaults[maker]), crewTeamAgentRule{}
+	inTeam, rule, registered := crewServerProjectRule(project, maker, chatKey)
+	return onlineAgentInTeam(project, maker, chatKey, inTeam, registered), rule
 }
 
 // crewServerCoOwnerAdmits says whether viewer (an active builder of project) may see/reach maker's agent chatKey.
@@ -125,8 +121,8 @@ func crewServerProjectSharedInLabel(project string) string {
 	return strings.Join(parts, " · ")
 }
 
-// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json with the online
-// new-agent default (crewServerNewAgentInTeam).
+// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json as a new online
+// agent starts (crewServerNewAgentInTeam: Team in a Team project).
 func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, name string) {
 	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
 		return
@@ -193,7 +189,10 @@ func crewServerEnsureOwnAgent(ctx context.Context, project, person, key string) 
 	if match == nil {
 		return t, "", errCrewTeamAgentNotYours
 	}
-	// An agent never switched is saved as it starts (crewServerNewAgentInTeam) before the requested change is applied.
+	// An older agent never saved stays its maker's only (onlineAgentInTeam: it waits to move to their own space,
+	// #7878); only an agent registered when it is made starts Team.
+	private := false
+	match.initialInTeam = &private
 	people := []crewTeamAgentsPerson{{UserID: person, Agents: []crewTeamAgent{*match}}}
 	if err := assignCrewTeamAgentIDsWithDefault(t, people, defaultKey); err != nil {
 		return t, "", err
@@ -241,14 +240,12 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	for _, a := range ownAgents {
 		reg, registered := t.registeredAgent(viewer, a.ChatKey)
 		id := a.ChatKey
-		// An agent never switched (an app publish or another path that did not register it) shows as it starts,
-		// the same as everywhere else that reads it (crewServerCoOwnerRule), not Team.
+		// The agent's one Team value follows its project (crewServerCoOwnerRule, #7878), registered or not.
 		inTeam, rule := crewServerCoOwnerRule(t.ProjectID, viewer, a.ChatKey)
 		if registered {
 			id = reg.ID
-			inTeam = reg.InTeam
-			rule = reg.Rule
 		}
+		space := onlineProjectSpace(t.ProjectID)
 		row := crewTeamTabAgent{
 			UserAvatarFields: avatarFieldsFor(viewer, t.ProjectID),
 			ID:               id,
@@ -263,7 +260,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Place:            apicontract.SidebarProjectLocationServer,
 			Online:           true,
 			Tab:              a.Tab,
-			CanChange:        true,
+			CanChange:        space == "",
+			Fixed:            onlineSpaceFixedLine(space, inTeam),
 			Address:          bridgeChatAddress(viewer, crewProfileID, t.ProjectID, a.ChatKey),
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    rule.WhenOthersAsk,

@@ -430,6 +430,9 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	if a.InTeam {
 		ask.Line = "Teammates can read " + a.Name + "'s chat and ask it for anything, as you would."
 	}
+	if !a.CanChange && a.Fixed != "" {
+		ask.Fixed = a.Fixed
+	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {
 	case !t.On && !serverSharing:

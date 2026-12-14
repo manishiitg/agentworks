@@ -1087,6 +1087,7 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
     lastMessageAt: chat.last_message_at,
     place: chat.machine_name || chat.online_project?.kind === 'ssh' ? 'ssh' : chat.online_project?.kind === 'mac' ? 'laptop' : chat.online_project ? 'server' : chat.chat_location === 'mac' ? 'mac' : undefined,
     placeLabel: chat.machine_name || chat.online_project?.machineName,
+    space: chat.online_project?.space,
     ownerId: chat.can_write === false ? (chat.tab_owner_id || 'teammate') : undefined,
     owner: chat.can_write === false ? (chat.tab_owner_name || 'Teammate') : undefined,
     sessionId: chat.session_id,

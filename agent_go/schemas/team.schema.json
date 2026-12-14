@@ -185,6 +185,9 @@
         "path": {
           "type": "string"
         },
+        "space": {
+          "type": "string"
+        },
         "team_shared": {
           "type": "boolean"
         },
@@ -1556,6 +1559,9 @@
           "type": "string"
         },
         "project_id": {
+          "type": "string"
+        },
+        "space": {
           "type": "string"
         }
       },

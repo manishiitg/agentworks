@@ -689,6 +689,8 @@ type TeamOnlineProject struct {
 	Name          string `json:"name"`
 	Line          string `json:"line"`
 	CanMakeAgents bool   `json:"can_make_agents,omitempty"`
+	// Space is "team" for a Team online project and "mine" for the person's own online space (#7878).
+	Space string `json:"space,omitempty"`
 }
 
 // TeamTabPresence describes whether a teammate's Mac is online.
@@ -895,6 +897,7 @@ type CrewDashboardsTabItem struct {
 	Title        string `json:"title"`
 	Path         string `json:"path"`
 	Workspace    string `json:"workspace,omitempty"`
+	Space        string `json:"space,omitempty"`
 	Kind         string `json:"kind" jsonschema:"enum=dashboard,enum=artifact,enum=motion"`
 	Line         string `json:"line"`
 	Who          string `json:"who"`

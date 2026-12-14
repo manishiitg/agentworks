@@ -10,7 +10,7 @@ import { useCompanyPageStore } from '../../products/work/company/companyPageStor
 import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
 import { startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 
-type Row = { removableId?: string; key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean }
+type Row = { removableId?: string; key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean; space?: string }
 
 const INLINE_DASHBOARD_LIMIT = 5
 
@@ -54,7 +54,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       if (!team.connection || !team.localProject) return []
       const lists = await loadSidebarDashboardsTab(team)
       const out: Row[] = []
-      for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion' })
+      for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
       return out
     }).catch(() => [] as Row[])
     void Promise.allSettled([
@@ -100,7 +100,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
         {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
-        <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection ?? connection}/>
+        <span className="truncate">{row.title}</span><SidebarPlace connection={row.connection ?? connection} space={row.space}/>
       </button>)}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
         <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>

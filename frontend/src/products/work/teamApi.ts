@@ -879,7 +879,7 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
       if (row.can_write === false || !online.can_make_agents) continue
       registerRemoteSession(row.session_id, connection)
       out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
-        online_project: { id: online.project_id, name: online.name, connection: connection } })
+        online_project: { id: online.project_id, name: online.name, connection: connection, space: online.space } })
     }
   }
   return out
@@ -1024,5 +1024,5 @@ export function teamSearch(
 }
 
 export function crewSidebarWorkflows(target: TeamTarget) {
-  return teamRequest<Array<{id: string; title: string; workspacePath: string; projectId: string}>>(teamBaseTarget(target), '/workflows-tab')
+  return teamRequest<Array<{id: string; title: string; workspacePath: string; projectId: string; space?: string}>>(teamBaseTarget(target), '/workflows-tab')
 }

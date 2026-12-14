@@ -232,7 +232,8 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // Team page (owner, 18 Nov mock, #3084): one line per agent with its switch; the settings open from the row, one line
   // each. The Team menu shows the preview inline.
   const rowLine = agent.line || ''
-  const shareChoice = ask && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
+  // An online agent has no switch: the server's fixed line says how its project shares it (#7878).
+  const shareChoice = ask && (ask.can_change || !ask.fixed) && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{bare ? 'Who can ask this agent?' : ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className={`flex overflow-hidden rounded-lg border border-border ${bare ? "" : "w-full"}`}>
       {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.share === option.value ? 'true' : undefined} aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
