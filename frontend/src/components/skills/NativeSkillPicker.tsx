@@ -17,17 +17,24 @@ export function useNativeSkillCatalog(workspace: string | undefined, session: st
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
+  const generation = useRef(0)
   useEffect(() => {
-    let cancelled = false
-    if (!enabled || !workspace || !session) return
+    const current = ++generation.current
+    if (!enabled || !workspace || !session) { setLoaded(''); setLoading(false); return }
     setLoading(true); setError(''); setLoaded('')
     skillsApi.invocation(workspace,session,provider).then(value => {
-      if (!cancelled) { setCatalog(value); setLoaded(scope) }
-    }).catch(() => { if (!cancelled) { setCatalog(EMPTY); setLoaded(scope); setError('Skills are unavailable for this chat. Refresh or remove the selection before trying again.') } })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
+      if (current === generation.current) { setCatalog(value); setLoaded(scope) }
+    }).catch(() => { if (current === generation.current) { setCatalog(EMPTY); setLoaded(scope); setError('Skills are unavailable for this chat. Refresh or remove the selection before trying again.') } })
+      .finally(() => { if (current === generation.current) setLoading(false) })
+    return () => { generation.current++ }
   },[scope,workspace,session,provider,enabled,revision])
-  return { catalog: loaded === scope ? catalog : EMPTY, error: loaded === scope ? error : '', loading,
+  const saveShortcut = async (shortcut: string, id: string) => {
+    if (!workspace || !session) throw new Error('Open a chat first.')
+    const current = generation.current
+    const result = await skillsApi.shortcut(workspace, session, provider, shortcut, id)
+    if (current === generation.current) setCatalog(result)
+  }
+  return { scope, ready: loaded === scope, saveShortcut, catalog: loaded === scope ? catalog : EMPTY, error: loaded === scope ? error : '', loading,
     refresh: () => setRevision(value => value + 1) }
 }
 

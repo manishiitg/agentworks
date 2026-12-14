@@ -35,3 +35,8 @@ it('drops the old binding on token edits and replaces rather than stacking comma
     inputText: '/review-1 topic', inlineSkillName: 'review-1', requestedSkillId: 'plugin:1',
   })
 })
+
+it('finds the original shortcut even when the plugin has a collision alias', () => {
+  const aliased = { ...skills[0], name: 'p-12345678-check', shortcut: 'check' }
+  expect(slashSkills([aliased], 'check')).toEqual([aliased])
+})

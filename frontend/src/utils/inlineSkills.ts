@@ -5,7 +5,7 @@ export function slashSkills(skills: readonly NativeSkillChoice[], search: string
   const query = search.trim().toLowerCase()
   return skills.filter(skill => {
     const name = skill.name.toLowerCase()
-    return name.startsWith(query) || name.slice(name.lastIndexOf(':') + 1).startsWith(query)
+    return skill.shortcut?.toLowerCase().startsWith(query) || name.startsWith(query) || name.slice(name.lastIndexOf(':') + 1).startsWith(query)
   }).sort((a, b) => Number(b.id.startsWith('plugin:')) - Number(a.id.startsWith('plugin:'))
     || a.source.localeCompare(b.source) || a.name.localeCompare(b.name))
 }
