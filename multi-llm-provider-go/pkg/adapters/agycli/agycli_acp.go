@@ -54,6 +54,11 @@ func SendAgyACPInput(ctx context.Context, owner, message string) error {
 	return acpcli.SteerTurn(ctx, owner, agyACPAgent, message)
 }
 
+// CancelAgyACPTurn interrupts a chat's running `agy acp` turn via ACP session/cancel.
+func CancelAgyACPTurn(owner string) error {
+	return acpcli.CancelAgentTurn(owner, agyACPAgent)
+}
+
 // AgyACPSessionCanFork reports whether owner runs `agy acp` in a release that advertises session/fork (agy 1.5.23+).
 func AgyACPSessionCanFork(owner string) bool { return acpcli.AgentSessionCanFork(owner, agyACPAgent) }
 

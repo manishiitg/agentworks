@@ -134,7 +134,10 @@ func SendMuseInteractiveInput(ctx context.Context, ownerSessionID, message strin
 // pooled TUI.
 func SendMuseInteractiveControlKey(ctx context.Context, ownerSessionID, key string) error {
 	if MuseMSPSessionActive(ownerSessionID) {
-		// A serve chat has no screen: Esc and Ctrl-C mean stop the turn.
+		// A serve chat has no screen: only Esc and Ctrl-C mean stop the turn.
+		if key != "Escape" && key != "C-c" {
+			return fmt.Errorf("Muse serve only supports interruption (want Escape|C-c)")
+		}
 		return InterruptMuseMSP(ctx, ownerSessionID)
 	}
 	tmuxName, ok := musePersistentTmuxForOwner(ownerSessionID)

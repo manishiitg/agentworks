@@ -2660,27 +2660,26 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
-    // With an empty input, route prompt/menu keys into the coding-agent pane.
-    // Do not gate this on isStreaming/canSteer: a completed agent turn can leave
-    // its interactive tmux process alive and waiting for keyboard input.
-    const liveCliKey = liveTerminalControlKey(e, queryToSubmit, Boolean(requestedSkillId) || chatFileContext.length > 0 || Boolean(uploadingFiles?.tabId === activeTabId && uploadingFiles.files.length))
-    if (liveCliKey && supportsLiveCodingAgentInput && tabSessionId) {
-      e.preventDefault()
-      void sendLiveCodingAgentControlKey(liveCliKey, { showToast: false }).then((delivered) => {
-        // Escape retains its old non-tmux cancellation fallback while a turn is
-        // streaming. Other navigation keys have no meaningful chat fallback.
-        if (liveCliKey === 'Escape') {
-          if (!delivered && isStreaming) handleStopTurn()
-          else if (delivered && (isStreaming || isTurnInFlight)) restoreEarlyCancelDraft()
-        }
-      })
-      return
+    // Plain Escape while a foreground turn is running stops the turn through the
+    // same path as the Stop button (across every CLI transport and API provider),
+    // pausing native goals, cancelling the backend turn, and restoring an early-
+    // cancelled draft into the composer before any reply or tool starts.
+    if (e.key === 'Escape' && isPlainPickerKey(e.nativeEvent)) {
+      if (micStateRef.current === 'recording') return
+      if (foregroundTurnActive || isStreaming) {
+        e.preventDefault()
+        handleStopTurn()
+        return
+      }
     }
 
-    // Non-tmux/API providers retain the previous Escape behavior.
-    if (e.key === 'Escape' && isStreaming) {
+    // With an empty input, route prompt/menu keys (ArrowUp/ArrowDown/Enter) into
+    // a legacy tmux pane. Escape is handled above only when a turn is running so
+    // idle ACP/SDK/RPC chats do not receive stray Escape control requests.
+    const liveCliKey = liveTerminalControlKey(e, queryToSubmit, Boolean(requestedSkillId) || chatFileContext.length > 0 || Boolean(uploadingFiles?.tabId === activeTabId && uploadingFiles.files.length))
+    if (liveCliKey && liveCliKey !== 'Escape' && supportsLiveCodingAgentInput && tabSessionId) {
       e.preventDefault()
-      handleStopTurn()
+      void sendLiveCodingAgentControlKey(liveCliKey, { showToast: false })
       return
     }
 
@@ -2726,7 +2725,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         textarea.selectionStart = textarea.selectionEnd = start + 1
       }, 0)
     }
-  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, isStreaming, isTurnInFlight, handleStopTurn, restoreEarlyCancelDraft, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
+  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, foregroundTurnActive, isStreaming, isTurnInFlight, handleStopTurn, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
 
   const routeSubmitRef = useRef(routeSubmit)
   routeSubmitRef.current = routeSubmit

@@ -173,6 +173,28 @@ func TestACPCancelEndsTurnAsCancelled(t *testing.T) {
 	}
 }
 
+// CancelAgentTurn interrupts a running ACP turn through the same session/cancel
+// path as caller context cancellation, and refuses once the turn is idle.
+func TestACPCancelAgentTurnInterruptsRunningTurn(t *testing.T) {
+	var cancelErr error
+	cancelled := false
+	run := runReplay(t, context.Background(), "cancel", "grok", func(c llmtypes.StreamChunk) {
+		if !cancelled && c.Type == llmtypes.StreamChunkTypeContent {
+			cancelled = true
+			cancelErr = CancelAgentTurn("chat-cancel", "grok")
+		}
+	})
+	if cancelErr != nil {
+		t.Fatalf("CancelAgentTurn err = %v, want nil", cancelErr)
+	}
+	if !errors.Is(run.err, context.Canceled) {
+		t.Fatalf("turn err = %v, want context.Canceled", run.err)
+	}
+	if err := CancelAgentTurn("chat-cancel", "grok"); err == nil {
+		t.Fatal("CancelAgentTurn on idle session returned nil, want error")
+	}
+}
+
 // Permission requests follow the chat's native tools mode, like the other
 // coding agents: Full tools allow at once; otherwise the person is asked and
 // an unanswered request never allows.

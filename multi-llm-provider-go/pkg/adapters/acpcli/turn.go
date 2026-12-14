@@ -161,6 +161,16 @@ type promptResult struct {
 
 // turn sends one prompt and streams the agent's updates until it answers.
 func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnswers, planTurn bool, emit func(llmtypes.StreamChunk), images turnImages) (turnResp *llmtypes.ContentResponse, turnErr error) {
+	ctx, cancelTurn := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.cancelTurn = cancelTurn
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.cancelTurn = nil
+		s.mu.Unlock()
+		cancelTurn()
+	}()
 	sessionID := s.currentSessionID()
 	meta := map[string]any{"acp_agent": s.agent.ID, s.agent.metaKey("session_id"): sessionID, s.agent.metaKey("stream_source"): "acp"}
 	events := s.listen()

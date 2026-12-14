@@ -141,8 +141,9 @@ type session struct {
 	listener      chan message
 	release       func()
 	// steer takes messages for the running turn (nil when none takes them); steerDone closes when that turn ends.
-	steer     chan steerRequest
-	steerDone chan struct{}
+	steer      chan steerRequest
+	steerDone  chan struct{}
+	cancelTurn context.CancelFunc
 }
 
 var sessions = struct {
@@ -222,6 +223,25 @@ func MarkAgentSessionCompacted(owner, agentID string) bool {
 	s.instructions.Compacted()
 	log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s event=instructions_compacted", owner, agentID, s.currentSessionID())
 	return true
+}
+
+// CancelAgentTurn cancels the running ACP turn for owner/agentID via the turn's
+// own context, which sends session/cancel and cleans up pending questions.
+func CancelAgentTurn(owner, agentID string) error {
+	sessions.Lock()
+	s := sessions.m[owner]
+	sessions.Unlock()
+	if s == nil || s.agent.ID != agentID {
+		return fmt.Errorf("no active %s ACP session for owner %q", agentID, owner)
+	}
+	s.mu.Lock()
+	cancel := s.cancelTurn
+	s.mu.Unlock()
+	if cancel == nil {
+		return fmt.Errorf("no running %s ACP turn for owner %q", agentID, owner)
+	}
+	cancel()
+	return nil
 }
 
 // CloseAgentSessions ends every chat's process that runs this agent.
