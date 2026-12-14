@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { folderConnection, registerRemoteProject, setRemoteActivePaneProject, unregisterRemoteProject } from '../../utils/remoteSessions'
+import { reportClientEvent } from '../../services/clientEvents'
 import { crewDashboardsTab } from '../../products/work/teamApi'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 
@@ -65,6 +66,9 @@ it('does not present failed apps as empty or keep apps from a previous account',
     vi.mocked(crewDashboardsTab).mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
     await act(async () => render('two'))
     await act(async () => expand())
+    expect(reportClientEvent).toHaveBeenCalledWith('project_menu_listed', expect.objectContaining({
+      project: 'other', submission: 'machine', conversation: 'other', detail: expect.stringContaining('reason=network'),
+    }))
     expect(host.textContent).not.toContain('machine')
     expect(host.textContent).not.toContain('Add a new app')
     await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click())

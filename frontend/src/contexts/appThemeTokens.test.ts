@@ -6,6 +6,10 @@ import { defaultAppearance } from '../stores/appearanceTheme'
 import { changedLineRanges, themeViolations } from '../../scripts/check-theme-contract.mjs'
 import { appearanceControlCSS } from './appearanceControls'
 
+// happy-dom serves module URLs over HTTP. Read the actual sidebar styles
+// from the frontend test root rather than passing a browser URL to Node.
+const materialsCss = readFileSync('src/components/appearance/appearanceMaterials.css', 'utf8')
+
 it('keeps action labels legible on light custom accents and propagates shared control colours', () => {
   const theme = defaultAppearance()
   theme.colors.dark = { accent: '#aaffdd', foreground: '#ddeeff', border: '#112233' }
@@ -142,7 +146,6 @@ it('projects responsive chat styles and density without leaving the previous the
 
 // #5658: sticky right-panel headers keep their bg-background surface under backdrop themes so scrolled content never bleeds behind them.
 it('excludes sticky headers from backdrop .bg-background transparency override', () => {
-  const materialsCss = readFileSync(new URL('../components/appearance/appearanceMaterials.css', import.meta.url), 'utf8')
   const backdropRule = materialsCss.split('\n').find(line => line.includes('[data-app-main] :is(.bg-background'))
   expect(backdropRule).toBeDefined()
   expect(backdropRule).toContain(':not(:where(.sticky,')
@@ -185,10 +188,9 @@ it('keeps native row sizing for normal density and exposes --aw-message-fg for p
 // #7210: left menu must have one visible sidebar surface (bg-surface-sidebar on [data-theme-surface="sidebar"])
 // with no opaque inner <aside aria-label="Projects"> override or double-stacked backdrop alpha.
 it('keeps the left sidebar on a single theme surface without opaque inner overrides', () => {
-  const materialsCss = readFileSync(new URL('../components/appearance/appearanceMaterials.css', import.meta.url), 'utf8')
-  const indexCss = readFileSync(new URL('../index.css', import.meta.url), 'utf8')
-  const appSidebar = readFileSync(new URL('../components/workspace/AppSidebar.tsx', import.meta.url), 'utf8')
-  const chatsSidebar = readFileSync(new URL('../components/workspace/WorkspaceChatsSidebar.tsx', import.meta.url), 'utf8')
+  const indexCss = readFileSync('src/index.css', 'utf8')
+  const appSidebar = readFileSync('src/components/workspace/AppSidebar.tsx', 'utf8')
+  const chatsSidebar = readFileSync('src/components/workspace/WorkspaceChatsSidebar.tsx', 'utf8')
 
   expect(materialsCss).not.toContain('[data-app-sidebar] aside')
   expect(materialsCss).toContain(':where(html[data-appearance-backdrop] [data-theme-surface="sidebar"])')
@@ -203,7 +205,7 @@ it('keeps the left sidebar on a single theme surface without opaque inner overri
 // #7511: the shared backdrop used to assign main and sidebar the same z-index.
 // DOM order then put the chat above every sidebar flyout, regardless of its own z-index.
 it('reserves the shell stack for app UI and excludes floating controls from transparency', () => {
-  const css = readFileSync(new URL('../components/appearance/appearanceMaterials.css', import.meta.url), 'utf8')
+  const css = materialsCss
   expect(css).toMatch(/\[data-app-shell\] > \[data-app-main\]\s*\{\s*z-index: auto !important;/)
   expect(css).toMatch(/\[data-app-shell\] > \[data-app-sidebar\]\s*\{\s*z-index: 40 !important;/)
   expect(css).not.toMatch(/html\[data-appearance-[\w-]+\] \[data-app-(?:main|sidebar)\]\s*\{[^}]*z-index/)

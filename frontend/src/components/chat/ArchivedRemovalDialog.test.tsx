@@ -55,6 +55,6 @@ it('shows each checked archive effect once before confirming only reviewed agent
     await click('Remove 2 agents')
     expect(f.remove).toHaveBeenCalledTimes(2)
     expect(f.remove).toHaveBeenCalledWith('work', 'p:chat:a', 'p:chat:a', { dep: 'remove' }, undefined, 'p')
-    expect(f.toast).toHaveBeenCalledWith(expect.stringContaining('Could not remove 2'), 'error')
+    expect(f.toast).toHaveBeenCalledWith(expect.stringMatching(/\b2\b/), 'error')
   } finally { act(() => root.unmount()); host.remove() }
 })

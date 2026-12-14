@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import * as desktop from '../../utils/desktopConnection'
+import * as reader from './sidebarChats'
 import { SidebarThreadsView } from './SidebarThreadsView'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 import { clearSideChatListCache } from '../../products/work/sideChatListCache'
@@ -271,18 +273,51 @@ it('keeps only admitted threads on a partial refresh and never reuses them for a
 it('does not relist unchanged projects on reorder, addition or another project’s notice', async () => {
   const spy = vi.spyOn(agentApi, 'listAgentProfileSideChats').mockResolvedValue([])
   const root = createRoot(document.createElement('div'))
+  const counts = () => {
+    const reads: Record<string, number> = {}
+    for (const [, id] of spy.mock.calls) if (id) reads[id] = (reads[id] ?? 0) + 1
+    return reads
+  }
   const show = (...ids: string[]) => root.render(<SidebarThreadsView projects={ids.map(id => ({ id, name: id }))} scope="one" />)
   try {
     await act(async () => show('a', 'b'))
     clearSideChatListCache() // prove no reads, even outside the fresh window
     await act(async () => show('b', 'a'))
     await act(async () => show('b', 'a', 'c'))
-    expect(spy.mock.calls.map(call => call[1])).toEqual(['a', 'b', 'c'])
+    expect(counts()).toEqual({ a: 1, b: 1, c: 1 })
     await act(async () => f.scoped!(new Set(['b', 'elsewhere'])))
-    expect(spy.mock.calls.map(call => call[1])).toEqual(['a', 'b', 'c', 'b'])
+    expect(counts()).toEqual({ a: 1, b: 2, c: 1 })
     expect(reportClientEvent).toHaveBeenCalledWith('project_menu_listed', {
       detail: expect.stringMatching(/^lists_before=3,after=1,ms=\d+$/),
     })
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+it('keeps a pin on its connection across activation, never on a same-ID thread or another account', async () => {
+  let active = 'local'
+  vi.spyOn(desktop, 'getRawActiveWorkspaceId').mockImplementation(() => active)
+  vi.spyOn(reader, 'sidebarChats').mockImplementation(async (_project, connection) => [{
+    can_write: true, conversation_key: 'shared', pinned: true, name: connection ?? active, session_id: 'same',
+  }])
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const show = (scope: string) => root.render(<SidebarThreadsView scope={scope} projects={
+    ['local', 'online'].map(id => ({ id: 'shared', name: 'Shared', connection: id === active ? undefined : { id } }))
+  } />)
+  const pinned = () => host.querySelectorAll('button[aria-pressed="true"]')
+  try {
+    await act(async () => show('one'))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Pin online"]')!.click())
+    active = 'online'
+    await act(async () => show('one'))
+    expect(pinned()).toHaveLength(1)
+    expect(pinned()[0].parentElement?.textContent).toContain('online')
+    await act(async () => show('two'))
+    expect(pinned()).toHaveLength(0)
+    await act(async () => show('one'))
+    expect(pinned()).toHaveLength(1)
   } finally {
     await act(async () => root.unmount())
   }

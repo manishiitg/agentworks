@@ -1,3 +1,4 @@
+import { sidebarCode, sidebarEvent } from './sidebarEvent'
 import { useMemo, useState } from 'react'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { connectedWorkOwner } from '../../stores/useProjectMenuHistoryStore'
@@ -35,7 +36,7 @@ export function useProjectDisclosure(section: Exclude<Section, 'folds'>, project
   const open = value === 'open'
   function toggle() {
     save(open ? 'closed' : 'open')
-    console.info('[SIDEBAR] event=disclosure_changed', { project, connection, section, open: !open })
+    sidebarEvent(`disclosure=${section},open=${!open}`, project, connection)
   }
   return { open, toggle, explicitlyClosed: value === 'closed' }
 }
@@ -59,7 +60,9 @@ export function useFolds(project: string, scope: SidebarPreferenceScope) {
     const next = new Set(folded)
     if (!next.delete(key)) next.add(key)
     save(JSON.stringify([...next]))
-    console.info('[SIDEBAR] event=fold_changed', { project, connection, group: key.startsWith('group:'), folded: next.has(key) })
+    const group = key.startsWith('group:')
+    const id = group ? sidebarCode(key) : key.slice('agent:'.length)
+    sidebarEvent(`fold=${group ? 'group' : 'agent'},folded=${next.has(key)}`, project, connection, id)
   }
   return { isFolded: (key: string) => folded.has(key), toggleFold: toggle, unfold: (key: string) => { if (folded.has(key)) toggle(key) } }
 }

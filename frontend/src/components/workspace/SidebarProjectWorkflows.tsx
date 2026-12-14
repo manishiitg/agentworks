@@ -1,4 +1,4 @@
-import { useSidebarIdentity, SidebarListNotice, useSidebarList, useSidebarSectionKey, type SidebarSectionProps } from './sidebarData'
+import { useSidebarIdentity, bindLinkedTarget, SidebarListNotice, useSidebarList, useSidebarSectionKey, type SidebarSectionProps } from './sidebarData'
 import { crewSidebarWorkflows, crewTerminalTarget } from '../../products/work/teamApi'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
@@ -236,12 +236,12 @@ function ProjectWorkflows({ projectId, connection, preferences }: SidebarSection
   const current = useProjectWorkflowPage(state => state.page)
   const selected = (row: SidebarWorkflowRow) => current?.projectId === (row.projectId ?? projectId)
     && current.connection === row.connection && current.workflowId === row.id
-  const online = useSidebarList<SidebarWorkflowRow>(projectId, 'workflows-linked', !connection && open ? refresh : null, async bind => {
+  const online = useSidebarList<SidebarWorkflowRow>(projectId, preferences.connection, 'workflows-linked', !connection && open ? refresh : null, async bind => {
     const team = await crewTerminalTarget(projectId)
-    if (!team.connection || !team.localProject || team.sshConnection || !bind(team.connection, team.project)) return []
+    if (!bindLinkedTarget(team, bind)) return []
     return (await crewSidebarWorkflows(team)).map(row => ({ ...row, connection: team.connection }))
   }, sameWorkflowRows)
-  const own = useSidebarList<SidebarWorkflowRow>(projectId, 'workflows', refresh, async () => {
+  const own = useSidebarList<SidebarWorkflowRow>(projectId, preferences.connection, 'workflows', refresh, async () => {
     const config = connection ? { params: { crew_id: projectId }, connection } : { params: { crew_id: projectId } }
     const res = await api.get<{ executables?: CrewExecutable[] }>('/api/crew-executables', config)
     return (res.data?.executables ?? []).map(item => ({

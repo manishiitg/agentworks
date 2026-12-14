@@ -1,3 +1,4 @@
+import { sidebarCode, sidebarEvent } from './sidebarEvent'
 import { sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
@@ -119,9 +120,12 @@ export function useSidebarInventory(account: string, projects: SidebarProject[],
     if (remoteVisit && historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, remoteVisit)
   }, [historyScope, remoteVisit])
   const recentKeys = recentRows.map(keyFor).join(',')
+  const latest = recentRows[0]
   useEffect(() => {
-    if (!directory && !captureMode) console.info('[LEFT_MENU] event=recent_projects', { projects: recentKeys, pinned: pinnedRows.length })
-  }, [directory, captureMode, recentKeys, pinnedRows.length])
+    if (!directory && !captureMode && historyScope) {
+      sidebarEvent(`recent=${recentRows.length},pinned=${pinnedRows.length},order=${sidebarCode(recentKeys)}`, latest?.id, latest?.connection.id)
+    }
+  }, [directory, captureMode, historyScope, recentKeys, recentRows.length, pinnedRows.length, latest?.id, latest?.connection.id])
   const pinnedKeys = new Set(pinned ?? [])
 
   return {

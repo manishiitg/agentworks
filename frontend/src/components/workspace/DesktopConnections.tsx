@@ -398,9 +398,9 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
   const [list, setList] = useState<SidebarList<AgentProfileSideChat>>(() => reading())
   const [team, setTeam] = useState<SidebarList<AgentProfileSideChat>>(() => reading())
   const { chats, lists } = useMemo(() => sidebarAgentLists(list, team), [list, team])
-  useSidebarFailureLog(projectId, 'teammates', team)
+  useSidebarFailureLog(projectId, 'teammates', team, connectionId)
   const failed = list.state === 'failed' || list.state === 'revoked'
-  useSidebarFailureLog(projectId, 'agents', list)
+  useSidebarFailureLog(projectId, 'agents', list, connectionId)
   const liveProjectId = useCrewAgentsStore(state => state.projectId)
   const restoringTabs = useCrewAgentsStore(state => state.restoringTabs)
   const userId = useAuthStore(state => state.user?.id ?? 'local')

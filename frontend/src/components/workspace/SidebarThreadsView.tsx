@@ -1,3 +1,4 @@
+import { sidebarEvent } from './sidebarEvent'
 import { reportClientEvent } from '../../services/clientEvents'
 import { sidebarStatus } from '../../products/work/sidebarRead'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -170,7 +171,7 @@ function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
         if ((lastFailure.current.get(key) ?? '') !== reason) {
           if (reason) lastFailure.current.set(key, reason)
           else lastFailure.current.delete(key)
-          reportClientEvent('project_menu_listed', { project: id, detail: reason ? `threads=failed,reason=${reason}` : 'threads=recovered' })
+          sidebarEvent(reason ? `threads=failed,reason=${reason}` : 'threads=recovered', id, connection ?? active, id)
         }
         setLoaded(previous => ({ ...previous, [key]: update(previous[key]) }))
         if (--remaining === 0) measure()
@@ -217,15 +218,16 @@ function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
 
   const threads = useMemo<ThreadItem[]>(() => {
     const sessionById = new Map(sessions.map(session => [session.session_id, session]))
+    const active = getRawActiveWorkspaceId()
     const list: ThreadItem[] = []
     for (const project of projects) {
       const connection = project.connection?.id
-      const here = !connection || connection === getRawActiveWorkspaceId()
+      const here = !connection || connection === active
       const rows = loaded[sourceKey(project)]?.rows ?? []
       const byKey = new Map(rows.map(chat => [chat.conversation_key, chat]))
       for (const chat of rows) {
         if (chat.can_write === false) continue
-        const id = here ? `${project.id}:${chat.conversation_key}` : JSON.stringify([connection, project.id, chat.conversation_key])
+        const id = JSON.stringify([connection ?? active, project.id, chat.conversation_key])
         const session = here && chat.session_id ? sessionById.get(chat.session_id) : undefined
         const status: ThreadStatus = session && runtimeNeedsUserInput(session)
           ? 'waiting'
