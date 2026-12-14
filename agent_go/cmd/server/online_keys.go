@@ -1,14 +1,19 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Moving a chat online carries what it used on the Mac (owner, 14 Dec, #8025): the Mac project's selected Vault keys,
@@ -42,7 +47,15 @@ type continueOnlineCarry struct {
 	GitHub bool   `json:"github"`
 	SSH    int    `json:"ssh_keys"`
 	Keys   int    `json:"keys"`
+	Apps   int    `json:"apps"`
 	Line   string `json:"line"`
+}
+
+// onlineAppItem is one app (MCP tools) the Mac chat used: the request that adds it to the online project's vault. A
+// key app carries its key in memory for that one call; a sign-in app carries no token (#8053).
+type onlineAppItem struct {
+	name string
+	in   vaultMoveRequest
 }
 
 // sshKeySecretName is the Vault name for an SSH key file: id_ed25519 -> SSH_KEY_ID_ED25519.
@@ -146,9 +159,100 @@ func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string
 	return ""
 }
 
+// continueOnlineAppItems is every Vault app the Mac project uses (its selected apps on this Mac), ready to add to the
+// online project. Apps that run as commands on the Mac are not Vault apps and stay; a custom sign-in app stays too.
+// Keys are read only when withKeys (the move itself); the card only counts.
+func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID string, plan *continueOnlinePlan, withKeys bool) []onlineAppItem {
+	inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot)
+	if err != nil {
+		return nil
+	}
+	out, seen := []onlineAppItem{}, map[string]bool{}
+	for _, group := range inv.Vaults {
+		for _, item := range group.Items {
+			if item.Kind != "mcp" || !item.Selected || seen[item.ID] || !vaultConnectionID.MatchString(item.ID) {
+				continue
+			}
+			seen[item.ID] = true
+			conn, err := vaultSavedConnection(ctx, item.ID)
+			if err != nil || strings.TrimSpace(conn.UpstreamURL) == "" {
+				continue
+			}
+			name := firstNonEmptyTrimmed(conn.Label, conn.Provider, item.Name)
+			in := vaultMoveRequest{Label: conn.Label, UpstreamURL: conn.UpstreamURL, CrewID: plan.ProjectID}
+			switch {
+			case conn.OAuthServer != "" && isCustomVaultOAuthServer(conn.OAuthServer):
+				log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=skipped reason=custom_sign_in", plan.ProjectID, logUsernameForUserID(userID), name)
+				continue
+			case conn.OAuthServer != "":
+				in.OAuthServer = conn.OAuthServer
+			case withKeys:
+				if _, ok := vaultMoveKey(ctx, userID, item.ID, conn, &in); !ok {
+					log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=skipped reason=key_unreadable", plan.ProjectID, logUsernameForUserID(userID), name)
+					continue
+				}
+			}
+			out = append(out, onlineAppItem{name: name, in: in})
+		}
+	}
+	return out
+}
+
+// continueOnlineCarryApps adds each app to the online project's vault through the server's import (signed-in Mac
+// connection). An app already there counts as moved. It returns how many moved and the names that did not.
+func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem) (int, []string) {
+	saved, failed := 0, []string{}
+	for _, app := range apps {
+		app.in.CrewID = plan.ProjectID
+		outcome, reason := "ok", ""
+		status, answer := postOnlineAppImport(ctx, userID, plan.conn, app.in)
+		switch {
+		case status == http.StatusOK && answer.NeedsSignIn:
+			reason = "needs_sign_in"
+			saved++
+		case status == http.StatusOK || status == http.StatusConflict:
+			saved++
+		default:
+			outcome, reason = "failed", firstNonEmptyTrimmed(answer.Error, fmt.Sprintf("status %d", status))
+			failed = append(failed, app.name)
+		}
+		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=%s reason=%q", plan.ProjectID, logUsernameForUserID(userID), app.name, outcome, reason)
+	}
+	return saved, failed
+}
+
+type onlineAppImportAnswer struct {
+	ID          string `json:"id"`
+	Error       string `json:"error"`
+	NeedsSignIn bool   `json:"needs_sign_in"`
+}
+
+func postOnlineAppImport(ctx context.Context, owner string, c desktopConnection, in vaultMoveRequest) (int, onlineAppImportAnswer) {
+	var answer onlineAppImportAnswer
+	body, _ := json.Marshal(in)
+	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, strings.TrimRight(c.Server, "/")+"/api/vault/me/connections/import", bytes.NewReader(body))
+	if err != nil {
+		answer.Error = "connect to the server again"
+		return http.StatusBadRequest, answer
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := crewTeamHTTPClient(callCtx).Do(req)
+	if err != nil {
+		answer.Error = "the server can't be reached"
+		return http.StatusBadGateway, answer
+	}
+	defer resp.Body.Close()
+	_ = saveRenewedDesktopToken(owner, c, resp.Header.Get("X-Renewed-Token"))
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer)
+	return resp.StatusCode, answer
+}
+
 // carrySummary counts items for the card's plain line.
-func carrySummary(items []onlineKeyItem) *continueOnlineCarry {
-	out := &continueOnlineCarry{}
+func carrySummary(items []onlineKeyItem, apps int) *continueOnlineCarry {
+	out := &continueOnlineCarry{Apps: apps}
 	for _, item := range items {
 		switch {
 		case item.kind == "github":
@@ -168,6 +272,9 @@ func carrySummary(items []onlineKeyItem) *continueOnlineCarry {
 	}
 	if out.Keys > 0 {
 		parts = append(parts, continueOnlineCount(out.Keys, "key"))
+	}
+	if out.Apps > 0 {
+		parts = append(parts, continueOnlineCount(out.Apps, "tool"))
 	}
 	if len(parts) == 0 {
 		return nil

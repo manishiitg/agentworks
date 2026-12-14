@@ -160,6 +160,8 @@ type continueOnlineDone struct {
 	ChatID       string `json:"chat_id"`
 	Reply        string `json:"reply,omitempty"`
 	StillWorking bool   `json:"still_working,omitempty"`
+	// Address is the online agent's message address: the Mac chat's sibling (#8053).
+	Address string `json:"address,omitempty"`
 	// FollowUp is the message for the Mac agent when the online agent asked for something.
 	FollowUp string `json:"follow_up,omitempty"`
 }
@@ -244,7 +246,7 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	} else {
 		api.continueOnlineFetchCheck(ctx, userID, plan)
 		// The GitHub login moves with the chat, so the online agent can fetch a private repository (#8025).
-		if plan.Carry = carrySummary(api.continueOnlineKeyItems(ctx, userID, plan)); plan.Carry != nil && plan.Carry.GitHub {
+		if plan.Carry = carrySummary(api.continueOnlineKeyItems(ctx, userID, plan), len(api.continueOnlineAppItems(ctx, userID, plan, false))); plan.Carry != nil && plan.Carry.GitHub {
 			for i := range plan.Repos {
 				if plan.Repos[i].Fetch == "needs_key" || plan.Repos[i].Fetch == "unknown" {
 					plan.Repos[i].Fetch = "ok"
@@ -938,13 +940,50 @@ func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, sessi
 }
 
 type continueOnlineReply struct {
-	ChatID       string `json:"chat_id"`
-	Name         string `json:"name"`
+	ChatID string `json:"chat_id"`
+	Name   string `json:"name"`
+	// Address is the online agent's Team message address, so its Mac chat can reach its sibling (#8053).
+	Address      string `json:"address,omitempty"`
 	Reply        string `json:"reply"`
 	StillWorking bool   `json:"still_working"`
 }
 
+// continueOnlineSiblings links a continued chat with the Mac chat it came from (#8053, owner: "siblings so that they
+// are not dependent on each other, but they can still talk to each other"). It returns the online agent's note line
+// naming its Mac chat and that chat's message address, and the online agent's own address for the Mac side. Never a
+// worker link: neither chat waits for or reports to the other.
+func continueOnlineSiblings(project, team, maker, onlineKey, sourceKey, sourceName string) (string, string) {
+	macAddress, onlineAddress, macName := "", "", sourceName
+	if t, err := readCrewTeamReadOnly(team); err == nil && sourceKey != "" {
+		if a, ok := t.registeredAgent(maker, sourceKey); ok {
+			macAddress, macName = crewTeamAgentBridgeAddress(a.OwnerID, a.ID), firstNonEmptyTrimmed(a.Name, sourceName)
+		}
+	}
+	if reg, ok := crewTeamProjectRecordAgent(project, maker, onlineKey); ok {
+		onlineAddress = crewTeamAgentAddress(project, reg.ID)
+	}
+	outcome := "ok"
+	switch {
+	case macAddress == "":
+		outcome = "no_mac_address"
+	case onlineAddress == "":
+		outcome = "no_online_address"
+	}
+	log.Printf("[ONLINE_SIBLING] event=linked mac_chat=%s online_chat=%s project=%s maker=%s outcome=%s", sourceKey, onlineKey, project, maker, outcome)
+	line := fmt.Sprintf("\n\nYour sibling is the Mac chat %q: it keeps running on its own, and you are not its worker.", macName)
+	if macAddress != "" {
+		line += " Message it at " + macAddress + " for a handover."
+	}
+	return line, onlineAddress
+}
+
 func continueOnlineReplyOut(out map[string]any, reply continueOnlineReply, server string) map[string]any {
+	defer func() {
+		if reply.Address != "" {
+			out["online_agent_address"] = reply.Address
+			out["next"] = fmt.Sprint(out["next"]) + " The online agent is this chat's sibling, not its worker: it runs on its own; message it at " + reply.Address + " for a handover."
+		}
+	}()
 	switch {
 	case reply.StillWorking:
 		out["online_agent"] = "still checking; its answer will be in its own chat"
@@ -1134,6 +1173,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	key := project + codeChatSideMarker + chatID
+	onlineAddress := ""
 	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(claims.UserID))
 	if err != nil {
 		log.Printf("[CONTINUE_ONLINE] event=handoff_failed team=%s actor=%s project=%s chat=%s reason=%q", team, actor, project, chatID, err)
@@ -1161,7 +1201,13 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		if team == "" {
 			note = "Continued from your own Mac chat. Only the recent conversation text came with it. Use this machine’s project and selected accounts. Files, scheduled jobs and Watchers stayed where they were."
 		}
-		// A continuation runs independently. The return path keeps SourceKey in its own metadata.
+		if team != "" {
+			var macLine string
+			macLine, onlineAddress = continueOnlineSiblings(project, team, claims.UserID, key, strings.TrimSpace(in.SourceKey), firstNonEmptyTrimmed(in.Source, "the Mac chat"))
+			note += macLine
+		}
+		// A continuation runs independently: a sibling of its Mac chat, never its worker. The return path keeps
+		// SourceKey in its own metadata.
 		change := chatContextChange{ForkNote: &note, ContinuedFromMac: team != ""}
 		if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, change, claims.UserID); err != nil {
 			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed reason=%q", team, project, chatID, err)
@@ -1189,7 +1235,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 		answer <- reply
 	}()
-	out := continueOnlineReply{ChatID: chatID, Name: name}
+	out := continueOnlineReply{ChatID: chatID, Name: name, Address: onlineAddress}
 	select {
 	case out.Reply = <-answer:
 		if runes := []rune(out.Reply); len(runes) > continueOnlineReplyMaxChars {

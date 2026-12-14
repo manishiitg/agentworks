@@ -532,6 +532,16 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			}
 			finish(n, text)
 		}
+		// The apps (MCP tools) it used move too (#8053): a key app with its key, a sign-in app for one sign-in online.
+		if apps := api.continueOnlineAppItems(ctx, userID, plan, true); len(apps) > 0 {
+			n := step("Moving " + continueOnlineCount(len(apps), "tool"))
+			saved, failed := api.continueOnlineCarryApps(ctx, userID, plan, apps)
+			text := "Moved " + continueOnlineCount(saved, "tool")
+			if len(failed) > 0 {
+				text += "; not moved: " + strings.Join(failed, ", ")
+			}
+			finish(n, text)
+		}
 	}
 	// Do not let a destination ignore an explicit account choice.
 	if plan.model != nil {
@@ -626,7 +636,10 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	if stopped() {
 		return
 	}
-	done := &continueOnlineDone{Project: plan.ProjectID, ProjectName: plan.ProjectName, Agent: reply.Name, ChatID: reply.ChatID, Reply: reply.Reply, StillWorking: reply.StillWorking}
+	done := &continueOnlineDone{Project: plan.ProjectID, ProjectName: plan.ProjectName, Agent: reply.Name, ChatID: reply.ChatID, Reply: reply.Reply, StillWorking: reply.StillWorking, Address: reply.Address}
+	if !plan.Machine {
+		markContinuedOnlineSibling(ctx, userID, plan.sourceKey, reply)
+	}
 	text := "Online agent started"
 	switch {
 	case reply.StillWorking:
@@ -640,4 +653,26 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	update(func() { plan.Done, plan.Status = done, "moved" })
 	finish(n, text)
 	log.Printf("[CONTINUE_ONLINE] event=move_finished project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d still_working=%t follow_up=%t", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems), reply.StillWorking, done.FollowUp != "")
+}
+
+// markContinuedOnlineSibling gives the Mac chat its one note line about the online agent it continued as, and the
+// left menu's "Continued online as" line (#8053). Siblings: neither chat is the other's worker.
+func markContinuedOnlineSibling(ctx context.Context, userID, sourceKey string, reply continueOnlineReply) {
+	sourceKey, name := strings.TrimSpace(sourceKey), firstNonEmptyTrimmed(reply.Name, "the online agent")
+	if sourceKey == "" {
+		log.Printf("[ONLINE_SIBLING] event=linked mac_chat= online_chat=%s side=mac outcome=no_mac_chat", reply.ChatID)
+		return
+	}
+	note := fmt.Sprintf("This chat continued online as its sibling %q: it runs on its own, and is not your worker.", name)
+	if reply.Address != "" {
+		note += " Message it at " + reply.Address + " for a handover."
+	}
+	change := chatContextChange{ForkNote: &note, ContinuedOnlineAs: &name}
+	outcome := "ok"
+	if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, userID, crewProfileID, sourceKey, change, userID); err != nil {
+		outcome = "save_failed"
+	} else if reply.Address == "" {
+		outcome = "no_online_address"
+	}
+	log.Printf("[ONLINE_SIBLING] event=linked mac_chat=%s online_chat=%s side=mac outcome=%s", sourceKey, reply.ChatID, outcome)
 }

@@ -39,6 +39,7 @@ export interface SidebarAgent {
   chat_location?: SidebarChatLocation;
   connection_id?: string;
   continued_from_mac?: string;
+  continued_online?: string;
   conversation_id?: string;
   conversation_key: string;
   examples?: string[];

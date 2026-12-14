@@ -235,9 +235,13 @@ const sshIncludeDir = "/etc/ssh/ssh_config.d"
 // nobody's and every ssh stopped with "Bad owner or permissions". The folder gets a tmpfs the user owns, holding
 // copies of the same files (symlinks followed), so ssh reads the same settings. Nothing changes on the host.
 // It never stops the command: a failure is one line on stderr and ssh then fails as it did before.
+//
+// Keys carried with a chat moved online (#8053) are added here as one more setting naming them, so plain ssh uses
+// them as git over SSH does.
 func rehomeSSHIncludes(dir string) {
+	carried := carriedSSHConfig(os.Getenv("HOME"))
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) == 0 {
+	if err != nil || len(entries) == 0 && carried == "" {
 		return
 	}
 	copies := map[string][]byte{}
@@ -255,6 +259,11 @@ func rehomeSSHIncludes(dir string) {
 	for name, data := range copies {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
 			fmt.Fprintf(os.Stderr, "agentworks sandbox: ssh setting %s could not be copied (%v)\n", name, err)
+		}
+	}
+	if carried != "" {
+		if err := os.WriteFile(filepath.Join(dir, carriedKeysConfigName), []byte(carried), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "agentworks sandbox: carried ssh keys could not be named (%v)\n", err)
 		}
 	}
 }

@@ -194,7 +194,9 @@ type SidebarWorkFileSet struct {
 // GET/POST /api/agent-profiles/{id}/side-chats.
 type SidebarAgent struct {
 	ContinuedFromMac string `json:"continued_from_mac,omitempty"`
-	TeamNewInTeam    *bool  `json:"team_new_in_team,omitempty"`
+	// ContinuedOnline names the online agent this Mac chat continued as: siblings, not a worker (#8053).
+	ContinuedOnline string `json:"continued_online,omitempty"`
+	TeamNewInTeam   *bool  `json:"team_new_in_team,omitempty"`
 	SidebarMessagePreview
 	WorkContext     *SidebarWorkContext  `json:"work_context,omitempty"`
 	WorkFiles       []SidebarWorkFileSet `json:"work_files,omitempty"`
