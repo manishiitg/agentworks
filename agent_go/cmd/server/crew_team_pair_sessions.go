@@ -16,12 +16,11 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Pair work (#5108, owner 30 Nov): a temporary live session that the chat's owner starts
-// with chosen teammate(s) or Everyone on the Team, and stops manually (or auto-stops after
-// 2 hours of no messages). Completely separate from Share: works even on Only-me / Private
-// chats, and stopping Pair immediately reverts access to the chat's Share setting.
+// Pair (#5108, owner 30 Nov; #7998, owner 14 Dec): a live session that the chat's owner starts with chosen
+// teammate(s) or Everyone on the Team. It stays open until someone stops it; there is no idle time limit. A Team agent
+// needs no Pair: every teammate can type into it (teamWrites). Pair is how a person is let into a Private chat, and
+// stopping it reverts access to the chat's Team / Private setting.
 const (
-	crewTeamPairIdleTimeout    = 2 * time.Hour
 	crewTeamPairRequestTTL     = 30 * time.Minute
 	crewTeamPairRequestMaxNote = 240
 	crewTeamPairTouchDebounce  = time.Minute
@@ -41,7 +40,6 @@ type crewTeamPairSession struct {
 	OwnerID        string    `json:"owner_id"`
 	Scope          string    `json:"scope"`               // "chosen" or "whole_team"
 	People         []string  `json:"people,omitempty"`    // Team member user IDs when Scope == "chosen"
-	KeepOpen       bool      `json:"keep_open,omitempty"` // No 2h idle auto-stop; stays open until stopped
 	JoinedBy       []string  `json:"joined_by,omitempty"` // Teammate user IDs who accepted/joined this Pair session
 	StartedAt      time.Time `json:"started_at"`
 	LastActivityAt time.Time `json:"last_activity_at"`
@@ -77,21 +75,7 @@ func (p crewTeamPairSession) active(now time.Time) bool {
 	if p.Scope != crewTeamAudienceWholeTeam && len(p.People) == 0 {
 		return false
 	}
-	last := p.lastActivity()
-	if last.IsZero() {
-		return false
-	}
-	if p.KeepOpen {
-		return true
-	}
-	return now.Sub(last) < crewTeamPairIdleTimeout
-}
-
-func (p crewTeamPairSession) expiresAt() time.Time {
-	if p.KeepOpen {
-		return time.Time{}
-	}
-	return p.lastActivity().Add(crewTeamPairIdleTimeout)
+	return !p.lastActivity().IsZero()
 }
 
 func (p crewTeamPairSession) allows(t crewTeam, viewer string, now time.Time) bool {
@@ -129,6 +113,25 @@ func (t crewTeam) activePairForAgent(agentID string, now time.Time) (crewTeamPai
 	return p, true
 }
 
+// teamWrites is the Team rule for typing (#7998, owner 14 Dec): an agent shared with the Team lets every teammate
+// type into its chat, with no Pair. Its owner (or, for an online project's agent, its maker) uses their own box.
+func (t crewTeam) teamWrites(a crewTeamRegisteredAgent, viewer string) bool {
+	viewer = strings.TrimSpace(viewer)
+	if !a.InTeam || a.Kind == "terminal" || viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
+		return false
+	}
+	return crewPairViewerInScope(t, viewer)
+}
+
+// canWrite: viewer may type into agentID's chat, because the agent is Team or because they have a Pair on it.
+func (t crewTeam) canWrite(agentID, viewer string, now time.Time) bool {
+	if a, ok := t.Agents[agentID]; ok && t.teamWrites(a, viewer) {
+		return true
+	}
+	return t.pairAllows(agentID, viewer, now)
+}
+
+// pairAllows is a Pair session alone (a Private chat's invited people); canWrite adds the Team rule.
 func (t crewTeam) pairAllows(agentID, viewer string, now time.Time) bool {
 	p, ok := t.activePairForAgent(agentID, now)
 	if !ok {
@@ -262,19 +265,13 @@ func (t crewTeam) pairViewForViewer(agentID, viewer string, now time.Time) *crew
 		}
 	}
 	viewer = strings.TrimSpace(viewer)
-	expiresAt := ""
-	if !p.KeepOpen {
-		expiresAt = p.expiresAt().UTC().Format(time.RFC3339)
-	}
 	return &crewTeamTabPair{
 		Active:         true,
 		Scope:          apicontract.TeamPairScope(scope),
 		People:         people,
-		KeepOpen:       p.KeepOpen,
 		Joined:         viewer != "" && viewer != p.OwnerID && slices.Contains(p.JoinedBy, viewer),
 		StartedAt:      p.StartedAt.UTC().Format(time.RFC3339),
 		LastActivityAt: p.lastActivity().UTC().Format(time.RFC3339),
-		ExpiresAt:      expiresAt,
 	}
 }
 
@@ -552,6 +549,11 @@ func joinCrewTeamPairSession(ctx context.Context, project, viewer, agentKey stri
 		}
 		p, ok := t.activePairForAgent(agentID, now)
 		if !ok || !p.allows(*t, viewer, now) {
+			// A Team agent has nothing to join: every teammate types into it already (#7998).
+			if a, registered := t.Agents[agentID]; registered && t.teamWrites(a, viewer) {
+				resolvedID = agentID
+				return false, nil
+			}
 			return false, errCrewPairNotVisible
 		}
 		resolvedID = agentID
@@ -573,7 +575,7 @@ func joinCrewTeamPairSession(ctx context.Context, project, viewer, agentKey stri
 
 // setCrewTeamPairSession starts, updates, or stops a standalone Pair session on one of the
 // caller's own agents. Never modifies Share (InTeam / Rule).
-func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, action, scope string, people []string, keepOpen *bool) (crewTeam, string, *crewTeamTabPair, error) {
+func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, action, scope string, people []string) (crewTeam, string, *crewTeamTabPair, error) {
 	action = strings.TrimSpace(strings.ToLower(action))
 	if action == "" {
 		action = "start"
@@ -638,22 +640,16 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 			}
 			prev, had := t.activePairForAgent(agentID, now)
 			startedAt := now
-			keep := false
 			var joinedBy []string
 			if had {
 				startedAt = prev.StartedAt
-				keep = prev.KeepOpen
 				joinedBy = filterJoinedBy(prev.JoinedBy, s, list)
-			}
-			if keepOpen != nil {
-				keep = *keepOpen
 			}
 			t.Pairs[agentID] = crewTeamPairSession{
 				AgentID:        agentID,
 				OwnerID:        owner,
 				Scope:          s,
 				People:         list,
-				KeepOpen:       keep,
 				JoinedBy:       joinedBy,
 				StartedAt:      startedAt,
 				LastActivityAt: now,
@@ -667,7 +663,7 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 				kept = append(kept, req)
 			}
 			t.PairRequests = kept
-			log.Printf("[CREW_PAIR] project=%s event=pair_start agent=%s owner=%s scope=%s people=%d keep_open=%t", project, agentID, logUsernameForUserID(owner), s, len(list), keep)
+			log.Printf("[CREW_PAIR] project=%s event=pair_start agent=%s owner=%s scope=%s people=%d", project, agentID, logUsernameForUserID(owner), s, len(list))
 
 		case "add":
 			addList, err := sanitizePairPeople(*t, owner, people)
@@ -680,16 +676,11 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 			prev, had := t.activePairForAgent(agentID, now)
 			merged := []string{}
 			startedAt := now
-			keep := false
 			var joinedBy []string
 			if had {
 				startedAt = prev.StartedAt
-				keep = prev.KeepOpen
 				joinedBy = prev.JoinedBy
 				merged = append(merged, prev.People...)
-			}
-			if keepOpen != nil {
-				keep = *keepOpen
 			}
 			for _, id := range addList {
 				if !slices.Contains(merged, id) {
@@ -701,7 +692,6 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 				OwnerID:        owner,
 				Scope:          crewTeamAudienceChosen,
 				People:         merged,
-				KeepOpen:       keep,
 				JoinedBy:       filterJoinedBy(joinedBy, crewTeamAudienceChosen, merged),
 				StartedAt:      startedAt,
 				LastActivityAt: now,
@@ -714,7 +704,7 @@ func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, actio
 				kept = append(kept, req)
 			}
 			t.PairRequests = kept
-			log.Printf("[CREW_PAIR] project=%s event=pair_add agent=%s owner=%s people=%d keep_open=%t", project, agentID, logUsernameForUserID(owner), len(merged), keep)
+			log.Printf("[CREW_PAIR] project=%s event=pair_add agent=%s owner=%s people=%d", project, agentID, logUsernameForUserID(owner), len(merged))
 
 		case "remove":
 			prev, had := t.activePairForAgent(agentID, now)
@@ -948,7 +938,6 @@ func (api *StreamingAPI) handleCrewTeamPair(w http.ResponseWriter, r *http.Reque
 		Action   string   `json:"action"`
 		Scope    string   `json:"scope"`
 		People   []string `json:"people"`
-		KeepOpen *bool    `json:"keep_open,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&in); err != nil {
 		externalError(w, http.StatusBadRequest, "invalid_json", "Send a valid Pair request.")
@@ -967,7 +956,7 @@ func (api *StreamingAPI) handleCrewTeamPair(w http.ResponseWriter, r *http.Reque
 	if strings.EqualFold(strings.TrimSpace(in.Action), "join") {
 		_, agentID, pair, err = joinCrewTeamPairSession(r.Context(), project, claims.UserID, key)
 	} else {
-		_, agentID, pair, err = setCrewTeamPairSession(r.Context(), project, claims.UserID, key, in.Action, in.Scope, in.People, in.KeepOpen)
+		_, agentID, pair, err = setCrewTeamPairSession(r.Context(), project, claims.UserID, key, in.Action, in.Scope, in.People)
 	}
 	if err != nil {
 		status := http.StatusBadRequest

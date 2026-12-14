@@ -230,7 +230,7 @@ const CrewReferencePicker = lazy(() => import('../../components/CrewReferencePic
 const NativeSkillPicker = lazy(() => import('../../components/skills/NativeSkillPicker'))
 const EMPTY_PAIR_SKILLS: NativeSkillCatalog = { skills: [], provider: '', prepared: false, supported: false, message: '' }
 const noActiveOption = () => {}
-const PAIR_ENDED_CODES = new Set(['pair_ended_private', 'pair_ended_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
+const PAIR_ENDED_CODES = new Set(['pair_ended_private', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
 
 /** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
  * the durable team_pair event so useChatStore.reconcileDurableUserEchoes swaps it cleanly with zero duplicates. */

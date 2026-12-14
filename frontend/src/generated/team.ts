@@ -333,9 +333,7 @@ export interface TeamOverlap {
 }
 export interface TeamPairState {
   active: boolean;
-  expires_at?: string;
   joined?: boolean;
-  keep_open?: boolean;
   last_activity_at?: string;
   people?: TeamAudiencePerson[];
   scope: TeamPairScope;
@@ -501,7 +499,6 @@ export interface TeamLiveAgent {
   overlaps?: TeamOverlap[];
   owner_id: string;
   pair?: TeamPairState;
-  pair_expires_at?: string;
   pair_names?: string[];
   pair_scope?: string;
   person: string;

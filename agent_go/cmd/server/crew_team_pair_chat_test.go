@@ -152,16 +152,16 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 			t.Fatal(step.action)
 		}
 	}
-	// Shared agent without active Pair refused for direct write with pair_ended_shared.
-	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 403 || code != "pair_ended_shared" {
-		t.Fatalf("expected non-paired shared agent refused, got %d %s", status, code)
+	// A Team agent takes a teammate's messages with no Pair (#7998, owner 14 Dec).
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 0 {
+		t.Fatalf("expected a teammate admitted to a Team agent without Pair, got %d %s", status, code)
 	}
 	// Terminal agent refused.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-term"); status != 403 || code != "pair_unsupported" {
 		t.Fatalf("expected terminal agent refused, got %d %s", status, code)
 	}
 	// Pair actions (owner, 7 Dec): stopping the turn or answering a card uses the same admission as Pair send, so a
-	// reader of a shared chat without a Pair is refused, and a pairing teammate reaches the chat (not started yet here).
+	// teammate on a Team agent and a pairing teammate both reach the chat (not started yet here).
 	pairAction := func(uid, body string) *httptest.ResponseRecorder {
 		r := reqAs(uid, uid, false)
 		r = mux.SetURLVars(httptest.NewRequest(http.MethodPost, "/api/crew-teams/pair-proj/pair-action", strings.NewReader(body)).WithContext(r.Context()), map[string]string{"project": "pair-proj"})
@@ -169,16 +169,16 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		(&StreamingAPI{}).handleCrewTeamPairAction(rec, r)
 		return rec
 	}
-	if rec := pairAction("priya", `{"agent_id":"team-agent-full","action":"stop"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "pair_ended_shared") {
-		t.Fatalf("expected reader without Pair refused stop, got %d %s", rec.Code, rec.Body.String())
+	if rec := pairAction("priya", `{"agent_id":"team-agent-full","action":"stop"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expected a teammate on a Team agent admitted to stop, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := pairAction("priya", `{"agent_id":"team-agent-pair","action":"stop"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("expected pairing teammate admitted to stop, got %d %s", rec.Code, rec.Body.String())
 	}
 	// Running sub-agents and background commands (#6280): stopping one and reading the list use the same admission, and
 	// the list never offers the teammate the owner's remove (×) or a sub-agent's own conversation.
-	if rec := pairAction("priya", `{"agent_id":"team-agent-full","action":"stop_task","task":"claude-task:t1"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "pair_ended_shared") {
-		t.Fatalf("expected reader without Pair refused task stop, got %d %s", rec.Code, rec.Body.String())
+	if rec := pairAction("priya", `{"agent_id":"team-agent-full","action":"stop_task","task":"claude-task:t1"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expected a teammate on a Team agent admitted to stop a task, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := pairAction("priya", `{"agent_id":"team-agent-pair","action":"stop_task","task":"claude-task:t1"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("expected pairing teammate admitted to stop a task, got %d %s", rec.Code, rec.Body.String())
@@ -248,8 +248,8 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		t.Fatalf("unexpected remaining pair queue rows: %+v", rows)
 	}
 
-	// Live monitor projection (#4952, #4968): exposes CanPairWrite + Online + WatchKey to chosen teammates and to the
-	// owner's own row (for the owner hosting pill), never Full chat, terminal agents, or non-chosen members.
+	// Live monitor projection (#4952, #4968, #7998): CanPairWrite + Online + WatchKey for chosen teammates of a Private
+	// chat's Pair and for every teammate on a Team agent; the owner's own row only for the hosting pill; never terminals.
 	people := []crewTeamAgentsPerson{
 		{
 			UserID: "owner", Name: "Alex", Owner: true, Active: true,
@@ -275,8 +275,8 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if !byID["team-agent-pair"].CanPairWrite || !byID["team-agent-pair"].Online || byID["team-agent-pair"].WatchKey != "pair-proj:chat:helper" {
 		t.Fatalf("chosen teammate should see joinable pair agent in live monitor, got %+v", byID["team-agent-pair"])
 	}
-	if byID["team-agent-full"].CanPairWrite || byID["team-agent-term"].CanPairWrite {
-		t.Fatalf("Full chat and terminal agents must not be joinable: full=%+v term=%+v", byID["team-agent-full"], byID["team-agent-term"])
+	if !byID["team-agent-full"].CanPairWrite || byID["team-agent-term"].CanPairWrite {
+		t.Fatalf("a Team agent takes teammates' messages, a terminal agent never: full=%+v term=%+v", byID["team-agent-full"], byID["team-agent-term"])
 	}
 	liveOwner := crewTeamLiveFrom(t.Context(), team, people, "owner", nil)
 	ownerByID := map[string]crewTeamLiveAgent{}
@@ -293,8 +293,8 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true},
 	})
 	for _, r := range append(liveSam.Agents, liveSam.Idle...) {
-		if r.CanPairWrite {
-			t.Fatalf("non-chosen teammate must not see CanPairWrite, got %+v", r)
+		if r.CanPairWrite != (r.ID == "team-agent-full") {
+			t.Fatalf("Sam types into the Team agent only, never the Private chat paired with Priya, got %+v", r)
 		}
 	}
 }
@@ -390,7 +390,7 @@ func TestCrewTeamPairChatAttributionStampsWithClientMessageID(t *testing.T) {
 
 // Protects #5108 standalone Pair session rules: pairing on an Only-me private chat admits only chosen teammate(s)
 // without changing Share, immediately revokes on stop or 2h idle expiry, and handles teammate Ask to pair requests.
-func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
+func TestCrewTeamPairSessionsPrivateAndRequests(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -490,18 +490,18 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 	if !crewTeamTabListsPaired(team, "priya", "team-agent-priv", now) || crewTeamTabListsPaired(team, "sam", "team-agent-priv", now) {
 		t.Fatal("the Team tab must list the paired private chat for Priya only")
 	}
-	// 2-hour idle expiry immediately revokes access.
+	// A Pair has no time limit (#7998, owner 14 Dec): a month without messages still lets Priya in.
 	if _, err := updateCrewTeam("pair-priv", func(cur *crewTeam) (bool, error) {
 		p := cur.Pairs["team-agent-priv"]
-		p.StartedAt = now.Add(-3 * time.Hour)
-		p.LastActivityAt = now.Add(-crewTeamPairIdleTimeout - time.Minute)
+		p.StartedAt = now.Add(-31 * 24 * time.Hour)
+		p.LastActivityAt = now.Add(-30 * 24 * time.Hour)
 		cur.Pairs["team-agent-priv"] = p
 		return true, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, status, code, _ := admitCrewPairChat(reqAs("priya"), "pair-priv", "team-agent-priv"); status != 403 || code != "pair_ended_private" {
-		t.Fatalf("expected 2h idle expiry to revoke Priya with pair_ended_private, got %d %s", status, code)
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya"), "pair-priv", "team-agent-priv"); status != 0 {
+		t.Fatalf("expected an idle Pair to stay open, got %d %s", status, code)
 	}
 
 	// Teammate Ask to pair: refused on Only-me private agent, allowed on shared agent, and owner approve starts Pair.
@@ -527,9 +527,8 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 	}
 }
 
-// Regression test (#6031): KeepOpen disables the 2-hour idle auto-stop and omits expires_at,
-// while JoinedBy persists per-teammate acceptance on the server and resets on stop/restart.
-func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
+// Regression test (#6031): JoinedBy persists per-teammate acceptance on the server and resets on stop/restart.
+func TestCrewTeamPairJoinedState(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
@@ -557,7 +556,6 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 				ChatKey: "pair-keep:chat:dev",
 				Name:    "Dev agent",
 				Place:   "server",
-				InTeam:  true,
 				Rule:    crewTeamAgentRule{},
 			},
 		},
@@ -566,18 +564,12 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keepTrue := true
-	saved, _, view, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceChosen, []string{"priya"}, &keepTrue)
-	if err != nil || view == nil || !view.KeepOpen || view.ExpiresAt != "" {
-		t.Fatalf("expected KeepOpen pair with empty expires_at, got err=%v view=%+v", err, view)
+	saved, _, view, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceChosen, []string{"priya"})
+	if err != nil || view == nil || !view.Active {
+		t.Fatalf("expected an open Pair, got err=%v view=%+v", err, view)
 	}
-	// Session stays active well past the 2-hour idle timeout when KeepOpen is true.
-	future := now.Add(crewTeamPairIdleTimeout + 24*time.Hour)
-	if !saved.pairAllows("team-agent-1", "priya", future) {
-		t.Fatalf("expected KeepOpen pair to remain active past 2h idle timeout")
-	}
-	if v := saved.pairViewForViewer("team-agent-1", "priya", future); v == nil || !v.KeepOpen || v.ExpiresAt != "" || v.Joined {
-		t.Fatalf("expected unjoined KeepOpen view for priya, got %+v", v)
+	if v := saved.pairViewForViewer("team-agent-1", "priya", now.Add(30*24*time.Hour)); v == nil || v.Joined {
+		t.Fatalf("expected an unjoined Pair view for priya, got %+v", v)
 	}
 
 	// Non-paired teammate cannot mark joined; paired teammate Priya can.
@@ -588,11 +580,10 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 	if err != nil || joinedView == nil || !joinedView.Joined {
 		t.Fatalf("expected priya join recorded, got err=%v view=%+v", err, joinedView)
 	}
-	// Owner updating scope/keep_open preserves Priya's joined state while Sam stays unjoined.
-	keepFalse := false
-	saved, _, updatedView, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceWholeTeam, nil, &keepFalse)
-	if err != nil || updatedView == nil || updatedView.KeepOpen || updatedView.ExpiresAt == "" {
-		t.Fatalf("expected switching KeepOpen off to restore expires_at, got err=%v view=%+v", err, updatedView)
+	// Owner updating the scope preserves Priya's joined state while Sam stays unjoined.
+	saved, _, updatedView, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceWholeTeam, nil)
+	if err != nil || updatedView == nil {
+		t.Fatalf("expected the scope update, got err=%v view=%+v", err, updatedView)
 	}
 	if v := saved.pairViewForViewer("team-agent-1", "priya", now); v == nil || !v.Joined {
 		t.Fatalf("expected priya to remain joined after owner update, got %+v", v)
@@ -602,10 +593,10 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 	}
 
 	// Stopping and starting a new Pair session clears JoinedBy so teammates get a fresh invite.
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "stop", "", nil, nil); err != nil {
+	if _, _, _, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "stop", "", nil); err != nil {
 		t.Fatalf("stop failed: %v", err)
 	}
-	saved, _, _, err = setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceWholeTeam, nil, nil)
+	saved, _, _, err = setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceWholeTeam, nil)
 	if err != nil {
 		t.Fatalf("restart failed: %v", err)
 	}
@@ -773,7 +764,7 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		},
 		AgentDefaults: map[string]string{"owner": crewShareOnlyMe},
 		Pairs: map[string]crewTeamPairSession{
-			"team-agent-lip": {AgentID: "team-agent-lip", OwnerID: "owner", Scope: crewTeamAudienceChosen, People: []string{"priya"}, KeepOpen: true, StartedAt: now, LastActivityAt: now},
+			"team-agent-lip": {AgentID: "team-agent-lip", OwnerID: "owner", Scope: crewTeamAudienceChosen, People: []string{"priya"}, StartedAt: now, LastActivityAt: now},
 		},
 	}
 	if err := writeCrewTeamAgentFixture(project); err != nil {
@@ -801,8 +792,9 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	if _, _, view, err := joinCrewTeamPairSession(t.Context(), "mac-team", "priya", "team-agent-linked"); err != nil || view == nil || !view.Joined {
 		t.Fatalf("joining from the linked Team must record the join on the project's Pair, got view=%+v err=%v", view, err)
 	}
-	if _, _, _, err := joinCrewTeamPairSession(t.Context(), "mac-team", "sam", "team-agent-linked"); err == nil {
-		t.Fatal("someone outside the Pair joined it from the linked Team")
+	// The chat is Team, so Sam types into it with no Pair: there is nothing to join and no Pair view (#7998).
+	if _, _, view, err := joinCrewTeamPairSession(t.Context(), "mac-team", "sam", "team-agent-linked"); err != nil || view != nil {
+		t.Fatalf("a teammate on a Team agent needs no Pair join, got view=%+v err=%v", view, err)
 	}
 	// #6102: the project's own record decides every online agent row the Team reads. An Only me chat there is not
 	// shared through the Team's stale copy, and a shared one stays shared.
@@ -820,7 +812,7 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	// the project for the picked person, and for nobody else.
 	if _, err := updateCrewTeam("mac-team", func(t *crewTeam) (bool, error) {
 		t.Pairs = map[string]crewTeamPairSession{
-			"team-agent-stale": {AgentID: "team-agent-stale", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Scope: crewTeamAudienceChosen, People: []string{"sam"}, KeepOpen: true, StartedAt: now, LastActivityAt: now},
+			"team-agent-stale": {AgentID: "team-agent-stale", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Scope: crewTeamAudienceChosen, People: []string{"sam"}, StartedAt: now, LastActivityAt: now},
 		}
 		return true, nil
 	}); err != nil {
