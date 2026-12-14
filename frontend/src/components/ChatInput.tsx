@@ -56,7 +56,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 import FileSelectionDialog from './FileSelectionDialog'
 import CommandSelectionDialog from './CommandSelectionDialog'
 import { useShowSkillsInSlashMenu } from '../hooks/useShowSkillsInSlashMenu'
-import { isDollarSkillQuery, skillShortcutRow, skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from '../utils/inlineSkills'
+import { typedSkillDraft, isDollarSkillQuery, skillShortcutRow, skillArguments, skillDraft, skillSuggestions, slashToken, needsShortcutCatalog } from '../utils/inlineSkills'
 import { PluginShortcut } from './skills/PluginShortcut'
 import NativeSkillPicker, { useNativeSkillCatalog } from './skills/NativeSkillPicker'
 import { isOwnAppearanceChat } from '../utils/agentPurposeDraft'
@@ -1748,10 +1748,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }
   useEffect(() => {
     const selection = chosen ?? exactSkill
-    if (showCommandDialog || requestedSkillId || !typedShortcut || !selection || selection.id === builtinID || choosingShortcut || shortcutError) return
+    if (requestedSkillId || !typedShortcut || !selection || selection.id === builtinID || choosingShortcut || shortcutError) return
     if (inputOwnerTabIdRef.current !== activeTabId || latestInputTextRef.current !== inputText) return
-    insertSkill({ id: selection.id, name: typedShortcut }, skillArguments(inputText, typedShortcut) ?? '', skillPrefix)
-  }, [activeTabId, builtinID, chosen, exactSkill, skillPrefix, shortcutError, choosingShortcut, inputText, insertSkill, requestedSkillId, showCommandDialog, typedShortcut])
+    writeComposerText(inputText, typedSkillDraft(inputText, typedShortcut, selection.id))
+  }, [activeTabId, builtinID, chosen, exactSkill, shortcutError, choosingShortcut, inputText, writeComposerText, requestedSkillId, typedShortcut])
 
   // Queued edits and pre-inline drafts carry the ID and arguments separately.
   useEffect(() => {
@@ -1761,12 +1761,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [activeTabId, inlineSkillName, insertSkill, requestedSkill])
 
   const nativeSkillCommands = useMemo<CommandDefinition[]>(() => {
-    if (activeTab?.metadata?.agentProfileId !== 'work' || slashCommands || (!skillsOnly && !showSkillsInSlashMenu)) return []
-    const matches: CommandDefinition[] = showCommandDialog
-      ? slashSkills(nativeSkillCatalog.catalog.skills, commandSearchQuery).map(skill => ({
-        command: '__native_skill:' + skill.id, label: (skillsOnly ? '$' : '/') + (skill.shortcut || skill.name), description: skill.description,
-        skillGroup: skill.group, icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
-      })) : []
+    if (activeTab?.metadata?.agentProfileId !== 'work' || slashCommands) return []
+    const suggestions = skillSuggestions(showCommandDialog ? nativeSkillCatalog.catalog.skills : [], commandSearchQuery, skillsOnly ? '$' : '/', showSkillsInSlashMenu)
+    if (!suggestions) return []
+    const matches: CommandDefinition[] = suggestions.map(skill => ({
+      command: '__native_skill:' + skill.id, label: (skillsOnly ? '$' : '/') + (skill.shortcut || skill.name), description: skill.description,
+      skillGroup: skill.group, icon: <Wand2 size={16} />, source: 'builtin', execute: () => {},
+    }))
     if (skillsOnly) return matches
     return [...matches, { command: '__skills__', label: 'Skills…', description: 'Browse and refresh skills', icon: <Wand2 size={16} />, source: 'builtin', execute: () => {} }]
   }, [activeTab?.metadata?.agentProfileId, slashCommands, skillsOnly, showSkillsInSlashMenu, showCommandDialog, commandSearchQuery, nativeSkillCatalog.catalog.skills])
@@ -2106,12 +2107,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     closeComposerPickers()
   }, [activeTabId, closeComposerPickers])
 
-  // Do not let Enter accept the first matching palette row for an ambiguous shortcut.
-  useLayoutEffect(() => {
-    if (showCommandDialog && (shortcutRow || exactSkill) && commandSearchQuery === typedShortcut &&
-        composerTriggerRef.current?.start === 0 && !commandPaletteRef.current) closeComposerPickers()
-  }, [showCommandDialog, shortcutRow, exactSkill, commandSearchQuery, typedShortcut, closeComposerPickers])
-
   const updateComposerPicker = useCallback((textarea: HTMLTextAreaElement) => {
     // A key can send or replace the draft before React commits the textarea.
     // Ignore selection events on that old value so they cannot reopen its picker.
@@ -2122,7 +2117,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     let trigger = composingRef.current ? null : getComposerTrigger(textarea.value, textarea.selectionStart, textarea.selectionEnd)
     const workDollar = trigger?.kind === '$' && agentProfileId === 'work'
     if (workDollar && trigger && !isDollarSkillQuery(textarea.value.slice(trigger.start + 1, trigger.end))) trigger = null
-    if ((trigger?.kind === '/' || workDollar) && trigger?.start === 0 && inlineSkillName && skillArguments(textarea.value, inlineSkillName) !== undefined) trigger = null
+    // A typed exact match may still be the prefix of a longer suggestion.
+    if ((trigger?.kind === '/' || workDollar) && trigger && trigger.end < textarea.value.length &&
+        trigger.start === textarea.value.length - textarea.value.trimStart().length &&
+        inlineSkillName && skillArguments(textarea.value, inlineSkillName) !== undefined) trigger = null
     if (isWorkflowPhaseChat && (trigger?.kind === '!' || trigger?.kind === '$')) trigger = null
     // Profile products configure MCP servers and skills in their right-side
     // Setup panels. Their slash menu is likewise manifest-owned: a product
@@ -4268,6 +4266,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         {...commandCatalog}
         workspacePath={customCommandWorkspacePath}
         skillsOnly={skillsOnly}
+        preserveTypedShortcut={Boolean(typedShortcut && typedShortcut === commandSearchQuery &&
+          (shortcutRow || exactSkill || inlineSkillName || checkingShortcut || shortcutError) &&
+          !commandPaletteRef.current && composerTriggerRef.current?.start === inputText.length - inputText.trimStart().length)}
         skillStatus={nativeSkillCatalog.loading ? 'Loading skills…' : nativeSkillCatalog.error}
         skillCommands={nativeSkillCommands}
         {...(skillsOnly || slashCommands || (isWorkflowMode && !canWriteCommandWorkflow) ? {} : {

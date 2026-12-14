@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { skillShortcutRow, skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
+import { skillSuggestions, typedSkillDraft, skillShortcutRow, skillArguments, skillDraft, slashSkills, slashToken, needsShortcutCatalog } from './inlineSkills'
 import { skillMessageLabel } from './chatMessageContent'
 
 const skills = Array.from({ length: 42 }, (_, i) => ({
@@ -74,8 +74,28 @@ it('never dispatches a saved built-in command through the skills-only prefix', (
   const choices = [skills[0], skills[1], { ...skills[0], id: 'agentworks.review' }]
   const row = { choices, selected: 'agentworks.review', saved: true }
   expect(skillShortcutRow(row, 'review', '/')).toBe(row)
-  expect(skillShortcutRow(row, 'review', '$')).toEqual({ choices: choices.slice(0, 2), saved: false })
+  expect(skillShortcutRow(row, 'review', '$')).toEqual({ choices: choices.slice(0, 2), saved: true, selected: row.selected })
   const saved = { ...row, selected: skills[1].id }
   expect(skillShortcutRow(saved, 'review', '$')?.selected).toBe(skills[1].id)
   expect(skillShortcutRow({ ...row, selected: undefined }, 'review', '$')?.saved).toBe(true)
+})
+
+it('binds typed shortcuts without inserting a space before the rest of a longer name', () => {
+  for (const prefix of ['/', '$']) {
+    const inputText = '  ' + prefix + 'review'
+    const bound = typedSkillDraft(inputText, 'review', 'plugin:1')
+    expect(bound).toEqual({ inputText, inlineSkillName: 'review', requestedSkillId: 'plugin:1' })
+    expect(skillArguments(bound.inputText + '-code', 'review')).toBeUndefined()
+    expect(slashToken(bound.inputText + '-code')).toBe('review-code')
+  }
+})
+
+it('hides only slash suggestions and groups dollar suggestions by plugin or source', () => {
+  const local = { ...skills[0], id: 'native:one', source: 'Workspace' }
+  const plugin = { ...skills[1], group: { id: 'a', name: 'Review' } }
+  for (const show of [false, true]) {
+    const entries = [local, plugin]
+    expect(skillSuggestions(entries, '', '/', show)?.length ?? 0).toBe(show ? 2 : 0)
+    expect(skillSuggestions(entries, '', '$', show)?.map(skill => skill.group?.name)).toEqual(['Review', 'Workspace'])
+  }
 })
