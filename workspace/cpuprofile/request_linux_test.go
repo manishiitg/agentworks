@@ -61,8 +61,8 @@ func TestPrivateRequestWritesProfilesAndRefusesSharedOrSymlinkMarkers(t *testing
 		}
 		count++
 	}
-	if count != 3 {
-		t.Fatalf("want CPU and allocation snapshots, got %d", count)
+	if count != 4 {
+		t.Fatalf("want CPU, allocation and goroutine snapshots, got %d", count)
 	}
 	if err = os.Chmod(filepath.Join(dir, "REQUEST"), 0644); err != nil {
 		t.Fatal(err)
