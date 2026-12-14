@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // globalSecretEntry holds a single env-based global secret (name + plaintext value)
@@ -52,10 +54,6 @@ func getGlobalSecrets() []globalSecretEntry {
 // handleGetGlobalSecrets returns the names of global secrets (no values exposed)
 // GET /api/secrets/global
 func (api *StreamingAPI) handleGetGlobalSecrets(w http.ResponseWriter, r *http.Request) {
-	type entry struct {
-		Name    string `json:"name"`
-		Managed bool   `json:"managed"`
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	userID := GetUserIDFromContext(r.Context())
 	var globals []globalSecretEntry
@@ -81,33 +79,22 @@ func (api *StreamingAPI) handleGetGlobalSecrets(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	result := make([]entry, len(globals))
+	result := make([]apicontract.GlobalSecretEntry, len(globals))
 	for i, s := range globals {
-		result[i] = entry{Name: s.Name, Managed: s.Managed}
+		result[i] = apicontract.GlobalSecretEntry{Name: s.Name, Managed: s.Managed}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
 }
 
-// secretEncryptRequest is the request body for encrypting a secret value
-type secretEncryptRequest struct {
-	Value string `json:"value"`
-}
-
-// secretEncryptResponse is the response body with the encrypted value
-type secretEncryptResponse struct {
-	Encrypted string `json:"encrypted"`
-}
-
-// secretDecryptRequest is the request body for decrypting a secret value.
-type secretDecryptRequest struct {
-	Encrypted string `json:"encrypted"`
-}
-
-// secretDecryptResponse is the response body with the decrypted value
-type secretDecryptResponse struct {
-	Value string `json:"value"`
-}
+// Wire shapes live in pkg/apicontract (secrets.schema.json).
+type (
+	secretEncryptRequest  = apicontract.SecretEncryptRequest
+	secretEncryptResponse = apicontract.SecretEncryptResponse
+	secretDecryptRequest  = apicontract.SecretDecryptRequest
+	secretDecryptResponse = apicontract.SecretValueResponse
+	storeSecretRequest    = apicontract.StoreProjectSecretRequest
+)
 
 // deriveSecretsKey derives a 32-byte AES-256 key from AUTH_SECRET using HMAC-SHA256
 func deriveSecretsKey() []byte {
@@ -250,13 +237,6 @@ func logProjectSecretStoreRefused(r *http.Request, workspacePath, name, reason s
 	log.Printf("[SECRETS] event=project_secret_store_refused user=%s workspace=%q name=%q reason=%s", logUsernameForUserID(GetUserIDFromContext(r.Context())), workspacePath, name, reason)
 }
 
-// storeSecretRequest is the request body for saving a project's secret in its owner's Vault
-type storeSecretRequest struct {
-	Name           string `json:"name"`
-	EncryptedValue string `json:"encrypted_value"`
-	WorkspacePath  string `json:"workspace_path,omitempty"`
-}
-
 // handleStoreWorkflowSecret saves a secret for a Crew, Goal, Flow or Code project in its owner's Vault (My accounts) and
 // uses it in the project (project_owner_vault.go). Owner only.
 // PUT /api/secrets/workflow/store
@@ -312,7 +292,7 @@ func (api *StreamingAPI) handleStoreWorkflowSecret(w http.ResponseWriter, r *htt
 	publishCrewPanelForPerson(userID)
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	json.NewEncoder(w).Encode(apicontract.SecretsSuccessResponse{Success: true})
 }
 
 // handleDeleteWorkflowSecret stops a project using a secret; its value stays in the owner's Vault. Owners only.
@@ -341,5 +321,5 @@ func (api *StreamingAPI) handleDeleteWorkflowSecret(w http.ResponseWriter, r *ht
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	json.NewEncoder(w).Encode(apicontract.SecretsSuccessResponse{Success: true})
 }

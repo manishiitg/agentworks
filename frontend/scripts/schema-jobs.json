@@ -108,6 +108,12 @@
     "outputPath": "src/generated/provider-accounts.ts"
   },
   {
+    "name": "secrets",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/secrets.schema.json",
+    "outputPath": "src/generated/secrets.ts"
+  },
+  {
     "name": "sessions",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/sessions.schema.json",

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Company keys (#4148, owner 26 Nov): keys live in four places, each with one job: personal (only you), Team (the
@@ -117,10 +119,7 @@ func withProjectCompanyKeys(vaultNames []string) []string {
 
 var errCompanyKeysGroups = errors.New("Company keys reach everyone on this server; there are no per-group keys. Keep a key for one person in their own vault, or for one online project in its own keys")
 
-type companyKeyMoveRow struct {
-	Name   string   `json:"name"`
-	Groups []string `json:"groups"`
-}
+type companyKeyMoveRow = apicontract.CompanyKeyMoveRow
 
 // companyKeyGroups is which groups each plain key is granted to today (for the move screen), read from Vault.
 func companyKeyGroups(ctx context.Context, actor string) (map[string][]string, error) {
@@ -159,13 +158,7 @@ func companyKeyGroups(ctx context.Context, actor string) (map[string][]string, e
 	return out, nil
 }
 
-type companyKeysView struct {
-	On     bool                `json:"on"`
-	Admin  bool                `json:"admin"`
-	Keys   []string            `json:"keys"`
-	ToMove []companyKeyMoveRow `json:"to_move,omitempty"`
-	Note   string              `json:"note,omitempty"`
-}
+type companyKeysView = apicontract.CompanyKeys
 
 func (api *StreamingAPI) companyKeysFor(ctx context.Context, person string) (companyKeysView, error) {
 	view := companyKeysView{On: companyKeysOn(), Admin: canManageGlobalSecrets(person), Keys: []string{}}
@@ -255,9 +248,7 @@ func (api *StreamingAPI) moveCompanyKeys(ctx context.Context, actor string, leav
 func (api *StreamingAPI) handleCompanyKeys(w http.ResponseWriter, r *http.Request) {
 	person := GetUserIDFromContext(r.Context())
 	if r.Method == http.MethodPost {
-		var in struct {
-			LeaveOut []string `json:"leave_out"`
-		}
+		var in apicontract.CompanyKeysMoveRequest
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
 			writeUsersError(w, http.StatusBadRequest, "Send the keys to leave out.")
 			return
@@ -271,7 +262,7 @@ func (api *StreamingAPI) handleCompanyKeys(w http.ResponseWriter, r *http.Reques
 			writeUsersError(w, http.StatusConflict, err.Error())
 			return
 		}
-		writeUsersJSON(w, http.StatusOK, map[string]int{"moved": moved, "left_out": left})
+		writeUsersJSON(w, http.StatusOK, apicontract.CompanyKeysMoveResponse{Moved: moved, LeftOut: left})
 		return
 	}
 	view, err := api.companyKeysFor(r.Context(), person)

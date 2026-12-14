@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 const managedGlobalSecretsUserID = "_system_global_secrets"
@@ -173,10 +175,7 @@ func (api *StreamingAPI) handleManageGlobalSecret(w http.ResponseWriter, r *http
 			return
 		}
 	} else {
-		var req struct {
-			Name           string `json:"name"`
-			EncryptedValue string `json:"encrypted_value"`
-		}
+		var req apicontract.SaveGlobalSecretRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 			http.Error(w, "Invalid request", http.StatusBadRequest)
 			return
@@ -194,7 +193,7 @@ func (api *StreamingAPI) handleManageGlobalSecret(w http.ResponseWriter, r *http
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	json.NewEncoder(w).Encode(apicontract.SecretsSuccessResponse{Success: true})
 }
 
 // canRevealGlobalSecret allows server admins to reveal plain global/company secrets
