@@ -3951,12 +3951,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {!hideInput && !observingOwnerTab && (
         <PerfProfiler id="chat_input">
         <ChatInput
-          // The composer owns tab-local draft, paste, upload and submit state.
-          // Remount only this boundary when switching chats. Remounting the
-          // whole ChatArea also tears down every shared SSE subscription and
-          // foreground catch-up loop, which can drop another tab's completion
-          // while a resumed chat is opening.
-          key={targetTabId ?? 'inactive-chat-input'}
+          // Keep ChatInput mounted across tab switches so switching chats does not
+          // tear down and remount the composer tree. Per-tab draft, upload, picker,
+          // and submission-identity state resets inside ChatInput on activeTabId change.
           onSubmit={handleComposerSubmit}
           onStopStreaming={stopStreaming}
           onEarlyCancelTakeBack={canEditMessages ? handleEarlyCancelTakeBack : undefined}

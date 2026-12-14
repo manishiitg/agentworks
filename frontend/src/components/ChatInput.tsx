@@ -750,6 +750,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const latestInputTextRef = useRef(inputText)
   latestInputTextRef.current = inputText
   const inputOwnerTabIdRef = useRef(activeTabId)
+  const tabSwitchStartedAtRef = useRef<number | null>(null)
+  const tabSwitchCountRef = useRef(0)
+  if (inputOwnerTabIdRef.current !== activeTabId && tabSwitchStartedAtRef.current === null) {
+    tabSwitchStartedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  }
   const composerIdentityRef = useRef(captureChatIdentity())
   const composerIdRef = useRef(randomUUID())
   const onSubmit = useCallback((query: string, options?: ChatSubmissionOptions) => {
@@ -866,9 +871,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Sync local state FROM store when store changes externally (preset sync, etc.)
   useLayoutEffect(() => {
-    // A workflow/session switch can reuse this mounted input. Never let a draft
-    // from the previous tab become the next tab's submitted value, and never let
-    // its pending debounce suppress the new tab's store -> local sync.
+    // ChatInput stays mounted across tab switches. Never let a draft, pending
+    // debounce, composer submission ID, or transient UI flag leak from the
+    // previous tab into the next tab.
     if (inputOwnerTabIdRef.current !== activeTabId) {
       const previousTabId = inputOwnerTabIdRef.current
       if (syncToStoreTimeoutRef.current) {
@@ -879,9 +884,22 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         }
       }
       inputOwnerTabIdRef.current = activeTabId
+      composerIdRef.current = randomUUID()
+      composerIdentityRef.current = captureChatIdentity()
       dictatedDraftRef.current = false
+      pendingVoiceDeliveryRef.current = undefined
+      const draftChanged = latestInputTextRef.current !== storedInputText
       latestInputTextRef.current = storedInputText
-      setLocalInputText(storedInputText)
+      if (draftChanged) {
+        setLocalInputText(storedInputText)
+      }
+      tabSwitchCountRef.current += 1
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const commitMs = tabSwitchStartedAtRef.current !== null ? Math.max(0, now - tabSwitchStartedAtRef.current) : 0
+      tabSwitchStartedAtRef.current = null
+      console.info(
+        `[CHAT_INPUT_PERF] event=tab_switch remounted=false switches_on_instance=${tabSwitchCountRef.current} commit_ms=${commitMs.toFixed(2)} draft_changed=${draftChanged}`
+      )
       return
     }
     // Only sync if store value differs and we're not in the middle of typing
@@ -1055,12 +1073,25 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [cdpError, setCdpError] = useState<string | null>(null)
   const [cdpChecking, setCdpChecking] = useState(false)
   const [showCdpPopup, setShowCdpPopup] = useState(false)
-  const [isUploadingFiles, setIsUploadingFiles] = useState(false)
-  const [uploadingFiles, setUploadingFiles] = useState<{ tabId: string | null; files: File[]; canSend: boolean } | null>(null)
-  const pendingUploadBatchRef = useRef<{
+  const uploadStateKey = activeTabId ?? '__none__'
+  const [uploadingByTab, setUploadingByTab] = useState<Record<string, { tabId: string | null; files: File[]; canSend: boolean }>>({})
+  const uploadingFiles = uploadingByTab[uploadStateKey] ?? null
+  const isUploadingFiles = Boolean(uploadingFiles)
+  const pendingUploadBatchesRef = useRef<Map<string, {
     tabId: string | null; sessionId: string; pending: { hash: string; name: string }[];
     submitted: boolean; completedFiles: { name: string; path: string; type: 'file'; admittedAttachment?: { hash: string; name: string } }[]
-  } | null>(null)
+  }>>(new Map())
+  const setTabUploadState = useCallback((key: string, next: { tabId: string | null; files: File[]; canSend: boolean } | null) => {
+    setUploadingByTab(prev => {
+      if (next === null) {
+        if (!(key in prev)) return prev
+        const rest = { ...prev }
+        delete rest[key]
+        return rest
+      }
+      return { ...prev, [key]: next }
+    })
+  }, [])
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const isCdpDisconnected = browserMode === 'cdp' && (!cdpEnabled || cdpConnected === false)
 
@@ -1221,7 +1252,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const handleSteerQueuedMessage = useCallback(async (index: number, msg: string) => {
     if (!(canShowSteer || showProductSteerAction) || !tabSessionId || !activeTabId || !isChatIdentityCurrent(composerIdentityRef.current) || useChatStore.getState().getTab(activeTabId)?.sessionId !== tabSessionId) return
     const identity = composerIdentityRef.current
-    const owns = () => isChatIdentityCurrent(identity) && useChatStore.getState().getTab(activeTabId)?.sessionId === tabSessionId
+    const owns = () => isChatIdentityCurrent(identity) && inputOwnerTabIdRef.current === activeTabId && useChatStore.getState().getTab(activeTabId)?.sessionId === tabSessionId
     setSteeringIndex(index)
     try {
       await sendQueuedChatMessage(activeTabId, index, msg,
@@ -1883,8 +1914,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   const queryToSubmit = inputText
 
-  const pendingComposerAttachments = uploadingFiles?.tabId === activeTabId && uploadingFiles.canSend && !pendingUploadBatchRef.current?.submitted
-    ? pendingUploadBatchRef.current?.pending ?? [] : []
+  const currentUploadBatch = pendingUploadBatchesRef.current.get(uploadStateKey) ?? null
+  const pendingComposerAttachments = uploadingFiles?.tabId === activeTabId && uploadingFiles.canSend && !currentUploadBatch?.submitted
+    ? currentUploadBatch?.pending ?? [] : []
   const hasComposerContent = hasChatSubmissionContent(queryToSubmit, chatFileContext, pendingComposerAttachments, requestedSkillId)
 
   const canBootstrapMultiAgentTab = isMultiAgentMode
@@ -2051,6 +2083,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   useLayoutEffect(() => {
     dismissedTriggerRef.current = null
+    setIsDraggingFiles(prev => (prev ? false : prev))
+    setSteeringIndex(prev => (prev !== null ? null : prev))
+    setLimitPickOpen(prev => (prev ? false : prev))
+    setShowCdpPopup(prev => (prev ? false : prev))
+    setShowNativeSkillPicker(prev => (prev ? false : prev))
+    setShowCommandEditor(prev => (prev ? false : prev))
     if (!anyPickerActiveRef.current) return
     closeComposerPickers()
   }, [activeTabId, closeComposerPickers])
@@ -2362,7 +2400,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         return false
       }
     }
-    const uploadBatch = pendingUploadBatchRef.current?.tabId === activeTabId ? pendingUploadBatchRef.current : null
+    const uploadBatch = pendingUploadBatchesRef.current.get(uploadStateKey) ?? null
     if (isUploadingFiles && !uploadBatch?.submitted && !uploadBatch?.pending.length) {
       addToast('Preparing the attachment. Send again in a moment.', 'info')
       return false
@@ -2408,7 +2446,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // The conversation adds an optimistic user row immediately, so release
         // the composer now instead of leaving the submitted text looking stuck.
         const pendingAttachments = isUploadingFiles && uploadBatch && !uploadBatch.submitted ? [...uploadBatch.pending] : undefined
-        if (pendingAttachments?.length && uploadBatch) { uploadBatch.submitted = true; setUploadingFiles(null) }
+        if (pendingAttachments?.length && uploadBatch) { uploadBatch.submitted = true; setTabUploadState(uploadStateKey, null) }
         const dictated = dictatedDraftRef.current
         dictatedDraftRef.current = false
         clearInputState(true)
@@ -2493,7 +2531,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const reason = getSubmitBlockReason()
     if (reason) addToast(reason, 'info')
     return false
-  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, inlineSkillName, requestedSkill?.name, planOn, goalOn, nativePlanSupported])
+  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, uploadStateKey, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, setTabUploadState, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, inlineSkillName, requestedSkill?.name, planOn, goalOn, nativePlanSupported])
 
   useEffect(() => {
     if (lastSubmittedPromptRef.current && lastSubmittedPromptRef.current.tabId !== activeTabId) {
@@ -2973,6 +3011,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [activeTab?.sessionId, activeWorkflowWorkspacePath, agentProfileWorkspace, selectedModeCategory, workspaceActiveFolder])
 
   const uploadFilesToChat = useCallback(async (files: File[]) => {
+    const uploadTabId = activeTabId
+    const uploadKey = uploadTabId ?? '__none__'
     if (files.length === 0 || isUploadingFiles) {
       console.info('[CHAT_UPLOAD] no files selected or upload already in progress', { fileCount: files.length, isUploadingFiles })
       return
@@ -2981,27 +3021,31 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const uploadProject = onlineProject?.id || agentProfileProjectId
 
     const uploadIdentity = captureChatIdentity()
-    const uploadSessionId = activeTabId ? useChatStore.getState().getTab(activeTabId)?.sessionId : undefined
-    const stillOwnsUpload = () => isChatIdentityCurrent(uploadIdentity) && Boolean(activeTabId) &&
-      useChatStore.getState().getTab(activeTabId!)?.sessionId === uploadSessionId
-    setIsUploadingFiles(true)
-    setUploadingFiles({ tabId: activeTabId, files, canSend: false })
+    const uploadSessionId = uploadTabId ? useChatStore.getState().getTab(uploadTabId)?.sessionId : undefined
+    const stillOwnsUpload = () => isChatIdentityCurrent(uploadIdentity) && Boolean(uploadTabId) &&
+      useChatStore.getState().getTab(uploadTabId!)?.sessionId === uploadSessionId
+    setTabUploadState(uploadKey, { tabId: uploadTabId, files, canSend: false })
     textareaRef.current?.focus()
     console.info('[CHAT_UPLOAD] starting upload', { count: files.length, target: uploadTargetFolder })
     const conversationKey = activeTab?.metadata?.agentProfileConversationKey
     const isMacRelayedSession = Boolean(uploadSessionId?.startsWith('paired-mac-'))
     const batch = agentProfileId === 'work' && uploadProject && uploadSessionId && conversationKey && !isMacRelayedSession
-      ? { tabId: activeTabId, sessionId: uploadSessionId, pending: [] as { hash: string; name: string }[], submitted: false, completedFiles: [] as { name: string; path: string; type: 'file'; admittedAttachment?: { hash: string; name: string } }[] }
+      ? { tabId: uploadTabId, sessionId: uploadSessionId, pending: [] as { hash: string; name: string }[], submitted: false, completedFiles: [] as { name: string; path: string; type: 'file'; admittedAttachment?: { hash: string; name: string } }[] }
       : null
-    pendingUploadBatchRef.current = batch
+    if (batch) {
+      pendingUploadBatchesRef.current.set(uploadKey, batch)
+    } else {
+      pendingUploadBatchesRef.current.delete(uploadKey)
+    }
     let prepared: Awaited<ReturnType<typeof agentApi.prepareCrewChatFile>>[] | undefined
     if (batch) {
       try {
         prepared = await Promise.all(files.map(file => agentApi.prepareCrewChatFile(file, uploadProject!, { sessionId: batch.sessionId, conversationKey: conversationKey! })))
         batch.pending = prepared.map(file => file.attachment)
-        if (stillOwnsUpload()) setUploadingFiles({ tabId: activeTabId, files, canSend: true })
+        if (stillOwnsUpload()) setTabUploadState(uploadKey, { tabId: uploadTabId, files, canSend: true })
       } catch (error) {
-        setIsUploadingFiles(false); setUploadingFiles(null)
+        setTabUploadState(uploadKey, null)
+        if (pendingUploadBatchesRef.current.get(uploadKey) === batch) pendingUploadBatchesRef.current.delete(uploadKey)
         addToast(error instanceof Error ? error.message : 'The attachment could not be prepared. Attach it again.', 'error')
         return
       }
@@ -3009,7 +3053,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       try {
         prepared = await Promise.all(files.map(file => agentApi.prepareCrewChatFile(file, uploadProject, { sessionId: uploadSessionId, conversationKey })))
       } catch (error) {
-        setIsUploadingFiles(false); setUploadingFiles(null)
+        setTabUploadState(uploadKey, null)
         addToast(error instanceof Error ? error.message : 'The attachment could not be prepared. Attach it again.', 'error')
         return
       }
@@ -3046,9 +3090,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
     if (uploadedPaths.length > 0 && stillOwnsUpload()) {
 
-      if (!stillOwnsUpload()) { setIsUploadingFiles(false); setUploadingFiles(null); return }
-      if (activeTabId && !batch?.submitted) {
-        const latestFileContext = useChatStore.getState().getTabConfig(activeTabId)?.fileContext || chatFileContext
+      if (!stillOwnsUpload()) {
+        setTabUploadState(uploadKey, null)
+        if (batch && !batch.submitted && pendingUploadBatchesRef.current.get(uploadKey) === batch) pendingUploadBatchesRef.current.delete(uploadKey)
+        return
+      }
+      if (uploadTabId && !batch?.submitted) {
+        const latestFileContext = useChatStore.getState().getTabConfig(uploadTabId)?.fileContext || chatFileContext
         const seenPaths = new Set(latestFileContext.map((item: { path: string }) => item.path))
         const uploadedContextItems = uploadedPaths
           .filter((path) => {
@@ -3064,7 +3112,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           }))
 
         if (uploadedContextItems.length > 0) {
-          setTabConfig(activeTabId, {
+          setTabConfig(uploadTabId, {
             fileContext: [...latestFileContext, ...uploadedContextItems],
           })
         }
@@ -3082,8 +3130,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         ws.activeFolder ? undefined : { maxDepth: 2 }
       ).catch(() => {})
 
-      {
-        setTimeout(() => textareaRef.current?.focus(), 0)
+      if (inputOwnerTabIdRef.current === uploadTabId) {
+        setTimeout(() => {
+          if (inputOwnerTabIdRef.current === uploadTabId) textareaRef.current?.focus()
+        }, 0)
       }
     }
 
@@ -3095,10 +3145,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     console.info('[CHAT_UPLOAD] upload completed', { uploadedCount: uploadedPaths.length, failureCount: failures.length })
 
-    setIsUploadingFiles(false)
-    setUploadingFiles(null)
-    if (batch && !batch.submitted && pendingUploadBatchRef.current === batch) pendingUploadBatchRef.current = null
-  }, [activeTab?.sessionId, agentProfileId, agentProfileProjectId, agentProfileWorkspace, activeTabId, activeTab?.metadata?.agentProfileConversationKey, isUploadingFiles, uploadTargetFolder, chatFileContext, setTabConfig, addToast, onlineProject?.id])
+    setTabUploadState(uploadKey, null)
+    if (batch && !batch.submitted && pendingUploadBatchesRef.current.get(uploadKey) === batch) pendingUploadBatchesRef.current.delete(uploadKey)
+  }, [activeTab?.sessionId, agentProfileId, agentProfileProjectId, agentProfileWorkspace, activeTabId, activeTab?.metadata?.agentProfileConversationKey, isUploadingFiles, setTabUploadState, uploadTargetFolder, chatFileContext, setTabConfig, addToast, onlineProject?.id])
 
   useEffect(() => {
     uploadFilesToChatRef.current = uploadFilesToChat
@@ -3316,7 +3365,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const inputDisabled = pendingNativeChoice || isViewOnly || (!tabSessionId && !canBootstrapMultiAgentTab && !canBootstrapWorkflowPhaseTab)
   // Product follow-ups are queued while a structured turn is working, including
   // the short interval before the backend has attached the live session.
-  const submitButtonDisabled = shortcutBlocked || pendingNativeChoice || !hasValidQuery || !hasSubmitTarget || isViewOnly || isCdpDisconnected || (isUploadingFiles && !uploadingFiles?.canSend && !pendingUploadBatchRef.current?.submitted)
+  const submitButtonDisabled = shortcutBlocked || pendingNativeChoice || !hasValidQuery || !hasSubmitTarget || isViewOnly || isCdpDisconnected || (isUploadingFiles && !uploadingFiles?.canSend && !currentUploadBatch?.submitted)
   const sendButtonLabel = isStreaming || transcriptTurnActive ? 'Steer' : 'Send'
 
   const latestPlanEvent = useChatStore(state => (tabConfig?.planAwaitingStart && tabSessionId) ? latestPlanReplyEvent(state.tabEvents[tabSessionId]) : undefined)
