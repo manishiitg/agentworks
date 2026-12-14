@@ -99,6 +99,9 @@ def trim_snippet(lines: list[str]) -> str:
     return text
 
 
+SLOWEST_TESTS = 30
+
+
 def parse_go_test_json(
     lines: Iterable[str],
     stderr_text: str = "",
@@ -113,6 +116,9 @@ def parse_go_test_json(
     test_passed: set[tuple[str, str]] = set()
     test_failed: set[tuple[str, str]] = set()
     test_skipped: set[tuple[str, str]] = set()
+    # Wall time of each top-level test and of each package binary (#7986), so the slowest are listed every run.
+    test_elapsed: dict[tuple[str, str], float] = {}
+    pkg_elapsed: dict[str, float] = {}
     non_json_lines: list[str] = []
 
     for raw in lines:
@@ -144,6 +150,8 @@ def parse_go_test_json(
                 pkg_build_failed[pkg].append("package build failed")
         elif test:
             key = (pkg, test)
+            if action in ("pass", "fail", "skip") and "/" not in test and isinstance(ev.get("Elapsed"), (int, float)):
+                test_elapsed[key] = float(ev["Elapsed"])
             if action == "output" and out:
                 buf = test_output[key]
                 buf.append(out)
@@ -163,6 +171,8 @@ def parse_go_test_json(
                     del buf[: len(buf) - 80]
             elif action == "fail":
                 pkg_failed.add(pkg)
+            if action in ("pass", "fail") and isinstance(ev.get("Elapsed"), (int, float)):
+                pkg_elapsed[pkg] = float(ev["Elapsed"])
 
     # Collapse parent test failures when one or more child subtests also failed,
     # so each leaf failure is tracked precisely without double-reporting.
@@ -216,7 +226,11 @@ def parse_go_test_json(
             "snippet": trim_snippet(combined) or "go test produced no JSON events",
         }
 
+    slowest = sorted(test_elapsed.items(), key=lambda item: -item[1])[:SLOWEST_TESTS]
     return {
+        "tests_seconds_total": round(sum(test_elapsed.values()), 1),
+        "package_seconds": {pkg: round(sec, 1) for pkg, sec in sorted(pkg_elapsed.items())},
+        "slowest_tests": [{"package": pkg, "test": test, "seconds": round(sec, 2)} for (pkg, test), sec in slowest],
         "packages_tested": len(pkg_events_seen),
         "passed_count": len(test_passed),
         "skipped_count": len(test_skipped),
@@ -242,6 +256,9 @@ def diff_runs(
             "sha": current.get("sha", ""),
             "timestamp": current.get("timestamp", ""),
             "duration_seconds": current.get("duration_seconds", 0),
+            "tests_seconds_total": current.get("tests_seconds_total", 0),
+            "package_seconds": current.get("package_seconds", {}),
+            "slowest_tests": current.get("slowest_tests", []),
             "packages_tested": current.get("packages_tested", 0),
             "passed_count": current.get("passed_count", 0),
             "skipped_count": current.get("skipped_count", 0),
@@ -267,6 +284,9 @@ def diff_runs(
         "sha": current.get("sha", ""),
         "timestamp": current.get("timestamp", ""),
         "duration_seconds": current.get("duration_seconds", 0),
+        "tests_seconds_total": current.get("tests_seconds_total", 0),
+        "package_seconds": current.get("package_seconds", {}),
+        "slowest_tests": current.get("slowest_tests", []),
         "packages_tested": current.get("packages_tested", 0),
         "passed_count": current.get("passed_count", 0),
         "skipped_count": current.get("skipped_count", 0),
