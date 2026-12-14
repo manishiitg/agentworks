@@ -279,14 +279,16 @@ func (api *StreamingAPI) routeCrewMacChatContext(w http.ResponseWriter, r *http.
 	if projectID == "" || convID == "" {
 		return false
 	}
+	// A screen re-asks on every refresh; a refusal repeating for the same person and chat is logged once (logOnChange).
+	logKey := "crew_mac_context|" + GetUserIDFromContext(r.Context()) + "|" + projectID + "|" + convID + "|" + r.Method
 	target, ok := api.crewMacSelfRelay(r, projectID)
 	if !ok {
-		log.Printf("[CREW_MAC_CONTEXT] event=refused method=%s project=%s reason=not_self_mac", r.Method, projectID)
+		logOnChange(logKey, "[CREW_MAC_CONTEXT] event=refused method=%s project=%s reason=not_self_mac", r.Method, projectID)
 		writeAgentProfileError(w, http.StatusNotFound, "Only this chat's owner can see its context options.")
 		return true
 	}
 	if crewMacSocketFor(target.ownerID, projectID, target.pairID) == nil {
-		log.Printf("[CREW_MAC_CONTEXT] event=refused method=%s project=%s reason=mac_offline", r.Method, projectID)
+		logOnChange(logKey, "[CREW_MAC_CONTEXT] event=refused method=%s project=%s reason=mac_offline", r.Method, projectID)
 		if r.Method == http.MethodPost {
 			writeAgentProfileError(w, http.StatusServiceUnavailable, "Your Mac is offline. Open AgentWorks on your Mac to change chat settings.")
 		} else {
@@ -301,7 +303,7 @@ func (api *StreamingAPI) routeCrewMacChatContext(w http.ResponseWriter, r *http.
 	result := api.callCrewMac(r, projectID, call)
 	if result.Status >= 400 {
 		reason := crewChatRelayReason(result)
-		log.Printf("[CREW_MAC_CONTEXT] event=relay_failed method=%s project=%s status=%d reason=%q", r.Method, projectID, result.Status, reason)
+		logOnChange(logKey, "[CREW_MAC_CONTEXT] event=relay_failed method=%s project=%s status=%d reason=%q", r.Method, projectID, result.Status, reason)
 		status := result.Status
 		if status < 400 || status >= 600 {
 			status = http.StatusServiceUnavailable

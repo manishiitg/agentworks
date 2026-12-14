@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/useChatStore'
+import { useAuthStore } from '../../stores/useAuthStore'
 import { agentApi } from '../../services/api'
 import type { ChatContextView, PollingEvent } from '../../services/api-types'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
@@ -78,8 +79,19 @@ function ensureCurrentContextCache(): number {
   return identity
 }
 
+/** A teammate's Mac chat open on this screen (Pair or a Team agent): its context options belong to its owner, and the
+ * server relays this read to the viewer's own Mac, which refuses it. Such a tab never asks. */
+export function isTeammateMacChat(sessionId: string): boolean {
+  if (!sessionId.startsWith('paired-mac-')) return false
+  const viewer = useAuthStore.getState().user?.id
+  const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.sessionId === sessionId)
+  const owner = tab?.metadata?.agentProfileTabOwnerID
+  return Boolean(viewer && owner && owner !== viewer)
+}
+
 /** Shared deduplicated read of /api/chat-context so ChatModeMenu, ContextRing, and ComposerModelChips do not double-fetch. */
 export function fetchChatContextShared(sessionId: string, force = false): Promise<ChatContextView> {
+  if (isTeammateMacChat(sessionId)) return Promise.reject(new Error('teammate_chat'))
   const identity = ensureCurrentContextCache()
   const key = `${identity}:${sessionId}`
   const cached = contextCache.get(key)
