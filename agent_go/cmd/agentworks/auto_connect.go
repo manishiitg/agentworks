@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -126,29 +127,55 @@ func autoConnectChat(ctx context.Context, root string, o *options, req agentwork
 		return activatePiSession(ctx, root, req.HostKey, req.SessionID, out.Attachment.ID)
 	}
 	if err == nil && out.Attached && !out.Offline && (req.Provider == "claude" || req.Provider == "codex") {
-		autoJoinTeamFolder(ctx, root, req, cfg.Server, cwd)
+		o.teamJoinNote = autoJoinTeamFolder(ctx, root, req, cfg.Server, cwd)
 	}
 	return err
 }
 
-// autoJoinTeamFolder (#2820): a new Claude Code or Codex chat started inside a Crew's folder on this Mac (a Team's
-// synced copy or a Crew this Mac owns) joins that Crew's Team, as if the person had asked it to. The person already
-// accepted that membership; the server applies the usual join (In team, no rule of its own) and every refusal.
-func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.LocalBridgeRequest, server, cwd string) {
+// autoJoinTeamFolder (#2820, #8077): a new Claude Code or Codex chat joins a Team on its own, as if the person had asked.
+// Started inside a Crew's folder on this Mac, it joins that Crew's Team. Anywhere else the server picks its person's
+// Team: their one Team, or a list to choose from when they are in several (the chat asks them once). Joined chats are
+// Team-visible by default (owner, 14 Dec); the returned line tells the person and how to make this one private.
+func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.LocalBridgeRequest, server, cwd string) string {
 	project, _ := teamProjectForFolder(server, cwd)
-	if project == "" {
-		return
-	}
 	join := agentworksclient.LocalBridgeRequest{Action: "crew_join", Provider: req.Provider, SessionID: req.SessionID, HostKey: req.HostKey, Arguments: map[string]any{"project": project, "automatic": true}}
 	out, err := agentworksclient.CallLocalBridge(ctx, root, join)
 	if err == nil && out.Error != "" {
 		err = errors.New(out.Error)
 	}
 	if err != nil {
-		log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join_skipped provider=%s reason=%s", req.Provider, strings.Join(strings.Fields(err.Error()), " "))
-		return
+		log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join_skipped provider=%s by=%s reason=%s", req.Provider, autoJoinBy(project), strings.Join(strings.Fields(err.Error()), " "))
+		return ""
 	}
-	log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join provider=%s project=%s", req.Provider, project)
+	var joined struct {
+		Outcome string   `json:"outcome"`
+		Project string   `json:"project"`
+		Name    string   `json:"name"`
+		InTeam  bool     `json:"in_team"`
+		Teams   []string `json:"teams"`
+	}
+	if json.Unmarshal(out.Result, &joined) != nil {
+		return ""
+	}
+	if joined.Outcome == "choose" && len(joined.Teams) > 1 {
+		log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join_choose provider=%s teams=%d", req.Provider, len(joined.Teams))
+		return "AgentWorks: this chat is not in a Team yet, and the person is in several: " + strings.Join(joined.Teams, ", ") + ". Ask them once which Team this chat should join (or none), then use the AgentWorks join tool with that name. Don't ask again in this chat."
+	}
+	if joined.Outcome != "join" || joined.Project == "" {
+		return ""
+	}
+	log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join provider=%s by=%s project=%s in_team=%t", req.Provider, autoJoinBy(project), joined.Project, joined.InTeam)
+	if !joined.InTeam {
+		return ""
+	}
+	return "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team, so teammates can see it and ask it for help. To keep this chat to yourself, type /agentworks private."
+}
+
+func autoJoinBy(folderProject string) string {
+	if folderProject != "" {
+		return "folder"
+	}
+	return "person"
 }
 
 // teamProjectForFolder is the server project a folder belongs to and that project's folder on this Mac: the deepest

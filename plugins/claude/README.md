@@ -14,6 +14,14 @@ reply. Ctrl+O shows the native transcript with routing details. The mod only
 changes the display: there are no buttons, panes, extra commands, send calls or
 receipt changes.
 
+## Joining your Team
+
+A new chat joins your Team by itself once you are in one: started inside a Team's
+folder it joins that Team, anywhere else it joins your one Team (in several, Claude
+asks you once which one). Teammates can see a joined chat and ask it for help.
+Type `/agentworks private` to keep a chat to yourself, and `/agentworks private off`
+to share it again.
+
 ## Forked chats
 
 The mod keeps the chat's own session ID with its conversation. A fork or a branch

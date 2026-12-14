@@ -16,7 +16,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // Terminal is a transport kind, not a second sharing or sync system. The native
@@ -71,6 +73,27 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	if externalArg(args, "action") == "team_sync" && (action == "agent_rule" || action == "agent_visibility") {
 		api.terminalTeamOwnRule(w, r, claims, named, action, args) // only this session's own Team row
 		return
+	}
+	if action == "join" && args["automatic"] == true && project == "" && !featureflags.On("native_team_join") {
+		crewTeamTerminalRefused(w, 404, "", named, "flag_off", "Joining a Team by person is not on for this installation.")
+		return
+	}
+	if action == "join" && args["automatic"] == true && project == "" {
+		// A new native chat outside any Team folder joins its person's Team (#8077, owner 14 Dec: "Team by default").
+		// One Team: that one. Several: the chat asks the person once. None: it stays out, quietly.
+		ids, names := terminalTeamsOfPerson(r.Context(), claims.UserID)
+		switch len(ids) {
+		case 1:
+			project = ids[0]
+			log.Printf("[TEAM_TERMINAL_AGENT] agent=%s session=%s outcome=person_team crew=%s", named.ID, named.Attachment.SessionID, project)
+		case 0:
+			crewTeamTerminalRefused(w, 404, "", named, "no_team", "You are not in a Team yet.")
+			return
+		default:
+			log.Printf("[TEAM_TERMINAL_AGENT] agent=%s session=%s outcome=refused reason=several_teams teams=%d", named.ID, named.Attachment.SessionID, len(ids))
+			externalJSON(w, map[string]any{"outcome": "choose", "teams": names})
+			return
+		}
 	}
 	team, err := terminalCrewAdmission(project, claims.UserID)
 	if err != nil && (action == "join" || action == "leave") {
@@ -255,11 +278,12 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	}
 	outcome := action
 	if action == "join" && args["automatic"] == true {
-		outcome = "auto_join" // a new chat started in this Crew's folder on the person's Mac (#2820)
+		outcome = "auto_join" // a new chat joined on its own: its Crew's folder (#2820) or its person's one Team (#8077)
 	}
-	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s outcome=%s", project, id, named.Attachment.SessionID, outcome)
-	go pushCrewTeamRecordChanged(team)
 	registered := team.Agents[id]
+	// The visibility the person gets by default (#8077): a new row is in the Team unless they made it private.
+	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s outcome=%s new=%t in_team=%t team_on=%t", project, id, named.Attachment.SessionID, outcome, newJoin, registered.InTeam, team.On)
+	go pushCrewTeamRecordChanged(team)
 	if action == "join" && newJoin {
 		go api.crewTeamNativeJoinSetup(r.Context(), claims, team, named.ID)
 	}
@@ -292,7 +316,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	if team.On {
 		notice += " Team keys stay on the server."
 	}
-	externalJSON(w, map[string]any{"project": project, "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "notice": notice})
+	externalJSON(w, map[string]any{"project": project, "name": terminalTeamTitle(r.Context(), team), "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "notice": notice})
 }
 
 // Reasons are fixed codes; neither provider text nor a caller's post enters logs.
@@ -1060,6 +1084,44 @@ func terminalCrewAdmission(project, person string) (crewTeam, error) {
 		return crewTeam{}, fmt.Errorf("Project unavailable or not a current member")
 	}
 	return t, nil
+}
+
+// terminalTeamsOfPerson lists the switched-on Teams on this server the person may join, with their names, sorted.
+func terminalTeamsOfPerson(ctx context.Context, person string) ([]string, []string) {
+	type entry struct{ id, name string }
+	var found []entry
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return nil, nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, "team-folders"))
+	for _, dir := range entries {
+		// Any switched-on Team, with or without a shared folder (crewTeamsOnServer lists only those with one).
+		if !dir.IsDir() {
+			continue
+		}
+		team, err := terminalCrewAdmission(dir.Name(), person)
+		if err != nil || !team.On {
+			continue
+		}
+		found = append(found, entry{team.ProjectID, terminalTeamTitle(ctx, team)})
+	}
+	slices.SortFunc(found, func(a, b entry) int { return strings.Compare(a.name, b.name) })
+	ids, names := make([]string, len(found)), make([]string, len(found))
+	for i, e := range found {
+		ids[i], names[i] = e.id, e.name
+	}
+	return ids, names
+}
+
+// terminalTeamTitle is the name people know a Team's project by.
+func terminalTeamTitle(ctx context.Context, team crewTeam) string {
+	title := team.Name
+	ownerCtx := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: team.OwnerID, Username: team.OwnerID})
+	if m, err := readCrewProjectMetadata(ownerCtx, crewProfileID, crewProjectRootByID(team.ProjectID)); err == nil {
+		title = firstNonEmptyTrimmed(m.Title, m.Label, team.Name)
+	}
+	return firstNonEmptyTrimmed(title, team.ProjectID)
 }
 
 // terminalCrewsNamed returns the Crews whose name matches, among the Teams on this server the person may join.
