@@ -6,6 +6,7 @@ import api from '../../services/api'
 import { AgentSetupMark } from '../../components/chat/AgentIcon'
 import { agentSetupForTab, teamAgentForTab, useTeamTab } from './teamApi'
 import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
+import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
 const mode = vi.hoisted(() => ({ local: true as boolean | undefined }))
 const notices = vi.hoisted(() => ({ reload: () => {} }))
@@ -20,7 +21,8 @@ vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: ()
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (state: unknown) => unknown) => select({ user: { id: 'owner' } }) }))
 vi.mock('../../stores/useWorkspaceConnectionStore', () => ({ useWorkspaceConnectionStore: (select: (state: unknown) => unknown) => select({ activeWorkspaceId: 'local' }) }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-afterEach(() => { mode.local = true; vi.clearAllMocks(); vi.unstubAllGlobals() })
+// invalidateChatIdentity forgets the shared crew-sync binding read between cases (#8074).
+afterEach(() => { mode.local = true; vi.clearAllMocks(); vi.unstubAllGlobals(); invalidateChatIdentity() })
 
 // PLAT-746: a private, unpaired Crew must show the server's automation mark
 // without turning its local metadata into a Team/sharing target.
