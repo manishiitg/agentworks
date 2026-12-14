@@ -12,8 +12,18 @@ import { useChatStore } from '../../stores/useChatStore'
 const setupState=vi.hoisted(()=>({data:{setups:[] as any[],to_do:0},version:1,error:''}))
 const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[],online_projects:[] as any[]}))
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
+// The server decides the panel's tabs (#7830); this mirrors crewTeamPanelTabsFor for the cases below.
+const panelTabs = (project: string, todo: number) => {
+  const tab = (key: string, label: string, count?: number) => ({ key, label, ...(count ? { count } : {}) })
+  if (project === 'off') return undefined
+  if (project === 'server-team') return { open: 'today', tabs: [tab('today', 'Catch up'), tab('people', 'People'), tab('more', 'More')], more: [tab('agents', 'Search people and agents')] }
+  const onboarding = tab('onboarding', 'Onboarding', todo)
+  return { open: todo ? 'onboarding' : 'today', tabs: [...(todo ? [onboarding] : []), tab('today', 'Catch up'), tab('people', 'People'), tab('more', 'More')],
+    more: [...(todo ? [] : [onboarding]), tab('context', 'Context'), tab('online', 'Always-on agents'), tab('sync', 'Files'), tab('instructions', 'Instructions'), tab('settings', 'Team settings')] }
+}
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
+    panel_tabs: panelTabs(project, setupState.data.to_do),
     panel_kind: project === 'server-team' ? 'online_team' : project === 'off' ? undefined : 'mac_team',
     team: { on: project !== 'off' && project !== 'server-team', name: 'Acme Team', folder: { folders: [] } }, people: project === 'activity' ? [{ user_id: 'self', name: 'Me', you: true }] : [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
   } }),
@@ -76,8 +86,7 @@ it.each(['inline', 'server-team'])('keeps the %s roster independent of full-page
     expect(host.textContent).not.toContain('Roster')
     if (project === 'server-team') {
       expect(host.textContent).not.toContain('Team settings')
-      await act(async () => tab('Setup').click())
-      expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain('Mac')
+      expect(tab('Onboarding')).toBeUndefined()
     }
     await act(async () => tab('People').click())
     expect(host.textContent).toContain('Roster')
@@ -117,25 +126,26 @@ it('keeps activity and agent links inside People, and project tools under More (
 })
 
 // The compact link must select the one existing Team strip, not an in-card page.
-// Owner, 2026-11-17/18: the setup tab (Kit, formerly Todos; Setup since 8 Dec) stays with no setup steps listed (#3141).
-it('deep-links into Setup with progress and keeps the tab when the server lists none',async()=>{
+// Owner, 14 Dec (#7830): Onboarding (was Setup) is a tab only while the viewer has unfinished steps, else under More.
+it('opens Onboarding while steps are left and finds it under More once done',async()=>{
  setupState.data={to_do:1,setups:[{id:'setup',pending:true,title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  try {
   await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
-  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Setup (1)')
-  await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Onboarding (1)')
+  await act(async()=>{openCrewAccess('setups-project','','team','onboarding');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Catch up','People','Setup (1)','More'])
-  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Setup'))!
-  expect(setup().getAttribute('aria-selected')).toBe('true')
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Onboarding (1)','Catch up','People','More'])
+  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Onboarding'))
+  expect(setup()!.getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('1 of 2')
-  await act(async()=>setup().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
-  expect(document.activeElement).toBe(tabs()[3])
+  await act(async()=>setup()!.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
+  expect(document.activeElement).toBe(tabs()[1])
   setupState.data={setups:[],to_do:0}
-  await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
-  expect(tabs()[3].getAttribute('aria-selected')).toBe('true')
-  expect(setup()).toBeTruthy()
+  await act(async()=>{openCrewAccess('setups-project','','team','onboarding');root.render(<TeamTab projectId="setups-project"/>)})
+  expect(setup()).toBeUndefined()
+  expect(tabs()[2].textContent).toBe('More')
+  expect(tabs()[2].getAttribute('aria-selected')).toBe('true')
  } finally {setupState.data={setups:[],to_do:0};await act(async()=>root.unmount());host.remove()}
 })
 

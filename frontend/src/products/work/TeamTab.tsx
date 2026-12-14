@@ -29,6 +29,7 @@ import { TeamHubToday } from './TeamHubToday'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
+import { TeamRequests } from './TeamRequests'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 import { InviteShareList } from './InviteShareList'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from './inviteShares'
@@ -136,13 +137,8 @@ export function teamSettlingServer(projectId: string): string {
 }
 
 type TeamDestination = CrewTeamSection | 'more' | 'settings' | 'context'
-const teamTabs: TeamDestination[] = ['today', 'people', 'setups', 'more']
-const moreLinks: TeamDestination[] = ['context', 'online', 'sync', 'instructions', 'settings']
-const labels: Record<TeamDestination, string> = {
-  setups: 'Setup', people: 'People', today: 'Catch up', more: 'More',
-  context: 'Context', online: 'Always-on agents', sync: 'Files', instructions: 'Instructions',
-  settings: 'Team settings', live: 'Working now', agents: 'Search agents',
-}
+// Sections inside a tab: Working now and Search agents open People.
+const insidePeople: TeamDestination[] = ['live', 'agents']
 
 export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
@@ -156,7 +152,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     if (requested) setSection({ project: projectId, tab: requested })
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; teamSection?: CrewTeamSection }>).detail
-      if (inline && detail?.teamSection !== 'setups') return
+      if (inline && detail?.teamSection !== 'onboarding' && detail?.teamSection !== 'requests') return
       if (detail?.projectId === projectId) setSection(detail.teamSection ? { project: projectId, tab: detail.teamSection } : undefined)
     }
     window.addEventListener('agentworks:open-crew-access', open)
@@ -171,18 +167,14 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     return () => clearTimeout(timer)
   }, [error, projectId, retryTeam])
   const activity = useCatchUpActivity(view, target)
-  const onlineTeam = view?.panel_kind === 'online_team'
   const macTeam = view?.panel_kind === 'mac_team'
   const setups=useTeamSetupsList(target,projectId,macTeam&&!error)
   const requested = section?.project === projectId ? section.tab : undefined
-  const remaining = macTeam ? setups.data?.to_do : undefined
-  const resolving = macTeam && !requested && !setups.data && !setups.error
-  const start = remaining ? 'setups' : 'today'
-  useEffect(() => {
-    if (view?.team.on && !requested && !resolving) {
-      console.info('[CREW_TEAM] event=default_tab', { project: projectId, tab: start, remaining, reason: setups.error ? 'setup_read_failed' : 'setup_count' })
-    }
-  }, [projectId, view?.team.on, requested, resolving, start, remaining, setups.error])
+  // The server decides the tabs, what sits under More and the tab the panel opens on (#7830).
+  const panelTabs = view?.panel_tabs
+  const teamTabs = (panelTabs?.tabs ?? []) as { key: TeamDestination; label: string; count?: number }[]
+  const moreLinks = (panelTabs?.more ?? []) as { key: TeamDestination; label: string }[]
+  const start = (panelTabs?.open || 'today') as TeamDestination
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
   const [personId, setPersonId] = useState<string>()
   const [liveRefusalNote, setLiveRefusalNote] = useState('')
@@ -229,10 +221,12 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   if (!view || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
   const online = !team.on && !!people
-  const showTabs = hasTeamPanel(view)
-  const destination = requested && (!moreLinks.includes(requested) || macTeam) ? requested : start
+  const showTabs = hasTeamPanel(view) && teamTabs.length > 0
+  const known = (key: TeamDestination) => key === 'people' || insidePeople.includes(key) || teamTabs.some(tab => tab.key === key) || moreLinks.some(link => link.key === key)
+  const destination = requested && known(requested) ? requested : start
   const selected: TeamDestination = showTabs ? destination : 'people'
-  const current = selected === 'live' || selected === 'agents' ? 'people' : moreLinks.includes(selected) ? 'more' : selected
+  const underMore = moreLinks.some(link => link.key === selected) && !insidePeople.includes(selected)
+  const current = insidePeople.includes(selected) ? 'people' : underMore ? 'more' : selected
   const working = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const choose = (tab: TeamDestination) => {
     if (inline) {
@@ -256,34 +250,33 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         <PagePinMenu projectId={projectId} page="team"/>
       </div>}
       {showTabs && <div role="tablist" aria-label="Team" className="flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-1">
-        {teamTabs.map((tab, index) => <button type="button" key={tab} role="tab" id={tabId + tab}
-          aria-selected={!resolving && current === tab} aria-controls={tabId + 'content'} tabIndex={current === tab ? 0 : -1}
+        {teamTabs.map(({ key: tab, label, count }, index) => <button type="button" key={tab} role="tab" id={tabId + tab}
+          aria-selected={current === tab} aria-controls={tabId + 'content'} tabIndex={current === tab ? 0 : -1}
           onClick={() => choose(tab)}
           onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
             event.preventDefault()
-            const next = event.key === 'Home' ? teamTabs[0] : event.key === 'End' ? teamTabs[teamTabs.length - 1] : teamTabs[(index + (event.key === 'ArrowLeft' ? -1 : 1) + teamTabs.length) % teamTabs.length]
+            const next = (event.key === 'Home' ? teamTabs[0] : event.key === 'End' ? teamTabs[teamTabs.length - 1] : teamTabs[(index + (event.key === 'ArrowLeft' ? -1 : 1) + teamTabs.length) % teamTabs.length]).key
             choose(next)
             document.getElementById(tabId + next)?.focus()
           }}
-          className={`flex-auto rounded-md px-1 py-1.5 text-xs font-medium ${!resolving && current === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-          {labels[tab]}{tab === 'today' && activity.fresh && <span title="New shared work from teammates"><Sparkle fill="currentColor" role="img" aria-label="New shared work from teammates" className="ml-1 inline-block h-2.5 w-2.5 align-[-0.05em] text-success" /></span>}{tab === 'setups' && !!remaining && <span className="text-primary"> ({remaining})</span>}
+          className={`flex-auto rounded-md px-1 py-1.5 text-xs font-medium ${current === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+          {label}{tab === 'today' && activity.fresh && <span title="New shared work from teammates"><Sparkle fill="currentColor" role="img" aria-label="New shared work from teammates" className="ml-1 inline-block h-2.5 w-2.5 align-[-0.05em] text-success" /></span>}{!!count && <span className="text-primary"> ({count})</span>}
         </button>)}
       </div>}
     </div>}
     <div className={inline ? "min-w-0 space-y-3 pt-2" : "min-w-0 space-y-3 p-3"}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={showTabs ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={showTabs ? tabId + current : undefined} className="min-w-0 space-y-3">
-        {onlineTeam && selected === 'setups' && <p className="text-xs text-muted-foreground">This project runs online. Open the Team on your Mac for Mac setups.</p>}
         {selected === 'more' && <div className="divide-y divide-border">
-          {onlineTeam ? <button type="button" className="w-full px-2 py-3 text-left font-medium hover:bg-muted" onClick={() => choose('people')}>Search people and agents</button> : moreLinks.map(link => <button key={link} type="button" onClick={() => choose(link)}
+          {moreLinks.map(link => <button key={link.key} type="button" onClick={() => choose(link.key)}
             className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left font-medium hover:bg-muted">
-            {labels[link]}<ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+            {link.label}<ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
           </button>)}
         </div>}
-        {moreLinks.includes(selected) && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
-        {resolving && <p role="status" className="text-xs text-muted-foreground">Loading…</p>}
-        {!resolving && selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
+        {underMore && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => choose('more')}>‹ More</button>}
+        {selected === 'requests' && <TeamRequests view={view} target={target} />}
+        {selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
         {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
         {current === 'people' && !inline && <>
           {online ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} /> : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
@@ -318,7 +311,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         </>}
         {selected === 'context' && <TeamContext onAgents={() => choose('online')} key={[captureChatIdentity(), target.connection, target.sshConnection, target.project].join(':')} target={target} projectId={projectId} />}
         {selected === 'instructions' && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
-        {!onlineTeam && selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit sharedPlugins={macTeam} onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
+        {selected === 'onboarding' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit sharedPlugins={macTeam} onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
         {selected === 'settings' && <>

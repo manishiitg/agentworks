@@ -2197,7 +2197,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     const open = (event: Event) => {
       if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId !== selected?.id || isShared) return
       if ((event as CustomEvent).detail.section === 'team') setChatOpen(true)
-      if ((event as CustomEvent).detail.teamSection === 'setups') {
+      if ((event as CustomEvent).detail.teamSection === 'onboarding') {
         setPanelOpen(true)
         selectWorkspaceView('context')
         return

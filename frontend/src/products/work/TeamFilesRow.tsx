@@ -27,7 +27,7 @@ export function TeamFilesRow({ projectId, target, sync, enabled, folder, setupsT
   const openFiles = () => (folder && !warn ? openCrewFilesFolder(projectId, folder) : openSync())
   const openKit = () => {
     console.info('[TEAM_SETUP]', { event: 'open', project: projectId })
-    openCrewAccess(projectId, '', 'team', 'setups')
+    openCrewAccess(projectId, '', 'team', 'onboarding')
   }
 
   const pillClass = 'flex min-h-7 items-center gap-1.5 rounded-md border border-border/60 bg-card/60 px-2 py-1 text-[11px] text-foreground/85 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'

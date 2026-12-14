@@ -155,7 +155,7 @@ func (api *StreamingAPI) singleSetupMessage(ctx context.Context, claims *UserCla
 	}
 	view := value.(map[string]any)
 	if view["reading"] == true {
-		return "", nil, fmt.Errorf("Read this Artifact yourself in Team Setup")
+		return "", nil, fmt.Errorf("Read this Artifact yourself in Team Onboarding")
 	}
 	if forYou, _ := view["for_you"].(bool); !forYou {
 		return "", nil, fmt.Errorf("This setup step is for other people, so there is nothing for you to apply")

@@ -5,8 +5,8 @@ import type { CrewAsk } from './YourComputerPanel'
 
 // Opening the Access page at a tab (WorkSurface listens), from an agent's tab or the side panel's Access lines.
 // Team is its own page; Artifacts is its own page; the remaining tabs make up Online (owner, 11 Nov: Share split into Team and Online).
-// today = Catch up, online = Always-on agents, setups = Get set up, sync = Files (owner, 8 Dec, `team-tabs-naming-mockup` v2).
-export type CrewTeamSection = 'today' | 'online' | 'setups' | 'live' | 'people' | 'agents' | 'sync' | 'instructions'
+// today = Catch up, online = Always-on agents, onboarding = Onboarding (was Setup; owner, 14 Dec), requests = Requests, sync = Files (owner, 8 Dec, `team-tabs-naming-mockup` v2).
+export type CrewTeamSection = 'today' | 'online' | 'onboarding' | 'requests' | 'live' | 'people' | 'agents' | 'sync' | 'instructions'
 export type CrewAccessSection = 'mac' | 'team' | 'artifacts' | 'dashboards' | 'tasks' | 'autopilot'
 export const crewAccessDestination = (section: CrewAccessSection): CrewAccessSection => section === 'dashboards' ? 'artifacts' : section
 let pendingAccess: { projectId: string; tab: string; section: CrewAccessSection; teamSection?: CrewTeamSection } | null = null
@@ -15,7 +15,7 @@ export function hasPendingCrewAccess(projectId: string) { return pendingAccess?.
 export function pendingCrewAccessSection(projectId: string): CrewAccessSection { return pendingAccess?.projectId === projectId ? pendingAccess.section : 'team' }
 export function pendingCrewTeamSection(projectId: string): CrewTeamSection | undefined { return pendingAccess?.projectId === projectId ? pendingAccess.teamSection : undefined }
 export function consumeSetupOpen(projectId: string) {
-  if (pendingCrewTeamSection(projectId) !== 'setups') return false
+  if (pendingCrewTeamSection(projectId) !== 'onboarding') return false
   pendingAccess = null
   return true
 }

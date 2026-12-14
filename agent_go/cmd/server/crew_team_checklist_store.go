@@ -537,6 +537,40 @@ func crewChecklistDone(setup crewChecklist, progress crewChecklistProgress, curr
 	}
 	return count
 }
+
+// crewChecklistPending: an onboarding step is on the person's to-do while it is theirs, unfinished and not skipped.
+func crewChecklistPending(setup crewChecklist, progress crewChecklistProgress, done int, forYou bool) (skipped, pending bool) {
+	skipped = forYou && done < len(setup.Items) && progress.Skipped
+	return skipped, forYou && done < len(setup.Items) && !skipped
+}
+
+// crewChecklistToDo counts the person's unfinished onboarding steps, the same count setup_list returns as to_do.
+func crewChecklistToDo(claims *UserClaims, team crewTeam) (int, error) {
+	data, err := readCrewChecklists(team.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	state, err := readCrewTeamCurrentState(team.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	todo := 0
+	for _, setup := range data.Setups {
+		if token := claims.AccessToken; token != nil && token.FileGuard != nil && !token.FileGuard.Allows(setup.Instruction.Path, false) {
+			continue
+		}
+		current, versionErr := crewChecklistInstructionVersion(claims, team, setup.Instruction.Path, state)
+		if versionErr != nil {
+			current = 0
+		}
+		progress := setup.Progress[claims.UserID]
+		if _, pending := crewChecklistPending(setup, progress, crewChecklistDone(setup, progress, current), crewChecklistFor(setup, claims.UserID)); pending {
+			todo++
+		}
+	}
+	return todo, nil
+}
+
 func sortedCrewChecklists(data crewChecklistStore) []crewChecklist {
 	out := make([]crewChecklist, 0, len(data.Setups))
 	for _, setup := range data.Setups {

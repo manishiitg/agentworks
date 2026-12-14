@@ -74,6 +74,8 @@ type crewTeamTabReply struct {
 	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
 	Trackers     []apicontract.TeamTracker     `json:"trackers,omitempty"`
 	PendingForks []apicontract.TeamPendingFork `json:"pending_forks,omitempty"`
+	// PanelTabs: which tabs this viewer gets and which opens first; the app only renders them (#7830).
+	PanelTabs *apicontract.TeamPanelTabs `json:"panel_tabs,omitempty"`
 }
 
 type crewTeamTabOnlineProject = apicontract.TeamOnlineProject
@@ -264,7 +266,9 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	return crewTeamTabForWithPlace(ctx, t, viewer, false)
 }
 
-func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, recordedLocal bool) crewTeamTabReply {
+func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, recordedLocal bool) (out crewTeamTabReply) {
+	// The panel's tabs follow everything else in the reply, on every return path (#7830).
+	defer func() { out.PanelTabs = crewTeamPanelTabsFor(ctx, t, viewer, &out) }()
 	// #2965 speed: where a slow Team tab spends its time (cumulative ms at each step).
 	start, laps := time.Now(), []string{}
 	lap := func(step string) { laps = append(laps, fmt.Sprintf("%s=%d", step, time.Since(start).Milliseconds())) }
@@ -277,7 +281,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, t.ProjectID)
 	view := t.viewWithLocalCopy(viewer, recordedLocal)
 	twin := crewRelayTwin(t.ProjectID)
-	out := crewTeamTabReply{
+	out = crewTeamTabReply{
 		Reachable: []crewTeamPanelReach{},
 		Live:      crewTeamLiveView{ProjectID: t.ProjectID, Name: t.Name, Agents: []crewTeamLiveAgent{}, Idle: []crewTeamLiveAgent{}, People: []crewTeamLivePerson{}},
 		Team:      view, People: []crewTeamTabPerson{}, Agents: []crewTeamTabAgent{}, Help: []crewTeamHelpLine{}, Asks: crewTeamAskPrompts, CanSwitch: view.CanManage && viewer == t.OwnerID,

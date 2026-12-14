@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -65,7 +66,12 @@ type teamSourceView struct {
 	Unavailable []string     `json:"unavailable,omitempty"`
 	// Guide tells agents how to use the Team brain. It rides on the context result, never on every turn's prompt.
 	Guide string `json:"team_brain_guide,omitempty"`
+	// BrainOn: the team_brain feature flag is on here (#8043), so the panel offers the Team brain and company pages.
+	BrainOn bool `json:"team_brain_on,omitempty"`
 }
+
+// teamBrainOn is the team_brain feature flag (#8043): test installations first.
+func teamBrainOn() bool { return featureflags.On("team_brain") }
 
 func teamBrainGuide(sources []teamSource) string {
 	for _, s := range sources {
@@ -302,6 +308,10 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 		before := b.Version
 		brain, _ := args["team_brain"].(bool)
 		if action == "context_save" && (brain || externalArg(args, "source_path") != "") {
+			if !teamBrainOn() {
+				featureFlagRefused("team_brain", "context_save")
+				return nil, fmt.Errorf("The Team brain isn't available on this server yet. Add a link as a source instead")
+			}
 			path, err := prepareTeamBrain(ctx, c, t, brain, externalArg(args, "source_path"))
 			if err != nil {
 				return nil, err
@@ -323,7 +333,9 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			log.Printf("[TEAM_CONTEXT] event=%s project=%s person=%s version=%d count=%d team_brain=%t path=%q", action, t.ProjectID, c.UserID, b.Version, len(b.Sources), brain, externalArg(args, "source_path"))
 		}
 		v := b.view(0, true)
-		v.Guide = teamBrainGuide(b.Sources)
+		if v.BrainOn = teamBrainOn(); v.BrainOn {
+			v.Guide = teamBrainGuide(b.Sources)
+		}
 		return v, nil
 	}
 	b, err := readTeamSources(dir)
@@ -337,7 +349,9 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 	if v.Full {
 		api.discoverTeamSources(ctx, c, t, &v)
 	}
-	v.Guide = teamBrainGuide(b.Sources)
+	if v.BrainOn = teamBrainOn(); v.BrainOn {
+		v.Guide = teamBrainGuide(b.Sources)
+	}
 	logOnChange("context|"+t.ProjectID+"|"+c.UserID, "[TEAM_CONTEXT] event=resolved project=%s person=%s version=%d full=%t sources=%d available=%d gaps=%d", t.ProjectID, c.UserID, b.Version, v.Full, len(v.Sources), len(v.Available), len(v.Unavailable))
 	return v, nil
 }

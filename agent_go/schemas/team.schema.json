@@ -2200,6 +2200,64 @@
       },
       "type": "object"
     },
+    "TeamPanelTab": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "key": {
+          "enum": [
+            "requests",
+            "onboarding",
+            "today",
+            "people",
+            "context",
+            "more",
+            "online",
+            "sync",
+            "instructions",
+            "settings",
+            "agents"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "type": "object"
+    },
+    "TeamPanelTabs": {
+      "additionalProperties": false,
+      "properties": {
+        "more": {
+          "items": {
+            "$ref": "#/$defs/TeamPanelTab"
+          },
+          "type": "array"
+        },
+        "open": {
+          "type": "string"
+        },
+        "tabs": {
+          "items": {
+            "$ref": "#/$defs/TeamPanelTab"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tabs",
+        "more",
+        "open"
+      ],
+      "type": "object"
+    },
     "TeamPendingFork": {
       "additionalProperties": false,
       "properties": {
@@ -3019,6 +3077,9 @@
         },
         "panel_kind": {
           "type": "string"
+        },
+        "panel_tabs": {
+          "$ref": "#/$defs/TeamPanelTabs"
         },
         "pending_forks": {
           "items": {
