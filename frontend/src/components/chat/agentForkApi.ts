@@ -4,7 +4,7 @@ import { teamRequest, type TeamTarget } from '../../products/work/teamApi'
 export function actOnAgentFork<T>(
   target: TeamTarget,
   operation: 'send' | 'accept' | 'cancel',
-  input: { agent_id?: string; recipient_id?: string; fork_id?: string; name?: string; pair_with_sender?: boolean; note_only?: boolean; note?: string },
+  input: { agent_id?: string; tab?: string; recipient_id?: string; fork_id?: string; name?: string; pair_with_sender?: boolean; note_only?: boolean; note?: string },
   asyncAccept = false,
 ): Promise<T> {
   if (target.localProject && operation !== 'cancel') {
