@@ -132,9 +132,11 @@ it('shows a separate compact active work pill next to Team when own sessions are
 
 it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Join toast (#4952, #5108)',async()=>{
  const peer={user_id:'peer',name:'Alex',online:true,line:'Online'}
- const pair1={id:'pair-1',owner_id:'peer',tab:'pair-1',chat_key:'crew:chat:pair-1',watch_key:'crew:chat:pair-1',name:'Checkout refactor',person:'Alex',activity:'idle',can_pair_write:true,online:true,presence_count:1}
- const pair2={id:'pair-2',owner_id:'peer',tab:'pair-2',chat_key:'crew:chat:pair-2',watch_key:'crew:chat:pair-2',name:'QA bug triage',person:'Alex',activity:'running',can_pair_write:true,online:true}
- f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[pair1],needs:[]}]}]}})
+ const pair1={id:'pair-1',owner_id:'peer',tab:'pair-1',chat_key:'crew:chat:pair-1',watch_key:'crew:chat:pair-1',name:'Checkout refactor',person:'Alex',activity:'idle',can_pair_write:true,online:true,pair:{active:true,scope:'chosen'},presence_count:1}
+ const pair2={id:'pair-2',owner_id:'peer',tab:'pair-2',chat_key:'crew:chat:pair-2',watch_key:'crew:chat:pair-2',name:'QA bug triage',person:'Alex',activity:'running',can_pair_write:true,online:true,pair:{active:true,scope:'chosen'}}
+ // A Team agent any teammate can message without a Pair (#7998) is not a Pairing invite: it must not count in the pill.
+ const teamAgent={id:'team-1',owner_id:'peer',tab:'team-1',chat_key:'crew:chat:team-1',watch_key:'crew:chat:team-1',name:'Release helper',person:'Alex',activity:'idle',can_pair_write:true,online:true}
+ f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[pair1,teamAgent],needs:[]}]}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
