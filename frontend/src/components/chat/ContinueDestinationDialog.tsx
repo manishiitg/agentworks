@@ -8,6 +8,7 @@ type Place = {
   kind: 'server' | 'ssh'; space?: 'mine' | 'team'; connection: string; team?: string; project: string
   name: string; project_name: string; problem?: string
 }
+const isPersonal = (row: Place) => row.kind === 'server' && row.space === 'mine'
 const route = '/continue-online/destinations'
 
 export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
@@ -27,6 +28,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
   useEffect(() => {
     const request = new AbortController()
     setError('')
+    setBusy(false)
     setPlaces(undefined)
     choose(undefined)
     teamRequest<{ places: Place[] }>({ project }, route, 'GET', undefined, false, request.signal)
@@ -34,21 +36,26 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         if (request.signal.aborted) return
         const usable = (data.places || []).filter(row => !row.problem)
         usable.sort((a, b) => Number(a.kind === 'ssh') - Number(b.kind === 'ssh'))
-        console.info(`[CONTINUE_ONLINE] event=destination auto=${usable.length === 1} count=${usable.length}`)
+        const direct = usable.length === 1 && isPersonal(usable[0])
+        console.info(`[CONTINUE_ONLINE] event=destination auto=${direct} count=${usable.length}`)
+        if (direct) {
+          void confirm(usable[0], request.signal)
+          return
+        }
         setPlaces(usable)
         choose(usable[0])
         if (!usable.length) setError(data.places?.find(row => row.problem)?.problem || 'No destination is available right now.')
       })
       .catch(e => { if (!request.signal.aborted) setError(teamFailure(e).message) })
     return () => request.abort()
-  }, [project, attempt])
+  }, [project, chatKey, tabId, attempt])
 
-  async function confirm(place: Place) {
+  async function confirm(place: Place, signal?: AbortSignal) {
     setBusy(true)
     setError('')
     try {
-      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place })
-      if (!dialog.current?.open) return
+      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place }, false, signal)
+      if (signal?.aborted || !dialog.current?.open) return
       const task = place.kind === 'ssh'
         ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. The machine uses its own accounts. Never send credentials. Tell me what to review on the card.'
         : CONTINUE_ONLINE_ASK
@@ -59,9 +66,9 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       }
       else setError('This chat closed. Reopen it and try again.')
     } catch (e) {
-      setError(teamFailure(e).message)
+      if (!signal?.aborted) setError(teamFailure(e).message)
     } finally {
-      setBusy(false)
+      if (!signal?.aborted) setBusy(false)
     }
   }
 
@@ -74,7 +81,11 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
     {places && places.length > 1 && <div className="max-h-[45vh] overflow-y-auto">
       {places?.map(row => {
         const Icon = row.kind === 'ssh' ? Terminal : Cloud
-        return <button key={[row.kind, row.space, row.connection, row.project].join(':')} aria-pressed={choice === row} disabled={busy} onClick={() => { choose(row); setError('') }}
+        return <button key={[row.kind, row.space, row.connection, row.project].join(':')} aria-pressed={choice === row} disabled={busy} onClick={() => {
+            choose(row)
+            setError('')
+            if (isPersonal(row)) void confirm(row)
+          }}
           className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted aria-pressed:bg-primary/10 disabled:opacity-60">
           <Icon size={18} className="shrink-0" />
           <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>
@@ -83,11 +94,11 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         </button>
       })}
     </div>}
-    {choice && <>
+    {choice && !isPersonal(choice) && <>
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
         ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
-        : choice.space === 'mine' ? 'Continue in your own online space. Only you can open this chat.' : 'Continue in the shared online project. Team members will be able to see the conversation.'}</p>
+        : 'Continue in the shared online project. Team members will be able to see the conversation.'}</p>
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
         <span className="truncate">{busy ? 'Getting ready to move…' : choice.kind === 'ssh' ? 'Continue on ' + choice.name : 'Continue · ' + choice.name}</span><ArrowRight size={15} />
       </button>

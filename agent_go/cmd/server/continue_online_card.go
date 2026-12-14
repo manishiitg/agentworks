@@ -99,7 +99,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["project_dependency_check"] = api.destinationResourceCheck(ctx, userID, plan)
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
-	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. If you pass no changes and no GitHub key is missing, the move starts by itself on the card; otherwise the card waits for the person's click."
+	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The machine uses its own accounts. Never include secret values."
 	}
@@ -184,6 +184,7 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	plan.ID, plan.Note, plan.Ready, plan.agentChanged = uuid.NewString(), strings.TrimSpace(note), true, len(changes) > 0
 	logAlsoFound(plan, userID)
 	autoStart := plan.shouldAutoStart()
+	log.Printf("[CONTINUE_ONLINE] event=start auto=%t also=%d project=%s space=%s", autoStart, len(plan.activeAlso()), macProject, plan.Space)
 	if autoStart {
 		plan.Status = "moving"
 	} else {
@@ -203,7 +204,7 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		return out, nil
 	}
 	out["card"] = "shown above the message box"
-	out["next"] = "The plan card is waiting for the person because you changed the plan, a GitHub key is missing, or it lists what else this chat used (they untick what stays). Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
+	out["next"] = "The plan card is waiting for the person because you changed the plan, it includes accounts, keys or tools, a GitHub key is missing, or it lists what else this chat used (they untick what stays). Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
 	if plan.Machine {
 		out["next"] = "Review files, setup and branches on the card before sending to the dev box. The machine uses its own accounts."
 	}
