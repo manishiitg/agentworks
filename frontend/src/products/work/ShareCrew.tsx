@@ -260,17 +260,11 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
-  const preview = ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3">
-    <div className="flex items-center justify-between gap-2">
-      <strong className="text-xs">Agent card</strong>
-      {ask.change_ask && <button type="button" disabled={busy} className="rounded-md border border-border bg-background px-2 py-1.5 text-xs hover:bg-muted" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up agent card' : 'Edit agent card'}</button>}
-    </div>
-    {ask.purpose && <p className="break-words text-xs">{ask.purpose}</p>}
-    {ask.change_ask && <p className="text-[11px] text-muted-foreground">Editing opens a guided review in this chat.</p>}
-    <details>
-      <summary className="cursor-pointer py-1 text-xs text-primary">Preview as a teammate</summary>
-      <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} className="mt-1 rounded-lg border border-border bg-background px-2.5 py-2" />
-    </details>
+  // The card teammates see, as they see it, with Edit on it (owner's person, 14 Dec: no title, no repeated purpose, no
+  // folded preview). Edit opens the guided review in this chat.
+  const preview = ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="relative rounded-lg border border-border bg-background px-2.5 py-2">
+    {ask.change_ask && <button type="button" disabled={busy} className="absolute right-2 top-2 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up' : 'Edit'}</button>}
+    <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} className={ask.change_ask ? 'pr-12' : ''} />
   </div>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}

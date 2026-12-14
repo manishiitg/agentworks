@@ -21,8 +21,8 @@ const item = 'flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left t
 const sub = 'block text-xs text-muted-foreground'
 
 /** Puts "#" in this chat's message box so the # picker opens (the open composer, else its saved draft). */
-function askTeammate(tabId: string) {
-  const detail: InsertQuoteDetail = { tabId, text: '#', plain: true }
+function askTeammate(tabId: string, text = '#') {
+  const detail: InsertQuoteDetail = { tabId, text, plain: true }
   window.dispatchEvent(new CustomEvent<InsertQuoteDetail>(CHAT_INSERT_QUOTE_EVENT, { detail }))
   if (detail.handled) return
   const store = useChatStore.getState()
@@ -208,6 +208,11 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId }: {
     {mine && agent?.id && <button type="button" className={item} onClick={() => openSheet('fork')}>
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
       <span>Fork this chat to a teammate<span className={sub}>Hand off this chat (full history or note only) and stay paired</span></span>
+    </button>}
+    {/* Where a forked chat came from (#7525): one line here instead of a bar above the composer that never went away. */}
+    {mine && agent?.forked_from_agent_id && <button type="button" className={item} onClick={() => { setOpen(false); askTeammate(tabId, `#${agent.forked_from_name || 'parent chat'} `) }}>
+      <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      <span>Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}<span className={sub}>Ask that chat's agent</span></span>
     </button>}
     <button type="button" className={item} onClick={() => openSheet('catchup')}>
       <Sun aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
