@@ -7,7 +7,6 @@ import (
 	"log"
 	"strings"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 )
 
@@ -31,39 +30,12 @@ func currentSharePolicy(ctx context.Context, root string) pluginSharePolicy {
 	if reason != "" {
 		return pluginSharePolicy{}
 	}
-	var rows []companyskills.SkillSummary
-	policy := pluginSharePolicy{versions: map[string]string{}}
-	if IsLocalMode() {
-		c, ok, _ := companySkillsRemoteServerFor(owner, root)
-		if !ok {
-			return policy
-		}
-		result, _, failure := remoteCompanySkillsListFresh(ctx, owner, c, "")
-		if failure != nil || result.CurrentUserID == "" || result.CurrentUserID != c.User.ID {
-			return policy
-		}
-		rows = result.Skills
-		policy.binding = pluginCatalogBinding(c)
-		policy.complete = result.PluginCatalogComplete
-		policy.allow = result.AllowWithdrawnPluginCopy
-	} else {
-		var err error
-		rows, err = visiblePluginCatalog(ctx, owner, root)
-		if err != nil {
-			return policy
-		}
-		policy.complete = true
-	}
-	for _, item := range rows {
-		if item.IsPlugin() {
-			policy.versions[catalogBundlePrefix+item.Slug] = item.Version
-		}
-	}
+	_, policy, _ := visiblePluginCatalog(ctx, owner, root)
 	return policy
 }
 
 func (p pluginSharePolicy) status(binding, source, version string) (string, bool) {
-	if binding != "" && binding != p.binding {
+	if binding != p.binding {
 		return "unverified", false
 	}
 	if v, ok := p.versions[source]; ok {

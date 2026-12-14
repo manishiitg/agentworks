@@ -18,22 +18,24 @@ func TestCatalogBundleAccess(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // The organization catalog lives outside the Team state root.
 	var requests atomic.Int32
-	var version atomic.Value
+	var version, binding atomic.Value
+	binding.Store("")
 	const guide = "---\nname: first\ndescription: sample\n---\nprivate guide"
 	f, _ := newExternalCrewCommandFixture(t, func(r *gin.Engine) {
 		r.POST("/api/skills/workspace/list", func(c *gin.Context) {
-			c.JSON(200, gin.H{"documents": []any{gin.H{"folder_name": "first", "file_path": "plugins/sample/123/first/SKILL.md", "document": guide, "source_type": "plugin", "catalog_source": "company-plugin:example", "catalog_version": version.Load()}}})
+			c.JSON(200, gin.H{"documents": []any{gin.H{"folder_name": "first", "file_path": "plugins/sample/123/first/SKILL.md", "document": guide, "source_type": "plugin", "catalog_source": "company-plugin:example", "catalog_version": version.Load(), "catalog_binding": binding.Load()}}})
 		})
 		r.POST("/api/skills/workspace/files", func(c *gin.Context) {
 			c.Header("X-Plugin-Catalog-Source", "company-plugin:example")
 			c.Header("X-Plugin-Catalog-Version", version.Load().(string))
+			c.Header("X-Plugin-Catalog-Binding", binding.Load().(string))
 			var request map[string]any
 			if c.ShouldBindJSON(&request) == nil && request["only_path"] != nil {
 				content := "private note"
 				if request["only_path"] == "SKILL.md" {
 					content = guide
 				}
-				c.JSON(200, gin.H{"content": []byte(content), "names": []string{"SKILL.md", "references/note.md"}, "plugin_path": "plugins/sample/123/first/SKILL.md", "catalog_source": "company-plugin:example", "catalog_version": version.Load()})
+				c.JSON(200, gin.H{"content": []byte(content), "names": []string{"SKILL.md", "references/note.md"}, "plugin_path": "plugins/sample/123/first/SKILL.md", "catalog_source": "company-plugin:example", "catalog_version": version.Load(), "catalog_binding": binding.Load()})
 				return
 			}
 			c.JSON(200, gin.H{"files": []gin.H{{"RelPath": "references/note.md", "Content": []byte("private note")}}})
@@ -131,6 +133,14 @@ func TestCatalogBundleAccess(t *testing.T) {
 	if len(refs) != 1 || refs[0].ID != "company-plugin:example" || refs[0].Digest != release.Version {
 		t.Fatalf("missing bundle evidence %v", refs)
 	}
+	binding.Store(strings.Repeat("a", 64))
+	if _, err := read("first", ""); err == nil {
+		t.Fatal("accepted same slug and version from another catalog")
+	}
+	if _, err := selected("first", "references/note.md"); err == nil {
+		t.Fatal("selected reference crossed catalogs")
+	}
+	binding.Store("")
 	version.Store("stale")
 	if _, err := read("first", ""); err == nil {
 		t.Fatal("stale version active")
@@ -175,7 +185,7 @@ func TestCatalogBundleStatus(t *testing.T) {
 	} {
 		rows := []resolvedCatalogPlugin{{catalogPluginRef: catalogPluginRef{"company-plugin:sample", "v"}, Guides: []string{"first", "second"}, State: "available"}}
 		record := map[string]any{"policy_blocked": tc.state == "policy_blocked", "hidden": tc.hidden, "current": map[string]any{"source": rows[0].ID, "version": tc.version, "skills": make([]struct{}, tc.skills)}}
-		if err := matchCatalogBundles(rows, map[string]any{"personal": []any{record}}); err != nil || rows[0].State != tc.state {
+		if err := matchCatalogBundles(rows, map[string]any{"personal": []any{record}}, ""); err != nil || rows[0].State != tc.state {
 			t.Fatal(tc.state, rows[0], err)
 		}
 	}

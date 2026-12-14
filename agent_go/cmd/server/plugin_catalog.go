@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 
@@ -51,7 +52,7 @@ func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPlugi
 	if refs != nil && len(refs) == 0 {
 		return []resolvedCatalogPlugin{}, nil
 	}
-	items, err := visiblePluginCatalog(ctx, person, root)
+	items, policy, err := visiblePluginCatalog(ctx, person, root)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func resolveCatalogPlugins(ctx context.Context, root string, refs []catalogPlugi
 		if err != nil {
 			return nil, err
 		}
-		if err := matchCatalogBundles(rows, inventory); err != nil {
+		if err := matchCatalogBundles(rows, inventory, policy.binding); err != nil {
 			return nil, err
 		}
 		break
@@ -166,8 +167,18 @@ func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.R
 		if !ok {
 			return nil, remoteCompanySkillsNotLinkedError(why)
 		}
-		input.CatalogBinding = pluginCatalogBinding(conn)
+		policy, visible, checkErr := linkedPluginCatalog(ctx, owner, conn)
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		input.CatalogBinding = policy.binding
 		pkg, err = remoteCompanySkillGetFrom(ctx, owner, conn, slug)
+		if pkg != nil && !slices.ContainsFunc(visible, func(item companyskills.SkillSummary) bool {
+			return item.IsPlugin() && item.Slug == slug && item.Version == pkg.Version
+		}) {
+			log.Printf("[PLUGINS] event=catalog_refused reason=release_changed actor=%s", owner)
+			return nil, errors.New("the published release changed; refresh and review it again")
+		}
 	} else {
 		pkg, err = fetchCompanySkillPackage(ctx, companySkillActor(ctx), root, slug)
 	}
@@ -182,9 +193,10 @@ func requestCatalogBundle(ctx context.Context, root string, input pluginbundle.R
 	return projectPluginRequest(withCatalogReader(ctx, owner, root), root, input)
 }
 
-func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any) error {
+func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any, binding string) error {
 	type installed struct {
-		PolicyBlocked bool `json:"policy_blocked"`
+		Binding       string `json:"catalog_binding"`
+		PolicyBlocked bool   `json:"policy_blocked"`
 		Current       struct {
 			Source         string `json:"source"`
 			Version        string `json:"version"`
@@ -216,7 +228,7 @@ func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any)
 			continue
 		}
 		switch {
-		case pkg.PolicyBlocked:
+		case pkg.PolicyBlocked || pkg.Binding != binding:
 			row.State = "policy_blocked"
 		case pkg.Hidden:
 			row.State = "hidden"
@@ -231,31 +243,47 @@ func matchCatalogBundles(rows []resolvedCatalogPlugin, inventory map[string]any)
 	return nil
 }
 
-func visiblePluginCatalog(ctx context.Context, person, root string) ([]companyskills.SkillSummary, error) {
+func linkedPluginCatalog(ctx context.Context, owner string, c desktopConnection) (pluginSharePolicy, []companyskills.SkillSummary, error) {
+	result, _, failure := remoteCompanySkillsListFresh(ctx, owner, c, "")
+	if failure != nil {
+		return pluginSharePolicy{}, nil, failure
+	}
+	binding := pluginCatalogBinding(c)
+	if binding == "" || result.CurrentUserID != c.User.ID {
+		logOnChange("plugin_account|"+owner+"|"+c.ID, "[PLUGINS] event=catalog_refused actor=%s reason=account_changed", owner)
+		return pluginSharePolicy{}, nil, errors.New("sign in again to check your company plugins")
+	}
+	return pluginSharePolicy{binding: binding, complete: result.PluginCatalogComplete, allow: result.AllowWithdrawnPluginCopy}, result.Skills, nil
+}
+
+func visiblePluginCatalog(ctx context.Context, person, root string) ([]companyskills.SkillSummary, pluginSharePolicy, error) {
 	var items []companyskills.SkillSummary
+	var err error
+	var policy pluginSharePolicy
 	if IsLocalMode() {
 		conn, ok, why := companySkillsRemoteServerFor(person, root)
 		if !ok {
-			return nil, remoteCompanySkillsNotLinkedError(why)
+			return nil, policy, remoteCompanySkillsNotLinkedError(why)
 		}
-		// A stale picker snapshot cannot establish current visibility.
-		result, _, failure := remoteCompanySkillsListFresh(ctx, person, conn, "")
-		if failure != nil {
-			return nil, failure
-		}
-		items = result.Skills
+		policy, items, err = linkedPluginCatalog(ctx, person, conn)
 	} else {
-		store, err := companySkillsStore()
-		if err != nil {
-			return nil, errors.New("the plugin catalog is unavailable")
+		store, e := companySkillsStore()
+		if e != nil {
+			return nil, policy, errors.New("the plugin catalog is unavailable")
 		}
 		items, err = store.ListFor(companySkillActor(ctx), "")
-		if err != nil {
-			return nil, errors.New("the plugin catalog is unavailable")
+		policy.complete = true
+	}
+	if err != nil {
+		return nil, pluginSharePolicy{}, errors.New("the plugin catalog is unavailable")
+	}
+	policy.versions = map[string]string{}
+	for _, item := range items {
+		if item.IsPlugin() {
+			policy.versions[catalogBundlePrefix+item.Slug] = item.Version
 		}
 	}
-
-	return items, nil
+	return items, policy, nil
 }
 
 // One fresh lookup per inventory/read operation, only when it actually
@@ -265,34 +293,25 @@ func withCatalogReader(ctx context.Context, owner, root string) context.Context 
 	if owner == "" {
 		return ctx
 	}
-	lookup := sync.OnceValue(func() map[string]string {
+	lookup := sync.OnceValue(func() pluginSharePolicy {
 		if !crewProjectOwnedByCallerStrict(owner, root) {
-			return nil
+			return pluginSharePolicy{}
 		}
-		claims := GetUserFromContext(ctx)
-		if claims == nil {
-			ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner})
+		reader := ctx
+		if claims := GetUserFromContext(ctx); claims == nil {
+			reader = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner})
 		} else if claims.UserID != owner {
-			return nil
+			return pluginSharePolicy{}
 		}
-		rows, err := visiblePluginCatalog(ctx, owner, root)
-		if err != nil {
-			return nil
-		}
-		versions := map[string]string{}
-		for _, item := range rows {
-			if item.IsPlugin() {
-				versions[catalogBundlePrefix+item.Slug] = item.Version
-			}
-		}
-		return versions
+		_, policy, _ := visiblePluginCatalog(reader, owner, root)
+		return policy
 	})
-	return skills.WithCatalogCheck(ctx, func(source, version string) bool {
-		ok := version != "" && lookup()[source] == version
-		if !ok {
-			log.Printf("[PLUGINS] event=catalog_refused actor=%s project=%s reason=revoked_offline_or_version_changed", owner, root)
+	return skills.WithCatalogCheck(ctx, func(source, version, binding string) bool {
+		state, _ := lookup().status(binding, source, version)
+		if state != "active" {
+			logOnChange("plugin_read|"+owner+"|"+root+"|"+source, "[PLUGINS] event=catalog_refused actor=%s project=%s source=%q reason=%s", owner, root, source, state)
 		}
-		return ok
+		return state == "active"
 	})
 }
 

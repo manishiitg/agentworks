@@ -201,7 +201,8 @@ func TestPluginReleaseLifecycle(t *testing.T) {
 	if err := os.WriteFile(edited, []byte("user edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if len(change(pluginbundle.Request{Action: "remove", ID: p.ID, Base: a.Digest}).Installed) != 0 {
+	removed := change(pluginbundle.Request{Action: "remove", ID: p.ID, Base: a.Digest})
+	if len(removed.Installed) != 0 || !removed.CleanupIncomplete {
 		t.Fatal("remove failed")
 	}
 	if s := call("/list", map[string]any{}, 200); strings.Contains(s, "demo-pack") || !strings.Contains(s, "keep me") {
@@ -342,6 +343,10 @@ func TestPersonalPluginScopes(t *testing.T) {
 		t.Fatal("private preferences not projected")
 	}
 	check("first", "owner", false)
+	var unaffected pluginResult
+	if err := json.Unmarshal([]byte(call("second", "owner", "/plugins", map[string]any{"action": "list"}, 200)), &unaffected); err != nil || len(unaffected.Personal) != 1 || unaffected.Personal[0].Activation != own.Activation {
+		t.Fatal("hiding changed another project's activation", err)
+	}
 	check("second", "owner", true)
 	call("first", "owner", "/files", files, 404)
 	visibility["action"] = "personal:show"
@@ -381,6 +386,7 @@ func TestPersonalPluginScopes(t *testing.T) {
 	catalog := map[string]any{"action": "catalog:inspect", "source": "company-plugin:demo-pack", "archive": buf.Bytes()}
 	call("other", "other", "/plugins", catalog, 400)
 	catalog["checked"] = true
+	catalog["catalog_binding"] = strings.Repeat("a", 64)
 	var result pluginResult
 	if err := json.Unmarshal([]byte(call("other", "other", "/plugins", catalog, 200)), &result); err != nil || result.Preview == nil {
 		t.Fatal(err)
@@ -388,6 +394,8 @@ func TestPersonalPluginScopes(t *testing.T) {
 	catalog["digest"] = result.Preview.Digest
 	catalog["selected"] = []string{"demo"}
 	catalog["action"] = "catalog:install"
+	catalog["catalog_binding"] = strings.Repeat("b", 64)
+	call("other", "other", "/plugins", catalog, 400)
 	catalog["catalog_binding"] = strings.Repeat("a", 64)
 	call("other", "other", "/plugins", catalog, 200)
 	check("other", "other", false)
@@ -395,7 +403,7 @@ func TestPersonalPluginScopes(t *testing.T) {
 	if strings.Contains(call("other", "owner", "/plugins", map[string]any{"action": "list"}, 200), "company-plugin:") {
 		t.Fatal("metadata escaped owner")
 	}
-	if !strings.Contains(call("other", "other", "/list", map[string]any{"checked": true}, 200), "catalog_version") {
+	if !strings.Contains(call("other", "other", "/list", map[string]any{"checked": true}, 200), strings.Repeat("a", 64)) {
 		t.Fatal("missing catalog identity")
 	}
 	if strings.Contains(call("other", "owner", "/list", map[string]any{"checked": true}, 200), "private-guide") {

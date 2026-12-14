@@ -41,6 +41,14 @@ func TestPluginReadBroker(t *testing.T) {
 	if err != nil || a.Scope != "personal" {
 		t.Fatal(err)
 	}
+	broker := newPluginReadBroker(nil)
+	other := a
+	other.Project = "other"
+	broker.grants[a], broker.grants[other] = time.Now(), time.Now()
+	broker.revokeScope(a.Actor, a.Package, a.Project, a.Scope)
+	if len(broker.grants) != 1 || broker.grants[other].IsZero() {
+		t.Fatal("personal hide affected another project's read")
+	}
 	inventory["installed"] = []any{map[string]any{"current": release, "activation": "blocked", "policy_blocked": true}}
 	if _, err := bindPluginRead(a, inventory); err == nil {
 		t.Fatal("blocked project fell through to personal account")

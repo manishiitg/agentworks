@@ -262,7 +262,7 @@ func (b *pluginReadBroker) revokeScope(actor, pkg, root, scope string) {
 	// A manual revoke also invalidates in-progress proposals. Scoped
 	// package changes are already bound to the installation activation;
 	// do not bump the global generation or interrupt unrelated approvals.
-	if root == "" {
+	if root == "" && scope == "" {
 		b.generation++
 		for id, t := range b.pending {
 			t.Generation = b.generation
@@ -270,8 +270,11 @@ func (b *pluginReadBroker) revokeScope(actor, pkg, root, scope string) {
 		}
 	}
 	affected := 0
+	if scope == "installed" || (scope == "" && root != "") {
+		scope = "project"
+	}
 	matches := func(a pluginReadAuthority) bool {
-		return a.Actor == actor && a.Package == pkg && (root == "" || scope == "personal" && a.Scope == "personal" || scope != "personal" && a.Scope == "project" && a.Project == root)
+		return a.Actor == actor && a.Package == pkg && (root == "" || a.Project == root) && (scope == "" || a.Scope == scope)
 	}
 	for id, t := range b.pending {
 		if matches(t.Decision.Authority) {
