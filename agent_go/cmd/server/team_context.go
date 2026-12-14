@@ -68,6 +68,9 @@ type teamSourceView struct {
 	Guide string `json:"team_brain_guide,omitempty"`
 	// BrainOn: the team_brain feature flag is on here (#8043), so the panel offers the Team brain and company pages.
 	BrainOn bool `json:"team_brain_on,omitempty"`
+	// Added and Skipped answer an agent's batch save (sources=[…]): what it added, and why the rest were left out.
+	Added   int      `json:"added,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // teamBrainOn is the team_brain feature flag (#8043): test installations first.
@@ -154,7 +157,7 @@ func prepareTeamBrain(ctx context.Context, c *UserClaims, t crewTeam, brain bool
 
 func teamSourceLink(raw string) (string, string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	bad := fmt.Errorf("Paste a direct HTTPS link to a Slack channel, Linear project, Notion page or Google Doc")
+	bad := fmt.Errorf("Use a direct HTTPS link, for example a Slack channel, Linear project, Notion page or Google Doc")
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || len(raw) > 1200 || strings.ContainsAny(u.Path, "\\\r\n\t") {
 		return "", "", bad
 	}
@@ -170,6 +173,11 @@ func teamSourceLink(raw string) (string, string, error) {
 		kind = "Google Docs"
 	case (host == "notion.so" || strings.HasSuffix(host, ".notion.so") || strings.HasSuffix(host, ".notion.site")) && parts[0] != "":
 		kind = "Notion"
+	case host == "github.com" && len(parts) >= 2:
+		kind = "GitHub"
+	case strings.Contains(host, "."):
+		// Any other direct link the Team uses (owner, 14 Dec: agents fill Team context, people just name a link).
+		kind = "Link"
 	default:
 		return "", "", bad
 	}
@@ -323,7 +331,32 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			copied["source_path"] = path
 			args = copied
 		}
-		if err = b.change(action, args); err != nil {
+		var added int
+		var skipped, kinds []string
+		if list, ok := args["sources"].([]any); ok && action == "context_save" {
+			// An agent's batch save (Let the agent find sources): links only, one version check for the whole list,
+			// and a source already there or not usable is skipped with its reason instead of failing the rest.
+			if base, err := crewChecklistUint(args, "context_version"); err != nil || args["context_version"] == nil || base != b.Version {
+				return nil, fmt.Errorf("Team context changed. Refresh and try again")
+			}
+			if len(list) == 0 || len(list) > 40 {
+				return nil, fmt.Errorf("Add between 1 and 40 sources at a time")
+			}
+			for _, raw := range list {
+				item, _ := raw.(map[string]any)
+				one := map[string]any{"context_version": float64(b.Version), "source_url": externalArg(item, "source_url"), "source_title": externalArg(item, "source_title"), "source_purpose": externalArg(item, "source_purpose")}
+				prior := b.Version
+				if err := b.change("context_save", one); err != nil {
+					skipped = append(skipped, firstNonEmptyTrimmed(externalArg(item, "source_title"), externalArg(item, "source_url"))+": "+err.Error())
+					continue
+				}
+				if b.Version != prior {
+					added++
+					kinds = append(kinds, b.Sources[len(b.Sources)-1].Kind)
+				}
+			}
+			log.Printf("[TEAM_CONTEXT] event=agent_fill project=%s person=%s added=%d skipped=%d kinds=%s", t.ProjectID, c.UserID, added, len(skipped), strings.Join(kinds, ","))
+		} else if err = b.change(action, args); err != nil {
 			return nil, err
 		}
 		if b.Version != before {
@@ -333,6 +366,7 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			log.Printf("[TEAM_CONTEXT] event=%s project=%s person=%s version=%d count=%d team_brain=%t path=%q", action, t.ProjectID, c.UserID, b.Version, len(b.Sources), brain, externalArg(args, "source_path"))
 		}
 		v := b.view(0, true)
+		v.Added, v.Skipped = added, skipped
 		if v.BrainOn = teamBrainOn(); v.BrainOn {
 			v.Guide = teamBrainGuide(b.Sources)
 		}
