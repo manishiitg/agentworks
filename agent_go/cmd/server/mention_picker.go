@@ -38,13 +38,29 @@ type mentionPickerLinkedGroup struct {
 	Agents      []mentionPickerItem `json:"agents"`
 }
 
+// mentionPickerSearchHint is returned when a # search has no match in this
+// project or its linked projects, but matches an agent in another project the
+// caller can already open (#7892). Never exposes projects the viewer cannot open.
+type mentionPickerSearchHint struct {
+	AgentName     string `json:"agent_name"`
+	ProjectID     string `json:"project_id"`
+	ProjectName   string `json:"project_name"`
+	WorkspacePath string `json:"workspace_path,omitempty"`
+	CanLink       bool   `json:"can_link"`
+	OwnerName     string `json:"owner_name,omitempty"`
+}
+
 // mentionPickerPayload is the server-decided ordered structure rendered verbatim by the # picker.
 type mentionPickerPayload struct {
 	ProjectID      string                     `json:"project_id"`
+	CanLink        bool                       `json:"can_link"`
+	OwnerName      string                     `json:"owner_name,omitempty"`
+	FooterHint     string                     `json:"footer_hint"`
 	OwnAgents      []mentionPickerItem        `json:"own_agents"`
 	TeamMembers    []mentionPickerItem        `json:"team_members"`
 	TeamAgents     []mentionPickerItem        `json:"team_agents"`
 	LinkedProjects []mentionPickerLinkedGroup `json:"linked_projects"`
+	SearchHint     *mentionPickerSearchHint   `json:"search_hint,omitempty"`
 }
 
 func isMentionableAgentRow(row map[string]interface{}) bool {
@@ -200,9 +216,24 @@ func mentionRowMatchesMachineLink(row map[string]interface{}, saved savedLinkedM
 //  4. One group per explicitly linked project (specific agents only, Main first, never people, filtered by viewer access).
 //
 // Other Teams and unlinked projects are completely excluded, even when query is non-empty.
-func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, projectID, projectRoot, currentChat, query string, directory map[string]interface{}) mentionPickerPayload {
+func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *StreamingAPI, projectID, projectRoot, currentChat, query string, directory map[string]interface{}) mentionPickerPayload {
+	canLink := false
+	ownerName := "the project owner"
+	if claims != nil && strings.TrimSpace(projectRoot) != "" {
+		canLink = crewProjectOwnedByCaller(claims.UserID, projectRoot)
+		if ownerID, ok := crewProjectOwnerID(projectRoot); ok && strings.TrimSpace(ownerID) != "" {
+			ownerName = firstNonEmptyTrimmed(crewPersonShortName(ownerID), crewOwnerDisplayName(ownerID), "the project owner")
+		}
+	}
+	footerHint := "Ask the project owner to link a project"
+	if canLink {
+		footerHint = "Need an agent from another project? Link a project"
+	}
 	mp := mentionPickerPayload{
 		ProjectID:      projectID,
+		CanLink:        canLink,
+		OwnerName:      ownerName,
+		FooterHint:     footerHint,
 		OwnAgents:      []mentionPickerItem{},
 		TeamMembers:    []mentionPickerItem{},
 		TeamAgents:     []mentionPickerItem{},
@@ -430,7 +461,77 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, projectI
 		linkedRows += len(g.Agents)
 	}
 	totalRows := len(mp.OwnAgents) + len(mp.TeamMembers) + len(mp.TeamAgents) + linkedRows
+	if q == "" {
+		log.Printf("[MENTION_PICKER] event=hint kind=footer project=%s target= can_link=%t", projectID, canLink)
+	} else if totalRows == 0 {
+		if hint := findMentionPickerSearchHint(ctx, claims, api, projectID, projectRoot, thisProjectIDs, q, canLink, ownerName); hint != nil {
+			mp.SearchHint = hint
+			log.Printf("[MENTION_PICKER] event=hint kind=search_match project=%s target=%s can_link=%t", projectID, hint.ProjectID, canLink)
+		}
+	}
 	log.Printf("[MENTION_PICKER] event=listed project=%s own=%d members=%d member_agents=%d linked_projects=%d rows=%d",
 		projectID, len(mp.OwnAgents), len(mp.TeamMembers), len(mp.TeamAgents), len(mp.LinkedProjects), totalRows)
 	return mp
+}
+
+func findMentionPickerSearchHint(ctx context.Context, claims *UserClaims, api *StreamingAPI, projectID, projectRoot string, thisProjectIDs []string, q string, canLink bool, ownerName string) *mentionPickerSearchHint {
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || q == "" {
+		return nil
+	}
+	crews, err := listAccessibleCrewProjects(ctx, claims.UserID, "")
+	if err != nil || len(crews) == 0 {
+		return nil
+	}
+	sourceCanonical := canonicalCrewWorkspaceRoot(projectRoot)
+	savedRoots := map[string]bool{}
+	if saved, err := readSavedLinkedProjects(ctx, projectRoot); err == nil {
+		for _, r := range saved {
+			savedRoots[canonicalCrewWorkspaceRoot(r)] = true
+		}
+	}
+	for _, crew := range crews {
+		candID, _ := crew["id"].(string)
+		candID = strings.TrimSpace(candID)
+		candRawPath, _ := crew["workspace_path"].(string)
+		candCanonical := canonicalCrewWorkspaceRoot(candRawPath)
+		if candID == "" || candCanonical == "" || candCanonical == sourceCanonical || slices.Contains(thisProjectIDs, candID) || savedRoots[candCanonical] {
+			continue
+		}
+		ref, ok := resolveCrewPath(ctx, claims.UserID, candRawPath)
+		if !ok || crewAccessFor(claims, ref) == crewAccessNone {
+			continue
+		}
+		candRoot := ref.Root
+		candName := firstNonEmptyTrimmed(stringField(crew["name"]), readProjectDisplayName(ctx, candRoot, candID), candID)
+		candDir, err := listAgentDirectory(withDirectoryThisCrew(ctx, candRoot), claims, api)
+		if err != nil {
+			continue
+		}
+		candRows, _ := candDir["agents"].([]map[string]interface{})
+		candMatchIDs := crewProjectMatchIDs(candID)
+		for _, row := range candRows {
+			if !isMentionableAgentRow(row) || !mentionRowBelongsToProjectIDs(row, candMatchIDs) {
+				continue
+			}
+			agentName := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]))
+			if agentName == "" {
+				continue
+			}
+			hay := strings.ToLower(strings.Join([]string{agentName, stringField(row["purpose"]), candName}, " "))
+			if strings.Contains(hay, q) {
+				hint := &mentionPickerSearchHint{
+					AgentName:   agentName,
+					ProjectID:   candID,
+					ProjectName: candName,
+					CanLink:     canLink,
+					OwnerName:   ownerName,
+				}
+				if canLink {
+					hint.WorkspacePath = candRawPath
+				}
+				return hint
+			}
+		}
+	}
+	return nil
 }

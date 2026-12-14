@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildGroupsFromMentionPicker, clearCrewReferenceCache, type MentionPickerPayload } from './CrewReferencePicker'
+import { createRef } from 'react'
+import { CrewReferencePicker, buildGroupsFromMentionPicker, clearCrewReferenceCache, type CrewReferencePickerHandle, type MentionPickerPayload } from './CrewReferencePicker'
 import { TeamLinkedProjectsSection } from '../products/work/TeamLinkedProjectsSection'
 import api from '../services/api'
 
@@ -136,5 +137,182 @@ describe('TeamLinkedProjectsSection (#7862)', () => {
     expect(container.textContent).toContain('Backend API')
     expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent?.includes('Link project'))).toBe(false)
     expect(container.querySelector('button[aria-label="Unlink Backend API"]')).toBeNull()
+  })
+})
+
+describe('CrewReferencePicker hints (#7892)', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    clearCrewReferenceCache()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    vi.restoreAllMocks()
+  })
+
+  it('shows clickable footer hint for owner and plain text for non-owner', async () => {
+    const pickerRef = createRef<CrewReferencePickerHandle>()
+    await act(async () => {
+      root.render(
+        <CrewReferencePicker
+          ref={pickerRef}
+          isOpen
+          onClose={vi.fn()}
+          onSelectCrew={vi.fn()}
+          listId="mention-list"
+          onActiveOptionChange={vi.fn()}
+          searchQuery=""
+          position={{ bottom: 40, left: 20 }}
+          projectId="proj-a"
+          source={{
+            status: 'ready',
+            data: {
+              projects: [],
+              agents: [],
+              mention_picker: {
+                project_id: 'proj-a',
+                can_link: true,
+                footer_hint: 'Need an agent from another project? Link a project',
+                own_agents: [{ id: 'a1', target: 'agent:u/main', kind: 'own_agent', name: 'Main', project_id: 'proj-a' }],
+                team_members: [],
+                team_agents: [],
+                linked_projects: [],
+              },
+            },
+          }}
+        />,
+      )
+    })
+    const footerBtn = container.querySelector('[data-mention-footer-hint] button')
+    expect(footerBtn?.textContent).toContain('Need an agent from another project? Link a project')
+
+    await act(async () => {
+      root.render(
+        <CrewReferencePicker
+          ref={pickerRef}
+          isOpen
+          onClose={vi.fn()}
+          onSelectCrew={vi.fn()}
+          listId="mention-list"
+          onActiveOptionChange={vi.fn()}
+          searchQuery=""
+          position={{ bottom: 40, left: 20 }}
+          projectId="proj-a"
+          source={{
+            status: 'ready',
+            data: {
+              projects: [],
+              agents: [],
+              mention_picker: {
+                project_id: 'proj-a',
+                can_link: false,
+                footer_hint: 'Ask the project owner to link a project',
+                own_agents: [{ id: 'a1', target: 'agent:u/main', kind: 'own_agent', name: 'Main', project_id: 'proj-a' }],
+                team_members: [],
+                team_agents: [],
+                linked_projects: [],
+              },
+            },
+          }}
+        />,
+      )
+    })
+    expect(container.querySelector('[data-mention-footer-hint] button')).toBeNull()
+    expect(container.querySelector('[data-mention-footer-hint]')?.textContent).toContain('Ask the project owner to link a project')
+  })
+
+  it('shows search-miss hint with Link button for owner and ask-owner text for non-owner', async () => {
+    const pickerRef = createRef<CrewReferencePickerHandle>()
+    await act(async () => {
+      root.render(
+        <CrewReferencePicker
+          ref={pickerRef}
+          isOpen
+          onClose={vi.fn()}
+          onSelectCrew={vi.fn()}
+          listId="mention-list"
+          onActiveOptionChange={vi.fn()}
+          searchQuery="gamma"
+          position={{ bottom: 40, left: 20 }}
+          projectId="proj-a"
+          source={{
+            status: 'ready',
+            data: {
+              projects: [],
+              agents: [],
+              mention_picker: {
+                project_id: 'proj-a',
+                can_link: true,
+                footer_hint: 'Need an agent from another project? Link a project',
+                own_agents: [],
+                team_members: [],
+                team_agents: [],
+                linked_projects: [],
+                search_hint: {
+                  agent_name: 'Gamma Bot',
+                  project_id: 'proj-g',
+                  project_name: 'Gamma Ops',
+                  workspace_path: 'Crew/gamma-ops',
+                  can_link: true,
+                  owner_name: 'Alex',
+                },
+              },
+            },
+          }}
+        />,
+      )
+    })
+    const hint = container.querySelector('[data-mention-search-hint]')
+    expect(hint?.textContent).toContain('Gamma Bot is in Gamma Ops. Link Gamma Ops to use it here')
+    expect(hint?.querySelector('button')?.textContent).toBe('Link')
+
+    await act(async () => {
+      root.render(
+        <CrewReferencePicker
+          ref={pickerRef}
+          isOpen
+          onClose={vi.fn()}
+          onSelectCrew={vi.fn()}
+          listId="mention-list"
+          onActiveOptionChange={vi.fn()}
+          searchQuery="gamma"
+          position={{ bottom: 40, left: 20 }}
+          projectId="proj-a"
+          source={{
+            status: 'ready',
+            data: {
+              projects: [],
+              agents: [],
+              mention_picker: {
+                project_id: 'proj-a',
+                can_link: false,
+                footer_hint: 'Ask the project owner to link a project',
+                own_agents: [],
+                team_members: [],
+                team_agents: [],
+                linked_projects: [],
+                search_hint: {
+                  agent_name: 'Gamma Bot',
+                  project_id: 'proj-g',
+                  project_name: 'Gamma Ops',
+                  can_link: false,
+                  owner_name: 'Alex',
+                },
+              },
+            },
+          }}
+        />,
+      )
+    })
+    const hintNonOwner = container.querySelector('[data-mention-search-hint]')
+    expect(hintNonOwner?.textContent).toContain('Gamma Bot is in Gamma Ops. Ask Alex to link it')
+    expect(hintNonOwner?.querySelector('button')).toBeNull()
   })
 })
