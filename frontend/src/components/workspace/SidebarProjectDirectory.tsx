@@ -30,14 +30,15 @@ export function SidebarProjectDirectory({ model, open, removeOnlineCopy, childre
   // Shared with you, Teams and one tab per server ("☁ <server>"); a tab with nothing in it is not shown.
   const normalizedQuery = query.trim().toLocaleLowerCase()
   // One row per project name among your own (owner, 24 Nov): a Mac project and its online pairs are one project to
-  // you. The row on this Mac wins, so opening it opens your Mac's copy.
+  // you. The row on this Mac wins, so opening it opens your Mac's copy. Only copies on other connections fold in:
+  // two projects with the same name on one connection are two projects, and both are listed.
   const ownOrder = (row: typeof rows[number]) => row.connection.id === active ? 0 : 1
-  const ownByName = new Map<string, typeof rows[number]>()
+  const ownConnectionByName = new Map<string, string>()
   for (const row of [...rows].filter(row => !isSharedProject(row)).sort((a, b) => ownOrder(a) - ownOrder(b))) {
     const name = row.name.toLocaleLowerCase()
-    if (!ownByName.has(name)) ownByName.set(name, row)
+    if (!ownConnectionByName.has(name)) ownConnectionByName.set(name, row.connection.id)
   }
-  const listed = rows.filter(row => isSharedProject(row) || ownByName.get(row.name.toLocaleLowerCase()) === row)
+  const listed = rows.filter(row => isSharedProject(row) || ownConnectionByName.get(row.name.toLocaleLowerCase()) === row.connection.id)
   const recentOrder = new Map((recent ?? []).map((key, index) => [key, index]))
   const byRecent = (a: typeof rows[number], b: typeof rows[number]) =>
     (recentOrder.get(keyFor(a)) ?? Infinity) - (recentOrder.get(keyFor(b)) ?? Infinity) || a.name.localeCompare(b.name)
