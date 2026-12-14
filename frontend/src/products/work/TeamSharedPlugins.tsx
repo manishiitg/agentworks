@@ -15,14 +15,19 @@ const states: Record<string, string> = {
   policy_blocked: 'Blocked by policy', available: 'Available',
 }
 
-export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
-  target: TeamTarget; projectId: string; workspacePath?: string; setup: boolean
+// Shared plugins the viewer hasn't installed are optional Team onboarding rows in Setup (installed ones are not to-dos).
+// The server says what is shared (setup_plugins) and this computer says what is installed (resolve).
+const actionable = (state?: string) => state !== 'update_client' && state !== 'installed' && state !== 'policy_blocked'
+
+export function TeamSharedPlugins({ target, projectId, workspacePath, setup, onCount }: {
+  target: TeamTarget; projectId: string; workspacePath?: string; setup: boolean; onCount?: (count: number) => void
 }) {
   const { project, connection, sshConnection, localProject, folderId } = target
   const [items, setItems] = useState<Plugin[]>([])
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+  const [hidden, setHidden] = useState('')
   const request = useRef(0)
   const refresh = useCallback(async (dismiss?: string, install?: Plugin) => {
     const covered = install && currentConversationOverlay(projectId)
@@ -84,26 +89,39 @@ export function TeamSharedPlugins({ target, projectId, workspacePath, setup }: {
     }
   }, [refresh])
 
-  const visible = setup ? (open ? items : items.slice(0, 2)) : items.filter(item => item.notice).slice(0, 1)
-  if (!visible.length && !(setup && error)) return null
-  return <section className="min-w-0 space-y-1 text-xs" aria-label="Shared plugins">
-    {visible.length > 0 && <h4 className="font-medium">{setup ? 'Shared plugins · Optional' : 'Shared with your team'}</h4>}
+  const todo = setup ? items.filter(item => status[item.id + ':' + item.digest] !== 'installed') : items.filter(item => item.notice)
+  const count = todo.filter(item => actionable(status[item.id + ':' + item.digest])).length
+  useEffect(() => { onCount?.(count) }, [onCount, count])
+  useEffect(() => {
+    if (!hidden) return
+    const timer = window.setTimeout(() => setHidden(''), 6000)
+    return () => window.clearTimeout(timer)
+  }, [hidden])
+  const dismiss = (notice: string) => {
+    setHidden(setup ? 'Marked as seen. It stays here until you install it.' : "Hidden here. It's still in Setup → Shared plugins.")
+    void refresh(notice)
+  }
+  const visible = setup ? (open ? todo : todo.slice(0, 2)) : todo.slice(0, 1)
+  if (!visible.length && !hidden && !(setup && error)) return null
+  return <section className="min-w-0 space-y-2 text-xs" aria-label="Shared plugins">
+    {!setup && visible.length > 0 && <h4 className="font-medium">Shared with your team</h4>}
     {visible.map(item => {
       const state = status[item.id + ':' + item.digest]
       const label = state === 'different_version' ? 'Review in chat' : state === 'available' || !state ? 'Install in chat' : 'Check in chat'
-      return <div key={item.id} className="border-b border-border py-1.5">
+      return <div key={item.id} className={setup ? 'rounded-xl border border-border p-2' : 'border-b border-border py-1.5'}>
         <div className="flex items-center gap-1">
           {item.notice && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-label="New" role="img" />}
-          <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{item.name} {item.version}</span>
-          {item.notice && <button type="button" aria-label="Dismiss plugin notice" className="p-1" onClick={() => void refresh(item.notice)}><X className="h-4 w-4" /></button>}
+          <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{setup && <span className="font-normal text-muted-foreground">Optional plugin · </span>}{item.name} {item.version}</span>
+          {item.notice && <button type="button" aria-label="Dismiss plugin notice" className="p-1" onClick={() => item.notice && dismiss(item.notice)}><X className="h-4 w-4" /></button>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="text-muted-foreground">{states[state] || 'Status unknown'}</span>
-          {state !== 'update_client' && state !== 'installed' && state !== 'policy_blocked' && <button type="button" className="py-1 text-primary hover:underline" onClick={() => void refresh(undefined, item)}>{label}</button>}
+          {actionable(state) && <button type="button" className="py-1 text-primary hover:underline" onClick={() => void refresh(undefined, item)}>{label}</button>}
         </div>
       </div>
     })}
-    {setup && items.length > 2 && <button type="button" className="py-1 text-primary" onClick={() => setOpen(!open)}>{open ? 'Show fewer' : `Show ${items.length - 2} more`}</button>}
+    {hidden && <p role="status" className="text-muted-foreground">{hidden}</p>}
+    {setup && todo.length > 2 && <button type="button" className="py-1 text-primary" onClick={() => setOpen(!open)}>{open ? 'Show fewer' : `Show ${todo.length - 2} more`}</button>}
     {error && <p role="alert" className="text-muted-foreground">{error} <button type="button" onClick={() => void refresh()} className="text-primary">Retry</button></p>}
   </section>
 }

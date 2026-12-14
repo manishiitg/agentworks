@@ -22,7 +22,6 @@ import { TeamSyncPanel } from './TeamSyncPanel'
 import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
-import { TeamSharedPlugins } from './TeamSharedPlugins'
 import { TeamKit } from './TeamKit'
 import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { useCatchUpActivity } from './useCatchUpActivity'
@@ -276,8 +275,6 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={showTabs ? 'tabpanel' : undefined} id={tabId + 'content'} aria-labelledby={showTabs ? tabId + current : undefined} className="min-w-0 space-y-3">
         {onlineTeam && selected === 'setups' && <p className="text-xs text-muted-foreground">This project runs online. Open the Team on your Mac for Mac setups.</p>}
-        {macTeam && selected === 'setups' && <TeamSharedPlugins key={[captureChatIdentity(), projectId, target.connection, target.sshConnection, target.project, workspacePath].join(':')}
-          target={target} projectId={projectId} workspacePath={workspacePath} setup={selected === 'setups'} />}
         {selected === 'more' && <div className="divide-y divide-border">
           {onlineTeam ? <button type="button" className="w-full px-2 py-3 text-left font-medium hover:bg-muted" onClick={() => choose('people')}>Search people and agents</button> : moreLinks.map(link => <button key={link} type="button" onClick={() => choose(link)}
             className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left font-medium hover:bg-muted">
@@ -321,7 +318,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         </>}
         {selected === 'context' && <TeamContext onAgents={() => choose('online')} key={[captureChatIdentity(), target.connection, target.sshConnection, target.project].join(':')} target={target} projectId={projectId} />}
         {selected === 'instructions' && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
-        {!onlineTeam && selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
+        {!onlineTeam && selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit sharedPlugins={macTeam} onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
         {selected === 'settings' && <>
