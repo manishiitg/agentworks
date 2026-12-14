@@ -265,3 +265,68 @@ it('only drafts a current share after rechecking the exact release', async () =>
   expect(host.textContent).not.toContain('Guide')
   await act(async () => root.unmount())
 })
+
+it('uses a single event-driven refresh without 60s/focus/visibility/busy-churn polling (#7919)', async () => {
+  const { companySkillsApi } = await import('../../api/companySkills')
+  const { skillsApi } = await import('../../api/skills')
+  const noticesMock = vi.mocked(companySkillsApi.notices)
+  const packagesMock = vi.mocked(skillsApi.packages)
+  noticesMock.mockReset()
+  packagesMock.mockReset()
+  const share = { id: 'company-plugin:guide', name: 'Guide', notice: 'notice-1', digest: 'd1', audience: 'Team' as const }
+  noticesMock.mockResolvedValue([share])
+  packagesMock.mockResolvedValue({ installed: [], plugins: [{ ...share, state: 'available' }] })
+  listWorkspaceSkills.mockResolvedValue({ skills: [] })
+
+  vi.useFakeTimers()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const draft = vi.fn(() => true)
+  try {
+    await act(async () => {
+      root.render(<NewCompanySkillBanner workspacePath="Crew/example" project="proj-a" draftRequest={draft} />)
+    })
+    expect(noticesMock).toHaveBeenCalledTimes(1)
+    expect(packagesMock).toHaveBeenCalledTimes(1)
+
+    // Advancing 5 minutes, focusing window, changing visibility, and unrelated team-updated must NOT poll.
+    await act(async () => {
+      vi.advanceTimersByTime(5 * 60_000)
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: 'proj-other' } }))
+      await Promise.resolve()
+    })
+    expect(noticesMock).toHaveBeenCalledTimes(1)
+    expect(packagesMock).toHaveBeenCalledTimes(1)
+
+    // Matching project team-updated triggers one refresh (coalescing bursts while in-flight).
+    let resolveNotices!: (value: typeof share[]) => void
+    noticesMock.mockImplementationOnce(() => new Promise(resolve => { resolveNotices = resolve }))
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: 'proj-a' } }))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: 'proj-a' } }))
+      await Promise.resolve()
+    })
+    expect(noticesMock).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      resolveNotices([share])
+      await Promise.resolve()
+    })
+    expect(packagesMock).toHaveBeenCalledTimes(2)
+
+    // Dismissing calls notices ONCE with the dismiss ID (no self-echo or busy-flip refetch).
+    noticesMock.mockResolvedValueOnce([])
+    const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss plugin notice"]')!
+    expect(dismissBtn).toBeTruthy()
+    await act(async () => {
+      dismissBtn.click()
+      await Promise.resolve()
+    })
+    expect(noticesMock).toHaveBeenCalledTimes(3)
+    expect(noticesMock).toHaveBeenLastCalledWith('Crew/example', 'proj-a', 'notice-1')
+  } finally {
+    await act(async () => root.unmount())
+    vi.useRealTimers()
+  }
+})
