@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   openWorkflow: vi.fn(),
   setCompanyOpen: vi.fn(),
   startCreateDraft: vi.fn(),
+  useLiveRefetch: vi.fn(),
+  liveFeedListeners: [] as Array<() => void>,
+  liveFeedForConnection: vi.fn(),
 }))
 
 vi.mock('../../products/work/teamApi', () => ({ crewTerminalTarget: mocks.target, crewSidebarWorkflows: mocks.linked }))
@@ -32,8 +35,25 @@ vi.mock('../../products/work/company/companyPageStore', () => ({
   useCompanyPageStore: { getState: () => ({ setOpen: mocks.setCompanyOpen }) },
 }))
 vi.mock('../../hooks/useLiveRefetch', () => ({
-  useLiveRefetch: vi.fn(),
+  useLiveRefetch: (...args: unknown[]) => mocks.useLiveRefetch(...args),
 }))
+vi.mock('../../services/liveFeed', () => {
+  const subscribe = vi.fn((_kinds: unknown, _workflow: unknown, cb: () => void) => {
+    mocks.liveFeedListeners.push(cb)
+    return () => {
+      const idx = mocks.liveFeedListeners.indexOf(cb)
+      if (idx >= 0) mocks.liveFeedListeners.splice(idx, 1)
+    }
+  })
+  const feed = {
+    subscribe,
+    forConnection: (connection?: string, project?: string) => {
+      mocks.liveFeedForConnection(connection, project)
+      return feed
+    },
+  }
+  return { liveFeed: feed }
+})
 vi.mock('./sidebarProjectCreateDraft', () => ({
   startSidebarProjectCreateDraft: (...args: unknown[]) => mocks.startCreateDraft(...args),
 }))
@@ -54,6 +74,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   vi.clearAllMocks()
+  mocks.liveFeedListeners.length = 0
   mocks.target.mockResolvedValue({ project: "demo" })
   resetSidebarWorkflowChannelsForTests()
 })
@@ -258,4 +279,91 @@ it('opens a linked workflow through its own project and connection even with a m
   await act(async () => remote.click())
   expect(mocks.openWorkflow).toHaveBeenCalledWith(expect.objectContaining({projectId:'online',workflowId:'same',connection:'cloud',workspacePath:'Workflow/remote'}))
   expect(mocks.workflowRunsList).toHaveBeenCalledWith('Workflow/remote', expect.objectContaining({connection:'cloud'}))
+})
+
+describe('SidebarProjectWorkflows polling reduction (#7918)', () => {
+  it('subscribes only to plan notices on its connection and skips workflowRunsApi.list when rows are unchanged', async () => {
+    const initialExecutables = [
+      { id: 'wf-1', kind: 'script', workspace_path: 'Workflow/wf-1', manifest: { label: 'Daily sync' } },
+      { id: 'wf-2', kind: 'script', workspace_path: 'Workflow/wf-2', manifest: { label: 'Weekly digest' } },
+    ]
+    let currentExecutables = initialExecutables
+    mocks.apiGet.mockImplementation((url: string) => {
+      if (url === '/api/crew-executables') return Promise.resolve({ data: { executables: currentExecutables } })
+      return Promise.resolve({ data: { executions: [] } })
+    })
+    mocks.workflowRunsList.mockResolvedValue({ folders: [] })
+
+    await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" connection="ssh-1" />))
+    expect(mocks.workflowRunsList).toHaveBeenCalledTimes(2)
+
+    const [liveCb, liveOpts] = mocks.useLiveRefetch.mock.calls.at(-1) as [() => void, { kinds: string[]; connection?: string }]
+    expect(liveOpts.kinds).toEqual(['plan'])
+    expect(liveOpts.connection).toBe('ssh-1')
+
+    // Refresh returning identical rows must NOT re-trigger workflowRunsApi.list.
+    await act(async () => {
+      liveCb()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.workflowRunsList).toHaveBeenCalledTimes(2)
+
+    // Adding one new workflow fetches latest run ONLY for the new workflow.
+    currentExecutables = [
+      ...initialExecutables,
+      { id: 'wf-3', kind: 'script', workspace_path: 'Workflow/wf-3', manifest: { label: 'Nightly audit' } },
+    ]
+    await act(async () => {
+      liveCb()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.workflowRunsList).toHaveBeenCalledTimes(3)
+    expect(mocks.workflowRunsList).toHaveBeenLastCalledWith('Workflow/wf-3', { limit: 1, connection: 'ssh-1' })
+  })
+
+  it('does not poll /api/workflow/active-executions every 5s when idle, but polls every 5s while an execution is active', async () => {
+    vi.useFakeTimers()
+    try {
+      let activeExecutions: Array<Record<string, string>> = []
+      mocks.apiGet.mockImplementation((url: string) => {
+        if (url === '/api/crew-executables') {
+          return Promise.resolve({
+            data: { executables: [{ id: 'wf-1', kind: 'script', workspace_path: 'Workflow/wf-1', manifest: { label: 'Build' } }] },
+          })
+        }
+        return Promise.resolve({ data: { executions: activeExecutions } })
+      })
+      mocks.workflowRunsList.mockResolvedValue({ folders: [] })
+
+      await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" connection="conn-remote" />))
+      const activeCalls = () => mocks.apiGet.mock.calls.filter(c => c[0] === '/api/workflow/active-executions').length
+      expect(activeCalls()).toBe(1)
+      expect(mocks.liveFeedForConnection).toHaveBeenCalledWith('conn-remote', undefined)
+
+      // Idle: 30s passes -> ZERO 5s polls.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(activeCalls()).toBe(1)
+
+      // Live-feed plan/schedules notice wakes the idle channel and transitions into active 5s polling.
+      activeExecutions = [{ query_id: 'q1', session_id: 's1', workspace_path: 'Workflow/wf-1', run_folder: 'run-1', triggered_by: 'manual', started_at: '2026-12-14T00:00:00Z' }]
+      await act(async () => {
+        mocks.liveFeedListeners.forEach(cb => cb())
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(activeCalls()).toBe(2)
+
+      // While active: polls again after 5s.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_100)
+      })
+      expect(activeCalls()).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
