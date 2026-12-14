@@ -278,6 +278,9 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {selected === 'requests' && <TeamRequests view={view} target={target} />}
         {selected === 'today' && <TeamHubToday onTeamSent={activity.markSent} target={target} projectId={projectId} teamState={state} view={view} initialPeople={catchUpPeople} />}
         {current === 'people' && inline?.roster(users => { choose('today'); setCatchUpPeople(users) })}
+        {/* An online project's one People list (roles, Make co-owner, Teams) sits under the roster in the side panel, so the
+            website reaches it too (#7981). */}
+        {current === 'people' && inline && onlineTeam && <PeopleCard target={target} projectId={projectId} onPerson={id => inline.select(id)} />}
         {current === 'people' && !inline && <>
           {online ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} /> : team.on && personId && view.people.some(p => p.user_id === personId && p.note !== 'invited')
             ? <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
