@@ -281,6 +281,9 @@ var cursorRelayMethods = map[string]bool{
 	// The account's team repository rules (no chats or history). Cursor SDK 1.5 reads them before every tool call and
 	// fails the tool when it cannot ("Tool failed; this may be temporary"), so every read, write and shell failed (#5678).
 	"aiserver.v1.DashboardService/GetTeamReposOrEmptyIfNotInTeam": true,
+	// The account's model list (no chats or history). Cursor SDK 1.6 reads it here, instead of /v1/models, to resolve
+	// the chat's model when an agent starts.
+	"aiserver.v1.AiService/AvailableModels": true,
 }
 
 var cursorRelayPathShape = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*/[A-Za-z0-9_]+$`)
