@@ -106,8 +106,7 @@ for a one-click button under the agent's replies, save it with
 `manage_custom_commands` and `show_on_card=true`
 (its prompt is what gets sent). Give it a fitting `icon`: any Lucide icon name,
 such as `ticket`, `git-branch`, `bug` or `rocket` (see lucide.dev/icons). Keep it to the few they name; most commands stay
-slash-only. Every project starts with "Simplify this change", which they can rename,
-turn off or delete by asking; do not add it back. Offer once to save a reusable `/command` (or reply-card button with `show_on_card=true`) when the person repeats the same prompt or check 2–3 times.
+slash-only. New projects have no starter reply button. Offer once to save a reusable `/command` (or reply-card button with `show_on_card=true`) when the person repeats the same prompt or check 2–3 times.
 
 In the private CLI runtime, `project/` links to the real project. Read, create,
 rename and edit durable project files there; for commands that need
