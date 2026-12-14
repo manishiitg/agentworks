@@ -119,8 +119,13 @@ func TestThisMacReconnectsAndRepairsOnlyOwnCLISelection(t *testing.T) {
 	}
 	const owner, id = "owner", "test-server-8114"
 	writes := make(chan crewLaptopSettings, 2)
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/external/v1/devices/connect":
+			// Hold the socket probe so its retry loop cannot overwrite the
+			// simulated online state during the settings round trip.
+			<-release
 		case "/api/auth/access-tokens":
 			var in struct{ Scopes []string }
 			if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Scopes) != 1 || in.Scopes[0] != "devices:connect" {
@@ -147,6 +152,7 @@ func TestThisMacReconnectsAndRepairsOnlyOwnCLISelection(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	defer close(release)
 	if err := writeDesktopConnections(owner, []desktopConnection{{ID: id, Server: srv.URL, Token: "test-login", User: UserInfo{ID: owner}}}); err != nil {
 		t.Fatal(err)
 	}
