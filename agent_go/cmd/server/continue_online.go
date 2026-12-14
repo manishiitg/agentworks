@@ -127,6 +127,7 @@ type continueOnlinePlan struct {
 	files        string // the Mac project's files folder
 	sourceKey    string // the Mac chat's key: the online agent hangs under it in the Mac's left menu
 	agentChanged bool   // true when the Mac agent dropped, kept or added a line in continue_online_propose
+	agentUntick  int    // also lines the agent tried to untick: ignored, only the person unticks (#8089)
 	cancel       context.CancelFunc
 }
 

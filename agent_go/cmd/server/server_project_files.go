@@ -424,7 +424,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				"action": map[string]interface{}{"type": "string", "enum": []string{"drop", "keep", "add"}},
 				"reason": map[string]interface{}{"type": "string", "description": "One short line the person sees on the card."},
 			}}},
-			"also_used": map[string]interface{}{"type": "array", "description": "continue_online_propose: what else this chat used here that the online agent needs, beyond the plan's also_used: a .env file, a login file or folder in the home folder, or an exported variable ($NAME). Paths and names only; the person unticks what stays.", "items": map[string]interface{}{"type": "object", "required": []string{"source"}, "properties": map[string]interface{}{
+			"also_used": map[string]interface{}{"type": "array", "description": "continue_online_propose: what else this chat used here that the online agent needs, beyond the plan's also_used: a .env file, a login file or folder in the home folder, or an exported variable ($NAME). Paths and names only. It only adds: every item starts ticked and only the person unticks one; never drop an also line.", "items": map[string]interface{}{"type": "object", "required": []string{"source"}, "properties": map[string]interface{}{
 				"source": map[string]interface{}{"type": "string", "description": "A .env path, ~/<login file or folder>, or $NAME."},
 				"why":    map[string]interface{}{"type": "string", "description": "One short line the person sees."},
 			}}},

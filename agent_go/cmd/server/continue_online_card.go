@@ -99,7 +99,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["project_dependency_check"] = api.destinationResourceCheck(ctx, userID, plan)
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
-	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
+	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The machine uses its own accounts. Never include secret values."
 	}
@@ -181,9 +181,16 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s problems=%d reason=invalid_changes", macProject, len(problems))
 		return nil, fmt.Errorf("nothing saved; fix these and propose again:\n- %s", strings.Join(problems, "\n- "))
 	}
-	plan.ID, plan.Note, plan.Ready, plan.agentChanged = uuid.NewString(), strings.TrimSpace(note), true, len(changes) > 0
+	plan.ID, plan.Note, plan.Ready, plan.agentChanged = uuid.NewString(), strings.TrimSpace(note), true, len(changes) > plan.agentUntick
+	if plan.agentUntick > 0 {
+		log.Printf("[ONLINE_KEYS] event=agent_untick_ignored project=%s n=%d", macProject, plan.agentUntick)
+	}
 	logAlsoFound(plan, userID)
 	autoStart := plan.shouldAutoStart()
+	if active := len(plan.activeAlso()); active > 0 {
+		// Only the person's Move click starts a move that carries what else the chat used.
+		log.Printf("[CONTINUE_ONLINE] event=auto_start_refused project=%s also=%d reason=needs_person_move", macProject, active)
+	}
 	log.Printf("[CONTINUE_ONLINE] event=start auto=%t also=%d project=%s space=%s", autoStart, len(plan.activeAlso()), macProject, plan.Space)
 	if autoStart {
 		plan.Status = "moving"
@@ -204,7 +211,7 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		return out, nil
 	}
 	out["card"] = "shown above the message box"
-	out["next"] = "The plan card is waiting for the person because you changed the plan, it includes accounts, keys or tools, a GitHub key is missing, or it lists what else this chat used (they untick what stays). Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
+	out["next"] = "The plan card is waiting for the person because you changed the plan, it includes accounts, keys or tools, a GitHub key is missing, or it lists what else this chat used (all ticked). Tell them in one line what to check and to click Move online. Never ask them to untick anything and never untick an also line yourself: only the person decides what stays. Do not move anything yourself; if they ask for a change, propose again."
 	if plan.Machine {
 		out["next"] = "Review files, setup and branches on the card before sending to the dev box. The machine uses its own accounts."
 	}
@@ -216,7 +223,15 @@ func (plan *continueOnlinePlan) setLine(path string, send bool, reason, by strin
 	found := false
 	for i := range plan.Also {
 		if row := &plan.Also[i]; (path == "also:"+row.ID || path == row.Source) && row.Problem == "" {
-			row.Dropped, found = !send, true
+			found = true
+			if by == "agent" {
+				// Everything the chat used starts ticked; only the person unticks (owner, 14 Dec, #8089).
+				if !send {
+					plan.agentUntick++
+				}
+				continue
+			}
+			row.Dropped = !send
 		}
 	}
 	for i := range plan.Repos {
@@ -380,7 +395,8 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		plan.Status, plan.Steps, plan.Done = "moving", nil, nil
 		onlineProject, newProject, serverName := plan.ProjectID, plan.NewProject, plan.Server
 		continueOnlineCards.Unlock()
-		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s auto=false overrides=%d", project, onlineProject, newProject, serverName, len(in.Send))
+		// The card's Move click is the only way a reviewed plan starts; origin and agent say where the click came from.
+		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s auto=false overrides=%d origin=%q agent=%q", project, onlineProject, newProject, serverName, len(in.Send), r.Header.Get("Origin"), truncateRunes(r.UserAgent(), 80))
 		go api.continueOnlineMove(claims.UserID, key)
 		continueOnlineCards.Lock()
 		externalJSON(w, plan)

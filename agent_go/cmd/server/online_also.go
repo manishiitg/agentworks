@@ -13,15 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Continue online, "also used" (owner, 14 Dec, #8089): besides the fixed carry (#8025: GitHub login, SSH keys, the
 // project's Vault keys and apps), the chat used things only it knows about: a .env file, a CLI login in the home folder
 // (~/.aws, ~/.npmrc, ~/.docker/config.json, ~/.kube/config, gcloud), a token exported in the shell. Code lists what the
 // chat's own tool calls show; the chat's agent adds what else it used (continue_online_propose also_used). The card
-// lists them all ticked; the person unticks what stays and clicks Move once. Nothing found: no list, no question.
+// lists them all ticked; only the person unticks what stays and clicks Move once (the agent only adds). Nothing found:
+// no list, no question.
 // Names and sources only leave this file: values are read at the move, go to the online project's Vault through the
 // same set_secret call as #8025, and every online turn puts them back.
 
@@ -55,18 +56,20 @@ type carriedFile struct {
 	Content string `json:"content"`
 }
 
-// Known CLI logins: a command the chat ran, and the home files that hold its login.
+// Known CLI logins: a command the chat ran, and the home files behind it, each with the name the card shows (#8089).
+// This table is the one place those names live.
+type onlineLoginFile struct{ path, label string }
+
 var onlineCLILogins = []struct {
 	command *regexp.Regexp
-	label   string
-	files   []string
+	files   []onlineLoginFile
 }{
-	{regexp.MustCompile(`(?:^|[\s;&|(])aws\s`), "AWS login", []string{".aws/credentials", ".aws/config"}},
-	{regexp.MustCompile(`(?:^|[\s;&|(])(?:npm|npx|yarn|pnpm)\s`), "npm login", []string{".npmrc"}},
-	{regexp.MustCompile(`(?:^|[\s;&|(])docker\s`), "Docker login", []string{".docker/config.json"}},
-	{regexp.MustCompile(`(?:^|[\s;&|(])(?:kubectl|helm|k9s)\s`), "Kubernetes login", []string{".kube/config"}},
-	{regexp.MustCompile(`(?:^|[\s;&|(])(?:gcloud|gsutil|bq)\s`), "Google Cloud login", []string{".config/gcloud/application_default_credentials.json"}},
-	{regexp.MustCompile(`(?:^|[\s;&|(])(?:twine|pip|uv)\s`), "Python package login", []string{".pypirc"}},
+	{regexp.MustCompile(`(?:^|[\s;&|(])aws\s`), []onlineLoginFile{{".aws/credentials", "AWS login"}, {".aws/config", "AWS settings"}}},
+	{regexp.MustCompile(`(?:^|[\s;&|(])(?:npm|npx|yarn|pnpm)\s`), []onlineLoginFile{{".npmrc", "npm login"}}},
+	{regexp.MustCompile(`(?:^|[\s;&|(])docker\s`), []onlineLoginFile{{".docker/config.json", "Docker login"}}},
+	{regexp.MustCompile(`(?:^|[\s;&|(])(?:kubectl|helm|k9s)\s`), []onlineLoginFile{{".kube/config", "Kubernetes access"}}},
+	{regexp.MustCompile(`(?:^|[\s;&|(])(?:gcloud|gsutil|bq)\s`), []onlineLoginFile{{".config/gcloud/application_default_credentials.json", "Google Cloud login"}}},
+	{regexp.MustCompile(`(?:^|[\s;&|(])(?:twine|pip|uv)\s`), []onlineLoginFile{{".pypirc", "Python package login"}}},
 }
 
 var envKeyLine = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
@@ -186,8 +189,8 @@ func homeLoginLabel(path, home string) string {
 	rel := filepath.ToSlash(strings.TrimPrefix(path, home+"/"))
 	for _, login := range onlineCLILogins {
 		for _, file := range login.files {
-			if file == rel {
-				return login.label
+			if file.path == rel {
+				return file.label
 			}
 		}
 	}
@@ -248,8 +251,8 @@ func continueOnlineFindAlso(plan *continueOnlinePlan, roots crewroot.Roots) {
 					continue
 				}
 				for _, file := range login.files {
-					if info, err := os.Stat(filepath.Join(home, file)); err == nil && info.Mode().IsRegular() {
-						sources = append(sources, "~/"+file)
+					if info, err := os.Stat(filepath.Join(home, file.path)); err == nil && info.Mode().IsRegular() {
+						sources = append(sources, "~/"+file.path)
 					}
 				}
 			}
