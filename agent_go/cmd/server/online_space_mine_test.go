@@ -62,6 +62,9 @@ func TestMineSpaceOnlineAndLinked(t *testing.T) {
 		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &got) != nil {
 			t.Fatalf("%s: %d %s", via, w.Code, w.Body.String())
 		}
+		if status == 200 && got.Project == "" && got.Name != "Test Team · Just me" {
+			t.Fatalf("missing source project in new space preview via %s: %q", via, got.Name)
+		}
 		return got.Project
 	}
 	if call("owner", "team", "online", 200) != "team" {
@@ -82,7 +85,7 @@ func TestMineSpaceOnlineAndLinked(t *testing.T) {
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
 	}
-	if call("other", "source", "team", 200) != "personal" {
+	if call("other", "source", "team", 200) != "personal" || call("owner", "source", "team", 200) != "" {
 		t.Fatal("Mac did not resolve server project")
 	}
 	if _, err := r.RemoveUser(crewProfileID, "test-team", "other"); err != nil {

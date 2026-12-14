@@ -85,6 +85,10 @@ func mineSource(c *UserClaims, source, via string) (key, own, reason string) {
 	}
 }
 
+func mineSpaceName(sourceTitle string) string {
+	return strings.TrimSpace(sourceTitle) + " · Just me"
+}
+
 func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	source := strings.TrimSpace(mux.Vars(r)["project"])
@@ -135,8 +139,15 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		externalJSON(w, mineSpaceView{Project: rec.ProjectID, Name: crewTeamProjectName(rec.ProjectID)})
 		return
 	}
+	// Both a joined Team and a direct online request refer to the same project.
+	// Only an unlinked Mac needs to supply its local project title.
+	var name string
+	if !strings.HasPrefix(source, "mac:") && !strings.HasPrefix(source, "team:") {
+		_, title := crewOwnerAndTitle(source)
+		name = mineSpaceName(title)
+	}
 	if !create {
-		externalJSON(w, mineSpaceView{})
+		externalJSON(w, mineSpaceView{Name: name})
 		return
 	}
 	var input struct {
@@ -146,9 +157,12 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		refuse(400, "invalid_name", "Give the project a name.")
 		return
 	}
-	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		name = "Just me"
+		if strings.TrimSpace(input.Name) == "" {
+			refuse(400, "missing_source_title", "Open the Mac project and try again.")
+			return
+		}
+		name = mineSpaceName(input.Name)
 	}
 	if status, msg := projectCreationGate(c, crewProfileID); status != 0 {
 		refuse(status, "creation_denied", msg)
@@ -159,6 +173,6 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		refuse(409, "creation_failed", "Could not create your Just me project. Check the project name and try again.")
 		return
 	}
-	log.Printf("[ONLINE_SPACE] event=created actor=%q source=%q project=%q reason=first_mine", actor, source, id)
+	log.Printf("[ONLINE_SPACE] event=created actor=%q source=%q project=%q reason=first_mine title_source=source_project", actor, source, id)
 	externalJSON(w, mineSpaceView{Project: id, Name: name, Created: true})
 }

@@ -226,7 +226,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				var input any
 				if action == "create_project" {
 					method = http.MethodPost
-					input = map[string]string{"name": stringToolArg(args, "name")}
+					input = map[string]string{"name": continueOnlineProjectName(ctx, workspacePath, roots)}
 				}
 				source, via := roots.ID, "mac"
 				binding, readErr := crewroot.ReadSync(roots.ID)
