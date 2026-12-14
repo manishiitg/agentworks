@@ -73,6 +73,11 @@ it('renders held draft card, allows inline editing, and sends via approveDraft (
 
   expect(host.textContent).toContain('Draft reply for #dev-qa')
   expect(host.textContent).toContain('Held by policy · Draft & ask')
+  // A server saw one Mac re-post list_drafts ~2/min: drafts reload on change events only, not on focus or a timer.
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(api.listDrafts).toHaveBeenCalledTimes(1)
+  await act(async () => { window.dispatchEvent(new CustomEvent('agentworks:condition-triggers-changed', { detail: { projectId: 'project-1' } })) })
+  expect(api.listDrafts).toHaveBeenCalledTimes(2)
 
   const sendBtn = host.querySelector('[data-testid="slack-draft-send"]') as HTMLButtonElement
   await act(async () => sendBtn.click())

@@ -28,7 +28,11 @@ export function indexPendingDrafts(drafts: HeldReplyDraft[]): Map<string, Sessio
 
 const EMPTY_PENDING_DRAFTS = new Map<string, SessionPendingDrafts>()
 
-/** One lightweight project-level read of pending held reply drafts for the left menu (#7102). */
+/**
+ * One project-level read of pending held reply drafts for the left menu (#7102). Re-read only when the server says
+ * Needs-you changed (every draft write publishes it; a live-feed resync covers reconnects) or a Watcher changed here.
+ * No timer or focus reads: they re-posted the list every minute per project for nothing.
+ */
 export function useProjectPendingDrafts(projectId: string): Map<string, SessionPendingDrafts> {
   const [bySession, setBySession] = useState<Map<string, SessionPendingDrafts>>(EMPTY_PENDING_DRAFTS)
   useEffect(() => {
@@ -41,19 +45,15 @@ export function useProjectPendingDrafts(projectId: string): Map<string, SessionP
         .catch(() => undefined)
     }
     load()
-    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') load() }, 60_000)
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
       if (!detail?.projectId || detail.projectId === projectId) load()
     }
-    const unsubscribeFeed = liveFeedForProject(projectId).subscribe(['needs_you'], null, load, projectId)
-    window.addEventListener('focus', load)
+    const unsubscribeFeed = liveFeedForProject(projectId).subscribe(['needs_you'], null, () => load(), projectId)
     window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     return () => {
       live = false
-      window.clearInterval(timer)
       unsubscribeFeed()
-      window.removeEventListener('focus', load)
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
   }, [projectId])
