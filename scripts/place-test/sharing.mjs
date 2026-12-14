@@ -209,19 +209,12 @@ export const sharing = [
     },
   },
   {
-    name: 'Pairing: a teammate asks to pair, then works in the chat until Anna stops',
+    // A Team agent takes every teammate's messages with no Pair to ask for (#7998); Pairing stays for Private chats (below).
+    name: 'Team: a teammate types in it directly, with no Pair to ask for',
     async run(context, place) {
       needsAddress(place)
-      const { page } = context.ben
       await openAsBen(context, place)
-      await page.getByRole('button', { name: /^Ask anna to pair/i }).filter({ visible: true }).first().click()
-      // One click sends the request; Anna allows it in the chat's Team box.
-      const menu = await openMenu(context, place)
-      await menu.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 60_000 })
-      await context.page.keyboard.press('Escape')
-      await writeAsBen(context, place, `Hello, pairing in ${place.id}`)
-      await stopPairing(context, place)
-      await page.getByText(/stopped pairing/).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+      await writeAsBen(context, place, `Hello from Ben in ${place.id}`)
     },
   },
   {
