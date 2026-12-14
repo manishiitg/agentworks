@@ -182,9 +182,17 @@ func providerSetupCommandFor(provider, action string) (providerSetupCommand, err
 
 type providerSetupSnapshot = apicontract.ProviderSetupSession
 
+type providerSetupFileStamp struct {
+	exists  bool
+	modTime time.Time
+	size    int64
+}
+
 type providerSetupSession struct {
-	bindingID     string
-	mu            sync.Mutex
+	bindingID      string
+	authFilePath   string
+	authFileBefore providerSetupFileStamp
+	mu             sync.Mutex
 	id            string
 	provider      string
 	action        string
@@ -310,6 +318,8 @@ func (s *providerSetupSession) finish(err error) {
 	provider := s.provider
 	action := s.action
 	bindingID := s.bindingID
+	authFilePath := s.authFilePath
+	authFileBefore := s.authFileBefore
 	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d", s.id, s.provider, s.action, s.status, code)
 	if err != nil {
 		reason := fmt.Sprintf("exit_%d", code)
@@ -325,17 +335,71 @@ func (s *providerSetupSession) finish(err error) {
 	s.mu.Unlock()
 	invalidateProviderAuthProbe(provider)
 	if action == "authenticate" {
-		accountID := bindingID
-		if accountID == "" || accountID == provider {
-			accountID = "global:" + provider
-		}
-		forgetProviderAccountStatus(accountID)
-		signInCleared := false
-		if code == 0 {
-			signInCleared = accountSignIns.clear(provider, accountID, "authenticate")
-		}
-		log.Printf("[PROVIDER_ACCOUNT] event=auth_cache_cleared account=%s provider=%s exit_code=%d sign_in_cleared=%t", accountID, provider, code, signInCleared)
+		clearProviderSetupAuthState(provider, bindingID, code, authFilePath, authFileBefore)
 	}
+}
+
+func piAuthFilePathForEnv(env []string) string {
+	agentDir := strings.TrimSpace(envValue(env, "PI_CODING_AGENT_DIR"))
+	if agentDir == "" {
+		home := strings.TrimSpace(envValue(env, "HOME"))
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		if home != "" {
+			agentDir = filepath.Join(home, ".pi", "agent")
+		}
+	}
+	if agentDir == "" {
+		return ""
+	}
+	return filepath.Join(agentDir, "auth.json")
+}
+
+func readProviderSetupFileStamp(path string) providerSetupFileStamp {
+	if path == "" {
+		return providerSetupFileStamp{}
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return providerSetupFileStamp{}
+	}
+	return providerSetupFileStamp{exists: true, modTime: info.ModTime(), size: info.Size()}
+}
+
+func piAuthFileUpdated(path string, before providerSetupFileStamp) bool {
+	if path == "" {
+		return false
+	}
+	after := readProviderSetupFileStamp(path)
+	if !after.exists || after == before {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var entries map[string]map[string]any
+	return json.Unmarshal(raw, &entries) == nil && len(entries) > 0
+}
+
+func clearProviderSetupAuthState(provider, bindingID string, exitCode int, authFilePath string, authFileBefore providerSetupFileStamp) {
+	accountID := bindingID
+	if accountID == "" || accountID == provider {
+		accountID = "global:" + provider
+	}
+	forgetProviderAccountStatus(accountID)
+	signInCleared := false
+	reason := ""
+	switch {
+	case exitCode == 0:
+		reason = "authenticate"
+		signInCleared = accountSignIns.clear(provider, accountID, reason)
+	case provider == "pi-cli" && piAuthFileUpdated(authFilePath, authFileBefore):
+		reason = "authenticate_auth_updated"
+		signInCleared = accountSignIns.clear(provider, accountID, reason)
+	}
+	log.Printf("[PROVIDER_ACCOUNT] event=auth_cache_cleared account=%s provider=%s exit_code=%d sign_in_cleared=%t reason=%s", accountID, provider, exitCode, signInCleared, reason)
 }
 
 func (s *providerSetupSession) subscribe() ([]byte, <-chan []byte, func()) {
@@ -404,6 +468,10 @@ func (s *providerSetupSession) stop() {
 	pipeReader := s.pipeReader
 	stdinPipe := s.stdinPipe
 	provider := s.provider
+	action := s.action
+	bindingID := s.bindingID
+	authFilePath := s.authFilePath
+	authFileBefore := s.authFileBefore
 	s.logInstallEventLocked(false, "canceled", false)
 	for subscriber := range s.subscribers {
 		close(subscriber)
@@ -411,6 +479,9 @@ func (s *providerSetupSession) stop() {
 	}
 	s.mu.Unlock()
 	invalidateProviderAuthProbe(provider)
+	if action == "authenticate" {
+		clearProviderSetupAuthState(provider, bindingID, -1, authFilePath, authFileBefore)
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -534,6 +605,12 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		environment = minimalChildEnv()
 	}
 	command.Env = append(append(environment, "TERM=xterm-256color", "COLORTERM=truecolor"), spec.env...)
+	var authFilePath string
+	var authFileBefore providerSetupFileStamp
+	if provider == "pi-cli" && action == "authenticate" {
+		authFilePath = piAuthFilePathForEnv(command.Env)
+		authFileBefore = readProviderSetupFileStamp(authFilePath)
+	}
 	cols, rows, validSize := clampLiveAttachGeometry(cols, rows)
 	if !validSize {
 		cols, rows = liveAttachDefaultCols, liveAttachDefaultRows
@@ -597,7 +674,9 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 	}
 	now := time.Now().UTC()
 	session := &providerSetupSession{bindingID: bindingID,
-		id:            id,
+		authFilePath:   authFilePath,
+		authFileBefore: authFileBefore,
+		id:             id,
 		provider:      provider,
 		action:        action,
 		installMethod: spec.method,
