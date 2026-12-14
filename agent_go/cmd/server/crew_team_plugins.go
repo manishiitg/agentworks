@@ -125,11 +125,16 @@ func recordTeamPluginShare(before, after companyskills.SkillSummary) {
 		err := teamPluginNotices(person, func(pending map[string]string) bool {
 			key := withdrawalPrefix(person) + slug
 			changed := false
+			eligible := "eligible:" + key
 			if hadAccess && !hasAccess {
-				pending[key] = uuid.NewString()
+				delete(pending, eligible)
+				if pending[key] == "" {
+					pending[key] = uuid.NewString()
+				}
 				changed = true
-			} else if hasAccess && pending[key] != "" {
+			} else if hasAccess && person != after.PublishedBy {
 				delete(pending, key)
+				pending[eligible] = "1"
 				changed = true
 			}
 			if had == current[person] {

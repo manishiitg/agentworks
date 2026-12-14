@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -157,6 +159,30 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	} else if len(chat("other", "team", fresh)) != 0 {
 		t.Fatal("fresh dismissal lost")
 	}
+	// Membership changes do not trigger a catalog mutation. The direct grant
+	// survives, but a member who joined after publication loses access.
+	if len(withdrawals("invited")) != 0 || len(withdrawals("other")) != 0 {
+		t.Fatal("unexpected withdrawal while both are members")
+	}
+	people := team.People
+	team.People = nil
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	removed := withdrawals("invited")
+	if len(removed) != 1 || removed[0].Event == lost[0].Event || len(withdrawals("other")) != 0 {
+		t.Fatal("membership removal must respect overlapping grants")
+	}
+	if repeat := withdrawals("invited"); len(repeat) != 1 || repeat[0] != removed[0] {
+		t.Fatal("reopening generated a duplicate membership withdrawal")
+	}
+	team.People = people
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if len(withdrawals("invited")) != 0 {
+		t.Fatal("membership restored but withdrawal remained")
+	}
 	if _, err = store.PublishFor(author, "tips", []companyskills.SkillFileInput{{Path: "SKILL.md", Content: "---\nname: tips\ndescription: sample\n---\nexample"}}, "company", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +195,20 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	}
 	if len(chat("other", "team", got[0].Notice)) != 0 || len(chat("owner", "team", "")) != 0 {
 		t.Fatal("dismissed or self notice")
+	}
+
+	// Failure to read membership must not be reported as loss of access.
+	dir, err := crewTeamDir("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "team.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	f.api.handleListCompanySkills(w, adminRequest("GET", "/api/company-skills?withdrawals=1", "", &UserClaims{UserID: "invited", Username: "invited"}, nil))
+	var partial remoteCompanySkillsListResponse
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &partial) != nil || partial.PluginCatalogComplete || len(partial.Withdrawals) != 0 {
+		t.Fatal("partial membership lookup inferred a withdrawal")
 	}
 }

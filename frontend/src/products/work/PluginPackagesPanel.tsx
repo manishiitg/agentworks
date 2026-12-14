@@ -5,6 +5,22 @@ const button = 'rounded-md border border-border px-2.5 py-1 text-xs hover:bg-mut
 const primary = 'rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-50'
 const label = (p: PackageRelease) => p.version + ' · ' + p.digest.slice(0, 8)
 
+export function PluginCleanupWarning() {
+  return <p role="alert" className="text-xs text-destructive">Some old plugin files could not be removed. Your own files were not changed. Refresh Plugins to retry.</p>
+}
+
+function RollbackSelection({ current, previous }: { current: PackageRelease; previous: PackageRelease }) {
+  const removed = current.skills.filter(skill => !previous.skills.some(old => old.name === skill.name))
+  return <div className="break-words text-xs">
+    {previous.skills.map(skill => {
+      const active = current.skills.find(item => item.name === skill.name)
+      const change = !active ? 'Restore' : active.hash !== skill.hash || active.alias !== skill.alias ? 'Revert' : 'Keep'
+      return <p key={skill.name}>{change} /{skill.alias}</p>
+    })}
+    {removed.map(skill => <p key={skill.name}>Remove /{skill.alias}</p>)}
+  </div>
+}
+
 async function archiveData(file: File): Promise<string> {
   if (file.size > 16 * 1024 * 1024 || !file.size) throw new Error('Choose a ZIP up to 16 MiB.')
   return new Promise((resolve, reject) => {
@@ -18,6 +34,7 @@ async function archiveData(file: File): Promise<string> {
 export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { workspacePath: string; packageId?: string; onChanged: () => void }) {
   const [records, setRecords] = useState<PluginRecord[]>([])
   const [source, setSource] = useState('')
+  const [cleanupIncomplete, setCleanupIncomplete] = useState(false)
   const [personalAvailable, setPersonalAvailable] = useState(false)
   const [target, setTarget] = useState<'default' | 'project' | 'personal'>('default')
   const needsChoice = !personalAvailable && target !== 'project'
@@ -44,6 +61,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       if (file) request = { ...request, action: 'inspect', archive: await archiveData(file) }
       const result = await skillsApi.packages(workspacePath, { ...request, include_inventory: true })
       if (seq !== ticket.current) return
+      setCleanupIncomplete(!!result.cleanup_incomplete)
       setPersonalAvailable(!!result.personal_available)
       if (!result.personal_available || request.action === 'install') setTarget('default')
       const all: PluginRecord[] = [
@@ -70,7 +88,6 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
       if (request.action !== 'inspect' && request.action !== 'list') {
         onChanged()
         setSource('')
-        if (result.cleanup_incomplete) setError('The change was saved, but some old plugin files could not be removed. Your own files were not changed.')
         setMessage(request.action === 'hide' ? 'Hidden in this project. Other projects are unchanged.' :
           request.action === 'show' ? 'Visible in this project. Project versions still take priority.' :
           request.action === 'keep' ? 'Local copy saved. It stays off with no permissions or shared updates.' :
@@ -98,6 +115,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
     </div>
     {busy && <p role="status">Checking package…</p>}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
+    {cleanupIncomplete && <PluginCleanupWarning />}
     {message && <p role="status">{message}</p>}
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {preview ? <>
@@ -191,6 +209,7 @@ export function PluginPackagesPanel({ workspacePath, onChanged, packageId }: { w
           {current.skills.filter(s => share_state !== 'update' && s.setup && (!inventory || inventory.guides[s.alias] === 'available')).map(s => <p key={s.name} className="rounded-md bg-muted p-2 text-xs">Optional setup · Run /{s.alias} in chat to configure this project.</p>)}
           {confirm?.id === current.id && confirm.scope === scope ? <div className="space-y-2">
             <p>{confirm.action === 'remove' ? (scope === 'personal' ? 'Remove your personal copy and rollback across your projects on this host? Project pins stay.' : 'Remove this project pin and its rollback copy? Your own files stay in place.') : 'Restore ' + (last && label(last)) + ' and its skill selection? Permissions must be approved again.'}</p>
+            {confirm.action === 'rollback' && last && <RollbackSelection current={current} previous={last} />}
             {confirm.action === 'remove' && scope === 'project' && records.filter(p => p.scope === 'personal' && !p.hidden && p.current.id === current.id).map(p => <p key={p.current.id}>Your personal release · {label(p.current)} will apply here instead.</p>)}
             <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
             <button type="button" className={primary} onClick={() => void run(confirm)}>Confirm</button>

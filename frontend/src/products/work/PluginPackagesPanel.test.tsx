@@ -164,8 +164,8 @@ it('confirms the exact shared rollback selected by the owner', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const host = document.createElement('div')
   const root = createRoot(host)
-  const current = { id: 'kit', name: 'Kit', version: '2', source: 'company-plugin:kit', digest: 'installed', skills: [], choice: '' }
-  const previous = { ...current, version: '1', digest: 'prior' }
+  const current = { id: 'kit', name: 'Kit', version: '2', source: 'company-plugin:kit', digest: 'installed', skills: [{ name: 'new', alias: 'new', hash: 'a', files: 1, description: '' }], choice: '' }
+  const previous = { ...current, version: '1', digest: 'prior', skills: [{ ...current.skills[0], name: 'old', alias: 'old' }] }
   const api = vi.mocked(skillsApi.packages)
   api.mockClear()
   api.mockResolvedValueOnce({ installed: [{ current, previous, share_state: 'active', can_rollback: true }] })
@@ -175,8 +175,22 @@ it('confirms the exact shared rollback selected by the owner', async () => {
     Array.from(host.querySelectorAll('button')).find(b => b.textContent === text)!.click()
   })
   await click('Roll back')
+  expect(host.textContent).toContain('Restore /old')
+  expect(host.textContent).toContain('Remove /new')
   expect(api).toHaveBeenCalledTimes(1)
   await click('Confirm')
   expect(api).toHaveBeenLastCalledWith('Crew/example', expect.objectContaining({ action: 'rollback', scope: 'project', base: current.digest, digest: previous.digest }))
+  await act(async () => root.unmount())
+})
+
+it('shows outstanding cleanup when reopened even with no installed packages', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  vi.mocked(skillsApi.packages).mockResolvedValueOnce({ installed: [], cleanup_incomplete: true })
+    .mockResolvedValueOnce({ installed: [] })
+  await act(async () => root.render(<PluginPackagesPanel workspacePath="Crew/example" onChanged={vi.fn()} />))
+  expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/old plugin files/)
+  await act(async () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Refresh')!.click())
+  expect(host.querySelector('[role="alert"]')).toBeNull()
   await act(async () => root.unmount())
 })

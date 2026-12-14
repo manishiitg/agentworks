@@ -126,10 +126,18 @@ func companySkillSlug(source string) (string, bool) {
 }
 
 func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskills.Actor {
+	actor, _ := companyCatalogActor(ctx, isAdminOverride...)
+	return actor
+}
+
+// A failed membership lookup can narrow visibility. Never treat that
+// partial view as proof of withdrawal.
+func companyCatalogActor(ctx context.Context, isAdminOverride ...bool) (companyskills.Actor, bool) {
 	claims := GetUserFromContext(ctx)
 	if claims == nil {
-		return companyskills.Actor{}
+		return companyskills.Actor{}, false
 	}
+	complete := true
 	isAdmin := userAccessForClaims(claims).Admin
 	if len(isAdminOverride) > 0 {
 		isAdmin = isAdminOverride[0]
@@ -137,7 +145,9 @@ func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskil
 	name := strings.TrimSpace(claims.Username)
 	email := strings.TrimSpace(claims.Email)
 	if name == "" || email == "" {
-		if dir, err := loadUserDirectory(); err == nil {
+		if dir, err := loadUserDirectory(); err != nil || dir == nil {
+			complete = email != ""
+		} else {
 			for _, u := range dir.Users {
 				if u.ID == claims.UserID {
 					if name == "" {
@@ -155,8 +165,12 @@ func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskil
 	if !isAdmin {
 		if store, err := companySkillsStore(); err == nil {
 			if refs := store.ReferencedTeamIDs(); len(refs) > 0 {
-				teamIDs = userTeamIDsForRefs(strings.TrimSpace(claims.UserID), refs)
+				var resolved bool
+				teamIDs, resolved = userTeamIDsForRefs(strings.TrimSpace(claims.UserID), refs)
+				complete = complete && resolved
 			}
+		} else {
+			complete = false
 		}
 	}
 	return companyskills.Actor{
@@ -165,18 +179,20 @@ func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskil
 		Email:   email,
 		IsAdmin: isAdmin,
 		TeamIDs: teamIDs,
-	}
+	}, complete
 }
 
-func userTeamIDsForRefs(userID string, refs []string) []string {
+func userTeamIDsForRefs(userID string, refs []string) ([]string, bool) {
 	if userID == "" || len(refs) == 0 {
-		return nil
+		return nil, false
 	}
+	complete := true
 	var out []string
 	var unresolved []string
 	for _, ref := range refs {
 		t, err := readCrewTeamRecord(ref)
 		if err != nil {
+			complete = complete && errors.Is(err, os.ErrNotExist)
 			unresolved = append(unresolved, ref)
 			continue
 		}
@@ -201,30 +217,36 @@ func userTeamIDsForRefs(userID string, refs []string) []string {
 	}
 	if len(unresolved) > 0 {
 		log.Printf("[COMPANY_SKILLS] event=team_lookup_fallback user=%s refs=%d unresolved=%d reason=unresolved_team_ref", userID, len(refs), len(unresolved))
-		return userTeamIDs(userID)
+		ids, ok := userTeamIDs(userID)
+		return ids, complete && ok
 	}
-	return out
+	return out, complete
 }
 
-func userTeamIDs(userID string) []string {
+func userTeamIDs(userID string) ([]string, bool) {
 	if userID == "" {
-		return nil
+		return nil, false
 	}
 	root, err := crewroot.StateRoot()
 	if err != nil || root == "" {
-		return nil
+		return nil, false
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
 	if err != nil {
-		return nil
+		return nil, false
 	}
+	complete := true
 	var out []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		t, err := readCrewTeamRecord(entry.Name())
-		if err != nil || !t.On {
+		if err != nil {
+			complete = false
+			continue
+		}
+		if !t.On {
 			continue
 		}
 		member := t.OwnerID == userID
@@ -243,7 +265,7 @@ func userTeamIDs(userID string) []string {
 			}
 		}
 	}
-	return out
+	return out, complete
 }
 
 func resolveCompanySkillAllowedTeams(raw []string) []string {
@@ -1101,7 +1123,7 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	actor, complete := companyCatalogActor(r.Context(), currentUserIsAdmin(r))
 	if IsLocalMode() {
 		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
 		conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
@@ -1155,14 +1177,14 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		return
 	}
 	var withdrawals []pluginWithdrawal
-	if actor.UserID != "" && r.URL.Query().Get("withdrawals") == "1" && r.URL.Query().Get("query") == "" {
+	if complete && actor.UserID != "" && r.URL.Query().Get("withdrawals") == "1" && r.URL.Query().Get("query") == "" {
 		w.Header().Set("Cache-Control", "no-store")
 		withdrawals = pluginWithdrawals(actor.UserID, items)
 	}
 	externalJSON(w, map[string]any{
 		"withdrawals":                 withdrawals,
 		"skills":                      items,
-		"plugin_catalog_complete":     r.URL.Query().Get("query") == "",
+		"plugin_catalog_complete":     complete && r.URL.Query().Get("query") == "",
 		"allow_withdrawn_plugin_copy": os.Getenv("AGENTWORKS_ALLOW_WITHDRAWN_PLUGIN_COPY") == "true",
 		"available":                   true,
 		"can_publish":                 true,

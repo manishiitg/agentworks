@@ -185,11 +185,13 @@ it('dismisses a no-install notice on this device without suppressing later withd
   const host = document.createElement('div')
   const root = createRoot(host)
   const open = async (event: string, key: number) => {
-    vi.mocked(skillsApi.packages).mockResolvedValueOnce({ installed: [], withdrawals: [event] })
+    vi.mocked(skillsApi.packages).mockResolvedValueOnce({ installed: [], withdrawals: [event], cleanup_incomplete: key === 1 })
     await act(async () => root.render(<WorkSkillsPanel key={key} workspacePath="Crew/empty" projectId="empty" tabId="a" onSelectedSkillsChange={async () => {}} />))
   }
   const done = () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Done')
   await open('first', 1)
+  expect(host.textContent).not.toMatch(/Nothing to remove|not installed/)
+  expect(host.textContent).toContain('old plugin files')
   await act(async () => { done()!.click() })
   await open('first', 2)
   expect(done()).toBeUndefined()
