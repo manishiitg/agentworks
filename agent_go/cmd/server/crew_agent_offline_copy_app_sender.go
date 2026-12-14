@@ -83,9 +83,10 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 		if r.SessionID == "" || r.WorkspacePath == "" {
 			continue
 		}
-		// One chat that can't be sent (an empty one, say) must not hold back the others (#6791).
-		if e := api.syncCrewOfflineAppNow(ctx, user, r.SessionID, r.WorkspacePath); e != nil && err == nil {
-			err = e
+		// One chat that can't be sent (an empty one, say) must not hold back the others (#6791). Every failure is
+		// returned, so a fork can find its own chat's among them (#8147).
+		if e := api.syncCrewOfflineAppNow(ctx, user, r.SessionID, r.WorkspacePath); e != nil {
+			err = errors.Join(err, e)
 		}
 	}
 	// A machine that is off must not hold back this Mac's own chats: its failure is logged where it happens.
@@ -313,12 +314,38 @@ type crewOfflineMacSource struct {
 	machine      bool
 }
 
-func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOfflineMacSource) (retErr error) {
+// crewOfflineSyncError is one chat's failed copy: the chat, the step that failed and, once the server named it, the
+// Team agent the copy belongs to, so a fork can tell its own chat's failure from another chat's (#8147).
+type crewOfflineSyncError struct {
+	Session, Stage, Agent string
+	Err                   error
+}
+
+func (e *crewOfflineSyncError) Error() string { return e.Err.Error() }
+func (e *crewOfflineSyncError) Unwrap() error { return e.Err }
+
+// sendCrewOfflineMacCopy brings one chat's Team copy up to date. A copy that needs a reset (#7895: the server's cursor
+// is outside the kept 4 KB tail, or the copies differ) is reset and sent again at once; before #8147 it waited for the
+// chat's next finished turn, so a fork sent meanwhile carried the old copy.
+func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOfflineMacSource) error {
+	err := sendCrewOfflineMacCopyOnce(ctx, user, source)
+	if errors.Is(err, errCrewOfflineCopyBehind) {
+		log.Printf("[AGENT_OFFLINE_COPY] session=%s event=copy_reset_now", source.record.SessionID)
+		err = sendCrewOfflineMacCopyOnce(ctx, user, source)
+	}
+	var failed *crewOfflineSyncError
+	if errors.As(err, &failed) {
+		logCrewOfflineSyncFailed(failed.Session, failed.Stage, failed.Err)
+	}
+	return err
+}
+
+func sendCrewOfflineMacCopyOnce(ctx context.Context, user string, source crewOfflineMacSource) (retErr error) {
 	project, record, session := source.project, source.record, source.record.SessionID
-	stage := "source_pair"
+	stage, agent := "source_pair", ""
 	defer func() {
 		if retErr != nil {
-			logCrewOfflineSyncFailed(session, stage, retErr)
+			retErr = &crewOfflineSyncError{Session: session, Stage: stage, Agent: agent, Err: retErr}
 		}
 	}()
 	pair, err := crewroot.ReadSync(project)
@@ -346,6 +373,7 @@ func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOffline
 	if err = crewTeamRemoteJSON(ctx, user, connection, http.MethodPost, base+"/offline-copy-status", map[string]any{"provider": binding.Provider, "session": binding.Session, "attachment": binding.Attachment, "source_tab": source.tab, "reset": reset}, &status); err != nil {
 		return err
 	}
+	agent = status.Agent
 	if reset && status.Wanted && status.Reset {
 		clearCrewOfflineRewind(record)
 	}
@@ -567,9 +595,27 @@ func crewOfflineErrorReason(err error) string {
 		return "not_found"
 	case os.IsPermission(err):
 		return "permission_denied"
+	case errors.Is(err, errCrewOfflineCopyBehind):
+		return "copy_behind"
 	case errors.As(err, &remote):
 		return "remote_refused"
-	default:
-		return "operation_failed"
 	}
+	// Our own fixed causes by name (#8147); never raw text, which may hold paths or remote bodies.
+	for inner := err; inner != nil; inner = errors.Unwrap(inner) {
+		if name, ok := crewOfflineFixedCauses[inner.Error()]; ok {
+			return name
+		}
+	}
+	return "operation_failed"
+}
+
+var crewOfflineFixedCauses = map[string]string{
+	"source agent unavailable":                  "source_agent_unavailable",
+	"source project ownership changed":          "ownership_changed",
+	"source session is ambiguous":               "session_ambiguous",
+	"source history owner changed":              "history_owner_changed",
+	"one source message exceeds delta capacity": "message_too_large",
+	"source acknowledgement changed":            "ack_changed",
+	"source journal unavailable":                "journal_unavailable",
+	"private source journal changed":            "journal_changed",
 }
