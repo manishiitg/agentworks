@@ -78,6 +78,11 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 		crewTeamTerminalRefused(w, 404, "", named, "flag_off", "Joining a Team by person is not on for this installation.")
 		return
 	}
+	if action == "join" && args["automatic"] == true && project == "" && named.Attachment.Provider != "claude" {
+		// Claude Code first (owner, 14 Dec: about 90% of people use it); Codex chats keep joining by folder until then.
+		crewTeamTerminalRefused(w, 404, "", named, "provider_later", "Joining a Team by person is for Claude Code chats for now.")
+		return
+	}
 	if action == "join" && args["automatic"] == true && project == "" {
 		// A new native chat outside any Team folder joins its person's Team (#8077, owner 14 Dec: "Team by default").
 		// One Team: that one. Several: the chat asks the person once. None: it stays out, quietly.
