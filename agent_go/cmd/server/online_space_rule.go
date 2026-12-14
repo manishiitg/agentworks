@@ -72,8 +72,14 @@ func onlineAgentInTeamIn(space, project, maker, chatKey string, saved, registere
 	if registered && saved {
 		return true
 	}
-	logOnChange("online_space_pending|"+project+"|"+maker+"|"+chatKey, "[ONLINE_SPACE] event=pending_move project=%q chat=%q maker=%s registered=%t reason=private_in_team_project",
-		project, chatKey, logUsernameForUserID(maker), registered)
+	// reason=unregistered: a chat with no saved Team / Private value (never shared by its maker); saved_private: one its
+	// maker or the 13 Dec migration saved Private.
+	reason := "saved_private"
+	if !registered {
+		reason = "unregistered"
+	}
+	logOnChange("online_space_pending|"+project+"|"+maker+"|"+chatKey, "[ONLINE_SPACE] event=pending_move project=%q chat=%q maker=%s reason=%s",
+		project, chatKey, logUsernameForUserID(maker), reason)
 	return false
 }
 
