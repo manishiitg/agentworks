@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectactions"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
@@ -109,6 +110,18 @@ type productWebhookResponse struct {
 	Caller         *triggerCaller `json:"caller,omitempty"`
 	// ChangedBy is "Changed by <name>, <date>": who last changed this webhook, else who made it.
 	ChangedBy string `json:"changed_by,omitempty"`
+}
+
+type productWebhookListResponse struct {
+	Triggers        []productWebhookResponse `json:"triggers"`
+	RunDestinations []ScheduleRunDestination `json:"run_destinations,omitempty"`
+}
+
+type productWebhookRunsResponse struct {
+	Runs   []scheduleRunRow `json:"runs"`
+	Total  int              `json:"total"`
+	Limit  int              `json:"limit"`
+	Offset int              `json:"offset"`
 }
 
 func productWebhookDTO(trigger productWebhookTrigger) productWebhookResponse {
@@ -278,7 +291,7 @@ func (s *ProjectActionDispatcher) getProductWebhookPayload(w http.ResponseWriter
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"raw_payload": strings.TrimSpace(content)})
+	_ = json.NewEncoder(w).Encode(apicontract.ProductWebhookPayloadResponse{RawPayload: strings.TrimSpace(content)})
 }
 
 func (s *ProjectActionDispatcher) listProductWebhookRuns(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +334,7 @@ func (s *ProjectActionDispatcher) listProductWebhookRuns(w http.ResponseWriter, 
 			title = trigger.Name
 		}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"runs": crewScheduleRunRows(runs, manifest.ID, runsWorkspace, title, nil), "total": total, "limit": limit, "offset": 0})
+	_ = json.NewEncoder(w).Encode(productWebhookRunsResponse{Runs: crewScheduleRunRows(runs, manifest.ID, runsWorkspace, title, nil), Total: total, Limit: limit, Offset: 0})
 }
 
 func productWebhookCoordinates(r *http.Request) (string, string) {
@@ -349,7 +362,10 @@ func (s *ProjectActionDispatcher) listProductWebhooks(w http.ResponseWriter, r *
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"triggers": responses, "run_destinations": projectRunDestinations(productScheduleJob{UserID: productWorkspaceUserID(r.Context()), Profile: profile, ProjectID: projectID, WorkspacePath: binding.WorkspacePath})})
+	_ = json.NewEncoder(w).Encode(productWebhookListResponse{
+		Triggers:        responses,
+		RunDestinations: projectRunDestinations(productScheduleJob{UserID: productWorkspaceUserID(r.Context()), Profile: profile, ProjectID: projectID, WorkspacePath: binding.WorkspacePath}),
+	})
 }
 
 func (s *ProjectActionDispatcher) projectWebhookConfigs(ctx context.Context, userID, profileID, projectID string) ([]productWebhookTrigger, error) {
@@ -765,7 +781,7 @@ func (s *ProjectActionDispatcher) receiveProductWebhook(w http.ResponseWriter, r
 	if !matchesWebhookEventFilter(match.Trigger.EventFilter, event) {
 		log.Printf("[PRODUCT_WEBHOOK] event=ignored trigger=%s project=%s incoming_event=%q reason=event_filter", id, match.Manifest.ID, event)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": "ignored", "event": event})
+		_ = json.NewEncoder(w).Encode(apicontract.ProductWebhookDeliveryResponse{Status: "ignored", Event: &event})
 		return
 	}
 	sourceNote := fmt.Sprintf("This turn was started by webhook %q.", match.Trigger.Name)
@@ -795,11 +811,11 @@ func (s *ProjectActionDispatcher) receiveProductWebhook(w http.ResponseWriter, r
 	log.Printf("[PRODUCT_WEBHOOK] event=%s trigger=%s project=%s run=%s delivery=%s dest=%s chat=%s", outcome, id, match.Manifest.ID, result.RunID, result.DeliveryID, match.Trigger.shownRunDestination(), match.Trigger.ChatKey)
 	w.Header().Set("Content-Type", "application/json")
 	if result.Duplicate {
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": result.Status, "run_id": result.RunID, "duplicate": true})
+		_ = json.NewEncoder(w).Encode(apicontract.ProductWebhookDeliveryResponse{Status: result.Status, RunID: result.RunID, Duplicate: true})
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": result.Status, "run_id": result.RunID, "delivery_id": result.DeliveryID})
+	_ = json.NewEncoder(w).Encode(apicontract.ProductWebhookDeliveryResponse{Status: result.Status, RunID: result.RunID, DeliveryID: result.DeliveryID})
 }
 
 // deliverProductTrigger runs the claim→persist→dispatch pipeline for one

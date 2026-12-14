@@ -1,0 +1,264 @@
+{
+  "$defs": {
+    "ProductAPITrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_mode": {
+          "$ref": "#/$defs/ProductWebhookAuthMode"
+        },
+        "caller": {
+          "$ref": "#/$defs/ProductTriggerCaller"
+        },
+        "changed_by": {
+          "type": "string"
+        },
+        "chat_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "event_filter": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "run_destination": {
+          "$ref": "#/$defs/ProductWebhookRunDestination"
+        },
+        "secret": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "message",
+        "run_destination"
+      ],
+      "type": "object"
+    },
+    "ProductTriggerCaller": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ProductWebhookAuthMode": {
+      "enum": [
+        "bearer",
+        "github"
+      ],
+      "title": "ProductWebhookAuthMode",
+      "type": "string"
+    },
+    "ProductWebhookDeliveryResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "delivery_id": {
+          "type": "string"
+        },
+        "duplicate": {
+          "type": "boolean"
+        },
+        "event": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ProductWebhookListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "run_destinations": {
+          "items": {
+            "$ref": "#/$defs/RunDestinationChoice"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/ProductAPITrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "triggers"
+      ],
+      "type": "object"
+    },
+    "ProductWebhookPayloadResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "raw_payload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "raw_payload"
+      ],
+      "type": "object"
+    },
+    "ProductWebhookRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_mode": {
+          "$ref": "#/$defs/ProductWebhookAuthMode"
+        },
+        "caller": {
+          "$ref": "#/$defs/ProductTriggerCaller"
+        },
+        "chat_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "event_filter": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "rotate_secret": {
+          "type": "boolean"
+        },
+        "run_destination": {
+          "$ref": "#/$defs/ProductWebhookRunDestination"
+        }
+      },
+      "required": [
+        "profile_id",
+        "project_id",
+        "name",
+        "enabled",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ProductWebhookRunDestination": {
+      "enum": [
+        "chat",
+        "isolated",
+        "new"
+      ],
+      "title": "ProductWebhookRunDestination",
+      "type": "string"
+    },
+    "RunDestinationChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "api_trigger": {
+      "$ref": "#/$defs/ProductAPITrigger"
+    },
+    "auth_mode": {
+      "$ref": "#/$defs/ProductWebhookAuthMode"
+    },
+    "delivery_response": {
+      "$ref": "#/$defs/ProductWebhookDeliveryResponse"
+    },
+    "list_response": {
+      "$ref": "#/$defs/ProductWebhookListResponse"
+    },
+    "payload_response": {
+      "$ref": "#/$defs/ProductWebhookPayloadResponse"
+    },
+    "request": {
+      "$ref": "#/$defs/ProductWebhookRequest"
+    },
+    "run_destination": {
+      "$ref": "#/$defs/ProductWebhookRunDestination"
+    },
+    "run_destination_choice": {
+      "$ref": "#/$defs/RunDestinationChoice"
+    },
+    "trigger_caller": {
+      "$ref": "#/$defs/ProductTriggerCaller"
+    }
+  },
+  "required": [
+    "api_trigger",
+    "auth_mode",
+    "delivery_response",
+    "list_response",
+    "payload_response",
+    "request",
+    "run_destination",
+    "run_destination_choice",
+    "trigger_caller"
+  ],
+  "title": "ProductWebhooksSchema",
+  "type": "object"
+}

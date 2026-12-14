@@ -408,6 +408,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "mcp-gateway-admin.schema.json", schema: apicontract.MCPGatewayAdminSchema{}},
 		{name: "needs-you.schema.json", schema: apicontract.NeedsYouSchema{}},
 		{name: "notifications.schema.json", schema: apicontract.NotificationsSchema{}},
+		{name: "product-webhooks.schema.json", schema: apicontract.ProductWebhooksSchema{}},
 		{name: "project-vault.schema.json", schema: apicontract.ProjectVaultSchema{}},
 		{name: "provider-accounts.schema.json", schema: apicontract.ProviderAccountsSchema{}},
 		{name: "sessions.schema.json", schema: apicontract.SessionsSchema{}},
