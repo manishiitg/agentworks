@@ -1,0 +1,96 @@
+// Package featureflags decides which installations get a feature that is still
+// being tested (#8043). It is deliberately small: an installation is a test
+// user or a customer, and a flag is on for test users only or for everyone.
+//
+// The owner decides by stage. A new feature starts at StageTest. When it is
+// stable, a one-line change moves it to StageEveryone; a few weeks later the
+// flag and its "off" code paths are deleted.
+package featureflags
+
+import (
+	"log"
+	"os"
+	"sort"
+	"strings"
+)
+
+// RingEnv says whether this installation is a test user ("test") or a
+// customer (anything else, or unset). Each server sets it in its private
+// config; run-from-source sets "test"; the installed Mac app leaves it unset.
+const RingEnv = "AGENTWORKS_INSTALL_RING"
+
+const (
+	RingTest     = "test"
+	RingCustomer = "customer"
+)
+
+// Stage is who gets a flag's feature.
+type Stage string
+
+const (
+	StageTest     Stage = "test"     // test installations only
+	StageEveryone Stage = "everyone" // every installation; delete the flag soon
+)
+
+// Flag is one feature still being tested.
+type Flag struct {
+	Name        string
+	Description string
+	Issue       string
+	Stage       Stage
+}
+
+// flags is every feature flag. Add new features at StageTest.
+var flags = []Flag{
+	{Name: "voice_vocabulary", Description: "Voice names and terms: fix misheard names and project words while dictating.", Issue: "#7978", Stage: StageTest},
+}
+
+// Ring is this installation's ring: RingTest or RingCustomer. An unset or
+// unknown value is a customer, so a missing setting never shows an unfinished
+// feature.
+func Ring() string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(RingEnv)), RingTest) {
+		return RingTest
+	}
+	return RingCustomer
+}
+
+// On reports whether the named flag's feature is on here. An unknown name is off.
+func On(name string) bool {
+	for _, flag := range flags {
+		if flag.Name == name {
+			return flag.Stage == StageEveryone || Ring() == RingTest
+		}
+	}
+	return false
+}
+
+// Status is a flag with whether it is on here, for agents and the app.
+type Status struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Issue       string `json:"issue"`
+	Stage       Stage  `json:"stage"`
+	On          bool   `json:"on"`
+}
+
+// Statuses lists every flag, by name.
+func Statuses() []Status {
+	out := make([]Status, 0, len(flags))
+	for _, flag := range flags {
+		out = append(out, Status{Name: flag.Name, Description: flag.Description, Issue: flag.Issue, Stage: flag.Stage, On: On(flag.Name)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// LogStartup writes the one line that says what this installation runs.
+func LogStartup() {
+	on := []string{}
+	for _, status := range Statuses() {
+		if status.On {
+			on = append(on, status.Name)
+		}
+	}
+	log.Printf("[FLAGS] event=startup ring=%s on=%s", Ring(), strings.Join(on, ","))
+}

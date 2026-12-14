@@ -199,6 +199,21 @@ tokens as possible:
 4. When you add to a prompt, say in the pull request what it costs per turn and
    when it changes.
 
+## Feature flags: test installations first
+
+A new feature ships behind a feature flag at stage `test` unless the owner
+says otherwise. Flags live in one list in `agent_go/pkg/featureflags`; the
+backend decides with `featureflags.On(name)` and the app only shows what the
+backend reports.
+
+1. An installation is a test user or a customer: `AGENTWORKS_INSTALL_RING=test`
+   in its private config, or run from source. Unset is a customer, and the
+   installed Mac app is a customer.
+2. A flag is `test` (test installations only) or `everyone`. Moving it to
+   `everyone` is a one-line change the owner approves; delete the flag and its
+   "off" paths a few weeks later.
+3. No per-feature environment variables for on/off switches.
+
 ## Logs: every decision can be explained from the server log
 
 While features stabilise, a bug report must be answerable from the logs alone,

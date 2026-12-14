@@ -657,7 +657,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/voice/status", api.handleVoiceStatus).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/voice/warm", api.handleVoiceWarm).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/voice/unload", api.handleVoiceUnload).Methods("POST", "OPTIONS")
-	// Voice Vocabulary (#7978, local-only alpha behind AGENTWORKS_VOICE_VOCABULARY).
+	// Voice Vocabulary (#7978, behind the voice_vocabulary feature flag, #8043).
 	apiRouter.HandleFunc("/voice/vocabulary", api.handleVoiceVocabulary).Methods("GET", "PUT", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/voice/vocabulary/suggest", api.handleVoiceVocabularySuggest).Methods("POST", "OPTIONS")
 	// Load the engine at server startup, not on the first mic click: loading

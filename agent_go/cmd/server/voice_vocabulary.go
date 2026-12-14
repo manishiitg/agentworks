@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/voicestt"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 )
@@ -21,9 +21,8 @@ import (
 // preferences folder) and the project's ("This project", in the project's
 // folder). Matching runs in the voice stream (pkg/voicestt/vocab.go).
 //
-// Local-only alpha (owner, 14 Dec): on only when AGENTWORKS_VOICE_VOCABULARY=1
-// AND this is a local installation (Mac app or run from source). Servers
-// ignore the switch. Off means no Settings card, no stream matching, and the
+// Behind the voice_vocabulary feature flag (#8043, stage test): on for test
+// installations only. Off means no Settings card, no stream matching, and the
 // API refuses.
 
 const (
@@ -33,23 +32,8 @@ const (
 	voiceVocabFile          = "voice-vocabulary.json"
 )
 
-var voiceVocabFeatureLogOnce sync.Once
-
 func voiceVocabularyEnabled() bool {
-	flag := strings.TrimSpace(strings.ToLower(os.Getenv("AGENTWORKS_VOICE_VOCABULARY")))
-	on := flag == "1" || flag == "true"
-	local := IsLocalMode()
-	enabled := on && local
-	voiceVocabFeatureLogOnce.Do(func() {
-		reason := "on"
-		if !on {
-			reason = "flag_off"
-		} else if !local {
-			reason = "not_local"
-		}
-		log.Printf("[VOICE] event=vocab_feature enabled=%t reason=%s", enabled, reason)
-	})
-	return enabled
+	return featureflags.On("voice_vocabulary")
 }
 
 type personalVoiceVocab struct {
@@ -200,6 +184,7 @@ type voiceVocabProjectRO struct {
 func (api *StreamingAPI) handleVoiceVocabulary(w http.ResponseWriter, r *http.Request) {
 	user := GetUserIDFromContext(r.Context())
 	if !voiceVocabularyEnabled() {
+		featureFlagRefused("voice_vocabulary", "voice_api")
 		writeVoiceJSON(w, http.StatusOK, voiceVocabResponse{Enabled: false})
 		return
 	}

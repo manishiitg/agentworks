@@ -48,7 +48,7 @@ func externalSettingsDefinitions(add func(string, string, bool, bool, map[string
 			"crew_id":     externalString("Project ID from workspace action=list. Pass this or workflow_id."),
 		}
 	}
-	add("get_settings", "Read a workflow's, Flow's or project's settings: models per role, MCP servers and tools, skills, secrets (the Vault secrets it uses and the ones available; never values), browser mode, notifications (workflows and Flows), plus a version for settings action=update. Builders also receive the names-only project Vault panel inventory under vault.", false, false, target())
+	add("get_settings", "Read a workflow's, Flow's or project's settings: models per role, MCP servers and tools, skills, secrets (the Vault secrets it uses and the ones available; never values), browser mode, notifications (workflows and Flows), plus a version for settings action=update and this installation's feature_flags (features still in testing and whether each is on here). Builders also receive the names-only project Vault panel inventory under vault.", false, false, target())
 	sourceTarget := target()
 	add("get_secret_sources", "Explain this product's saved secret choices by name: the Vault secrets it uses, lent by its owner, and whether the owner can still use each. Values, token validity and account identities are not checked. Does not change selections. Pass workflow_id or crew_id.", false, false, sourceTarget)
 	props := target()
@@ -149,6 +149,8 @@ func (api *StreamingAPI) externalSettingsView(ctx context.Context, userID string
 	if notifications != nil {
 		view["notifications"] = notifications
 	}
+	// Which features still in testing are on for this installation (#8043).
+	view["feature_flags"] = featureFlagsView()
 	return view
 }
 

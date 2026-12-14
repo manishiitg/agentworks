@@ -53,6 +53,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costobserver"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/gmailinbound"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/guidancesessions"
@@ -652,6 +653,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	if clearInheritedTmuxEnvironment() {
 		log.Printf("[STARTUP] cleared inherited TMUX and TMUX_PANE")
 	}
+	featureflags.LogStartup()
 
 	cliUpdateCtx, stopCLIUpdates := context.WithCancel(context.Background())
 	defer stopCLIUpdates()

@@ -443,7 +443,7 @@ func externalTools() ([]externalTool, error) {
 }
 
 // externalToolSwitchedOff reports a tool product.yaml admits but Go defines
-// only while its installation switch is on (a local-only alpha), so its
+// only while its feature flag is on (#8043), so its
 // absence is expected rather than drift.
 func externalToolSwitchedOff(name string) bool {
 	switch name {

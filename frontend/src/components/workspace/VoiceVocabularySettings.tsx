@@ -6,7 +6,7 @@ import { openPrepareVoiceWords } from '../../voice/prepareVoiceWords'
 import { unkeepVoicePhrase } from '../../voice/voiceVocabulary'
 import { useActiveVoiceProject } from '../../voice/VoiceWordPrompt'
 
-// Settings → Voice → Names and terms (#7978, local-only alpha). Two lists:
+// Settings → Voice → Names and terms (#7978, behind the voice_vocabulary feature flag). Two lists:
 // Just me (the person's own) and This project (the project of the open chat).
 // The server matches them in the voice stream; this card only edits them.
 

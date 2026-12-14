@@ -510,7 +510,7 @@ export default function VoiceSettings() {
         </div>
       </section>
 
-      {/* Names and terms (#7978): local-only alpha, shown only when the backend enables it. */}
+      {/* Names and terms (#7978): behind the voice_vocabulary feature flag, shown only when the backend enables it. */}
       {/* Shows only when the server has the Voice Vocabulary alpha on (#7978). */}
       <VoiceVocabularySettings />
 
