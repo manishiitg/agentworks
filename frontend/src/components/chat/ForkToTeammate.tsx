@@ -13,6 +13,8 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
   const [busy, setBusy] = useState('')
   const [sent, setSent] = useState('')
   const [error, setError] = useState('')
+  // The server's line when the copy may be missing the latest messages (#8147).
+  const [note, setNote] = useState('')
   useEffect(() => {
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); close() } }
     document.addEventListener('keydown', escape)
@@ -22,8 +24,9 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
     if (!state.target || busy) return
     setBusy(recipient); setError('')
     try {
-      await actOnAgentFork(state.target, 'send', { agent_id: agentId, recipient_id: recipient })
+      const result = await actOnAgentFork<{ note?: string }>(state.target, 'send', { agent_id: agentId, recipient_id: recipient })
       teamChanged()
+      setNote(result?.note || '')
       setSent(recipientName)
     } catch (cause) { setError(teamError(cause)) }
     finally { setBusy('') }
@@ -31,7 +34,10 @@ export function ForkToTeammate({ state, agentId, name, close }: { state: TeamTab
   return createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4" onClick={() => { if (!busy) close() }}>
     <section role="dialog" aria-modal="true" aria-labelledby="fork-to-title" className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto space-y-3 rounded-xl border border-border bg-background p-5 shadow-xl" onClick={event => event.stopPropagation()}>
       <h2 id="fork-to-title" className="font-semibold">{sent ? 'Fork sent' : `Fork ${name} to a teammate`}</h2>
-      {sent ? <p className="text-sm">{sent} has a copy of this chat to continue. It shows under {name}.</p> : people.length === 0 ? (
+      {sent ? <>
+        <p className="text-sm">{sent} has a copy of this chat to continue. It shows under {name}.</p>
+        {note && <p role="alert" className="text-sm text-amber-600 dark:text-amber-400">{note}</p>}
+      </> : people.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nobody else is in this project yet. Add a person in the Team panel first.</p>
       ) : <>
         <p className="text-sm text-muted-foreground">They get a copy of this chat, with its history, to continue.</p>

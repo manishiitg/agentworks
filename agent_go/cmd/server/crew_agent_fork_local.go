@@ -57,6 +57,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 	base := "/api/crew-teams/" + url.PathEscape(binding.PeerProjectID) + "/agent-forks"
 	query := "?pair=" + url.QueryEscape(binding.PairID)
 	var result any
+	stale := false
 	switch in.Operation {
 	case "send":
 		if !in.NoteOnly {
@@ -65,9 +66,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 			syncCtx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 			err = api.syncCrewOfflineAppProjectNow(syncCtx, claims.UserID, project)
 			cancel()
-			if err != nil {
-				log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s reason=%s error_type=%T", project, in.Agent, crewOfflineErrorReason(err), err)
-			}
+			stale = crewForkSyncStale(project, in.Agent, err)
 		}
 		var offer crewAgentFork
 		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]any{"agent_id": in.Agent, "recipient_id": in.Recipient, "pair_with_sender": in.PairWithSender, "note_only": in.NoteOnly, "note": in.Note}, &offer)
@@ -83,7 +82,12 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		if err == nil {
 			invalidateDesktopProxyCacheScoped(claims.UserID, connection.ID, true, base)
 		}
-		result = map[string]bool{"ready": err == nil}
+		sent := map[string]any{"ready": err == nil}
+		if stale {
+			// The sender sees it on "Fork sent" instead of an old copy going out silently (#8147).
+			sent["note"] = "The latest messages may not be in their copy yet; this chat couldn't be brought up to date first. Fork it again in a minute to send them."
+		}
+		result = sent
 	case "accept":
 		if r.URL.Query().Get("async") == "1" {
 			job := &crewSelfForkJob{Project: project, Fork: in.Fork, Name: in.Name, Stage: "download", Line: "Downloading the conversation to your Mac…", Percent: 20}
@@ -309,4 +313,38 @@ func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, cla
 	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s agent=%s event=local_direct_sent native=%t", localProject, ready.ID, agentID, payload.Conversation.Native != nil)
 	return ready, nil
+}
+
+// crewForkSyncStale logs each chat whose copy could not be brought up to date before a fork, and says whether the
+// forked chat may be among them: its own agent's copy failed, or a chat failed before the server named its agent.
+// Other chats' failures don't affect this fork's copy (#8147).
+func crewForkSyncStale(project, agent string, err error) bool {
+	if err == nil {
+		return false
+	}
+	var failures []error
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		failures = joined.Unwrap()
+	} else {
+		failures = []error{err}
+	}
+	stale := false
+	for _, e := range failures {
+		var failed *crewOfflineSyncError
+		if !errors.As(e, &failed) {
+			stale = true
+			log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s chat_agent= session= stage=list reason=%s error_type=%T", project, agent, crewOfflineErrorReason(e), e)
+			continue
+		}
+		mine := failed.Agent == "" || failed.Agent == agent
+		stale = stale || mine
+		status := 0
+		var remote *crewRemoteHTTPError
+		if errors.As(failed.Err, &remote) {
+			status = remote.Status
+		}
+		log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s chat_agent=%s session=%s stage=%s status=%d reason=%s error_type=%T this_fork=%t", project, agent, failed.Agent, failed.Session, failed.Stage, status, crewOfflineErrorReason(failed.Err), failed.Err, mine)
+	}
+	log.Printf("[AGENT_FORK] project=%s event=send_sync_result agent=%s failed=%d stale=%t", project, agent, len(failures), stale)
+	return stale
 }
