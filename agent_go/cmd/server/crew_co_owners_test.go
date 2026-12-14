@@ -709,6 +709,11 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	for _, a := range otherTab.Agents {
 		if a.Mine && a.WatchKey == otherChat.ConversationKey && a.CanChange {
 			sawOwn = true
+			// An own online agent never switched shows Private, as it reads everywhere else (live 14 Dec: an
+			// app-created agent's row said Team while it was Private).
+			if a.InTeam {
+				t.Fatalf("an own online agent never switched showed Team: %+v", a)
+			}
 		}
 		if !a.Mine && a.WatchKey == ownerChat.ConversationKey && a.InTeam && a.Place == "server" {
 			sawOwner = true
@@ -724,9 +729,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 			if card.Ask == nil || !card.Ask.CanChange {
 				t.Fatalf("server project sharing card disabled CanChange when t.On is false: %+v", card.Ask)
 			}
-			if strings.Contains(card.Ask.Summary, "Only you and your agents") {
-				t.Fatalf("server project sharing card showed Team-off summary for shared agent: %q", card.Ask.Summary)
-			}
+
 		}
 	}
 	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {

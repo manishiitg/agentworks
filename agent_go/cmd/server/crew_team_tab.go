@@ -318,6 +318,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		if crewServerProjectBuilder(t.ProjectID, viewer) {
 			crewServerTeamTabFor(ctx, t, viewer, setups, defaultKey, &out)
 			crewTeamFillDoing(t, viewer, out.People)
+			logCrewTeamShownRows(t, viewer, out.Agents)
 			return out
 		}
 		// Team off on a Mac project: the owner's own agents, all Only you.
