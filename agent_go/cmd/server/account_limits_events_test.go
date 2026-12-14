@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -184,5 +186,57 @@ func TestAccountSignInClearedOnAuthenticateAndCredentialChanges(t *testing.T) {
 	}
 	if _, needed := accountSignIns.get("codex-cli", own.ID); needed {
 		t.Fatal("DELETE account did not clear sign-in needed")
+	}
+
+	// Pi interactive TUI close (stop/cancel) clears Sign-in needed ONLY when auth.json was updated during the session.
+	piAgentDir := filepath.Join(t.TempDir(), ".pi", "agent")
+	if err := os.MkdirAll(piAgentDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	piAuthFile := filepath.Join(piAgentDir, "auth.json")
+	if err := os.WriteFile(piAuthFile, []byte(`{"anthropic":{"type":"oauth"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeStamp := readProviderSetupFileStamp(piAuthFile)
+
+	accountSignIns.record("pi-cli", "global:pi-cli", false, "", workedAt)
+	accountSignIns.record("pi-cli", "global:pi-cli", true, "This account's sign-in was rejected.", failedAt)
+
+	// Closing Pi without updating auth.json keeps Sign-in needed.
+	piCancelNoChange := &providerSetupSession{
+		id:             "provider-setup-pi-cancel",
+		provider:       "pi-cli",
+		action:         "authenticate",
+		bindingID:      "pi-cli",
+		authFilePath:   piAuthFile,
+		authFileBefore: beforeStamp,
+		status:         "running",
+		subscribers:    map[chan []byte]struct{}{},
+	}
+	piCancelNoChange.stop()
+	if _, needed := accountSignIns.get("pi-cli", "global:pi-cli"); !needed {
+		t.Fatal("closing Pi TUI without auth.json change should keep sign-in needed")
+	}
+
+	// Updating auth.json via /login inside Pi then closing the TUI clears Sign-in needed without altering lastWorked.
+	if err := os.WriteFile(piAuthFile, []byte(`{"anthropic":{"type":"oauth","refresh":"updated"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	piCancelAfterLogin := &providerSetupSession{
+		id:             "provider-setup-pi-updated",
+		provider:       "pi-cli",
+		action:         "authenticate",
+		bindingID:      "pi-cli",
+		authFilePath:   piAuthFile,
+		authFileBefore: beforeStamp,
+		status:         "running",
+		subscribers:    map[chan []byte]struct{}{},
+	}
+	piCancelAfterLogin.stop()
+	if _, needed := accountSignIns.get("pi-cli", "global:pi-cli"); needed {
+		t.Fatal("closing Pi TUI after auth.json update did not clear sign-in needed")
+	}
+	if got := accountSignIns.lastWorkedAt("pi-cli", "global:pi-cli"); !got.Equal(workedAt) {
+		t.Fatalf("Pi TUI close altered lastWorked: got %v, want %v", got, workedAt)
 	}
 }
