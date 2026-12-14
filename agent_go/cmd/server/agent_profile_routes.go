@@ -703,9 +703,6 @@ func (api *StreamingAPI) handleResolveAgentProfileConversation(w http.ResponseWr
 	}
 	if opener := strings.TrimSpace(input.OpenedFrom); opener != "" && !conversation.IsDefaultAgent {
 		api.startOnOpenerModel(r.Context(), productWorkspaceUserID(r.Context()), profile, productConversationBinding{WorkspacePath: conversation.WorkspacePath, ProjectLLMConfig: conversation.ProjectLLMConfig}, conversation.ConversationKey, opener)
-		if profile.ID == crewProfileID {
-			crewServerRegisterNewAgent(r.Context(), crewResourceProjectID(conversation.ConversationKey), productWorkspaceUserID(r.Context()), conversation.ConversationKey, input.Name)
-		}
 	}
 	ownerID, ownerName, canWrite := crewConversationTabAccess(r.Context(), productWorkspaceUserID(r.Context()), profile, conversation)
 	if trigger == "new_target" && profile.ID == crewProfileID && isSideChatConversationKey(conversation.ConversationKey) {
@@ -982,6 +979,12 @@ func (api *StreamingAPI) resolveAgentProfileConversation(r *http.Request, profil
 			// One line per chat this server opens, without rescanning the project for empty chats.
 			project := crewResourceProjectID(record.ConversationKey)
 			log.Printf("[NEW_CHAT] event=created actor=%s project=%s chat=%s trigger=%s named=%t", logUsernameForUserID(userID), project, record.ConversationKey, newChatTrigger(r.Context()), !autoName)
+			if profile.ID == crewProfileID {
+				// Made now, so an online agent starts as its project says: Team in a Team project (#7878). Every
+				// way of making a chat comes through here, not only one opened from another agent (live 14 Dec:
+				// a plain New chat stayed unregistered, so its linked Team never saw it).
+				crewServerRegisterNewAgent(r.Context(), project, userID, record.ConversationKey, name)
+			}
 		}
 	}
 	if owned && (record.IsDefaultAgent || binding.ConversationKey == crewOwnerDefaultChatKey(binding.ResourceID, userID)) {

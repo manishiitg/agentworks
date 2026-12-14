@@ -649,6 +649,16 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if a, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); !ok || a.StorageUser != "owner" || a.Session != ownerChat.SessionID {
 		t.Fatal("a User cannot use the owner's Team agent")
 	}
+	// Live 14 Dec: a chat made with the app's plain New chat (not opened from another agent) was never registered,
+	// so it stayed hidden from the project's linked Team. Making it registers it Team.
+	req := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(otherCtx)
+	made, err := f.api.resolveAgentProfileConversation(req, profile, "team:chat:fresh", "Fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inTeam, _ := crewServerCoOwnerRule("team", "other", made.ConversationKey); !inTeam {
+		t.Fatal("a chat made with New chat by someone working in a Team project did not start Team")
+	}
 	if _, err := defaultProjectOwners().RemoveUser("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
 	}
