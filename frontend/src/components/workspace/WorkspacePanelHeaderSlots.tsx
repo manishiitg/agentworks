@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 type HeaderSlots = {
@@ -15,7 +15,8 @@ const HeaderSlotsContext = createContext<HeaderSlots | null>(null)
 export function WorkspacePanelHeaderSlotsProvider({ children }: { children: ReactNode }) {
   const [heading, setHeading] = useState<HTMLDivElement | null>(null)
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
-  return <HeaderSlotsContext.Provider value={{ heading, actions, setHeading, setActions }}>{children}</HeaderSlotsContext.Provider>
+  const value = useMemo(() => ({ heading, actions, setHeading, setActions }), [heading, actions])
+  return <HeaderSlotsContext.Provider value={value}>{children}</HeaderSlotsContext.Provider>
 }
 
 export function useWorkspacePanelHeaderSlots() {

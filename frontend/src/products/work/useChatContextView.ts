@@ -1,8 +1,59 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/useChatStore'
 import { agentApi } from '../../services/api'
-import type { ChatContextView } from '../../services/api-types'
+import type { ChatContextView, PollingEvent } from '../../services/api-types'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+
+const CONTEXT_REVISION_EVENT_TYPES = new Set([
+  'status_line',
+  'token_usage',
+  'context_compaction',
+  'unified_completion',
+  'conversation_end',
+  'conversation_error',
+  'message_limit_notice',
+])
+
+// State arrays in useChatStore.tabEvents[sessionId] are replaced immutably when
+// new events arrive. WeakMap-indexing by array identity lets all simultaneous
+// useChatContextView subscribers share one scan per event array and skip scanning
+// completely on unrelated store mutations (draft typing, other tabs, streaming) (#7901).
+const contextRevisionByEvents = new WeakMap<readonly PollingEvent[], string | undefined>()
+let contextRevisionScanCount = 0
+let contextRevisionSkippedCount = 0
+
+export function selectChatContextRevision(events: readonly PollingEvent[] | undefined): string | undefined {
+  if (!events || events.length === 0) return undefined
+  if (contextRevisionByEvents.has(events)) {
+    contextRevisionSkippedCount += 1
+    if (contextRevisionSkippedCount === 100 || (contextRevisionSkippedCount > 100 && contextRevisionSkippedCount % 500 === 0)) {
+      console.info(
+        `[RIGHT_PANEL_PERF] event=context_revision_selector scans=${contextRevisionScanCount} skipped_scans=${contextRevisionSkippedCount}`
+      )
+    }
+    return contextRevisionByEvents.get(events)
+  }
+  contextRevisionScanCount += 1
+  let found: string | undefined
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (CONTEXT_REVISION_EVENT_TYPES.has(event.type || '')) {
+      found = event.id
+      break
+    }
+  }
+  contextRevisionByEvents.set(events, found)
+  return found
+}
+
+export function getChatContextRevisionPerfStatsForTest() {
+  return { scans: contextRevisionScanCount, skippedScans: contextRevisionSkippedCount }
+}
+
+export function resetChatContextRevisionPerfStatsForTest() {
+  contextRevisionScanCount = 0
+  contextRevisionSkippedCount = 0
+}
 
 const CHAT_CONTEXT_DEDUPE_MS = 3_000
 /**
@@ -52,12 +103,7 @@ export function fetchChatContextShared(sessionId: string, force = false): Promis
 export function useChatContextView(sessionId: string, busy = false, enabled = true) {
   const revision = useChatStore(state => {
     if (!enabled || !sessionId) return undefined
-    const events = state.tabEvents[sessionId] || []
-    for (let i = events.length - 1; i >= 0; i--) {
-      const event = events[i]
-      if (['status_line', 'token_usage', 'context_compaction', 'unified_completion', 'conversation_end', 'conversation_error', 'message_limit_notice'].includes(event.type || '')) return event.id
-    }
-    return undefined
+    return selectChatContextRevision(state.tabEvents[sessionId])
   })
   const [view, setView] = useState<ChatContextView | null>(() => {
     if (!enabled || !sessionId) return null

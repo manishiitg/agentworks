@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { TeamFilesRow } from './TeamFilesRow'
@@ -20,7 +21,20 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
  const triggerCatchUp = team.view?.team.on ? onCatchUp ?? ((users?: string[]) => setCatchUp({ users })) : undefined
  const user = useAuthStore(state => state.user?.id)
- const activeTab = useChatStore(state => state.activeTabId ? state.chatTabs[state.activeTabId] : undefined)
+ // Subscribe only to the static tab metadata fields used below so draft typing,
+ // streaming toggles, and unread counters never re-render the Team panel (#7901).
+ const activeTabMeta = useChatStore(useShallow(state => {
+  const tab = state.activeTabId ? state.chatTabs[state.activeTabId] : undefined
+  return {
+   hasActiveTab: Boolean(tab),
+   projectId: tab?.metadata?.agentProfileProjectId,
+   isViewOnly: tab?.metadata?.isViewOnly === true,
+   canWrite: tab?.metadata?.agentProfileTabCanWrite,
+   ownerId: tab?.metadata?.agentProfileTabOwnerID,
+   conversationKey: tab?.metadata?.agentProfileConversationKey,
+   isDefaultAgent: tab?.metadata?.agentProfileIsDefaultAgent === true,
+  }
+ }))
  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
  const target = team.target
  const enabled = !!target && Boolean(team.view?.team.on || team.view?.shared_in) && !team.error
@@ -33,9 +47,9 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
   const inChat=Boolean(
    match?.can_pair_write &&
    watchKey &&
-   activeTab?.metadata?.agentProfileTabCanWrite===false &&
-   (!match.owner_id || activeTab.metadata.agentProfileTabOwnerID===match.owner_id) &&
-   (activeTab.metadata.agentProfileConversationKey===watchKey || activeTab.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
+   activeTabMeta.canWrite===false &&
+   (!match.owner_id || activeTabMeta.ownerId===match.owner_id) &&
+   (activeTabMeta.conversationKey===watchKey || activeTabMeta.conversationKey?.endsWith(`:team:${watchKey}`))
   )
   return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,address:row.address||match?.address,in_team:match?Boolean(match.in_team):true,terminal:Boolean(row.terminal||match?.kind==='terminal'),can_fork:Boolean(match?.can_fork),pair_request:match?.pair_request,pair_joined:Boolean(match?.pair?.joined),in_chat:inChat,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps,purpose:row.purpose||match?.purpose,examples:row.examples||match?.examples,features:match?.features,responsibilities:match?.responsibilities,when_others_ask:match?.when_others_ask}
  })
@@ -70,7 +84,7 @@ export function CrewTeamPanel({ inline=false, scope, projectId, team, panelView=
  // An online project opens on its own server's website (the Mac lists only Mac projects).
  const openProject=(id:string)=>{const project=id.replace(/^project:/,'');if(target?.connection)openProjectInPlace(target.connection,{surface:'work',id:project},'team_panel');else window.open(`/projects/${encodeURIComponent(project)}`,'_blank','noopener')}
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
- const current=activeTab ? openChatTeamAgent(team,projectId) : undefined
+ const current=activeTabMeta.hasActiveTab ? openChatTeamAgent(team,projectId) : undefined
  return <>
   <TeamPanel inline={inline} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} linkedProjects={<TeamLinkedProjectsSection projectId={projectId} connection={target?.connection}/>} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
   {!onCatchUp && catchUp && <CatchUpSheet projectId={projectId} here={team.view.team.name || team.view.shared_in || 'This Team'} initialKind={catchUp.users?.length ? 'others' : 'me'} initialPeople={catchUp.users} onClose={() => setCatchUp(null)}

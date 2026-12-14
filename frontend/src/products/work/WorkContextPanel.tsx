@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useState } from 'react'
 import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
@@ -44,7 +44,10 @@ import { TID } from '../../testids'
 import { useCompanyApps } from '../../components/integrations/useCompanyApps'
 import { CompanyAppsPanelRow } from '../../components/integrations/CompanyAppsPanelRow'
 
-export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false, mainProjectId = projectId, mainWorkspacePath = workspacePath }: {
+// Memoized so WorkWorkspacePane state transitions (e.g., streaming turnRunning
+// or projectAccess updates) do not re-render the full right-panel context tree
+// when its props and WorkspacePanelVisibilityContext are unchanged (#7901).
+export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false, mainProjectId = projectId, mainWorkspacePath = workspacePath }: {
   workspacePath: string
   projectDisplayName?: string
   reviewSessionId?: string
@@ -469,4 +472,4 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     </>}
     {error ? <div role="status" className="space-y-1 px-1 text-xs text-muted-foreground"><p>{error}</p><button type="button" onClick={refresh} className="inline-flex items-center gap-1 py-1 hover:text-foreground"><RefreshCw className="h-3 w-3"/>Retry</button></div> : null}
   </WorkspaceContextCard>
-}
+})

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { DeveloperToolsMode, EffectiveExperienceMode, UserExperienceMode } from '../../services/api-types'
 import { useAuthStore } from '../../stores/useAuthStore'
 import {
@@ -124,12 +124,13 @@ export function useDeveloperTools(
     }
   }, [enabled, workspacePath, refresh])
 
-  return {
+  const active = resolveDeveloperToolsActive(mode, status?.detected, profileMode)
+  return useMemo(() => ({
     mode,
     profileMode,
-    active: resolveDeveloperToolsActive(mode, status?.detected, profileMode),
+    active,
     loading: false,
     status,
     refresh,
-  }
+  }), [mode, profileMode, active, status, refresh])
 }

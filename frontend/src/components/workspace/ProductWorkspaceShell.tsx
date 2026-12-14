@@ -1,4 +1,4 @@
-import type { HTMLAttributes, PointerEvent, ReactNode, Ref } from 'react'
+import { useMemo, type HTMLAttributes, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { PanelLeftOpen } from 'lucide-react'
 import { resolveWorkSurfaceLayout } from '../../products/work/workSurfaceLayoutResolver'
 import { MobileWorkspaceNavigationContext, type MobileWorkspacePane } from './MobileWorkspaceNavigation'
@@ -42,7 +42,15 @@ export function ProductWorkspaceShell({
     ? `hidden md:flex ${layout.chatClassName.replace(/^flex /, '')}` : layout.chatClassName
   const workspaceClassName = mobilePane === 'chat' && chatOpen
     ? `hidden md:block ${layout.panelClassName}` : layout.panelClassName
-  return <PerfProfiler id="workspace_shell"><WorkspacePanelVisibilityContext.Provider value={onCloseWorkspace && chatOpen ? { open: layout.showPanel, onToggle: layout.showPanel ? onCloseWorkspace : onOpenWorkspace } : null}><MobileWorkspaceNavigationContext.Provider value={mobilePane && onMobilePaneChange && showChatReopenControl ? { pane: mobilePane, onChange: onMobilePaneChange } : null}><div className="relative h-full min-h-0 min-w-0" data-testid={testId}>
+  const panelVisibility = useMemo(
+    () => (onCloseWorkspace && chatOpen ? { open: layout.showPanel, onToggle: layout.showPanel ? onCloseWorkspace : onOpenWorkspace } : null),
+    [onCloseWorkspace, chatOpen, layout.showPanel, onOpenWorkspace],
+  )
+  const mobileNavigation = useMemo(
+    () => (mobilePane && onMobilePaneChange && showChatReopenControl ? { pane: mobilePane, onChange: onMobilePaneChange } : null),
+    [mobilePane, onMobilePaneChange, showChatReopenControl],
+  )
+  return <PerfProfiler id="workspace_shell"><WorkspacePanelVisibilityContext.Provider value={panelVisibility}><MobileWorkspaceNavigationContext.Provider value={mobileNavigation}><div className="relative h-full min-h-0 min-w-0" data-testid={testId}>
     {!chatOpen && showChatReopenControl && <button type="button" onClick={onOpenChat} title="Show chat panel" aria-label="Show chat panel"
       className="absolute left-0 top-1/2 z-30 hidden -translate-y-1/2 flex-col items-center gap-1.5 rounded-r-lg border border-l-0 border-border bg-background/95 py-3 pl-1 pr-1.5 text-muted-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground md:flex">
       <PanelLeftOpen className="h-4 w-4" /><span className="[writing-mode:vertical-rl] text-[10px] font-semibold uppercase tracking-wider">Chat</span>
