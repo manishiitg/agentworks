@@ -60,3 +60,23 @@ it('creates, renames, collapses, reorders, assigns projects, and deletes sidebar
   expect(useProjectMenuHistoryStore.getState().sections[scope].map(s => s.id)).toEqual([internalId])
   expect(useProjectMenuHistoryStore.getState().recent[scope]).toContain('p2')
 })
+
+it('fills Recent from older eligible visits after newer visits are pinned, sectioned or unavailable', () => {
+  const scope = 'sidebar'
+  const store = useProjectMenuHistoryStore.getState()
+  const section = store.createSection(scope, 'Clients')
+  const rows = Array.from({ length: 18 }, (_, index) => String(index))
+  for (const id of rows) store.visit(scope, id)
+  for (const id of rows.slice(6, 12)) store.setPinned(scope, id, true)
+  for (const id of rows.slice(12)) store.assignProjectToSection(scope, id, section)
+  store.visit(scope, 'no longer admitted')
+
+  const recent = () => {
+    const state = useProjectMenuHistoryStore.getState()
+    return sidebarProjectShortcuts(rows, id => id, state.pinned[scope], state.recent[scope], undefined,
+      new Set(state.sections[scope].flatMap(item => item.items))).recentRows
+  }
+  expect(recent()).toEqual(['5', '4', '3', '2', '1'])
+  store.assignProjectToSection(scope, '17', null)
+  expect(recent()).toEqual(['17', '5', '4', '3', '2'])
+})

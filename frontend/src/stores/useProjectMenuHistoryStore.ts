@@ -37,7 +37,7 @@ export const useProjectMenuHistoryStore = create<{
   moveSection: (scope: string, sectionId: string, offset: -1 | 1) => void
   assignProjectToSection: (scope: string, destination: string, sectionId: string | null) => void
   seedStartHere: (scope: string, destinations: string[]) => void
-  visit: (scope: string, destination: string) => void
+  visit: (scope: string, destination: string, limit?: number) => void
 }>()(persist(set => ({
   recent: {},
   startHere: {},
@@ -118,10 +118,13 @@ export const useProjectMenuHistoryStore = create<{
     if (!scope || Object.hasOwn(state.startHere, scope)) return state
     return { startHere: { ...state.startHere, [scope]: [...new Set(destinations)].filter(id => id && !state.recent[scope]?.includes(id)).slice(0, PROJECT_MENU_RECENT_LIMIT) } }
   }),
-  visit: (scope, destination) => set(state => {
+  visit: (scope, destination, limit) => set(state => {
     if (!scope || !destination || state.recent[scope]?.[0] === destination) return state
+    // Keep one key per visited project. Only the admitted inventory can tell which five are
+    // eligible after pinning, section moves and disconnections. In-project menus have a fixed cap.
+    const visits = [destination, ...(state.recent[scope] || []).filter(id => id !== destination)]
     return {
-      recent: { ...state.recent, [scope]: [destination, ...(state.recent[scope] || []).filter(id => id !== destination)].slice(0, PROJECT_MENU_RECENT_LIMIT) },
+      recent: { ...state.recent, [scope]: limit === undefined ? visits : visits.slice(0, limit) },
       startHere: state.startHere[scope]?.includes(destination) ? { ...state.startHere, [scope]: state.startHere[scope].filter(id => id !== destination) } : state.startHere,
     }
   }),

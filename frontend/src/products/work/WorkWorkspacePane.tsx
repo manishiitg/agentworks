@@ -4,7 +4,7 @@ import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { crewProjectMenuItems } from './crewProjectMenu'
 import { findAdmittedCrewMenuItem, navigateCrewMenuItem } from './crewMenuNavigation'
 import { isLocalDeployment } from '../productSurfaceConfig'
-import { projectMenuHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
+import { PROJECT_MENU_RECENT_LIMIT, projectMenuHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
 import { workWorkspacePanels } from './workWorkspacePanels'
 import { WorkContextPanel } from './WorkContextPanel'
 import { WorkspacePanelHeader } from '../../components/workspace/WorkspacePanelHeader'
@@ -93,7 +93,7 @@ export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ project
       hideMacOnly,
     })
     if (!item) return
-    useProjectMenuHistoryStore.getState().visit(projectMenuHistoryScope(server || 'local', user?.id || 'pending', product.profileId, projectId || workspacePath), item.id)
+    useProjectMenuHistoryStore.getState().visit(projectMenuHistoryScope(server || 'local', user?.id || 'pending', product.profileId, projectId || workspacePath), item.id, PROJECT_MENU_RECENT_LIMIT)
     navigateCrewMenuItem(item, { projectId, workspacePath, onOpen: onViewChange })
   })
 
