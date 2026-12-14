@@ -60,7 +60,7 @@ export function SecretSelectionSection({selectedGlobalSecrets=[],onGlobalSecretC
   if(!canAdd)return
   setSaving(true);setError('')
   try{
-   const {encrypted}=await secretsApi.encrypt(secretValue)
+   const {encrypted}=await secretsApi.encrypt(secretValue,workflowPath)
    // The server saves it in the owner's Vault and selects it for this project.
    await secretsApi.storeWorkflowSecret(workflowPath,secretName.trim(),encrypted)
    closeEditor()

@@ -245,6 +245,11 @@ func secretWorkspacePathForRequest(r *http.Request, raw string) (string, error) 
 	return agentProfileRuntimeWorkspace(userID, clean), nil
 }
 
+// logProjectSecretStoreRefused explains a refused project-key save from the log (#7990). Names only, never the value.
+func logProjectSecretStoreRefused(r *http.Request, workspacePath, name, reason string) {
+	log.Printf("[SECRETS] event=project_secret_store_refused user=%s workspace=%q name=%q reason=%s", logUsernameForUserID(GetUserIDFromContext(r.Context())), workspacePath, name, reason)
+}
+
 // storeSecretRequest is the request body for saving a project's secret in its owner's Vault
 type storeSecretRequest struct {
 	Name           string `json:"name"`
@@ -260,15 +265,18 @@ type storeSecretRequest struct {
 func (api *StreamingAPI) handleStoreWorkflowSecret(w http.ResponseWriter, r *http.Request) {
 	var req storeSecretRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		logProjectSecretStoreRefused(r, "", "", "invalid_body")
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 	if req.WorkspacePath == "" || req.Name == "" || req.EncryptedValue == "" {
+		logProjectSecretStoreRefused(r, req.WorkspacePath, req.Name, "missing_field")
 		http.Error(w, "workspace_path, name, and encrypted_value are required", http.StatusBadRequest)
 		return
 	}
 	workspacePath, err := secretWorkspacePathForRequest(r, req.WorkspacePath)
 	if err != nil {
+		logProjectSecretStoreRefused(r, req.WorkspacePath, req.Name, "invalid_workspace_path")
 		http.Error(w, "Invalid workspace_path", http.StatusBadRequest)
 		return
 	}
@@ -279,6 +287,8 @@ func (api *StreamingAPI) handleStoreWorkflowSecret(w http.ResponseWriter, r *htt
 	userID := GetUserIDFromContext(r.Context())
 	plaintext, err := decryptSecretValue(req.EncryptedValue, userID)
 	if err != nil {
+		// Usually a value encrypted by another server (a Mac app encrypting for an online project, #7990).
+		logProjectSecretStoreRefused(r, req.WorkspacePath, req.Name, "transport_decrypt_failed")
 		http.Error(w, "encrypted_value must be produced by /api/secrets/encrypt in this session", http.StatusBadRequest)
 		return
 	}

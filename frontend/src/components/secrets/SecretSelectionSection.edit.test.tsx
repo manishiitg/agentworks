@@ -27,6 +27,8 @@ it('adds a secret with masked input and ciphertext-only storage, never showing t
  await type(host.querySelector<HTMLInputElement>('[aria-label="Secret name"]')!,'NEW_KEY')
  await type(host.querySelector<HTMLInputElement>('input[type="password"]')!,'example-value')
  await click(host,'Save secret')
+ // #7990: encrypt names the project so it reaches the same server as the store (an online project's server).
+ expect(state.encrypt).toHaveBeenCalledWith('example-value','Crew/example')
  expect(state.store).toHaveBeenCalledWith('Crew/example','NEW_KEY','sealed-new')
  expect(host.querySelector('form')).toBeNull()
  expect(host.textContent).not.toContain('example-value')
