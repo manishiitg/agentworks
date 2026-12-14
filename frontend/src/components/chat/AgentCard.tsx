@@ -84,6 +84,7 @@ export interface CrewAgentActions {
   /** Fork this chat into another project the caller can build (#4648). */
   forkToProject?: () => void
   /** Continue online (#4520): move this Mac chat to an agent in the Team's online project. */
+  moveToTeam?: () => void
   continueOnline?: () => void
   fork?: () => unknown
   terminal?: () => void | Promise<void>
@@ -381,9 +382,9 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {automationsOpen && <AgentAutomationList items={info.setup?.automations ?? []} empty="Nothing starts this agent on its own yet." explain />}
           {addAutomation}
         </div>)}
-      {(actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
+      {(actions?.moveToTeam || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (!info.sharing && info.onSharing)) && (() => {
         const menuRow = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70 max-md:min-h-10 max-md:text-sm'
-        const hasUpperAction = Boolean(actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
+        const hasUpperAction = Boolean(actions?.moveToTeam || actions?.continueOnline || (clickToOpen && (info.onWatchUpdates || info.onWatchSlack || actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (!info.sharing && info.onSharing))
         return <div className={clickToOpen ? 'mt-1 flex flex-col gap-0.5 border-t border-border pt-1.5' : 'flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 max-md:[&>button]:min-h-10'}>
         {renameDraft !== null ? <input autoFocus aria-label={`New name for ${info.name}`} value={renameDraft} onChange={event => setRenameDraft(event.target.value)}
           onKeyDown={event => {
@@ -404,6 +405,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {clickToOpen && developerMode && actions?.forkToProject && <button type="button" onClick={() => finish(actions.forkToProject!)} className={menuRow}>
             <FolderInput aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />Fork to project…
           </button>}
+          {actions?.moveToTeam && <button type="button" onClick={() => finish(actions.moveToTeam!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><Cloud aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Move to Team…</button>}
           {developerMode && actions?.continueOnline && <button type="button" onClick={() => finish(actions.continueOnline!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><Cloud aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Keep running online…</button>}
           {/* Resume this agent's chat in your own Claude Code: in the agent's top menu (owner, 20 Nov), not the left menu. */}
           {developerMode && actions?.terminal && <button type="button" onClick={() => finish(actions.terminal!)} className={clickToOpen ? menuRow : 'inline-flex items-center gap-1.5 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}><SquareTerminal aria-hidden className={`h-3.5 w-3.5 shrink-0 ${clickToOpen ? 'text-muted-foreground' : ''}`} />Continue in my terminal</button>}
