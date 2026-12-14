@@ -2,7 +2,11 @@ import { create } from 'zustand'
 import type { SidebarWorkflowRow, WorkflowRowStatus } from './SidebarProjectWorkflows'
 
 /** What one app uses, from its saved links on the server (GET /api/crew-app-uses, #8041). */
-export type AppUse = { agents: { id: string; name: string }[]; workflows: string[]; tables: number }
+export type AppUse = {
+  agents: { id: string; name: string }[]; workflows: string[]; tables: number
+  /** Set once the app was moved online: the online project, the app's ID there and its link. */
+  online?: { project: string; dashboard: string; url?: string }
+}
 export type AppGroup = AppUse & { title: string }
 
 /** Left-menu app groups (#8041, owner-approved mockup 14 Dec): the Apps section saves each app's uses here; the

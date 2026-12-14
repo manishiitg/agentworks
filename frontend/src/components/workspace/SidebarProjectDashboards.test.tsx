@@ -11,7 +11,8 @@ import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
 const apiGet = vi.hoisted(() => vi.fn(async (_url: string, _config?: unknown) => ({ data: {} as unknown })))
-vi.mock('../../services/api', async importOriginal => ({ ...(await importOriginal<typeof import('../../services/api')>()), default: { get: apiGet } }))
+const apiPost = vi.hoisted(() => vi.fn(async (_url: string, _body?: unknown) => ({ data: {} as unknown })))
+vi.mock('../../services/api', async importOriginal => ({ ...(await importOriginal<typeof import('../../services/api')>()), default: { get: apiGet, post: apiPost } }))
 vi.mock('../../products/work/company/companyPageStore', () => ({ useCompanyPageStore: { getState: () => ({ setOpen: vi.fn() }) } }))
 vi.mock('./sidebarProjectCreateDraft', () => ({ startSidebarProjectCreateDraft: vi.fn(), startSidebarDraft: vi.fn() }))
 vi.mock('./SidebarPlace', () => ({ SidebarPlace: () => null }))
@@ -104,6 +105,38 @@ it('shows an app as a group with the agent and tables from its saved links', asy
     expect(host.textContent).toContain('2 tables')
   } finally {
     await act(async () => root.unmount())
+    apiGet.mockImplementation(async () => ({ data: {} }))
+    if (listApps) vi.mocked(crewDashboardsTab).mockImplementation(listApps)
+  }
+})
+
+// #8041: once an app is moved online it shows once. Its name opens the online copy; the Mac copy sits behind it as a
+// backup the person can remove from the menu.
+it('puts the Mac copy of a moved app behind the online one', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const listApps = vi.mocked(crewDashboardsTab).getMockImplementation()
+  vi.mocked(crewDashboardsTab).mockImplementation(async ({ connection }: { connection?: string }) => (connection
+    ? { filter: 'sidebar', workspace: 'Crew/peer', items: [{ id: 'app-orders', kind: 'dashboard', title: 'Orders online', path: 'db/reports/managed/app-orders/index.html', workspace: 'Crew/peer' }] }
+    : { filter: 'sidebar', workspace: 'Crew/shop', items: [{ id: 'orders', kind: 'dashboard', title: 'Orders board', path: 'db/reports/managed/orders/index.html', workspace: 'Crew/shop', can_delete: true }] }) as never)
+  apiGet.mockImplementation(async (url: string) => ({ data: url === '/api/crew-app-uses'
+    ? { apps: { orders: { agents: [], workflows: [], tables: 0, online: { project: 'peer', dashboard: 'app-orders' } } } }
+    : url === '/api/crew-dashboards' ? { dashboards: [] } : {} }))
+  try {
+    await act(async () => root.render(<SidebarProjectDashboards projectId="shop" />))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(host.textContent).not.toContain('Orders online')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Orders board"]')!.click())
+    expect(useProjectDashboardPage.getState().page?.connection).toBe('online')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Show what Orders board uses"]')!.click())
+    expect(host.textContent).toContain('Mac copy')
+    const remove = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Remove the Mac copy')!
+    await act(async () => remove.click())
+    expect(apiPost).toHaveBeenCalledWith('/api/dashboards', { action: 'delete', workspace: 'Crew/shop', dashboard_id: 'orders' })
+  } finally {
+    await act(async () => root.unmount())
+    useProjectDashboardPage.getState().close()
     apiGet.mockImplementation(async () => ({ data: {} }))
     if (listApps) vi.mocked(crewDashboardsTab).mockImplementation(listApps)
   }

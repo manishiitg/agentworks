@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
@@ -86,6 +87,8 @@ type appPublishResult struct {
 	Pending   []string  `json:"pending,omitempty"`
 	Machine   bool      `json:"personal_machine,omitempty"`
 	Saved     bool      `json:"saved,omitempty"`
+	// OneStep: the app_groups flag (#8041) is on, so the dialog shows one summary with everything already chosen.
+	OneStep bool `json:"one_step,omitempty"`
 
 	Links       appLinks          `json:"links"`
 	LocalAgents []appChoice       `json:"local_agents,omitempty"`
@@ -112,6 +115,7 @@ func appReleaseID(team, project, id string) string {
 func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t dashboardTarget, id, mode, revision, expected string, in appPublishOptions) (appPublishResult, error) {
 	var out appPublishResult
 	out.stage = "source_access"
+	out.OneStep = featureflags.On("app_groups")
 	ctx := r.Context()
 	if !IsLocalMode() {
 		return out, &appDestinationFailure{reason: "already_online", message: "This app is already online. Use Share to manage access here."}
@@ -154,7 +158,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	var request map[string]any
 	var routes *appReceipt
 	var conn desktopConnection
-	var team, connection, localUser string
+	var team, connection, localUser, destID string
 	if !localOnly {
 		localUser = claims.UserID
 		var target string
@@ -177,7 +181,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 		if out.Machine {
 			namespace = "machine:" + connection
 		}
-		destID := appReleaseID(namespace, t.ID, id)
+		destID = appReleaseID(namespace, t.ID, id)
 		request = map[string]any{"workflow_only": standalone, "action": "receive_app", "online_project": target, "publish_team": team, "dashboard_id": destID, "personal_machine": out.Machine}
 		if !standalone && !out.Machine {
 			request["source_project"] = t.ID
@@ -490,6 +494,17 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	out.stage = "route_save"
 	if e := routes.save(); e != nil {
 		return out, e
+	}
+	if teamApp {
+		// Where the app now lives online, so the left menu puts the Mac copy behind the online one (#8041).
+		recordAppOnline(t.ID, id, in.Online, destID, dest.Link)
+		picked := "chosen"
+		if len(out.Projects) <= 1 {
+			picked = "auto"
+		}
+		// team_off is always false here: with the Team off appDestination refuses with reason=team_off before this point.
+		log.Printf("[APP_GROUPS] event=moved project=%q app=%q target=%q picked=%s team_off=false one_step=%t setup_pending=%t workflows=%d agents=%d timers=%d tables=%d assets=%d functions=%d",
+			t.ID, id, in.Online, picked, out.OneStep, dest.SetupPending, len(in.Workflows), len(in.Agents), len(selected), len(in.Tables), len(in.Assets), len(in.Functions))
 	}
 	// The remote receipt confirms installation, not readiness. Never stage timers here.
 	if dest.SetupPending {

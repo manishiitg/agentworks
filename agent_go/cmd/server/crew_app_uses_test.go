@@ -32,6 +32,8 @@ func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 	if err := os.WriteFile(receipt.file, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A moved app remembers where it went, so the menu can put the Mac copy behind the online one.
+	recordAppOnline(crew.CrewID, "orders", "online-shop", "app-orders", "https://example.com/d/orders")
 	api := &StreamingAPI{projectActions: svc}
 	call := func(user string, want int) map[string]crewAppUse {
 		t.Helper()
@@ -51,7 +53,10 @@ func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 	if got := apps["orders"]; len(got.Workflows) != 2 || got.Tables != 2 || len(got.Agents) != 0 {
 		t.Fatalf("orders uses = %+v", got)
 	}
-	if got, ok := apps["pricing"]; !ok || len(got.Workflows) != 0 || got.Tables != 0 {
+	if got := apps["orders"].Online; got == nil || got.Dashboard != "app-orders" || got.Project != "online-shop" {
+		t.Fatalf("orders online = %+v", got)
+	}
+	if got, ok := apps["pricing"]; !ok || len(got.Workflows) != 0 || got.Tables != 0 || got.Online != nil {
 		t.Fatalf("an app with no saved links is a page on its own: %+v", got)
 	}
 	if _, ok := apps["../bad"]; ok {
