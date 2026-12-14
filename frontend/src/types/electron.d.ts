@@ -9,6 +9,15 @@ interface ElectronUpdateProgress {
   message?: string
   /** True when a background check started the download on its own. */
   auto?: boolean
+  /** False when the app runs from source: it is never nudged to update (#8071). */
+  packaged?: boolean
+  /** For a ready update, what the growing nudge shows (#8071). */
+  stage?: 'card' | 'banner' | 'snoozed'
+  /** Installable releases newer than this app. */
+  behind?: number
+  waitingDays?: number
+  /** Epoch ms until which the person asked not to be reminded. */
+  snoozedUntil?: number
 }
 
 interface ElectronBridge {
@@ -49,6 +58,7 @@ interface ElectronBridge {
   checkForUpdates?: () => void
   onUpdateProgress?: (callback: (progress: ElectronUpdateProgress) => void) => (() => void)
   restartToInstall?: () => void
+  snoozeUpdate?: () => void
 }
 
 interface Window {

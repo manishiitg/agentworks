@@ -60,6 +60,8 @@ type crewRelayMessage struct {
 	Call                 *crewChatCall                `json:"call,omitempty"`
 	Result               *crewChatResult              `json:"result,omitempty"`
 	Logs                 []string                     `json:"logs,omitempty"` // "log": the Mac's decision lines and screen errors (desktop_client_log.go)
+	UpdateNudge          bool                         `json:"update_nudge,omitempty"`    // "update.policy": this server nudges Macs to update (#8071)
+	MinAppVersion        string                       `json:"min_app_version,omitempty"` // "update.policy": the oldest Mac app this server supports
 }
 
 type crewMacSocket struct {
@@ -234,6 +236,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 	crewDesktopAppSeen(claims.UserID, sock.app)
 	crewLinkRecordMacError(claims.UserID, hello.DeviceID, hello.LastDrop)
 	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q machine_kind=%s app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, firstNonEmptyTrimmed(sock.kind, "unknown"), sock.version, sock.app, len(sock.twins))
+	crewRelayUpdatePolicy(sock)
 	sock.mu.Lock()
 	clearCrewMacTabsBackoff(sock.owner, "reconnect")
 	for project := range sock.twins {
