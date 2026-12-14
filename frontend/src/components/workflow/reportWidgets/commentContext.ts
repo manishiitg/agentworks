@@ -1,6 +1,6 @@
 // This code runs inside the opaque Artifact. Never capture the browser, the chat
 // containing the Artifact, nested frames, form contents or comment overlays.
-const exclude = 'script,style,template,noscript,iframe,object,embed,input,textarea,select,[contenteditable],[data-private],[data-aw-comments],[data-theme-message-body],[data-theme-message-role],[hidden]'
+export const exclude = 'script,style,template,noscript,iframe,object,embed,input,textarea,select,[contenteditable],[data-private],[data-aw-comments],[data-theme-message-body],[data-theme-message-role],[hidden]'
 const card = 'article,li,tr,section,aside,[role="group"],[role="listitem"],[data-card],[class*="card" i]'
 const heading = 'h1,h2,h3,h4,h5,h6,[role="heading"]'
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -31,7 +31,7 @@ export function pinContext(target: Element, x: number, y: number) {
     }).filter(({ el, distance }) => distance < 235 && !el.closest(exclude) && el.getClientRects().length)
     .sort((a,b) => a.distance - b.distance)
   const isPage = target === doc.body || target === doc.documentElement
-  const focus = isPage ? nearby[0]?.el : target
+  const focus = isPage || target.closest(exclude) ? nearby[0]?.el : target
   let group = focus?.closest(card)
   let text = group && group !== doc.body ? visibleText(group) : ''
   if (!meaningful(text)) {
@@ -40,6 +40,7 @@ export function pinContext(target: Element, x: number, y: number) {
       if (meaningful(text) && text.length >= 10) break
     }
   }
+  if (!meaningful(text) && focus) text = visibleText(focus)
   const labels: string[] = []
   for (const { el } of nearby.slice(0, 20)) {
     const label = visibleText(el) || clean(el.getAttribute('aria-label') || '')
@@ -77,6 +78,13 @@ export async function markedCrop(doc: Document, x: number, y: number): Promise<s
       }
     }
     const rules: string[] = []
+    const bounds = element.getBoundingClientRect()
+    // Preserve layout of off-crop leaves without cloning their pixels or text.
+    const outside = bounds.right < left || bounds.left > left+w || bounds.bottom < top || bounds.top > top+h
+    if (outside && !element.childElementCount && css.display !== 'inline') {
+      node.setAttribute('style', 'visibility:hidden;display:'+css.display+';width:'+bounds.width+'px;height:'+bounds.height+'px;margin:'+css.margin+';position:'+css.position)
+      return node
+    }
     for (let i=0; i<css.length; i++) {
       const key = css.item(i)
       if (key.startsWith('--') || key.startsWith('-') || /^(animation|transition|cursor|content)/.test(key)) continue

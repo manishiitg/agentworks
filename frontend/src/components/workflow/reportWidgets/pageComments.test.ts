@@ -50,3 +50,25 @@ it('keeps the visible card context without adjacent private messages', async () 
     expect(pin.x).toBe(12)
   }
 })
+
+it('does not move an old colon onto unrelated prose when the panel disappears (#8097)', () => {
+  show('<div>Needs your approval<span>:</span> today</div><aside>Elsewhere: details</aside>')
+  const pin = words('span', 0, 1)
+  delete pin.scope
+  expect(at(pin)).toBe(':')
+  show('<div>Other section<span>:</span> notes</div><aside>Elsewhere: details</aside>')
+  expect(at(pin)).toBeNull()
+})
+
+it('scopes reused buttons and selected words to the original active tab', () => {
+  const panel = (tab: string) => show(`<div id="panel"><div role="tablist"><button class="on" data-tab="${tab}">Tab</button></div><button id="go">Open</button></div>`)
+  panel('first')
+  const pin = elementCommentPlace(document, document.querySelector('#go')!)
+  const selected = words('#go',0,4)
+  panel('next')
+  expect(at(pin)).toBeNull()
+  expect(at(selected)).toBeNull()
+  panel('first')
+  expect(at(pin)).toBe('<go>')
+  expect(at(selected)).toBe('Open')
+})

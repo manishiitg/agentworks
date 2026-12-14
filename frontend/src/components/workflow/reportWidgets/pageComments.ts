@@ -1,4 +1,4 @@
-import { markedCrop, pinContext } from './commentContext'
+import { exclude, markedCrop, pinContext } from './commentContext'
 // Runs inside an Artifact: marks the parts people commented on, and lets them choose a part to comment on (#7168).
 // It works on any page, with nothing needed in it.
 
@@ -6,6 +6,7 @@ import { markedCrop, pinContext } from './commentContext'
 export type CommentPlace = {
   /** Child positions from <html>. */
   path: number[]
+  scope?: string
   location?: ReturnType<typeof pinContext>
   point?: { u: number; v: number }
   preview?: string
@@ -76,11 +77,36 @@ function pointAt(words: Words, index: number): { node: Text; offset: number } | 
   return null
 }
 
-function findWords(doc: Document, words: Words, text: string, before: string): Range | null {
+// A mockup can replace a panel in place. A child index alone is not
+// identity, and matching a colon in a different tab is worse than no pin.
+function scopeOf(element: Element): string | undefined {
+  const parts: string[] = []
+  for (let el: Element | null = element; el; el = el.parentElement) {
+    const key = el.id || el.getAttribute('data-view') || el.getAttribute('data-section') || el.getAttribute('data-panel')
+    if (key) parts.push(key.slice(0, 80))
+    if (el.matches('section,article,[role="tabpanel"],[data-card],.card')) {
+      const h = el.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6,[role="heading"])')
+      if (h && !h.closest(exclude)) parts.push(tidy(h.textContent ?? '').slice(0, 60))
+    }
+    const tab = Array.from(el.children).find(child => child.matches('[role="tablist"],.tabs'))?.querySelector('[aria-selected="true"],.on,.active')
+    if (tab && !tab.closest(exclude)) parts.push((tab.getAttribute('data-tab') || tab.id || tidy(tab.textContent ?? '')).slice(0, 60))
+    if (parts.length >= 5) break
+  }
+  return parts.join('/') || undefined
+}
+
+function inScope(element: Element, scope?: string): boolean {
+  return !element.closest('[hidden],[aria-hidden="true"],[inert]') && (!scope || scopeOf(element) === scope)
+}
+
+function findWords(doc: Document, words: Words, text: string, before: string, scope?: string): Range | null {
   let best = -1, score = -1
   for (let at = words.all.indexOf(text); at >= 0; at = words.all.indexOf(text, at + 1)) {
     let same = 0
     while (same < before.length && words.all[at - 1 - same] === before[before.length - 1 - same]) same++
+    if (text.length < 3 && (!before || same < Math.min(12, before.length))) continue
+    const candidate = pointAt(words, at)?.node.parentElement
+    if (!candidate || !inScope(candidate, scope)) continue
     if (same > score) { best = at; score = same }
   }
   if (best < 0) return null
@@ -95,16 +121,19 @@ function findWords(doc: Document, words: Words, text: string, before: string): R
 /** Where a comment's part is in this version of the page; null when it is gone. */
 export function findCommentPlace(doc: Document, place: CommentPlace, read: () => Words = () => readWords(doc)): Element | Range | null {
   if (place.words && place.text) {
-    const range = findWords(doc, read(), place.text, place.words.before)
+    const range = findWords(doc, read(), place.text, place.words.before, place.scope)
     if (range) return range
+    if (place.text.length < 3 && (place.words.before || !place.scope)) return null
   }
   const at = place.path.reduce<Element | null>((element, index) => element?.children[index] ?? null, doc.documentElement)
-  const element = at?.tagName.toLowerCase() === place.tag ? at : null
+  const element = at && at.tagName.toLowerCase() === place.tag && inScope(at, place.scope) ? at : null
+  if (place.words && place.text && place.text.length < 3 && !bare(element?.textContent ?? '').includes(place.text)) return null
   const starts = (candidate: Element, text: string) => bare(candidate.textContent ?? '').startsWith(text)
   if (!place.words && place.text) {
     if (element && starts(element, place.text)) return element
-    const moved = Array.from(doc.body.querySelectorAll(place.tag)).find(candidate => starts(candidate, place.text!))
+    const moved = Array.from(doc.body.querySelectorAll(place.tag)).find(candidate => starts(candidate, place.text!) && inScope(candidate, place.scope))
     if (moved) return moved
+    if (place.point && (!element?.id || !place.scope)) return null
   }
   // Its words changed, which is what a comment usually asks for; the part after it moving up means it was removed.
   return element && !(place.after && starts(element, place.after)) ? element : null
@@ -113,11 +142,11 @@ export function findCommentPlace(doc: Document, place: CommentPlace, read: () =>
 function placeOf(doc: Document, element: Element): CommentPlace {
   const path: number[] = []
   for (let at = element; at !== doc.documentElement && at.parentElement; at = at.parentElement) path.unshift(Array.prototype.indexOf.call(at.parentElement.children, at))
-  if (element === doc.body || element === doc.documentElement) return { path, tag: element.localName }
+  if (element === doc.body || element === doc.documentElement) return { path, scope: scopeOf(element), tag: element.localName }
   const rest = doc.createRange()
   rest.selectNodeContents(doc.body)
   rest.setStartAfter(element)
-  return { path, tag: element.tagName.toLowerCase(), after: bare(rest.toString()).slice(0, MAX_NEAR) || undefined }
+  return { path, scope: scopeOf(element), tag: element.tagName.toLowerCase(), after: bare(rest.toString()).slice(0, MAX_NEAR) || undefined }
 }
 
 export function elementCommentPlace(doc: Document, element: Element): CommentPlace {
@@ -225,6 +254,8 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     for (const mark of state?.marks ?? []) {
       const at = found.get(mark.id)
       if (!at) continue
+      const node = at instanceof win.Element ? at : at.startContainer.parentElement
+      if (!node || node.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) === false) continue
       const rects = (at instanceof win.Range ? Array.from(at.getClientRects()) : [at.getBoundingClientRect()]).filter(rect => rect.width > 0 && rect.height > 0)
       if (!rects.length) continue
       if (mark.place.point) rects[0] = pointAt(rects[0], mark.place.point)
@@ -280,6 +311,15 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
   let pickingID = 0
   const capture = async (element: Element, place: CommentPlace, x: number, y: number, quote: string, speak = false) => {
     const id = ++pickingID
+    if (element.closest(exclude) || element.querySelector(exclude)) {
+      delete place.text
+      delete place.words
+      quote = ''
+    }
+    if (doc.body.querySelector('[data-private],[data-theme-message-body],[data-theme-message-role],[contenteditable],textarea')) {
+      delete place.after
+      if (place.words) place.words.before = ''
+    }
     try {
       place.location = pinContext(element, x, y)
       place.preview = await Promise.race([markedCrop(doc, x, y), new Promise<undefined>(resolve => win.setTimeout(() => resolve(undefined), 900))])
@@ -321,7 +361,8 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     const r = element.getBoundingClientRect()
     const place = element === doc.documentElement ? placeOf(doc, element) : elementCommentPlace(doc, element)
     place.point = { u: (x - r.left) / (r.width || 1), v: (y - r.top) / (r.height || 1) }
-    const words = element.closest('button,a,label,[role="button"]')?.textContent
+    const control = element.closest('button,a,label,[role="button"]')
+    const words = control && !control.querySelector(exclude) ? control.textContent : ''
     void capture(element, place, x, y, tidy(words || element.getAttribute('alt') || element.getAttribute('aria-label') || '').slice(0, 200))
   }, true)
   win.addEventListener('click', event => {
@@ -345,7 +386,7 @@ export function installPageComments(doc: Document, notify: (event: PageCommentEv
     if (!watching) {
       watching = true
       new ResizeObserver(() => redraw()).observe(doc.documentElement)
-      new MutationObserver(records => redraw(records.some(record => record.type !== 'attributes'))).observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] })
+      new MutationObserver(records => redraw(records.some(record => record.attributeName !== 'style'))).observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-selected', 'aria-hidden', 'inert', 'data-view', 'data-section', 'data-panel'] })
     }
     if (state.picking) doc.head.append(cursor)
     else { cursor.remove(); hovered = null }

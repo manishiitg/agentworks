@@ -253,7 +253,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
       <span className="flex items-baseline gap-2"><b className="truncate font-semibold">{name(comment.by, comment.by_name)}</b><time className="ml-auto shrink-0 text-xs text-muted-foreground">{ago(comment.created_at)}</time></span>
       {(comment.quote || !comment.where) && <span className="mt-0.5 block truncate border-l-2 border-[hsl(42_94%_54%)] pl-2 text-xs text-muted-foreground">{comment.quote || 'The whole page'}</span>}
       <span className={`mt-0.5 line-clamp-3 ${words}`}>{comment.text}</span>
-      <span className="mt-0.5 block text-xs text-muted-foreground">{missing.includes(comment.comment_id) ? 'This part is no longer on the page' : comment.status === 'sent' ? working : comment.status === 'answered' ? <span className="text-success">Answered</span> : comment.status === 'new' ? 'Not sent yet' : 'Resolved'}</span>
+      <span className="mt-0.5 block text-xs text-muted-foreground">{missing.includes(comment.comment_id) ? 'This part isn’t visible in the current view' : comment.status === 'sent' ? working : comment.status === 'answered' ? <span className="text-success">Answered</span> : comment.status === 'new' ? 'Not sent yet' : 'Resolved'}</span>
     </span>
   </button>
   const thread = (comment: Comment) => {
@@ -272,7 +272,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
           <Face name={reply.by_name} agent={reply.agent} />
           <div className="min-w-0 flex-1"><b className="font-semibold">{name(reply.by, reply.by_name)}</b><p className={words}>{reply.text}</p></div>
         </div>)}
-        {missing.includes(id) && <p className="text-xs text-muted-foreground">This part is no longer on the page.</p>}
+        {missing.includes(id) && <p className="text-xs text-muted-foreground">This part isn’t visible in the current view.</p>}
         {comment.status === 'sent' && <p className="text-xs">{working}</p>}
         {view?.can_send && comment.status === 'new' && <button type="button" className={`${linkButton} self-start`} disabled={busy} onClick={() => send([id])}>Send to agent</button>}
         {comment.can_resolve && comment.status === 'resolved' && <button type="button" className={`${linkButton} self-start`} disabled={busy} onClick={() => void change({ action: 'reopen', comment_id: id }, 'The comment was not reopened. Try again.')}>Reopen</button>}
