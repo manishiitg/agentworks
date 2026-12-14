@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -88,5 +90,99 @@ func TestAccountSignInFollowsRejectedTurns(t *testing.T) {
 	env.api.observeAccountHealth("chat", completion(ok, failedAt.Add(time.Minute)))
 	if _, needed := accountSignIns.get("codex-cli", own.ID); needed || accountSignIns.ownerNeedsSignIn("alice") {
 		t.Fatal("a completed turn did not clear the sign-in mark")
+	}
+}
+
+// #7930: completing guided re-authentication (exit_code=0), updating a server/personal
+// API key, or deleting an account must clear a stuck Sign-in needed mark in
+// account-sign-in.json without fabricating a last_worked_at timestamp, while a
+// failed authenticate preserves the mark.
+func TestAccountSignInClearedOnAuthenticateAndCredentialChanges(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	resetCache := func() {
+		accountSignIns.Lock()
+		accountSignIns.accounts = map[string]accountSignIn{}
+		accountSignIns.lastByOwner = map[string]string{}
+		accountSignIns.lastWorked = map[string]time.Time{}
+		accountSignIns.lastWorkedSaved = map[string]time.Time{}
+		accountSignIns.loadedFrom = ""
+		accountSignIns.Unlock()
+	}
+	resetCache()
+	t.Cleanup(resetCache)
+
+	workedAt := time.Date(2026, 12, 11, 5, 43, 44, 0, time.UTC)
+	failedAt := time.Date(2026, 12, 14, 5, 29, 23, 0, time.UTC)
+	accountSignIns.record("cursor-cli", "global:cursor-cli", false, "", workedAt)
+	accountSignIns.record("cursor-cli", "global:cursor-cli", true, "This account's API key was rejected.", failedAt)
+
+	// Failed authenticate keeps the mark.
+	failedSession := &providerSetupSession{
+		id:          "provider-setup-fail",
+		provider:    "cursor-cli",
+		action:      "authenticate",
+		bindingID:   "cursor-cli",
+		status:      "running",
+		subscribers: map[chan []byte]struct{}{},
+	}
+	failedSession.finish(errors.New("auth failed"))
+	if _, needed := accountSignIns.get("cursor-cli", "global:cursor-cli"); !needed {
+		t.Fatal("failed authenticate cleared sign-in needed")
+	}
+
+	// Completed authenticate (exit_code=0) clears the mark and persists across reload without advancing lastWorked.
+	okSession := &providerSetupSession{
+		id:          "provider-setup-ok",
+		provider:    "cursor-cli",
+		action:      "authenticate",
+		bindingID:   "cursor-cli",
+		status:      "running",
+		subscribers: map[chan []byte]struct{}{},
+	}
+	okSession.finish(nil)
+	accountSignIns.Lock()
+	accountSignIns.loadedFrom = ""
+	accountSignIns.Unlock()
+	if _, needed := accountSignIns.get("cursor-cli", "global:cursor-cli"); needed {
+		t.Fatal("completed authenticate did not clear sign-in needed")
+	}
+	if got := accountSignIns.lastWorkedAt("cursor-cli", "global:cursor-cli"); !got.Equal(workedAt) {
+		t.Fatalf("authenticate altered lastWorked: got %v, want %v", got, workedAt)
+	}
+
+	// PUT /api/provider-keys clears sign-in needed for touched server provider without advancing lastWorked.
+	accountSignIns.record("cursor-cli", "global:cursor-cli", true, "This account's API key was rejected.", failedAt)
+	w := env.do(t, env.api.handleSaveProviderKeys, http.MethodPut, "/api/provider-keys", "admin", map[string]any{"cursor_cli": "fresh-test-key"}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save provider keys: %d %s", w.Code, w.Body.String())
+	}
+	if _, needed := accountSignIns.get("cursor-cli", "global:cursor-cli"); needed {
+		t.Fatal("PUT /api/provider-keys did not clear sign-in needed")
+	}
+	if got := accountSignIns.lastWorkedAt("cursor-cli", "global:cursor-cli"); !got.Equal(workedAt) {
+		t.Fatalf("PUT /api/provider-keys altered lastWorked: got %v, want %v", got, workedAt)
+	}
+
+	// PATCH credential and DELETE on a personal account clear sign-in needed without advancing lastWorked.
+	own := env.addAccount(t, "alice", map[string]interface{}{"provider": "codex-cli", "credential": "test-account-key", "display_name": "Own"})
+	accountSignIns.record("codex-cli", own.ID, true, "This account's API key was rejected.", failedAt)
+	w = env.do(t, env.api.handleProviderConnection, http.MethodPatch, "/api/provider-connections/"+own.ID, "alice", map[string]any{"credential": "rotated-test-key"}, map[string]string{"connectionID": own.ID})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("patch credential: %d %s", w.Code, w.Body.String())
+	}
+	if _, needed := accountSignIns.get("codex-cli", own.ID); needed {
+		t.Fatal("PATCH credential did not clear sign-in needed")
+	}
+	if got := accountSignIns.lastWorkedAt("codex-cli", own.ID); !got.IsZero() {
+		t.Fatalf("PATCH credential fabricated lastWorked: %v", got)
+	}
+
+	accountSignIns.record("codex-cli", own.ID, true, "This account's API key was rejected.", failedAt)
+	w = env.do(t, env.api.handleProviderConnection, http.MethodDelete, "/api/provider-connections/"+own.ID, "alice", nil, map[string]string{"connectionID": own.ID})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete account: %d %s", w.Code, w.Body.String())
+	}
+	if _, needed := accountSignIns.get("codex-cli", own.ID); needed {
+		t.Fatal("DELETE account did not clear sign-in needed")
 	}
 }

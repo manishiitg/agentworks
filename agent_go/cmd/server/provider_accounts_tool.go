@@ -524,7 +524,7 @@ func (api *StreamingAPI) providerAccountsSetKey(w http.ResponseWriter, r *http.R
 			return
 		}
 		forgetProviderAccountStatus(id)
-		accountSignIns.record(provider, id, false, "", time.Now().UTC())
+		accountSignIns.clear(provider, id, "api_key_updated")
 		log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key actor=%s account=%s source=%s", claims.UserID, id, source)
 		externalJSON(w, map[string]any{"ok": true, "account_id": id, "saved": true, "next": "Run ai_accounts action=status verify=true on this account to verify the key works."})
 		return

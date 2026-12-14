@@ -111,7 +111,10 @@ func (api *StreamingAPI) handleServerLogin(w http.ResponseWriter, r *http.Reques
 			desktopJSONError(w, 400, "Unknown action.")
 			return
 		}
-		if _, err := proxy.startSignIn(record.Provider); err != nil {
+		if _, err := proxy.startSignIn(record.Provider, func() {
+			forgetProviderAccountStatus(record.ID)
+			accountSignIns.clear(record.Provider, record.ID, "server_login_sign_in")
+		}); err != nil {
 			desktopJSONError(w, 502, err.Error())
 			return
 		}

@@ -330,7 +330,11 @@ func (s *providerSetupSession) finish(err error) {
 			accountID = "global:" + provider
 		}
 		forgetProviderAccountStatus(accountID)
-		log.Printf("[PROVIDER_ACCOUNT] event=auth_cache_cleared account=%s provider=%s exit_code=%d", accountID, provider, code)
+		signInCleared := false
+		if code == 0 {
+			signInCleared = accountSignIns.clear(provider, accountID, "authenticate")
+		}
+		log.Printf("[PROVIDER_ACCOUNT] event=auth_cache_cleared account=%s provider=%s exit_code=%d sign_in_cleared=%t", accountID, provider, code, signInCleared)
 	}
 }
 

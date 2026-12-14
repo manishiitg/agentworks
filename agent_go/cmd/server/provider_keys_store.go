@@ -464,9 +464,47 @@ func (api *StreamingAPI) handleSaveProviderKeys(w http.ResponseWriter, r *http.R
 		http.Error(w, fmt.Sprintf("Failed to save keys: %v", err), http.StatusInternalServerError)
 		return
 	}
+	for _, provider := range touchedServerKeyProviders(&incoming) {
+		invalidateProviderAuthProbe(provider)
+		accountID := "global:" + provider
+		forgetProviderAccountStatus(accountID)
+		accountSignIns.clear(provider, accountID, "api_key_updated")
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "saved"})
+}
+
+func touchedServerKeyProviders(incoming *StoredProviderKeys) []string {
+	if incoming == nil {
+		return nil
+	}
+	touched := func(v string) bool {
+		return v == "__DELETE__" || isMeaningfulProviderKey(v)
+	}
+	var providers []string
+	if touched(incoming.ClaudeCode) {
+		providers = append(providers, "claude-code")
+	}
+	if touched(incoming.CodexCLI) {
+		providers = append(providers, "codex-cli")
+	}
+	if touched(incoming.CursorCLI) {
+		providers = append(providers, "cursor-cli")
+	}
+	piTouched := touched(incoming.PiCLI)
+	if !piTouched {
+		for _, v := range incoming.PiProviderKeys {
+			if touched(v) {
+				piTouched = true
+				break
+			}
+		}
+	}
+	if piTouched {
+		providers = append(providers, "pi-cli")
+	}
+	return providers
 }
 
 // mergeStoredProviderKeys loads existing keys and overlays incoming non-empty values.
