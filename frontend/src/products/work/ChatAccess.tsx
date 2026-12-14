@@ -112,10 +112,11 @@ export function ChatAccess({ projectId, target, agent, people, requests = [], cl
       </>}
       {requests.filter(r => r.agent_id === agent.id && r.status === 'pending').map(r =>
         <div key={r.id} className="space-y-2 rounded-lg bg-muted p-2">
-          <p>{r.requester_name || 'A teammate'} wants to pair.</p>
-          <div className="flex gap-2">{(['approve','decline'] as const).map(action =>
-            <button key={action} type="button" disabled={busy} className={action === 'approve' ? button : control}
-              onClick={() => void run(() => crewPairRequest(target,{action, request_id:r.id}))}>{action === 'approve' ? 'Allow' : 'Decline'}</button>)}</div>
+          <p><b>{r.requester_name || 'A teammate'}</b> asked to pair in this chat</p>
+          {/* Approved mockup (#8179): one click for them, or the whole Team (no time limit); Not now declines. */}
+          <div className="flex flex-wrap gap-2">{([['approve', 'Approve'], ['approve_everyone', 'Approve whole Team'], ['decline', 'Not now']] as const).map(([action, label]) =>
+            <button key={action} type="button" disabled={busy} className={action === 'approve' ? button : control + ' border border-border'}
+              onClick={() => void run(() => crewPairRequest(target,{action, request_id:r.id}))}>{label}</button>)}</div>
         </div>)}
     </> : mode === 'manage' ? <>
       <p className="text-muted-foreground">Access includes the full history and new messages.</p>

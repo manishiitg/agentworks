@@ -1,5 +1,4 @@
 import { Lock, Users, UsersRound } from 'lucide-react'
-import { useChatShareWord, type ChatShareWord } from './chatShareWord'
 
 /** Server-backed Team sharing state for one of the viewer's own agents (display only, never an access gate). */
 export interface AgentTeamShare {
@@ -23,13 +22,14 @@ export function agentTeamShareFromRow(row?: {
 }
 
 /** Sharing is one switch, Team or Private (owner, 12 Dec, #7509): Team is listed and readable by teammates, so only
- *  shared agents show a mark or header pill. Where company Teams are on the word is Shared (#8127, useChatShareWord). */
-export function describeAgentShare(share?: AgentTeamShare, word: ChatShareWord = 'Team'): AgentShareDisplay | null {
+ *  shared agents show a mark or header pill. The readable state is Team (#8179, owner 14 Dec; Shared means people can
+ *  also message it). */
+export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | null {
   if (!share?.inTeam) return null
   return {
-    headerLabel: word,
-    shortLabel: word,
-    tooltip: word === 'Shared' ? 'Shared: everyone in this project can read its chat and ask it' : 'Team: everyone on the Team can read its chat and ask it',
+    headerLabel: 'Team',
+    shortLabel: 'Team',
+    tooltip: 'Team: everyone on the Team can read its chat',
     tone: 'team-visible',
     hidden: false,
   }
@@ -53,10 +53,9 @@ export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { i
 
 /** Only display the server's admitted own-row sharing state; this is not an access gate.
  * Private agents stay clean; Team agents render a crisp icon revealed on hover in the Calm left menu (#4889, #6638).
- * connection: the server hosting the row's project, whose company Teams setting picks the word (#8127). */
-export function AgentInTeamMark({ on, share, connection, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; connection?: string; className?: string }) {
-  const word = useChatShareWord(connection)
-  const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined), word)
+ */
+export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; connection?: string; className?: string }) {
+  const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined))
   if (!info) return null
   return (
     <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center text-muted-foreground`}>

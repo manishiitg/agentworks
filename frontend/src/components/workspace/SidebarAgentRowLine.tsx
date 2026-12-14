@@ -2,7 +2,6 @@ import { Eye, GripVertical, LayoutGrid, Users } from 'lucide-react'
 import { appOfAgentAnywhere, useSidebarAppGroups } from './sidebarAppGroups'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { AgentInTeamMark, describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
-import { useChatShareWord } from '../chat/chatShareWord'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon, codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
@@ -105,8 +104,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest, while Team sharing mark (except during live
   // pairing so there is at most one people icon), schedule clock, coding CLI icon and last-active age reveal inline on
   // hover/focus alongside the full row tooltip.
-  const shareWord = useChatShareWord(connection)
-  const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined), shareWord) : null
+  const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined)) : null
   const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)

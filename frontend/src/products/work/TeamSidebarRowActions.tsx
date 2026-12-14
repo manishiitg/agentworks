@@ -1,8 +1,6 @@
 import { MessageSquare, Sparkles, Users } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
-import { ForkTeammateAgent } from './ForkTeammateAgent'
-import { AskToPairButton } from './PairButton'
 import { teamAgentPerson } from '../../components/chat/chatTabName'
 import type { TeamPairRequest, TeamTarget } from './teamApi'
 
@@ -13,6 +11,7 @@ export type SidebarActionRow = {
   online_project?: string
   address?: string
   in_team?: boolean
+  can_message?: boolean
   terminal?: boolean
   purpose?: string
   can_pair_write?: boolean
@@ -23,7 +22,9 @@ export type SidebarActionRow = {
   pair_request?: TeamPairRequest
 }
 
-/** Compact per-row Ask / Pair / Fork actions shown under teammate agents in the Team sidebar (#5930, #5991). */
+/** Compact per-row actions under teammate agents in the Team sidebar (#5930, #5991; approved mockup #8179): Summarize on
+ *  any agent you can read, Message only when the server says you can message it (Shared), Join only on a live Pair.
+ *  Hand off is on your own agents, in their chat. */
 export function TeamSidebarRowActions({
   target,
   row,
@@ -37,16 +38,10 @@ export function TeamSidebarRowActions({
   icons?: boolean
 }) {
   const person = teamAgentPerson(row.person, row.online_project)
-  const showAsk = Boolean(row.address)
+  const showAsk = Boolean(row.address && row.can_message)
   const showCatchUp = Boolean(row.address)
-  // Shared agents take teammates' messages with no Pair (#7998), so Join pair only shows during a live Pair.
-  const showPair = Boolean(
-    row.in_team &&
-    !row.terminal &&
-    (!row.can_pair_write || row.in_chat || row.pair_joined || row.pair_active),
-  )
-  const showFork = Boolean(row.can_fork)
-  if (!showAsk && !showCatchUp && !showPair && !showFork) return null
+  const showPair = Boolean(!row.terminal && row.can_pair_write && (row.in_chat || row.pair_joined || row.pair_active))
+  if (!showAsk && !showCatchUp && !showPair) return null
 
   const draftToOwnAgent = (prompt: string) => {
     const localProject = target.localProject || target.project
@@ -77,12 +72,12 @@ export function TeamSidebarRowActions({
         <button
           type="button"
           onClick={askThroughOwnAgent}
-          aria-label={`Ask ${row.name}`}
-          title={`Ask — draft in your own agent to ask ${person}'s ${row.name}`}
+          aria-label={`Message ${row.name}`}
+          title={`Message — draft in your own agent to message ${person}'s ${row.name}`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
-          <span>Ask</span>
+          <span>Message</span>
         </button>
       )}
       {showCatchUp && (
@@ -98,57 +93,27 @@ export function TeamSidebarRowActions({
         </button>
       )}
       {showPair && (
-        row.can_pair_write ? (
-          row.in_chat ? (
-            <span
-              aria-label={`In chat with ${row.name}`}
-              title={`In chat — you are already pairing in ${row.name}`}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
-            >
-              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-              <span>In chat</span>
-            </span>
-          ) : row.pair_joined ? (
-            <button
-              type="button"
-              onClick={onAsk}
-              aria-label={`Open paired chat ${row.name}`}
-              title={`Paired — click to open ${row.name}`}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-              <span>Paired</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onAsk}
-              aria-label={`Join pair in ${row.name}`}
-              title={`Join pair — join live Pair session in ${row.name}`}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400"
-            >
-              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-              <span>Join pair</span>
-            </button>
-          )
+        row.in_chat ? (
+          <span
+            aria-label={`In chat with ${row.name}`}
+            title={`In chat — you are already pairing in ${row.name}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+          >
+            <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+            <span>In chat</span>
+          </span>
         ) : (
-          <AskToPairButton
-            compact
-            target={target}
-            agentId={row.id}
-            ownerName={person}
-            request={row.pair_request}
-          />
+          <button
+            type="button"
+            onClick={onAsk}
+            aria-label={`Join ${row.name}`}
+            title={`Join — type in ${row.name} with ${person}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400"
+          >
+            <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+            <span>Join</span>
+          </button>
         )
-      )}
-      {showFork && (
-        <ForkTeammateAgent
-          size="xs"
-          target={target}
-          agent={row.id}
-          name={row.name}
-          label="Fork"
-        />
       )}
     </div>
   )

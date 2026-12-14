@@ -206,7 +206,12 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // Agent visibility is independent of conversation grants.
   const members = !agent.team || agent.team === target.project
     ? view?.people?.filter(person => !person.you && person.note !== 'invited') : undefined
-  const share = (value: string) => run('ask', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, share: value }); updated() })
+  // Shared with no card yet: the server returns fill_ask and the agent fills its card in its own chat (#8179).
+  const share = (value: string) => run('ask', async () => {
+    const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: key, share: value })
+    if (saved?.fill_ask) inChat(saved.fill_ask)
+    updated()
+  })
   const ask = agent.ask
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
   const row = agent.row || view?.agents.find(item => item.key === agent.key && item.mine)

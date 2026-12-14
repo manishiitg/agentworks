@@ -23,7 +23,7 @@ describe('AgentInTeamMark and describeAgentShare', () => {
     expect(describeAgentShare({ inTeam: true })).toEqual({
       headerLabel: 'Team',
       shortLabel: 'Team',
-      tooltip: 'Team: everyone on the Team can read its chat and ask it',
+      tooltip: 'Team: everyone on the Team can read its chat',
       tone: 'team-visible',
       hidden: false,
     })
@@ -35,7 +35,7 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       expect(host.innerHTML).toBe('')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Team: everyone on the Team can read its chat and ask it')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Team: everyone on the Team can read its chat')
     } finally {
       await act(async () => root.unmount())
     }
