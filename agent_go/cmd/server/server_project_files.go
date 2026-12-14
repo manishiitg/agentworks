@@ -482,7 +482,9 @@ func (api *StreamingAPI) createOnlineProjectFromMac(ctx context.Context, userID,
 	if team == "" {
 		out["team"] = "not added: this Mac project's Team is not on the server yet"
 		out["note"] = "The project was made, but this project's Team is not in its Users yet. Turn the Team on (Team panel), then add it from the project's People list (Team tab, Add a Team you're in)."
-	} else if _, err := callServerTool(ctx, userID, c, externalCrewTeamSyncTool, map[string]any{"crew_id": id, "action": "people", "level": "team_add", "team_id": team, "confirm": true}); err != nil {
+	} else if err := crewTeamRemoteJSON(ctx, userID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(id)+"/people",
+		crewPeopleChange{Level: "team_add", Team: team, Confirm: true}, nil); err != nil {
+		log.Printf("[SERVER_PROJECT_CALL] event=online_team_link_refused mac_project=%s project=%s team=%s reason=people_change_failed", macProject, id, team)
 		out["team"] = "not added: " + err.Error()
 		out["note"] = "The project was made, but this project's Team is not in its Users yet. Turn the Team on (Team panel), then add it from the project's People list (Team tab, Add a Team you're in)."
 	} else {
