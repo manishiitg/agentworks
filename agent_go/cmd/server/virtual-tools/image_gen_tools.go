@@ -479,7 +479,7 @@ func CreateImageGenExecutor(cfg ImageGenExecutorConfig) func(ctx context.Context
 			prompt += suffix
 		}
 
-		log.Printf("[IMAGE_GEN] generate image: prompt=%q model=%s", prompt, modelID)
+		log.Printf("[IMAGE_GEN] generate image: prompt_bytes=%d model=%s", len(prompt), modelID)
 		resp, err := model.GenerateImages(ctx, prompt, opts...)
 		if err != nil {
 			log.Printf("[IMAGE_GEN] GenerateImages failed: %v", err)
@@ -803,7 +803,7 @@ func CreateImageEditExecutor(cfg ImageGenExecutorConfig) func(ctx context.Contex
 			opts = append(opts, llmtypes.WithResolution(res))
 		}
 
-		log.Printf("[IMAGE_EDIT] Editing image: prompt=%q model=%s source=%s", prompt, modelID, imagePath)
+		log.Printf("[IMAGE_EDIT] Editing image: prompt_bytes=%d model=%s source=%s", len(prompt), modelID, imagePath)
 		resp, err := model.GenerateImages(ctx, prompt, opts...)
 		if err != nil {
 			log.Printf("[IMAGE_EDIT] GenerateImages failed: %v", err)
