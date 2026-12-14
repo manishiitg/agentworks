@@ -399,6 +399,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
     let again = false
     let last = ''
     let lastTargetProject: string | undefined
+    let resolvedTarget: TeamTarget | undefined
     let refreshTimer: ReturnType<typeof setTimeout> | undefined
     let timer: number | undefined
     let unlive: (() => void) | undefined
@@ -431,7 +432,14 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       polling = true
       timer = window.setInterval(() => { if (!document.hidden) reload() }, 60000)
       document.addEventListener('visibilitychange', reload)
-      unlive = liveFeed.subscribe(['crew_panel', 'sessions', 'schedules'], null, reload, project)
+      // Subscribe on the project's own connection feed when viewing a remote/SSH project,
+      // and ignore unscoped global `sessions` chatter so unrelated local chat turns never
+      // wake every SSH/remote Team watcher (#7913).
+      const feed = liveFeed.forConnection?.(workspace, project) ?? liveFeed
+      unlive = feed.subscribe(['crew_panel', 'sessions', 'schedules'], null, notice => {
+        if (notice?.kind === 'sessions' && !notice.project) return
+        reload()
+      }, project)
     }
     created.load = async (explicit = false) => {
       if (reading || (document.hidden && !explicit)) return
@@ -439,7 +447,11 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       lastRead = Date.now()
       reading = true
       try {
-        const target = await teamTarget(project, workspace)
+        // Reuse this active watcher's already-resolved paired target across periodic/live
+        // reloads so SSH/Mac watchers do not re-fetch GET /api/crew-sync/{project} every tick;
+        // reset on team-updated, retry(), or any fetch error (#7913).
+        const target = (!explicit && resolvedTarget) ? resolvedTarget : await teamTarget(project, workspace)
+        resolvedTarget = target
         lastTargetProject = target?.project
         if (!target) {
           // An unpaired Mac or SSH machine still owns its schedules. Read only setup marks locally;
@@ -463,6 +475,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
           publish(localSetups ? { ...remote, localSetups } : remote)
         }
       } catch (e) {
+        resolvedTarget = undefined
         if (isSteadyTeamRefusal(e)) {
           created.stoppedOnRefusal = true
           stopPolling()
@@ -475,6 +488,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       else again = false
     }
     created.retry = () => {
+      resolvedTarget = undefined
       created.stoppedOnRefusal = false
       clearStoppedForProjects(project, lastTargetProject)
       startPolling()
@@ -483,6 +497,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
     // The person's own change (saveTeam and the like) shows at once; other notices wait for the shared window.
     const teamUpdated = (event: Event) => {
       if (!teamUpdateMatchesProject(event, project, lastTargetProject)) return
+      resolvedTarget = undefined
       const wasStopped = created.stoppedOnRefusal
       if (wasStopped) {
         created.stoppedOnRefusal = false
@@ -825,6 +840,10 @@ let onlineProjectsForgotten = 0
 export async function linkedAgentProjects(projectId: string, workspace = getRawActiveWorkspaceId()) {
   // A phone on this Mac's Remote Control lists them too, through the Mac (owner, 9 Dec, #6758).
   if (!teammateAgentsListed(workspace) && !onMacRemoteControl(workspace)) return []
+  const effectiveWorkspace = workspace === 'local' ? (remoteProjectConnection(projectId) ?? workspace) : workspace
+  // An SSH machine's crew-sync binding holds a server connection ID saved on that machine,
+  // never on this Mac; sending it to /api/connections/<id> causes 404 connection_not_found (#7913).
+  if (isSSHConnectionId(effectiveWorkspace)) return []
   const identity = captureChatIdentity()
   const binding = await macBinding(projectId, workspace)
   if (!binding || binding.side !== 'local' || !isChatIdentityCurrent(identity)) return []
@@ -901,6 +920,8 @@ const teamSideChatsRefusedUntil = new Map<string, number>()
 
 export async function teamSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
   if (!teammateAgentsListed(workspace)) return []
+  const effectiveWorkspace = workspace === 'local' ? (remoteProjectConnection(projectId) ?? workspace) : workspace
+  if (isSSHConnectionId(effectiveWorkspace)) return []
   const identity = captureChatIdentity()
   const backoffKey = `${identity}:${workspace}:${profileId}:${projectId}`
   if ((teamSideChatsRefusedUntil.get(backoffKey) ?? 0) > Date.now()) return []

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { liveFeed, type LiveFeedKind, type LiveFeedStatus } from '../services/liveFeed'
+import { liveFeed, type LiveFeedKind, type LiveFeedNotice, type LiveFeedStatus } from '../services/liveFeed'
 
 export interface LiveRefetchOptions {
   // Notice kinds that should trigger a refetch.
@@ -7,6 +7,10 @@ export interface LiveRefetchOptions {
   // Workflow the panel shows (any path inside it); null = every workflow.
   workflow?: string | null
   project?: string | null
+  // Explicit remote/SSH connection to subscribe to instead of falling back to the local feed (#7913).
+  connection?: string | null
+  // Ignore global `sessions` notices with an empty project so unrelated chat chatter does not wake every panel.
+  ignoreUnscopedSessions?: boolean
   scopeKey?: string
   // Refresh after external edits when the person returns to this view.
   refreshOnFocus?: boolean
@@ -23,8 +27,8 @@ export interface LiveRefetchOptions {
 
 const DEFAULT_SAFETY_MS = 5 * 60_000
 
-export function useLiveFeedStatus(project?: string | null, enabled = true): LiveFeedStatus {
-  const feed = enabled ? (liveFeed.forProject?.(project) ?? liveFeed) : liveFeed
+export function useLiveFeedStatus(project?: string | null, enabled = true, connection?: string | null): LiveFeedStatus {
+  const feed = enabled ? (liveFeed.forConnection?.(connection, project) ?? liveFeed.forProject?.(project) ?? liveFeed) : liveFeed
   const [status, setStatus] = useState<LiveFeedStatus>(() => feed.getStatus())
   useEffect(() => {
     if (!enabled) return
@@ -41,10 +45,10 @@ export function useLiveFeedStatus(project?: string | null, enabled = true): Live
  * polling whenever the feed is not live.
  */
 export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions): void {
-  const { kinds, workflow = null, project = null, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, enabled = true } = options
+  const { kinds, workflow = null, project = null, connection = null, ignoreUnscopedSessions = false, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, enabled = true } = options
   const refetchRef = useRef(refetch)
   refetchRef.current = refetch
-  const status = useLiveFeedStatus(project, enabled)
+  const status = useLiveFeedStatus(project, enabled, connection)
   const statusRef = useRef(status)
   statusRef.current = status
   const kindsKey = kinds.join(',')
@@ -69,7 +73,12 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
       refetchRef.current()
     }
 
-    const unsubscribe = liveFeed.subscribe(kindsKey.split(',') as LiveFeedKind[], workflow, run, project)
+    const onNotice = (notice?: LiveFeedNotice) => {
+      if (ignoreUnscopedSessions && notice?.kind === 'sessions' && !notice.project) return
+      run()
+    }
+    const feed = liveFeed.forConnection?.(connection, project) ?? liveFeed
+    const unsubscribe = feed.subscribe(kindsKey.split(',') as LiveFeedKind[], workflow, onNotice, project)
     let lastVisibleRunAt = 0
     const onVisible = () => {
       if (document.hidden) return
@@ -92,7 +101,7 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
       document.removeEventListener('visibilitychange', onVisible)
       if (trailing) clearTimeout(trailing)
     }
-  }, [enabled, kindsKey, workflow, project, scopeKey, refreshOnFocus, minIntervalMs])
+  }, [enabled, kindsKey, workflow, project, connection, ignoreUnscopedSessions, scopeKey, refreshOnFocus, minIntervalMs])
 
   // Timer: the old poll rate while the feed is down, a slow safety check
   // while it is live. Hidden tabs skip ticks.

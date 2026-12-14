@@ -30,7 +30,12 @@ vi.mock('./terminalConversationSelection', () => ({ openTerminalConversation: op
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'owner' } }) }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: (...args: unknown[]) => useLiveRefetchMock(...args) }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
-vi.mock('../../utils/chatIdentity', () => ({ captureChatIdentity: () => 1, isChatIdentityCurrent: () => true, onChatIdentityInvalidate: () => () => {} }))
+vi.mock('../../utils/chatIdentity', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../utils/chatIdentity')>()),
+  captureChatIdentity: () => 1,
+  isChatIdentityCurrent: () => true,
+  onChatIdentityInvalidate: () => () => {},
+}))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 beforeEach(() => {
@@ -56,7 +61,7 @@ it('shows server activity with the shared working and waiting marks, retaining t
     for (const [i, row] of buttons.entries()) {
       expect(row.getAttribute('title')).toContain(rows[i].activity)
       expect(row.textContent).toBe(rows[i].name)
-      expect(!!row.querySelector('[aria-label="In team"]')).toBe(i >= 2)
+      expect(!!row.querySelector('[aria-label^="Team:"]')).toBe(i >= 2)
     }
     expect(buttons[0].querySelector('[data-theme-agent-state="running"]')).toBeTruthy()
     expect(buttons[1].querySelector('[data-theme-agent-state="waiting"]')).toBeTruthy()
@@ -79,8 +84,10 @@ it('stops useLiveRefetch on steady 403 not_team_project and re-arms only on matc
       await Promise.resolve()
     })
     expect(teamRequestMock).toHaveBeenCalledTimes(1)
-    const lastOptions = useLiveRefetchMock.mock.calls.at(-1)?.[1] as { enabled?: boolean }
+    const lastOptions = useLiveRefetchMock.mock.calls.at(-1)?.[1] as { enabled?: boolean; connection?: string; ignoreUnscopedSessions?: boolean }
     expect(lastOptions?.enabled).toBe(false)
+    expect(lastOptions?.connection).toBe('conn-1')
+    expect(lastOptions?.ignoreUnscopedSessions).toBe(true)
 
     // Unrelated project update must not re-arm polling.
     await act(async () => {

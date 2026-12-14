@@ -1005,13 +1005,13 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	}
 	owner := GetUserFromContext(r.Context()).UserID
 	connID := mux.Vars(r)["connection"]
+	path := "/" + mux.Vars(r)["path"]
 	c, err := desktopConnectionFor(owner, connID)
 	if err != nil {
-		logOnChange("proxy_not_found|"+connID, "[CREW_CONNECTION] event=proxy_refused connection=%s reason=connection_not_found", connID)
+		logOnChange("proxy_not_found|"+connID+"|"+path, "[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=connection_not_found", connID, path)
 		http.Error(w, `{"error":"Connection is unavailable. Connect to the server again.","reason":"connection_removed"}`, 404)
 		return
 	}
-	path := "/" + mux.Vars(r)["path"]
 	// A saved origin plus API-only clean paths. Never forward local auth, cookies,
 	// app credentials, identity assertions or URL credentials to a remote host.
 	if !strings.HasPrefix(path, "/api/") || strings.ContainsAny(path, "\\%") || strings.Contains(path, "//") {

@@ -45,13 +45,18 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   useEffect(() => {
     let active = true, reading = false
     const identity = captureChatIdentity()
+    let resolvedTarget: TeamTarget | undefined
     targetProjectRef.current = undefined
     setPollStopped(false)
     const read = async () => {
       if (reading || !active || document.hidden) return
       reading = true
       try {
-        const target = await crewTerminalTarget(projectId, connection)
+        // Reuse this effect's already-resolved target across live/focus refreshes so SSH/Mac
+        // sidebar rows do not re-fetch GET /api/crew-sync/{project} every tick; clear on
+        // team-updated or error (#7913).
+        const target = resolvedTarget ?? await crewTerminalTarget(projectId, connection)
+        resolvedTarget = target
         targetProjectRef.current = target.project
         const data = await teamRequest<{ agents: OwnTerminalAgent[] }>(target, '/terminal-agents')
         if (active && isChatIdentityCurrent(identity)) {
@@ -61,6 +66,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
           setState(next)
         }
       } catch (cause) {
+        resolvedTarget = undefined
         terminalAgentsCache.delete(key)
         if (active) {
           setState(undefined)
@@ -74,6 +80,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
     refresh.current = () => { void read() }
     const onTeamUpdated = (event: Event) => {
       if (!teamUpdateMatchesProject(event, projectId, targetProjectRef.current)) return
+      resolvedTarget = undefined
       setPollStopped(false)
       void read()
     }
@@ -81,7 +88,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
     void read()
     return () => { active = false; refresh.current = () => {}; window.removeEventListener('agentworks:team-updated', onTeamUpdated) }
   }, [key, projectId, connection])
-  useLiveRefetch(() => refresh.current(), { kinds: ['sessions', 'crew_panel'], project: projectId, scopeKey: key, fallbackMs: 60_000, safetyMs: 0, minIntervalMs: 15_000, refreshOnFocus: true, enabled: !pollStopped })
+  useLiveRefetch(() => refresh.current(), { kinds: ['sessions', 'crew_panel'], project: projectId, connection, ignoreUnscopedSessions: true, scopeKey: key, fallbackMs: 60_000, safetyMs: 0, minIntervalMs: 15_000, refreshOnFocus: true, enabled: !pollStopped })
   const current = state?.key === key && isChatIdentityCurrent(state.identity) ? state : readCachedTerminalAgents(key)
   if (!current?.agents.length) return null
   const onlineAgents = current.agents.filter(item => !isOfflineTerminalAgent(item))
