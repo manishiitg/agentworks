@@ -57,7 +57,8 @@ func TestCrewWorkflowTimerWaitsForPrerequisiteWithoutCatchup(t *testing.T) {
 }
 
 // PLAT-746-506: a trigger in a Crew must be real background work
-// of the calling chat. A shared Run person's published call has the same Stop.
+// of the calling chat. A person outside the project calls its workflow function through a bot; stopping that run
+// ends the real Python child the same way.
 func TestCrewChatRunTriggerAndFunctionStop(t *testing.T) {
 	for _, entry := range []string{"trigger", "shared-function"} {
 		t.Run(entry, func(t *testing.T) { checkCrewChatPythonStop(t, entry) })
@@ -86,7 +87,13 @@ func checkCrewChatPythonStop(t *testing.T, entry string) {
 	t.Setenv("AGENTWORKS_SLOTS", "off")
 	t.Setenv("LOCAL_MODE", "true")
 	t.Setenv("NATIVE_WORKSPACE", "true")
-	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	// Functions are online only; a Mac project registers none (#4078). The
+	// shared-function entry therefore runs as a server.
+	deploymentMode := "local"
+	if entry == "shared-function" {
+		deploymentMode = "server"
+	}
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", deploymentMode)
 	t.Setenv("AGENT_PRODUCTS", "work,agentworks")
 	common.SetBridgeTokenSecret("crew-python-chat-fixture")
 	t.Cleanup(func() { common.SetBridgeTokenSecret("") })
@@ -101,8 +108,20 @@ func checkCrewChatPythonStop(t *testing.T, entry string) {
 	t.Setenv("MCP_API_URL", bridge.URL)
 	const sessionID = "crew-python-chat"
 	actor := "owner"
+	sharedBotID := ""
 	if entry == "shared-function" {
 		actor = "other"
+		// Someone outside the project calls its workflow function through a bot that offers it to them.
+		// Written directly: shareCrewBotForTest rewrites the account list without this test's products.
+		rec, ok := crewOwnerRecordAt(externalCommandCrewRoot)
+		if !ok {
+			t.Fatal("test project has no owner record")
+		}
+		sharedBotID = rec.ProjectID + codeChatSideMarker + "test-bot"
+		if err := writeCrewBot(externalCommandCrewRoot, sharedBotID, &crewBot{Maker: rec.OwnerID, People: []string{actor}, Functions: []string{"run_script"}}); err != nil {
+			t.Fatal(err)
+		}
+		resetCrewOwnerCache()
 	}
 	api := f.api
 	api.projectActions = NewProjectActionDispatcher(api, api.agentProfiles)
@@ -382,8 +401,8 @@ child.wait()
 			t.Fatalf("Crew chat start with saved preset and typed override: %s %v", out, err)
 		}
 	} else {
-		reg := &recordingRegistrar{}
-		args := map[string]any{"action": "run_trigger", "workspace_path": binding.Root, "input_preset": "Saved", "inputs": map[string]any{"enabled": true}}
+		var handler http.HandlerFunc
+		var args map[string]any
 		if entry == "shared-function" {
 			manifest, found, err := ReadWorkflowManifest(ctx, binding.Root)
 			if err != nil || !found {
@@ -393,43 +412,56 @@ child.wait()
 			if err := WriteWorkflowManifest(ctx, binding.Root, manifest); err != nil {
 				t.Fatal(err)
 			}
-			if err := api.registerCrewFunctionTools(reg, actor, sessionID, QueryRequest{SelectedFolder: externalCommandCrewRoot}, crewTriggerLinkCaller(externalCommandCrewRoot), nil); err != nil {
+			// Someone outside the project reaches its workflow function only through a bot that offers it (#8073):
+			// the bots tool's call, which runs the workflow as that person (crewBotCall -> crewBotWorkflowCall).
+			handler = func(w http.ResponseWriter, r *http.Request) {
+				var in map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				// The bots tool runs as the signed-in caller, as an MCP connection would present them.
+				api.externalBotsCall(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: actor, Username: actor})), in)
+			}
+			args = map[string]any{"action": "call", "bot": sharedBotID, "function": "run_script", "input": map[string]any{"enabled": true}}
+		} else {
+			reg := &recordingRegistrar{}
+			args = map[string]any{"action": "run_trigger", "workspace_path": binding.Root, "input_preset": "Saved", "inputs": map[string]any{"enabled": true}}
+			if err := api.registerCrewWorkflowRunTools(reg, actor, sessionID, externalCommandCrewRoot); err != nil {
 				t.Fatal(err)
 			}
-			args = map[string]any{"action": "call", "project": binding.Root, "function": "run_script", "input": map[string]any{"enabled": true}}
-		} else if err := api.registerCrewWorkflowRunTools(reg, actor, sessionID, externalCommandCrewRoot); err != nil {
-			t.Fatal(err)
-		}
-		var definitions []mcpagent.ToolDefinition
-		for name, tool := range reg.tools {
-			definitions = append(definitions, mcpagent.ToolDefinition{Name: name, Description: tool.desc, InputSchema: tool.params, Execute: tool.exec})
-		}
-		projected, err := platformtools.Project(definitions)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var functions mcpagent.ToolDefinition
-		for _, tool := range projected {
-			if tool.Name == "functions" {
-				functions = tool
+			var definitions []mcpagent.ToolDefinition
+			for name, tool := range reg.tools {
+				definitions = append(definitions, mcpagent.ToolDefinition{Name: name, Description: tool.desc, InputSchema: tool.params, Execute: tool.exec})
 			}
-		}
-		if functions.Execute == nil {
-			t.Fatal("functions family absent")
-		}
-		transport := httptest.NewServer(AuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var in map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				http.Error(w, err.Error(), 400)
-				return
-			}
-			out, err := functions.Execute(r.Context(), in)
+			projected, err := platformtools.Project(definitions)
 			if err != nil {
-				http.Error(w, err.Error(), 400)
-				return
+				t.Fatal(err)
 			}
-			w.Write([]byte(out))
-		})))
+			var functions mcpagent.ToolDefinition
+			for _, tool := range projected {
+				if tool.Name == "functions" {
+					functions = tool
+				}
+			}
+			if functions.Execute == nil {
+				t.Fatal("functions family absent")
+			}
+			handler = func(w http.ResponseWriter, r *http.Request) {
+				var in map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				out, err := functions.Execute(r.Context(), in)
+				if err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				w.Write([]byte(out))
+			}
+		}
+		transport := httptest.NewServer(AuthMiddleware(handler))
 		defer transport.Close()
 		token, err := GenerateJWT(actor, actor, "")
 		if err != nil {
@@ -497,6 +529,14 @@ child.wait()
 	}
 	if err != nil || json.Unmarshal(pidBytes, &pids) != nil || pids.Parent <= 0 || pids.Child <= 0 || pids.Parent == pids.Child || pids.Group <= 0 {
 		t.Fatalf("heartbeat was not from the actual child: %s %v", pidBytes, err)
+	}
+	if entry == "shared-function" {
+		// A bot call has no calling chat, so it has no chat background item: it is the caller's durable run.
+		// Stopping that run must still end the real Python child, not only the launcher.
+		stoppedAt := time.Now()
+		stopRun(runID)
+		assertCrewPythonHeartbeatStops(t, ctx, heartbeat, stoppedAt, pids.Child)
+		return
 	}
 	if strings.HasPrefix(entry, "crew-timer") {
 		// PR1798: direct Python does not pass through the message router, so
