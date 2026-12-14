@@ -67,6 +67,8 @@ def _make_repo(root: Path) -> tuple[str, str]:
     _git(work, "config", "user.name", "Test")
     (work / "agent_go").mkdir(parents=True)
     (work / "agent_go" / "go.mod").write_text("module example.com/agent_go\n", encoding="utf-8")
+    (work / "agent_go" / "cmd" / "server").mkdir(parents=True)
+    (work / "agent_go" / "cmd" / "server" / "doc.go").write_text("package server\n", encoding="utf-8")
     (work / "workspace" / "cmd" / "landlock-runner").mkdir(parents=True)
     (work / "deploy" / "common").mkdir(parents=True)
     shutil.copy2(DEPLOY_COMMON / "nightly_tests_report.py", work / "deploy" / "common" / "nightly_tests_report.py")
@@ -117,6 +119,23 @@ class NightlyReportUnitTests(unittest.TestCase):
         self.assertEqual([(t["test"], t["seconds"]) for t in parsed["slowest_tests"]], [("TestGroup", 12.5), ("TestHealthy", 0.4)])
         self.assertEqual(parsed["tests_seconds_total"], 12.9)
         self.assertEqual(parsed["package_seconds"], {"cmd/server": 20.0})
+
+    def test_plan_shards_balances_by_previous_times(self):
+        # #7986: one package's tests run as side-by-side shards; the slow ones are spread so shards finish together.
+        known = {"TestSlowA": 300.0, "TestSlowB": 290.0, "TestMid": 100.0}
+        names = ["TestSlowA", "TestSlowB", "TestMid"] + [f"TestFast{i}" for i in range(20)]
+        plan = report.plan_shards(names, known, 3)
+        self.assertEqual(sorted(n for shard in plan for n in shard), sorted(names))
+        self.assertEqual([("TestSlowA" in s, "TestSlowB" in s) for s in plan].count((True, True)), 0)
+        totals = [sum(known.get(n, 100.0) for n in shard) for shard in plan]
+        self.assertLessEqual(max(totals) - min(totals), 200.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            shards = Path(tmp) / "shards.tsv"
+            shards.write_text("1 10 95 0\n0 13 120 1\nbad line\n", encoding="utf-8")
+            self.assertEqual(report.read_shards(str(shards)), [
+                {"shard": 0, "tests": 13, "seconds": 120, "rc": 1},
+                {"shard": 1, "tests": 10, "seconds": 95, "rc": 0},
+            ])
 
     def test_diff_and_comment_report_only_new_failures(self):
         run1 = {
@@ -353,6 +372,61 @@ exit 0
         finally:
             for fh in held_fds:
                 fh.close()
+
+    def test_sharded_run_splits_server_tests_and_joins_events(self):
+        # #7986: cmd/server runs as side-by-side shards next to the other packages; every test runs exactly once and
+        # the joined stream is reported as one run with shard timings.
+        server = "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server"
+        other = "github.com/manishiitg/coding-agent-loop/agent_go/pkg/other"
+        go_log = self.tmp / "go.log"
+        ran = self.tmp / "ran.log"
+        toolchain_bin = self.builds / ".toolchain" / "go" / "bin"
+        toolchain_bin.mkdir(parents=True, exist_ok=True)
+        _write_exec(
+            toolchain_bin / "go",
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "go $*" >> "{go_log}"
+if [[ "$1" == list ]]; then
+  if [[ "$*" == *"./..."* ]]; then printf '%s\\n%s\\n' "{server}" "{other}"; else echo "{server}"; fi
+  exit 0
+fi
+if [[ "$1" == test && "$2" == -c ]]; then
+  printf '#!/usr/bin/env bash\\nprintf "TestA\\\\nTestB\\\\nTestC\\\\nTestD\\\\nTestE\\\\nBenchmarkX\\\\n"\\n' > "$4"
+  chmod +x "$4"
+  exit 0
+fi
+if [[ "$1" == tool && "$2" == test2json ]]; then
+  run="${{@: -1}}"
+  for name in $(echo "$run" | tr -d '^()$' | tr '|' ' '); do
+    echo "$name" >> "{ran}"
+    printf '{{"Action":"pass","Package":"%s","Test":"%s","Elapsed":1.5}}\\n' "{server}" "$name"
+  done
+  printf '{{"Action":"pass","Package":"%s","Elapsed":3}}\\n' "{server}"
+  exit 0
+fi
+if [[ "$1" == test ]]; then
+  printf '{{"Action":"pass","Package":"%s","Test":"TestOther","Elapsed":0.2}}\\n' "{other}"
+fi
+exit 0
+""",
+        )
+        env = os.environ.copy()
+        env["PATH"] = f"{self.bin}:{env['PATH']}"
+        env["NIGHTLY_DISK_MIN_FREE_GIB"] = "0"
+        res = subprocess.run(
+            ["bash", str(RUNNER_SCRIPT), "--url", self.remote, "--sha", self.sha, "--builds-dir", str(self.builds), "--shards", "3"],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        diff = json.loads([l for l in res.stdout.splitlines() if l.startswith(report.REPORT_PREFIX)][0][len(report.REPORT_PREFIX):])
+        self.assertEqual(sorted(ran.read_text(encoding="utf-8").split()), ["TestA", "TestB", "TestC", "TestD", "TestE"])
+        self.assertEqual(diff["passed_count"], 6)
+        self.assertEqual(diff["failed_count"], 0)
+        self.assertEqual([sh["shard"] for sh in diff["shards"]], [0, 1, 2])
+        self.assertEqual(sum(sh["tests"] for sh in diff["shards"]), 5)
+        self.assertIn("[NIGHTLY_TESTS] event=done", res.stderr)
+        self.assertIn("shards=3", res.stderr)
 
     def test_single_instance_lock_and_low_disk_refusal_preserve_state(self):
         events = self.tmp / "events.jsonl"

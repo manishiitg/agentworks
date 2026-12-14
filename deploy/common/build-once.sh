@@ -138,7 +138,7 @@ verify_change_remote() {
 nightly_tests_remote() {
   local disk_override
   disk_override="$(build_disk_override_arg)" || return $?
-  local branch="main" sha="" packages="./..." timeout="30m" report_issue="" open_issue=0 include_baseline=0 no_save_state=0
+  local branch="main" sha="" packages="./..." timeout="30m" report_issue="" open_issue=0 include_baseline=0 no_save_state=0 shards="${NIGHTLY_SHARDS:-1}"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --branch) branch="$2"; shift 2 ;;
@@ -149,6 +149,7 @@ nightly_tests_remote() {
       --report-issue) report_issue="$2"; shift 2 ;;
       --include-baseline) include_baseline=1; shift ;;
       --no-save-state) no_save_state=1; shift ;;
+      --shards) shards="$2"; shift 2 ;;
       *) echo "Unknown nightly-tests argument: $1" >&2; return 2 ;;
     esac
   done
@@ -166,6 +167,7 @@ nightly_tests_remote() {
   local args=(--url "$url" --branch "$branch" --builds-dir "$BUILDS_DIR" --packages "$packages" --timeout "$timeout" --report-script "$BUILDS_DIR/.nightly_tests_report.py")
   [[ -z "$sha" ]] || args+=(--sha "$sha")
   [[ "$no_save_state" != 1 ]] || args+=(--no-save-state)
+  args+=(--shards "$shards")
   local quoted="" arg
   for arg in "${args[@]}"; do quoted+=" $(printf '%q' "$arg")"; done
 

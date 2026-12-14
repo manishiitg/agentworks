@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any, Iterable
 
@@ -231,6 +232,8 @@ def parse_go_test_json(
         "tests_seconds_total": round(sum(test_elapsed.values()), 1),
         "package_seconds": {pkg: round(sec, 1) for pkg, sec in sorted(pkg_elapsed.items())},
         "slowest_tests": [{"package": pkg, "test": test, "seconds": round(sec, 2)} for (pkg, test), sec in slowest],
+        # Every top-level test's time, kept in the saved run (not the diff) to balance the next run's shards.
+        "test_seconds": {f"{pkg}::{test}": round(sec, 2) for (pkg, test), sec in sorted(test_elapsed.items())},
         "packages_tested": len(pkg_events_seen),
         "passed_count": len(test_passed),
         "skipped_count": len(test_skipped),
@@ -259,6 +262,7 @@ def diff_runs(
             "tests_seconds_total": current.get("tests_seconds_total", 0),
             "package_seconds": current.get("package_seconds", {}),
             "slowest_tests": current.get("slowest_tests", []),
+            "shards": current.get("shards", []),
             "packages_tested": current.get("packages_tested", 0),
             "passed_count": current.get("passed_count", 0),
             "skipped_count": current.get("skipped_count", 0),
@@ -287,6 +291,7 @@ def diff_runs(
         "tests_seconds_total": current.get("tests_seconds_total", 0),
         "package_seconds": current.get("package_seconds", {}),
         "slowest_tests": current.get("slowest_tests", []),
+        "shards": current.get("shards", []),
         "packages_tested": current.get("packages_tested", 0),
         "passed_count": current.get("passed_count", 0),
         "skipped_count": current.get("skipped_count", 0),
@@ -422,6 +427,52 @@ def prune_history(history_dir: Path, keep: int) -> None:
             pass
 
 
+def read_shards(path: str | None) -> list[dict[str, int]]:
+    """Shard timings written by the runner: one "index tests seconds rc" line per shard (#7986)."""
+    if not path or not Path(path).is_file():
+        return []
+    shards = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 4 and all(p.lstrip("-").isdigit() for p in parts):
+            index, tests, seconds, rc = (int(p) for p in parts)
+            shards.append({"shard": index, "tests": tests, "seconds": seconds, "rc": rc})
+    return sorted(shards, key=lambda sh: sh["shard"])
+
+
+def plan_shards(names: list[str], known: dict[str, float], shards: int) -> list[list[str]]:
+    """Longest-first greedy split of top-level tests into shards of similar total time. Tests without a time from the
+    previous run count as the median known time (1 s when nothing is known)."""
+    times = sorted(known.values())
+    default = times[len(times) // 2] if times else 1.0
+    buckets: list[tuple[float, int, list[str]]] = [(0.0, i, []) for i in range(max(1, shards))]
+    for name in sorted(names, key=lambda n: (-known.get(n, default), n)):
+        total, index, members = min(buckets)
+        members.append(name)
+        buckets[index] = (total + known.get(name, default), index, members)
+    return [members for _, _, members in sorted(buckets, key=lambda b: b[1])]
+
+
+def cmd_plan_shards(args: argparse.Namespace) -> int:
+    names = [n.strip() for n in Path(args.tests_file).read_text(encoding="utf-8").splitlines() if re.fullmatch(r"(Test|Example)\w*", n.strip())]
+    known: dict[str, float] = {}
+    if args.state and Path(args.state).is_file():
+        try:
+            saved = json.loads(Path(args.state).read_text(encoding="utf-8")).get("test_seconds") or {}
+            prefix = args.package + "::"
+            known = {k[len(prefix):]: float(v) for k, v in saved.items() if k.startswith(prefix)}
+        except (OSError, ValueError, AttributeError):
+            known = {}
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    plan = plan_shards(names, known, args.shards)
+    for index, members in enumerate(plan):
+        (out / f"shard-{index}.run").write_text("^(" + "|".join(members) + ")$\n" if members else "", encoding="utf-8")
+        (out / f"shard-{index}.count").write_text(f"{len(members)}\n", encoding="utf-8")
+    print(f"[NIGHTLY_TESTS] event=shards_planned tests={len(names)} shards={len(plan)} known_times={len(known)}", file=sys.stderr)
+    return 0
+
+
 def cmd_parse_and_diff(args: argparse.Namespace) -> int:
     events_path = Path(args.events)
     stderr_text = ""
@@ -438,7 +489,15 @@ def cmd_parse_and_diff(args: argparse.Namespace) -> int:
         "duration_seconds": int(round(float(args.duration))),
         "log_path": args.log_path or "",
         **parsed,
+        "shards": read_shards(args.shards_file),
     }
+    shards = current["shards"]
+    print(
+        f"[NIGHTLY_TESTS] event=done duration_s={current['duration_seconds']} tests_s={current.get('tests_seconds_total', 0)} "
+        f"passed={current.get('passed_count', 0)} failed={current.get('failed_count', 0)} shards={max(1, len(shards))} "
+        f"max_shard_s={max((sh['seconds'] for sh in shards), default=current['duration_seconds'])}",
+        file=sys.stderr,
+    )
 
     state_path = Path(args.state)
     previous = None
@@ -506,7 +565,16 @@ def main(argv: list[str] | None = None) -> int:
     p_parse.add_argument("--history-dir", default="", help="Optional directory for per-run snapshots")
     p_parse.add_argument("--history-keep", type=int, default=DEFAULT_HISTORY_KEEP)
     p_parse.add_argument("--no-save-state", action="store_true")
+    p_parse.add_argument("--shards-file", default="", help="Shard timings from a sharded run")
     p_parse.set_defaults(func=cmd_parse_and_diff)
+
+    p_plan = sub.add_parser("plan-shards")
+    p_plan.add_argument("--tests-file", required=True, help="Top-level test names, one per line (test binary -test.list)")
+    p_plan.add_argument("--state", default="", help="Previous run state with test_seconds")
+    p_plan.add_argument("--package", required=True, help="Short package name as saved (e.g. cmd/server)")
+    p_plan.add_argument("--shards", type=int, required=True)
+    p_plan.add_argument("--out-dir", required=True)
+    p_plan.set_defaults(func=cmd_plan_shards)
 
     p_fmt = sub.add_parser("format-comment")
     p_fmt.add_argument("--report-json", default="-", help="Path to diff JSON or '-' for stdin")
