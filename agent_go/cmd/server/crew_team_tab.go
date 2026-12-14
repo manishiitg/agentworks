@@ -470,7 +470,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 					}
 				}
 			} else {
-				paired := t.pairAllows(a.ID, viewer, pairNow)
+				paired := t.canWrite(a.ID, viewer, pairNow)
 				row.ChatInvited = t.chatInvite(a.ID, viewer, pairNow)
 				if !a.InTeam && !row.ChatInvited && !paired {
 					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)

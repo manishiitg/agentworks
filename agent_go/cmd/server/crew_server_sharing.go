@@ -329,7 +329,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			id = reg.ID
 		}
 		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
-		paired := t.pairAllows(id, viewer, pairNow)
+		// A co-owner's Team agent takes this viewer's messages with no Pair (#7998); Pair lets them into a Private one.
+		paired := (admitted && reg.Kind != "terminal") || t.pairAllows(id, viewer, pairNow)
 		invited := t.chatInvite(id, viewer, pairNow)
 		if !admitted && !invited {
 			continue

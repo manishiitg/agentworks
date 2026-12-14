@@ -314,11 +314,9 @@ type TeamPairState struct {
 	Active         bool                 `json:"active"`
 	Scope          TeamPairScope        `json:"scope"`
 	People         []TeamAudiencePerson `json:"people,omitempty"`
-	KeepOpen       bool                 `json:"keep_open,omitempty"`
 	Joined         bool                 `json:"joined,omitempty"`
 	StartedAt      string               `json:"started_at,omitempty"`
 	LastActivityAt string               `json:"last_activity_at,omitempty"`
-	ExpiresAt      string               `json:"expires_at,omitempty"`
 }
 
 // TeamPairRequest is a pending or declined Pair request projected for owner or requester.
@@ -479,7 +477,6 @@ type TeamLiveAgent struct {
 	Pair          *TeamPairState      `json:"pair,omitempty"`
 	PairScope     string              `json:"pair_scope,omitempty"`
 	PairNames     []string            `json:"pair_names,omitempty"`
-	PairExpiresAt string              `json:"pair_expires_at,omitempty"`
 	Online        bool                `json:"online,omitempty"`
 	Place         string              `json:"place,omitempty"`
 	WatchKey      string              `json:"watch_key,omitempty"`

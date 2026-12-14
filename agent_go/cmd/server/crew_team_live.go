@@ -195,7 +195,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 			if agent.ID == "" {
 				post = doing[agent.ChatKey]
 			}
-			pairedForViewer := !ownRows && t.pairAllows(agent.ID, viewer, pairNow)
+			pairedForViewer := !ownRows && t.canWrite(agent.ID, viewer, pairNow)
 			if !ownRows && !t.chatInvite(agent.ID, viewer, pairNow) && (!agent.InTeam || !reach[agent.ID]) {
 				continue
 			}
@@ -226,9 +226,6 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 				if row.CanPairWrite {
 					row.Pair = t.pairViewForViewer(agent.ID, viewer, pairNow)
 					row.PairScope, row.PairNames = t.pairDisplayNames(agent.ID, pairNow)
-					if row.Pair != nil {
-						row.PairExpiresAt = row.Pair.ExpiresAt
-					}
 					row.PresenceCount = len(crewChatPresence.snapshotFor(project, agent.ID, viewer))
 				}
 			}

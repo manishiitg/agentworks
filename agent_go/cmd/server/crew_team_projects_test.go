@@ -388,7 +388,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	}
 	// #8024: without the project registration a read projects false. Neither
 	// Pair nor a whole-record write (e.g. a purpose edit) should persist it.
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}, nil); err != nil {
+	if _, _, _, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := updateCrewTeamRegisteredAgent("mac", annMade, ownID, func(a *crewTeamRegisteredAgent) { a.Purpose = "Test" }); err != nil {
@@ -398,13 +398,13 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if err != nil || !unregistered.Agents[ownID].InTeam || unregistered.withProjectRecord(unregistered.Agents[ownID]).InTeam {
 		t.Fatal("unrelated save overwrote the linked copy or exposed an unregistered chat")
 	}
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "stop_chat", "", nil, nil); err != nil {
+	if _, _, _, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "stop_chat", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !registerContinuedAgent(t.Context(), "srv", "ann", sender.ChatKey, "Helper", onlineSpaceTeam) {
 		t.Fatal("continued agent missing from the online project")
 	}
-	if _, _, pair, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}, nil); err != nil || pair == nil {
+	if _, _, pair, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}); err != nil || pair == nil {
 		t.Fatalf("starting Pair on continued agent: pair=%v err=%v", pair != nil, err)
 	}
 	raw, err := readCrewTeamRecord("mac")

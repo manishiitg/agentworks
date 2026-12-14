@@ -32,7 +32,7 @@ func trimCrewForkNote(note string) string {
 type crewAgentFork struct {
 	SelfFork bool `json:"self_fork,omitempty"`
 	// PairWithSender (#7525): when true, accepting this fork makes the recipient the owner of the new chat
-	// (Team-visible) and opens a KeepOpen Pair session for Sender so Sender can read live and jump in.
+	// (Team-visible) and opens a Pair session for Sender so Sender can read live and jump in.
 	PairWithSender bool `json:"pair_with_sender,omitempty"`
 	// NoteOnly (#7533): when true, the fork starts a fresh chat for the recipient carrying only Note
 	// (no earlier conversation history), still recipient-owned, auto-paired, and linked to the parent chat.
@@ -195,7 +195,6 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 			OwnerID:        person,
 			Scope:          crewTeamAudienceChosen,
 			People:         []string{offer.Sender},
-			KeepOpen:       true,
 			JoinedBy:       []string{offer.Sender},
 			StartedAt:      now,
 			LastActivityAt: now,
