@@ -62,13 +62,14 @@ async function share(context, place, ...options) {
 const inChat = place => `from-agent-${place.id}.txt`
 
 /** This place's agent in the Team panel of Ben's screen, among Anna's agents. The panel opens on Catch up; people and
- * their agents are on its People tab. */
+ * their agents are under their row in its People list. */
 async function bensPanelRow(page, place) {
   const tab = page.getByRole('tablist', { name: 'Team' }).getByRole('tab', { name: 'People', exact: true }).filter({ visible: true }).first()
   await tab.waitFor()
   if (await tab.getAttribute('aria-selected') !== 'true') await tab.click()
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
-  const people = page.getByRole('button', { name: place.id === 'online' ? /^Show always-on agents in/ : /^Show Anna's agents/i }).first()
+  // People is one list (#7981): a person's row (or the always-on row) opens their agents beneath it.
+  const people = page.locator('[data-testid="team-member"]').filter({ visible: true, hasText: place.id === 'online' ? /Always-on agents/ : /Anna/i }).first()
   await row.or(people).first().waitFor()
   if (!await row.isVisible()) await people.click()
   return row
