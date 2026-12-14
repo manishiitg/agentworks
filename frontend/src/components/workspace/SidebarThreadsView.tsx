@@ -1,6 +1,6 @@
 import { reportClientEvent } from '../../services/clientEvents'
 import { sidebarStatus } from '../../products/work/sidebarRead'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Cog, Pin } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentProfileSideChat } from '../../services/api-types'
@@ -104,11 +104,12 @@ export function SidebarThreadsView(props: ThreadsProps) {
 function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
   const teamByProject = useTeamTabs(projects.map(project => ({ id: project.id, connectionId: project.connection?.id })))
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => readPinnedThreads(scope))
-  const [reload, setReload] = useState(0)
   type Threads = SidebarList<AgentProfileSideChat>
   const [loaded, setLoaded] = useState<Record<string, Threads>>({})
   const lastFailure = useRef(new Map<string, string>())
-  const projectKey = JSON.stringify(projects.map(sourceKey))
+  const projectKey = JSON.stringify([...new Set(projects.map(sourceKey))].sort())
+  const reads = useRef(new Map<string, symbol>())
+  const lastSavings = useRef('')
   const ambiguous = useMemo(() => {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
@@ -123,38 +124,77 @@ function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
   const failed = lists.some(list => list.state === 'failed' || list.state === 'revoked')
   const revoked = lists.some(list => list.state === 'revoked')
 
-  useLiveRefetch(() => setReload(value => value + 1), {
-    kinds: ['sessions', 'crew_panel'],
-    fallbackMs: 60_000,
-    minIntervalMs: 5_000,
-    enabled: projects.length > 0,
-  })
-
-  useEffect(() => {
+  // A change in one project must not restart a slow read on another.
+  // Keep the existing list state; only the latest request per key may commit.
+  const refresh = useCallback((targets?: ReadonlySet<string>, initial = false) => {
     const keys: string[] = JSON.parse(projectKey)
+    const current = reads.current
     const identity = captureChatIdentity()
-    let cancelled = false
-    // Settle each project independently: a slow connection cannot delay a
-    // refusal or clear a successful result from another project.
-    setLoaded(previous => Object.fromEntries(keys.map(key => [key, reading(previous[key])])))
-    for (const key of keys) {
+    const started = performance.now()
+    const active = getRawActiveWorkspaceId()
+    const selected = keys.filter(key => {
+      if (initial) return !current.has(key)
+      if (!targets) return true
+      const [id, connection] = JSON.parse(key)
+      return (!connection || connection === active) && targets.has(id)
+    })
+    const generation = Symbol()
+    const changed = new Set(selected)
+    if (initial) {
+      const retained = new Set(keys)
+      for (const key of current.keys()) if (!retained.has(key)) {
+        current.delete(key)
+        lastFailure.current.delete(key)
+      }
+    }
+    if (initial || selected.length) {
+      setLoaded(previous => Object.fromEntries(keys.map(key =>
+        [key, changed.has(key) ? reading(previous[key]) : previous[key]])))
+    }
+    let remaining = selected.length
+    const measure = () => {
+      if (!isChatIdentityCurrent(identity) || selected.length === keys.length) return
+      const counts = `lists_before=${keys.length},after=${selected.length}`
+      if (lastSavings.current === counts) return
+      lastSavings.current = counts
+      reportClientEvent('project_menu_listed', {
+        detail: `${counts},ms=${Math.round(performance.now() - started)}`,
+      })
+    }
+    if (!remaining) measure()
+    for (const key of selected) {
+      current.set(key, generation)
       const [id, connection] = JSON.parse(key) as [string, string | null]
       const finish = (update: (previous: Threads) => Threads, reason = '') => {
-        if (cancelled || !isChatIdentityCurrent(identity)) return
+        if (current.get(key) !== generation || !isChatIdentityCurrent(identity)) return
         if ((lastFailure.current.get(key) ?? '') !== reason) {
           if (reason) lastFailure.current.set(key, reason)
           else lastFailure.current.delete(key)
           reportClientEvent('project_menu_listed', { project: id, detail: reason ? `threads=failed,reason=${reason}` : 'threads=recovered' })
         }
         setLoaded(previous => ({ ...previous, [key]: update(previous[key]) }))
+        if (--remaining === 0) measure()
       }
-      void sidebarChats(id, connection ?? undefined, reload > 0).then(
+      void sidebarChats(id, connection ?? undefined, !initial).then(
         rows => finish(() => admitted(rows)),
         error => finish(previous => unavailable(previous, error), String(sidebarStatus(error) || 'network')),
       )
     }
-    return () => { cancelled = true }
-  }, [projectKey, reload])
+  }, [projectKey])
+
+  useEffect(() => {
+    const current = reads.current
+    return () => current.clear()
+  }, [])
+  useEffect(() => refresh(undefined, true), [refresh])
+  useLiveRefetch(() => refresh(), {
+    kinds: ['sessions', 'crew_panel'],
+    ignoreUnscopedSessions: true,
+    refetchProjects: refresh,
+    fallbackMs: 60_000,
+    minIntervalMs: 5_000,
+    enabled: projects.length > 0,
+  })
 
   const sessions = useChatStore(state => state.activeSessionsCache)
   const activeTabMeta = useChatStore(useShallow(state => {
@@ -247,7 +287,7 @@ function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
       <div role="alert" className="mx-1 my-2 rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
         <p className="font-medium text-foreground">{revoked ? 'Access unavailable for some threads' : 'Couldn’t load recent threads'}</p>
         <p className="mt-0.5">Try again or switch back to Projects.</p>
-        <button type="button" onClick={() => setReload(value => value + 1)}
+        <button type="button" onClick={() => refresh()}
           className="mt-2 rounded-md border border-border bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Try again
         </button>
@@ -329,7 +369,7 @@ function ThreadLists({ projects, scope, switchControl }: ThreadsProps) {
   }
 
   return <div aria-label="Threads" className="space-y-2">
-    {failed && <SidebarListNotice lists={lists} retry={() => setReload(value => value + 1)} />}
+    {failed && <SidebarListNotice lists={lists} retry={() => refresh()} />}
     {pinned.length > 0 && <section aria-label="Pinned threads" className="space-y-0.5">
       <div className="flex items-center justify-between px-2 pb-0.5 pt-2">
         <h2 className="text-[11px] font-medium text-muted-foreground">Pinned</h2>

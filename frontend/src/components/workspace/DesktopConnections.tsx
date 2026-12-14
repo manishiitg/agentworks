@@ -65,6 +65,7 @@ import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { useChatStore } from '../../stores/useChatStore'
 import { useShallow } from 'zustand/react/shallow'
+import { takeTabPinCost, workTabPins } from '../../stores/workTabPins'
 import { isSharedProject, useMenuFilter } from './ProjectFilter'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 import { collectSidebarMenuProjects, isOpenSidebarProject } from './sidebarMenuProjects'
@@ -958,7 +959,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     window.addEventListener('archive-removed', refresh)
     return () => window.removeEventListener('archive-removed', refresh)
   }, [expanded, here, projectId])
-  useLiveRefetch(() => setReload(value => value + 1), { kinds: ['sessions', 'crew_panel'], project: projectId, fallbackMs: 60_000, minIntervalMs: 5_000, enabled: expanded && here })
+  useLiveRefetch(() => setReload(value => value + 1), { kinds: ['sessions', 'crew_panel'], project: projectId, ignoreUnscopedSessions: true, fallbackMs: 60_000, minIntervalMs: 5_000, enabled: expanded && here })
   useEffect(() => {
     if (!expanded) return
     let cancelled = false
@@ -1066,20 +1067,17 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
   const own = chats.filter(chat => chat.can_write !== false)
   const teammateChats = chats.filter(chat => chat.can_write === false)
   // Use the matching tab's latest server-confirmed preference when switching from the live list back to this one.
-  const openPins = useChatStore(useShallow(state => {
-    const result: Record<string, boolean | undefined> = {}
-    if (!here || own.length === 0) return result
-    const tabs = Object.values(state.chatTabs)
-    for (const chat of own) {
-      const tab = tabs.find(tab => matchesWorkConversation(tab, 'work', projectId, chat.conversation_key))
-      if (tab) result[chat.conversation_key] = tab.metadata?.agentProfileTabPinned
-    }
-    return result
-  }))
+  const openPins = useChatStore(useShallow(state => expanded && here && own.length
+    ? workTabPins(state.chatTabs, projectId, own.length) : undefined))
+  useEffect(() => {
+    if (!expanded || !here || !own.length) return
+    const detail = takeTabPinCost()
+    if (detail) reportClientEvent('project_menu_listed', { detail })
+  }, [expanded, here, projectId, selected, own.length])
   const orderedOwn = [...own.filter(chat => chat.is_default_agent), ...own.filter(chat => !chat.is_default_agent)]
   const source = sidebarAgentSource(selected && (remoteProjectConnection(projectId) ?? getRawActiveWorkspaceId()) === connectionId, here, liveProjectId === projectId, restoringTabs, chats.length > 0, restored)
   const live = source === 'live'
-  const { shown, hidden, closedAgents } = sidebarRows(orderedOwn, openPins, source, failed, restoredKeys)
+  const { shown, hidden, closedAgents } = sidebarRows(orderedOwn, openPins ?? {}, source, failed, restoredKeys)
   const preferences = { account, connection: connectionId }
   useEffect(() => {
     if (expanded) reportClientEvent('project_menu_listed', {
