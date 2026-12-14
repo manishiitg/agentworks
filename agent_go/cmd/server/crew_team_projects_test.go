@@ -259,6 +259,15 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
+	// One agent has one Team / Private value, saved on the online project's own record (live 14 Dec, PLAT-746-2191:
+	// a Team copy said Team while the project said Private). Without a row there it reads as it starts: Private.
+	if crewTeamReachRow(team, "ann", row) {
+		t.Fatal("a Team copy's Team value shared an online agent its project never shared")
+	}
+	srvID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000002"
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "srv", OwnerID: "bob", Agents: map[string]crewTeamRegisteredAgent{srvID: {ID: srvID, OwnerID: "bob", Tab: "t1", ChatKey: row.ChatKey, Name: "Builder", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()}}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name, viewer string
 		change       func(*crewTeam)
@@ -367,9 +376,12 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if _, err := api.sendAgentTeamRequest(t.Context(), "ann", caller, "person:owner", "Request", "", nil); err == nil || !strings.Contains(err.Error(), "only ask its own person") {
 		t.Fatalf("expected private agent refusal, got %v", err)
 	}
-	sender.InTeam = true
-	joined.Agents[ownID] = sender
-	if err := writeCrewTeamAgentFixture(joined); err != nil {
+	// Sharing it is saved once, on the online project's own record (PLAT-746-2191), not on the Team's copy.
+	annSrvID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000003"
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "srv", OwnerID: "bob", Agents: map[string]crewTeamRegisteredAgent{
+		srvID:    {ID: srvID, OwnerID: "bob", Tab: "t1", ChatKey: row.ChatKey, Name: "Builder", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()},
+		annSrvID: {ID: annSrvID, OwnerID: "ann", Tab: "t2", ChatKey: sender.ChatKey, Name: "Helper", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()},
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	joined, _, endpoint, err = api.agentTeamOfCaller(t.Context(), "ann", caller)
