@@ -83,14 +83,14 @@ class NightlyReportUnitTests(unittest.TestCase):
         pkg = "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server"
         other_pkg = "github.com/manishiitg/coding-agent-loop/agent_go/pkg/broken"
         events = [
-            json.dumps({"Action": "pass", "Package": pkg, "Test": "TestHealthy"}),
+            json.dumps({"Action": "pass", "Package": pkg, "Test": "TestHealthy", "Elapsed": 0.4}),
             json.dumps({"Action": "skip", "Package": pkg, "Test": "TestSkipped"}),
             json.dumps({"Action": "output", "Package": pkg, "Test": "TestGroup/caseA", "Output": "    foo_test.go:42: want 1, got 2\n"}),
             json.dumps({"Action": "fail", "Package": pkg, "Test": "TestGroup/caseA"}),
-            json.dumps({"Action": "fail", "Package": pkg, "Test": "TestGroup"}),
+            json.dumps({"Action": "fail", "Package": pkg, "Test": "TestGroup", "Elapsed": 12.5}),
             json.dumps({"Action": "output", "Package": pkg, "Test": "TestCrewOwnerTabsShareViewsKeepControlAndDeliverMessages", "Output": "    crew_owner_tabs_test.go:121: Main isn't ready\n"}),
             json.dumps({"Action": "fail", "Package": pkg, "Test": "TestCrewOwnerTabsShareViewsKeepControlAndDeliverMessages"}),
-            json.dumps({"Action": "fail", "Package": pkg}),
+            json.dumps({"Action": "fail", "Package": pkg, "Elapsed": 20.0}),
             json.dumps({"Action": "build-output", "ImportPath": other_pkg, "Output": "pkg/broken/x.go:10: undefined: nope\n"}),
             json.dumps({"Action": "build-fail", "ImportPath": other_pkg}),
         ]
@@ -113,6 +113,10 @@ class NightlyReportUnitTests(unittest.TestCase):
         )
         self.assertIn("foo_test.go:42", parsed["failures"]["cmd/server::TestGroup/caseA"]["snippet"])
         self.assertIn("undefined: nope", parsed["failures"]["pkg/broken::(package)"]["snippet"])
+        # #7986: the slowest top-level tests and package wall time are kept every run.
+        self.assertEqual([(t["test"], t["seconds"]) for t in parsed["slowest_tests"]], [("TestGroup", 12.5), ("TestHealthy", 0.4)])
+        self.assertEqual(parsed["tests_seconds_total"], 12.9)
+        self.assertEqual(parsed["package_seconds"], {"cmd/server": 20.0})
 
     def test_diff_and_comment_report_only_new_failures(self):
         run1 = {
