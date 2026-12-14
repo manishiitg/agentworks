@@ -1,6 +1,7 @@
 package clisandbox
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,6 +95,11 @@ type credentialFile struct {
 	Rel    string
 	EnvKey string
 	Sub    string
+	// Copy isolates the credential inside the confined home instead of symlinking
+	// to the account home. Required for Cursor SDK auth.json: @cursor/sdk runs
+	// chmod 0600/0700 on every read as the file owner, which resets Linux POSIX
+	// ACL masks to --- and locks slot processes out with EACCES ("Invalid User API Key").
+	Copy bool
 }
 
 // credentialFiles are the only part of the account (or server) home a
@@ -104,7 +110,7 @@ var credentialFiles = map[string][]credentialFile{
 	"cursor-cli": {
 		{Rel: ".config/cursor/auth.json", EnvKey: "XDG_CONFIG_HOME", Sub: "cursor/auth.json"},
 		{Rel: ".cursor/cli-config.json"},
-		{Rel: ".cursor/sdk/auth.json"},
+		{Rel: ".cursor/sdk/auth.json", Copy: true},
 	},
 	"muse-cli": {{Rel: ".config/muse/auth.json", EnvKey: "XDG_CONFIG_HOME", Sub: "muse/auth.json"}},
 }
@@ -478,6 +484,35 @@ func linkCredentialFiles(policy *llmtypes.CLISecurityPolicy, home string) ([]str
 	for _, file := range credentialFiles[strings.TrimSpace(policy.Provider)] {
 		src := credentialSource(file, source, env)
 		dst := filepath.Join(home, file.Rel)
+		if file.Copy {
+			srcBytes, err := os.ReadFile(src)
+			if err != nil {
+				if os.IsNotExist(err) {
+					_ = os.Remove(dst)
+				}
+				continue
+			}
+			wantMode := slotfs.Mode(home, 0o600)
+			needsCopy := true
+			if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == wantMode {
+				if dstBytes, readErr := os.ReadFile(dst); readErr == nil && bytes.Equal(dstBytes, srcBytes) {
+					needsCopy = false
+				}
+			}
+			if needsCopy {
+				_ = os.Remove(dst)
+				if err := copyFileAtomic(src, dst, home); err != nil {
+					return nil, fmt.Errorf("copy CLI login into private home: %w", err)
+				}
+			}
+			if slot, ok := slotfs.SlotOf(home); ok {
+				if err := slotfs.ShareTree(home, filepath.Dir(dst)); err != nil {
+					return nil, fmt.Errorf("share copied CLI login with slot: %w", err)
+				}
+				log.Printf("[CLI_LOGIN] provider=%s slot=%s action=copy updated=%t", strings.TrimSpace(policy.Provider), slot, needsCopy)
+			}
+			continue
+		}
 		if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() {
 			if srcInfo, err := os.Stat(src); strings.TrimSpace(policy.Provider) != "claude-code" && (err != nil || info.ModTime().After(srcInfo.ModTime())) {
 				if err := copyFileAtomic(dst, src, home); err != nil {
