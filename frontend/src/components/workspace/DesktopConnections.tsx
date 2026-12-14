@@ -1,4 +1,5 @@
-import { sidebarAgentSource } from './sidebarAgentSource'
+import { useAuthStore } from '../../stores/useAuthStore'
+import { sidebarAgentSource, sidebarRows, sidebarTabScope, useRestoredSidebarTabs } from './sidebarAgentSource'
 import { SSHMachineBadge } from '../SSHMachineBadge'
 import { requestSidebarProjectAction, type SidebarProjectAction } from '../../products/work/sidebarProjectActions'
 import { listProjectSideChats, projectChatCreated, withCreatedChats, type ProjectChatCreated } from '../../products/work/sideChatListCache'
@@ -912,7 +913,11 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
   const chats = isChatIdentityCurrent(loadedChats.identity) ? loadedChats.chats : []
   const liveProjectId = useCrewAgentsStore(state => state.projectId)
   const restoringTabs = useCrewAgentsStore(state => state.restoringTabs)
-  const [error, setError] = useState(false)
+  const [failed, setError] = useState(false)
+  const userId = useAuthStore(state => state.user?.id ?? 'local')
+  const tabScope = sidebarTabScope(connectionId, userId, 'work', projectId)
+  const restoredKeys = useRestoredSidebarTabs(state => state.get(tabScope))
+  const restored = !!restoredKeys
   const activity = useConnectedWorkStore(state => isChatIdentityCurrent(state.identity) ? state.activity[connectionId]?.sessions : undefined)
   // The active-session cache is already refreshed for the current connection, including outside the desktop app.
   // Keep observing it while collapsed; no need to open/load the project's chat list to know it is working.
@@ -954,8 +959,9 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
     }
     window.addEventListener(projectChatCreated, onCreated)
     const stopOnRefusal = (status?: number) => {
-      if ((status === 401 || status === 403 || status === 404 || status === 422) && timer !== undefined) {
-        window.clearInterval(timer)
+      if (status === 401 || status === 403 || status === 404 || status === 422) {
+        setLoadedChats({ identity, chats: [] })
+        if (timer !== undefined) window.clearInterval(timer)
         timer = undefined
       }
     }
@@ -970,8 +976,7 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
           const base = connectionId === 'local' ? getLocalApiBaseUrl() : `${getDesktopApiBaseUrl()}/api/connections/${connectionId}`
           const response = await fetch(`${base}/api/agent-profiles/work/side-chats?project_id=${encodeURIComponent(projectId)}&with_default=1`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` }, signal: AbortSignal.timeout(15000) })
           if (!response.ok) {
-            stopOnRefusal(response.status)
-            throw new Error('Chats unavailable')
+            throw Object.assign(new Error('Chats unavailable'), { status: response.status })
           }
           result = await response.json()
         }
@@ -996,8 +1001,9 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
       } catch (cause) {
         const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
           ?? (cause as { status?: number } | null | undefined)?.status
+        if (cancelled || generation !== read || !isChatIdentityCurrent(identity)) return
         stopOnRefusal(status)
-        if (!cancelled && isChatIdentityCurrent(identity)) setError(true)
+        setError(true)
       }
     }
     void load()
@@ -1064,21 +1070,18 @@ function ExpandableCrew({ projectId, connectionId, macCopy, selected, initialOpe
     }
     return result
   }))
-  const openKeys = new Set(Object.keys(openPins))
   const orderedOwn = [...own.filter(chat => chat.is_default_agent), ...own.filter(chat => !chat.is_default_agent)]
-  const isHidden = (chat: AgentProfileSideChat) => chat.pinned === false || openPins[chat.conversation_key] === false
-  const visible = orderedOwn.filter(chat => !isHidden(chat))
-  const hidden = orderedOwn.filter(isHidden)
-  const source = sidebarAgentSource(selected, here, liveProjectId === projectId, restoringTabs, chats.length > 0)
+  const source = sidebarAgentSource(selected, here, liveProjectId === projectId, restoringTabs, chats.length > 0, restored)
   const live = source === 'live'
-  const shown = source === 'by-tab' ? visible.filter(chat => openKeys.has(chat.conversation_key)) : visible
-  const closedAgents = source === 'by-tab' ? visible.filter(chat => !openKeys.has(chat.conversation_key)) : []
+  const { shown, hidden, closedAgents, error } = sidebarRows(orderedOwn, openPins, source, failed, restoredKeys)
   const hiddenExpansion = useState(false)
   useEffect(() => {
-    if (selected && expanded) reportClientEvent('project_menu_listed', {
-      project: projectId, detail: `agent_source=${source},here=${Number(here)},listed=${chats.length}`,
+    if (expanded) reportClientEvent('project_menu_listed', {
+      project: projectId,
+      // The server accepts 64 characters. Even two 10-digit array lengths fit.
+      detail: `agent_source=${source},h=${Number(here)},s=${Number(!!selected)},r=${Number(restored)},f=${Number(failed)},l=${chats.length},c=${closedAgents.length}`,
     })
-  }, [selected, expanded, source, projectId, here, chats.length])
+  }, [selected, expanded, source, projectId, here, restored, failed, chats.length, closedAgents.length])
   const toLoadedRow = (chat: AgentProfileSideChat, sidebarHidden: boolean, sidebarOrder: number): CrewAgentRow => ({
     tabId: chat.conversation_key,
     key: chat.conversation_key,

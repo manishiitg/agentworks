@@ -1,3 +1,4 @@
+import { markSidebarTabsRestored, sidebarTabScope } from '../../components/workspace/sidebarAgentSource'
 import { ProjectAgentChat } from './ProjectAgents'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
@@ -921,8 +922,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const userId = useAuthStore(state => state.user?.id ?? 'local')
   const workspaceId = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const listCacheKey = JSON.stringify([workspaceId, userId, profileId, projectId])
-  // A warm list can precede its tabs. Only the first completed reconciliation
-  // for this account/connection/project can distinguish missing tabs from closed ones.
+  const tabScope = sidebarTabScope(projectSession.connectionId || remoteProjectConnection(projectId) || workspaceId, userId, profileId, projectId)
+  // A warm list can precede its tabs. Only keys from the last completed
+  // reconciliation can be classified as closed while this project is inactive.
   const [restoredList, setRestoredList] = useState<string | null>(null)
   const [listed, setListed] = useState<AgentProfileSideChat[] | null>(() => {
     ensureCurrentWorkAgentCaches()
@@ -1228,6 +1230,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         if (cancelled || !isChatIdentityCurrent(identity)) return
         setListed(listed)
         setRestoredList(listCacheKey)
+        markSidebarTabsRestored(tabScope, listed.map(chat => chat.conversation_key))
         const currentState = useChatStore.getState()
         const active = currentState.activeTabId ? currentState.chatTabs[currentState.activeTabId] : undefined
         const destination = currentProductRoute()
@@ -1328,7 +1331,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('popstate', onHistory)
     }
-  }, [allowSideChats, canonicalTabId, profileId, projectId, projectSession, listCacheKey])
+  }, [allowSideChats, canonicalTabId, profileId, projectId, projectSession, listCacheKey, tabScope])
   // An agent here that saved its name or purpose (set_my_agent_identity): list again so every place shows it now.
   const watchedSessions = [canonicalSessionId, ...(listed || []).map(chat => chat.session_id)].filter((id): id is string => !!id).join(' ')
   useEffect(() => {
