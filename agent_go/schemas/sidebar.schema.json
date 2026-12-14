@@ -629,6 +629,32 @@
       ],
       "type": "object"
     },
+    "TeamForkOffer": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "self_fork": {
+          "type": "boolean"
+        },
+        "sender_id": {
+          "type": "string"
+        },
+        "sender_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sender_id",
+        "agent_name"
+      ],
+      "type": "object"
+    },
     "TeamLiveAgent": {
       "additionalProperties": false,
       "properties": {
@@ -821,6 +847,12 @@
         },
         "connection": {
           "type": "string"
+        },
+        "fork_offers": {
+          "items": {
+            "$ref": "#/$defs/TeamForkOffer"
+          },
+          "type": "array"
         },
         "idle": {
           "items": {

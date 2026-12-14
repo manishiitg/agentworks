@@ -249,3 +249,19 @@ it('uses 15s minIntervalMs while closed, switches to 5s when open, and deduplica
  }finally{await act(async()=>root2.unmount());host2.remove()}
 })
 
+// #8148: a copy of a chat sent to you pops up wherever you are (not only inside its project), and Open it downloads it
+// to this Mac and opens the project.
+it('pops up a received chat copy anywhere and opens it on this Mac',async()=>{
+ f.request.mockResolvedValueOnce({id:'job-1',stage:'download'})
+ f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'srv-crew',local_project_id:'mac-crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[],needs:[],fork_offers:[{id:'fork-1',sender_id:'priya',sender_name:'Priya',agent_name:'Cart fix'}]}]}]}})
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
+ try{
+  await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
+  const toast=document.querySelector('[aria-label="Chat copy"]')!
+  expect(toast.textContent).toContain('Priya sent you Cart fix')
+  await act(async()=>{[...toast.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Open it')!.click();await Promise.resolve()})
+  expect(f.request).toHaveBeenCalledWith({project:'mac-crew'},'/agent-fork-local?async=1','POST',{operation:'accept',fork_id:'fork-1',name:'Cart fix'})
+  expect(f.openProject).toHaveBeenCalledWith('crew','mac-crew')
+  expect(document.querySelector('[aria-label="Chat copy"]')).toBeNull()
+ }finally{await act(async()=>root.unmount());host.remove()}
+})

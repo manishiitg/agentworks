@@ -146,6 +146,7 @@ export interface SidebarMacInfo {
 export interface TeamLiveView {
   agents: TeamLiveAgent[];
   connection?: string;
+  fork_offers?: TeamForkOffer[];
   idle: TeamLiveAgent[];
   local_project_id?: string;
   name: string;
@@ -227,6 +228,13 @@ export interface TeamPairState {
 export interface TeamAudiencePerson {
   name: string;
   user_id: string;
+}
+export interface TeamForkOffer {
+  agent_name: string;
+  id: string;
+  self_fork?: boolean;
+  sender_id: string;
+  sender_name?: string;
 }
 export interface TeamNeed {
   agent: string;

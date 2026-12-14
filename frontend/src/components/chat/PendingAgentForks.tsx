@@ -12,8 +12,6 @@ type ForkJob = { id: string; fork_id?: string; name: string; stage: string; line
 
 // Shown in the header and the Team menu at once: a finished accept is announced once, not per place.
 const announced = new Set<string>()
-// Each new copy pops up once, bottom right, like a Pair request (owner, 14 Dec: the Agent copies row alone was easy to miss).
-const toasted = new Set<string>()
 const running = (job: ForkJob) => job.stage !== 'done' && job.stage !== 'failed'
 
 /** No surface-owned transfer state: offers are the server's pending records and progress is the Mac's own fork jobs
@@ -24,7 +22,6 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
   const [highlighted, setHighlighted] = useState(false)
-  const [toast, setToast] = useState<ForkOffer | null>(null)
   const { dialogRef, minimizing, minimizeStyle, minimize, reset: resetMinimize } = useForkDialogMinimize(() => setOpen(false))
   const target = state.target
   const local = target?.localProject
@@ -66,11 +63,6 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
       if (timer !== null) window.clearTimeout(timer)
     }
   }, [readJobs])
-  useEffect(() => {
-    const fresh = offers.find(offer => !toasted.has(offer.id))
-    for (const offer of offers) toasted.add(offer.id)
-    setToast(current => fresh || (current && offers.some(offer => offer.id === current.id) ? current : null))
-  }, [offers])
   const busy = jobs.some(running)
   const dismiss = useCallback(() => {
     if (busy) minimize()
@@ -140,20 +132,8 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
   if (!offers.length && !active.length) return null
   const percent = active.length ? Math.round(active.reduce((sum, job) => sum + job.percent, 0) / active.length) : 0
   const detail = active.length ? `Copying · ${percent}%` : `${offers.length} ready`
-  const toastSender = toast ? state.view?.people.find(person => person.user_id === toast.sender_id)?.name || 'A teammate' : ''
-  const forkToast = toast && place === 'menu' && createPortal(<div role="status" aria-label="Chat copy" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-primary/40 bg-popover p-3 shadow-xl">
-    <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-    <div className="min-w-0 flex-1">
-      <p className="truncate text-xs font-semibold text-foreground">{toast.self_fork ? `Your copy of ${toast.agent.name} is ready` : `${toastSender} sent you ${toast.agent.name}`}</p>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">A copy of their chat, with its history, for you to continue.</p>
-      <div className="mt-2 flex items-center gap-1.5">
-        <button type="button" onClick={() => { const offer = toast; setToast(null); void accept(offer) }} className="rounded-md border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20">Open it</button>
-        <button type="button" onClick={() => setToast(null)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Not now</button>
-      </div>
-    </div>
-  </div>, document.body)
+  // The pop-up for a new copy is the Team monitor's, shown wherever you are (#8148).
   return <>
-    {forkToast}
     {place === 'menu'
       ? <div data-agent-copies-anchor="menu" className={`rounded-md transition-all duration-300 ${highlighted ? 'bg-primary/15 ring-2 ring-primary/60' : ''}`}>
         <WorkspaceContextRow icon={GitFork} detail={<span className={active.length ? 'text-primary' : ''}>{detail}</span>} onClick={() => setOpen(true)}>Agent copies</WorkspaceContextRow>

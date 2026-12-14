@@ -10,7 +10,7 @@ import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { CodingCliIcon, CodingCliIcons, UsedAppChips } from '../chat/CodingCliIcon'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Users } from 'lucide-react'
+import { GitFork, Users } from 'lucide-react'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useAppStore } from '../../stores/useAppStore'
@@ -23,7 +23,8 @@ import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openSidebarProject } from './SidebarServerGroup'
 import { openCrewAccess } from '../../products/work/MacSharedAgents'
 import type { TeamLiveView, TeamMonitorWork } from './TeamLiveAgents'
-import type { TeamAdminPerson, TeamMonitorResponse } from '../../generated/team'
+import type { TeamAdminPerson, TeamForkOffer, TeamMonitorResponse } from '../../generated/team'
+import { actOnAgentFork } from '../chat/agentForkApi'
 import { nowLine, type TeamOverview, type TeamOverviewPerson } from '../../products/work/TeamOverview'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
@@ -40,7 +41,7 @@ type Face = AvatarFields & { connection?: string; key: string; name: string; net
 
 
 type Member=AvatarFields&{name:string;connection?:string;faceKey?:string}
-type MonitorTeam={members:Map<string,Member>;overview?:TeamOverview;work?:TeamMonitorWork;key:string;name:string;network:string;networkId:string;faces:Face[];rows:Row[];needs:TeamNeed[];pairRequests:TeamPairRequest[];target:TeamTarget;open:()=>void}
+type MonitorTeam={members:Map<string,Member>;overview?:TeamOverview;work?:TeamMonitorWork;key:string;name:string;network:string;networkId:string;faces:Face[];rows:Row[];needs:TeamNeed[];pairRequests:TeamPairRequest[];forkOffers:TeamForkOffer[];localProjectId?:string;target:TeamTarget;open:()=>void}
 const workingRow=(row:Row)=>row.activity==='running'||row.activity==='waiting'
 const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||0
 
@@ -135,6 +136,9 @@ export function TeamMonitor() {
  const {sources,notice,people,summary,loading}=useTeamCrews('day',open&&view==='company',{minIntervalMs:open?5000:15000,open})
  const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
+ // A copy of a chat sent to you pops up here wherever you are, like a Pair request (#8148).
+ const [forkToast,setForkToast]=useState<{key:string;team:MonitorTeam;offer:TeamForkOffer}|null>(null),[openedForkKeys,setOpenedForkKeys]=useState<Set<string>>(()=>new Set())
+ const seenForkKeysRef=useRef<Set<string>|null>(null)
  const [answeringPairReqKeys,setAnsweringPairReqKeys]=useState<Set<string>>(()=>new Set()),[answeredPairReqKeys,setAnsweredPairReqKeys]=useState<Set<string>>(()=>new Set())
  // Pairs you clicked Join on here, hidden from the top bar until the server's pair.joined arrives (display only).
  const [acceptedPairKeys,setAcceptedPairKeys]=useState<Set<string>>(()=>new Set())
@@ -177,7 +181,7 @@ export function TeamMonitor() {
    }
    const members=new Map<string,Member>()
    for(const p of live.people||[])if(!members.has(p.user_id))members.set(p.user_id,{...p,connection:source.connectionId,faceKey:p.you?undefined:personKey(p.user_id,p.device)})
-   found.set(key,{members,overview:live.overview,work:live.work,key,name:live.name||crew.name,network,networkId,faces:[...faces.values()],rows,needs:live.needs||[],pairRequests:(live.pair_requests||[]).filter(req=>req.status==='pending'),target:{project:live.project_id||crew.id,connection:live.connection||source.connectionId},open:()=>openCrewTeam(source.connectionId,crew.id)})
+   found.set(key,{members,overview:live.overview,work:live.work,key,name:live.name||crew.name,network,networkId,faces:[...faces.values()],rows,needs:live.needs||[],pairRequests:(live.pair_requests||[]).filter(req=>req.status==='pending'),forkOffers:live.fork_offers||[],localProjectId:live.local_project_id,target:{project:live.project_id||crew.id,connection:live.connection||source.connectionId},open:()=>openCrewTeam(source.connectionId,crew.id)})
   }
   return [...found.values()].sort((a,b)=>Number((b.work?.working||0)>0)-Number((a.work?.working||0)>0)||newestTime(b)-newestTime(a)||a.name.localeCompare(b.name))
  },[sources,revision])
@@ -245,6 +249,8 @@ export function TeamMonitor() {
  const needs=useMemo(()=>teams.flatMap(team=>team.needs.map(need=>({team,need}))),[teams])
  const pairReqs=teams.flatMap(team=>team.pairRequests.map(req=>({key:`${team.key}:${req.id}`,team,req}))).filter(entry=>!answeredPairReqKeys.has(entry.key))
  const pairReqSig=pairReqs.map(entry=>entry.key).join('|')
+ const forkOffers=teams.flatMap(team=>team.forkOffers.map(offer=>({key:`${team.key}:${offer.id}`,team,offer}))).filter(entry=>!openedForkKeys.has(entry.key))
+ const forkSig=forkOffers.map(entry=>entry.key).join('|')
  const multi=new Set(teams.map(team=>team.networkId)).size>1
  const needsInput=needs.length+pairReqs.length
  const hasOwn=mine.working>0||mine.needsInput>0
@@ -263,7 +269,7 @@ export function TeamMonitor() {
  const needsTray=<NeedsYouTray teamNeeds={ownTeamNeeds} open={needsOpen} onToggle={toggleNeeds} onClose={closeNeeds}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
- useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setAcceptedPairKeys(new Set());setAnsweredPairReqKeys(new Set())},[viewerId])
+ useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setAcceptedPairKeys(new Set());setAnsweredPairReqKeys(new Set());seenForkKeysRef.current=null;setForkToast(null);setOpenedForkKeys(new Set())},[viewerId])
  useEffect(()=>{
   if(loading)return
   // Track seen sessions against all rawPairRows (keyed by started_at) so an active or already-joined session
@@ -280,6 +286,36 @@ export function TeamMonitor() {
   for(const entry of pairReqs)seenPairReqKeysRef.current.add(entry.key)
   setPairReqToast(current=>fresh||(current&&pairReqs.some(entry=>entry.key===current.key)?current:null))
  },[loading,pairReqSig]) // eslint-disable-line react-hooks/exhaustive-deps
+ // Copies already waiting when the app starts pop up too: unlike a Pair, a copy waits for you (it's in Agent copies).
+ useEffect(()=>{
+  if(loading)return
+  seenForkKeysRef.current??=new Set()
+  const fresh=forkOffers.find(entry=>!seenForkKeysRef.current!.has(entry.key))
+  for(const entry of forkOffers)seenForkKeysRef.current.add(entry.key)
+  setForkToast(current=>fresh||(current&&forkOffers.some(entry=>entry.key===current.key)?current:null))
+ },[loading,forkSig]) // eslint-disable-line react-hooks/exhaustive-deps
+ // Open it: a Mac project downloads the copy as a job (its progress shows in that project's Agent copies); online, the
+ // server adds it at once. Either way the project opens so the copy is in front of you.
+ const openFork=async(entry:{key:string;team:MonitorTeam;offer:TeamForkOffer})=>{
+  setForkToast(null)
+  setOpenedForkKeys(current=>new Set(current).add(entry.key))
+  const local=entry.team.localProjectId
+  try{
+   if(local){
+    await actOnAgentFork({project:local,localProject:local},'accept',{fork_id:entry.offer.id,name:entry.offer.agent_name},true)
+    window.dispatchEvent(new Event('agentworks:fork-started'))
+    openSidebarProject('crew',local)
+   }else{
+    await actOnAgentFork(entry.team.target,'accept',{fork_id:entry.offer.id,name:entry.offer.agent_name})
+    useChatStore.getState?.()?.addToast?.(`${entry.offer.agent_name} was added to your project's agent list.`,'success')
+    entry.team.open()
+   }
+   window.dispatchEvent(new Event('agentworks:team-updated'))
+  }catch(cause){
+   setOpenedForkKeys(current=>{const next=new Set(current);next.delete(entry.key);return next})
+   useChatStore.getState?.()?.addToast?.(teamError(cause),'error')
+  }
+ }
  useEffect(()=>{
   if(!open&&!ownOpen&&!pairOpen)return
   const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false);if(pairOpen&&!pairBtnRef.current?.contains(target)&&!pairPanelRef.current?.contains(target))setPairOpen(false)}
@@ -444,9 +480,20 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
+ const forkOfferToast=!pairToast&&!pairReqToast&&forkToast&&createPortal(<div role="status" aria-label="Chat copy" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-primary/40 bg-popover p-3 shadow-xl">
+  <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+  <div className="min-w-0 flex-1">
+   <p className="truncate text-xs font-semibold text-foreground">{forkToast.offer.self_fork?`Your copy of ${forkToast.offer.agent_name} is ready`:`${forkToast.offer.sender_name||'A teammate'} sent you ${forkToast.offer.agent_name}`}</p>
+   <p className="mt-0.5 truncate text-[11px] text-muted-foreground">A copy of their chat, with its history · {forkToast.team.name}</p>
+   <div className="mt-2 flex items-center gap-1.5">
+    <button type="button" onClick={()=>void openFork(forkToast)} className="rounded-md border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20">Open it</button>
+    <button type="button" onClick={()=>setForkToast(null)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Not now</button>
+   </div>
+  </div>
+ </div>,document.body)
  if(!notice&&!teams.length&&!hasCompany)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{pairRequestToast}
+  {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{pairRequestToast}{forkOfferToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. Users can also hide this pill and use Company › Teams (owner, 6 Dec). */}
   {showInHeader&&<button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>}
   {showInHeader&&open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">

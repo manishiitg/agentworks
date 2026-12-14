@@ -190,11 +190,18 @@ func cancelCrewAgentFork(team crewTeam, offer crewAgentFork, person string, now 
 // Used by every pending-fork surface. Expiry cleanup also runs on the
 // server maintenance tick, so unattended private uploads do not live forever.
 func listCrewAgentForks(project, person string, now time.Time) ([]crewAgentFork, error) {
-	out := []crewAgentFork{}
 	team, err := readCrewTeam(project)
 	if err != nil {
-		return out, err
+		return []crewAgentFork{}, err
 	}
+	return listCrewAgentForksOf(team, person, now)
+}
+
+// listCrewAgentForksOf lists with a Team record the caller already read (the Team monitor, #8148), so a poll with no
+// pending copies costs one folder read and no second Team read.
+func listCrewAgentForksOf(team crewTeam, person string, now time.Time) ([]crewAgentFork, error) {
+	out := []crewAgentFork{}
+	project := team.ProjectID
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return out, err
