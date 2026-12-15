@@ -492,7 +492,8 @@ func crewTeamSendingAgent(ctx context.Context, project, person, chatKey string) 
 			continue
 		}
 		for _, a := range p.Agents {
-			if a.InTeam && (a.ChatKey == chatKey || crewTeamNativeChatKey(project, person, a) == chatKey || crewTeamDefaultAgentWithKey(t, person, chatKey, defaultKey) && crewTeamDefaultAgentWithKey(t, person, a.ChatKey, defaultKey)) {
+			macMatch := (strings.EqualFold(strings.TrimSpace(a.Place), "mac") || crewTeamAgentOnMac(t, person)) && a.Tab != "" && macSharedAgentChatKey(project, a.Tab) == chatKey
+			if a.InTeam && (a.ChatKey == chatKey || crewTeamNativeChatKey(project, person, a) == chatKey || macMatch || crewTeamDefaultAgentWithKey(t, person, chatKey, defaultKey) && crewTeamDefaultAgentWithKey(t, person, a.ChatKey, defaultKey)) {
 				return a, nil
 			}
 		}
@@ -519,11 +520,20 @@ func resolveTeamMessageEndpoint(ctx context.Context, endpoint agentMessageEndpoi
 	}
 	endpoint.ChatKey = crewTeamNativeChatKey(endpoint.ID, owner, a)
 	route := "server"
+	place := strings.TrimSpace(a.Place)
 	if crewRelayTwin(endpoint.ID) && owner == ownerOfCrewProjectID(endpoint.ID) {
 		route = "owner_mac"
-	} else if a.Place == "mac" {
+	} else if strings.EqualFold(place, "mac") {
 		route = "member_mac"
-	} else {
+	} else if place == "" && a.Tab != "" {
+		prefix := endpoint.ID + codeChatSideMarker
+		if strings.HasPrefix(a.ChatKey, prefix+"root-") || strings.HasPrefix(a.ChatKey, prefix+"mac-") {
+			if _, hasMac := crewMacPairForTeam(owner, t); hasMac {
+				route = "member_mac"
+			}
+		}
+	}
+	if route == "server" {
 		endpoint.Session = a.sessionID
 	}
 	return endpoint, route, nil
