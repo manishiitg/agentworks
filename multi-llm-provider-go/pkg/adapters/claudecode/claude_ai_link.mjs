@@ -211,6 +211,10 @@ async function main() {
     scheduleRefresh(creds.expires_in);
     persist();
     if (start.metadata) handle.reportMetadata(start.metadata);
+    // A resumed session keeps the title it was created with: send the chat's current name (#8241).
+    if (why !== 'new' && start.title) {
+      handle.write({ type: 'system', subtype: 'session_title_changed', title: String(start.title).slice(0, 80), uuid: crypto.randomUUID(), session_id: '' });
+    }
     while (outbox.length) deliver(outbox.shift());
   };
 

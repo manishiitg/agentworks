@@ -632,11 +632,18 @@ async function claudeAIStandby({ sdkEntry, statePath, cwd, title }) {
     }
   });
   process.stdin.on('end', () => void link.close('standby_stopped'));
-  process.stdin.resume();
+  createInterface({ input: process.stdin }).on('line', line => {
+    let request; try { request = JSON.parse(line); } catch { return; }
+    if (request.type === 'title') link.title(request.title);
+  });
   await link.start({ title, metadata: { dir: cwd } });
   link.state('idle');
   await done;
 }
+function claudeAITitleMessage(title) {
+  return { type: 'system', subtype: 'session_title_changed', title, uuid: randomUUID(), session_id: '' };
+}
+
 function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = false, deps = {} }) {
   const spawnHelper = deps.spawn || spawn, readToken = deps.readToken || (() => readClaudeAILoginToken(env)), bunPath = deps.bun ?? findBun(sdkEntry, env);
   const log = (event, fields = {}) => emitLog({ event, ...fields });
@@ -725,6 +732,13 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = 
       write({ type: 'write', message: out });
     },
     metadata(meta) { if (meta && typeof meta === 'object') write({ type: 'metadata', metadata: meta }); },
+    // The chat was renamed in AgentWorks: claude.ai and the Claude app show the new name (#8241).
+    title(name) {
+      const clean = String(name || '').trim().slice(0, 80);
+      if (!clean || !started) return;
+      write({ type: 'write', message: claudeAITitleMessage(clean) });
+      log('title_sent', { chars: clean.length });
+    },
     state(state) { if (state !== lastState) { lastState = state; write({ type: 'state', state }); } },
     result() { write({ type: 'result' }); },
     ask(requestId, toolName, input, toolUseId) { pendingAsks.add(requestId); write({ type: 'permission', request_id: requestId, tool_name: toolName, input, tool_use_id: toolUseId }); },
@@ -1119,14 +1133,18 @@ async function main() {
         else if (request.type === 'claude_ai_link') {
           if (request.enabled && request.state_path) {
             if (!link) link = makeLink(String(request.state_path));
+            let renamed = false;
             if (typeof request.title === 'string' && request.title.trim()) {
-              chatLinkTitle = request.title.trim().slice(0, 80);
+              const next = request.title.trim().slice(0, 80);
+              renamed = Boolean(chatLinkTitle) && next !== chatLinkTitle;
+              chatLinkTitle = next;
               lastLinkTitle = chatLinkTitle;
             }
             if (link) {
               const title = chatLinkTitle || lastLinkTitle || 'AgentWorks chat';
               void link.start({ title, metadata: linkMetadata(), model: turnSettings.model || initModel, history: linkHistory() });
               link.state(turnActive ? 'running' : 'idle');
+              if (renamed) link.title(chatLinkTitle);
             }
           } else if (link) {
             const closing = link;
