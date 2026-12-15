@@ -27,7 +27,7 @@ vi.mock('../../stores/useProductNavigationToolbarStore',()=>({useProductNavigati
 vi.mock('../../hooks/useWorkspaceViewTarget',()=>({setWorkspaceViewTarget:f.target}))
 vi.mock('./useCrewPanel',()=>({useCrewPanel:()=>({data:{sections:[{id:'connections',rows:[]}],details:{}},refresh:()=>{}})}))
 vi.mock('./ActivitySection',()=>({CrewActivitySection:({onNeedsCount}:any)=>{React.useEffect(()=>{onNeedsCount?.(f.needsCount)},[onNeedsCount,f.needsCount]);return null}}))
-vi.mock('./CrewTeamPanel',()=>({CrewTeamPanel:({panelView='live',onPanelView,collapsed}:any)=>{return collapsed?null:<section aria-label="Team pane">{panelView==='live'?<button onClick={()=>onPanelView('agents')}>All agents</button>:<><button onClick={()=>onPanelView('live')}>Back to Team</button><h2>All Team agents</h2></>}</section>}}))
+vi.mock('./CrewTeamPanel',()=>({CrewTeamPanel:({collapsed}:any)=>collapsed?null:<section aria-label="Team pane"/>}))
 vi.mock('./YourComputerPanel',()=>({cloudStateIcon:()=>BookOpen,useYourComputerSummary:()=>undefined,useCrewLivesOnMac:()=>false,useCrewAsking:()=>[],openCrewAccess:()=>{},openCrewAskThread:()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,useChatTeam:()=>({state:f.team}),teamRequest:async()=>({agents:{},manage:false}),teamAgentForTab:()=>undefined,agentSetupForTab:()=>f.agentSetup}))
 vi.mock('../../components/chat/TerminalResume',()=>({continueInTerminal:()=>{}}))

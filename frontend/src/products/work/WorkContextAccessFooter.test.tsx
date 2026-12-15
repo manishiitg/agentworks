@@ -48,7 +48,6 @@ describe('WorkContextAccessFooter hook order', () => {
       onOpen: vi.fn(),
       onSelectPerson: vi.fn(),
       onToggleTeamCollapsed: vi.fn(),
-      onOpenTeamPane: vi.fn(),
       onHideTeam: vi.fn(),
     }
 

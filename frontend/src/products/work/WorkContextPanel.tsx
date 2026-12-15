@@ -24,11 +24,9 @@ import { findAdmittedCrewMenuItem, isSameRightPanelScope, navigateCrewMenuItem }
 import type { ProductPanel } from '../productPanels'
 import { isLocalDeployment } from '../productSurfaceConfig'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
-import type { TeamPanelView } from './TeamPanel'
 import { openCrewWorkflow } from './workflowRunNavigation'
 import { openWorkspacePaneChatWithDraft, sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { useTeamTab } from './teamApi'
-import { CrewTeamPanel } from './CrewTeamPanel'
 import { CrewActivitySection } from './ActivitySection'
 import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage } from './ProjectActivityRows'
 import { openProjectTasksItem } from './ProjectTasksPage'
@@ -102,15 +100,12 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
 
   const [needs, setNeeds] = useState<{ key: string; count: number }>()
   const onNeedsCount = useCallback((count: number) => setNeeds(current => current?.key === collapseKey && current.count === count ? current : { key: collapseKey, count }), [collapseKey])
-  const [teamPane, setTeamPane] = useState<{ scope: string; view: TeamPanelView; agent?: string }>()
-  const teamView = teamPane?.scope === teamScope ? teamPane.view : 'live'
   const [teamPerson, setTeamPerson] = useState<{ scope: string; id?: string }>()
   const selectedPerson = teamPerson?.scope === teamScope ? teamPerson.id : undefined
   const selectPerson = (id?: string) => {
     console.info('[TEAM_VIEW]', { project: mainProjectId, event: 'person_selected', person: id || '', outcome: id ? 'opened' : 'closed' })
     saveCollapsed(false)
     setTeamPerson({ scope: teamScope, id })
-    setTeamPane({ scope: teamScope, view: 'live' })
   }
   // The Ask view names its agent here, so the panel that shows it (the card, not the menu row) knows which one (#3084).
   // Handle both a visible sidebar and one mounted after the chat action.
@@ -125,8 +120,6 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
     window.addEventListener('agentworks:open-crew-access', openSetup)
     return () => window.removeEventListener('agentworks:open-crew-access', openSetup)
   }, [panelVisible, mainProjectId, teamState.view?.team.on, collapseKey, teamScope]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const openTeamPane = (view: TeamPanelView, agent?: string) => setTeamPane({ scope: teamScope, view, agent })
 
   const section = (id: string) => data?.sections.find(item => item.id === id)
   const access = (ownMain ? data : mainPanel.data)?.sections.find(item => item.id === 'access')?.access
@@ -292,8 +285,6 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
     />
   }
 
-  if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={mainProjectId} scope={teamScope} team={teamState} panelView={teamView} onPanelView={openTeamPane}/></WorkspaceContextCard>
-
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
   const actionsStorageKey = JSON.stringify(['agentworks.actions-panel', server || 'local', user?.id || 'pending', workspacePath])
   const changes = reviewSessionId && allowed('files') ? <ChatChangesRow
@@ -448,8 +439,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
       onOpen={open}
       onPlugins={byId.has('memory:skills') ? () => openID('memory:skills') : undefined}
       onSelectPerson={selectPerson}
-      onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope: teamScope }); setTeamPane({ scope: teamScope, view: 'live' }) }}
-      onOpenTeamPane={openTeamPane}
+      onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope: teamScope }) }}
       onHideTeam={() => { hideTeam(); addToast('Team hidden. Start one any time from Connections.', 'info') }}
     />
 

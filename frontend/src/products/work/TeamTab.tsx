@@ -273,13 +273,13 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             teams={[{ name: teamName, people: view.people.filter(p => p.note !== 'invited') }]} isShared={tab => teamCanReadChat(state, tab)} sharedWith={team.name} />
           {!team.on && view.panel_kind !== 'online_team' ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />
             : inline ? inline.roster(catchUp, peopleList)
-            : <CrewTeamPanel inline scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onPanelView={() => setSection(undefined)} onCatchUp={catchUp} list={peopleList} />}
+            : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} />}
         </>}
         {current === 'people' && inline?.roster(catchUp, peopleList)}
         {current === 'people' && !inline && <>
           {/* One list (#7981): the roster with each person's role and menu, then the Teams and Add a person. */}
-          {!online && (team.on || view.panel_kind === 'online_team') ? <CrewTeamPanel inline scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
-              onPersonSelect={setPersonId} onPanelView={() => choose('people')} onCatchUp={catchUp} list={peopleList} />
+          {!online && (team.on || view.panel_kind === 'online_team') ? <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
+              onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} />
             : <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />}
           {/* The Live board ("Working now"); where company Teams are on the People list is the one place for members and
               the panel opens straight on it (#8127). */}
