@@ -74,7 +74,7 @@ func (api *StreamingAPI) handleAgentCard(w http.ResponseWriter, r *http.Request)
 		}
 		api.recordTeamShareNotice(session, who+" can now work in this chat")
 	}
-	card := crewAgentCard{OK: true}
+	card := crewAgentCard{OK: true, Purpose: tab.Identity.Purpose, Questions: append([]string{}, tab.Identity.Examples...)}
 	if in.Draft {
 		started := time.Now()
 		drafted, reason := api.draftAgentCard(r.Context(), user, session, tab)

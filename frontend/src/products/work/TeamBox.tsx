@@ -38,6 +38,40 @@ function CardText({ label, value }: { label: string; value: string }) {
   </div>
 }
 
+function PersonInstructions({ people, lines, busy, save }: {
+  people: { user_id: string; name: string }[]
+  lines: { user_id: string; line: string }[]
+  busy: boolean
+  save: (body: { when_asks: Record<string, string> }) => Promise<unknown>
+}) {
+  const [person, setPerson] = useState('')
+  const [text, setText] = useState('')
+  if (!people.length) return null
+  const previous = lines.find(item => item.user_id === person)?.line || ''
+  return <div className="mt-3 space-y-1.5 border-t border-border pt-2 text-xs">
+    <label className="block font-medium">Instructions by person
+      <select className="mt-1 block w-full rounded border border-border bg-background p-1.5" value={person} disabled={busy}
+        onChange={e => {
+          const id = e.target.value
+          setPerson(id)
+          setText(lines.find(item => item.user_id === id)?.line || '')
+        }}>
+        <option value="">Choose a teammate</option>
+        {people.map(item => <option key={item.user_id} value={item.user_id}>{item.name}</option>)}
+      </select>
+    </label>
+    {person && <>
+      <p className="text-muted-foreground">Adds guidance for this person’s requests. Chat access stays unchanged.</p>
+      <textarea className="block w-full rounded border border-border bg-background p-2" aria-label="Instructions for this teammate" rows={2}
+        placeholder="For example, explain changes without editing files." disabled={busy} maxLength={1000} value={text} onChange={e => setText(e.target.value)} />
+      <button type="button" className="font-medium text-primary disabled:opacity-50" disabled={busy || previous === text.trim()}
+        onClick={async () => { if (await save({ when_asks: { [person]: text.trim() } })) setPerson('') }}>
+        {busy ? 'Saving…' : text.trim() || !previous ? 'Save instructions' : 'Remove instructions'}
+      </button>
+    </>}
+  </div>
+}
+
 function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
   lines: AgentCard; busy: boolean
   questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]
@@ -78,10 +112,11 @@ function useAgentFunctions(projectId: string, agentName: string | undefined, isD
  * labelled chips, one choice each: Pairing (who works in this chat) and Team (whether the Team can ask it). Each opens
  * a panel as wide as the chat. A teammate's chat keeps one "Shared with you" chip in the same style.
  */
-export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnline }: {
+export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, continueOnline }: {
   state: TeamTabState
   /** This chat's own Team row; without one there is no Pairing or Team choice. */
   agent?: TeamTabAgent
+  identity?: { purpose?: string; examples?: string[] }
   projectId: string
   tabId: string
   sessionId?: string
@@ -95,6 +130,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const [sheet, setSheet] = useState<'fork' | null>(null)
   const [card, setCard] = useState<CrewShareAgent>()
   const [cardRead, setCardRead] = useState(false)
+  const [savedRules, setSavedRules] = useState<TeamTabAgent['when_asks']>()
+  const [savedCard, setSavedCard] = useState<AgentCard>()
   const [preview, setPreview] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -140,7 +177,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
-  useEffect(() => { setPreview(false) }, [agentKey])
+  useEffect(() => { setPreview(false); setSavedRules(undefined) }, [agentKey, open])
   useEffect(() => {
     setCardRead(false)
     if (!open || !target || !mine || !agentKey) return
@@ -156,21 +193,32 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   useEffect(() => { if (open !== 'team') setPreview(false) }, [open])
   useEffect(() => { if (!open) { setPage('menu'); setError(''); setPicking(false) } }, [open])
 
+  useEffect(() => {
+    setSavedCard(undefined)
+    if (!preview || !sessionId || !mine || open !== 'team') return
+    let current = true
+    void agentCard(sessionId, {}).then(value => {
+      if (current && value.ok) setSavedCard(value)
+    }).catch(() => { /* The listed identity remains available. */ })
+    return () => { current = false }
+  }, [preview, sessionId, mine, open, agentKey])
   const compact = mine && open === 'team'
   // Anchor the smaller Team menu to its chip, keeping it within the chat.
   useLayoutEffect(() => {
     const chip = anchor.current
     const box = panel.current
     if (!open || !chip || !box) return
+    const row = chip.closest('[data-chat-header]') || chip.parentElement || chip
+    const column = chip.closest('[data-ui-workspace]')?.querySelector('[data-work-chat-column]')
     const place = () => {
-      const row = (chip.closest('[data-chat-header]') || chip.parentElement || chip) as HTMLElement
       const area = row.getBoundingClientRect()
+      const body = column?.getBoundingClientRect()
       const rect = chip.getBoundingClientRect()
       const top = Math.max(area.bottom, rect.bottom) + 4
-      const useViewport = compact && area.width < 280
-      const start = useViewport ? 8 : Math.max(8, area.left)
-      const end = useViewport ? window.innerWidth - 8 : Math.min(area.right, window.innerWidth - 8)
-      const width = compact ? Math.min(400, Math.max(0, end - start)) : Math.max(280, end - start)
+      const bounds = body?.width ? body : area
+      const start = Math.max(8, bounds.left)
+      const end = Math.min(window.innerWidth - 8, bounds.right)
+      const width = Math.min(compact ? 400 : Infinity, Math.max(0, end - start))
       const left = compact ? Math.max(start, Math.min(rect.left, end - width)) : start
       box.style.left = left + 'px'
       box.style.width = width + 'px'
@@ -191,6 +239,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     place()
     box.focus({ preventScroll: true })
     const observer = new ResizeObserver(place)
+    observer.observe(row)
+    if (column) observer.observe(column)
     observer.observe(chip)
     observer.observe(box)
     window.addEventListener('resize', place)
@@ -221,7 +271,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     setBusy(true); setError('')
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      const saved = await teamRequest<Record<string, unknown>>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
+      const saved = await teamRequest<Pick<TeamTabAgent, 'when_asks'>>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
+      if (body.when_asks && saved) setSavedRules(saved.when_asks || [])
       setPicking(false)
       teamChanged()
       return saved || {}
@@ -252,7 +303,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     if (requestTeamCard(tabId)) setOpenPanel(null)
     else setError('Shared with Team. Reopen this chat to prepare the card.')
   }
-  const shownLines: AgentCard = { purpose: card?.ask?.purpose || agent?.purpose || '', questions: agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
+  const shownLines: AgentCard = { purpose: savedCard?.purpose || identity?.purpose || card?.ask?.purpose || agent?.purpose || '', questions: savedCard?.questions?.length ? savedCard.questions : identity?.examples?.length ? identity.examples : agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
@@ -287,7 +338,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     <p className="text-sm font-semibold">Pairing: work together in this chat</p>
     <p className="mb-3 text-xs text-muted-foreground">Who reads this chat and types in it with you. Works on Private chats too.</p>
     {fixedLine ? <p className="text-xs text-muted-foreground">{fixedLine}</p> : <>
-      <div role="radiogroup" aria-label="Pairing" className="grid gap-2 sm:grid-cols-3">
+      <div role="radiogroup" aria-label="Pairing" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
         {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
           disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead) || (choice.value !== 'only_me' && teammates.length === 0)} onClick={() => void pair(choice.value)}
           className={option(current === choice.value)}>
@@ -362,7 +413,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
             responsibilities: agent?.responsibilities, workContext: agent?.work_context,
           }} />
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
-          whenAsks={agent?.when_asks || []} rules={body => void save(body)} />
+          whenAsks={savedRules || agent?.when_asks || []} rules={body => void save(body)} />
+        {canChange && <PersonInstructions people={teammates} lines={savedRules || agent?.when_asks || []} busy={busy} save={save} />}
         {functions.length > 0 && <div>
           <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
           {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
