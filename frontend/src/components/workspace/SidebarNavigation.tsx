@@ -11,6 +11,7 @@ import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 import type { SidebarInventory } from './useSidebarInventory'
+import { SidebarClaudeSessions } from './SidebarClaudeSessions'
 
 type Section = SidebarInventory['resolvedSections'][number]
 type Project = SidebarInventory['rows'][number]
@@ -199,6 +200,8 @@ export function SidebarNavigation({
             </div>
           )
         ))}
+
+        <SidebarClaudeSessions projects={rows.filter(project => project.connection.id === 'local' && project.kind === 'crew' && project.mode !== 'run').map(project => ({ id: project.id, name: project.name }))} />
 
         {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
         {rows.length > 0 && <section
