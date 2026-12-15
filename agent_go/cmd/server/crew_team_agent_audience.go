@@ -38,6 +38,11 @@ func (a crewTeamRegisteredAgent) audience() string {
 	return crewTeamAudienceOnlyMe
 }
 
+// private: only its person works in it or asks it (Pair only_me and Share off), the #8197 meaning of "Private".
+func (a crewTeamRegisteredAgent) private() bool {
+	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared
+}
+
 // sharedWith: the agent is shared with viewer (Whole Team, or viewer is one of its chosen people). Its own person is
 // not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
 func (a crewTeamRegisteredAgent) pairedWith(viewer string) bool {

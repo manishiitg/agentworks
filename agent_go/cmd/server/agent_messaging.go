@@ -420,7 +420,12 @@ func messageCallerTeamAgentID(userID string, c triggerLinkCaller) string {
 		return ""
 	}
 	t, row, ok := messageCallerTeam(userID, c.Stamp.ID, c.Chat.Key)
-	if !ok || (t.ProjectID == c.Stamp.ID && !row.InTeam) {
+	if !ok {
+		return ""
+	}
+	if t.ProjectID == c.Stamp.ID && row.private() {
+		// A Private agent sends as its person, not as a Team agent (#8197: paired or shared agents keep the identity).
+		logOnChange("message_caller_identity|"+c.Stamp.ID+"|"+row.ID, "[AGENT_MESSAGE] event=team_identity project=%s agent=%s outcome=refused reason=private", c.Stamp.ID, row.ID)
 		return ""
 	}
 	return row.ID
@@ -435,8 +440,8 @@ func messageCallerTeam(userID, project, chatKey string) (crewTeam, crewTeamRegis
 	t, err := readCrewTeam(project)
 	if err == nil && t.On && t.member(userID) && ownerOfCrewProjectID(project) == t.OwnerID {
 		if row, ok := t.registeredAgent(userID, chatKey); ok {
-			// A private local row must not shadow the joined inbox identity.
-			if !row.InTeam {
+			// A Private local row must not shadow the joined inbox identity.
+			if row.private() {
 				if joined, online, found := onlineProjectTeamAgent(userID, project, chatKey); found {
 					return joined, online, true
 				}
