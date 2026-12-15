@@ -41,9 +41,9 @@ func (api *StreamingAPI) externalTerminalStatus(w http.ResponseWriter, r *http.R
 		return
 	}
 	out["crew_name"] = firstNonEmptyTrimmed(manifest.Title, manifest.Label, t.Name, "Crew")
-	out["team_on"], out["in_team"] = t.On, row.InTeam
+	out["team_on"], out["in_team"], out["share"] = t.On, row.audience() != crewTeamAudienceOnlyMe, row.audience()
 	pane := externalArg(args, "action") == "team_pane"
-	if t.On && row.InTeam {
+	if t.On && row.audience() != crewTeamAudienceOnlyMe {
 		online := 0
 		people := teamAgentsByPersonWithDefault(r.Context(), t, claims.UserID, crewOwnerDefaultAgentKey(t.ProjectID))
 		reach := crewTeamReachableFrom(r.Context(), t, claims.UserID, people)

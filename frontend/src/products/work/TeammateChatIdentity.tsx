@@ -1,6 +1,5 @@
 import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
-import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -29,7 +28,6 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
   pair:agent?.pair,
-  pairRequest:agent?.pair_request,
   sessionId:tab?.sessionId ?? undefined,
   ask:{target:team.target,address:reach?.address||(agent?.chat_invited?agent.address:undefined),enabled:Boolean(reach||agent?.chat_invited)&&!!team.target&&(Boolean(team.view?.team?.on)||Boolean(agent?.in_team))&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
@@ -122,13 +120,6 @@ export function SharedBoxActions({name,summarize,title,children}:{name:string;su
   </button>}
   {children}
  </span>
-}
-
-/** Ask to pair beside Send in a teammate's chat (#6014, #6065). */
-export function TeammateComposerActions({identity}:{identity:TeammateChatIdentityData}) {
- const canPair=!identity.canPairWrite&&(identity.inTeam||identity.invited)&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
- if(!canPair||!identity.ask.target||!identity.agentId)return null
- return <AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>
 }
 
 export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {

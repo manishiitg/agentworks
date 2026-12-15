@@ -175,10 +175,8 @@ type crewTeam struct {
 	ChangeOnMac string `json:"change_on_mac,omitempty"`
 	// Large/variable maps serialize last so streaming prefix header reads stop before reading or lexing them (#7141).
 	Agents map[string]crewTeamRegisteredAgent `json:"agents,omitempty"`
-	// Pairs and PairRequests store standalone live Pair sessions (#5108), separate from Share.
-	// Never exposed directly in viewLedger; projected per viewer via Agents/Live/PairRequests.
-	Pairs        map[string]crewTeamPairSession `json:"pairs,omitempty"`
-	PairRequests []crewTeamPairRequest          `json:"pair_requests,omitempty"`
+	// SharingModel is set once the record has moved to the one audience per agent (#8197, withSharingModel).
+	SharingModel int `json:"sharing_model,omitempty"`
 	// AgentDefaults is how a maker's new agents in an online project start, by their row owner
 	// (project:<id>/<maker>): "only_me", or absent for the Team default (owner, 1 Dec; crew_team_online_agents_sharing.go).
 	AgentDefaults map[string]string `json:"agent_defaults,omitempty"`
@@ -577,6 +575,10 @@ func evictCrewTeamParsed(path string) {
 // writeCrewTeamFileAtomic persists dir/team.json atomically and evicts any
 // cached parsed copy for that file. Callers hold crewTeamRecordMutex(dir).
 func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
+	// A new record has nothing to move (#8197): stamp it so the one-off sharing move never runs on it later.
+	if t.SharingModel == 0 && len(t.Agents) == 0 && agentSharingOn() {
+		t.SharingModel = crewTeamSharingModel
+	}
 	if t.Projects == nil {
 		t.Projects = []crewTeamProject{}
 	}
@@ -673,20 +675,6 @@ func pruneRemovedCrewTeamAgents(t *crewTeam) {
 			delete(t.Agents, id)
 		}
 	}
-	for id, p := range t.Pairs {
-		if _, ok := t.Agents[id]; !ok || !p.active(time.Now().UTC()) {
-			delete(t.Pairs, id)
-		}
-	}
-	if len(t.PairRequests) > 0 {
-		kept := t.PairRequests[:0]
-		for _, req := range t.PairRequests {
-			if _, ok := t.Agents[req.AgentID]; ok {
-				kept = append(kept, req)
-			}
-		}
-		t.PairRequests = kept
-	}
 }
 
 func notifyCrewTeamSaved(t crewTeam) {
@@ -719,6 +707,7 @@ func updateCrewTeam(project string, mutate func(*crewTeam) (bool, error)) (crewT
 		mu.Unlock()
 		return crewTeam{}, err
 	}
+	t = t.withSharingModel(crewTeamSavedShared(raw, t))
 	if t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "" {
 		mu.Unlock()
 		return crewTeam{}, fmt.Errorf("team record is unavailable")
@@ -784,12 +773,12 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 	if raw, readErr := os.ReadFile(filepath.Join(dir, "team.json")); readErr == nil {
 		var latest crewTeam
 		if err = json.Unmarshal(raw, &latest); err == nil {
+			latest = latest.withSharingModel(crewTeamSavedShared(raw, latest))
 			if latest.RegistryVersion != 1 || latest.ProjectID != t.ProjectID || latest.OwnerID != t.OwnerID {
 				err = fmt.Errorf("Team setup needs to be reset for this release")
 			} else {
 				t.OnlineHome, t.RosterSource = latest.OnlineHome, latest.RosterSource
-				t.Agents = latest.Agents
-				t.Pairs, t.PairRequests = latest.Pairs, latest.PairRequests
+				t.Agents, t.SharingModel = latest.Agents, latest.SharingModel
 				if t.Revision <= latest.Revision {
 					t.Revision = latest.Revision + 1
 				}
@@ -966,8 +955,6 @@ func (t crewTeam) viewLedgerWithReason(user string, writerLocked bool, placeReas
 		}
 	}
 	t.Agents = visible
-	t.Pairs = nil
-	t.PairRequests = nil
 	// The Mac pair is only the person's own routing fence.
 	t.People = slices.Clone(t.People)
 	for i := range t.People {

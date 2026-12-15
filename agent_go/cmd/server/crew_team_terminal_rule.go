@@ -15,10 +15,9 @@ import (
 )
 
 // crewTerminalRuleKeys are the agent_rule fields the app's Sharing card and team_sync agent_rule accept.
-var crewTerminalRuleKeys = []string{"in_team", "share", "when_others_ask", "purpose"}
+var crewTerminalRuleKeys = []string{"share", "people", "when_others_ask", "purpose"}
 
-// terminalTeamOwnRule lets a joined native chat set its own sharing (agent_rule) or In team / Only me
-// (agent_visibility). The Team row is the one bound to this exact session, never a caller-chosen agent: an agent_key
+// terminalTeamOwnRule lets a joined native chat set its own sharing and card (agent_rule). The Team row is the one bound to this exact session, never a caller-chosen agent: an agent_key
 // naming anything else is refused. The change then goes through the same handler as the app, so the same checks apply.
 func (api *StreamingAPI) terminalTeamOwnRule(w http.ResponseWriter, r *http.Request, claims *UserClaims, named namedMessageAgent, action string, args map[string]any) {
 	session := ""
@@ -48,14 +47,9 @@ func (api *StreamingAPI) terminalTeamOwnRule(w http.ResponseWriter, r *http.Requ
 	}
 	in := map[string]any{"agent_key": row.ID}
 	op := "agent-rule"
-	if action == "agent_visibility" {
-		op = "agent-visibility"
-		in["in_team"] = args["in_team"]
-	} else {
-		for _, key := range crewTerminalRuleKeys {
-			if value, ok := args[key]; ok {
-				in[key] = value
-			}
+	for _, key := range crewTerminalRuleKeys {
+		if value, ok := args[key]; ok {
+			in[key] = value
 		}
 	}
 	body, _ := json.Marshal(in)

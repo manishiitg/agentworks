@@ -41,7 +41,6 @@ import type {
   TeamFolder,
   TeamOnlineProject,
   TeamOverlap,
-  TeamPairRequest,
   TeamPairState,
   TeamPanelReachableAgent,
   TeamPendingFork,
@@ -151,7 +150,6 @@ export type {
   TeamOnlineScheduleRunReply,
   TeamOnlineSchedulesView,
   TeamOverlap,
-  TeamPairRequest,
   TeamPairState,
   TeamSearchAllReply,
   TeamSearchAllTeam,
@@ -817,24 +815,6 @@ export function teamFolders(target: TeamTarget, query: string): Promise<TeamFold
 export type CrewShareOptionKey = CrewShareOption['key']
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>(teamBaseTarget(target), '/share')
-}
-/** Start, update, join, or stop a standalone Pair session (#5108, #6031). Never changes Share. */
-export async function crewPairManage(
-  target: TeamTarget,
-  body: { agent_id?: string; agent_key?: string; action: 'view' | 'participate' | 'revoke' | 'stop_chat' | 'start' | 'stop' | 'add' | 'remove' | 'join'; scope?: 'chosen' | 'whole_team'; people?: string[] },
-): Promise<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }> {
-  const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>(teamBaseTarget(target), '/pair', 'POST', body)
-  changed(target.localProject || target.project)
-  return res
-}
-/** Ask a teammate to Pair on a shared agent, cancel a pending request, or approve/decline an incoming request (#5108). */
-export async function crewPairRequest(
-  target: TeamTarget,
-  body: { agent_id?: string; action: 'request' | 'cancel' | 'approve' | 'approve_everyone' | 'decline'; request_id?: string; requester_id?: string; note?: string },
-): Promise<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }> {
-  const res = await teamRequest<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }>(teamBaseTarget(target), '/pair-request', 'POST', body)
-  changed(target.localProject || target.project)
-  return res
 }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<ChatPresencePayload> {

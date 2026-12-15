@@ -19,7 +19,7 @@ vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', share: 'team', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', share: 'whole_team', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'whole_team', label: 'Whole Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -49,9 +49,9 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   // #7292: the Team switch must never send a conversation grant.
   await act(async () => root.render(<ShareAgentCard key="private" agent={{...agent,ask:{...agent.ask,on:false,share:'only_me'}}} target={{project:'crew'}} projectId="crew" compact bare />))
   vi.mocked(teamRequest).mockClear()
-  await act(async () => host.querySelector<HTMLButtonElement>('[role="radio"][data-id="team"]')!.click())
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="radio"][data-id="whole_team"]')!.click())
   expect(teamRequest).toHaveBeenCalledOnce()
-  expect(teamRequest).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'team'})
+  expect(teamRequest).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'whole_team'})
   // #4715: with no purpose or limits, choosing a share sends nothing to the server; Set up in chat sends the server's
   // request for that choice to the agent's own chat.
   const bare = {...agent,ask:{...agent.ask,on:false,share:'only_me',purpose:'',limits:'',needs_setup:true,share_options:agent.ask.share_options.map((option:any)=>option.value==='only_me'?option:{...option,setup_ask:'SET UP AS '+option.value})}}
@@ -61,7 +61,7 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   expect(teamRequest).not.toHaveBeenCalled()
   expect(host.textContent).toContain("First, tell teammates what it's for")
   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Set up in chat' && button.closest('[aria-label="Set up before sharing"]'))!.click())
-  expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS team')
+  expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS whole_team')
   expect(host.textContent).not.toContain("First, tell teammates what it's for")
   await act(async () => root.render(<ShareAgentCard agent={{...agent,ask:{...agent.ask,can_change:false,fixed:'Keep one shared'}}} target={{project:'crew'}} projectId="crew" compact />))
   // #7878: a fixed share (an online agent's project decides) shows the server's line, not a switch.

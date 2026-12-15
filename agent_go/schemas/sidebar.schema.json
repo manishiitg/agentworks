@@ -881,12 +881,6 @@
         "overview": {
           "$ref": "#/$defs/TeamOverview"
         },
-        "pair_requests": {
-          "items": {
-            "$ref": "#/$defs/TeamPairRequest"
-          },
-          "type": "array"
-        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamLivePerson"
@@ -1373,54 +1367,6 @@
         "tokens"
       ],
       "type": "object"
-    },
-    "TeamPairRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "agent_id": {
-          "type": "string"
-        },
-        "agent_name": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "note": {
-          "type": "string"
-        },
-        "owner_id": {
-          "type": "string"
-        },
-        "requester_id": {
-          "type": "string"
-        },
-        "requester_name": {
-          "type": "string"
-        },
-        "status": {
-          "$ref": "#/$defs/TeamPairRequestStatus"
-        }
-      },
-      "required": [
-        "id",
-        "agent_id",
-        "owner_id",
-        "requester_id",
-        "status"
-      ],
-      "type": "object"
-    },
-    "TeamPairRequestStatus": {
-      "enum": [
-        "pending",
-        "declined"
-      ],
-      "title": "TeamPairRequestStatus",
-      "type": "string"
     },
     "TeamPairScope": {
       "enum": [

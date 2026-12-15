@@ -107,11 +107,6 @@ vi.mock('../../products/work/TeamBox', () => ({
   TeamBox: ({ agent, projectId, tabId }: { agent?: { key: string }; projectId: string; tabId: string }) =>
     <button data-testid="team-box" data-project={projectId} data-agent-key={agent?.key} data-tab={tabId} />,
 }))
-// The chat invitation flow has its own phone test. Keep its account services out of the header fixture.
-vi.mock('../../products/work/PairButton', () => ({
-  ChatShareButton: ({agent, projectId}: {agent: {key: string}; projectId: string}) =>
-    <button data-testid="chat-invite" data-project={projectId} data-agent-key={agent.key} />
-}))
 vi.mock('./TeamMonitor', () => ({ useTeamCrews: () => ({ sources: [] }) }))
 vi.mock('../ui/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown-body">{content}</div>,

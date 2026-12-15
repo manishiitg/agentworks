@@ -236,7 +236,7 @@ it('paints an optimistic Chat together bubble immediately on send and rolls back
 
 // #7811: a project seat is not a Pair invitation, even with a matching tab ID.
 it('sends through the project binding without joining or writing to a personal Pair', async () => {
- const {crewPairManage, crewPairQueue} = await import('./teamApi')
+ const {crewPairQueue} = await import('./teamApi')
  const sendProject = vi.fn().mockResolvedValue(undefined)
  await act(async () => root.render(<SharedChatComposer tabId="watch" agentId="peer" target={{project:'crew'}}
   name="Shared" person="Project owners" place="online" working sendProject={sendProject} onPairEnded={vi.fn()} />))
@@ -247,7 +247,6 @@ it('sends through the project binding without joining or writing to a personal P
  await act(async () => {textbox().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true,cancelable:true}))})
  expect(sendProject).toHaveBeenLastCalledWith('Next question', [], expect.any(String), 'queue')
  expect(host.textContent).not.toContain('Next question')
- expect(crewPairManage).not.toHaveBeenCalled()
  expect(crewPairQueue).not.toHaveBeenCalled()
  expect(f.pairSend).not.toHaveBeenCalled()
 })

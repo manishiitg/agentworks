@@ -1,4 +1,3 @@
-import { ChatShareButton } from '../../products/work/PairButton'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
@@ -1412,7 +1411,7 @@ export function MobileCompanion({
             </button>
             {ownChat && projectId && showTeam
               ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} sessionId={ownChat.sessionId ?? undefined} projectId={projectId} tabId={ownChat.tabId} />
-              : standalone && ownChat && <ChatShareButton key={standalone.id || standalone.key} state={teamState} agent={standalone} sessionId={ownChat.sessionId ?? undefined} projectId={projectId} />}
+              : standalone && ownChat && projectId && <TeamBox key={standalone.id || standalone.key} state={teamState} agent={standalone} sessionId={ownChat.sessionId ?? undefined} projectId={projectId} tabId={ownChat.tabId} />}
           </div>
 
           <PhoneAgentSlack tabId={activeTabId} />

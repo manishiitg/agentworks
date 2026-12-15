@@ -21,7 +21,7 @@ import (
 // (owner, 8 Dec).
 // Dashboards have their own Online tab (crew_dashboards_tab.go). The server writes every line, chip and
 // status and says which controls this viewer may change; the page prints them and sends the person's change to the
-// existing routes (Team save, people, agent-visibility, agent-rule, the Slack bot routes).
+// existing routes (Team save, people, agent-rule, the Slack bot routes).
 //
 // It is its own reply, not part of /tab: /tab is re-read by every screen on each panel notice, and this page is
 // needed only while it is open.
@@ -162,7 +162,8 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 		}
 	}
 	for _, a := range rows {
-		if a.Mine || !a.InTeam {
+		// Only agents shared with this viewer (Whole Team or chosen, #8197).
+		if a.Mine || !a.ChatInvited && !a.CanMessage {
 			continue
 		}
 		found, ok := status[a.Key]
@@ -226,28 +227,16 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 	}
 }
 
+// crewShareModeOptions is the one sharing choice (#8197, words as in the approved mockup): who works in this chat.
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
-	if agentSharingOn() {
-		// Team reads, Shared takes messages (#8179, words as in the approved mockup); the readable state is Team again.
-		return []crewShareChatOption{
-			{Value: crewShareTeam, Label: "Team", Line: "The Team can read it. Default for every agent."},
-			{Value: crewShareOnlyMe, Label: "Private", Line: "Only you see it."},
-			{Value: crewShareShared, Label: "Shared", Line: "People and their agents can message it. It answers in its own chat."},
-		}
-	}
-	team := "Teammates can read its chat, and they and their agents can ask it and hand it work."
-	label := "Team"
-	if companyTeamsOn() {
-		// "Team" means only a company group now (#8127, owner 14 Dec): a chat's audience reads Shared / Private.
-		// Only the words change; the value stays team.
-		team, label = "Everyone in this project can read its chat, and they and their agents can ask it and hand it work.", "Shared"
-	}
+	whole := "Everyone in the Team works in it with you, and their agents can message it."
 	if onMac {
-		team += " It answers while your Mac is on."
+		whole += " It answers while your Mac is on."
 	}
 	return []crewShareChatOption{
-		{Value: crewShareOnlyMe, Label: "Private", Line: "Only you can ask it or see its chat. Nothing is copied to the server."},
-		{Value: crewShareTeam, Label: label, Line: team},
+		{Value: crewTeamAudienceOnlyMe, Label: "Only me", Line: "Only you see it. Default for every new chat."},
+		{Value: crewTeamAudienceChosen, Label: "Chosen people", Line: "The people you pick work in it with you, and their agents can message it."},
+		{Value: crewTeamAudienceWholeTeam, Label: "Whole Team", Line: whole},
 	}
 }
 
@@ -361,24 +350,20 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 
 // One plain description of the existing server choices; never an admission rule.
 func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
-	if len(a.ChatAccess) > 0 {
-		who := "Only you can start other chats with " + a.Name + "."
-		if a.InTeam {
-			who = "Your team can ask " + a.Name + " separately."
-		}
-		return who + " This conversation is shared."
-	}
-	if !teamOn || !a.InTeam {
+	if !teamOn || a.Audience == "" || a.Audience == apicontract.TeamAudienceOnlyMe {
 		return "Only you and your agents can reach " + a.Name + "."
 	}
-	line := "Anyone on your team can ask " + a.Name + ". "
+	who := "Everyone in your team"
+	if a.Audience == apicontract.TeamAudienceChosen {
+		who = "The people you chose"
+	}
+	line := who + " can read " + a.Name + "'s chat, type in it and ask it. "
 	// No default limits (owner, 22 Nov): it helps them as it helps you; the owner's written rule is the only layer.
 	if strings.TrimSpace(a.WhenOthersAsk) != "" {
-		line += "It helps them as it helps you, following your limits when teammates ask. "
+		line += "It follows your limits when they ask."
 	} else {
-		line += "It helps them as it helps you, using your files, tools and signed-in apps, personal ones included. "
+		line += "It helps them as it helps you, using your files, tools and signed-in apps, personal ones included."
 	}
-	line += "They can also read your chat."
 	return line
 }
 
@@ -429,9 +414,13 @@ func crewCopySize(n int64) string {
 
 // crewShareAgentCard is one of the viewer's own agents on the Share page and in its header menu, with its Team settings.
 func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
-	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange, CanEdit: a.CanEditRule,
-		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
-		Share: crewShareMode(a.InTeam, a.Shared), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
+	share := string(a.Audience)
+	if share == "" {
+		share = crewTeamAudienceOnlyMe
+	}
+	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe, CanChange: a.CanChange, CanEdit: a.CanEditRule,
+		Title: "Who works in this chat?", Line: "Only you see " + a.Name + ".",
+		Share: share, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
@@ -441,17 +430,18 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 		ask.ChangeAsk = crewTeamSetupAsk(a)
 		ask.SetupAsk = "Explain your current Team sharing settings in plain words: who can see and ask you, and whether you may act as me. Offer changes that would help, but do not change anything unless I ask. "
 	}
-	if a.InTeam {
-		ask.Line = "Teammates can read " + a.Name + "'s chat and ask it for anything, as you would."
-		if agentSharingOn() {
-			ask.Line = "The Team can read " + a.Name + "'s chat."
+	switch share {
+	case crewTeamAudienceWholeTeam:
+		ask.Line = "Everyone in the Team works in " + a.Name + "'s chat with you."
+	case crewTeamAudienceChosen:
+		names := make([]string, 0, len(a.People))
+		for _, p := range a.People {
+			names = append(names, p.Name)
 		}
+		ask.Line = strings.Join(names, ", ") + " work in " + a.Name + "'s chat with you."
 	}
-	if ask.Share == crewShareShared {
-		ask.Line = "People and their agents can message " + a.Name + ". It answers in its own chat."
-		if ask.CanEdit {
-			ask.FillAsk = crewTeamSharedFillAsk(a)
-		}
+	if share != crewTeamAudienceOnlyMe && ask.CanEdit {
+		ask.FillAsk = crewTeamSharedFillAsk(a)
 	}
 	if !a.CanChange && a.Fixed != "" {
 		ask.Fixed = a.Fixed

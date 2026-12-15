@@ -99,11 +99,11 @@ func addTeamPane(s *server.MCPServer, root, hostKey string, session func(mcp.Cal
 		out := teamAnswer(ctx, root, hostKey, thread, need, button)
 		return mcp.NewToolResultStructured(out, teamStr(out["note"])), nil
 	})
-	// Changing whether this chat is Team or Private is the person's own choice from the card's Change menu: an app-only
+	// Changing who this chat is shared with is the person's own choice from the card's Change menu: an app-only
 	// tool like answering. The server changes only this exact session's Team row (#6242).
 	share := mcp.NewTool(TeamShareToolName,
 		mcp.WithDescription("The person's choice in the AgentWorks Team view's Change menu. Called by the view only."),
-		mcp.WithBoolean("in_team", mcp.Description("true: Team (teammates see and read this chat); false: Private, only the person.")),
+		mcp.WithString("share", mcp.Enum("only_me", "whole_team"), mcp.Description("only_me: only the person; whole_team: everyone in the Team works in this chat. Chosen people are picked by asking the agent.")),
 		mcp.WithTitleAnnotation("Change this chat's Team sharing"),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithOpenWorldHintAnnotation(false),
@@ -156,15 +156,14 @@ func readTeamPane(ctx context.Context, root, hostKey, thread, agent string) map[
 	return pane
 }
 
-// teamShare is the person's pick in the card's Change menu: Team or Private (agent_visibility), for this exact
-// session's own Team row. The server may refuse; the card shows its reason.
+// teamShare is the person's pick in the card's Change menu: Only me or Whole Team (agent_rule share, #8197), for this
+// exact session's own Team row. The server may refuse; the card shows its reason.
 func teamShare(ctx context.Context, root, hostKey, thread string, args map[string]any) map[string]any {
-	request := map[string]any{"team_action": "agent_visibility"}
-	if in, ok := args["in_team"].(bool); ok {
-		request["in_team"] = in
-	} else {
-		return map[string]any{"saved": false, "note": "Choose Team or Private for this chat."}
+	share, _ := args["share"].(string)
+	if share != "only_me" && share != "whole_team" {
+		return map[string]any{"saved": false, "note": "Choose Only me or Whole Team for this chat."}
 	}
+	request := map[string]any{"team_action": "agent_rule", "share": share}
 	ctx, cancel := context.WithTimeout(ctx, teamPaneTimeout*3)
 	defer cancel()
 	out, err := CallLocalBridge(ctx, root, LocalBridgeRequest{Action: "team_sync", Provider: "codex", SessionID: thread, HostKey: hostKey, Arguments: request})
@@ -271,13 +270,13 @@ func TeamPaneText(p map[string]any) string {
 		return "The Team for " + teamStr(p["crew_name"]) + " is off. The project's owner turns it on in AgentWorks."
 	}
 	if p["in_team"] != true {
-		return "Team · " + teamStr(p["crew_name"]) + "\nShared: Private. Teammates can't see this chat; the person can change it in the Team view."
+		return "Team · " + teamStr(p["crew_name"]) + "\nShared with: Only me. Teammates can't see this chat; the person can change it in the Team view."
 	}
 	if a, ok := p["agent"].(map[string]any); ok {
 		return teamAgentText(a)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Team · %s\nShared: Team · teammates can read this chat\n", teamStr(p["crew_name"]))
+	fmt.Fprintf(&b, "Team · %s\nShared with: %s · they work in this chat with you\n", teamStr(p["crew_name"]), teamShareLabel(teamStr(p["share"])))
 	needs := teamList(p["needs"])
 	fmt.Fprintf(&b, "\nNeeds you (%d)\n", len(needs))
 	for _, n := range needs {
@@ -416,4 +415,12 @@ func teamList(v any) []map[string]any {
 		}
 	}
 	return out
+}
+
+// teamShareLabel is the plain name of a chat's sharing choice.
+func teamShareLabel(share string) string {
+	if share == "chosen" {
+		return "Chosen people"
+	}
+	return "Whole Team"
 }

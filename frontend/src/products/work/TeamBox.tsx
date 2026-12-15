@@ -7,7 +7,7 @@ import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../
 import { useChatStore } from '../../stores/useChatStore'
 import { sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
-import { ChatAccess } from './ChatAccess'
+import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { openCrewAccess } from './MacSharedAgents'
 import { useChatPresence } from './useChatPresence'
 import { crewSharePage, teamChanged, teamFailure, teamRequest, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -93,40 +93,25 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const me = view?.people?.find(person => person.you)
-  // The original of a forked chat is askable only while the server still lists it as a teammate's Team agent.
-  const parentReachable = Boolean(agent?.forked_from_agent_id && view?.agents?.some(row => row.id === agent.forked_from_agent_id && !row.mine && row.in_team))
+  // The original of a forked chat is askable only while the server still lists it as shared with you.
+  const parentReachable = Boolean(agent?.forked_from_agent_id && view?.agents?.some(row => row.id === agent.forked_from_agent_id && !row.mine && row.can_message))
   const teammates = (view?.people || []).filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
   const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
-  const inTeam = Boolean(agent?.in_team)
-  // Agent sharing (#8179): Team reads it, Shared also takes people's and agents' messages. The server reports both.
-  const sharedAgent = Boolean(agent?.shared)
-  // Paired state (#7538): active Pair session or persistent Pair grant, shown clearly even when the teammate is offline.
-  const grants = agent?.chat_access || {}
-  const pairEveryone = Boolean((agent?.pair?.active && agent.pair.scope === 'whole_team') || grants['*'] === 'participate')
-  const pairedIDs = new Set<string>([
-    ...(agent?.pair?.active ? (agent.pair.people || []).map(person => person.user_id) : []),
-    ...Object.entries(grants).filter(([id, level]) => id !== '*' && level === 'participate').map(([id]) => id),
-  ])
-  const isPaired = Boolean(agent?.pair?.active || pairEveryone || pairedIDs.size > 0)
-  const pairedNames = pairEveryone
-    ? ['everyone']
-    : [
-      ...teammates.filter(person => pairedIDs.has(person.user_id)).map(person => person.name),
-      ...(agent?.pair?.active ? (agent.pair.people || []).filter(person => !teammates.some(t => t.user_id === person.user_id)).map(person => person.name) : []),
-    ]
-  // Badge (owner, 14 Dec): a Team agent already takes every teammate's messages (#7998), so it shows just "Team";
-  // a paired Private chat names who it is paired with in plain words.
-  const pairedCount = Math.max(pairedNames.length, pairedIDs.size)
-  const showPaired = isPaired && !inTeam
-  const pairedLine = !showPaired ? '' : pairEveryone ? 'Paired with everyone'
-    : pairedCount === 1 && pairedNames.length === 1 ? `Paired with ${pairedNames[0]}`
-    : `Paired with ${pairedCount || 1} ${pairedCount === 1 ? 'person' : 'people'}`
-  // Who is reading this chat now (#4863): live faces come first, then paired teammates, then the rest.
-  const chatShared = Boolean(agent && (Object.keys(grants).length > 0 || agent.in_team || agent.pair?.active))
-  const live = useChatPresence(chatShared && mine ? target : undefined, agent?.id, sessionId)
+  // One sharing choice per agent (#8197): Only me / Chosen people / Whole Team. Sharing is pairing: whoever it is
+  // shared with works in this chat.
+  const audience = agent?.audience || (agent?.in_team ? 'whole_team' : 'only_me')
+  const inTeam = audience !== 'only_me'
+  const chosen = (mine ? agent?.people : agent?.pair?.people) || []
+  const chosenIDs = new Set(chosen.map(person => person.user_id))
+  const audienceLine = audience === 'whole_team' ? 'Whole Team'
+    : audience === 'chosen' ? (chosen.length === 1 ? `Shared with ${chosen[0].name}` : `Shared with ${chosen.length || 1} people`)
+    : ''
+  // Who is reading this chat now (#4863): live faces come first, then chosen people, then the rest.
+  const live = useChatPresence(inTeam && mine ? target : undefined, agent?.id, sessionId)
   const here = new Set(live.filter(person => person.user_id !== me?.user_id).map(person => person.user_id))
-  const faces = [...teammates].sort((a, b) => Number(here.has(b.user_id)) - Number(here.has(a.user_id)) || Number(pairedIDs.has(b.user_id)) - Number(pairedIDs.has(a.user_id)))
+  const faces = [...teammates].sort((a, b) => Number(here.has(b.user_id)) - Number(here.has(a.user_id)) || Number(chosenIDs.has(b.user_id)) - Number(chosenIDs.has(a.user_id)))
+  const [picking, setPicking] = useState(false)
 
   // Sharing your agent with the Team for the first time without a profile picture offers one (as the old Team pill did).
   const meId = me?.user_id
@@ -156,9 +141,9 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       setCard(cards.find(entry => !entry.team || entry.team === target.project) || cards[0])
     }).catch(() => {}).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
-  }, [open, target, mine, agentKey, inTeam, sharedAgent, agent?.purpose, agent?.when_others_ask])
+  }, [open, target, mine, agentKey, audience, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
-  useEffect(() => { if (!open) { setPage('menu'); setSetupAsk(''); setError('') } }, [open])
+  useEffect(() => { if (!open) { setPage('menu'); setSetupAsk(''); setError(''); setPicking(false) } }, [open])
 
   useLayoutEffect(() => {
     const anchor = trigger.current
@@ -204,16 +189,19 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const close = () => { setOpen(false); trigger.current?.focus() }
   const openSheet = (which: 'fork') => { setOpen(false); setSheet(which) }
 
-  // Team, Private or Shared is the agent's Share (POST /agent-rule share), the same call as its Share card.
-  const current = card?.ask?.share || (!inTeam ? 'only_me' : sharedAgent ? 'shared' : 'team')
-  const share = async (value: string) => {
-    if (!target || !agent || busy || value === current) return
+  // The agent's one sharing choice (POST /agent-rule share, people), the same call as its Share card.
+  const current = card?.ask?.share || audience
+  const share = async (value: string, people?: string[]) => {
+    if (!target || !agent || busy) return
+    if (value === 'chosen' && !people) { setPicking(true); return }
+    if (value === current && value !== 'chosen') return
     const option = card?.ask?.share_options.find(choice => choice.value === value)
     if (option?.setup_ask) { setSetupAsk(option.setup_ask); return }
     setBusy(true); setError('')
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, share: value })
+      const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, share: value, ...(people ? { people } : {}) })
+      setPicking(false)
       // Shared with no card yet: the agent fills it in this chat by itself (owner, 15 Dec: nothing to type).
       if (saved?.fill_ask) sendAgentSetup(tabId, saved.fill_ask)
       teamChanged()
@@ -228,18 +216,12 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
-  const fixedLine = agent?.online_project && inTeam ? 'This chat belongs to the Team project.' : !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
-  const shareLine = inTeam
-    ? 'Teammates can read this chat and ask its agent.'
-    : 'Only you see this chat. You can still hand it off to a teammate when needed.'
-  // With agent sharing on the server offers three choices (Team / Private / Shared, approved mockup #8179).
+  const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
-  const threeWay = options.some(choice => choice.value === 'shared')
 
-  // The pill's word: Shared or Team (a Private chat shows only Private).
-  const pillWord = sharedAgent ? 'Shared' : inTeam || !mine ? 'Team' : ''
-  const label = `${pillWord || 'Who sees this chat'}${pairedLine ? `, ${pairedLine}` : ''}${mine && !inTeam ? ', this chat is Private' : ''}`
-  const segment = (on: boolean) => `rounded-md px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'bg-background font-semibold text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`
+  // The pill: your agent shows who it is shared with (nothing for Only me); someone else's says it is shared with you.
+  const pillWord = mine ? audienceLine : 'Shared with you'
+  const label = `${pillWord || 'Who works in this chat'}${mine && !inTeam ? ', only you' : ''}`
 
   const menu = teammates.length === 0 ? <>
     <p className="px-2.5 pb-1.5 pt-1 text-xs text-muted-foreground">{teamName} · only you so far</p>
@@ -252,7 +234,6 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       <span className="flex -space-x-1.5">{faces.slice(0, 4).map(person => <span key={person.user_id} className="inline-flex rounded-full ring-2 ring-popover"><Avatar {...person} connection={target?.connection} className="h-4 w-4 text-[8px]" /></span>)}</span>
       <span className="min-w-0 truncate">{teamName} · {teammates.length + 1} people</span>
     </div>
-    {showPaired && <p className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-success" title={pairedNames.join(', ')}><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</p>}
     {here.size > 0 && <p className="px-2.5 pb-1 text-xs text-muted-foreground">Here now · {faces.filter(person => here.has(person.user_id)).map(person => person.name).join(', ')}</p>}
     {mine && agent?.id && <button type="button" className={item} onClick={() => openSheet('fork')}>
       <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -277,42 +258,31 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           <button type="button" className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted" onClick={() => setSetupAsk('')}>Cancel</button>
         </div>
       </div> : <>
-        {/* An online agent has no switch: its project decides, and the server says how (#7878). */}
-        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : threeWay ? <section aria-label={`Who can use ${agent.name}`} className="px-1 pt-1">
-          <p className="px-1.5 text-sm font-semibold">Who can use {agent.name}</p>
-          <p className="px-1.5 text-xs text-muted-foreground">Also from chat: "make this agent Shared".</p>
-          <div role="radiogroup" aria-label={`Who can use ${agent.name}`} className="mt-1 space-y-1.5">
+        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : <section aria-label="Who works in this chat?" className="px-1 pt-1">
+          <p className="px-1.5 text-sm font-semibold">Who works in this chat?</p>
+          <p className="px-1.5 text-xs text-muted-foreground">Also from chat: "share this chat with Sam".</p>
+          <div role="radiogroup" aria-label="Who works in this chat?" className="mt-1 space-y-1.5">
             {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
               disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead)} onClick={() => void share(choice.value)}
               className={`flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left disabled:cursor-not-allowed disabled:opacity-60 ${current === choice.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
               <span aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 rounded-full ${current === choice.value ? 'border-[5px] border-primary' : 'border-2 border-border'}`} />
-              <span className="min-w-0"><span className="block text-sm font-semibold">{choice.label}</span><span className={sub}>{choice.line}</span></span>
+              <span className="min-w-0"><span className="block text-sm font-semibold">{choice.label}</span><span className={sub}>{choice.value === 'chosen' && current === 'chosen' && card?.ask?.line ? card.ask.line : choice.line}</span></span>
             </button>)}
           </div>
-          {current === 'shared' && <SharedCard ask={card?.ask} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={redo}
+          {picking && <div className="mt-1.5"><AudiencePeoplePicker members={teammates} chosen={(card?.ask?.people || chosen).map(person => person.user_id)} connection={target?.connection} busy={busy}
+            onSave={people => void share('chosen', people)} onCancel={() => setPicking(false)} /></div>}
+          {current !== 'only_me' && !picking && <SharedCard ask={card?.ask} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={redo}
             continueOnline={continueOnline ? () => { setOpen(false); continueOnline() } : undefined} />}
-        </section> : <>
-          <div className="flex items-center gap-2 px-2.5 pt-1 text-sm">
-            <span>This chat</span>
-            <div role="radiogroup" aria-label="Who sees this chat" title={!canChange ? card?.ask?.fixed || undefined : undefined} className="ml-auto inline-flex rounded-lg bg-muted p-0.5">
-              <button type="button" role="radio" aria-checked={inTeam} disabled={!canChange || busy || (!inTeam && !cardRead)} onClick={() => void share('team')} className={segment(inTeam)}>Team</button>
-              <button type="button" role="radio" aria-checked={!inTeam} disabled={!canChange || busy} onClick={() => void share('only_me')} className={segment(!inTeam)}>Private</button>
-            </div>
-          </div>
-          <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{shareLine}</p>
-        </>}
+        </section>}
       </>}
       {error && <p role="alert" className="px-2.5 pb-1 text-xs text-destructive">{error}</p>}
-      {target && <div className="px-2.5 pb-1.5 pt-1">
-        <ChatAccess projectId={projectId} target={target} agent={agent} people={view?.people || []} requests={view?.pair_requests} close={close} embedded />
-      </div>}
     </>}
   </>
 
   return <>
     <button ref={trigger} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
       onClick={() => setOpen(value => !value)}
-      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${showPaired ? 'border-success bg-success/10 text-success hover:border-success hover:bg-success/15' : `text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}`}>
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}>
       {faces.length > 0
         ? <span className="flex items-center -space-x-1.5">{faces.slice(0, 3).map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
           <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
@@ -320,8 +290,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
         </span>)}</span>
         : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
       {pillWord && <span className="max-sm:hidden">{pillWord}</span>}
-      {showPaired && <span title={pairedNames.join(', ')} className="inline-flex items-center gap-1 rounded-full bg-success/15 px-1.5 text-[11px] font-medium text-success"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />{pairedLine}</span>}
-      {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Private</span>}
+      {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Only me</span>}
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>
     {open && createPortal(

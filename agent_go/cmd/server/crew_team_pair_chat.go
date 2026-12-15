@@ -188,21 +188,20 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		return crewPairAdmitted{}, http.StatusBadRequest, "own_agent", "Use your own message box for your own agent."
 	}
 	if a.Kind == "terminal" {
-		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "Pair is not available for terminal agents. Ask it on the side instead."
+		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "You can't type in a terminal agent's chat. Message it instead."
 	}
 	now := time.Now().UTC()
-	// A Team agent takes every teammate's messages; a Private one only those of people with a Pair on it (#7998).
-	team, paired := t.teamWrites(a, caller), t.pairAllows(a.ID, caller, now)
-	if !team && !paired && a.InTeam && agentSharingOn() {
-		// Agent sharing (#8179): a Team or Shared agent is read or messaged; typing in its chat needs an approved Pair.
-		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=true shared=%t paired=false outcome=refused reason=pair_needed", project, a.ID, logUsernameForUserID(caller), a.Shared)
-		return crewPairAdmitted{}, http.StatusForbidden, "pair_needed", "Only " + ownerName + " types in this chat. Ask to pair to type here with them."
+	// Sharing is pairing (#8197): whoever the agent is shared with (Whole Team or chosen people) types in its chat.
+	shared := t.withProjectRecord(a)
+	if !t.pairAllows(a.ID, caller, now) {
+		reason := "only_me"
+		if shared.audience() == crewTeamAudienceChosen {
+			reason = "not_chosen"
+		}
+		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=refused reason=%s", project, a.ID, logUsernameForUserID(caller), shared.audience(), reason)
+		return crewPairAdmitted{}, http.StatusForbidden, "not_shared", a.Name + " isn't shared with you. Ask " + ownerName + " to add you."
 	}
-	if !team && !paired {
-		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=%t paired=false outcome=refused reason=private_not_paired", project, a.ID, logUsernameForUserID(caller), a.InTeam)
-		return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_private", ownerName + " stopped pairing. This chat is private again."
-	}
-	logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s in_team=%t paired=%t outcome=allowed", project, a.ID, logUsernameForUserID(caller), a.InTeam, paired)
+	logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=allowed", project, a.ID, logUsernameForUserID(caller), shared.audience())
 	senderName := firstNonEmptyTrimmed(crewPersonShortName(caller), claims.Username, caller)
 	return crewPairAdmitted{team: t, agent: a, ownerID: owner, ownerName: ownerName, senderID: caller, senderName: senderName}, 0, "", ""
 }
@@ -283,7 +282,6 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	if submissionID == "" {
 		submissionID = "pair-" + uuid.NewString()
 	}
-	touchCrewTeamPairActivity(r.Context(), project, admitted.agent.ID, admitted.senderID)
 	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments))
 
 	if admitted.agent.Place == "mac" {

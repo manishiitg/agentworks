@@ -6,17 +6,17 @@ import (
 )
 
 // PLAT-746-979: an idle teammate's agent appears nowhere (left menu is own-only, the header panel and Team Agents
-// listed only working/waiting). Team › Agents keeps one Teammates section grouped by person where every In-team
-// agent carries one status line: working shows its Doing post, waiting shows who it waits on, idle shows its last
+// listed only working/waiting). Team › Agents keeps one Teammates section grouped by person where every agent shared
+// with the viewer carries one status line: working shows its Doing post, waiting shows who it waits on, idle shows its last
 // activity time. Only me agents stay hidden.
 func TestCrewShareTeammateStatusLinesShowIdle(t *testing.T) {
 	twoHoursAgo := time.Now().Add(-2 * time.Hour).Format(time.RFC3339)
 	rows := []crewTeamTabAgent{
-		{Key: "working-id", WatchKey: "working-chat", Name: "Helper", InTeam: true, OwnerID: "teammate", OwnerName: "Teammate", Activity: "running"},
-		{Key: "waiting-id", WatchKey: "waiting-chat", Name: "Research", InTeam: true, OwnerID: "teammate", OwnerName: "Teammate", Activity: "waiting", StatusLabel: "Waiting for Teammate's reply"},
-		{Key: "idle-id", WatchKey: "idle-chat", Name: "Docs", InTeam: true, OwnerID: "teammate", OwnerName: "Teammate"},
-		{Key: "mac-off-id", WatchKey: "mac-off-chat", Name: "MacHelper", InTeam: true, OwnerID: "teammate", OwnerName: "Teammate", StatusLabel: "Mac off"},
-		{Key: "quiet-id", WatchKey: "quiet-chat", Name: "Quiet", InTeam: true, OwnerID: "teammate", OwnerName: "Teammate"},
+		{Key: "working-id", WatchKey: "working-chat", Name: "Helper", InTeam: true, CanMessage: true, OwnerID: "teammate", OwnerName: "Teammate", Activity: "running"},
+		{Key: "waiting-id", WatchKey: "waiting-chat", Name: "Research", InTeam: true, CanMessage: true, OwnerID: "teammate", OwnerName: "Teammate", Activity: "waiting", StatusLabel: "Waiting for Teammate's reply"},
+		{Key: "idle-id", WatchKey: "idle-chat", Name: "Docs", InTeam: true, CanMessage: true, OwnerID: "teammate", OwnerName: "Teammate"},
+		{Key: "mac-off-id", WatchKey: "mac-off-chat", Name: "MacHelper", InTeam: true, CanMessage: true, OwnerID: "teammate", OwnerName: "Teammate", StatusLabel: "Mac off"},
+		{Key: "quiet-id", WatchKey: "quiet-chat", Name: "Quiet", InTeam: true, CanMessage: true, OwnerID: "teammate", OwnerName: "Teammate"},
 		{Key: "mine-id", WatchKey: "mine-chat", Name: "Mine", InTeam: true, Mine: true, OwnerID: "viewer", OwnerName: "Viewer"},
 		{Key: "private-id", WatchKey: "private-chat", Name: "Secret", OwnerID: "teammate", OwnerName: "Teammate"},
 	}

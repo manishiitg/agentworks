@@ -177,7 +177,8 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 		supersedePendingSelfForks(offer.Project, person, offer.Agent.ID, offer.ID)
 	}
 	if offer.PairWithSender && offer.Sender != "" && offer.Sender != person && team.member(offer.Sender) {
-		copy.InTeam = true
+		// Shared with the sender only (#8197: sharing is pairing), so they work in the copy with its new person.
+		copy.setAudience(crewTeamAudienceChosen, []string{offer.Sender})
 		if copy.ForkedFromAgentID == "" {
 			copy.ForkedFromAgentID = offer.Agent.ID
 			copy.ForkedFromOwnerID = offer.Sender
@@ -187,18 +188,6 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 			team.Agents = map[string]crewTeamRegisteredAgent{}
 		}
 		team.Agents[copy.ID] = copy
-		if team.Pairs == nil {
-			team.Pairs = map[string]crewTeamPairSession{}
-		}
-		team.Pairs[copy.ID] = crewTeamPairSession{
-			AgentID:        copy.ID,
-			OwnerID:        person,
-			Scope:          crewTeamAudienceChosen,
-			People:         []string{offer.Sender},
-			JoinedBy:       []string{offer.Sender},
-			StartedAt:      now,
-			LastActivityAt: now,
-		}
 		dir, err := crewTeamDir(team.ProjectID)
 		if err != nil {
 			return err
@@ -206,7 +195,7 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 		if err = writeCrewTeamFileAtomic(dir, team); err != nil {
 			return err
 		}
-		log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s sender=%s recipient=%s paired=true event=auto_paired", offer.Project, offer.ID, offer.Agent.ID, copy.ID, offer.Sender, person)
+		log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s sender=%s recipient=%s audience=chosen event=shared_with_sender", offer.Project, offer.ID, offer.Agent.ID, copy.ID, offer.Sender, person)
 	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s actor=%s event=accepted", offer.Project, offer.ID, offer.Agent.ID, copy.ID, person)
 	return nil

@@ -1,6 +1,6 @@
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
-import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
+import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
 import { TeamSidebarRowActions } from './TeamSidebarRowActions'
 import { AgentCardOnHover } from './AgentCardPreview'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
@@ -37,21 +37,21 @@ function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; 
  </div>
 }
 
-/** The row's sharing as the server reports it (approved mockup, #8179): Shared in the accent colour, Team plain, and
- *  Private (dashed) on your own hidden agents. */
+/** The row's one sharing choice as the server reports it (approved mockup, #8197): on your own agents Only me
+ *  (dashed), Chosen people or Whole Team; on a teammate's agent, Shared with you. */
 function ShareTag({ row }: { row: TeamPanelAgent }) {
  const base='shrink-0 rounded-full border px-1.5 text-[10px] leading-4'
- if(row.mine&&row.in_team===false)return <span className={base+' border-dashed border-border text-muted-foreground'} title="Only you see it">Private</span>
- if(row.shared)return <span className={base+' border-primary text-primary'} title="People and their agents can message it">Shared</span>
- if(row.in_team)return <span className={base+' border-border text-muted-foreground'} title="The Team can read it">Team</span>
- return null
+ if(!row.mine)return row.can_message?<span className={base+' border-primary text-primary'} title="You can work in this chat">Shared with you</span>:null
+ if(row.audience==='whole_team')return <span className={base+' border-primary text-primary'} title="Everyone in the Team works in this chat">Whole Team</span>
+ if(row.audience==='chosen')return <span className={base+' border-primary text-primary'} title="The people you chose work in this chat">Chosen people</span>
+ return <span className={base+' border-dashed border-border text-muted-foreground'} title="Only you see it">Only me</span>
 }
 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
  projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; shared?: boolean; can_message?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; can_message?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; can_pair_write?: boolean; presence_count?: number; worker?: boolean

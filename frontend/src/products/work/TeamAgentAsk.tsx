@@ -24,12 +24,12 @@ import { markNextSubmissionVoice } from '../../voice/voiceMessages'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
-import { crewPairAction, crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairRefs, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import { crewPairAction, crewPairCancelQueued, crewPairQueue, crewPairRefs, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
 import type { CrewReference, CrewReferencePickerHandle, CrewReferenceSource } from '../../components/CrewReferencePicker'
 import type { NativeSkillCatalog, NativeSkillChoice } from '../../api/skills'
 import { getComposerTrigger, replaceComposerTrigger, type ComposerTrigger } from '../../utils/composerReferences'
 import { agentContextRefs, referenceTag, textMentionsReference, workflowContextRefs, type ReferenceContextItem } from '../../utils/referenceTags'
-import { SUMMARIZE_EVENT, SharedBoxActions, TeammateBoxActions, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
+import { SUMMARIZE_EVENT, SharedBoxActions, TeammateBoxActions, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
@@ -230,7 +230,7 @@ const CrewReferencePicker = lazy(() => import('../../components/CrewReferencePic
 const NativeSkillPicker = lazy(() => import('../../components/skills/NativeSkillPicker'))
 const EMPTY_PAIR_SKILLS: NativeSkillCatalog = { skills: [], provider: '', prepared: false, supported: false, message: '' }
 const noActiveOption = () => {}
-const PAIR_ENDED_CODES = new Set(['pair_ended_private', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
+const PAIR_ENDED_CODES = new Set(['not_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
 
 /** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
  * the durable team_pair event so useChatStore.reconcileDurableUserEchoes swaps it cleanly with zero duplicates. */
@@ -392,16 +392,6 @@ export function SharedChatComposer({
  }
  const endedRef = useRef(onPairEnded)
  endedRef.current = onPairEnded
- const joinRecordedRef = useRef('')
- useEffect(() => {
-  if (sendProject || joined || !agentId || typeof crewPairManage !== 'function') return
-  const key = `${target.project}:${agentId}:${startedAt || ''}`
-  if (joinRecordedRef.current === key) return
-  joinRecordedRef.current = key
-  void Promise.resolve(crewPairManage(target, { agent_id: agentId, action: 'join' })).catch(() => {
-   if (joinRecordedRef.current === key) joinRecordedRef.current = ''
-  })
- }, [sendProject, joined, target.project, target.connection, agentId, startedAt])
  useLayoutEffect(() => { if (inputRef.current) resizeChatComposerTextarea(inputRef.current, true) }, [draft])
 
  const offlineNotifiedRef = useRef(false)
@@ -758,8 +748,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
 
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,sessionId}=identity
- const hasComposerActions = Boolean(!canPairWrite && (identity.inTeam || identity.invited) && !identity.terminal && ask.target && agentId)
- const composerActions = hasComposerActions ? <TeammateComposerActions identity={identity} /> : undefined
+ const composerActions = undefined
  const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
  // Summarize · Fork at the box (#6071): in the box when not paired, on the Pairing row when paired.
  const boxActions = <TeammateBoxActions tabId={tabId} identity={identity} />
@@ -783,7 +772,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <SharedChatComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
-     const isPrivate = !identity.readable && (code === 'pair_ended_private' || !identity.inTeam)
+     const isPrivate = !identity.readable && (code === 'not_shared' || !identity.inTeam)
      setPairEnded({ scope: pairScope, message: message || (isPrivate ? `${person || 'The owner'} stopped pairing. This chat is private again.` : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`), revoked: true, isPrivate })
     }} />
   </>

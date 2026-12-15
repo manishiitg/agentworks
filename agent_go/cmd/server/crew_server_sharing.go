@@ -94,7 +94,8 @@ func crewServerCoOwnerRule(project, maker, chatKey string) (bool, crewTeamAgentR
 	return onlineAgentInTeam(project, maker, chatKey, inTeam, registered), rule
 }
 
-// crewServerCoOwnerAdmits says whether viewer (an active builder of project) may see/reach maker's agent chatKey.
+// crewServerCoOwnerAdmits says whether viewer (an active builder of project) may see/reach maker's agent chatKey: the
+// agent is shared with them (Whole Team or one of its chosen people, #8197) in a Team project.
 func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crewTeamAgentRule) {
 	if viewer == "" || maker == "" || sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker) {
 		return false, crewTeamAgentRule{}
@@ -102,11 +103,23 @@ func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crew
 	if !crewServerProjectBuilder(project, viewer) || !crewServerProjectBuilder(project, maker) {
 		return false, crewTeamAgentRule{}
 	}
-	inTeam, rule := crewServerCoOwnerRule(project, maker, chatKey)
-	if !inTeam {
-		return false, rule
+	a, ok := crewServerProjectAgent(project, maker, chatKey)
+	if !ok || onlineProjectSpace(project) != onlineSpaceTeam {
+		return false, a.Rule
 	}
-	return true, rule
+	return a.sharedWith(viewer), a.Rule
+}
+
+// crewServerProjectAgent is maker's saved agent chatKey on the server project's own record.
+func crewServerProjectAgent(project, maker, chatKey string) (crewTeamRegisteredAgent, bool) {
+	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
+		return crewTeamRegisteredAgent{}, false
+	}
+	t, ok := readCrewServerTeamCached(project)
+	if !ok {
+		return crewTeamRegisteredAgent{}, false
+	}
+	return t.registeredAgent(maker, chatKey)
 }
 
 // crewServerProjectSharedInLabel names who agent sharing in this server project reaches (co-owners and/or linked Teams).
@@ -242,7 +255,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	}
 	// Users' Team chats open through Project agents, not the builders' Pair directory.
 	for _, reg := range t.Agents {
-		if !reg.InTeam || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
+		if !reg.InTeam && !reg.sharedWith(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
 			continue
 		}
 		binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey)
@@ -255,7 +268,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 				UserAvatarFields: avatarFieldsFor(binding.StorageUser, t.ProjectID),
 				Team:             t.ProjectID, ID: reg.ID, Kind: "agent", Name: binding.Title,
 				PersonID: binding.StorageUser, Person: crewPersonShortName(binding.StorageUser),
-				Place: "server", Online: true, Audience: crewTeamAudienceWholeTeam,
+				Place: "server", Online: true, Audience: reg.audience(),
 			},
 		})
 	}
@@ -286,8 +299,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Place:            apicontract.SidebarProjectLocationServer,
 			Online:           true,
 			Tab:              a.Tab,
-			CanChange:        space == "",
-			Fixed:            onlineSpaceFixedLine(space, inTeam),
+			CanChange:        space != onlineSpaceMine,
+			Fixed:            onlineSpaceFixedLine(space),
 			Address:          bridgeChatAddress(viewer, crewProfileID, t.ProjectID, a.ChatKey),
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    rule.WhenOthersAsk,
@@ -301,15 +314,19 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			StatusLabel:      a.StatusLabel,
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
-		if !inTeam {
+		row.Audience = apicontract.TeamAudienceOnlyMe
+		if registered && space == onlineSpaceTeam {
+			row.Audience = apicontract.TeamAudience(reg.audience())
+		}
+		if row.Audience == apicontract.TeamAudienceOnlyMe {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}
 		pairNow := time.Now().UTC()
-		if reg.Kind != "terminal" {
-			row.ChatAccess = t.ownerChatAccess(id, pairNow)
+		if reg.Kind != "terminal" && row.Audience != apicontract.TeamAudienceOnlyMe {
 			row.Pair = t.pairViewFor(id, pairNow)
 			row.CanPairWrite = row.Pair != nil
-			if row.CanPairWrite {
+			if row.Pair != nil {
+				row.People = row.Pair.People
 				row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
 			}
 		}
@@ -323,7 +340,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		return
 	}
 	pairNow := time.Now().UTC()
-	out.PairRequests = append(t.pendingPairRequestsForOwner(viewer, pairNow), crewJoinedPairRequestsForMaker(t.ProjectID, viewer, t, pairNow)...)
 	for _, tab := range tabs {
 		if tab.OwnerID == viewer || hiddenFromTabStrip(tab.Record.ConversationKey) || crewFunctionTabKey(tab.Record.ConversationKey) {
 			continue
@@ -334,11 +350,10 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			id = reg.ID
 		}
 		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
-		// A co-owner's Team agent takes this viewer's messages with no Pair (#7998); Pair lets them into a Private one.
-		// With agent sharing on, typing needs a Pair on every agent (#8179).
-		paired := (admitted && reg.Kind != "terminal" && !agentSharingOn()) || t.pairAllows(id, viewer, pairNow)
-		invited := t.chatInvite(id, viewer, pairNow)
-		if !admitted && !invited {
+		// Sharing is pairing (#8197): whoever the agent is shared with types in its chat.
+		paired := admitted && reg.Kind != "terminal"
+		invited := admitted
+		if !admitted {
 			continue
 		}
 		ownerName := crewPersonShortName(tab.OwnerID)
@@ -363,7 +378,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Place:            apicontract.SidebarProjectLocationServer,
 			Online:           true,
 			Tab:              crewAgentKeyTab(tab.Record.ConversationKey),
-			Fixed:            "Shared",
+			Audience:         apicontract.TeamAudience(reg.audience()),
+			CanMessage:       admitted,
 			Address:          address,
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    rule.WhenOthersAsk,
@@ -379,8 +395,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		if row.CanPairWrite {
 			row.Pair = t.pairViewForViewer(id, viewer, pairNow)
 			row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
-		} else if admitted && reg.Kind != "terminal" {
-			row.PairRequest = t.pairRequestForTeammate(id, viewer, pairNow)
 		}
 		out.Agents = append(out.Agents, row)
 		if admitted {

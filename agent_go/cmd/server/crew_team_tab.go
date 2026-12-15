@@ -69,8 +69,6 @@ type crewTeamTabReply struct {
 	// viewer's own agent; empty for a viewer who changes nothing here, and then the page shows no button.
 	Help    []crewTeamHelpLine `json:"help"`
 	HelpAsk string             `json:"help_ask,omitempty"`
-	// PairRequests lists pending incoming Pair requests from teammates for this viewer's own agents (#5108).
-	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
 	// Trackers are where the Team tracks work: its Ship it file's tracker and those found from its agents' work.
 	Trackers     []apicontract.TeamTracker     `json:"trackers,omitempty"`
 	PendingForks []apicontract.TeamPendingFork `json:"pending_forks,omitempty"`
@@ -449,29 +447,22 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			if project, isProject := crewTeamMemberProjectID(p.UserID); isProject {
 				row.OnlineProject, row.OwnerName = project, crewTeamProjectAgentPerson(p.Name, p.UserID)
 			}
-			if mine && !a.InTeam {
+			registered, hasReg := t.Agents[a.ID]
+			shared := t.withProjectRecord(registered)
+			// One sharing choice per agent (#8197): Only me / Chosen people / Whole Team. Its own person changes it.
+			if hasReg {
+				row.Audience = apicontract.TeamAudience(crewTeamRowAudience(t, shared))
+			}
+			if mine && row.Audience != apicontract.TeamAudienceWholeTeam && row.Audience != apicontract.TeamAudienceChosen {
 				row.NotSharedLine = crewTeamNotSharedLineFor(a.Place == "mac", a.MachineKind, a.MachineName)
 			}
-			// Shared is per person (owner, 5-6 Nov): each person switches their own agents, the default agent too; someone else's
-			// agent just reads Shared.
-			if space := t.onlineSpaceOf(row.OnlineProject); mine && space != "" {
-				// An online project's agent has no switch: its project decides (#7878).
-				row.Fixed = onlineSpaceFixedLine(space, a.InTeam)
+			if space := t.onlineSpaceOf(row.OnlineProject); mine && space == onlineSpaceMine {
+				// Only its maker is in this online project: nobody to share with (#8197).
+				row.Fixed = onlineSpaceFixedLine(space)
 			} else if mine {
 				row.CanChange = true
-			} else {
-				row.Fixed = "Shared"
 			}
-			// Agent sharing (#8179): Team is read only; Shared (or an online project's agent) also takes messages.
-			if agentSharingOn() {
-				if registered, ok := t.Agents[a.ID]; ok {
-					row.Shared = a.InTeam && crewTeamRowShared(t.withProjectRecord(registered))
-				}
-				if !mine && row.Fixed == "Shared" && !row.Shared {
-					row.Fixed = "Team"
-				}
-			}
-			row.CanMessage = !mine && a.InTeam && (row.Shared || !agentSharingOn())
+			row.CanMessage = !mine && (shared.sharedWith(viewer) || !agentSharingOn() && a.InTeam)
 			// Every row carries its address, yours too: Quick answer sends your question to one of your own agents.
 			row.Address = a.Address
 			rule := t.agentRule(p.UserID, crewTeamRuleKey(ctx, t, p.UserID, a.ChatKey))
@@ -482,28 +473,26 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
 			pairNow := time.Now().UTC()
 			if mine {
-				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
-					row.ChatAccess = t.ownerChatAccess(a.ID, pairNow)
+				if hasReg && registered.Kind != "terminal" {
 					row.Pair = t.pairViewFor(a.ID, pairNow)
 					row.CanPairWrite = row.Pair != nil
-					if row.CanPairWrite {
+					if row.Pair != nil {
+						row.People = row.Pair.People
 						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
 					}
 				}
 			} else {
 				paired := t.canWrite(a.ID, viewer, pairNow)
 				row.ChatInvited = t.chatInvite(a.ID, viewer, pairNow)
-				if !a.InTeam && !row.ChatInvited && !paired {
+				if !row.ChatInvited && !paired {
 					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
 				}
-				if registered, ok := t.Agents[a.ID]; ok {
+				if hasReg {
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
 					row.CanPairWrite = paired && registered.Kind != "terminal"
 					if row.CanPairWrite {
 						row.Pair = t.pairViewForViewer(a.ID, viewer, pairNow)
 						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
-					} else if (a.InTeam || row.ChatInvited) && registered.Kind != "terminal" {
-						row.PairRequest = t.pairRequestForTeammate(a.ID, viewer, pairNow)
 					}
 				}
 				if p.Owner && onMac && a.Tab == macDefaultTab {
@@ -532,7 +521,6 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		}
 	}
 	out.Sync = crewTeamTabSyncFor(t, viewer)
-	out.PairRequests = t.pendingPairRequestsForOwner(viewer, time.Now().UTC())
 	out.Trackers = crewTeamTrackers(t, time.Now())
 	if offers, ferr := listCrewAgentForks(t.ProjectID, viewer, time.Now().UTC()); ferr == nil && len(offers) > 0 {
 		out.PendingForks = make([]apicontract.TeamPendingFork, 0, len(offers))
