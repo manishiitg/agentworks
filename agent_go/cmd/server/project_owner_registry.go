@@ -447,6 +447,9 @@ func (r *projectOwnerRegistry) AddCoOwner(product, folder, userID string) (chang
 		changed = true
 		return true, nil
 	})
+	if changed && err == nil {
+		signalSharedGuidance()
+	}
 	return changed, err
 }
 
@@ -468,6 +471,9 @@ func (r *projectOwnerRegistry) RemoveCoOwner(product, folder, userID string) (ch
 		changed = true
 		return true, nil
 	})
+	if changed && err == nil {
+		signalSharedGuidance()
+	}
 	return changed, err
 }
 
@@ -494,6 +500,9 @@ func (r *projectOwnerRegistry) AddUser(product, folder, userID string) (changed 
 		changed = true
 		return true, nil
 	})
+	if changed && err == nil {
+		signalSharedGuidance()
+	}
 	return changed, err
 }
 
@@ -513,6 +522,9 @@ func (r *projectOwnerRegistry) RemoveUser(product, folder, userID string) (chang
 		changed = true
 		return true, nil
 	})
+	if changed && err == nil {
+		signalSharedGuidance()
+	}
 	return changed, err
 }
 
@@ -543,6 +555,9 @@ func (r *projectOwnerRegistry) SetCompanyTeam(product, folder, teamID string, on
 		changed = true
 		return true, nil
 	})
+	if changed && err == nil {
+		signalSharedGuidance()
+	}
 	return changed, err
 }
 

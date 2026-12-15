@@ -69,6 +69,9 @@ func (out *nativeSkillCatalog) pluginChoice(sk skills.Skill, provider string) na
 		choice.Shortcut = firstNonEmptyTrimmed(sk.CatalogGuide, sk.FolderName)
 		choice.Group = &skillCommandGroup{ID: "plugin:" + id, Name: firstNonEmptyTrimmed(sk.Source, id)}
 	}
+	if source, ok := strings.CutPrefix(sk.CatalogSource, catalogBundlePrefix); ok && sk.CatalogGuide != "" {
+		choice.sharedID = source + ":" + sk.CatalogGuide
+	}
 	mode := "reader"
 	prepared, ok := out.projected[sk.FolderName]
 	if ok && out.adapter.Native && out.adapter.Provider == provider && prepared.release == release && skills.PluginBodyMatches(sk, prepared.body) {

@@ -5443,6 +5443,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			syncWorkspaceCompanySkillsIfNeeded(r.Context(), companySkillActor(r.Context(), currentUserIsAdmin(r)), getWorkspaceAPIURL(), chatWorkingFolder)
 			identitySkillNames := skills.WithAgentBrowserCapability(req.SelectedSkills, buildChatBrowserConfig(req).HasAgentBrowser)
 			pluginActor := personalPluginActor(r.Context(), chatWorkingFolder)
+			if liveSharedSkills() && pluginActor != "" && isOwnerOriginatedTurn(sessionID, pluginActor) {
+				if err := llmAgent.AddInstructions("For shared skills or plugins, use read_skill with shared-catalog to discover current guides. Read the returned shared.* name each use, not a previous copy."); err != nil {
+					logfWithContext(queryLogCtx, "[SKILLS] event=hint_skipped session=%s reason=instructions", sessionID)
+				}
+			}
 			if len(identitySkillNames) > 0 || pluginActor != "" {
 				// read_skill can also serve a skill installed in this workspace
 				// but not attached, so a router skill names the specialists and

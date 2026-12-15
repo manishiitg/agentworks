@@ -152,3 +152,8 @@ func matchingProjectedGuide(original *Skill, text string) bool {
 	dec.KnownFields(true)
 	return dec.Decode(&h) == nil && h.Name == original.FolderName && h.Description == strings.TrimSpace(original.Frontmatter.Description) && h.Explicit == original.Frontmatter.DisableModelInvocation && h.Metadata.Release == PluginProjectionID(original.FilePath)
 }
+
+// SharedDocument uses the same document boundary for on-demand reads and CLI projections.
+func SharedDocument(name string, data []byte) bool {
+	return (name == SkillFileName || projectionDocument(name)) && projectionText(data)
+}

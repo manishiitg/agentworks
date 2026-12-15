@@ -29,6 +29,7 @@ type nativeSkillChoice struct {
 	Group        *skillCommandGroup `json:"group,omitempty"`
 	ArgumentHint string             `json:"argument_hint,omitempty"`
 	pluginPath   string
+	sharedID     string
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Description  string `json:"description"`
@@ -365,6 +366,7 @@ func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.
 	catalog := currentNativeSkillChoices(snapshot, requestedProvider)
 	appendCompanySkillChoices(r, &catalog, requestedProvider)
 	appendProjectSkillChoices(r, &catalog, requestedProvider)
+	appendSharedChoices(r, &catalog, requestedProvider)
 	if err := catalog.shortcuts(r, change); err != nil {
 		logOnChange("shortcut_refused|"+snapshot.SessionID, "[PLUGINS] event=shortcut_refused session=%s reason=%q", snapshot.SessionID, err)
 		if change {
@@ -414,12 +416,24 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 	catalog := currentNativeSkillChoices(snapshot, provider)
 	appendCompanySkillChoices(request, &catalog, provider)
 	appendProjectSkillChoices(request, &catalog, provider)
+	if strings.HasPrefix(req.RequestedSkillID, "shared:") {
+		appendSharedChoices(request, &catalog, provider)
+	}
 	if !catalog.Prepared || !catalog.Supported {
 		return r, fmt.Errorf("%s", firstNonEmptyTrimmed(catalog.Message, "Send a message without a skill to prepare this chat's native skills."))
 	}
 	for _, skill := range catalog.Skills {
 		if skill.ID != req.RequestedSkillID {
 			continue
+		}
+		if id, ok := strings.CutPrefix(skill.ID, "shared:"); ok {
+			req.requestedSkillName = skill.Name
+			note := fmt.Sprintf("%s Shared skill /%s. Load %q with read_skill now. Read its supporting files through the same skill. Use the current release, not an earlier copy.", agentOnlyMarker, skill.Name, sharedReaderName(id))
+			if !strings.HasSuffix(req.Query, note) {
+				req.Query += note
+			}
+			log.Printf("[SKILLS] event=requested session=%s provider=%s source=%s reason=shared", session, provider, id)
+			return r, nil
 		}
 		if strings.HasPrefix(skill.ID, companySkillSourcePrefix) {
 			slug := strings.TrimPrefix(skill.ID, companySkillSourcePrefix)

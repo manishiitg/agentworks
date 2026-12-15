@@ -247,6 +247,12 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 	if write(map[string]any{"type": "connected"}) != nil {
 		return
 	}
+	var shared sharedSubscription
+	if appDevice != "" && liveSharedSkills() && !IsLocalMode() {
+		if shared.update(r.Context(), claims, "", write) != nil {
+			return
+		}
+	}
 	appPresence := map[string]*agentLiveStream{}
 	wakePresence := map[string]*agentLiveStream{}
 	streamCtx, stop := context.WithCancel(crewroot.WithoutReadResolver(r.Context()))
@@ -539,6 +545,11 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			select {
 			case <-r.Context().Done():
 				return
+			case <-shared.changed:
+				current, e := agentWakeClaims(r.Context(), claims)
+				if e != nil || shared.update(r.Context(), current, "", write) != nil {
+					return
+				}
 			case <-changed:
 				break wait
 			case <-userChanged:

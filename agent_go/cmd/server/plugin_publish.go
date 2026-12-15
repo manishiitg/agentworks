@@ -160,6 +160,12 @@ func (api *StreamingAPI) publishGuidePlugin(ctx context.Context, root string, ar
 	} else {
 		prompt += fmt.Sprintf(" Includes scripts: %t. No permissions transfer or scripts run.", s.HasScripts)
 	}
+	if liveSharedSkills() && (s.Access == companyskills.AccessCompany || len(s.AllowedTeams) > 0) {
+		prompt = fmt.Sprintf("Share %s with %s? Shared instructions and future updates become available automatically. No scripts run or permissions transfer.", s.Slug, audience)
+		if s.PluginGitHub != "" {
+			prompt += " GitHub link only: " + s.PluginGitHub
+		}
+	}
 	const allow = publicationChoice
 	question := map[string]any{"native_request_kind": "command_approval", "questions": []any{map[string]any{"id": "plugin_publish", "header": "Publish plugin", "question": prompt, "options": []any{map[string]any{"label": "Cancel"}, map[string]any{"label": allow}}}}}
 	ask, cancel := context.WithTimeout(ctx, 5*time.Minute)

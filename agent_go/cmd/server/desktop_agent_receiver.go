@@ -342,6 +342,11 @@ func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connecti
 			if h.Type == "login_changed" || h.Type == "closed" {
 				return fmt.Errorf("agent login changed")
 			}
+			if h.Type == "skills_changed" && liveSharedSkills() {
+				invalidateRemoteCompanySkillsCache(owner, connectionID)
+				log.Printf("[SKILLS] event=invalidated connection=%s reason=server_revision", connectionID)
+				continue
+			}
 			if h.Type != "inbox_changed" {
 				continue
 			}

@@ -293,6 +293,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/company-apps/connect", api.handleConnectCompanyApp).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps/vault-use", api.handleCompanyVaultUse).Methods("POST", "OPTIONS")
 	// Company skills (#6524): standalone company-wide skill registry, decoupled from Brain knowledge.
+	apiRouter.HandleFunc(sharedGuidancePath, api.handleSharedGuidance).Methods("GET")
 	apiRouter.HandleFunc("/company-skills", api.handleListCompanySkills).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills", api.handlePublishCompanySkill).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/notices", api.handlePluginNotices).Methods("POST", "OPTIONS")

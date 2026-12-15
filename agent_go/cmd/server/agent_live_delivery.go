@@ -66,7 +66,7 @@ func (api *StreamingAPI) handleAgentAttachment(w http.ResponseWriter, r *http.Re
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var args map[string]any
-	if json.NewDecoder(r.Body).Decode(&args) != nil || !slices.Contains([]string{"attach", "detach", "validate", "connection", "label", "inbox", "inspect", "startup_failure", "team_sync", "crew_join", "crew_leave", "terminal_status", "team_pane", "offline_copy_status"}, externalArg(args, "action")) {
+	if json.NewDecoder(r.Body).Decode(&args) != nil || !slices.Contains([]string{"attach", "detach", "validate", "connection", "label", "inbox", "inspect", "startup_failure", "team_sync", "crew_join", "crew_leave", "terminal_status", "team_pane", "offline_copy_status", "shared_guidance"}, externalArg(args, "action")) {
 		externalError(w, 400, "invalid_arguments", "Choose attach or detach for this exact native session.")
 		return
 	}
@@ -88,6 +88,10 @@ func (api *StreamingAPI) handleAgentAttachment(w http.ResponseWriter, r *http.Re
 	}
 	if token := GetUserFromContext(r.Context()).AccessToken; token != nil && token.BoundAgentID != "" && externalArg(args, "agent_name") != token.BoundAgentName {
 		externalError(w, 403, "attachment_refused", "This connection belongs to another agent.")
+		return
+	}
+	if externalArg(args, "action") == "shared_guidance" {
+		api.externalSharedGuidance(w, r, args)
 		return
 	}
 	if externalArg(args, "action") == "inbox" {
@@ -641,6 +645,12 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 	}
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
+	var shared sharedSubscription
+	if liveSharedSkills() && !IsLocalMode() && r.URL.Query().Get("skills") == "1" && (a.Attachment.Provider == "claude" || a.Attachment.Provider == "codex") {
+		if shared.update(r.Context(), claims, id, write) != nil {
+			return
+		}
+	}
 	sentPings := map[string]bool{}
 	lastHint := 0
 	lastQueueHint := ""
@@ -722,6 +732,11 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 			return
 		case <-changed:
 		case <-userChanged:
+		case <-shared.changed:
+			_, live, checkErr := currentAgentAttachment(r.Context(), claims, name, id)
+			if checkErr != nil || shared.update(r.Context(), live, id, write) != nil {
+				return
+			}
 		case <-heartbeat.C:
 			if write(map[string]any{"type": "heartbeat"}) != nil {
 				return

@@ -144,7 +144,8 @@ type LocalAgentDirectory struct {
 }
 
 type LocalBridgeReply struct {
-	SignedOut bool `json:"signed_out,omitempty"`
+	SkillsRevision string `json:"skills_revision,omitempty"`
+	SignedOut      bool   `json:"signed_out,omitempty"`
 	// LoginKept confirms keep_login; KeptChats is how many connections now use the kept login.
 	LoginKept     bool   `json:"login_kept,omitempty"`
 	KeptChats     int    `json:"kept_chats,omitempty"`
@@ -186,6 +187,7 @@ type LocalBridgeReply struct {
 }
 
 type localSession struct {
+	skillsRevision    string                 // live hint only; never persist grants or content
 	NativeHandback    *nativeHandbackPending `json:"native_handback,omitempty"`
 	NativeCopyCursor  NativeCopyCursor       `json:"native_copy_cursor,omitempty"`
 	nativeCopyRunning bool
@@ -864,6 +866,12 @@ func (b *localBridge) start(ctx context.Context, s *localSession) {
 				}
 				if s.ServerClosed { // the server is delivering to this lease again
 					s.ServerClosed = false
+				}
+				if m.SkillsRevision != "" {
+					if m.AttachmentID == s.Attachment.ID {
+						s.skillsRevision = m.SkillsRevision
+					}
+					return nil
 				}
 				if m.Kind == "ping" {
 					if b.options.Ping != nil {
@@ -1779,6 +1787,9 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 	}
 
 	out := LocalBridgeReply{Stopped: s.ServerClosed, Attached: !s.Offline, Offline: s.Offline, Attachment: s.Attachment, LastError: s.LastError, NativeDelivery: s.NativeRemote != "" || piNativeActive(s) || museWatchActive(s), MonitorActive: museWatchActive(s)}
+	if in.WantNotice && in.Action == "drain" && !s.Offline && s.streamOnline {
+		out.SkillsRevision = s.skillsRevision
+	}
 	if in.WantNotice && s.lateNotice != "" {
 		out.Notice, s.lateNotice = s.lateNotice, ""
 	}
@@ -1800,7 +1811,7 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		out.OwnServer = s.client.baseURL
 	}
 	switch in.Action {
-	case "crew_join", "crew_leave", "team_sync", "terminal_status", "team_pane":
+	case "crew_join", "crew_leave", "team_sync", "terminal_status", "team_pane", "shared_guidance":
 		if s.Attachment.Provider != "claude" && s.Attachment.Provider != "codex" {
 			return LocalBridgeReply{Error: "Project join requires this attached Claude Code or Codex session."}
 		}
@@ -1812,6 +1823,9 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 			if value, ok := in.Arguments[key]; ok {
 				args[key] = value
 			}
+		}
+		if in.Action == "shared_guidance" {
+			args["guide_id"], args["guide_file"] = in.Arguments["guide_id"], in.Arguments["guide_file"]
 		}
 		if in.Action == "crew_join" && in.Arguments["automatic"] == true {
 			args["automatic"] = true // the chat started in this Crew's folder (#2820); the server logs it, nothing more
@@ -1826,8 +1840,8 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		if err != nil {
 			return LocalBridgeReply{Error: err.Error(), OwnServer: out.OwnServer}
 		}
-		if b.closed || b.sessions[key] != s || s.Offline {
-			return LocalBridgeReply{Error: "This session disconnected while changing its project membership; reconnect and check its project listing."}
+		if b.closed || b.sessions[key] != s || s.Offline || s.Attachment.ID != attachment.ID {
+			return LocalBridgeReply{Error: "This session disconnected during the request; reconnect and check its project listing."}
 		}
 		if in.Action == "crew_join" && s.Attachment.ID == attachment.ID {
 			var joined struct {

@@ -493,6 +493,29 @@ func selectedSkillResolver(workspacePath, session, actor, release string) mcpage
 	selected := path.Base(path.Dir(release))
 	read := skills.NewInstalledSkillReader(getWorkspaceAPIURL(), workspacePath)
 	return func(skillName, relPath string) (mcpagent.InstalledSkillFile, error) {
+		if liveSharedSkills() && actor != "" && isOwnerOriginatedTurn(session, actor) {
+			if skillName == sharedCatalogReader || strings.HasPrefix(skillName, "shared.") {
+				id := ""
+				if skillName != sharedCatalogReader {
+					id = strings.ReplaceAll(strings.TrimPrefix(skillName, "shared."), ".", ":")
+					if id == "" {
+						return mcpagent.InstalledSkillFile{}, errSharedUnavailable
+					}
+				}
+				result, err := appSharedGuidance(context.Background(), actor, workspacePath, id, relPath)
+				if err != nil {
+					return mcpagent.InstalledSkillFile{}, errSharedUnavailable
+				}
+				if id == "" {
+					var b strings.Builder
+					for _, g := range result.Guides {
+						fmt.Fprintf(&b, "%s: %s\n", sharedReaderName(g.ID), g.Description)
+					}
+					return mcpagent.InstalledSkillFile{Content: b.String()}, nil
+				}
+				return mcpagent.InstalledSkillFile{Content: result.Content, AvailableFiles: result.Files}, nil
+			}
+		}
 		reader := read
 		if release != "" && strings.TrimSpace(skillName) == selected {
 			ctx := context.Background()

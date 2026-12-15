@@ -168,6 +168,7 @@ func changeCompanyTeams(fn func([]companyTeam) ([]companyTeam, bool, error)) err
 		return werr
 	}
 	companyTeamsStore.path = ""
+	signalSharedGuidance()
 	return nil
 }
 
