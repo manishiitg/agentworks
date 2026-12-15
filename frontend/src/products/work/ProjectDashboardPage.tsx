@@ -94,6 +94,6 @@ function DashboardPage({ page }: { page: OpenPage }) {
     </div>
   </details>
   return <div className="h-full min-h-0 bg-background">
-    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView compactActions={actions} onClose={close} />
+    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView compactActions={actions} />
   </div>
 }
