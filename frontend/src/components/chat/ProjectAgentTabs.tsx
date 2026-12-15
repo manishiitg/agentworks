@@ -440,8 +440,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
       forkToProject: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && sourceProjectId ? () => setForkToProject({ sourceProjectId, connection, tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
       moveToTeam: surface === 'work' && serverChat && key && sourceProjectId && (!macProject || elsewhere) && isAgentTab(tab)
         ? () => setMove({ project: sourceProjectId, connection, chat: key }) : undefined,
-      continueOnline: surface === 'work' && isAgentTab(tab) && canControl(tab) && macProject && !elsewhere && (tab.metadata?.agentProfileConversationKey || tab.tabId === canonicalTabId)
-        ? () => setDestination({ tabId: tab.tabId, project: macProject, chatKey: tab.metadata?.agentProfileConversationKey || macProject }) : undefined,
       terminal: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId, connection) : undefined,
       orderKey: key,
       renameDraft: key ? sideChatName(tab) : undefined,
@@ -894,7 +892,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   </span>)
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
+    <div data-chat-header className="flex min-w-0 flex-1 items-center gap-1">
       {importMcp && placeProject && <LocalMcpImportDialog projectId={placeProject} onClose={() => setImportMcp(false)} />}
       {move && <MoveToTeam key={move.chat} {...move} close={() => setMove(null)} />}
       {destination && destination.project === macProject && <ContinueDestinationDialog {...destination} close={() => setDestination(null)} />}
