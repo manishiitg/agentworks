@@ -105,7 +105,8 @@ it('teammate rows have no extra actions or Paired tag, and open their card on ho
  const row=host.querySelector<HTMLElement>(`button[aria-label="Open Colleague's Tunnel POC"]`)!
  expect(host.querySelector('summary[aria-label="More options for Tunnel POC"]')).toBeNull()
  expect(row.textContent).not.toContain('Paired')
- expect(row.textContent).toContain('Team can ask')
+ expect(row.textContent).toContain('Open')
+ expect(row.textContent).not.toContain('Ask')
  vi.useFakeTimers()
  try {
   await act(async()=>{row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));vi.advanceTimersByTime(400)})

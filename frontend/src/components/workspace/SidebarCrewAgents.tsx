@@ -1,3 +1,4 @@
+import { teamRoster, pairedPeer } from '../../products/work/teamRoster'
 import { useFolds, useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
@@ -143,6 +144,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
   const teamState = useTeamTab(projectId, connectionId)
   const team = teamState?.view
+  const roster = teamRoster(team)
   // Active Slack/Gmail/Google/GitHub watches & pending held reply drafts per chat tab (#5723, #7102): one project-level read each.
   const activeWatches = useProjectActiveWatches(local ? projectId : '')
   const pendingDraftsBySession = useProjectPendingDrafts(local ? projectId : '')
@@ -290,16 +292,14 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   }
   const pairJoinForKey = (key?: string): 'live' | 'joined' | 'offline' | 'view' | undefined => {
     const row = teamAgentFor(team?.agents, key)
-    if (!row) return undefined
+    if (!row || !pairedPeer(row)) return undefined
     if (row.can_pair_write) {
-      const reach = team?.reachable?.find(item => item.agent_id === row.id)
+      const reach = row.id ? roster.reachable.get(row.id) : undefined
       if (reach?.online === false) return 'offline'
       if (row.pair?.joined) return 'joined'
-      // A Team agent takes every teammate's messages without a Pair (#7998), so it is a plain row you open and type
-      // in; "Join" stays for an explicit Pair (a Private chat someone was invited into, or a live Pair session).
-      return row.pair?.active || !row.in_team ? 'live' : undefined
+      return 'live'
     }
-    return row.chat_invited ? 'view' : undefined
+    return 'view'
   }
   // Your own agents show their one shared icon from the server's audience (#8197), not a separate pairing mark.
   const pairJoinFor = (agent: CrewAgentRow): 'live' | 'joined' | 'offline' | 'view' | undefined => {
@@ -318,9 +318,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // Match listed rows to Team agents the same way their Pair marks do: a teammate tab's key is the Team key under this
   // project (`<project>:team:<key>`), so an exact key check listed the same paired chat twice (#7839).
   const listedTeamAgents = new Set([...existingSharedKeys].map(key => teamAgentFor(team?.agents, key)?.id).filter(Boolean))
-  const invitedSharedRows: CrewAgentRow[] = (team?.agents || [])
+  const invitedSharedRows: CrewAgentRow[] = roster.paired
     .filter(item => {
-      if (item.mine || !item.chat_invited) return false
       const targetKey = item.watch_key || item.key
       return !(item.id && listedTeamAgents.has(item.id)) && !existingSharedKeys.has(targetKey) && !existingSharedKeys.has(item.key)
     })
@@ -459,9 +458,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const status = (agent: CrewAgentRow) => teamRowFor(agent)?.status_label || ''
   const teamProviderFor = (agent: CrewAgentRow): string | undefined => {
     if (!agent.ownerId) return undefined
-    const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
+    const row = teamRowFor(agent)
     if (!row) return undefined
-    const reach = team?.reachable?.find(item => item.agent_id === row.id)
+    const reach = row.id ? roster.reachable.get(row.id) : undefined
     return reach?.cli || reach?.engine || row.cli || row.engine || undefined
   }
   const moveMenu = (agent: CrewAgentRow) => {

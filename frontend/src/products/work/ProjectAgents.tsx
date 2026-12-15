@@ -1,3 +1,4 @@
+import { teamRoster } from './teamRoster'
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SharedChatComposer, type AskAgentRuntime } from './TeamAgentAsk'
 import { followTranscriptLatest } from '../../components/useTranscriptScroll'
@@ -51,11 +52,7 @@ function errorText(error: unknown) {
 /** Use the linked server project, never the local Team ID, for list, read and send. */
 export function LinkedProjectAgents({ project, reportRows }: {project: string; reportRows?: ReportRows}) {
   const team = useTeamTab(project, 'local').view
-  // The normal Team row owns pairing, presence and the open tab. The linked
-  // project can list that same chat, but not the similarly named Mac original.
-  const pairedKeys = useMemo(() => new Set((team?.agents || []).flatMap(row =>
-    !row.mine && row.chat_invited && row.online_project && row.watch_key ? [row.watch_key] : []
-  )), [team?.agents])
+  const pairedKeys = teamRoster(team).onlineKeys
   const [targets, setTargets] = useState<Awaited<ReturnType<typeof linkedAgentProjects>>>([])
   useEffect(() => {
     let generation = 0
