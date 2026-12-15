@@ -114,13 +114,53 @@ func TestPluginOptionalComponents(t *testing.T) {
 		t.Fatal("nested skill exposed")
 	}
 	delete(files, "skills/demo/extra/SKILL.md")
-	files["gemini-extension.json"] = []byte(`{"name":"tools","skills":"./skills"}`)
+	files["gemini-extension.json"] = []byte(`{"name":"tools","skills":"./skills","hooks":"hooks/hooks.json"}`)
 	if _, err := parse(files, "", "zip"); err == nil {
 		t.Fatal("ignored required hook")
 	}
 	delete(files, "gemini-extension.json")
 	if _, err := parse(files, "", "zip"); err == nil {
 		t.Fatal("ignored implicit hook")
+	}
+}
+
+func TestPluginSiblingHooks(t *testing.T) {
+	files := tree{
+		".claude-plugin/plugin.json": []byte(`{"name":"tools"}`),
+		".codex-plugin/plugin.json":  []byte(`{"name":"tools","skills":"./skills/","hooks":{}}`),
+		"gemini-extension.json":      []byte(`{"name":"tools","contextFileName":"GEMINI.md"}`),
+		"hooks/hooks.json":           []byte(`{"event":"startup"}`),
+		"hooks/start.sh":             []byte("exit 1"),
+		"skills/demo/SKILL.md":       guide("demo"),
+		"skills/demo/ref.md":         []byte("notes"),
+	}
+	menu, err := parse(files, "", "example/tools")
+	if err != nil || len(menu.Choices) != 3 {
+		t.Fatalf("manifest choices: %v %v", menu.Choices, err)
+	}
+	for _, choice := range menu.Choices {
+		b, err := parse(files, choice, "example/tools")
+		if err != nil {
+			t.Errorf("%s: %v", choice, err)
+			continue
+		}
+		if fmt.Sprint(b.Unavailable) != "[hooks]" || b.ComponentDigest == "" ||
+			len(b.Skills) != 1 || len(b.Files) != 1 || len(b.Files["demo"]) != 2 ||
+			string(b.Files["demo"]["ref.md"]) != "notes" || len(b.Skills[0].Scripts) != 0 {
+			t.Errorf("%s: expected only the skill and its reference; unavailable=%v", choice, b.Unavailable)
+		}
+	}
+	for _, raw := range []string{
+		`{"name":"tools","hooks":"hooks/hooks.json"}`,
+		`{"name":"tools","skills":"./hooks"}`,
+		`{"name":"tools","skills":"./hooks/demo"}`,
+		`{"name":"tools","mcpServers":{"example":{}}}`,
+	} {
+		files["hooks/demo/SKILL.md"] = guide("hidden")
+		files["gemini-extension.json"] = []byte(raw)
+		if _, err := parse(files, "#gemini-extension.json", "example/tools"); err == nil {
+			t.Errorf("unexpectedly accepted %s", raw)
+		}
 	}
 }
 
