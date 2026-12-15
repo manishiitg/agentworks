@@ -174,6 +174,13 @@ func TestLegacyRelayTwinMigratesToRoute(t *testing.T) {
 	if _, registered := crewOwnerRecord(teamed); !registered {
 		t.Fatal("a copy with its Team on lost its project record")
 	}
+	// The pass runs once per server: a server restarted every half hour retried the same skipped copies each start
+	// and logged a line for each of them every time. A later start leaves everything as it is.
+	late := legacy("local-late")
+	f.api.migrateLegacyRelayTwins(ctx)
+	if _, ok := remoteRouteByID(late); ok {
+		t.Fatal("the migration ran again after it had finished once")
+	}
 }
 
 // #7308: Start Team for your own Mac project makes its server copy (crewSync create). An account without create

@@ -323,8 +323,10 @@ type remoteRouteNavigation struct {
 }
 
 // migrateLegacyRelayTwins moves the empty online copies older servers made for Remote Control into Remote Routes, once
-// per start: same ID and pair, so the Macs and phones keep working. A copy with a Team on, or people in its Team, stays.
-// Each copy is backed up before its folder goes.
+// per server: same ID and pair, so the Macs and phones keep working. A copy with a Team on, or people in its Team, stays.
+// Each copy is backed up before its folder goes. A copy that is skipped stays an ordinary online project (it keeps
+// working as before) and is not retried: the pass writes remote-control/legacy-migration-done.json and later starts
+// do nothing. Delete that file to run the pass again.
 func (api *StreamingAPI) migrateLegacyRelayTwins(ctx context.Context) {
 	if IsLocalMode() {
 		return
@@ -333,8 +335,21 @@ func (api *StreamingAPI) migrateLegacyRelayTwins(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	marker := filepath.Join(state, "remote-control", "legacy-migration-done.json")
+	if _, err := os.Stat(marker); err == nil {
+		return
+	}
 	entries, _ := os.ReadDir(filepath.Join(state, "crew-sync"))
 	migrated, skipped := 0, 0
+	reasons := map[string]int{}
+	example := map[string]string{}
+	skip := func(id, reason string) {
+		skipped++
+		reasons[reason]++
+		if example[reason] == "" {
+			example[reason] = id
+		}
+	}
 	for _, entry := range entries {
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
 		if entry.IsDir() || !ok || strings.HasSuffix(id, "-files") || strings.HasSuffix(id, "-agents") {
@@ -352,32 +367,47 @@ func (api *StreamingAPI) migrateLegacyRelayTwins(ctx context.Context) {
 			continue
 		}
 		if t, err := readCrewTeam(id); err == nil && (t.On || len(t.People) > 0 || t.Folder.shared()) {
-			skipped++
-			log.Printf("[REMOTE_CONTROL] event=relay_record_migration_skipped project=%s reason=has_team", id)
+			skip(id, "has_team")
 			continue
 		}
 		if err := api.migrateLegacyRelayTwin(ctx, owner, id, *b); err != nil {
-			skipped++
+			// "read_error: no_manifest root=..." counts as read_error/no_manifest.
+			reason, _, _ := strings.Cut(strings.Replace(err.Error(), ": ", "/", 1), " ")
+			skip(id, reason)
 			log.Printf("[REMOTE_CONTROL] event=relay_record_migration_skipped project=%s reason=%q", id, err.Error())
 			continue
 		}
 		migrated++
 	}
-	if migrated+skipped > 0 {
-		log.Printf("[REMOTE_CONTROL] event=relay_record_migration_done migrated=%d skipped=%d", migrated, skipped)
+	// One summary line per server: skip counts by reason, with one example project for each.
+	summary := make([]string, 0, len(reasons))
+	for reason, n := range reasons {
+		summary = append(summary, fmt.Sprintf("%s:%d(e.g.%s)", reason, n, example[reason]))
+	}
+	sort.Strings(summary)
+	log.Printf("[REMOTE_CONTROL] event=relay_record_migration_done migrated=%d skipped=%d skipped_by_reason=%s", migrated, skipped, strings.Join(summary, ","))
+	if err := fsutil.WriteJSONAtomic(marker, map[string]any{"done_at": time.Now().UTC().Format(time.RFC3339), "migrated": migrated, "skipped": skipped, "skipped_by_reason": reasons}, 0o600); err != nil {
+		log.Printf("[REMOTE_CONTROL] event=relay_record_migration_marker_failed reason=%q", err.Error())
 	}
 }
 
 func (api *StreamingAPI) migrateLegacyRelayTwin(ctx context.Context, owner, id string, binding crewroot.SyncBinding) error {
 	claims := &UserClaims{UserID: owner, Username: owner}
-	roots, err := api.crewSyncRoots(ctx, claims, id)
+	ctx = context.WithValue(ctx, UserContextKey, claims)
+	roots, found, err := crewStorageRoots(crewProjectRootByID(id))
+	if err != nil || !found || roots.ID != id || roots.Owner != owner {
+		return fmt.Errorf("read_error: folder_not_resolved found=%t", found)
+	}
+	// The exact manifest problem (no_manifest, manifest_unreadable, other_product, ...) goes in the reason; it was a
+	// blind "settings are unavailable" before.
+	manifest, err := readCrewProjectMetadata(ctx, crewProfileID, roots.Virtual)
 	if err != nil {
-		return fmt.Errorf("read_error: %w", err)
+		return fmt.Errorf("read_error: %s root=%s", projectSkipReason(err), roots.Virtual)
 	}
-	title := ""
-	if manifest, err := readCrewProjectMetadata(ctx, crewProfileID, roots.Virtual); err == nil {
-		title = strings.TrimSpace(manifest.Title)
+	if manifest.ID != id {
+		return fmt.Errorf("read_error: manifest_id_mismatch root=%s", roots.Virtual)
 	}
+	title := strings.TrimSpace(manifest.Title)
 	backup, err := backupCrewFolders(roots)
 	if err != nil {
 		return fmt.Errorf("backup_failed: %w", err)
