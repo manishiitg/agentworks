@@ -83,7 +83,7 @@ func (p *pluginActions) combinedLocked() mcp.Tool {
 		for _, name := range []string{"target", "message", "submission_id", "inbox_id", "message_id", "delivery", "purpose", "query", "network", "older_than", "from_agent", "file_path", "file_id", "save_dir", "status", "title", "ref"} {
 			props[name] = map[string]any{"type": "string"}
 		}
-		props["examples"] = map[string]any{"type": "array", "minItems": 3, "maxItems": 5, "items": map[string]any{"type": "string", "maxLength": 160}}
+		props["examples"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 5, "items": map[string]any{"type": "string", "maxLength": 160}}
 		props["after"] = map[string]any{"type": "number"}
 		props["limit"] = map[string]any{"type": "number"}
 		props["offset"] = map[string]any{"type": "number", "description": "peers: next_offset from the previous reply, to see more agents."}

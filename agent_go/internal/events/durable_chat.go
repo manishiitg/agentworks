@@ -17,6 +17,7 @@ var durableChatEventTypes = map[string]bool{
 	"native_goal_notice":           true,
 	"message_limit_notice":         true,
 	"team_settings_notice":         true,
+	"team_share_notice":            true,
 	"native_goal_updated":          true,
 	"reply_file_changes":           true,
 	"reply_pull_requests":          true,
