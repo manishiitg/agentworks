@@ -2710,6 +2710,9 @@
         "purpose": {
           "type": "string"
         },
+        "questions_only": {
+          "type": "boolean"
+        },
         "reasoning_effort": {
           "type": "string"
         },
@@ -2748,6 +2751,12 @@
         },
         "watch_key": {
           "type": "string"
+        },
+        "when_asks": {
+          "items": {
+            "$ref": "#/$defs/TeamWhenAsk"
+          },
+          "type": "array"
         },
         "when_others_ask": {
           "type": "string"
@@ -3161,6 +3170,26 @@
       "required": [
         "url",
         "name"
+      ],
+      "type": "object"
+    },
+    "TeamWhenAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "name",
+        "line"
       ],
       "type": "object"
     },

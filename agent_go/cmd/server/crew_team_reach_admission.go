@@ -584,7 +584,7 @@ func crewTeamMessageInstructions(ctx context.Context, c agentConversation, m age
 		if err != nil {
 			return ""
 		}
-		return whenOthersAskNote(crewTeamAskerShortName(asker), crewPersonShortName(dest.UserID), row.Rule.WhenOthersAsk)
+		return whenOthersAskNote(crewTeamAskerShortName(asker), crewPersonShortName(dest.UserID), row.Rule.forAsker(asker))
 	}
 	address, err := crewTeamEndpointAddress(ctx, dest)
 	if err != nil {
@@ -598,7 +598,7 @@ func crewTeamMessageInstructions(ctx context.Context, c agentConversation, m age
 	if !ok {
 		return ""
 	}
-	return whenOthersAskNote(crewTeamAskerShortName(asker), crewPersonShortName(dest.UserID), a.Rule.WhenOthersAsk)
+	return whenOthersAskNote(crewTeamAskerShortName(asker), crewPersonShortName(dest.UserID), a.Rule.forAsker(asker))
 }
 
 // Only message targets use this adapter. It grants no product/file catalog.

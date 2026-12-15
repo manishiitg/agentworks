@@ -780,50 +780,54 @@ type TeamTabAgent struct {
 	People   []TeamAudiencePerson `json:"people,omitempty"`
 	Shared   bool                 `json:"shared,omitempty"`
 	// CanMessage: the viewer and their agents may message it (Shared, or the viewer is paired with it).
-	CanMessage          bool                   `json:"can_message,omitempty"`
-	CanChange           bool                   `json:"can_change"`
-	Fixed               string                 `json:"fixed,omitempty"`
-	CanFork             bool                   `json:"can_fork,omitempty"`
-	Address             string                 `json:"address,omitempty"`
-	OwnerID             string                 `json:"owner_id"`
-	OwnerName           string                 `json:"owner_name"`
-	Mine                bool                   `json:"mine"`
-	OnlineProject       string                 `json:"online_project,omitempty"`
-	Place               SidebarProjectLocation `json:"place"`
-	MachineKind         string                 `json:"machine_kind,omitempty"`
-	MachineName         string                 `json:"machine_name,omitempty"`
-	StatusLabel         string                 `json:"status_label,omitempty"`
-	PlaceLabel          string                 `json:"place_label,omitempty"`
-	PlaceTone           TeamTabPlaceTone       `json:"place_tone,omitempty"`
-	Activity            TeamActivityStatus     `json:"activity,omitempty"`
-	NotSharedLine       string                 `json:"not_shared_line,omitempty"`
-	Tab                 string                 `json:"tab"`
-	Uses                []TeamAgentUse         `json:"uses"`
-	UsesNote            string                 `json:"uses_note,omitempty"`
-	Features            string                 `json:"features,omitempty"`
-	Responsibilities    string                 `json:"responsibilities,omitempty"`
-	WhenOthersAsk       string                 `json:"when_others_ask"`
-	HasRule             bool                   `json:"has_rule"`
-	CanEditRule         bool                   `json:"can_edit_rule"`
-	WhenOthersLine      string                 `json:"when_others_line"`
-	ChatShare           string                 `json:"chat_share"`
-	ChatPrivateLine     string                 `json:"chat_private_line,omitempty"`
-	CanPairWrite        bool                   `json:"can_pair_write,omitempty"`
-	Pair                *TeamPairState         `json:"pair,omitempty"`
-	PresenceCount       int                    `json:"presence_count,omitempty"`
-	WatchKey            string                 `json:"watch_key,omitempty"`
-	NeedsSetup          bool                   `json:"needs_setup,omitempty"`
-	Purpose             string                 `json:"purpose"`
-	Examples            []string               `json:"examples,omitempty"`
-	CanSetPurpose       bool                   `json:"can_set_purpose"`
-	Setup               *TeamTabSetup          `json:"setup,omitempty"`
-	WorkContext         *SidebarWorkContext    `json:"work_context,omitempty"`
-	Overlaps            []TeamOverlap          `json:"overlaps,omitempty"`
-	ForkedFromAgentID   string                 `json:"forked_from_agent_id,omitempty"`
-	ForkedFromOwnerID   string                 `json:"forked_from_owner_id,omitempty"`
-	ForkedFromOwnerName string                 `json:"forked_from_owner_name,omitempty"`
-	ForkedFromName      string                 `json:"forked_from_name,omitempty"`
-	ForkedFromAddress   string                 `json:"forked_from_address,omitempty"`
+	CanMessage       bool                   `json:"can_message,omitempty"`
+	CanChange        bool                   `json:"can_change"`
+	Fixed            string                 `json:"fixed,omitempty"`
+	CanFork          bool                   `json:"can_fork,omitempty"`
+	Address          string                 `json:"address,omitempty"`
+	OwnerID          string                 `json:"owner_id"`
+	OwnerName        string                 `json:"owner_name"`
+	Mine             bool                   `json:"mine"`
+	OnlineProject    string                 `json:"online_project,omitempty"`
+	Place            SidebarProjectLocation `json:"place"`
+	MachineKind      string                 `json:"machine_kind,omitempty"`
+	MachineName      string                 `json:"machine_name,omitempty"`
+	StatusLabel      string                 `json:"status_label,omitempty"`
+	PlaceLabel       string                 `json:"place_label,omitempty"`
+	PlaceTone        TeamTabPlaceTone       `json:"place_tone,omitempty"`
+	Activity         TeamActivityStatus     `json:"activity,omitempty"`
+	NotSharedLine    string                 `json:"not_shared_line,omitempty"`
+	Tab              string                 `json:"tab"`
+	Uses             []TeamAgentUse         `json:"uses"`
+	UsesNote         string                 `json:"uses_note,omitempty"`
+	Features         string                 `json:"features,omitempty"`
+	Responsibilities string                 `json:"responsibilities,omitempty"`
+	WhenOthersAsk    string                 `json:"when_others_ask"`
+	// WhenAsks are its person's per-person lines (shown to its person only); QuestionsOnly: others may send only a
+	// listed question (#8197).
+	WhenAsks            []TeamWhenAsk       `json:"when_asks,omitempty"`
+	QuestionsOnly       bool                `json:"questions_only,omitempty"`
+	HasRule             bool                `json:"has_rule"`
+	CanEditRule         bool                `json:"can_edit_rule"`
+	WhenOthersLine      string              `json:"when_others_line"`
+	ChatShare           string              `json:"chat_share"`
+	ChatPrivateLine     string              `json:"chat_private_line,omitempty"`
+	CanPairWrite        bool                `json:"can_pair_write,omitempty"`
+	Pair                *TeamPairState      `json:"pair,omitempty"`
+	PresenceCount       int                 `json:"presence_count,omitempty"`
+	WatchKey            string              `json:"watch_key,omitempty"`
+	NeedsSetup          bool                `json:"needs_setup,omitempty"`
+	Purpose             string              `json:"purpose"`
+	Examples            []string            `json:"examples,omitempty"`
+	CanSetPurpose       bool                `json:"can_set_purpose"`
+	Setup               *TeamTabSetup       `json:"setup,omitempty"`
+	WorkContext         *SidebarWorkContext `json:"work_context,omitempty"`
+	Overlaps            []TeamOverlap       `json:"overlaps,omitempty"`
+	ForkedFromAgentID   string              `json:"forked_from_agent_id,omitempty"`
+	ForkedFromOwnerID   string              `json:"forked_from_owner_id,omitempty"`
+	ForkedFromOwnerName string              `json:"forked_from_owner_name,omitempty"`
+	ForkedFromName      string              `json:"forked_from_name,omitempty"`
+	ForkedFromAddress   string              `json:"forked_from_address,omitempty"`
 }
 
 // TeamPendingFork is a pending teammate-fork offer visible to its sender or recipient (#7525).
@@ -1191,4 +1195,11 @@ type TeamTracker struct {
 	Name   string `json:"name"`
 	Found  bool   `json:"found,omitempty"`
 	People int    `json:"people,omitempty"`
+}
+
+// TeamWhenAsk is one per-person "When <person> asks" line of an agent's limits.
+type TeamWhenAsk struct {
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+	Line   string `json:"line"`
 }

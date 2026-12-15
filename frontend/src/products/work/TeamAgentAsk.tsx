@@ -68,7 +68,7 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const reade
 // thread: which conversation the box is in (who is asked); changing it starts a new one but keeps what you typed.
 // wrap: the words actually sent (Quick answer sends your question inside an instruction to your own agent).
 // onSent: every send starts its own conversation and its answer is shown by the caller (Quick answer's panel, in above).
-export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,top,chip,beforeSend,placeholder,wrap,note,onSent,above,mode,sendLabel}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;top?:ReactNode;chip?:ReactNode;beforeSend?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;note?:string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;mode?:TeammateChatMode;sendLabel?:string}) {
+export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,top,chip,beforeSend,placeholder,wrap,note,onSent,above,mode,sendLabel,questions,questionsOnly}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;top?:ReactNode;chip?:ReactNode;beforeSend?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;note?:string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;mode?:TeammateChatMode;sendLabel?:string;questions?:string[];questionsOnly?:boolean}) {
  const [threadScope,setThreadScope]=useState(scope)
  const [draft,setDraft]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
  const [replies,setReplies]=useState<Reply[]>([]),[inbox,setInbox]=useState('')
@@ -197,6 +197,14 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
      <Button type="button" variant="outline" size="xs" disabled={busy||(!draft.trim()&&!files.length)} onClick={()=>void send(true)}>Send when it's back</Button>
     </div>}
     {top}
+    {!!questions?.length&&<div role="group" aria-label="Questions you can ask" className="mb-1 flex flex-wrap items-center gap-1 px-0.5">
+     {questionsOnly&&<span className="text-[11px] text-muted-foreground">{sender||'It'} answers only these:</span>}
+     {questions.map(question=><button key={question} type="button" disabled={!admitted||busy||Boolean(running)} onClick={()=>{
+      // A question with a blank (___) goes into the box for its value; any other is sent as it is.
+      if(/_{3,}|…/.test(question)){setDraft(question);window.setTimeout(()=>{const at=question.search(/_{3,}|…/);box.current?.focus();box.current?.setSelectionRange(at,at+(question.match(/_{3,}|…/)?.[0].length||0))},0)}
+      else void send(false,question)
+     }} className="max-w-full truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-muted disabled:opacity-50">{question}</button>)}
+    </div>}
     <div ref={setMicBannerHost} className="relative" />
     <ChatComposerForm product className={mode?modeBoxClass(mode):undefined} onSubmit={event=>{event.preventDefault();if(running)void stop();else void send()}}>
      {files.length>0&&<ChatComposerAttachmentTiles files={files} onRemove={index=>setFiles(old=>old.filter((_,at)=>at!==index))}/>}
@@ -792,7 +800,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  // Private (owner, 7 Dec): the server keeps the chat private. A chat whose copy is only briefly unreadable (a Team view
  // reload) stays in Ask so open answers aren't lost.
  if (!canPairWrite && identity.hidden) {
-  return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} actions={boxActions} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`}/>
+  return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} actions={boxActions} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`} questions={identity.questions} questionsOnly={identity.questionsOnly}/>
  }
  const offlinePairNote = canPairWrite && !pairRevokedNow && online === false
   ? `${person}'s Mac is offline. Ask about its work from the saved copy; the shared chat box comes back when ${person}'s Mac is online.`
@@ -810,13 +818,13 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime;ready?:boolean;used?:boolean}
 
 export function buildAskForMePrompt(person: string, name: string, address: string, question: string): string {
- return `Ask ${person ? `${person}'s` : 'the'} agent ${name} this for me with your AgentWorks messages tool (action "ask", target ${address}), wait for its reply (read the returned inbox with action "read"), then give me its answer in plain words and say it came from ${name}. Don't do the work yourself. My question: ${question}`
+ return `Ask ${person ? `${person}'s` : 'the'} agent ${name} this for me with your AgentWorks messages tool (action "ask", target ${address}), sending my question word for word, wait for its reply (read the returned inbox with action "read"), then give me its answer in plain words and say it came from ${name}. Don't do the work yourself. My question: ${question}`
 }
 
 /** Ask from the Team panel and terminal views (owner, 6 Dec, #6067: messages are for agents). Your own agent (self)
  * is messaged directly. A teammate's agent is asked by one of your own In-team agents, which brings the answer back
  * here; with none of yours in the Team, there is nothing to ask with. */
-export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,note,self=false,own=[],actions,beforeSend,share}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode;share?:'private'}) {
+export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,note,self=false,own=[],actions,beforeSend,share,questions,questionsOnly}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode;share?:'private';questions?:string[];questionsOnly?:boolean}) {
  const offline=online===false
  if(self){
   const placeholder=offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers here.`
@@ -834,7 +842,7 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
  </div>
  // Private mode (owner, 7 Dec): grey strip, your agent asks it for you; Fork and Ask to pair sit in the strip.
  const strip=<ModeStrip mode="private" title={privateTitle} actions={<>{actions}{beforeSend}</>}>Your agent “{helper.name}” asks it for you, and {person||'the owner'}'s rules decide the answer.</ModeStrip>
- return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={<></>} top={strip} mode="private" sendLabel="Ask for me"
+ return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={<></>} top={strip} mode="private" sendLabel="Ask for me" questions={questions} questionsOnly={questionsOnly}
   placeholder={offline?`What should your agent ask ${name}? (it answers when it's back online)`:`What should your agent ask ${name}?`} wrap={question=>buildAskForMePrompt(person,name,address||'',question)} note={note}>
   {!enabled?`You can't ask ${name} right now.`:undefined}
  </AgentAskThread>

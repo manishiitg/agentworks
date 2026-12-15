@@ -303,6 +303,7 @@ export interface TeamTabAgent {
   place_tone?: TeamTabPlaceTone;
   presence_count?: number;
   purpose: string;
+  questions_only?: boolean;
   reasoning_effort?: string;
   responsibilities?: string;
   setup?: TeamTabSetup;
@@ -315,6 +316,7 @@ export interface TeamTabAgent {
   uses: TeamAgentUse[];
   uses_note?: string;
   watch_key?: string;
+  when_asks?: TeamWhenAsk[];
   when_others_ask: string;
   when_others_line: string;
   work_context?: SidebarWorkContext;
@@ -367,6 +369,11 @@ export interface TeamTabBot {
   functions: number;
   icon?: string;
   line: string;
+}
+export interface TeamWhenAsk {
+  line: string;
+  name: string;
+  user_id: string;
 }
 export interface SidebarWorkContext {
   branch?: string;
