@@ -9,13 +9,13 @@ const chip = 'inline-flex h-6 max-w-[11rem] shrink-0 items-center gap-1 rounded-
 
 /** The app page header's "Uses" chips (#8041, owner-approved mockup): its agent and workflows (tables are not shown, owner 15 Dec), from the same
  * saved links the left menu shows. An app opened from another project's list has no links here and shows none. */
-export function AppUsesChips({ page }: { page: ProjectDashboardPage }) {
+export function AppUsesChips({ page, inMenu = false }: { page: ProjectDashboardPage; inMenu?: boolean }) {
   const key = sidebarGroupKey(page.projectId, page.connection)
   const group = useSidebarAppGroups(state => page.appId ? state.apps[key]?.[page.appId] : undefined)
   const workflows = useSidebarAppGroups(state => state.workflows[key])
   if (!group) return null
   const rows = group.workflows.flatMap(id => workflows?.rows.find(row => row.id === id) ?? [])
-  return <div role="group" aria-label="Uses" className="flex min-w-0 items-center gap-1 overflow-hidden max-md:hidden">
+  return <div role="group" aria-label="Uses" className={inMenu ? 'flex min-w-0 flex-wrap items-center gap-1 px-2 py-1' : 'flex min-w-0 items-center gap-1 overflow-hidden max-md:hidden'}>
     <span className="shrink-0 text-[11px] text-muted-foreground">Uses</span>
     {group.agents.map(agent => <button key={agent.id} type="button" title={`Open ${agent.name}`} className={chip} onClick={() => openAppAgent(page.projectId, agent.id, page.connection)}>
       <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" /><span className="truncate">{agent.name}</span>
