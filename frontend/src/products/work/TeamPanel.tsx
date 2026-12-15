@@ -135,7 +135,8 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
 }) {
  const [query,setQuery]=useState('')
  const [openTeam,setOpenTeam]=useState('')
- useEffect(()=>{setQuery('')},[scope])
+ const [allPeople,setAllPeople]=useState(false)
+ useEffect(()=>{setQuery('');setAllPeople(false)},[scope])
 
  const rows=agents.filter(row=>!row.mine)
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
@@ -206,10 +207,18 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  }
  // Teammates only (owner, 22:53: "Hide myself from the list"): your own agents are in your left menu.
  const everyone=personGroups.filter(g=>!g.item?.you&&!g.person?.you).map(withAgents)
- const active=everyone.filter(g=>!g.invited&&g.at)
- // People active today first (newest first), then the rest; open invites last.
- const sorted=[...active.sort((a,b)=>String(b.at).localeCompare(String(a.at))),...everyone.filter(g=>!g.invited&&!g.at),...everyone.filter(g=>g.invited)]
- const groups=[...sorted,...projectGroups.map(withAgents)]
+ // Online first, most recent activity within each group, pending invites last.
+ const sorted=everyone.sort((a,b)=>Number(a.invited)-Number(b.invited)
+  || Number(!!b.item?.presence?.online)-Number(!!a.item?.presence?.online)
+  || (b.at||'').localeCompare(a.at||''))
+ const limit=3
+ const canFold=!needle&&sorted.length>limit
+ const compact=canFold&&!allPeople
+ const visiblePeople=compact?sorted.slice(0,limit):sorted
+ // Don't lose an open row on a presence refresh or when clearing a search.
+ const selected=compact&&sorted.find(g=>g.id===selectedPerson)
+ if(selected&&!visiblePeople.includes(selected))visiblePeople[limit-1]=selected
+ const groups=[...visiblePeople,...projectGroups.map(withAgents)]
  const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
  const visibleIDs=shown.find(group=>group.id===selectedPerson)?.members.map(row=>row.id).sort().join(',')
  useEffect(()=>{
@@ -281,11 +290,17 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   <MeetSharedAgents key={introKey} storageKey={introKey} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
   <div className="text-[11px] font-medium text-muted-foreground">People</div>
-  {everyone.length>=8&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
+  {(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
   {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
   {shown.filter(g=>!g.project).map(groupRow)}
+  {canFold&&<button type="button" aria-expanded={allPeople}
+   className="flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-primary hover:bg-background/40"
+   onClick={()=>setAllPeople(!allPeople)}>
+   {allPeople?'Show less':`+${sorted.length-limit} more`}
+   <ChevronRight aria-hidden className={allPeople?'h-3 w-3 -rotate-90':'h-3 w-3 rotate-90'}/>
+  </button>}
   {!needle&&!tagged&&(list?.teams||[]).map(teamRow)}
   {shown.filter(g=>g.project).map(groupRow)}
   {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
