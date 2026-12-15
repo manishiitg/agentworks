@@ -3,6 +3,7 @@ import { ArrowUp, ChevronDown, Cloud, Folder, Laptop, Loader2, Plus, Server, Spa
 import { FolderChoice, folderName, type FolderProject, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import { ClaudeSessionsCard } from './ClaudeSessionsCard'
+import { ContinueClaudeSessionSheet, useClaudeSessions } from './ContinueClaudeSession'
 import type { RunsOnSelection } from './RunsOnPicker'
 import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
@@ -221,15 +222,22 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
       unavailable: !entry.online,
     })),
   ]
+  // Continue a Claude Code session (owner, 15 Dec): on this Mac, into the chosen project or the session's own folder.
+  const claudeHere = !liveServer
+  const claudeSessions = useClaudeSessions(claudeHere)
+  const [claudeOpen, setClaudeOpen] = useState(false)
+  const claudeProject = mode === 'project' && projectId ? { id: projectId, name: projectFolder || 'this project' } : localTarget ? { id: localTarget.id, name: localTarget.name } : undefined
   const placeCards = targetPlaces ? allPlaceCards.filter(card => targetPlaces.has(card.id)) : allPlaceCards
   const imports = (liveServer && !isSSH) ? [] : [
     // One step for a folder's chats and setup (#7241, #7267, #7293).
     mode === 'new' && folder && onBringInSetup && supportsFolderAndImport && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${folderName(folder)}${isSSH && liveServer ? ` on ${liveServer.name}` : ''}: its chats${scan?.summary ? `, ${scan.summary}` : ' and setup'}`, run: () => setSheet(true) },
     localTarget && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${localTarget.name}: its chats${project.own?.summary ? `, ${project.own.summary}` : ' and setup'}`, run: project.open },
+    claudeHere && claudeSessions.length > 0 && { key: 'claude', icon: Sparkles, label: 'Continue a Claude Code session', line: `${claudeSessions.length} recent from Claude Code and the Claude app`, run: () => setClaudeOpen(true) },
     mode === 'project' && onBringInSetup && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${setupFolder || 'This folder'}: its chats${project.own?.summary ? `, ${project.own.summary}` : ' and setup'}`, run: project.open },
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
     {project.sheet}
+    {claudeOpen && <ContinueClaudeSessionSheet sessions={claudeSessions} project={claudeProject} onClose={() => setClaudeOpen(false)} />}
     {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} macSchedules={isSSH ? newMacSchedules : undefined} machineName={isSSH ? liveServer?.name : undefined}
       chats={{ ...newChats, claudeFolder: claude.claudeDir, onClaudeFolder: claude.setClaudeDir, onBrowseClaude: claude.onBrowseClaude }}
       onImport={(ids, chats, schedules) => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined, { chats, claudeDir: claude.claudeDir, schedules })} onClose={() => { setSheet(false); claude.setClaudeDir(undefined) }} />}
