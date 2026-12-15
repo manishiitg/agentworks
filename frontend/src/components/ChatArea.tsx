@@ -11,7 +11,7 @@ import { useChatRuntimeActivity } from '../hooks/useChatRuntimeActivity'
 import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import { sessionStreamingState, type SessionActivitySnapshot } from '../utils/sessionStreamingState'
 import { isForegroundSessionEvent } from '../../shared/session/foreground'
-import { memo, useEffect, useRef, useCallback, forwardRef, useImperativeHandle, useMemo, useState, Suspense, type ComponentType, type ForwardedRef, type ReactNode } from 'react'
+import { memo, useDeferredValue, useEffect, useRef, useCallback, forwardRef, useImperativeHandle, useMemo, useState, Suspense, type ComponentType, type ForwardedRef, type ReactNode } from 'react'
 import { useProductNavigationToolbarStore } from '../stores/useProductNavigationToolbarStore'
 import { useYourComputerSummary } from '../products/work/YourComputerPanel'
 import { rememberIfVoice } from '../voice/voiceMessages'
@@ -482,9 +482,12 @@ function prepareQueuedChatMessages(queuedMessages: string[]) {
 // an authorized event window, not a tab/session in the signed-in user's store.
 type ConversationProps = Omit<React.ComponentProps<typeof TerminalEventTranscript>, 'terminal' | 'searchable'>
 
-function ConversationTranscript(props: ConversationProps) {
-  return <PerfProfiler id="message_list"><TerminalEventTranscript {...props} searchable terminal={null} /></PerfProfiler>
-}
+const ConversationTranscript = memo(function ConversationTranscript(props: ConversationProps) {
+  // Defer atomic transcript switches so sidebar click highlights, headers, and
+  // ChatInput drafts paint on the urgent frame before Virtuoso mounts rows (#8300).
+  const deferredProps = useDeferredValue(props)
+  return <PerfProfiler id="message_list"><TerminalEventTranscript {...deferredProps} searchable terminal={null} /></PerfProfiler>
+})
 
 function ConversationFrame({ children, contentRef, compact, full, custom, active }: {
   children: ReactNode; contentRef?: React.Ref<HTMLDivElement>; compact?: boolean; full: boolean; custom?: boolean; active?: boolean
@@ -3784,9 +3787,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
             {/* Workflow runs use the same event-backed conversation as chats. */}
             {visibleWorkflowSurface === 'active' && activeTab?.sessionId && (<>
-              <PerfProfiler id="message_list">
-              <TerminalEventTranscript
-                    searchable
+              <ConversationTranscript
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
                     nextStepsSlot={activeTab.tabId}
                     quoteTabId={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : activeTab.tabId}
@@ -3794,7 +3795,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     canBackgroundCommand={Boolean(activeSessionId && canBackgroundBySession[activeSessionId] && !hideInput && !activeTab?.metadata?.isViewOnly && !observingOwnerTab && !isReadOnlyRunView)}
                     events={transcriptEvents}
-                    terminal={null}
                     onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
                     closedCodingAgentQuestions={closedCodingAgentQuestions}
             dockedCodingAgentQuestion={canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined}
@@ -3817,7 +3817,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onLoadOlder={historyPagination?.hasMore ? loadOlderConversationPage : undefined}
                     onRetry={historyRestore.error ? historyRestore.retry : loadOlderConversationPage}
                   />
-              </PerfProfiler>
               <ReplyQuote tabId={activeTab.tabId} disabled={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView} />
               </>
             )}
@@ -3940,12 +3939,13 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && !activeTab.metadata.isViewOnly && !isReadOnlyRunView && (
         <UseMineCard key={`use-mine:${activeTab.tabId}`} tab={activeTab} empty={transcriptEvents.length === 0 && !activeHistoryPending && !historyRestore.error} />
       )}
-      {!hideInput && !observingOwnerTab && (
+      {!hideInput && (
         <PerfProfiler id="chat_input">
         <ChatInput
-          // Keep ChatInput mounted across tab switches so switching chats does not
-          // tear down and remount the composer tree. Per-tab draft, upload, picker,
-          // and submission-identity state resets inside ChatInput on activeTabId change.
+          // Keep ChatInput mounted across tab switches (including own <-> teammate
+          // read-only switches via hidden={observingOwnerTab}) so switching chats
+          // does not tear down and remount the composer tree (#7894, #8300).
+          hidden={observingOwnerTab}
           onSubmit={handleComposerSubmit}
           onStopStreaming={stopStreaming}
           onEarlyCancelTakeBack={canEditMessages ? handleEarlyCancelTakeBack : undefined}

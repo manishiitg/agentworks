@@ -614,6 +614,7 @@ export const useWorkflowStore = create<WorkflowStore>()(
       },
 
       setShowChatArea: (show: boolean) => {
+        if (get().showChatArea === show) return
         const presetId = useGlobalPresetStore.getState().activePresetIds.workflow ?? get()._currentPresetId
         const currentWorkspacePane = get().showWorkspacePane
         persistWorkflowUIStateForPreset(presetId ?? null, {

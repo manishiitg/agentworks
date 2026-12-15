@@ -22,5 +22,11 @@ export const useProjectDashboardPage = create<{ page: ProjectDashboardPage | nul
     setRemoteDashboardFolder(page.workspace, page.connection)
     set({ page })
   },
-  close: () => { setRemoteDashboardFolder(); set({ page: null }) },
+  close: () => {
+    set(state => {
+      if (!state.page) return state
+      setRemoteDashboardFolder()
+      return { page: null }
+    })
+  },
 }))

@@ -221,3 +221,39 @@ it('scopes in-flight file uploads to the originating tab so switching tabs does 
   expect(useChatStore.getState().getTabConfig(tabA.tabId)?.fileContext.map(f => f.path)).toEqual(['Workflow/project/notes.txt'])
   expect(useChatStore.getState().getTabConfig(tabB.tabId)?.fileContext).toEqual([])
 })
+
+it('stays mounted without extra mounts when hidden toggles across own and teammate tabs (#8300)', async () => {
+  const ownTab = makeTab('tab-own', 'session-own', '')
+  const teammateTab = makeTab('tab-teammate', 'session-teammate', '')
+  useChatStore.setState({
+    activeTabId: ownTab.tabId,
+    chatTabs: { [ownTab.tabId]: ownTab, [teammateTab.tabId]: teammateTab },
+    activeSessionsCache: [],
+    tabEvents: {},
+  })
+
+  const renderWithHidden = (tabId: string, hidden: boolean) =>
+    act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <Profiler id="chat_input" onRender={(_id, phase) => { profilerPhases.push(phase) }}>
+            <ChatInput tabId={tabId} hidden={hidden} onSubmit={send} onStopStreaming={stop} hideRuntimeStatus />
+          </Profiler>
+        </QueryClientProvider>,
+      )
+    })
+
+  await renderWithHidden(ownTab.tabId, false)
+  expect(getTextarea()).toBeTruthy()
+  expect(profilerPhases.filter(p => p === 'mount')).toHaveLength(1)
+
+  useChatStore.setState({ activeTabId: teammateTab.tabId })
+  await renderWithHidden(teammateTab.tabId, true)
+  expect(host.querySelector('[data-chat-composer]')).toBeNull()
+  expect(profilerPhases.filter(p => p === 'mount')).toHaveLength(1)
+
+  useChatStore.setState({ activeTabId: ownTab.tabId })
+  await renderWithHidden(ownTab.tabId, false)
+  expect(getTextarea()).toBeTruthy()
+  expect(profilerPhases.filter(p => p === 'mount')).toHaveLength(1)
+})
