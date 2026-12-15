@@ -887,6 +887,8 @@ func closeCodingCLIAndReleaseTurnMarkers(sessionID, reason string) {
 	// The next turn may start a new native conversation (fresh chat, program or account change): it gets the
 	// When-others-ask line again, because that line names the asker and holds the owner's rule.
 	forgetWhenOthersAskSent(sessionID)
+	// The new CLI's prompt takes the Team's shared agents afresh.
+	forgetSharedAgentsSession(sessionID)
 	if runningServerAPI != nil {
 		runningServerAPI.releaseStoppedSessionTurnMarkers(sessionID)
 	}

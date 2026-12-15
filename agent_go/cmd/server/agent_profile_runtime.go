@@ -1178,11 +1178,14 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		rootInstructionKey = rootGuidance.Key
 		// Shared Crew rules stay last, after imported root guidance.
 		projectInstructions = strings.TrimSpace(rootGuidance.Section + "\n\n" + projectInstructions)
-		// The Team's shared agents go last: they change more often than the rules above (#8197).
+		// The Team's shared agents go last, fixed for the session; changes come as a Team update line in the turn (#8197).
 		if chatKey := strings.TrimSpace(req.AgentProfileConversationKey); profile.ID == workproduct.ProfileID && chatKey != "" {
-			if section, key := sharedAgentsForChat(ctx, tabOwner, chatKey); section != "" {
+			section, update := sharedAgentsForTurn(ctx, tabOwner, chatKey, sessionID)
+			if section != "" {
 				projectInstructions = strings.TrimSpace(projectInstructions + "\n\n" + section)
-				rootInstructionKey += ":shared:" + key
+			}
+			if update != "" {
+				req.Query = appendTurnContextNote(req.Query, update)
 			}
 		}
 	}
