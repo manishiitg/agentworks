@@ -103,10 +103,30 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 	apps := map[string]crewAppUse{}
 	var agentNames map[string]string
 	canMove := len(ids) > 0 && IsLocalMode() && api.appMoveAllowed(r.Context(), projectID)
+	saved := map[string]appLinks{}
+	unlinked := map[string]string{}
+	taken := map[string]bool{}
 	for _, id := range ids {
-		links, _, e := readAppLinks(projectID, id)
+		links, file, e := readAppLinks(projectID, id)
 		if e != nil {
 			logOnChange("app_uses_unreadable:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s reason=links_unreadable", projectID, id)
+			continue
+		}
+		saved[id] = links
+		if !appLinksSaved(file) {
+			unlinked[id] = file
+		}
+		for _, wf := range links.Workflows {
+			taken[wf] = true
+		}
+	}
+	// Apps never linked get their links worked out once and saved (#8041), so the menu groups them by itself.
+	for id, links := range api.autoLinkApps(r.Context(), claims, projectID, root, unlinked, taken) {
+		saved[id] = links
+	}
+	for _, id := range ids {
+		links, ok := saved[id]
+		if !ok {
 			continue
 		}
 		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables), Online: readAppOnline(projectID, id), CanMove: canMove}

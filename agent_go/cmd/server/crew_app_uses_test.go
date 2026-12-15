@@ -91,3 +91,21 @@ func TestMoveOnlineOffersNewProjectWhenNoTeamProjectTakesApps(t *testing.T) {
 		t.Fatal("with app_groups off, no usable project should still refuse")
 	}
 }
+
+// Owner, 15 Dec: apps link themselves to the workflows and agents named like them, so the left menu groups them with
+// no step. Each name goes to its single best app; a weak or tied match links nothing.
+func TestAppBestMatchLinksByName(t *testing.T) {
+	apps := []string{"invoices", "invoices-archive", "acme-bank-balances", "card-spend-year-in-review", "personal-accounts-dashboard"}
+	for name, want := range map[string]string{
+		"Check Invoices":    "invoices",
+		"Acme bank parsing": "acme-bank-balances",
+		"Card spend":        "card-spend-year-in-review",
+		"Personal accounts": "personal-accounts-dashboard",
+		"Mutual fund sync":  "",
+		"Old archive":       "",
+	} {
+		if got := appBestMatch(name, apps); got != want {
+			t.Errorf("%q matched %q, want %q", name, got, want)
+		}
+	}
+}
