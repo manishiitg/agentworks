@@ -620,11 +620,12 @@ func checklistOutcome(project, id, person, operation string, err error) {
 		log.Printf("[TEAM_SETUP] project=%q setup=%q person=%q operation=%s outcome=done reason=", project, id, person, operation)
 		return
 	}
-	reason := "unavailable"
+	reason, cause := "unavailable", err.Error()
 	var refused crewChecklistRefusal
 	if errors.As(err, &refused) {
-		reason = refused.reason
+		reason, cause = refused.reason, ""
 	}
-	// The Team panel polls setup_list, so a repeating refusal is logged once, not on every poll.
-	logOnChange("team_setup_failed|"+project+"|"+person+"|"+operation+"|"+id, "[TEAM_SETUP] project=%q setup=%q person=%q operation=%s outcome=failed reason=%s", project, id, person, operation, reason)
+	// The Team panel polls setup_list, so a repeating refusal is logged once, not on every poll. Other failures keep
+	// their cause (a plain server message, never file text).
+	logOnChange("team_setup_failed|"+project+"|"+person+"|"+operation+"|"+id+"|"+reason, "[TEAM_SETUP] project=%q setup=%q person=%q operation=%s outcome=failed reason=%s cause=%q", project, id, person, operation, reason, cause)
 }
