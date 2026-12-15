@@ -82,8 +82,8 @@ it('does not present failed apps as empty or keep apps from a previous account',
   }
 })
 
-// #8041: an app's saved links decide what shows under it in the left menu: its agent and tables; no links, no parts.
-it('shows an app as a group with the agent and tables from its saved links', async () => {
+// #8041: an app's saved links decide what shows under it in the left menu: its agent and schedules, never its tables.
+it('shows an app as a group with the agent and schedules from its saved links, without tables', async () => {
   const host = document.createElement('div')
   const root = createRoot(host)
   const listApps = vi.mocked(crewDashboardsTab).getMockImplementation()
@@ -102,7 +102,7 @@ it('shows an app as a group with the agent and tables from its saved links', asy
     const group = host.querySelector<HTMLButtonElement>('button[aria-label="Show what Orders board uses"]')!
     await act(async () => group.click())
     expect(host.textContent).toContain('Orders helper')
-    expect(host.textContent).toContain('2 tables')
+    expect(host.textContent).not.toContain('table')
     expect(host.textContent).toContain('Daily refresh')
   } finally {
     await act(async () => root.unmount())
