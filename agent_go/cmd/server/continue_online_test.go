@@ -327,7 +327,7 @@ func TestContinuePickBoundToChatAndTarget(t *testing.T) {
 func TestHandoffAnswerBoundToDestination(t *testing.T) {
 	key := continueOnlineCardKey("owner", "machine-answer")
 	continueOnlineCards.Lock()
-	continueOnlineCards.plans[key] = &continueOnlinePlan{Machine: true, macProject: "mac", Status: "moved", ProjectID: "dest", Done: &continueOnlineDone{ChatID: "correct"}}
+	continueOnlineCards.plans[key] = &continueOnlinePlan{Machine: true, macProject: "mac", Status: "moved", ProjectID: "dest", Done: &continueOnlineDone{ChatID: "correct", SetupState: "checking"}}
 	continueOnlineCards.Unlock()
 	defer func() {
 		continueOnlineCards.Lock()
@@ -335,9 +335,15 @@ func TestHandoffAnswerBoundToDestination(t *testing.T) {
 		continueOnlineCards.Unlock()
 	}()
 	for _, tc := range [][3]string{{"machine-answer", "dest", "wrong"}, {"machine-answer", "other", "correct"}, {"unrelated", "dest", "correct"}} {
+		if recordContinueSetup("owner", tc[0], "mac", tc[1], tc[2], "ready") == nil {
+			t.Fatal("accepted setup from unrelated handoff")
+		}
 		_, err := (&StreamingAPI{}).continueOnlineAnswer(context.Background(), "owner", tc[0], "mac", tc[1], tc[2], "answer")
 		if err == nil || !strings.Contains(err.Error(), "only the destination chat") {
 			t.Fatalf("wrong destination: %v", err)
 		}
+	}
+	if err := recordContinueSetup("owner", "machine-answer", "mac", "dest", "correct", "ready"); err != nil {
+		t.Fatal(err)
 	}
 }

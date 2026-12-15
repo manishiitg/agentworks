@@ -82,13 +82,13 @@ it('lets a person put an agent above a group and move the whole group back', asy
 })
 
 // #7988: the source is context, not a worker parent, even with the original Mac chat absent.
-it('shows a continued agent at the top level with its Mac origin', async () => {
+it('shows a continued agent at the top level without a second origin line', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  f.extra = [{ key: 'continued', tabId: 'continued', name: 'Report', place: 'server', continuedFromMac: 'Maker' }]
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
   const row = host.querySelector('[data-id="continued"]')
-  expect(row?.textContent).toContain('Continued from Maker’s Mac')
+  expect(row?.textContent).not.toContain('Continued from Maker’s Mac')
   expect(row?.hasAttribute('data-nested')).toBe(false)
  } finally { f.extra = []; await act(async () => root.unmount()) }
 })

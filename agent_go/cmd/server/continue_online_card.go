@@ -345,6 +345,16 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		return
 	}
 	switch in.Action {
+	case "claim_check":
+		defer continueOnlineCards.Unlock()
+		// The same completed card can mount more than once (switching tabs or reloading).
+		message := ""
+		if plan.Status == "moved" && plan.Done != nil && plan.Done.SetupState == "pending" {
+			message = plan.Done.FollowUp
+			plan.Done.SetupState = "checking"
+			log.Printf("[CONTINUE_ONLINE] event=setup_check project=%s chat=%s state=checking", project, plan.Done.ChatID)
+		}
+		externalJSON(w, map[string]string{"message": message})
 	case "cancel":
 		if plan.Status == "moving" {
 			continueOnlineCards.Unlock()
@@ -721,13 +731,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		markContinuedOnlineSibling(ctx, userID, plan.sourceKey, reply)
 	}
 	text := "Online agent started"
-	switch {
-	case reply.StillWorking:
-		text += "; it is checking what it has, and answers in its own chat"
-	case strings.Contains(strings.ToLower(reply.Reply), "ready, working online"):
-		text += " and working"
-	default:
-		text += "; it asked for something, and this chat's agent answers it"
+	if !reply.StillWorking && !strings.Contains(strings.ToLower(reply.Reply), "ready, working online") {
 		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 	}
 	// Reuse the existing Mac follow-up, only after this exact chat opened.
@@ -741,6 +745,8 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	} else {
 		done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
 	}
+	done.SetupState = "pending"
+	done.FollowUp += fmt.Sprintf(" After receiving the destination reply, update the Mac card with server_project_files action=continue_online_status project=%q chat_id=%q setup_state=ready only if required checks passed, or setup_state=missing if anything required is missing. Describe missing items in chat without secrets. If awaiting a reply, leave the card pending and update it when the reply arrives.", plan.ProjectID, reply.ChatID)
 	continueOnlineCards.Lock()
 	if ctx.Err() != nil || plan.Status != "moving" || n >= len(plan.Steps) {
 		continueOnlineCards.Unlock()
@@ -772,4 +778,18 @@ func markContinuedOnlineSibling(ctx context.Context, userID, sourceKey string, r
 		outcome = "no_online_address"
 	}
 	log.Printf("[ONLINE_SIBLING] event=linked mac_chat=%s online_chat=%s side=mac outcome=%s", sourceKey, reply.ChatID, outcome)
+}
+
+// Only the original Mac chat may report the outcome for its exact completed move.
+func recordContinueSetup(userID, sessionID, macProject, project, chatID, state string) error {
+	continueOnlineCards.Lock()
+	defer continueOnlineCards.Unlock()
+	plan := continueOnlineCards.plans[continueOnlineCardKey(userID, sessionID)]
+	if plan == nil || plan.macProject != macProject || plan.Status != "moved" || plan.Done == nil || plan.ProjectID != project || chatID == "" || plan.Done.ChatID != chatID || plan.Done.SetupState != "checking" || (state != "ready" && state != "missing") {
+		log.Printf("[CONTINUE_ONLINE] event=setup_refused project=%s reason=invalid_handoff_or_state", macProject)
+		return fmt.Errorf("report ready or missing only for the current setup check")
+	}
+	plan.Done.SetupState = state
+	log.Printf("[CONTINUE_ONLINE] event=setup_check project=%s chat=%s state=%s", macProject, chatID, state)
+	return nil
 }

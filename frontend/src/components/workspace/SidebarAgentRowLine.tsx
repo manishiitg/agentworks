@@ -140,10 +140,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
-    {origin ? <span className="min-w-0 text-left">
-      <span className="block truncate leading-4">{name}</span>
-      <span className="block truncate text-[10px] leading-3 text-muted-foreground">{origin}</span>
-    </span> : <span className="block min-w-0 truncate">{name}</span>}
+    <span className="block min-w-0 truncate">{name}</span>
     {/* Where it runs (owner, 15 Nov); external From Claude Code sessions keep an always-visible Claude mark (#8241). */}
     <AgentPlaceMark place={place} label={placeLabel} space={space} />
     {isExternalClaudeCode && <CodingCliIcon provider="claude-code" label="From Claude Code (claude.ai)" className="inline-flex shrink-0 items-center" />}

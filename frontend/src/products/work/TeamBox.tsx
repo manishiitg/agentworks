@@ -315,11 +315,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const online = Boolean(agent?.online_project) || agent?.place === 'server'
   const functions = useAgentFunctions(projectId, agent?.name, agent?.tab === 'main', open === 'team' && mine)
 
-  // The chips show only the truth: Pairing · Off (owner, 15 Dec 13:31: "pairing off by default, not only me") / the chosen people / Whole Team; Team · Can ask (and Online) or
-  // Can't ask.
+  // The chips show only the truth: Pairing · Off (owner, 15 Dec 13:31: "pairing off by default, not only me") / the chosen people / Whole Team; Team · Shared or Off.
   const chipFaces = chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
   const pairLabel = audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? (chosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
-  const teamLabel = sharedNow ? 'Shared' + (online ? ' · Online' : '') : 'Share'
+  const teamLabel = sharedNow ? 'Shared' : 'Off'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-6 min-w-0 shrink items-center gap-1 rounded-full border px-2 text-[11px] leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
@@ -371,12 +370,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   </section>
 
   // Team: whether the Team can ask it, and everything about being asked.
-  const answersFrom = <div className="flex flex-wrap items-center gap-2">
-    <div role="radiogroup" aria-label="Answers from" className="inline-flex overflow-hidden rounded-lg border border-border text-xs">
-      <button type="button" role="radio" aria-checked={!online} disabled={online || busy} className={`px-2 py-1 ${!online ? 'bg-success/10 font-semibold text-success' : 'text-muted-foreground'}`}>This Mac</button>
-      <button type="button" role="radio" aria-checked={online} disabled={online || busy || !continueOnline} onClick={() => { if (!continueOnline) return; setOpenPanel(null); continueOnline() }}
-        className={`border-l border-border px-2 py-1 disabled:cursor-default ${online ? 'bg-success/10 font-semibold text-success' : 'hover:bg-muted disabled:opacity-60'}`}>Online 24/7</button>
-    </div>
+  const answersFrom = !online && continueOnline && <div role="radiogroup" aria-label="Answers from" className="inline-flex overflow-hidden rounded-lg border border-border text-xs">
+    <button type="button" role="radio" aria-checked disabled={busy} className="bg-success/10 px-2 py-1 font-semibold text-success">This Mac</button>
+    <button type="button" role="radio" aria-checked={false} disabled={busy} onClick={() => { setOpenPanel(null); continueOnline() }}
+      className="border-l border-border px-2 py-1 hover:bg-muted disabled:opacity-60">Online 24/7</button>
   </div>
   const questionsOnly = Boolean(agent?.questions_only)
   const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">

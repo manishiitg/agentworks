@@ -172,7 +172,8 @@ type continueOnlineDone struct {
 	// Address is the online agent's message address: the Mac chat's sibling (#8053).
 	Address string `json:"address,omitempty"`
 	// FollowUp is the message for the Mac agent when the online agent asked for something.
-	FollowUp string `json:"follow_up,omitempty"`
+	FollowUp   string `json:"follow_up,omitempty"`
+	SetupState string `json:"setup_state,omitempty"`
 }
 
 func destinationSource(ctx context.Context, userID, macProject, chatKey string) (ProductConversationRecord, crewroot.Roots, error) {
