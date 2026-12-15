@@ -28,7 +28,16 @@ import (
 
 // crewTeamMemberMac is the member's Mac pair when their agents in this Crew work on their Mac.
 func (t crewTeam) memberMac(user string) (string, bool) {
-	if user == "" || user == t.OwnerID || !t.member(user) {
+	if user == "" || user == t.OwnerID {
+		return "", false
+	}
+	return t.recordedMacPair(user)
+}
+
+// recordedMacPair returns a person's recorded Mac pair from t.People (including a Company Team owner
+// who joined from their Mac without a server relay twin).
+func (t crewTeam) recordedMacPair(user string) (string, bool) {
+	if user == "" || !t.member(user) {
 		return "", false
 	}
 	at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user })
