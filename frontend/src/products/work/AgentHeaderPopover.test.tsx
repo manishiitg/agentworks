@@ -5,10 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ShareAgentCard, ShareCrew } from './ShareCrew'
 import { AgentHoverCard } from '../../components/chat/AgentCard'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
+import { requestTeamCard } from '../../utils/agentPurposeDraft'
 import { crewSharePage, teamRequest } from './teamApi'
 import { openTeammateAgent } from './openTeammateAgent'
 
-vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(),fillOwnTabDraft:vi.fn(()=>true)}))
+vi.mock('../../utils/agentPurposeDraft',()=>({requestTeamCard:vi.fn(()=>true),fillLastAgentDraft:vi.fn(),fillOwnTabDraft:vi.fn(()=>true)}))
 vi.mock('./AgentSharingRow',()=>({teamAgentChatTab:()=>({tabId:'exact-own-agent'})}))
 const fixture = vi.hoisted(() => ({ row: { key: 'agent-1', mine: true, when_others_ask: 'Answer theme questions.', uses: [{ name: 'Project files', kind: 'files' }], can_edit_rule: true } }))
 vi.mock('./teamApi', () => ({ useTeamTab: () => ({ target: { project: 'crew' }, view: { team:{on:true}, agents: [fixture.row], people: [{user_id:'member',name:'Teammate'}] } }), crewPairManage: vi.fn(async () => ({})), teamRequest: vi.fn(async () => ({})), teamChanged: vi.fn(), teamFailure: (e: Error) => ({ message: e.message }), crewSharePage: vi.fn() }))
@@ -49,9 +50,10 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   await act(async () => host.querySelector<HTMLButtonElement>('[role="radio"][data-id="whole_team"]')!.click())
   expect(teamRequest).toHaveBeenCalledOnce()
   expect(teamRequest).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',pair:'whole_team'})
-  // Let the Team ask it is its own switch (#8197, owner 15 Dec 10:03): one call with share, never a pair choice.
+  // Share with Team is its own switch (#8197, owner 15 Dec 10:03): one call with share, never a pair choice.
   vi.mocked(teamRequest).mockClear()
-  await act(async () => host.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Let the Team ask it"]')!.click())
+  await act(async () => host.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Share with Team"]')!.click())
+  expect(requestTeamCard).toHaveBeenCalledWith('exact-own-agent')
   expect(teamRequest).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:true})
   await act(async () => root.render(<ShareAgentCard agent={{...agent,ask:{...agent.ask,can_change:false,fixed:'Keep one shared'}}} target={{project:'crew'}} projectId="crew" compact />))
   // #7878: a fixed share (an online agent's project decides) shows the server's line, not a switch.

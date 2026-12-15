@@ -11,11 +11,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
-import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
+import { fillLastAgentDraft, requestTeamCard } from '../../utils/agentPurposeDraft'
 import { teamAgentChatTab } from './AgentSharingRow'
 import { openTeammateAgent } from './openTeammateAgent'
 import { Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
-import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
+import { crewSharePage, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 
@@ -206,15 +206,14 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const members = (!agent.team || agent.team === target.project
     ? view?.people?.filter(person => !person.you && person.note !== 'invited') : undefined) || []
   const [picking, setPicking] = useState(false)
-  // Pair (who works in this chat) and Share (Let the Team ask it) are two calls (#8197, owner 15 Dec 10:03). Turning
-  // Share on asks the chat's own backend for its card (drafted in one side call when it has none) and the chat's grey
-  // line; nothing is posted in the chat (owner, 15 Dec 10:18).
   const save = (body: Record<string, unknown>) => run('ask', async () => {
-    const saved = await teamRequest<{ draft_card?: boolean }>(where, '/agent-rule', 'POST', { agent_key: key, ...body })
+    await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, ...body })
     setPicking(false)
-    const session = teamAgentChatTab(team, projectId, agent.key)?.sessionId
-    if (session && body.share === true) await agentCard(session, saved?.draft_card ? { draft: true, notice: 'shared' } : { notice: 'shared' }).catch(() => undefined)
     updated()
+    if (body.share === true) {
+      const tab = teamAgentChatTab(team, projectId, agent.key)
+      if (!tab || !requestTeamCard(tab.tabId)) setError('Shared with Team. Open this agent’s chat to prepare its card.')
+    }
   })
   const share = (value: string, people?: string[]) => save({ pair: value, ...(people ? { people } : {}) })
   const ask = agent.ask
@@ -243,8 +242,8 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>
     {choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{ask.pair === 'chosen' && ask.line ? ask.line : choice.line}</p>}
     <label className="flex w-full items-start justify-between gap-2 pt-1 text-xs">
-      <span className="min-w-0"><span className="block font-medium text-foreground">Let the Team ask it</span><span className="block text-[11px] leading-snug text-muted-foreground">The whole Team and their agents can ask it.</span></span>
-      <input type="checkbox" role="switch" aria-label="Let the Team ask it" checked={ask.shared} disabled={!ask.can_change || busy} onChange={event => void save({ share: event.target.checked })} className="mt-0.5 h-4 w-4 accent-primary" />
+      <span className="min-w-0"><span className="block font-medium text-foreground">Share with Team</span><span className="block text-[11px] leading-snug text-muted-foreground">The whole Team and their agents can ask it.</span></span>
+      <input type="checkbox" role="switch" aria-label="Share with Team" checked={ask.shared} disabled={!ask.can_change || busy} onChange={event => void save({ share: event.target.checked })} className="mt-0.5 h-4 w-4 accent-primary" />
     </label>
     {picking && <AudiencePeoplePicker members={members} chosen={(ask.people || []).map(person => person.user_id)} connection={target.connection} busy={busy} onSave={people => void share('chosen', people)} onCancel={() => setPicking(false)} />}
   </div>

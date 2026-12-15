@@ -1,3 +1,4 @@
+import { requestTeamCard } from '../../utils/agentPurposeDraft'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, GitFork, Plus, Users, X } from 'lucide-react'
@@ -37,8 +38,6 @@ function CardText({ label, value }: { label: string; value: string }) {
   </div>
 }
 
-/** The card of an agent the Team can ask (#8197): the agent writes it from the chat's work in one side call (no turn
- *  in the chat); the person reads it and asks the agent to fill or update it, and never types it (owner, 15 Dec 13:33). */
 function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
   lines: AgentCard; busy: boolean
   questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]
@@ -96,11 +95,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const [sheet, setSheet] = useState<'fork' | null>(null)
   const [card, setCard] = useState<CrewShareAgent>()
   const [cardRead, setCardRead] = useState(false)
-  // The card as last drafted or edited here; until then the server's saved one (#8197).
-  const [lines, setLines] = useState<AgentCard>()
   const [preview, setPreview] = useState(false)
-  const [drafting, setDrafting] = useState(false)
-  const [cardNote, setCardNote] = useState('')
+  const [sharing, setSharing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pairChip = useRef<HTMLButtonElement>(null)
@@ -113,7 +109,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
   // Two separate choices (owner, 15 Dec 10:03, #8197): Pair (who works in this chat: Only me / Chosen people / Whole
-  // Team) and Share (Let the Team ask it: one switch, the whole Team and their agents).
+  // Team) and Share (Share with Team: one switch, the whole Team and their agents).
   const audience = agent?.audience || 'only_me'
   const paired = audience !== 'only_me'
   const chosen = (mine ? agent?.people : agent?.pair?.people) || []
@@ -144,7 +140,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
-  useEffect(() => { setLines(undefined); setCardNote(''); setPreview(false) }, [agentKey])
+  useEffect(() => { setPreview(false) }, [agentKey])
   useEffect(() => {
     setCardRead(false)
     if (!open || !target || !mine || !agentKey) return
@@ -210,26 +206,16 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   // Pair (POST /agent-rule pair, people) and Share (POST /agent-rule share), the same calls as its Share card.
   const current = card?.ask?.pair || audience
   const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
-  // The chat's own backend writes the card and the chat's grey line (#8197, owner 15 Dec 10:18): nothing is posted in
-  // the chat and no turn starts.
   const cardCall = async (body: Parameters<typeof agentCard>[1]) => {
     if (!sessionId) return undefined
     try { return await agentCard(sessionId, body) } catch (cause) { setError(teamFailure(cause).message); return undefined }
-  }
-  const draft = async (notice?: 'shared') => {
-    setDrafting(true); setCardNote('')
-    const drafted = await cardCall({ draft: true, ...(notice ? { notice } : {}) })
-    setDrafting(false)
-    if (drafted) { setLines(drafted); setCardNote(drafted.ok ? '' : drafted.note || '') }
-    else if (!sessionId) setCardNote('Open this agent\'s own chat to write its card.')
-    teamChanged()
   }
   const save = async (body: Record<string, unknown>) => {
     if (!target || !agent) return undefined
     setBusy(true); setError('')
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      const saved = await teamRequest<{ draft_card?: boolean }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
+      const saved = await teamRequest<Record<string, unknown>>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
       setPicking(false)
       teamChanged()
       return saved || {}
@@ -251,14 +237,16 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   }
   const share = async (on: boolean) => {
     if (busy) return
+    setSharing(on)
     const saved = await save({ share: on })
+    setSharing(false)
     if (!saved) return
     setPreview(on)
     if (!on) return
-    if (saved.draft_card) void draft('shared')
-    else void cardCall({ notice: 'shared' })
+    if (requestTeamCard(tabId)) setOpenPanel(null)
+    else setError('Shared with Team. Reopen this chat to prepare the card.')
   }
-  const shownLines: AgentCard = lines || { purpose: card?.ask?.purpose || agent?.purpose || '', questions: agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
+  const shownLines: AgentCard = { purpose: card?.ask?.purpose || agent?.purpose || '', questions: agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
@@ -271,7 +259,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   // Can't ask.
   const chipFaces = chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
   const pairLabel = audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? (chosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
-  const teamLabel = sharedNow ? 'Can ask' + (online ? ' · Online' : '') : 'Can\'t ask'
+  const teamLabel = sharedNow ? 'Shared' + (online ? ' · Online' : '') : 'Share'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-6 min-w-0 shrink items-center gap-1 rounded-full border px-2 text-[11px] leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
@@ -332,15 +320,15 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     </div>
   </div>
   const questionsOnly = Boolean(agent?.questions_only)
-  const teamPanel = <section aria-label="Let the Team ask it" className="text-xs [overflow-wrap:anywhere]">
+  const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2">
-        <button type="button" role="switch" aria-checked={sharedNow} aria-label="Let the Team ask it" disabled={Boolean(fixedLine) || !canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
+        <button type="button" role="switch" aria-checked={sharedNow} aria-label="Share with Team" disabled={Boolean(fixedLine) || !canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
           className="inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60">
           <span aria-hidden="true" className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-success' : 'bg-muted-foreground/30'}`}>
             <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
           </span>
-          <span className="text-sm font-medium">Let the Team ask</span>
+          <span className="text-sm font-medium">{sharing ? 'Sharing…' : 'Share with Team'}</span>
         </button>
       </div>
       {answersFrom}
@@ -354,21 +342,21 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           <span>{preview ? 'Agent card' : shownLines.purpose.trim() || 'Agent card'}</span>
         </button>
         {questionsOnly && <span className="text-muted-foreground">Only listed questions</span>}
-        <button type="button" disabled={busy || drafting} onClick={() => { setPreview(true); void draft() }}
+        <button type="button" disabled={busy} onClick={() => {
+          if (requestTeamCard(tabId)) setOpenPanel(null)
+          else setError('Reopen this chat to prepare the card.')
+        }}
           className="font-medium text-primary hover:underline disabled:opacity-60">
-          {drafting ? 'Updating…' : shownLines.purpose.trim() ? 'Update with AI' : 'Fill with AI'}
+          {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
         </button>
       </div>
-      {cardNote && <p role="status" className="mt-1 text-muted-foreground">{cardNote}</p>}
       {preview && <div className="mt-2 border-t border-border pt-2">
-        {drafting && !shownLines.purpose.trim()
-          ? <p role="status" className="text-muted-foreground">Writing the agent card…</p>
-          : <AgentCardPreview teammate card={{
+        <AgentCardPreview teammate card={{
             name: agent?.name || 'Agent', purpose: shownLines.purpose, examples: shownLines.questions,
             limits: shownLines.when_others_ask, features: agent?.features,
             responsibilities: agent?.responsibilities, workContext: agent?.work_context,
-          }} />}
-        <QuestionRules lines={shownLines} busy={busy || drafting} questionsOnly={questionsOnly}
+          }} />
+        <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
           whenAsks={agent?.when_asks || []} rules={body => void save(body)} />
         {functions.length > 0 && <div>
           <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
