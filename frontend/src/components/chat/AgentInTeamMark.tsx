@@ -3,6 +3,8 @@ import { Lock, Users, UsersRound } from 'lucide-react'
 /** Server-backed Team sharing state for one of the viewer's own agents (display only, never an access gate). */
 export interface AgentTeamShare {
   inTeam: boolean
+  /** The agent's one sharing choice (#8197): chosen or whole_team (only_me has no mark). */
+  audience?: string
 }
 
 export interface AgentShareDisplay {
@@ -16,9 +18,11 @@ export interface AgentShareDisplay {
 export function agentTeamShareFromRow(row?: {
   mine?: boolean
   in_team?: boolean
+  audience?: string
 }): AgentTeamShare | undefined {
-  if (row?.mine !== true || !row.in_team) return undefined
-  return { inTeam: true }
+  const audience = row?.audience || (row?.in_team ? 'whole_team' : 'only_me')
+  if (row?.mine !== true || audience === 'only_me') return undefined
+  return { inTeam: true, audience }
 }
 
 /** Sharing is one switch, Team or Private (owner, 12 Dec, #7509): Team is listed and readable by teammates, so only
@@ -26,10 +30,11 @@ export function agentTeamShareFromRow(row?: {
  *  also message it). */
 export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | null {
   if (!share?.inTeam) return null
+  const chosen = share.audience === 'chosen'
   return {
-    headerLabel: 'Team',
-    shortLabel: 'Team',
-    tooltip: 'Team: everyone on the Team can read its chat',
+    headerLabel: chosen ? 'Shared' : 'Whole Team',
+    shortLabel: chosen ? 'Shared' : 'Whole Team',
+    tooltip: chosen ? 'Shared with the people you chose: they work in this chat with you' : 'Whole Team: everyone in the Team works in this chat with you',
     tone: 'team-visible',
     hidden: false,
   }
@@ -38,9 +43,9 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
 /** An own agent kept Private in a project whose Team is on: the header still shows its sharing button (owner,
  *  28 Nov: "show only me when its on team"); the left menu stays clean. */
 export const onlyMeShare: AgentShareDisplay = {
-  headerLabel: 'Private',
-  shortLabel: 'Private',
-  tooltip: 'Private: only you',
+  headerLabel: 'Share',
+  shortLabel: 'Only me',
+  tooltip: 'Only you see it. Share it from here.',
   tone: 'only-me',
   hidden: true,
 }

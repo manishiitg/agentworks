@@ -14,16 +14,18 @@ vi.mock('../../products/work/ShareCrew', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 describe('AgentInTeamMark and describeAgentShare', () => {
-  // #7509: one switch, Team or Private. Team is listed and readable; Private shows nothing.
-  it('shows one Team state and nothing for Private agents', async () => {
+  // #8197: Only me shows nothing; Chosen people and Whole Team say who it is shared with.
+  it('marks only agents that are actually shared', async () => {
     expect(describeAgentShare(undefined)).toBeNull()
     expect(describeAgentShare({ inTeam: false })).toBeNull()
     expect(agentTeamShareFromRow({ mine: true, in_team: false })).toBeUndefined()
-    expect(agentTeamShareFromRow({ mine: true, in_team: true })).toEqual({ inTeam: true })
-    expect(describeAgentShare({ inTeam: true })).toEqual({
-      headerLabel: 'Team',
-      shortLabel: 'Team',
-      tooltip: 'Team: everyone on the Team can read its chat',
+    expect(agentTeamShareFromRow({ mine: true, audience: 'only_me' })).toBeUndefined()
+    expect(agentTeamShareFromRow({ mine: true, audience: 'chosen' })).toEqual({ inTeam: true, audience: 'chosen' })
+    expect(describeAgentShare({ inTeam: true, audience: 'chosen' })?.headerLabel).toBe('Shared')
+    expect(describeAgentShare({ inTeam: true, audience: 'whole_team' })).toEqual({
+      headerLabel: 'Whole Team',
+      shortLabel: 'Whole Team',
+      tooltip: 'Whole Team: everyone in the Team works in this chat with you',
       tone: 'team-visible',
       hidden: false,
     })
@@ -35,7 +37,7 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       expect(host.innerHTML).toBe('')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Team: everyone on the Team can read its chat')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Whole Team: everyone in the Team works in this chat with you')
     } finally {
       await act(async () => root.unmount())
     }

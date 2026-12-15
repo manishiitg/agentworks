@@ -220,8 +220,13 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const options = card?.ask?.share_options || []
 
   // The pill: your agent shows who it is shared with (nothing for Only me); someone else's says it is shared with you.
-  const pillWord = mine ? audienceLine : 'Shared with you'
-  const label = `${pillWord || 'Who works in this chat'}${mine && !inTeam ? ', only you' : ''}`
+  // The chip shows only the truth (owner, 09:14): Only me is a plain Share button, Chosen people shows those people's
+  // faces and Shared, Whole Team a team icon. Never faces of people it isn't shared with.
+  const pillWord = !mine ? 'Shared with you' : audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? 'Shared' : 'Share'
+  const chipFaces = mine && audience === 'chosen'
+    ? chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
+    : []
+  const label = mine ? (audience === 'only_me' ? 'Share this chat. Only you see it now.' : audience === 'chosen' ? audienceLine : 'Shared with the whole Team') : 'Shared with you'
 
   const menu = teammates.length === 0 ? <>
     <p className="px-2.5 pb-1.5 pt-1 text-xs text-muted-foreground">{teamName} · only you so far</p>
@@ -283,14 +288,13 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     <button ref={trigger} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
       onClick={() => setOpen(value => !value)}
       className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}>
-      {faces.length > 0
-        ? <span className="flex items-center -space-x-1.5">{faces.slice(0, 3).map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
+      {chipFaces.length > 0
+        ? <span className="flex items-center -space-x-1.5">{chipFaces.map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
           <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
           {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
         </span>)}</span>
-        : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
-      {pillWord && <span className="max-sm:hidden">{pillWord}</span>}
-      {mine && !inTeam && <span className="rounded-full bg-muted px-1.5 text-[11px] max-sm:hidden">Only me</span>}
+        : mine && audience === 'only_me' ? null : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
+      <span className={mine && audience === 'only_me' ? '' : 'max-sm:hidden'}>{pillWord}</span>
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>
     {open && createPortal(
