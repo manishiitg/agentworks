@@ -50,7 +50,7 @@ func crewTeamActivityEndpoint(t crewTeam, e agentMessageEndpoint) (crewTeamRegis
 		if e.Kind != triggerCallerCrew || e.Profile != crewProfileID || e.External || e.ID != t.ProjectID {
 			continue
 		}
-		if e.ChatKey == row.ChatKey || crewRelayTwin(t.ProjectID) && row.OwnerID == t.OwnerID && e.ChatKey == macSharedAgentChatKey(t.ProjectID, row.Tab) {
+		if e.ChatKey == row.ChatKey || (row.Tab != "" && (strings.EqualFold(strings.TrimSpace(row.Place), "mac") || crewRelayTwin(t.ProjectID) && row.OwnerID == t.OwnerID) && e.ChatKey == macSharedAgentChatKey(t.ProjectID, row.Tab)) {
 			return row, true
 		}
 	}

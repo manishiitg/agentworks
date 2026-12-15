@@ -590,3 +590,74 @@ func TestCrewTeamMacSharedAgentChatKeyMatchesOwnAgentRule(t *testing.T) {
 		t.Fatalf("crewTeamAgentKey(member side) = %q, want team-agent-member-side", got)
 	}
 }
+
+// Regression (#8232): Company Team owner Mac rows (crewRelayTwin == false, ChatKey root-*) and Mac member rows
+// (ChatKey mac-<user>-*) must match macSharedAgentChatKey in crewTeamSendingAgent and crewTeamRegisteredRowForEndpoint,
+// and resolveTeamMessageEndpoint must route Mac rows (including unset Place with recorded Mac pair) to member_mac.
+func TestCrewTeamMacCompanyRoutingAndActivityResolution(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"member","username":"member","products":["work"]}]}`)
+	if err := withProjectOwnerRegistry(t).Register(projectOwnerRecord{Product: "work", Folder: "co-team", ProjectID: "co-team", OwnerID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		ProjectID: "co-team",
+		OwnerID:   "owner",
+		Name:      "Company Team",
+		On:        true,
+		People: []crewTeamPerson{
+			{UserID: "owner", Where: "mac", MacPair: "owner-mac-1"},
+			{UserID: "member", Where: "mac", MacPair: "member-mac-1"},
+		},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-owner-mac":    {ID: "team-agent-owner-mac", OwnerID: "owner", Tab: macDefaultTab, ChatKey: "co-team:chat:root-owner", Name: "Owner Mac", Place: "mac", InTeam: true},
+			"team-agent-owner-legacy": {ID: "team-agent-owner-legacy", OwnerID: "owner", Tab: "fork-legacy", ChatKey: "co-team:chat:root-legacy", Name: "Owner Legacy", Place: "", InTeam: true},
+			"team-agent-owner-online": {ID: "team-agent-owner-online", OwnerID: "owner", Tab: "fork-online", ChatKey: "co-team:chat:fork-online", Name: "Owner Online", Place: "online", InTeam: true},
+			"team-agent-member-mac":   {ID: "team-agent-member-mac", OwnerID: "member", Tab: "fork-member", ChatKey: "co-team:chat:mac-member-fork-member", Name: "Member Mac", Place: "mac", InTeam: true},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readCrewTeam("co-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. crewTeamSendingAgent matches macSharedAgentChatKey for Company Team owner Mac row and Mac member row.
+	if got, err := crewTeamSendingAgent(t.Context(), "co-team", "owner", macSharedAgentChatKey("co-team", macDefaultTab)); err != nil || got.ID != "team-agent-owner-mac" {
+		t.Fatalf("crewTeamSendingAgent(owner mac) = (%+v, %v), want team-agent-owner-mac", got, err)
+	}
+	if got, err := crewTeamSendingAgent(t.Context(), "co-team", "member", macSharedAgentChatKey("co-team", "fork-member")); err != nil || got.ID != "team-agent-member-mac" {
+		t.Fatalf("crewTeamSendingAgent(member mac) = (%+v, %v), want team-agent-member-mac", got, err)
+	}
+
+	// 2. resolveTeamMessageEndpoint routes Place="mac" and empty-Place root-* (with Mac pair) to member_mac,
+	// while keeping Place="online" on server.
+	for _, tc := range []struct {
+		id, owner, wantRoute string
+	}{
+		{"team-agent-owner-mac", "owner", "member_mac"},
+		{"team-agent-owner-legacy", "owner", "member_mac"},
+		{"team-agent-owner-online", "owner", "server"},
+		{"team-agent-member-mac", "member", "member_mac"},
+	} {
+		ep := agentMessageEndpoint{Kind: triggerCallerCrew, Profile: crewProfileID, ID: "co-team", UserID: tc.owner, TeamAgentID: tc.id}
+		_, route, err := resolveTeamMessageEndpoint(t.Context(), ep, "member")
+		if err != nil || route != tc.wantRoute {
+			t.Fatalf("resolveTeamMessageEndpoint(%s) = (route=%q, err=%v), want %q", tc.id, route, err, tc.wantRoute)
+		}
+	}
+
+	// 3. crewTeamRegisteredRowForEndpoint matches macSharedAgentChatKey for Company Team owner Mac and Mac member rows.
+	ownerEp := agentMessageEndpoint{Kind: triggerCallerCrew, Profile: crewProfileID, ID: "co-team", UserID: "owner", ChatKey: macSharedAgentChatKey("co-team", macDefaultTab)}
+	if row, ok := crewTeamRegisteredRowForEndpoint(saved, ownerEp); !ok || row.ID != "team-agent-owner-mac" {
+		t.Fatalf("crewTeamRegisteredRowForEndpoint(owner mac) = (%+v, %v), want team-agent-owner-mac", row, ok)
+	}
+	memberEp := agentMessageEndpoint{Kind: triggerCallerCrew, Profile: crewProfileID, ID: "co-team", UserID: "member", ChatKey: macSharedAgentChatKey("co-team", "fork-member")}
+	if row, ok := crewTeamRegisteredRowForEndpoint(saved, memberEp); !ok || row.ID != "team-agent-member-mac" {
+		t.Fatalf("crewTeamRegisteredRowForEndpoint(member mac) = (%+v, %v), want team-agent-member-mac", row, ok)
+	}
+}

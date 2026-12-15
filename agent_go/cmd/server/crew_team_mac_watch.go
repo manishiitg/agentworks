@@ -58,10 +58,7 @@ var crewMacTeamTabsCache sync.Map
 func crewMacPairFor(person, project string) (string, bool) {
 	b, err := crewroot.ReadSync(project)
 	twin := err == nil && b != nil && b.Side == "server" && b.Editing == "local" && b.PendingAction == ""
-	if person == ownerOfCrewProjectID(project) {
-		if !twin {
-			return "", false // a Crew on the server has no owner's Mac
-		}
+	if person == ownerOfCrewProjectID(project) && twin {
 		return b.PairID, b.PairID != ""
 	}
 	if !twin && (err != nil || b != nil) {
@@ -79,10 +76,7 @@ func crewMacPairForTeam(person string, t crewTeam) (string, bool) {
 	project := t.ProjectID
 	b, err := crewroot.ReadSync(project)
 	twin := err == nil && b != nil && b.Side == "server" && b.Editing == "local" && b.PendingAction == ""
-	if person == ownerOfCrewProjectID(project) {
-		if !twin {
-			return "", false
-		}
+	if person == ownerOfCrewProjectID(project) && twin {
 		return b.PairID, b.PairID != ""
 	}
 	if !twin && (err != nil || b != nil) {
