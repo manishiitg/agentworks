@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -52,6 +53,12 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	}
 	write := action == "setup_plugin_dismiss" || action == "setup_hint_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
 	team, err := crewChecklistTeam(claims, project, write)
+	var refused crewChecklistRefusal
+	if action == "setup_list" && errors.As(err, &refused) && refused.reason == "no_team" {
+		// No Team record yet: nothing to set up, so the panel gets an empty list instead of a refusal.
+		logOnChange("team_setup_empty|"+project+"|"+claims.UserID, "[TEAM_SETUP] project=%q person=%q operation=setup_list outcome=empty reason=no_team", project, claims.UserID)
+		return map[string]any{"setups": []map[string]any{}, "to_do": 0}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

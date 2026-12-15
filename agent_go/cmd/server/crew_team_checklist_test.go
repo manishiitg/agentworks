@@ -554,3 +554,32 @@ func TestCrewChecklistSkipClearsToDoWithoutCompletingAndSurvivesEdit(t *testing.
 		t.Fatal("completed setup was skipped:", rec.Code, rec.Body.String())
 	}
 }
+
+// Live log, 15 Dec: an online project's co-owner was refused the Team panel's setup list (403 on every poll) because
+// only the owner or a member of a Team that is on was admitted. Co-owners work in the project, so they read it too.
+func TestTeamChecklistAdmitsOnlineCoOwnerWhileTeamIsOff(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]},{"id":"other","products":["work"]},{"id":"outsider","products":["work"]}]}`)
+	activateTestAccounts(t, "other")
+	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "team", OwnerID: "owner", Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	list := func(person string) int {
+		claims := &UserClaims{UserID: person, Username: person, RegisteredClaims: jwt.RegisteredClaims{ID: "login-" + person, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}}
+		rec := httptest.NewRecorder()
+		f.api.handleCrewTeamChecklists(rec, adminRequest(http.MethodGet, "/api/crew-teams/team/checklists", "", claims, map[string]string{"project": "team"}))
+		return rec.Code
+	}
+	if code := list("other"); code != 200 {
+		t.Fatalf("online co-owner with the Team off: %d", code)
+	}
+	if code := list("outsider"); code != 403 {
+		t.Fatalf("someone outside the project read its setups: %d", code)
+	}
+}
