@@ -415,7 +415,12 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 		}
 		return fail("vault_unavailable", err)
 	}
-	reader := slackWaitReader{client: slackWaitClient(token), conn: conn}
+	// Shared images are saved where the delivering chat works: a person's own Watcher delivers into their Crew.
+	imageDir := job.WorkspacePath
+	if job.WatcherSource != nil {
+		imageDir = job.WatcherSource.Path
+	}
+	reader := slackWaitReader{client: slackWaitClient(token), conn: conn, imageDir: imageDir}
 	owner, err := reader.SelfUID(ctx)
 	if err != nil {
 		return fail("auth_test:"+slackWaitAPIError(err), err)

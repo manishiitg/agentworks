@@ -1,15 +1,21 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/mcpagent/netguard"
 	"github.com/slack-go/slack"
 )
@@ -131,6 +137,9 @@ func slackWaitClient(token string) *slack.Client {
 type slackWaitReader struct {
 	client *slack.Client
 	conn   string // the connection ID, for the caches
+	// imageDir is the project folder (workspace path) where shared images are saved for the agent to open; empty
+	// saves nothing.
+	imageDir string
 }
 
 // slackNames caches user id -> display name, DM channel id -> peer display name, and connection -> own user id.
@@ -256,19 +265,23 @@ func slackThreadStub(m slack.Message) slackMsg {
 		LatestReply: m.LatestReply,
 		Text:        m.Text,
 	}
-	msg.Text = withSlackFiles(msg.Text, m.Files)
+	msg.Text = withSlackFiles(msg.Text, m.Files, nil)
 	return msg
 }
 
 // withSlackFiles puts a line per shared file before the message text: a watch event cuts long text, and the file
 // line must survive the cut.
-func withSlackFiles(text string, files []slack.File) string {
+func withSlackFiles(text string, files []slack.File, save func(slack.File) string) string {
 	if len(files) == 0 {
 		return text
 	}
 	lines := make([]string, 0, len(files)+1)
 	for _, f := range files {
-		lines = append(lines, slackFileMarker(f))
+		saved := ""
+		if save != nil {
+			saved = save(f)
+		}
+		lines = append(lines, slackFileMarker(f, saved))
 	}
 	if text != "" {
 		lines = append(lines, text)
@@ -276,9 +289,9 @@ func withSlackFiles(text string, files []slack.File) string {
 	return strings.Join(lines, "\n")
 }
 
-// slackFileMarker names a shared file with its type and Slack file ID, so the agent can open it with its Slack
-// file-reading tool in one call. The name alone left an agent unable to open a teammate's screenshot.
-func slackFileMarker(f slack.File) string {
+// slackFileMarker names a shared file with its type and Slack file ID, and for an image the local copy the agent
+// opens to see it. The name alone left an agent unable to see a teammate's screenshot.
+func slackFileMarker(f slack.File, saved string) string {
 	parts := []string{firstNonEmptyTrimmed(f.Name, f.Title, f.ID)}
 	if t := strings.TrimSpace(f.Mimetype); t != "" {
 		parts = append(parts, t)
@@ -286,7 +299,64 @@ func slackFileMarker(f slack.File) string {
 	if id := strings.TrimSpace(f.ID); id != "" {
 		parts = append(parts, "file_id "+id)
 	}
+	if saved != "" {
+		return "[image: " + strings.Join(parts, ", ") + "; saved at " + saved + ". Open this file to see the image before you answer.]"
+	}
 	return "[file: " + strings.Join(parts, ", ") + "]"
+}
+
+// slackImageMaxBytes is the largest shared image a watch saves for the agent.
+const slackImageMaxBytes = 5 << 20
+
+// saveImage saves a shared image into the project's incoming/slack folder and returns the path the agent opens; ""
+// for other files or when it cannot be saved. A file already saved (same Slack file ID) is not downloaded again.
+func (r slackWaitReader) saveImage(ctx context.Context) func(slack.File) string {
+	if strings.TrimSpace(r.imageDir) == "" {
+		return nil
+	}
+	return func(f slack.File) string {
+		if !strings.HasPrefix(strings.ToLower(f.Mimetype), "image/") || strings.TrimSpace(f.ID) == "" {
+			return ""
+		}
+		skip := func(reason string) string {
+			log.Printf("[SLACK_WAIT] event=image_not_saved conn=%s file=%s bytes=%d reason=%s", r.conn, f.ID, f.Size, reason)
+			return ""
+		}
+		if f.Size > slackImageMaxBytes {
+			return skip("too_big")
+		}
+		url := firstNonEmptyTrimmed(f.URLPrivateDownload, f.URLPrivate)
+		if url == "" {
+			return skip("no_download_url")
+		}
+		name := agentMessageFileName(firstNonEmptyTrimmed(f.Name, f.Title, "image"))
+		if name == "" {
+			name = "image"
+		}
+		rel := path.Join(r.imageDir, "incoming", "slack", f.ID+"-"+name)
+		abs, err := fsutil.WorkspacePath(fsutil.WorkspaceDocsRoot(), rel)
+		if err != nil {
+			return skip("bad_path")
+		}
+		if st, err := os.Stat(abs); err == nil && st.Size() > 0 {
+			return abs
+		}
+		var buf bytes.Buffer
+		if err := r.client.GetFileContext(ctx, url, &buf); err != nil {
+			return skip("download_failed:" + slackWaitAPIError(err))
+		}
+		if buf.Len() == 0 || buf.Len() > slackImageMaxBytes {
+			return skip("bad_size")
+		}
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			return skip("mkdir_failed")
+		}
+		if err := os.WriteFile(abs, buf.Bytes(), 0o644); err != nil {
+			return skip("write_failed")
+		}
+		log.Printf("[SLACK_WAIT] event=image_saved conn=%s file=%s bytes=%d dir=%s", r.conn, f.ID, buf.Len(), r.imageDir)
+		return abs
+	}
 }
 
 // DirectChannel is the direct-message conversation with a user id (a message sent to "U…" lands there).
@@ -409,7 +479,7 @@ func (r slackWaitReader) convert(ctx context.Context, msgs []slack.Message) []sl
 		default:
 			msg.Name, msg.UID = firstNonEmptyTrimmed(m.Username, "a Slack app"), m.BotID
 		}
-		msg.Text = withSlackFiles(msg.Text, m.Files)
+		msg.Text = withSlackFiles(msg.Text, m.Files, r.saveImage(ctx))
 		out = append(out, msg)
 	}
 	return out

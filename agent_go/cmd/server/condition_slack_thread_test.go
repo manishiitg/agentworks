@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/slack-go/slack"
 )
 
 // slackWaitFakeSlack answers the Slack Web API methods a wait calls with Slack's own JSON (#5704). The thread
@@ -458,5 +460,37 @@ func TestSlackWaitPreview(t *testing.T) {
 	}
 	if empty := slackWaitPreview(map[string]interface{}{"message": "<@U0TEAM001>   "}); empty != "" {
 		t.Fatalf("mention-only preview = %q, want empty", empty)
+	}
+}
+
+// #8370: a teammate's screenshot reached the watching chat only as its name, so the agent never saw it. A watch now
+// saves a shared image into the project folder once and names that path; other files keep only their name and ID.
+func TestSlackWaitSavesSharedImageForTheAgent(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	downloads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloads++
+		_, _ = w.Write([]byte("PNGDATA"))
+	}))
+	t.Cleanup(srv.Close)
+	oldHTTP := slackWaitHTTP
+	slackWaitHTTP = srv.Client
+	t.Cleanup(func() { slackWaitHTTP = oldHTTP })
+	reader := slackWaitReader{client: slackWaitClient("xoxp-test"), conn: "c-image-test", imageDir: "Crew/example-project"}
+	img := slack.File{ID: "F1", Name: "image.png", Mimetype: "image/png", Size: 7, URLPrivateDownload: srv.URL + "/files/F1"}
+	doc := slack.File{ID: "F2", Name: "notes.pdf", Mimetype: "application/pdf", Size: 7, URLPrivateDownload: srv.URL + "/files/F2"}
+	for i := 0; i < 2; i++ {
+		text := withSlackFiles("maybe this is better", []slack.File{img, doc}, reader.saveImage(context.Background()))
+		lines := strings.Split(text, "\n")
+		if len(lines) != 3 || !strings.HasPrefix(lines[0], "[image: image.png, image/png, file_id F1; saved at ") || lines[1] != "[file: notes.pdf, application/pdf, file_id F2]" || lines[2] != "maybe this is better" {
+			t.Fatalf("event text = %q", text)
+		}
+		saved := strings.SplitN(strings.TrimPrefix(lines[0], "[image: image.png, image/png, file_id F1; saved at "), ". Open", 2)[0]
+		if data, err := os.ReadFile(saved); err != nil || string(data) != "PNGDATA" {
+			t.Fatalf("saved image %q = %q, %v", saved, data, err)
+		}
+	}
+	if downloads != 1 {
+		t.Fatalf("downloads = %d, want 1 (a saved image is not fetched again)", downloads)
 	}
 }
