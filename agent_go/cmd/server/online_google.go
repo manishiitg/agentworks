@@ -118,16 +118,13 @@ func (api *StreamingAPI) continueOnlineCarryGoogle(ctx context.Context, userID s
 	return text
 }
 
-// onlineGoogleOutcome maps the server's answer to the log outcome and reason and the card's line. An old server
-// without the import answers 404: the person signs in once online.
+// onlineGoogleOutcome maps the server's answer to the log outcome and reason and the card's line.
 func onlineGoogleOutcome(status int, answer googleImportAnswer) (outcome, reason, text string) {
 	switch {
 	case status == http.StatusOK && answer.Already:
 		return "ok", "already", googleCarryWorks
 	case status == http.StatusOK:
 		return "ok", "", googleCarryWorks
-	case status == http.StatusNotFound:
-		return "needs_sign_in", "old_server", googleCarrySignIn
 	case answer.NeedsSignIn:
 		return "needs_sign_in", firstNonEmptyTrimmed(answer.Reason, fmt.Sprintf("status %d", status)), googleCarrySignIn
 	default:
