@@ -927,6 +927,9 @@ type TeamPanelView struct {
 	// CompanyTeams: company Teams are on on the server that hosts the Team (#8127). The People list is then the one
 	// place for members: the panel has no separate Live board.
 	CompanyTeams bool `json:"company_teams,omitempty"`
+	// Setups: the Team is on, so it has onboarding steps to read. While it is off the app never asks for them (owner,
+	// 15 Dec: "if the Team is off, it should not even ask for a checklist").
+	Setups bool `json:"setups,omitempty"`
 }
 
 // TeamPanelMenuItem is one row of the Team panel's ⚙ menu; each opens as a sheet with ‹ Back (#8102).

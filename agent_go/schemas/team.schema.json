@@ -2287,6 +2287,9 @@
         },
         "set_up_onboarding": {
           "type": "boolean"
+        },
+        "setups": {
+          "type": "boolean"
         }
       },
       "required": [

@@ -886,6 +886,7 @@ export interface TeamPanelView {
   onboarding?: number;
   online: number;
   set_up_onboarding?: boolean;
+  setups?: boolean;
 }
 export interface TeamPanelMenuItem {
   key: "context" | "sync" | "onboarding" | "settings";
