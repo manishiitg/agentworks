@@ -73,7 +73,14 @@ func readCrewServerTeamCached(project string) (crewTeam, bool) {
 
 // crewServerProjectRule returns the canonical rule saved on the server project's team.json for (maker, chatKey).
 func crewServerProjectRule(project, maker, chatKey string) (inTeam bool, rule crewTeamAgentRule, registered bool) {
-	a, found := crewServerProjectAgent(project, maker, chatKey)
+	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
+		return false, crewTeamAgentRule{}, false
+	}
+	t, ok := readCrewServerTeamCached(project)
+	if !ok {
+		return false, crewTeamAgentRule{}, false
+	}
+	a, found := t.registeredAgent(maker, chatKey)
 	if !found {
 		return false, crewTeamAgentRule{}, false
 	}
@@ -300,6 +307,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	for _, a := range ownAgents {
 		reg, registered := t.registeredAgent(viewer, a.ChatKey)
 		id := a.ChatKey
+		// The agent's one Team value follows its project (crewServerCoOwnerRule, #7878), registered or not.
+		inTeam, rule := crewServerCoOwnerRule(t.ProjectID, viewer, a.ChatKey)
 		if registered {
 			id = reg.ID
 		}
@@ -311,6 +320,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Key:              id,
 			WatchKey:         a.ChatKey,
 			Name:             a.Name,
+			InTeam:           inTeam,
 			OwnerID:          viewer,
 			OwnerName:        viewerName,
 			Mine:             true,
@@ -321,6 +331,10 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Fixed:            onlineSpaceFixedLine(space),
 			Address:          bridgeChatAddress(viewer, crewProfileID, t.ProjectID, a.ChatKey),
 			Uses:             []crewTeamAgentUse{},
+			WhenOthersAsk:    rule.WhenOthersAsk,
+			HasRule:          rule.WhenOthersAsk != "",
+			CanEditRule:      true,
+			WhenOthersLine:   crewTeamWhenOthersLine(rule, viewerName, true),
 			Purpose:          a.Purpose,
 			Examples:         a.Examples,
 			CanSetPurpose:    true,
@@ -328,14 +342,11 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			StatusLabel:      a.StatusLabel,
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
-		applyTeamCardRule(&row, t, reg.Rule, viewerName)
 		row.Audience = apicontract.TeamAudienceOnlyMe
 		if registered && space == onlineSpaceTeam {
 			row.Audience, row.Shared = apicontract.TeamAudience(reg.audience()), reg.Shared
 		}
-		// Like the Team tab, this is display state, not permission to open a conversation.
-		row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || row.Shared
-		if !row.InTeam {
+		if row.Audience == apicontract.TeamAudienceOnlyMe && !row.Shared {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}
 		pairNow := time.Now().UTC()

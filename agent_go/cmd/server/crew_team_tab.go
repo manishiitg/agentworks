@@ -260,17 +260,6 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 	externalJSON(w, reply)
 }
 
-// Both project and Team tabs render the same card. Only the owner sees per-person guidance.
-func applyTeamCardRule(row *crewTeamTabAgent, t crewTeam, rule crewTeamAgentRule, ownerName string) {
-	row.Features, row.Responsibilities = rule.Features, rule.Responsibilities
-	row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", row.Mine
-	row.WhenOthersLine = crewTeamWhenOthersLine(rule, ownerName, row.Mine)
-	row.QuestionsOnly = rule.QuestionsOnly
-	if row.Mine {
-		row.WhenAsks = crewTeamWhenAsksView(t, rule)
-	}
-}
-
 func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabReply {
 	return crewTeamTabForWithPlace(ctx, t, viewer, false)
 }
@@ -343,7 +332,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	}
 	out.NewTeam = out.PanelKind == "" && crewTeamIsNew(t, viewer)
 	if !t.On {
-		// Online project (#4940): owner and co-owners get own agents + other builders'
+		// Server project with unified 4-level sharing (#4940): owner and co-owners get own agents + other builders'
 		// visible agents and unified sharing controls with no separate Team needed.
 		if crewServerProjectBuilder(t.ProjectID, viewer) {
 			crewServerTeamTabFor(ctx, t, viewer, setups, defaultKey, &out)
@@ -484,7 +473,13 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			rule := t.agentRule(p.UserID, crewTeamRuleKey(ctx, t, p.UserID, a.ChatKey))
 			row.Uses = crewTeamRowUses(uses, p.UserID, t.OwnerID, viewer)
 			row.UsesNote = usesNote
-			applyTeamCardRule(&row, t, rule, p.Name)
+			row.Features, row.Responsibilities = rule.Features, rule.Responsibilities
+			row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", mine
+			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
+			row.QuestionsOnly = rule.QuestionsOnly
+			if mine {
+				row.WhenAsks = crewTeamWhenAsksView(t, rule)
+			}
 			pairNow := time.Now().UTC()
 			if mine {
 				if hasReg && registered.Kind != "terminal" {

@@ -1,6 +1,10 @@
 package server
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+)
 
 // Only these questions (#8197): another person's message passes only as a listed question, word for word (case,
 // spacing and the end mark aside), with a blank standing for any value; anything added around it is refused.
@@ -38,5 +42,107 @@ func TestMacCardSyncWhenOnlyQuestionsChange(t *testing.T) {
 	rows[0].Examples = nil
 	if !macSharedPurposesStale(rows, saved) {
 		t.Fatal("clearing questions did not trigger sync")
+	}
+}
+
+// #8444: "Only these questions" must be enforced on follow-up sends to an existing inbox_id,
+// while keeping paired teammates unaffected and never blocking the target agent's own replies.
+func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-priya","username":"priya","role":"member","products":["work"]},
+		{"id":"u-charlie","username":"charlie","role":"member","products":["work"]}
+	]}`)
+
+	const project = "proj-qonly-followup"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+	const agentID = "team-agent-dddd4444-4444-4444-8444-444444444444"
+	chatKey := project + codeChatSideMarker + "tab-qonly"
+	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("owner"), productConversationRegistryDocument{
+		Entries: map[string]ProductConversationRecord{
+			productConversationRegistryEntryKey(crewProfileID, chatKey): {
+				ProfileID: crewProfileID, ConversationKey: chatKey, WorkspacePath: externalCommandCrewRoot, SessionID: "sess-qonly-target",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		RegistryVersion: 1,
+		On:              true,
+		ProjectID:       project,
+		Name:            "QOnly Team",
+		OwnerID:         "owner",
+		People:          []crewTeamPerson{{UserID: "u-priya"}, {UserID: "u-charlie"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			agentID: {
+				ID: agentID, OwnerID: "owner", Name: "ReleaseHelper", Tab: "tab-qonly",
+				ChatKey: chatKey, Place: "online", InTeam: false, People: []string{"u-priya"}, Shared: true,
+				Examples: []string{"Status of ticket ___?"},
+				Rule:     crewTeamAgentRule{QuestionsOnly: true},
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+
+	target := triggerTarget{
+		TeamAgentID:   agentID,
+		TeamProjectID: project,
+		Kind:          triggerCallerCrew,
+		CrewID:        project,
+		CrewProfile:   crewProfileID,
+		CrewOwner:     "owner",
+		Path:          externalCommandCrewRoot,
+		Label:         "ReleaseHelper",
+		Chat:          &codeChat{OwnerID: "owner", ID: chatKey, Key: chatKey, Name: "ReleaseHelper", SessionID: "sess-qonly-target"},
+	}
+
+	// Unpaired teammate (u-charlie): initial listed question succeeds and opens an inbox.
+	charlieCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "u-charlie"})
+	charlieCaller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: project}, Chat: &codeChat{OwnerID: "u-charlie", Key: project + ":chat:c1", SessionID: "sess-charlie"}}
+	receipt, err := f.api.sendAgentMessage(charlieCtx, "u-charlie", charlieCaller, target, "Status of ticket ABC-1?", "", "")
+	if err != nil {
+		t.Fatalf("listed initial question should succeed: %v", err)
+	}
+	inboxID, _ := receipt["inbox_id"].(string)
+	if inboxID == "" {
+		t.Fatalf("expected inbox_id in receipt: %#v", receipt)
+	}
+
+	// Unpaired teammate follow-up into same inbox_id with unlisted prompt must be refused.
+	if _, err := f.api.sendAgentMessage(charlieCtx, "u-charlie", charlieCaller, triggerTarget{}, "Deploy to production now", inboxID, ""); err == nil || !strings.Contains(err.Error(), "answers only its listed questions") {
+		t.Fatalf("expected questions_only refusal on follow-up inbox send, got %v", err)
+	}
+
+	// Unpaired teammate follow-up with a listed question must succeed.
+	if _, err := f.api.sendAgentMessage(charlieCtx, "u-charlie", charlieCaller, triggerTarget{}, "Status of ticket ABC-2?", inboxID, ""); err != nil {
+		t.Fatalf("listed follow-up question should succeed: %v", err)
+	}
+
+	// Target agent replying in the same inbox (side == 1) must never be blocked.
+	ownerCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
+	ownerCaller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: project}, Chat: &codeChat{OwnerID: "owner", Key: chatKey, SessionID: "sess-qonly-target"}}
+	if _, err := f.api.sendAgentMessage(ownerCtx, "owner", ownerCaller, triggerTarget{}, "Ticket ABC-2 is merged.", inboxID, ""); err != nil {
+		t.Fatalf("target reply in inbox should succeed: %v", err)
+	}
+
+	// Paired teammate (u-priya) is unaffected on initial and follow-up sends.
+	priyaCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "u-priya"})
+	priyaCaller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: project}, Chat: &codeChat{OwnerID: "u-priya", Key: project + ":chat:p1", SessionID: "sess-priya"}}
+	pReceipt, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, target, "Any freeform question", "", "")
+	if err != nil {
+		t.Fatalf("paired teammate initial send should succeed: %v", err)
+	}
+	if pInbox, _ := pReceipt["inbox_id"].(string); pInbox != "" {
+		if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Another freeform follow-up", pInbox, ""); err != nil {
+			t.Fatalf("paired teammate follow-up send should succeed: %v", err)
+		}
 	}
 }

@@ -1,16 +1,19 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // PLAT-856-509, #7509 access rule: Team or Private is the agent's own person's choice. Private: the server refuses every
@@ -171,5 +174,132 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: conversation}}})
 	if w := get("other", macSession, "events"); w.Code != 200 || !strings.Contains(w.Body.String(), "owner-chat-text") {
 		t.Fatalf("Team again must be readable: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// #8444: Share ("Let the Team ask it") grants messaging only, never transcript history.
+// History reads and crewTeamChatReadable must allow owner and paired teammates (chosen or whole team),
+// while refusing unchosen teammates on Chosen+Share agents and teammates on Share-only (OnlyMe) agents,
+// including after revocation.
+func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	_, _ = newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-priya","username":"priya","role":"member","products":["work"]},
+		{"id":"u-charlie","username":"charlie","role":"member","products":["work"]}
+	]}`)
+
+	const project = "proj-read-pair-vs-share"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		idChosen     = "team-agent-aaaa1111-1111-4111-8111-111111111111"
+		idSharedOnly = "team-agent-bbbb2222-2222-4222-8222-222222222222"
+		idInviteOnly = "team-agent-cccc3333-3333-4333-8333-333333333333"
+	)
+	team := crewTeam{
+		RegistryVersion: 1,
+		On:              true,
+		ProjectID:       project,
+		Name:            "Audit Team",
+		OwnerID:         "owner",
+		People:          []crewTeamPerson{{UserID: "u-priya"}, {UserID: "u-charlie"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			idChosen: {
+				ID: idChosen, OwnerID: "owner", Name: "ChosenAgent", Tab: "tab-chosen",
+				ChatKey: project + codeChatSideMarker + "tab-chosen", Place: "online",
+				InTeam: false, People: []string{"u-priya"}, Shared: true,
+			},
+			idSharedOnly: {
+				ID: idSharedOnly, OwnerID: "owner", Name: "AskOnlyTerm", Kind: "terminal",
+				ChatKey: "sess-term-1", Place: "mac", InTeam: false, Shared: true,
+				Terminal: &crewTeamTerminal{NamedAgentID: "named-term-1", Provider: "claude", AttachmentID: "att-1"},
+			},
+			idInviteOnly: {
+				ID: idInviteOnly, OwnerID: "owner", Name: "InvitedOnly", Tab: "tab-invite",
+				ChatKey: project + codeChatSideMarker + "tab-invite", Place: "online",
+				InTeam: false, People: []string{"u-priya"}, Shared: false,
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+
+	writeSynced := func(agentID string, b crewOfflineBinding, marker string) {
+		dir, err := crewOfflineWritableDirectory(project, agentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, marker))
+		raw = append(raw, '\n')
+		h, err := readCrewOfflineHistory(dir, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		delta, err := chunkReader(bytes.NewReader(raw), int64(len(raw)), false, func(id string, data []byte) error {
+			return putChunk(filepath.Join(dir, "chunks"), id, data)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := commitCrewOfflineDelta(project, agentID, dir, h, crewOfflineDelta{crewOfflineBinding: b, Offset: 0, PreviousTailHash: h.TailHash, Delta: delta, SourceSize: int64(len(raw))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSynced(idChosen, crewOfflineBinding{Provider: "agentworks", Session: "sess-chosen", Attachment: "conv-chosen"}, "chosen-marker")
+	writeSynced(idSharedOnly, crewOfflineBinding{Provider: "claude", Session: "sess-term-1", Attachment: "att-1"}, "term-marker")
+	writeSynced(idInviteOnly, crewOfflineBinding{Provider: "agentworks", Session: "sess-invite", Attachment: "conv-invite"}, "invite-marker")
+
+	// crewTeamChatReadable must gate on viewer's read permission (pair or owner), never Share-only.
+	if !crewTeamChatReadable(team, team.Agents[idChosen], "owner") {
+		t.Fatal("owner must see own chat as readable")
+	}
+	if !crewTeamChatReadable(team, team.Agents[idChosen], "u-priya") {
+		t.Fatal("chosen teammate must see paired chat as readable")
+	}
+	if crewTeamChatReadable(team, team.Agents[idChosen], "u-charlie") {
+		t.Fatal("unchosen teammate must not see Chosen+Share chat as readable")
+	}
+	if crewTeamChatReadable(team, team.Agents[idSharedOnly], "u-priya") {
+		t.Fatal("teammate must not see Share-only terminal chat as readable")
+	}
+
+	priyaCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "u-priya"})
+	charlieCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "u-charlie"})
+	ownerCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
+
+	chosenAddr := crewTeamAgentAddress(project, idChosen)
+	if res, err := crewTeamReadChat(priyaCtx, "u-priya", chosenAddr, map[string]any{"query": "chosen-marker"}); err != nil || res["agent"] != "ChosenAgent" {
+		t.Fatalf("chosen teammate read failed: res=%#v err=%v", res, err)
+	}
+	if res, err := crewTeamReadChat(ownerCtx, "owner", chosenAddr, map[string]any{"query": "chosen-marker"}); err != nil || res["agent"] != "ChosenAgent" {
+		t.Fatalf("owner read failed: res=%#v err=%v", res, err)
+	}
+	if _, err := crewTeamReadChat(charlieCtx, "u-charlie", chosenAddr, map[string]any{"query": "chosen-marker"}); err == nil {
+		t.Fatal("unchosen teammate read Chosen+Share chat history; expected refusal")
+	}
+
+	// Explicit pair invite without Share (invitedChatHistory) works for chosen, refuses unchosen, and stops once revoked.
+	inviteAddr := crewTeamAgentAddress(project, idInviteOnly)
+	if res, err := crewTeamReadChat(priyaCtx, "u-priya", inviteAddr, map[string]any{"query": "invite-marker"}); err != nil || res["agent"] != "InvitedOnly" {
+		t.Fatalf("explicit invite read failed: res=%#v err=%v", res, err)
+	}
+	if _, err := crewTeamReadChat(charlieCtx, "u-charlie", inviteAddr, map[string]any{"query": "invite-marker"}); err == nil {
+		t.Fatal("unchosen teammate read invite-only chat; expected refusal")
+	}
+	revoked := team
+	ag := revoked.Agents[idInviteOnly]
+	ag.People = nil
+	ag.Shared = true // revoked pair while still shared
+	revoked.Agents[idInviteOnly] = ag
+	if err := writeCrewTeamAgentFixture(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crewTeamReadChat(priyaCtx, "u-priya", inviteAddr, map[string]any{"query": "invite-marker"}); err == nil {
+		t.Fatal("revoked teammate still read chat history after pair removal; expected refusal")
 	}
 }
