@@ -150,12 +150,26 @@ export const useAppStore = create<AppState>()(
 
 
         setShowSchedulesOverview: (show) => {
-          set(show ? { showSchedulesOverview: true, adminPage: null } : { showSchedulesOverview: false, schedulesSearchQuery: '', schedulesSearchScope: '' })
+          const state = get()
+          if (show) {
+            if (state.showSchedulesOverview && state.adminPage === null) return
+            set({ showSchedulesOverview: true, adminPage: null })
+          } else {
+            if (!state.showSchedulesOverview && state.schedulesSearchQuery === '' && state.schedulesSearchScope === '') return
+            set({ showSchedulesOverview: false, schedulesSearchQuery: '', schedulesSearchScope: '' })
+          }
         },
 
         // One full page at a time: opening an admin page closes the others.
         setAdminPage: (page) => {
-          set(page ? { adminPage: page, showSchedulesOverview: false } : { adminPage: null })
+          const state = get()
+          if (page) {
+            if (state.adminPage === page && !state.showSchedulesOverview) return
+            set({ adminPage: page, showSchedulesOverview: false })
+          } else {
+            if (state.adminPage === null) return
+            set({ adminPage: null })
+          }
         },
 
 

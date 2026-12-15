@@ -14,7 +14,11 @@ export type TerminalConversationSelection = {
 }
 // Navigation only, never a writable app chat or a persisted copy of native text.
 export const useTerminalConversationSelection = create<{ selection?: TerminalConversationSelection }>(() => ({}))
-export function closeTerminalConversation() { useTerminalConversationSelection.setState({ selection: undefined }) }
+export function closeTerminalConversation() {
+  if (useTerminalConversationSelection.getState().selection !== undefined) {
+    useTerminalConversationSelection.setState({ selection: undefined })
+  }
+}
 /** The one answer to "is a native or hidden chat shown in this project's chat area?" (#6242): the chat area renders it,
  * its left-menu row looks selected, and no app agent row does while it is shown. */
 export function shownTerminalConversation(selection: TerminalConversationSelection | undefined, projectId: string | undefined, connection = getRawActiveWorkspaceId()) {

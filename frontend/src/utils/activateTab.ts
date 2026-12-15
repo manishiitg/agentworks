@@ -34,10 +34,30 @@ export function activateTab(tabId: string): boolean {
   if (!tab) return false
 
   // Clearing the overlay is required for the pane to actually show — switching
-  // the tab/mode alone is not enough.
-  useLLMStore.getState().setShowLLMModal(false)
-  useAppStore.getState().setAdminPage(null)
-  useAppStore.getState().setShowSchedulesOverview(false)
+  // the tab/mode alone is not enough. Guarded store setters skip redundant
+  // Zustand notifications and synchronous localStorage persist writes (#8300).
+  const llmStore = useLLMStore.getState()
+  const appStore = useAppStore.getState()
+  let overlayWrites = 0
+  let skippedOverlayWrites = 0
+  if (llmStore.showLLMModal) {
+    llmStore.setShowLLMModal(false)
+    overlayWrites += 1
+  } else {
+    skippedOverlayWrites += 1
+  }
+  if (appStore.adminPage !== null) {
+    appStore.setAdminPage(null)
+    overlayWrites += 1
+  } else {
+    skippedOverlayWrites += 1
+  }
+  if (appStore.showSchedulesOverview || appStore.schedulesSearchQuery !== '' || appStore.schedulesSearchScope !== '') {
+    appStore.setShowSchedulesOverview(false)
+    overlayWrites += 1
+  } else {
+    skippedOverlayWrites += 1
+  }
 
   // The tab metadata is the source of truth for which pane it belongs to.
   const mode = tab.metadata?.mode ?? 'multi-agent'
@@ -51,9 +71,20 @@ export function activateTab(tabId: string): boolean {
   if (mode === 'workflow') {
     // Legacy workflow tabs without ownership metadata cannot update the report
     // selection, but remain renderable during the migration window.
-    useWorkflowStore.getState().setShowChatArea(true)
+    const wfStore = useWorkflowStore.getState()
+    if (!wfStore.showChatArea) {
+      wfStore.setShowChatArea(true)
+      overlayWrites += 1
+    } else {
+      skippedOverlayWrites += 1
+    }
   }
 
+  if (chat.activeTabId !== tabId) {
+    console.info(
+      `[TAB_SWITCH_PERF] event=activate_tab skipped_overlay_writes=${skippedOverlayWrites} overlay_writes=${overlayWrites}`,
+    )
+  }
   chat.switchTab(tabId)
   return true
 }

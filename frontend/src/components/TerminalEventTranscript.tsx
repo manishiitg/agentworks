@@ -2313,6 +2313,13 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   useEffect(() => () => {
     if (atBottomFrameRef.current !== null) window.cancelAnimationFrame(atBottomFrameRef.current)
   }, [])
+  // Start with a lean overscan on initial mount so tab-switch first paint only
+  // renders visible rows, then expand to the full scroll buffer after paint (#8300).
+  const [fullViewportOverscan, setFullViewportOverscan] = useState(false)
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setFullViewportOverscan(true))
+    return () => window.cancelAnimationFrame(frame)
+  }, [])
   const hasLiveText = liveStreamSessionId ? Boolean(hasStreamingText) : Boolean(streamingText.trim())
   const hasLiveStatus = liveStreamSessionId ? Boolean(hasStreamingStatus) : Boolean(streamingStatus)
   const hideBackgroundActivity = Boolean(
@@ -3063,9 +3070,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         totalListHeightChanged={scroll.heightChanged}
         tabIndex={0}
         aria-label="Conversation messages"
-        // Render well beyond the viewport so scrolling reveals rows that are
-        // already there instead of rows popping in as they mount.
-        increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
+        // Render a lean buffer on the initial mount frame for fast tab switches,
+        // then expand well beyond the viewport after paint so scrolling has no pop-in (#8300).
+        increaseViewportBy={fullViewportOverscan ? VIRTUOSO_INCREASE_VIEWPORT_BY : VIRTUOSO_INITIAL_VIEWPORT_BY}
         initialTopMostItemIndex={initialPosition ?? 0}
         computeItemKey={computeTranscriptItemKey}
         itemContent={renderTranscriptItem}
@@ -3116,6 +3123,7 @@ const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; sessionId?: str
   ) : null
 })
 
+const VIRTUOSO_INITIAL_VIEWPORT_BY = { top: 200, bottom: 100 }
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 1200, bottom: 600 }
 const VIRTUOSO_HIDDEN_STYLE: React.CSSProperties = { visibility: 'hidden' }
 const computeTranscriptItemKey = (_: number, item: TranscriptRenderItem) => item.key

@@ -316,6 +316,7 @@ export const useLLMStore = create<LLMState>()(
         },
 
         setShowLLMModal: (show) => {
+          if (get().showLLMModal === show) return
           set({ showLLMModal: show })
         },
 

@@ -246,6 +246,8 @@ interface ChatInputProps {
   showProductSteerAction?: boolean
   /** A chat-specific slash list (for example a dashboard's project functions). When set, only these commands are offered; personal and global commands are not. */
   slashCommands?: CommandDefinition[]
+  /** Keep ChatInput mounted across read-only teammate switches without rendering DOM or grabbing focus (#8300). */
+  hidden?: boolean
 }
 
 function isAutoNotificationMessage(msg: string): boolean {
@@ -487,6 +489,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   showProductSteerAction = false,
   slashCommands,
   onNewChat,
+  hidden = false,
 }) => {
   const isProductSurface = surfaceVariant === 'product'
   // Store subscriptions
@@ -827,7 +830,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Auto-focus the composer when selecting an agent tab on desktop, without stealing focus from dialogs or other inputs.
   useEffect(() => {
-    if (!activeTabId) return
+    if (!activeTabId || hidden) return
     if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) return
     const frame = window.requestAnimationFrame(() => {
       const textarea = textareaRef.current
@@ -844,7 +847,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       textarea.setSelectionRange(end, end)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [activeTabId])
+  }, [activeTabId, hidden])
 
   const handleVoiceText = useCallback((text: string, autoSubmit = false, deliveryMode?: VoiceDeliveryMode) => {
     const base = latestInputTextRef.current
@@ -1208,6 +1211,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [browserMode, cdpEnabled, cdpPort, checkCdpConnection])
 
   useEffect(() => {
+    if (hidden) return
     const handleChatToolCommand = (event: Event) => {
       const command = chatToolCommandFromEvent(event)
       if (command !== 'browser' || hideExtras || isProductSurface) return
@@ -1223,7 +1227,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
     window.addEventListener(CHAT_TOOL_COMMAND_EVENT, handleChatToolCommand)
     return () => window.removeEventListener(CHAT_TOOL_COMMAND_EVENT, handleChatToolCommand)
-  }, [activeTabId, addToast, browserMode, hideExtras, isProductSurface, setBrowserMode, setWorkspaceMinimized])
+  }, [activeTabId, addToast, browserMode, hidden, hideExtras, isProductSurface, setBrowserMode, setWorkspaceMinimized])
 
   // Get preset info for multi-agent mode
   const { getActivePreset, activePresetIds } = usePresetApplication()
@@ -1622,6 +1626,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Quote part of a reply (ReplyQuote): added below what is typed right now.
   useEffect(() => {
+    if (hidden) return
     const insertQuote = (event: Event) => {
       const detail = (event as CustomEvent<InsertQuoteDetail>).detail
       if (!detail || detail.handled || detail.tabId !== activeTabId) return
@@ -1637,7 +1642,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     window.addEventListener(CHAT_INSERT_QUOTE_EVENT, insertQuote)
     return () => window.removeEventListener(CHAT_INSERT_QUOTE_EVENT, insertQuote)
-  }, [activeTabId])
+  }, [activeTabId, hidden])
 
   const fileUploadInputRef = useRef<HTMLInputElement>(null)
   const imageUploadInputRef = useRef<HTMLInputElement>(null)
@@ -1881,7 +1886,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     })
     observer.observe(textarea)
     return () => observer.disconnect()
-  }, [adjustTextareaHeight, isViewOnly])
+  }, [adjustTextareaHeight, isViewOnly, hidden])
 
   // Fetch Chats/ on demand when @ dialog opens (these may not be in the
   // workspace tree when it's scoped to a workflow folder).
@@ -2839,13 +2844,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // A message the app sends for the person in this chat (the terminal's starter message), through the same send path.
   useEffect(() => {
+    if (hidden) return
     const send = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId?: string; text?: string; handled?: boolean }>).detail
       if (!detail?.handled && detail?.sessionId && detail.sessionId === tabSessionId && detail.text) { detail.handled = true; void routeSubmitRef.current(detail.text) }
     }
     window.addEventListener(chatSendMessageEvent, send)
     return () => window.removeEventListener(chatSendMessageEvent, send)
-  }, [tabSessionId])
+  }, [tabSessionId, hidden])
 
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault()
@@ -3602,6 +3608,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Product chats use the roomier project layout; workflow mode keeps the
   // existing toolbar alignment.
   const inputPadX = isProductSurface ? 'px-3' : isMultiAgentMode ? 'px-3' : 'px-4'
+
+  // Keep ChatInput mounted (preserving hook/ref state) when observing another
+  // person's read-only tab, without rendering DOM or grabbing shortcuts (#8300).
+  if (hidden) return null
 
   // For view-only (restored) tabs, show a minimal indicator instead of the full input form
   if (isViewOnly) {
