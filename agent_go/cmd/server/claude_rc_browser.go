@@ -969,7 +969,6 @@ func (s *rcBrowserSession) projectResultPayload(evID string, ts time.Time, isErr
 }
 
 func rcBuildPermissionPrompt(requestID, toolName string, rawInput json.RawMessage) (string, []unifiedevents.CodingAgentQuestionPrompt) {
-	promptID := clarificationPromptPrefix + "rc-" + requestID
 	var input map[string]any
 	_ = json.Unmarshal(rawInput, &input)
 	switch toolName {
