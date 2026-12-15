@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import type { PollingEvent } from '../services/api-types'
 import { TerminalEventTranscript } from './TerminalEventTranscript'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
-import { UsageLimitRecoveryNotice } from './chat/UsageLimitRecoveryNotice'
+import { UsageLimitRecoveryNotice, limitCountdown } from './chat/UsageLimitRecoveryNotice'
 import { useQueuedMessageControlsStore } from '../stores/useQueuedMessageControlsStore'
 import { NativeBackgroundTaskLine } from './events/NativeBackgroundTaskLine'
 
@@ -195,14 +195,16 @@ it('promises auto-resume only for the exact server-armed failure and respects ca
     await act(async () => root.render(<UsageLimitRecoveryNotice sessionId="quota-chat" eventId="failed" />))
     expect(host.textContent).toContain('No automatic continuation')
     await publish('scheduled')
-    expect(host.textContent).toContain('Will resume automatically')
+    expect(host.textContent).toContain('Continues automatically')
+    // The card counts down to the reset (owner, 15 Dec); a passed reset shows its time instead.
+    expect([limitCountdown(85 * 60000), limitCountdown(4 * 60000 + 1), limitCountdown(-1)]).toEqual(['1 h 25 min', '5 min', ''])
     expect(host.querySelector('button')).toBeNull()
     await publish('scheduled', true)
     await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
     expect(cancellations).toBe(1)
-    expect(host.textContent).toContain('Will resume automatically')
+    expect(host.textContent).toContain('Continues automatically')
     await publish('not_scheduled')
-    expect(host.textContent).not.toContain('Will resume automatically')
+    expect(host.textContent).not.toContain('Continues automatically')
     await publish('scheduled', true, 'another-failure')
     expect(host.textContent).toBe('')
   } finally {

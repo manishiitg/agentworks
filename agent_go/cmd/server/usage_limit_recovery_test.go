@@ -20,7 +20,7 @@ import (
 // documents, and claim. Only provider execution is absent; original input must
 // never be replayed, including when the failure came from an incoming message.
 func TestUsageLimitRecoveryUsesOneSyntheticTurnAndSurvivesRestart(t *testing.T) {
-	for _, scenario := range []string{"future", "due_after_restart", "fresh_past", "too_overdue", "stopped", "person_queued", "stop_after_claim", "child", "other_turn", "different_native", "missing_reset", "stopped_before_failure", "incoming_future", "incoming_due", "incoming_batch", "incoming_stopped", "unowned_native", "native_root", "foreground_observer", "stale_foreground_observer", "cancel_recovery", "child_root_parent", "foreign_root_parent"} {
+	for _, scenario := range []string{"future", "due_after_restart", "fresh_past", "too_overdue", "stopped", "person_queued", "stop_after_claim", "child", "other_turn", "different_native", "missing_reset", "stopped_before_failure", "incoming_future", "incoming_due", "incoming_batch", "incoming_stopped", "unowned_native", "native_root", "foreground_observer", "foreground_session_run", "stale_foreground_observer", "cancel_recovery", "child_root_parent", "foreign_root_parent"} {
 		t.Run(scenario, func(t *testing.T) {
 			const user, sid = "owner", "usage-limit-chat"
 			files := map[string]string{}
@@ -124,8 +124,13 @@ func TestUsageLimitRecoveryUsesOneSyntheticTurnAndSurvivesRestart(t *testing.T) 
 			case "stopped_before_failure":
 				api.markSessionStopped(sid)
 			}
-			if scenario == "foreground_observer" || scenario == "stale_foreground_observer" {
+			if scenario == "foreground_observer" || scenario == "foreground_session_run" || scenario == "stale_foreground_observer" {
 				completion.Metadata["source"] = ""
+				if scenario == "foreground_session_run" {
+					// Live failure (#8185): Session.Run's own failed completion carries source=mcpagent_session with no
+					// retained follow-up tracked; it is the chat's turn and must arm auto-continue.
+					completion.Metadata["source"] = "mcpagent_session"
+				}
 				completion.Metadata["canonical_turn_completion"] = true
 				event.Data.TurnID = "foreground-native"
 				event.Data.Timestamp = failedAt
@@ -272,7 +277,7 @@ func TestUsageLimitRecoveryUsesOneSyntheticTurnAndSurvivesRestart(t *testing.T) 
 					}
 				}
 			}
-			if scenario == "future" || scenario == "native_root" || scenario == "foreground_observer" || scenario == "incoming_future" {
+			if scenario == "future" || scenario == "native_root" || scenario == "foreground_observer" || scenario == "foreground_session_run" || scenario == "incoming_future" {
 				if len(dropStaleWaitingTurns(turns, now.Add(30*time.Minute))) != 1 {
 					t.Fatal("waiting recovery pruned")
 				}
