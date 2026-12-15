@@ -47,9 +47,12 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	const conversation, serverKey, serverSession = "private-check", "team:chat:agent1", "other-session"
-	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: conversation}}})
+	// #8444: "scratch" is an ordinary Mac chat the Team record has not saved yet (unregistered), so it is Only me.
+	const unregistered = "unregistered-check"
+	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: conversation}, {Person: "owner", Tab: "scratch", ConversationID: unregistered}}})
 	t.Cleanup(func() { crewMacTeamTabsCache.Delete("team\x00owner") })
 	crewRelayStreams.append("owner", "team", conversation, crewRelayBatch{Kind: "event", Seq: 1, Body: json.RawMessage(`{"events":[{"content":"owner-chat-text"}]}`)})
+	crewRelayStreams.append("owner", "team", unregistered, crewRelayBatch{Kind: "event", Seq: 1, Body: json.RawMessage(`{"events":[{"content":"unregistered-chat-text"}]}`)})
 	crewRelayStreams.append("owner", "team", conversation, crewRelayBatch{Kind: "event", Seq: 4, Body: json.RawMessage(`{"events":[{"type":"user_message","sequence":2,"id":"mac-done-question"},{"type":"unified_completion","sequence":3,"id":"mac-done-answer"},{"type":"user_message","sequence":4,"id":"mac-running-question"},{"type":"streaming_chunk","id":"mac-running-partial"}]}`)})
 	doc := productConversationRegistryDocument{Entries: map[string]ProductConversationRecord{productConversationRegistryEntryKey(crewProfileID, serverKey): {ProfileID: crewProfileID, ConversationKey: serverKey, SessionID: serverSession}}}
 	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("other"), doc); err != nil {
@@ -84,6 +87,13 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	watch, ok := f.api.crewMacTeamWatchContext(open, "team", conversation)
 	if !ok || !crewMacTeamWatchAllowed(watch, "team") {
 		t.Fatal("the member's watch was not admitted while the chat is visible")
+	}
+	// An unregistered Mac chat: no watch starts (agentInTeam's join default never decides it) and nothing is relayed.
+	if _, ok := f.api.crewMacTeamWatchContext(open, "team", unregistered); ok {
+		t.Fatal("a teammate's watch started on an unregistered Mac chat")
+	}
+	if w := get("other", crewChatSessionID("team", unregistered), "events"); strings.Contains(w.Body.String(), "unregistered-chat-text") {
+		t.Fatalf("an unregistered Mac chat reached a teammate: %d", w.Code)
 	}
 
 	// #7509 (owner, 12 Dec): one switch, Team or Private (share only_me); only the agent's own person changes it.
