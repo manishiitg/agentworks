@@ -57,6 +57,8 @@ type projectTaskEvent = apicontract.ProjectTaskEvent
 type projectTaskLink struct {
 	conditionFeedTask
 	Agent string `json:"agent,omitempty"`
+	// Seen is the ask state last applied to the task (autopilot_task_asks.go), so each change applies once.
+	Seen string `json:"seen,omitempty"`
 }
 
 // projectTaskGroup is one group the lead arranges the list into (#4294):
@@ -544,6 +546,7 @@ func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer,
 	}
 	tasks := conditionFeedTaskIndexWithConvs(ctx, viewer, sharedConvs)
 	tasks.cli = c.s.teamAgentCLI(ctx, project)
+	c.settleProjectTaskAsksSaved(ctx, base, &list, tasks)
 	open, done := 0, 0
 	dayAgo := time.Now().Add(-24 * time.Hour).Unix()
 	for i := len(list.Tasks) - 1; i >= 0; i-- {
@@ -631,6 +634,7 @@ func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor s
 		if err != nil {
 			return nil, err
 		}
+		c.settleProjectTaskAsksSaved(ctx, base, &list, tasks)
 		out := []crewPanelProjectTask{}
 		for _, t := range list.Tasks {
 			if v := projectTaskView(list, t, tasks); !v.Done || args["include_done"] == true {
@@ -788,7 +792,7 @@ func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor s
 		}
 		if link != nil {
 			t.Tasks = []projectTaskLink{*link}
-			t.Assignee = firstNonEmptyTrimmed(t.Assignee, link.Agent)
+			t.Assignee = firstNonEmptyTrimmed(t.Assignee, autopilotAgentName(link.Agent), link.Agent)
 		}
 		if _, err := projectTaskChecklist(&t, args, by, now); err != nil {
 			return nil, err
@@ -903,7 +907,8 @@ func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor s
 				return nil, fmt.Errorf("a task links at most %d asks", conditionFeedTasksMax)
 			}
 			t.Tasks = append(t.Tasks, *link)
-			if _, set := args["assignee"]; !set {
+			// A raw chat id is not a name: keep the assignee the lead chose (autopilot_task_asks.go).
+			if _, set := args["assignee"]; !set && (autopilotAgentName(link.Agent) != "" || t.Assignee == "") {
 				t.Assignee = link.Agent
 			}
 			changed = true

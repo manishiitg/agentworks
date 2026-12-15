@@ -2126,6 +2126,7 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			if err != nil {
 				return "", err
 			}
+			api.linkAskToAutopilotTask(ctx, userID, args, out)
 			raw, err := json.Marshal(out)
 			return string(raw), err
 		}},

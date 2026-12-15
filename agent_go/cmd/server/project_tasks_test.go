@@ -210,3 +210,51 @@ func TestAutopilotTeamContextFollowsFlag(t *testing.T) {
 		t.Fatalf("refs = %+v", refs)
 	}
 }
+
+// A task follows its linked ask (autopilot_linked_asks): the worker's reply counts as an update, its done moves the
+// task to the check step once (a lead moving it back is not undone), and a stall marks it stuck.
+func TestAutopilotTaskFollowsLinkedAsk(t *testing.T) {
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	ask := agentMessage{ID: "m1", From: 0, Sequence: 1, MessageType: "request", Delivery: "delivered"}
+	conv := agentConversation{ID: "inbox-1", Endpoints: [2]agentMessageEndpoint{{Label: "lead"}, {Label: "Docs agent"}}, Messages: []agentMessage{ask}}
+	index := &conditionFeedTasks{loaded: true, convs: map[string]agentConversation{"inbox-1": conv}}
+	list := projectTaskList{Tasks: []projectTask{{ID: "t1", Step: "Doing", Assignee: "Docs agent", Updated: 100,
+		Tasks: []projectTaskLink{{conditionFeedTask: conditionFeedTask{Inbox: "inbox-1", Message: "m1"}, Agent: "Docs agent"}}}}}
+	now := time.Now()
+
+	// Working on it: an in-progress reply is an update, the step stays.
+	conv.Messages = append(conv.Messages, agentMessage{ID: "m2", From: 1, Sequence: 2, ReplyStatus: "in_progress", SentAt: now.Add(-time.Minute)})
+	index.convs["inbox-1"] = conv
+	settleProjectTaskAsks(&list, index, now)
+	if got := list.Tasks[0]; got.Step != "Doing" || got.Updated != now.Add(-time.Minute).Unix() {
+		t.Fatalf("in progress: step=%q updated=%d", got.Step, got.Updated)
+	}
+
+	// Done: moves to Review once.
+	conv.Messages = append(conv.Messages, agentMessage{ID: "m3", From: 1, Sequence: 3, ReplyStatus: "done", TaskReplyTo: "m1", SentAt: now})
+	index.convs["inbox-1"] = conv
+	settleProjectTaskAsks(&list, index, now)
+	if got := list.Tasks[0]; got.Step != "Review" || got.Tasks[0].Seen != "done" {
+		t.Fatalf("done: step=%q seen=%q", got.Step, got.Tasks[0].Seen)
+	}
+	list.Tasks[0].Step = "Doing" // the lead sends it back
+	if changed := settleProjectTaskAsks(&list, index, now); len(changed) != 0 || list.Tasks[0].Step != "Doing" {
+		t.Fatalf("a move back was undone: %v step=%q", changed, list.Tasks[0].Step)
+	}
+
+	// Stalled: marked stuck.
+	list.Tasks[0].Tasks[0].Seen = ""
+	conv.Messages = []agentMessage{ask, {ID: "m4", From: 1, Sequence: 2, ReplyStatus: agentTaskStalledStatus, SentAt: now}}
+	index.convs["inbox-1"] = conv
+	settleProjectTaskAsks(&list, index, now)
+	if got := list.Tasks[0]; got.Chase != "stuck" {
+		t.Fatalf("stalled: chase=%q", got.Chase)
+	}
+
+	// Off for customers.
+	t.Setenv("AGENTWORKS_INSTALL_RING", "customer")
+	list.Tasks[0].Tasks[0].Seen = ""
+	if changed := settleProjectTaskAsks(&list, index, now); changed != nil {
+		t.Fatalf("flag off but changed %v", changed)
+	}
+}

@@ -39,7 +39,7 @@ type agentTaskFields struct {
 // agentTaskArgs copies only the task-field arguments, for forwarding to another server.
 func agentTaskArgs(args map[string]interface{}) map[string]any {
 	out := map[string]any{}
-	for _, k := range []string{"title", "ref", "files", "buttons", "expires_in"} {
+	for _, k := range []string{"title", "ref", "files", "buttons", "expires_in", "task_id"} {
 		if v, ok := args[k]; ok {
 			out[k] = v
 		}
@@ -56,6 +56,7 @@ func withAgentTaskSchema(props map[string]interface{}) map[string]interface{} {
 	props["ref"] = str("What the task belongs to: a GitHub issue such as #2965, a ticket or PR link, or the message_id of the task this is a sub-task of. Defaults to the first #number in the message.")
 	props["files"] = map[string]interface{}{"type": "array", "maxItems": agentTaskFilesMax, "items": map[string]interface{}{"type": "string"}, "description": "Optional web links the task is about, such as a ticket, PR or doc (up to 10); they show on the task. A local path is not shown to others: attach the file itself (one per message); everyone on this Team task sees it, so attach nothing private."}
 	props["buttons"] = map[string]interface{}{"type": "array", "maxItems": 3, "items": map[string]interface{}{"type": "string", "maxLength": 24}, "description": "With target person:<name> (a teammate in a Team): one to three short buttons the person clicks in Needs you, e.g. Approve, Not now. Your own person you ask in this chat with a ```next card instead."}
+	props["task_id"] = str("Ask: the Autopilot task this hands out (e.g. t12). The task then follows the ask: done moves it on, a stall marks it stuck. \"Task t12\" in the message works too.")
 	props["expires_in"] = str("With target person:<name>: auto-dismiss timeline for the Needs-you card if unanswered (e.g. \"2h\", \"12h\", \"24h\", \"3d\", \"7d\"; min 15m, max 7d, default 24h). Top-header Needs-you cards are for critical decisions only.")
 	return props
 }
