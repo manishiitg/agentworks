@@ -32,7 +32,7 @@ type rcProjectTarget struct {
 type rcLinkEntry struct {
 	accountID       string
 	claudeSessionID string
-	matchedBy       string // "session_id", "dir_repo_branch", or "new"
+	matchedBy       string // "session_id", "dir_repo_branch", "session_sources", "manual" or "new"
 	isExternal      bool   // true when driven via /browser rather than local claude_sdk_bridge
 	projectID       string
 	workspacePath   string
@@ -605,27 +605,38 @@ func (m *rcDiscoveryManager) applyMatch(
 		persisted, hasPersisted := m.persisted[linkKey]
 		m.mu.Unlock()
 
-		if prev != nil && prev.projectID != "" && prev.projectID != claudeSessionsFromClaudeCode {
-			projectID, workspacePath = prev.projectID, prev.workspacePath
-		} else if hasPersisted && persisted.ProjectID != "" && persisted.ProjectID != claudeSessionsFromClaudeCode {
-			projectID = persisted.ProjectID
+		projectWorkspace := func(id string) string {
 			for _, proj := range projects {
-				if proj.projectID == projectID {
-					workspacePath = proj.workspacePath
-					break
+				if proj.projectID == id {
+					return proj.workspacePath
 				}
 			}
+			return ""
+		}
+		manual := hasPersisted && persisted.MatchedBy == rcMatchedByManual && persisted.ProjectID != ""
+		switch {
+		case manual:
+			// The person's Add to project always wins over earlier or automatic placement.
+			projectID, workspacePath, effectiveMatchedBy = persisted.ProjectID, projectWorkspace(persisted.ProjectID), rcMatchedByManual
+			if workspacePath == "" {
+				// Keep the saved choice; show the row unplaced until that project is on this Mac again.
+				logOnChange("rc_manual_missing|"+linkKey, "[CLAUDE_SYNC] event=manual_place_kept session=%s project=%s reason=project_not_on_mac", s.ID, persisted.ProjectID)
+				projectID, effectiveMatchedBy = "", ""
+			}
+		case prev != nil && prev.projectID != "" && prev.projectID != claudeSessionsFromClaudeCode:
+			projectID, workspacePath, effectiveMatchedBy = prev.projectID, prev.workspacePath, prev.matchedBy
+		case hasPersisted && persisted.ProjectID != "" && persisted.ProjectID != claudeSessionsFromClaudeCode:
+			projectID, workspacePath, effectiveMatchedBy = persisted.ProjectID, projectWorkspace(persisted.ProjectID), persisted.MatchedBy
 		}
 		if projectID == "" || (workspacePath == "" && projectID != claudeSessionsFromClaudeCode) {
 			placed := placeRCSessionProject(userID, s, match.State, placeProjects)
-			projectID = placed
+			projectID, workspacePath = placed, ""
 			if placed != claudeSessionsFromClaudeCode {
-				for _, proj := range projects {
-					if proj.projectID == placed {
-						workspacePath = proj.workspacePath
-						break
-					}
-				}
+				workspacePath = projectWorkspace(placed)
+			}
+			effectiveMatchedBy = ""
+			if s.RepoFrom != "" && placed != claudeSessionsFromClaudeCode && strings.TrimSpace(s.Checkout.Dir) == "" {
+				effectiveMatchedBy = rcMatchedBySessionSources
 			}
 		}
 		if projectID == claudeSessionsFromClaudeCode {
@@ -633,7 +644,7 @@ func (m *rcDiscoveryManager) applyMatch(
 		} else {
 			convKey = projectID + codeChatSideMarker + tab
 		}
-		effectiveMatchedBy = firstNonEmptyTrimmed(match.MatchedBy, "new")
+		effectiveMatchedBy = firstNonEmptyTrimmed(effectiveMatchedBy, match.MatchedBy, "new")
 	}
 
 	if projectID == "" || convKey == "" || tab == "" {
@@ -698,6 +709,13 @@ func (m *rcDiscoveryManager) applyMatch(
 		m.links[linkKey] = entry
 	} else {
 		prevState = entry.state
+		// Moved to another project (Add to project): drop the old row's lookups so only the new row answers.
+		if old := entry.conversationKey; old != "" && old != convKey {
+			delete(m.byConvKey, old)
+			if oldProject, oldTab, ok := strings.Cut(old, codeChatSideMarker); ok {
+				m.api.rcMacSessions.Delete([3]string{userID, oldProject, oldTab})
+			}
+		}
 	}
 	entry.matchedBy = effectiveMatchedBy
 	entry.isExternal = !isPart1
@@ -728,7 +746,14 @@ func (m *rcDiscoveryManager) applyMatch(
 	}
 	m.byConvKey[entry.conversationKey] = entry
 
-	if m.persisted[linkKey].ConversationKey != convKey {
+	// A manual placement is saved only by Add to project; a tick fills in its chat key but never replaces it.
+	if saved := m.persisted[linkKey]; saved.MatchedBy == rcMatchedByManual && saved.ProjectID != "" {
+		if effectiveMatchedBy == rcMatchedByManual && saved.ConversationKey != convKey {
+			saved.ConversationKey, saved.Tab = convKey, tab
+			m.persisted[linkKey] = saved
+			m.savePersistedLocked()
+		}
+	} else if saved.ConversationKey != convKey {
 		m.persisted[linkKey] = rcPersistedLink{
 			AccountID:       accountID,
 			ClaudeSessionID: s.ID,
