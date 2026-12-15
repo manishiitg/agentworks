@@ -47,97 +47,30 @@ func TestClaudeAILinkDecisionScope(t *testing.T) {
 		},
 	}
 
+	// One rule with the chip and account views (claudeAILinkEligibility), then the chat's opt-in and state folder.
 	cases := []struct {
-		name        string
-		flagOn      bool
-		personalMac bool
-		personUser  string
-		account     *storedProviderConnection
-		optedIn     bool
-		wantOK      bool
-		wantReason  string
+		name       string
+		flagOn     bool
+		localHost  bool
+		account    *storedProviderConnection
+		optedIn    bool
+		stateDir   bool
+		wantOK     bool
+		wantReason string
 	}{
-		{
-			name:        "off by default even on own Mac login",
-			flagOn:      true,
-			personalMac: true,
-			personUser:  "alice",
-			account:     ownAcct,
-			optedIn:     false,
-			wantOK:      false,
-			wantReason:  "default_off",
-		},
-		{
-			name:        "opted-in chat links on own Mac login",
-			flagOn:      true,
-			personalMac: true,
-			personUser:  "alice",
-			account:     ownAcct,
-			optedIn:     true,
-			wantOK:      true,
-			wantReason:  "opt_in",
-		},
-		{
-			name:        "proxy account never links even when opted in",
-			flagOn:      true,
-			personalMac: true,
-			personUser:  "alice",
-			account:     proxyAcct,
-			optedIn:     true,
-			wantOK:      false,
-			wantReason:  "proxy",
-		},
-		{
-			name:        "api key account never links even when opted in",
-			flagOn:      true,
-			personalMac: true,
-			personUser:  "alice",
-			account:     apiKeyAcct,
-			optedIn:     true,
-			wantOK:      false,
-			wantReason:  "api_key",
-		},
-		{
-			name:        "someone else's account never links even when opted in",
-			flagOn:      true,
-			personalMac: true,
-			personUser:  "alice",
-			account:     otherAcct,
-			optedIn:     true,
-			wantOK:      false,
-			wantReason:  "shared_org",
-		},
-		{
-			name:        "server host never links",
-			flagOn:      true,
-			personalMac: false,
-			personUser:  "alice",
-			account:     ownAcct,
-			optedIn:     true,
-			wantOK:      false,
-			wantReason:  "not_mac",
-		},
-		{
-			name:        "flag off never links",
-			flagOn:      false,
-			personalMac: true,
-			personUser:  "alice",
-			account:     ownAcct,
-			optedIn:     true,
-			wantOK:      false,
-			wantReason:  "flag_off",
-		},
+		{"off by default even on own Mac login", true, true, ownAcct, false, true, false, "default_off"},
+		{"opted-in chat links on own Mac login", true, true, ownAcct, true, true, true, "opt_in"},
+		{"proxy account never links even when opted in", true, true, proxyAcct, true, true, false, "proxy"},
+		{"api key account never links even when opted in", true, true, apiKeyAcct, true, true, false, "api_key"},
+		{"someone else's account never links even when opted in", true, true, otherAcct, true, true, false, "not_owner"},
+		{"server host never links", true, false, ownAcct, true, true, false, "server_host"},
+		{"flag off never links", false, true, ownAcct, true, true, false, "flag_off"},
+		{"no folder for link state", true, true, ownAcct, true, false, false, "no_state_dir"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotOK, gotReason := claudeAILinkDecision(
-				tc.flagOn,
-				tc.personalMac,
-				tc.personUser,
-				tc.account,
-				tc.optedIn,
-			)
+			gotOK, gotReason := claudeAILinkDecision(tc.flagOn, claudeAILinkAccountView("alice", tc.account, nil), tc.localHost, false, tc.optedIn, tc.stateDir)
 			if gotOK != tc.wantOK || gotReason != tc.wantReason {
 				t.Fatalf("claudeAILinkDecision() = (%t, %q), want (%t, %q)", gotOK, gotReason, tc.wantOK, tc.wantReason)
 			}
