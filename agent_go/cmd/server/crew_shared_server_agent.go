@@ -14,20 +14,13 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// An online agent's sharing follows its project (owner, 14 Dec, #7878, replacing the 13 Dec Team / Private switch of
-// PLAT-746-2191): the project is the privacy line, not the agent. In a Team project (onlineProjectSpace) every agent
-// is Team: used by everyone in the project in its maker's own conversation, as if they were its maker, on the
-// project's company AI account and never with anyone's personal keys. In a person's own space only they are there.
-// There is no switch for online agents (onlineAgentInTeam).
-
-// crewServerNewAgentInTeam is how maker's new agent in an online project starts: Team in a Team project, its maker's
-// only in their own space, never Team for someone not in the project.
-func crewServerNewAgentInTeam(project, maker string) bool {
-	return crewServerProjectMaker(project, maker) && onlineProjectSpace(project) == onlineSpaceTeam
-}
+// Online project agents (#8197, owner 15 Dec, replacing #7878's "every agent is Team"): in a Team project
+// (onlineProjectSpace) each agent starts Only me and has its own Pair and Share choices; in a person's own online
+// space only they are there. Shared/paired online agents run in their maker's own conversation on the project's
+// company AI account and never with anyone's personal keys.
 
 // crewServerProjectMaker says whether user works in the online project (an owner, co-owner, User or linked Team's
-// person): anyone who does makes agents there, Team in a Team project (owner, 13 Dec, PLAT-746-2191; #7878).
+// person): anyone who does makes agents there.
 func crewServerProjectMaker(project, user string) bool {
 	if IsLocalMode() || project == "" || user == "" || !crewLivesOnServer(project) {
 		return false

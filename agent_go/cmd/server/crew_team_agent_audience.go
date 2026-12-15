@@ -85,10 +85,9 @@ func (a *crewTeamRegisteredAgent) setAudience(audience string, people []string) 
 // withSharingModel is the one-off move to Pair and Share (#8197, owner 15 Dec 10:03; delete once every server has
 // moved): an agent Shared today stays Share on; an existing Pair session becomes its Pair (chosen people or Whole
 // Team); an online project's own agent (Always on) turns Share on; everything else is private (Pair only its person,
-// Share off). Applied on every read of an unmoved record; the next save persists it with SharingModel set. Only with
-// company_teams on.
+// Share off). Applied on every read of an unmoved record; the next save persists it with SharingModel set.
 func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
-	if t.SharingModel >= crewTeamSharingModel || !agentSharingOn() {
+	if t.SharingModel >= crewTeamSharingModel {
 		return t
 	}
 	agents := make(map[string]crewTeamRegisteredAgent, len(t.Agents))

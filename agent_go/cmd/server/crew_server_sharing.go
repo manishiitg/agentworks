@@ -12,10 +12,9 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// Canonical agent sharing for server projects (updated 12 Dec, #7509: Team or Private; a Team chat is listed and
-// readable, and teammates can ask it). Stored in the server project's own team.json, keyed by
-// (maker, ChatKey). That one rule governs both co-owners of the project and any linked Mac Teams that have the project
-// in their Users.
+// Canonical agent sharing for server projects (#8197: independent Pair and Share choices per agent). Stored in the
+// server project's own team.json, keyed by (maker, ChatKey). That one record governs both builders of the project and
+// any linked Mac Teams that have the project in their Users.
 
 func crewServerProjectBuilder(project, user string) bool {
 	if IsLocalMode() || strings.TrimSpace(project) == "" || strings.TrimSpace(user) == "" || !crewLivesOnServer(project) || !crewTeamAccountActive(user) {
@@ -140,8 +139,8 @@ func crewServerProjectSharedInLabel(project string) string {
 	return strings.Join(parts, " · ")
 }
 
-// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json as a new online
-// agent starts (crewServerNewAgentInTeam: Team in a Team project).
+// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json (starting Only me
+// per #8197).
 func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, name string) {
 	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
 		return
@@ -160,7 +159,7 @@ func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, na
 	if _, exists := t.registeredAgent(maker, chatKey); exists {
 		return
 	}
-	// No initial choice: the registry applies the online default (crewServerNewAgentInTeam).
+	// No initial choice: the registry starts new agents Only me (#8197).
 	tab := crewAgentKeyTab(chatKey)
 	if tab == "" {
 		tab = macDefaultTab

@@ -43,16 +43,12 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 		if a, ok := t.Agents[row.ID]; ok {
 			savedPurpose := strings.TrimSpace(a.Purpose) != ""
 			saved = fmt.Sprintf("saved_audience=%s saved_shared=%t saved_purpose_set=%t", a.audience(), a.Shared, savedPurpose)
-			if agentSharingOn() {
-				// in_team on a row means "not Private": paired with someone or the Team can ask it.
-				if (a.audience() != crewTeamAudienceOnlyMe || a.Shared) != row.InTeam {
-					mismatch = append(mismatch, "in_team")
-				}
-				if a.Shared != row.Shared {
-					mismatch = append(mismatch, "shared")
-				}
-			} else if a.InTeam != row.InTeam {
+			// in_team on a row means "not Private": paired with someone or the Team can ask it.
+			if (a.audience() != crewTeamAudienceOnlyMe || a.Shared) != row.InTeam {
 				mismatch = append(mismatch, "in_team")
+			}
+			if a.Shared != row.Shared {
+				mismatch = append(mismatch, "shared")
 			}
 			if savedPurpose != purposeSet {
 				mismatch = append(mismatch, "purpose")

@@ -418,12 +418,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	if !includeCompany {
 		path += "&company=0"
 	}
-	// Board is the server's own overview answer (#8127): false where company Teams are on and the viewer isn't an admin
-	// there. An older server that doesn't send it keeps the board.
-	var reply struct {
-		crewTeamMonitorReply
-		Board *bool `json:"overview"`
-	}
+	var reply crewTeamMonitorReply
 	if err := crewTeamRemoteJSON(round, viewer, c, http.MethodGet, path, nil, &reply); err != nil {
 		status, code, reason, transient := crewTeamMonitorFailure(err)
 		authFailed := !transient && (status == http.StatusUnauthorized || status == http.StatusForbidden)
@@ -462,7 +457,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 		}
 	}
 	crewTeamMonitorGoodReads.Store(key, crewTeamMonitorGood{at: time.Now(), teams: teams})
-	crewTeamMonitorBoard.Store(key, reply.Board == nil || *reply.Board)
+	crewTeamMonitorBoard.Store(key, reply.Overview)
 	crewTeamMonitorHasCompany.Store(key, hasCompany)
 	if includeCompany {
 		crewTeamMonitorCompany.Store(key, company)

@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// Sharing is one choice per agent (#8197, crew_team_agent_audience.go): Only me, Chosen people or Whole Team. Anyone it
-// is shared with reads it (Catch up, handoff context, fork, team_sync search, read_agent_chat), types in it and their
-// agents may message it; Only me means only its person.
+// Pair ("Work together in this chat": Only me, Chosen people or Whole Team) controls who reads a chat and types in it
+// (#8197, crew_team_agent_audience.go). Share ("Let the Team ask it") is separate and lets teammates ask without
+// reading the chat; Only me means only its person reads the chat.
 
 // crewAgentPersonName is the person an agent is shared by; an online project's agent by the person who made it.
 func crewAgentPersonName(owner string) string {
