@@ -50,6 +50,7 @@ var flags = []Flag{
 	{Name: "autopilot_team_context", Description: "Autopilot's lead sees the Team context links and watches the ones that bring work, one Watcher each.", Issue: "#8134", Stage: StageTest},
 	{Name: "claude_ai_link", Description: "Claude chats on a personal claude.ai login show on claude.ai and the Claude app (Remote Control): two-way, approvals answered on either side.", Issue: "#8241", Stage: StageTest},
 	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online projects' People; agents are Team (read), Shared (message) or Private, and typing needs a Pair (#8179).", Issue: "#8127", Stage: StageTest},
+	{Name: "autopilot_linked_asks", Description: "Autopilot tasks follow the ask that hands them out: linked when sent, moved on when the agent says done, marked stuck when it stalls.", Issue: "#8416", Stage: StageTest},
 }
 
 // Ring is this installation's ring: RingTest or RingCustomer. An unset or
