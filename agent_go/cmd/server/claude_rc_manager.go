@@ -651,6 +651,18 @@ func (m *rcDiscoveryManager) applyMatch(
 		return false, false
 	}
 
+	if effectiveMatchedBy == rcMatchedByManual {
+		m.mu.Lock()
+		oldKey := m.persisted[linkKey].ConversationKey
+		if e := m.links[linkKey]; oldKey == "" && e != nil {
+			oldKey = e.conversationKey
+		}
+		m.mu.Unlock()
+		if oldKey != "" && oldKey != convKey {
+			m.retireMovedRow(ctx, userID, s.ID, oldKey, convKey, projects, existingTabs)
+		}
+	}
+
 	isPart1 := part1Keys[convKey] && effectiveMatchedBy == "session_id"
 	title := sanitizeRCTitle(s.Title)
 
@@ -805,6 +817,43 @@ func sanitizeRCTitle(raw string) string {
 		clean = string(runes[:61]) + "..."
 	}
 	return clean
+}
+
+// retireMovedRow removes the row a session had before Add to project moved it, so it never shows twice. A row
+// in "From Claude Code" has no saved chat; a row in another project goes like a closed chat.
+func (m *rcDiscoveryManager) retireMovedRow(ctx context.Context, userID, sessionID, oldKey, newKey string, projects []rcProjectTarget, existingTabs map[string]ProductConversationRecord) {
+	from, to := claudeSessionsFromClaudeCode, claudeSessionsFromClaudeCode
+	if p, _, ok := strings.Cut(newKey, codeChatSideMarker); ok {
+		to = p
+	}
+	oldProject, _, inProject := strings.Cut(oldKey, codeChatSideMarker)
+	if !inProject {
+		log.Printf("[CLAUDE_SYNC] event=manual_place_moved session=%s from=%s to=%s removed=false", sessionID, from, to)
+		return
+	}
+	from = oldProject
+	if m.api == nil || m.api.agentProfiles == nil {
+		log.Printf("[CLAUDE_SYNC] event=manual_place_move_failed session=%s from=%s to=%s reason=no_profiles", sessionID, from, to)
+		return
+	}
+	profile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID)
+	if err != nil {
+		log.Printf("[CLAUDE_SYNC] event=manual_place_move_failed session=%s from=%s to=%s reason=profile", sessionID, from, to)
+		return
+	}
+	for _, proj := range projects {
+		if proj.projectID == oldProject && proj.workspacePath != "" {
+			_ = removeCrewSharedAgent(proj.workspacePath, oldKey)
+		}
+	}
+	_ = removeCrewAgentListing(oldProject, userID, oldKey)
+	if _, err := defaultProductConversationRegistryStore().removeSlot(ctx, userID, profile, productConversationBinding{ConversationKey: oldKey, ResourceID: oldProject}); err != nil {
+		log.Printf("[CLAUDE_SYNC] event=manual_place_move_failed session=%s from=%s to=%s reason=remove_failed", sessionID, from, to)
+		return
+	}
+	delete(existingTabs, oldKey)
+	publishCrewPanelChanged(oldProject)
+	log.Printf("[CLAUDE_SYNC] event=manual_place_moved session=%s from=%s to=%s removed=true", sessionID, from, to)
 }
 
 func (m *rcDiscoveryManager) lookupByAWSession(awSessionID string) (*rcLinkEntry, bool) {

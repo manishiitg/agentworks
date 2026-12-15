@@ -71,9 +71,23 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A second project, to move a session into with Add to project.
+	const otherProjectID = "proj-rc-2"
+	const otherRoot = "_users/owner/Chats/Work/projects/proj-rc-2"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:   crewProfileID,
+		Folder:    otherProjectID,
+		ProjectID: otherProjectID,
+		OwnerID:   "owner",
+		LocalRoot: filepath.Join(tmpHome, "other-proj"),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	mockWS := &mockWorkspaceAPI{files: map[string]string{
 		workspaceRoot + "/product.json":  `{"schema_version":1,"product":"work","id":"proj-rc-1","title":"Demo Crew"}`,
 		workspaceRoot + "/workflow.json": `{"schema_version":1,"id":"proj-rc-1","label":"Demo Crew","capabilities":{}}`,
+		otherRoot + "/product.json":      `{"schema_version":1,"product":"work","id":"proj-rc-2","title":"Other Crew"}`,
+		otherRoot + "/workflow.json":     `{"schema_version":1,"id":"proj-rc-2","label":"Other Crew","capabilities":{}}`,
 	}}
 	ws := httptest.NewServer(mockWS)
 	defer ws.Close()
@@ -228,6 +242,21 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 		}
 	}
 	mgr.mu.Unlock()
+
+	// Moving a row from one project to another retires the old row, so the session never shows twice.
+	webOldKey := byID["session_web"].TabKey
+	if status, msg := api.placeClaudeSessionManually(req, "owner", "session_web", otherProjectID); status != http.StatusOK {
+		t.Fatalf("manual move: %d %s", status, msg)
+	}
+	mgr.reconcileOnce(ctx)
+	mgr.reconcileOnce(ctx)
+	if _, found, _ := store.lookupEntry(ctx, "owner", crewProfileID, webOldKey); found {
+		t.Fatalf("old row %s still in the first project after the move", webOldKey)
+	}
+	otherChats, err := store.projectChats(ctx, "owner", crewProfileID, otherProjectID)
+	if err != nil || len(otherChats) != 1 {
+		t.Fatalf("expected the moved session as one row in the second project, got %d (%v)", len(otherChats), err)
+	}
 
 	var extRecord ProductConversationRecord
 	for _, c := range chats {

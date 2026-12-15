@@ -109,9 +109,9 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 		return http.StatusNotFound, "That Claude Code session isn't listed any more. Refresh and try again."
 	}
 	from := entry.projectID
-	entry.projectID = "" // the next pass takes the saved project instead of the earlier placement
+	entry.projectID = "" // the next pass takes the saved project instead of the earlier placement and retires the old row
 	entry.workspacePath = ""
-	m.persisted[linkKey] = rcPersistedLink{AccountID: entry.accountID, ClaudeSessionID: sessionID, MatchedBy: "manual", ProjectID: projectID, Tab: entry.tab}
+	m.persisted[linkKey] = rcPersistedLink{AccountID: entry.accountID, ClaudeSessionID: sessionID, MatchedBy: rcMatchedByManual, ProjectID: projectID, ConversationKey: entry.conversationKey, Tab: entry.tab}
 	m.savePersistedLocked()
 	m.mu.Unlock()
 	m.trigger()
