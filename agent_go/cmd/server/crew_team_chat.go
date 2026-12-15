@@ -58,7 +58,6 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"when_others_ask":   map[string]any{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "agent_rule: what your own agent may do when someone else asks it, in one or two plain sentences (optional). It also goes with every read and fork of its chat as your guidance. An instruction, not a lock: to keep text from teammates, keep the chat private."},
 		"purpose":           map[string]any{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "agent_rule: your own agent's purpose (teammates can ask it only with one): " + agentLineGuide + "."},
 		"share":             map[string]any{"type": "string", "enum": []string{crewTeamAudienceOnlyMe, crewTeamAudienceChosen, crewTeamAudienceWholeTeam}, "description": "agent_rule: who your own agent is shared with: only_me, chosen (with people) or whole_team. Whoever it is shared with works in its chat."},
-		"people":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "agent_rule with share=chosen: the complete list of people it is shared with, user IDs from directory."},
 		"on":                map[string]any{"type": "boolean", "description": "configure: the Team switch (the owner only). online_schedules change: pause (false) or turn on (true)."},
 		"person":            map[string]any{"type": "string", "description": "search: optional teammate name, email, or user_id (or linked online project name) to filter by; omit for the whole Team. people: the user_id of one person (from directory); without it, people lists the project's Team as the People card shows it (the owner, members, and who is still invited). To give someone only the dashboards, use the dashboard's own Share (Specific people)."},
 		"level":             map[string]any{"type": "string", "enum": []string{"works", "none"}, "description": "people: works = invite to the Team, none = remove, or cancel their invite. The change first returns a box (what happens, what stays): show it, ask, then call again with confirm=true."},
@@ -76,7 +75,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"cron":              map[string]any{"type": "string", "description": "online_schedules change: when it runs, as a 5-field cron line (with timezone)."},
 		"path":              map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "offset": map[string]any{"type": "integer", "description": "files, recent and company_team_catch_up: where the page starts (next_offset from the previous reply)."}, "left": map[string]any{"type": "integer"}, "right": map[string]any{"type": "integer"}, "winning_revision": map[string]any{"type": "integer"}, "clash_id": map[string]any{"type": "string", "description": "resolve: the clash's id from clashes."},
 		"folders": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"folder":  map[string]any{"type": "string", "description": "configure: one folder, the same complete selection as folders=[folder]. accept on this Mac: the absolute folder where the Team lives (one of your projects links it)."}, "people": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"user_id": map[string]any{"type": "string"}}, "required": []string{"user_id"}}},
+		"folder":  map[string]any{"type": "string", "description": "configure: one folder, the same complete selection as folders=[folder]. accept on this Mac: the absolute folder where the Team lives (one of your projects links it)."}, "people": map[string]any{"type": "array", "maxItems": crewTeamAudienceMaxPeople, "items": map[string]any{"type": "object", "properties": map[string]any{"user_id": map[string]any{"type": "string"}}, "required": []string{"user_id"}}, "description": "configure: the Team people. agent_rule with share=chosen: the complete list of people the agent is shared with. Each is {user_id} from directory."},
 		"keep": map[string]any{"type": "string", "description": "resolve: current, other or revision:N."}, "content": map[string]any{"type": "string", "description": "save_file: the file's text. resolve: the merged text to save instead of keep. online_schedules change: what it does."}, "base": map[string]any{"type": "string", "description": "Last hash from files; empty for a new file."},
 	}, false)), "required": []string{"action"}}, func(ctx context.Context, args map[string]any) (string, error) {
 		caller := GetUserFromContext(ctx)
@@ -495,6 +494,20 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 				if value, ok := args[key]; ok {
 					rule[key] = value
 				}
+			}
+			if people, ok := args["people"].([]any); ok {
+				ids := make([]string, 0, len(people))
+				for _, p := range people {
+					switch v := p.(type) {
+					case string:
+						ids = append(ids, v)
+					case map[string]any:
+						if id, _ := v["user_id"].(string); id != "" {
+							ids = append(ids, id)
+						}
+					}
+				}
+				rule["people"] = ids
 			}
 			body, _ = json.Marshal(rule)
 		case "accept", "decline":
