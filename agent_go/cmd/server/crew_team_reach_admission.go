@@ -441,7 +441,7 @@ func crewTeamAdmittedTeam(ctx context.Context, viewer string, e agentMessageEndp
 		if e.PublishedAgent != "" {
 			key = e.PublishedAgent
 		}
-		if registered.ChatKey != key && !(crewRelayTwin(t.ProjectID) && registered.OwnerID == t.OwnerID && macSharedAgentChatKey(t.ProjectID, registered.Tab) == key) {
+		if registered.ChatKey != key && !(registered.Tab != "" && (strings.EqualFold(strings.TrimSpace(registered.Place), "mac") || crewRelayTwin(t.ProjectID) && registered.OwnerID == t.OwnerID) && macSharedAgentChatKey(t.ProjectID, registered.Tab) == key) {
 			return crewTeam{}, admissionRefused("Team chat binding changed.")
 		}
 	}

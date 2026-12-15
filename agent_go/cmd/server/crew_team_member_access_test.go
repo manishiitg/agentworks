@@ -638,17 +638,17 @@ func TestCrewTeamMacCompanyRoutingAndActivityResolution(t *testing.T) {
 		t.Fatalf("crewTeamSendingAgent(member mac) = (%+v, %v), want %s", got, err, idMemberMac)
 	}
 
-	// 2. resolveTeamMessageEndpoint routes Place="mac" and empty-Place root-* (with Mac pair) to member_mac,
-	// while keeping Place="online" on server.
+	// 2. resolveTeamMessageEndpoint routes Place="mac" (including macSharedAgentChatKey endpoints) and
+	// empty-Place root-* (with Mac pair) to member_mac, while keeping Place="online" on server.
 	for _, tc := range []struct {
-		id, owner, wantRoute string
+		id, owner, chatKey, wantRoute string
 	}{
-		{idOwnerMac, "owner", "member_mac"},
-		{idOwnerLegacy, "owner", "member_mac"},
-		{idOwnerOnline, "owner", "server"},
-		{idMemberMac, "member", "member_mac"},
+		{idOwnerMac, "owner", macSharedAgentChatKey("co-team", macDefaultTab), "member_mac"},
+		{idOwnerLegacy, "owner", "co-team:chat:root-legacy", "member_mac"},
+		{idOwnerOnline, "owner", "co-team:chat:fork-online", "server"},
+		{idMemberMac, "member", macSharedAgentChatKey("co-team", "fork-member"), "member_mac"},
 	} {
-		ep := agentMessageEndpoint{Kind: triggerCallerCrew, Profile: crewProfileID, ID: "co-team", UserID: tc.owner, TeamAgentID: tc.id}
+		ep := agentMessageEndpoint{Kind: triggerCallerCrew, Profile: crewProfileID, ID: "co-team", UserID: tc.owner, TeamAgentID: tc.id, ChatKey: tc.chatKey}
 		_, route, err := resolveTeamMessageEndpoint(t.Context(), ep, "member")
 		if err != nil || route != tc.wantRoute {
 			t.Fatalf("resolveTeamMessageEndpoint(%s) = (route=%q, err=%v), want %q", tc.id, route, err, tc.wantRoute)
