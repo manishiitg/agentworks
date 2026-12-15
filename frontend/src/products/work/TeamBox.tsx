@@ -405,7 +405,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
         </button>
         <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'} aria-label={`Team · ${teamLabel}`} title={`Team · ${teamLabel}`}
-          onClick={() => setOpen(open === 'team' ? null : 'team')} className={chip(sharedNow, 'team', 'team')}>
+          onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(sharedNow, 'team', 'team')}`}>
           <span className="font-medium max-sm:hidden">Team</span><span aria-hidden="true" className="max-sm:hidden">·</span>
           {sharedNow && <Users aria-hidden="true" className="h-3 w-3 shrink-0" />}
           <span className="min-w-0 truncate">{teamLabel}</span>
