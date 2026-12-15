@@ -38,7 +38,7 @@ function repoSummary(repo: Repo) {
 }
 
 /** Continue online, the plan card (#4520 v3, #6721 v4): shows the running move when nothing needed a decision (with
- * Stop), or waits for Move online / Edit / Cancel when the agent changed something or a GitHub key is missing. */
+ * Stop), or waits for Move online / Cancel when the agent changed something or a GitHub key is missing. */
 // One card per chat on screen: a chat mounted in more than one place shows its card only in the first.
 const mountedCards = new Map<string, symbol>()
 
@@ -158,90 +158,102 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   ]
   const stayedChanges = plan.repos.reduce((n, r) => n + r.files.filter(f => f.dropped).length, 0)
   return <section className="mb-2 w-full px-3" data-testid="continue-online-card" aria-live="polite">
-    <div className="max-h-[45vh] overflow-y-auto rounded-xl border border-border bg-card p-3 text-xs text-card-foreground shadow-sm">
-      <div className="flex items-center gap-2 text-sm font-semibold">
+    <div className="flex max-h-[45vh] flex-col overflow-hidden rounded-xl border border-border bg-card text-xs text-card-foreground shadow-sm">
+      <div className="flex shrink-0 items-center gap-2 px-3 pt-3 text-sm font-semibold">
         <Cloud aria-hidden className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{title}</span>
         {plan.status === 'moved' && <button type="button" aria-label="Close" className="rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => void act('cancel')}><X className="h-3.5 w-3.5" /></button>}
       </div>
-      {showPlan && <>
-        {plan.repos.length > 0 && <p className={section}>Code</p>}
-        {plan.repos.map(repo => {
-          const shown = open[repo.name] || editing ? repo.files : repo.files.filter(line => !line.dropped || line.by)
-          const hidden = repo.files.length - shown.length
-          return <div key={repo.name} className="mt-1">
-            <p><span className="font-mono">{repo.name}</span> → branch <span className="font-mono">{repo.branch}</span> <span className="text-muted-foreground">· {repoSummary(repo)} · checked out online at <span className="font-mono">{repo.checkout}</span></span></p>
-            {repo.dropped && <p className="text-muted-foreground">Stays here: {repo.reason}</p>}
-            {repo.fetch === 'needs_key' && <p className="mt-1 rounded-md bg-warning/10 p-1.5 text-warning">The online project has no GITHUB_TOKEN, so its agent can't fetch this private repository.{' '}
-              {plan.can_add_key
-                ? <button type="button" disabled={!!busy} className="underline disabled:opacity-50" onClick={() => void act('add_key')}>{busy === 'add_key' ? 'Adding…' : 'Add GITHUB_TOKEN from your Vault'}</button>
-                : `Ask ${plan.owner_name || 'the project\'s owner'} to add it to ${plan.project_name}'s vault.`}</p>}
-            {repo.fetch === 'unknown' && <p className="mt-1 text-muted-foreground">{plan.machine ? 'Private repositories need GitHub access on the dev box.' : 'For a private repository, add GITHUB_TOKEN to the online project’s vault after the move.'}</p>}
-            <ul className="mt-0.5 pl-1">{shown.map(line => lineRow(`${repo.name}/${line.path}`, line.path, line))}</ul>
-            {hidden > 0 && <button type="button" className="pl-1 text-[11px] text-primary" onClick={() => setOpen(current => ({ ...current, [repo.name]: true }))}>{count(hidden, 'other change')} stay here (not written by this chat) · show</button>}
-          </div>
-        })}
-        {(plan.files.length > 0 || plan.setup.length > 0) && <p className={section}>Files</p>}
-        <ul className="pl-1">
-          {plan.files.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
-          {editing ? plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line)) : setupKept > 0 && <li className="flex gap-2 py-0.5"><span aria-hidden className="w-3 text-emerald-600">✓</span>Instructions, memory and {count(setupKept, 'setup file')} → from-mac/setup/</li>}
-        </ul>
-        {plan.carry?.line && <><p className={section}>Keys</p><p className="pl-1">{plan.carry.line}</p></>}
-        {plan.also && plan.also.length > 0 && <div data-testid="continue-online-also">
-          <p className={section}>Your agent also used these here</p>
-          <ul className="pl-1">
-            {plan.also.map(row => {
-              const key = `also:${row.id}`
-              const on = !row.problem && ticked(key, row)
-              return <li key={row.id} className="py-0.5">
-                <label className="flex cursor-pointer items-start gap-2">
-                  <input type="checkbox" className="mt-0.5" checked={on} disabled={!!row.problem} onChange={() => tick(key, row)} aria-label={`Move ${row.source}`} />
-                  <span className="min-w-0 flex-1">
-                    <span className={on ? '' : 'text-muted-foreground'}>{row.label} <span className="break-all font-mono text-[11px]">{row.source}</span></span>
-                    {row.names && row.names.length > 0 && row.kind === 'env' && <span className="block break-all text-[11px] text-muted-foreground">{row.names.join(', ')}</span>}
-                    {row.problem ? <span className="block text-[11px] text-muted-foreground">Can't move: {row.problem}</span> : row.why && <span className="block text-[11px] text-primary">Agent: {row.why}</span>}
-                  </span>
-                </label>
-              </li>
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 [overflow-wrap:anywhere]">
+        {showPlan && <>
+          <details className="mt-1 text-muted-foreground">
+            <summary className="w-fit cursor-pointer hover:text-foreground">{count(plan.messages, 'message')} · Handoff note</summary>
+            <p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-foreground">{plan.note}</p>
+          </details>
+          {/* Only a dev box needs a manual branch and setup review. */}
+          {plan.machine && <>
+            {plan.repos.length > 0 && <p className={section}>Code</p>}
+            {plan.repos.map(repo => {
+              const shown = open[repo.name] || editing ? repo.files : repo.files.filter(line => !line.dropped || line.by)
+              const hidden = repo.files.length - shown.length
+              return <div key={repo.name} className="mt-1">
+                <p><span className="font-mono">{repo.name}</span> → branch <span className="font-mono">{repo.branch}</span> <span className="text-muted-foreground">· {repoSummary(repo)} · checked out online at <span className="font-mono">{repo.checkout}</span></span></p>
+                {repo.dropped && <p className="text-muted-foreground">Stays here: {repo.reason}</p>}
+                <ul className="mt-0.5 pl-1">{shown.map(line => lineRow(`${repo.name}/${line.path}`, line.path, line))}</ul>
+                {hidden > 0 && <button type="button" className="pl-1 text-[11px] text-primary" onClick={() => setOpen(current => ({ ...current, [repo.name]: true }))}>{count(hidden, 'other change')} stay here (not written by this chat) · show</button>}
+              </div>
             })}
+            {(plan.files.length > 0 || plan.setup.length > 0) && <p className={section}>Files</p>}
+            <ul className="pl-1">
+              {plan.files.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
+              {editing ? plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line)) : setupKept > 0 && <li className="flex gap-2 py-0.5"><span aria-hidden className="w-3 text-emerald-600">✓</span>Instructions, memory and {count(setupKept, 'setup file')} → from-mac/setup/</li>}
+            </ul>
+            {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
+          </>}
+          {plan.carry?.line && <><p className={section}>Logins and keys</p><p className="pl-1">{plan.carry.line}</p></>}
+          {plan.also && plan.also.length > 0 && <div data-testid="continue-online-also">
+            <p className={section}>Save to the project Vault</p>
+            <ul className="pl-1">
+              {plan.also.map(row => {
+                const key = `also:${row.id}`
+                const on = !row.problem && ticked(key, row)
+                return <li key={row.id} className="py-0.5">
+                  <label className="flex cursor-pointer items-start gap-2 rounded py-0.5 hover:bg-muted/60">
+                    <input type="checkbox" className="mt-0.5" checked={on} disabled={!!busy || !!row.problem} onChange={() => tick(key, row)} aria-label={`Move ${row.source}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className={on ? '' : 'text-muted-foreground'}>{row.label} <span className="break-all font-mono text-[11px]">{row.source}</span></span>
+                      {row.names && row.names.length > 0 && row.kind === 'env' && <span className="block break-all text-[11px] text-muted-foreground">{row.names.join(', ')}</span>}
+                      {row.problem ? <span className="block text-[11px] text-muted-foreground">Can't move: {row.problem}</span> : row.why && <span className="block text-[11px] text-primary">Agent: {row.why}</span>}
+                    </span>
+                  </label>
+                </li>
+              })}
+            </ul>
+            <p className="pl-1 text-[11px] text-muted-foreground">Anyone working in this project can use the selected credentials.</p>
+          </div>}
+          {plan.repos.filter(repo => !repo.dropped && (repo.fetch === 'needs_key' || repo.fetch === 'unknown')).map(repo =>
+            <div key={repo.name} className="mt-2">
+              <span className="font-medium">{repo.name}</span>
+              {repo.fetch === 'needs_key' && <p className="mt-1 rounded-md bg-warning/10 p-1.5 text-warning">The online project has no GITHUB_TOKEN, so its agent can't fetch this private repository.{' '}
+                {plan.can_add_key
+                  ? <button type="button" disabled={!!busy} className="underline disabled:opacity-50" onClick={() => void act('add_key')}>{busy === 'add_key' ? 'Adding…' : 'Add GITHUB_TOKEN from your Vault'}</button>
+                  : `Ask ${plan.owner_name || 'the project\'s owner'} to add it to ${plan.project_name}'s vault.`}</p>}
+              {repo.fetch === 'unknown' && <p className="mt-1 text-muted-foreground">{plan.machine ? 'Private repositories need GitHub access on the dev box.' : 'For a private repository, add GITHUB_TOKEN to the online project’s vault after the move.'}</p>}
+            </div>
+          )}
+        </>}
+        {plan.steps && plan.steps.length > 0 && <ul className="mt-2 space-y-0.5">
+          {plan.steps.map((step, index) => <li key={index} className={`flex items-start gap-2 ${step.state === 'failed' ? 'text-destructive' : ''}`}>
+            {step.state === 'running' ? <Loader2 aria-hidden className="mt-0.5 h-3 w-3 shrink-0 animate-spin" /> : step.state === 'done' ? <Check aria-hidden className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" /> : <X aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
+            <span>{step.text}</span>
+          </li>)}
+        </ul>}
+        {moving && (movedFiles.length > 0 || stayedChanges > 0) && <details className="mt-2 pl-1">
+          <summary className="cursor-pointer text-[11px] text-muted-foreground">What moved</summary>
+          <ul className="mt-1 space-y-0.5">
+            {movedFiles.map(path => <li key={path} className="flex items-start gap-2"><span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span><span className="break-all font-mono text-[11px]">{path}</span></li>)}
+            {stayedChanges > 0 && <li className="flex items-start gap-2 text-muted-foreground"><span aria-hidden className="w-3 shrink-0">–</span><span>{count(stayedChanges, 'other change')} stay here (not written by this chat)</span></li>}
           </ul>
-          <p className="pl-1 text-[11px] text-muted-foreground">Ticked ones go to the online project's Vault. Anyone working in it uses them.</p>
+        </details>}
+        {moving && <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
         </div>}
-        <p className={section}>Conversation</p>
-        <details className="pl-1"><summary className="cursor-pointer">{count(plan.messages, 'message')} and the agent's handoff note</summary><p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2">{plan.note}</p></details>
-        {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
-      </>}
-      {plan.steps && plan.steps.length > 0 && <ul className="mt-2 space-y-0.5">
-        {plan.steps.map((step, index) => <li key={index} className={`flex items-start gap-2 ${step.state === 'failed' ? 'text-destructive' : ''}`}>
-          {step.state === 'running' ? <Loader2 aria-hidden className="mt-0.5 h-3 w-3 shrink-0 animate-spin" /> : step.state === 'done' ? <Check aria-hidden className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" /> : <X aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
-          <span>{step.text}</span>
-        </li>)}
-      </ul>}
-      {moving && (movedFiles.length > 0 || stayedChanges > 0) && <details className="mt-2 pl-1">
-        <summary className="cursor-pointer text-[11px] text-muted-foreground">What moved</summary>
-        <ul className="mt-1 space-y-0.5">
-          {movedFiles.map(path => <li key={path} className="flex items-start gap-2"><span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span><span className="break-all font-mono text-[11px]">{path}</span></li>)}
-          {stayedChanges > 0 && <li className="flex items-start gap-2 text-muted-foreground"><span aria-hidden className="w-3 shrink-0">–</span><span>{count(stayedChanges, 'other change')} stay here (not written by this chat)</span></li>}
-        </ul>
-      </details>}
-      {moving && <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>
-      </div>}
-      {plan.status === 'moved' && plan.done && <p className="mt-2 text-muted-foreground">
-        {plan.done.agent || 'The online agent'} runs in {destination}. Anything you type on this Mac stays in this separate chat.
-        {onlineChat && <button type="button" className="mt-2 block rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:opacity-90"
-          onClick={() => {
-            if (!openOwnOnlineAgent(onlineChat.project, onlineKey)) {
-              window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
-            }
-          }}>Open the online chat</button>}
-        {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => { followed.current = plan.id || ''; sendToTab(tabId, plan.done!.follow_up!) }}>Ask this chat's agent to answer its question</button></>}
-      </p>}
-      {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
-      {showPlan && <div className="mt-3 flex flex-wrap gap-2">
+        {plan.status === 'moved' && plan.done && <p className="mt-2 text-muted-foreground">
+          {plan.done.agent || 'The online agent'} runs in {destination}. Anything you type on this Mac stays in this separate chat.
+          {onlineChat && <button type="button" className="mt-2 block rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:opacity-90"
+            onClick={() => {
+              if (!openOwnOnlineAgent(onlineChat.project, onlineKey)) {
+                window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
+              }
+            }}>Open the online chat</button>}
+          {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => { followed.current = plan.id || ''; sendToTab(tabId, plan.done!.follow_up!) }}>Ask this chat's agent to answer its question</button></>}
+        </p>}
+      </div>
+      {error && <p role="alert" className="max-h-16 shrink-0 overflow-auto px-3 pb-2 text-destructive">{error}</p>}
+      {showPlan && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2">
         <button type="button" disabled={!!busy} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void act('move')}>{busy === 'move' ? 'Starting…' : plan.status === 'failed' ? 'Try again' : plan.machine ? 'Send to dev box' : 'Move online'}</button>
-        <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => setEditing(value => !value)}>{editing ? 'Done editing' : 'Edit'}</button>
+        {plan.machine && <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => setEditing(value => !value)}>{editing ? 'Done editing' : 'Edit'}</button>}
         <button type="button" disabled={!!busy} className="rounded-md px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('cancel')}>Cancel</button>
-        {editing && <span className="self-center text-[11px] text-muted-foreground">Untick what stays here. To add a file, tell the agent.</span>}
+        {plan.machine && editing && <span className="self-center text-[11px] text-muted-foreground">Untick what stays here. To add a file, tell the agent.</span>}
       </div>}
     </div>
   </section>
