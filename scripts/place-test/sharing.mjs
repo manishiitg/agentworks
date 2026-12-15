@@ -19,46 +19,50 @@ const ways = (context, place) => [
 ]
 
 async function refused(what, request, reason) {
-  const answer = await request().then(value => ({ value }), error => ({ error }))
-  assert.ok(answer.error, `${what} was allowed: ${JSON.stringify(answer.value)?.slice(0, 150)}`)
+  const answer = await request().then(() => ({}), error => ({ error }))
+  assert.ok(answer.error, `${what} was allowed`)
   assert.match(String(answer.error.message), reason, `${what} was refused for another reason`)
 }
 
-// In a project with a Team, the Team box in the chat header holds the chat's sharing: Shared or Private. Where the server
-// has company Teams on, the shared choice reads "Shared"; elsewhere it still reads "Team" (#8127). The keys stay team / only_me.
-const shareIcon = page => page.getByTestId('team-box').filter({ visible: true }).first()
-const choice = (menu, option) => menu.getByRole('radiogroup', { name: 'Who sees this chat' }).getByRole('radio', { name: option === 'team' ? /^(Shared|Team)$/ : 'Private', exact: option !== 'team' })
-/** The word the server's screens use for a chat teammates read. */
-const shareWord = async context => (await context.anna.api('GET', '/api/company-teams').catch(() => ({})))?.on ? 'Shared' : 'Team'
-
-async function openMenu(context, place) {
+// Share lets someone ask; only Pairing gives access to the conversation (#8197).
+const agent = async (person, place) => (await team(person, place)).agents.find(row => row.id === place.agentId)
+const chip = (page, panel) => page.getByTestId(panel === 'Pairing' ? 'team-box' : 'team-chip').filter({ visible: true }).first()
+async function openMenu(context, place, panel) {
   await openChat(context, place)
-  await shareIcon(context.page).click()
-  const menu = context.page.getByRole('dialog', { name: 'Team', exact: true })
+  await chip(context.page, panel).click()
+  const menu = context.page.getByRole('dialog', { name: panel, exact: true })
   await menu.waitFor()
   return menu
 }
 
-/** Anna chooses how the chat is shared (Private or Team), in the menu of its name. An online agent in a Team project
- * has no choice: it is always Team (#7878). */
-async function share(context, place, ...options) {
-  const { page } = context
-  const menu = await openMenu(context, place)
-  if (place.id === 'online') {
-    const offersPrivate = await choice(menu, 'only_me').isVisible()
-    await page.keyboard.press('Escape')
-    assert.ok(!offersPrivate, 'An online agent in a Team project offers Private')
-    if (options.some(option => option !== 'team')) throw new Skip('An online agent in a Team project is always Team')
-    return
-  }
-  for (const option of options) {
-    const button = choice(menu, option)
-    if (await button.getAttribute('aria-checked') === 'true') continue
-    const saved = page.waitForResponse(response => response.url().endsWith('/agent-rule'))
-    await button.click()
-    assert.ok((await saved).ok(), `Choosing "${option}" was not saved`)
-  }
-  await page.keyboard.press('Escape')
+async function save(context, place, panel, control) {
+  const menu = await openMenu(context, place, panel)
+  const button = await control(menu)
+  const [saved] = await Promise.all([
+    context.page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/agent-rule')),
+    button.click(),
+  ])
+  assert.ok(saved.ok(), panel + ' was not saved: ' + saved.status())
+  if (await menu.isVisible()) await context.page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+}
+
+const toggleShare = (context, place) => save(context, place, 'Team', menu => menu.getByRole('switch', { name: 'Share with Team' }))
+const pair = (context, place, label) => save(context, place, 'Pairing', async menu => {
+  const option = menu.getByRole('radio', { name: new RegExp('^' + label) })
+  if (label !== 'Chosen people') return option
+  await option.click()
+  const picker = menu.getByRole('group', { name: 'Choose people' })
+  await picker.getByRole('checkbox', { name: /ben/i }).check()
+  return picker.getByRole('button', { name: 'Share with 1' })
+})
+
+async function checkAccess(context, place, shared, paired) {
+  await until('Recipient access did not settle: shared=' + shared + ', paired=' + paired, async () => {
+    const row = await agent(context.ben, place)
+    if (!row) return !shared && !paired
+    return Boolean(row.shared) === shared && Boolean(row.can_pair_write) === paired && Boolean(row.chat_invited) === paired
+  })
 }
 
 // Only this chat has this in it.
@@ -67,11 +71,13 @@ const inChat = place => `from-agent-${place.id}.txt`
 /** This place's agent in the Team panel of Ben's screen, among Anna's agents. The panel is one list with no tabs (#8102):
  * Catch me up, then people; a person's agents open under their row. */
 async function bensPanelRow(page, place) {
-  const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
+  const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).filter({ visible: true })
   // People is one list (#7981): a person's row (or the always-on row) opens their agents beneath it.
   const people = page.locator('[data-testid="team-member"]').filter({ visible: true, hasText: place.id === 'online' ? /Always-on agents/ : /Anna/i }).first()
   await row.or(people).first().waitFor()
-  if (!await row.isVisible()) await people.click()
+  if (!await row.first().isVisible() && await people.getAttribute('aria-expanded') !== 'true') await people.click()
+  await row.first().waitFor()
+  assert.equal(await row.count(), 1, 'Duplicate agent in the Team panel')
   return row
 }
 
@@ -88,7 +94,7 @@ async function openAsBen({ ben: { page, api }, file, log }, place) {
     place.session = session
   } catch (error) {
     const listed = await api('GET', `/api/agent-profiles/work/side-chats?project_id=${place.team}`).catch(failed => failed.message)
-    log(`Ben at ${page.url()} is listed: ${JSON.stringify(listed).slice(0, 4000)}`)
+    log('Recipient chat count: ' + (Array.isArray(listed) ? listed.length : 'unavailable'))
     throw error
   } finally {
     page.off('request', sessions)
@@ -96,15 +102,14 @@ async function openAsBen({ ben: { page, api }, file, log }, place) {
   }
 }
 
-/** Ben opens a chat Anna pairs with him in, from the left menu: it can be private, so the Team panel does not list it. */
-async function joinAsBen({ ben: { page }, file }, place) {
-  await page.reload()
-  try {
-    await page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat }).filter({ hasText: 'Join' }).first().click()
-    await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
-  } finally {
-    await page.screenshot({ path: file(`ben-joins-${place.id}.png`) })
-  }
+// Check the recipient's *visible* list, not just a successful save on the owner.
+async function joinAsBen(page, place) {
+  const rows = page.getByTestId('sidebar-agent').filter({ visible: true, hasText: place.chat })
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), 1, 'A paired chat appears more than once')
+  await rows.click()
+  await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+  assert.equal(await rows.count(), 1, 'Opening a paired chat duplicated it')
 }
 
 /** Every way to the chat is refused: reading it, and asking it when it is not shared at all. */
@@ -129,51 +134,92 @@ async function writeAsBen(context, place, message) {
   await context.page.getByTestId('chat-messages').filter({ visible: true }).first().getByText(message).first().waitFor()
 }
 
-/** Anna stops pairing, in the chat's Team box. */
 async function stopPairing(context, place) {
-  const menu = await openMenu(context, place)
-  await menu.getByRole('button', { name: 'Stop pairing' }).click()
-  await menu.waitFor({ state: 'detached' })
-  await refused('Writing in it', () => context.ben.api('POST', `/api/crew-teams/${place.team}/pair-send`, { agent_id: place.agentId, message: 'Still here?' }), /pair_ended/)
+  await pair(context, place, 'Off')
+  await checkAccess(context, place, false, false)
+  await until('Ben still sees the agent', async () => !await bensRow(context, place))
+  await refused('Writing in it', () => context.ben.api('POST', `/api/crew-teams/${place.team}/pair-send`, { agent_id: place.agentId, message: 'Still here?' }), /: 403 .*not_shared/)
+  await allRefused(context, place)
 }
 
 const needsAddress = place => { if (!place.address) throw new Skip('Ben never got to see this agent') }
 
 export const sharing = [
   {
-    name: 'The share icon is next to its name',
+    name: 'Drag an online chat across a local chat and keep the new order on reload',
+    only: 'online',
+    async run(context, place) {
+      const { page, places } = context
+      const local = places[0]
+      await openChat(context, local)
+      const row = item => page.getByTestId('sidebar-agent').filter({ hasText: item.chat, visible: true })
+      const before = async () => {
+        const onlineBox = await row(place).boundingBox()
+        const localBox = await row(local).boundingBox()
+        return onlineBox.y < localBox.y
+      }
+      await row(place).waitFor()
+      const wasBefore = await before()
+      const target = await row(local).boundingBox()
+      await row(place).dragTo(row(local), { targetPosition: { x: 12, y: wasBefore ? target.height - 2 : 2 } })
+      await until('The linked chat did not move', async () => (await before()) !== wasBefore)
+      await page.reload()
+      await row(local).waitFor()
+      await row(place).waitFor()
+      await until('The sidebar lost its order on reload', async () => (await before()) !== wasBefore)
+    },
+  },
+  {
+    name: 'New chat: Pairing and Share are separate and both start off',
     async run(context, place) {
       await openChat(context, place)
-      await shareIcon(context.page).waitFor()
-    },
-  },
-  {
-    // A chat a person starts in a Team project starts Shared (owner, 10 Dec), and the choice reads Shared / Private (#8127).
-    name: 'A new chat in a Team project starts Shared',
-    async run(context, place) {
-      const mine = await until('Anna\'s Team page does not list this agent', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
-      assert.ok(mine.in_team, 'A new chat in a Team project starts Private')
-      if (place.id === 'online') return // An online agent has no switch: its project decides (#7878).
-      const word = await shareWord(context)
-      const menu = await openMenu(context, place)
-      const shared = choice(menu, 'team')
-      assert.equal((await shared.innerText()).trim(), word, `The shared choice does not read "${word}"`)
-      assert.equal(await shared.getAttribute('aria-checked'), 'true', `A new chat is not ${word}`)
-      await context.page.keyboard.press('Escape')
-    },
-  },
-  {
-    name: 'Team: a teammate sees it and can read it',
-    async run(context, place) {
-      // An agent says what it is for before it is shared; its own chat does that for a person.
-      const mine = await until('Anna\'s Team page does not list this agent', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
-      await context.anna.api('POST', `/api/crew-teams/${place.team}/agent-rule`, { agent_key: mine.key, purpose: 'Helps with the test project.', when_others_ask: 'Anything it can do.' })
+      const mine = await until('Missing owner row', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
       place.agentId = mine.id
-      await share(context, place, 'team')
-      const row = await until('Ben does not see the shared agent', () => bensRow(context, place), 60_000)
+      assert.ok(!mine.shared && mine.audience === 'only_me', 'A new chat was shared or paired')
+      for (const panel of ['Pairing', 'Team']) {
+        await chip(context.page, panel).and(context.page.locator('[aria-label$="· Off"]')).waitFor()
+      }
+    },
+  },
+  {
+    name: 'Share only: the teammate sees Ask but cannot read the conversation',
+    async run(context, place) {
+      assert.ok(place.agentId, 'Missing owner agent')
+      await context.anna.api('POST', `/api/crew-teams/${place.team}/agent-rule`, { agent_key: place.agentId, purpose: 'Helps with the test project.', when_others_ask: 'Anything it can do.' })
+      await toggleShare(context, place)
+      await checkAccess(context, place, true, false)
+      const row = await until('Ben cannot ask the shared agent', () => bensRow(context, place), 60_000)
       place.address = row.address
+      await refused('Reading an ask-only chat', () => read(context, place), /: 40[034] /)
+      // An unsynced chat can return an empty banner instead of a refusal, never history.
+      const backup = await context.ben.api('GET', `/api/crew-teams/${place.team}/agents/${encodeURIComponent(place.agentId)}/chat-backup`)
+        .catch(error => { assert.match(error.message, /: 403 /); return { lines: [] } })
+      assert.equal(backup.lines?.length, 0, 'Ask-only access returned chat history')
+      await context.ben.page.reload()
+      const button = await bensPanelRow(context.ben.page, place)
+      await button.waitFor()
+      assert.match(await button.getAttribute('aria-label'), /^Ask /)
+    },
+  },
+  {
+    name: 'A teammate\'s question to it gets a reply',
+    async run(context, place) {
+      needsAddress(place)
+      const { inbox_id: inbox } = await ask(context, place, `Hello from Ben to ${place.id}`)
+      assert.ok(inbox, 'The question got no receipt')
+      await until('No reply to Ben\'s question', async () => JSON.stringify((await messages(context, { action: 'read', inbox_id: inbox, after: 0, limit: 30 })).messages || []).includes(REPLY), 180_000)
+    },
+  },
+  {
+    name: 'Whole Team pairing: exactly one chat in the sidebar and its history opens',
+    async run(context, place) {
+      needsAddress(place)
+      await pair(context, place, 'Whole Team')
+      await checkAccess(context, place, true, true)
       await openAsBen(context, place)
+      assert.ok(place.session, 'No session was opened')
       await context.ben.api('GET', `/api/sessions/${place.session}/events?since=0`)
+      await joinAsBen(context.ben.page, place)
     },
   },
   {
@@ -188,14 +234,22 @@ export const sharing = [
     },
   },
   {
+    name: 'Pairing without Share: the teammate types and both people see the message',
+    async run(context, place) {
+      needsAddress(place)
+      await toggleShare(context, place)
+      await checkAccess(context, place, false, true)
+      await joinAsBen(context.ben.page, place)
+      await writeAsBen(context, place, `Hello from Ben in ${place.id}`)
+    },
+  },
+  {
     name: 'A teammate forks it in their own app, except an online one',
     async run(context, place) {
       needsAddress(place)
       const { app: page } = context.ben
       if (!page) throw new Skip('Ben\'s app did not join the Team')
-      const row = await bensPanelRow(page, place)
-      await row.click()
-      await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+      await joinAsBen(page, place)
       const fork = page.getByTestId('team-fork-to-mac').filter({ visible: true }).first()
       if (place.id === 'online') return assert.ok(!await fork.isVisible(), 'It offers to fork an online agent')
       await fork.click()
@@ -215,21 +269,22 @@ export const sharing = [
     },
   },
   {
-    name: 'A teammate\'s question to it gets a reply',
+    name: 'Turning pairing off revokes reading, asking and writing',
     async run(context, place) {
       needsAddress(place)
-      const { inbox_id: inbox } = await ask(context, place, `Hello from Ben to ${place.id}`)
-      assert.ok(inbox, 'The question got no receipt')
-      await until('No reply to Ben\'s question', async () => JSON.stringify((await messages(context, { action: 'read', inbox_id: inbox, after: 0, limit: 30 })).messages || []).includes(REPLY), 180_000)
+      await stopPairing(context, place)
     },
   },
   {
-    // A Team agent takes every teammate's messages with no Pair to ask for (#7998); Pairing stays for Private chats (below).
-    name: 'Team: a teammate types in it directly, with no Pair to ask for',
+    name: 'Private: pair with a chosen person, then revoke again',
     async run(context, place) {
       needsAddress(place)
-      await openAsBen(context, place)
-      await writeAsBen(context, place, `Hello from Ben in ${place.id}`)
+      await pair(context, place, 'Chosen people')
+      await checkAccess(context, place, false, true)
+      await context.ben.page.reload()
+      await joinAsBen(context.ben.page, place)
+      await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
+      await stopPairing(context, place)
     },
   },
   {
@@ -243,16 +298,16 @@ export const sharing = [
       if (!page) throw new Skip('Ben\'s app did not join the Team')
       const copies = page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat })
       const before = await copies.count()
-      const menu = await openMenu(context, place)
-      await menu.getByRole('button', { name: /^Fork this chat to a teammate/ }).click()
-      const dialog = context.page.getByRole('dialog', { name: /^Fork .* to a teammate$/ })
+      const menu = await openMenu(context, place, 'Pairing')
+      await menu.getByRole('button', { name: /^Hand off to a teammate/ }).click()
+      const dialog = context.page.getByRole('dialog', { name: /^Hand off / })
       await dialog.waitFor()
-      for (const old of ['combobox', 'checkbox', 'textbox']) assert.equal(await dialog.getByRole(old).count(), 0, `The fork dialog still has a ${old}`)
+      for (const old of ['combobox', 'checkbox']) assert.equal(await dialog.getByRole(old).count(), 0, `The fork dialog still has a ${old}`)
       await dialog.getByRole('button', { name: /^ben/i }).click()
-      await context.page.getByRole('dialog', { name: 'Fork sent' }).waitFor({ timeout: 60_000 })
-      await context.page.getByRole('dialog', { name: 'Fork sent' }).getByRole('button', { name: 'Done' }).click()
-      const row = (await team(context.anna, place)).agents.find(item => item.id === place.agentId)
-      assert.ok(!row?.pair?.active, 'Forking started a Pair')
+      await context.page.getByRole('dialog', { name: /^Sent to ben/i }).waitFor({ timeout: 60_000 })
+      await context.page.getByRole('dialog', { name: /^Sent to ben/i }).getByRole('button', { name: 'Done' }).click()
+      const row = await agent(context.anna, place)
+      assert.equal(row?.audience, 'only_me', 'Handing off changed pairing')
       const popup = page.getByRole('status', { name: 'Chat copy' })
       await popup.waitFor({ timeout: 120_000 })
       await page.screenshot({ path: context.file(`bens-fork-popup-${place.id}.png`) })
@@ -266,41 +321,35 @@ export const sharing = [
     },
   },
   {
-    name: 'Private: a teammate does not see it, and is refused',
+    name: 'After reload both sharing controls still show Off',
     async run(context, place) {
       needsAddress(place)
-      await share(context, place, 'only_me')
-      await until('Ben still sees the agent', async () => !await bensRow(context, place))
+      await context.page.reload()
+      await openChat(context, place)
+      for (const panel of ['Pairing', 'Team']) {
+        await chip(context.page, panel).and(context.page.locator('[aria-label$="· Off"]')).waitFor()
+      }
       await allRefused(context, place)
     },
   },
   {
-    name: 'Private: Anna can still pair with a teammate in it',
+    name: 'Archive: the online chat leaves Always-on agents but is still recoverable',
+    only: 'online',
     async run(context, place) {
-      needsAddress(place)
-      if (place.id === 'online') throw new Skip('An online agent in a Team project is always Team')
-      // Anna invites Ben to pair, in the chat's Team box.
-      const menu = await openMenu(context, place)
-      await menu.getByRole('button', { name: 'Invite', exact: true }).click()
-      await menu.getByRole('button', { name: /^ben$/i }).click()
-      await menu.getByRole('group', { name: 'Chat permission' }).getByRole('button', { name: 'Pair', exact: true }).click()
-      await menu.getByRole('button', { name: 'Send invite' }).click()
-      await menu.waitFor({ state: 'detached' })
-      await joinAsBen(context, place)
-      await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
-      await stopPairing(context, place)
-      await until('Ben still sees the agent', async () => !await bensRow(context, place))
-      await allRefused(context, place)
-    },
-  },
-  {
-    name: 'The sharing menu shows what was chosen',
-    async run(context, place) {
-      needsAddress(place)
-      if (place.id === 'online') throw new Skip('An online agent in a Team project is always Team')
-      const menu = await openMenu(context, place)
-      await choice(menu, 'only_me').and(context.page.locator('[aria-checked="true"]')).waitFor()
-      await context.page.keyboard.press('Escape')
+      const { page } = context
+      assert.ok(place.agentId && await agent(context.anna, place), 'Missing active online agent before archiving')
+      await openChat(context, context.places[0])
+      const more = page.getByRole('button', { name: 'More for ' + place.chat })
+      await page.getByTestId('sidebar-agent').filter({ hasText: place.chat, visible: true }).hover()
+      await more.click()
+      await page.getByRole('menuitem', { name: 'Archive', exact: true }).click()
+      await until('Archived chat still listed among active agents', async () => !await agent(context.anna, place))
+      await page.reload()
+      const archived = page.getByRole('button', { name: /^Archived ·/ })
+      await archived.waitFor()
+      if (await archived.getAttribute('aria-expanded') !== 'true') await archived.click()
+      await page.getByRole('group', { name: 'Archived agents' }).getByText(place.chat).waitFor()
+      assert.ok(!await agent(context.anna, place), 'Reload restored an archived chat to Always-on')
     },
   },
   {
