@@ -1,7 +1,6 @@
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
 import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
-import { TeamSidebarRowActions } from './TeamSidebarRowActions'
 import { AgentCardOnHover } from './AgentCardPreview'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
@@ -15,9 +14,10 @@ const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-tog
 const needsPurpose = (row: TeamPanelAgent) => row.mine && !!row.shared && !row.purpose?.trim()
 
 /** Top card (approved mockup, #8197): the teammates' agents the Team can ask, until you dismiss it. Got it is remembered
- *  on this device; a newly shared agent brings the card back. One row per agent, "<agent> · <who shared it>", with its purpose underneath (owner, 15 Dec);
- *  clicking a row opens it. */
-function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; scope?: string; onAsk:(row:TeamPanelAgent)=>void }) {
+ *  on this device; a newly shared agent brings the card back. One row per agent with its purpose underneath; who shared
+ *  it is their photo, with their name on hover (owner, 15 Dec 12:28). Clicking a row opens it, or drafts an ask in your
+ *  own agent when its chat is private to you. */
+function MeetSharedAgents({ agents, scope, onAsk, faceOf, connection }: { agents: TeamPanelAgent[]; scope?: string; onAsk:(row:TeamPanelAgent)=>void; faceOf:(id?:string)=>AvatarFields|undefined; connection?:string }) {
  const rows=agents.filter(row=>!row.mine&&row.shared&&row.can_message&&!row.worker)
  const key='team-meet-shared:'+(scope||'')
  const seen=rows.map(row=>row.name).join('\n')
@@ -29,7 +29,7 @@ function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; 
   <p className="mt-0.5 text-muted-foreground">Open one to work in its chat, or ask it from yours.</p>
   <ul className="mt-1 space-y-0.5">{rows.map(row=><li key={row.id}>
    <button type="button" onClick={()=>onAsk(row)} className="block w-full min-w-0 rounded-md px-1.5 py-1 text-left hover:bg-background/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    <span className="flex min-w-0 items-baseline gap-1"><span className="truncate font-medium text-foreground">{row.name}</span><span className="shrink-0 text-muted-foreground">· {row.person||'a teammate'}</span></span>
+    <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate font-medium text-foreground">{row.name}</span><span title={row.person||'a teammate'} className="shrink-0"><Avatar {...faceOf(row.person_id)} name={row.person||'a teammate'} connection={connection} className="h-4 w-4 rounded-full text-[8px]"/></span></span>
     {row.purpose?.trim()&&<span className="block truncate text-[11px] text-muted-foreground">{row.purpose.trim()}</span>}
    </button>
   </li>)}</ul>
@@ -43,10 +43,8 @@ function ShareTag({ row }: { row: TeamPanelAgent }) {
  const base='shrink-0 rounded-full border px-1.5 text-[10px] leading-4'
  const accent=base+' border-primary text-primary'
  const ask=row.shared&&<span className={base+' border-border text-muted-foreground'} title="The whole Team and their agents can ask it">Team can ask</span>
- if(!row.mine){
-  const paired=row.audience==='whole_team'||row.audience==='chosen'
-  return <>{paired&&<span className={accent} title="You work in this chat with them">Paired</span>}{ask}</>
- }
+ // A teammate's agent shows only Team can ask; being paired already shows in your left menu (owner, 15 Dec 12:29).
+ if(!row.mine)return <>{ask}</>
  const names=(row.people||[]).map(person=>person.name)
  const pair=row.audience==='whole_team'?<span className={accent} title="Everyone in the Team works in this chat">Whole Team</span>
   :row.audience==='chosen'?<span className={accent} title={`Paired with ${names.join(', ')}`}>{names.length===1?names[0]:`${names.length||1} people`}</span>:null
@@ -106,14 +104,16 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  const personRow='flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  const compactAgent=(row:TeamPanelAgent)=>{
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
+  const alwaysOn=Boolean(row.online_project)
   const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={target&&!row.mine?undefined:agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-transparent'}`}/>
     <CodingCliIcon provider={row.cli||row.engine} className="inline-flex h-3.5 w-3.5 shrink-0 items-center"/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
-    <ShareTag row={row}/>
-    {(row.online_project||row.place==='server')&&<span className="shrink-0 rounded-full border border-emerald-500/50 px-1.5 text-[10px] leading-4 text-emerald-600 dark:text-emerald-400">Online</span>}
-    <span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{!row.mine&&row.shared&&row.can_message?'Ask':'Open'}</span>
+    {/* Always-on agents (owner, 15 Dec 12:30): only Team or Private; the group already says they are online, and they
+        open from the left menu, so no Online tag and no Open. */}
+    {alwaysOn?<span className={`shrink-0 rounded-full border px-1.5 text-[10px] leading-4 text-muted-foreground ${row.shared?'border-border':'border-dashed border-border'}`}>{row.shared?'Team':'Private'}</span>
+     :<><ShareTag row={row}/><span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{!row.mine&&row.shared&&row.can_message?'Ask':'Open'}</span></>}
 
    </span>
    {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">A purpose helps teammates find this agent</span>}
@@ -121,12 +121,9 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
   // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
   const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}
   if(!target||row.mine)return rowButton
-  return <AgentCardOnHover key={row.id} card={card}><div className="group/row relative pr-7">{rowButton}
-   <details>
-    <summary aria-label={`More options for ${row.name}`} className="absolute right-0 top-0 cursor-pointer list-none rounded px-1.5 py-1 text-muted-foreground hover:bg-muted [&::-webkit-details-marker]:hidden">•••</summary>
-    <TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)} icons/>
-   </details>
-  </div></AgentCardOnHover>
+  // One action per row, the row itself (owner, 15 Dec 12:29): no ••• with Message/Summarize/Join; Catch me up on the
+  // person covers summaries.
+  return <AgentCardOnHover key={row.id} card={card}>{rowButton}</AgentCardOnHover>
  }
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
  const teammates=people.filter(item=>item.note!=='invited'&&(panelKind==='online_team'||(!item.you&&item.note!=='you')))
@@ -199,7 +196,6 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
      {item&&onCatchUp&&<button type="button" className="flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-muted" onClick={()=>onCatchUp([id])}><Sparkles aria-hidden className="h-3 w-3"/>Catch me up on {item.you?'yourself':face?.name||label}</button>}
      {members.map(compactAgent)}
      {!members.length&&!invited&&<p className="px-1.5 text-muted-foreground">{project?'No agents here yet.':'Nothing shared with you yet.'}</p>}
-     {project&&onOpenProject&&<button type="button" className="text-primary hover:underline" onClick={()=>onOpenProject(id)}>Open project ↗</button>}
      {/* What the row click doesn't do (role, remove, locked files, your photo) sits here, not in a second ••• button. */}
      {person&&list?.menu(person)}
     </div>}
@@ -231,7 +227,7 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
    </div>
   }
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  <MeetSharedAgents key={scope} agents={agents} scope={scope} onAsk={onAsk}/>
+  <MeetSharedAgents key={scope} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
    <span>People</span><span>{active.length} of {everyone.length} active today</span>
   </div>

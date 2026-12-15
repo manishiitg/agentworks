@@ -22,31 +22,22 @@ vi.mock('../../components/chat/chatTabName',()=>({ownerShortName:(v:string)=>v})
 vi.mock('../../services/api',()=>({default:{post:vi.fn()},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>({}),teamAgentFor:vi.fn()}))
 vi.mock('./TeamPanel',()=>({TeamPanel:({agents,onAsk}:any)=><>{agents.map((row:any)=><button key={row.id} onClick={()=>onAsk(row)}>{row.name}</button>)}</>}))
-// #3426: a teammate agent with a Private chat opens in the main chat like any agent (its notice and Ask there), never
-// its refused transcript and never a side view.
-it('opens a hidden-chat teammate agent in the main chat',async()=>{
- const native={agent_id:'native',kind:'agent',name:'Computer use',person:'Example teammate',person_id:'teammate',address:'agent:example/native',engine:'codex',place:'mac',online:true,activity:'running'}
- const team:any={target:{project:'crew',connection:'server'},view:{panel_kind:'mac_team',team:{on:true},agents:[{id:'native',key:'native',mine:false,owner_id:'teammate',chat_private_line:'Example teammate keeps this chat private.'}],reachable:[native]}}
- const host=document.createElement('div');const root=createRoot(host)
- try {
-  await act(async()=>root.render(<CrewTeamPanel scope="native-scope" projectId="crew" team={team} />))
+// Owner, 15 Dec 12:28: a teammate's agent whose chat you can't read is never opened; the click drafts an ask in your own
+// agent instead. Both an app agent and a native (terminal) one.
+it('drafts an ask in your own agent for a teammate agent whose chat is private',async()=>{
+ const {fillLastAgentDraft}=await import('../../utils/agentPurposeDraft')
+ for(const kind of ['agent','terminal']){
+  const agent={id:'native',key:'native',kind,name:'Review',mine:false,owner_id:'peer',chat_private_line:'Peer keeps this chat private.'}
+  const team:any={target:{project:'crew',connection:'server'},view:{panel_kind:'mac_team',team:{on:true},agents:[agent],reachable:[{agent_id:'native',name:'Review',person:'Peer',kind:'agent',address:'agent:peer/review',place:'mac',online:true}]}}
+  const host=document.createElement('div'),root=createRoot(host)
+  await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team}/>))
   await act(async()=>host.querySelector('button')!.click())
-  expect(openTerminalConversation).toHaveBeenCalledWith('crew',team.target,{id:'native',name:'Computer use',address:'agent:example/native'},false,'app')
+  expect(fillLastAgentDraft).toHaveBeenCalledWith('crew','Ask Peer’s Review: ')
+  expect(openTerminalConversation).not.toHaveBeenCalled()
   expect(openTeammateAgent).not.toHaveBeenCalled()
- } finally {await act(async()=>root.unmount())}
-})
-
-// Backend registry kind, never the name/model, selects the native main-pane view.
-it('opens a server-marked native peer in the main transcript even when its chat is private',async()=>{
- const native={id:'native',key:'native',kind:'terminal',name:'Review',mine:false,owner_id:'peer',chat_private_line:'Peer keeps this chat private.'}
- const team:any={target:{project:'crew',connection:'server'},view:{panel_kind:'mac_team',team:{on:true},agents:[native],reachable:[{agent_id:'native',name:'Review',kind:'agent',address:'agent:peer/review',place:'mac',online:true}]}}
- const host=document.createElement('div'),root=createRoot(host)
- await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team}/>))
- await act(async()=>host.querySelector('button')!.click())
- expect(openTerminalConversation).toHaveBeenCalledWith('crew',team.target,{id:'native',name:'Review'},false)
- expect(openTeammateAgent).not.toHaveBeenCalled()
- await act(async()=>root.unmount())
-
+  await act(async()=>root.unmount())
+  vi.clearAllMocks()
+ }
 })
 
 // #4940 (owner, 30 Nov): online server projects with co-owners / linked Teams (team.on=false, server-classified)

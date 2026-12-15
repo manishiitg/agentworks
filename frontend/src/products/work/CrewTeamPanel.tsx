@@ -13,6 +13,7 @@ import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { useChatStore } from '../../stores/useChatStore'
+import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 
@@ -58,6 +59,16 @@ export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPerson
  const ask=(row:TeamPanelAgent)=>{
   if(useAuthStore.getState().user?.id!==user || useWorkspaceConnectionStore.getState().activeWorkspaceId!==server) {clickLog(row.id,'refused','scope_changed');return}
   if(row.projectTab && target) {openTerminalConversation(projectId,target,{id:row.projectTab,name:row.name},false,'project');return}
+  // A teammate's agent whose chat you can't read (not paired with you) is never opened: the click drafts an ask in your
+  // own agent instead (owner, 15 Dec 12:28). The server decides readability (chat_invited / chat_private_line).
+  const hidden=!row.mine&&team.view!.agents.find(agent=>!agent.mine&&agent.id===row.id&&!agent.chat_invited&&agent.chat_private_line)
+  if(hidden) {
+   const prompt=`Ask ${row.person}’s ${row.name}: `
+   if(fillLastAgentDraft(target?.localProject||target?.project||projectId,prompt)||fillLastAgentDraft('',prompt)) {clickLog(row.id,'ask_drafted','chat_private');return}
+   clickLog(row.id,'refused','no_own_agent')
+   useChatStore.getState().addToast('Open one of your own agents first.','info')
+   return
+  }
   const native = team.view!.agents.find(agent => agent.id === row.id && agent.kind === 'terminal')
   if (native && native.id && target) { openTerminalConversation(projectId, target, {id:native.id,name:native.name}, native.mine); return }
   if(row.mine) {
@@ -69,11 +80,6 @@ export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPerson
   } else {
    const admitted=team.view!.reachable?.find(agent=>agent.agent_id===row.id)
    const agent=team.view!.agents.find(agent=>!agent.mine&&agent.id===admitted?.agent_id)
-   // A Private chat is not a transcript destination (native or app agent): it opens in the main chat like any agent
-   // (owner, 20 Nov: "ux should be same always"), with its notice and Ask.
-   if(!agent?.chat_invited && admitted?.address && target && agent?.chat_private_line) {
-    openTerminalConversation(projectId,target,{id:admitted.agent_id,name:admitted.name,address:admitted.address},false,'app');return
-   }
    if(agent) {clickLog(row.id,'chat_opened');openTeammateAgent(projectId,agent.watch_key||agent.key,agent.owner_id);return}
   }
   clickLog(row.id,'refused','agent_unavailable')
