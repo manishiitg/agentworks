@@ -147,9 +147,9 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		return
 	}
 	local := crewTeamMonitorConnection{Connection: "local", Teams: teams}
-	// Everyone who sees the board sees the Company tab (owner, 2 Dec: "yes make it for everyone"); a token limited to some
-	// projects does not.
-	if overview && !IsLocalMode() && (claims.AccessToken == nil || claims.AccessToken.AllCrews) {
+	// Everyone who sees the board sees the Organization tab (owner, 2 Dec: "yes make it for everyone"); scoped tokens
+	// are already refused above.
+	if overview && !IsLocalMode() {
 		local.HasCompany = true
 		if includeCompany {
 			local.Company = crewTeamCompanyPeople(r.Context(), claims)
@@ -171,57 +171,53 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 			wg.Add(1)
 			go func(c desktopConnection) {
 				defer wg.Done()
-				key := crewTeamMonitorKey(claims.UserID, c.ID, period)
 				result := crewTeamMonitorConnection{Connection: c.ID, Network: crewTeamMonitorServerName(c), NetworkID: c.Server, Teams: []crewTeamLiveView{}}
-				_, hasCachedCompany := crewTeamMonitorCompany.Load(key)
+				var good crewTeamMonitorGood
+				var hasGood bool
 				// A recent good read answers this poll at once and the server is read again in the background: one server
 				// that doesn't answer held every poll for its whole wait (17-20 s) and slowed the whole app.
-				// When the caller opens Company and we haven't fetched Company yet, do a fresh read with company=1.
-				if teams, ok := crewTeamMonitorLastGood(claims.UserID, c.ID, period, true); ok && (!includeCompany || hasCachedCompany) {
-					result.Teams = teams
+				// When the caller opens Organization and we haven't fetched its rows yet, do a fresh read with company=1.
+				if cached, ok := crewTeamMonitorLastGood(claims.UserID, c.ID, period); ok && (!includeCompany || cached.hasCompanyRows || !cached.overview) {
+					good, hasGood = cached, true
 					crewTeamMonitorRefresh(claims.UserID, c, period, includeCompany, crewTeamMonitorRefreshWait)
 				} else if reason, failed := crewTeamMonitorRecentFailureForConnection(claims.UserID, c, period); failed {
 					// Honour the failure cooldown instead of launching another background poll on every request (#6376).
 					result.Error = reason
 				} else {
-					teams, err := crewTeamMonitorRead(r.Context(), claims.UserID, c, period, includeCompany, crewTeamMonitorFirstWait)
+					read, err := crewTeamMonitorRead(r.Context(), claims.UserID, c, period, includeCompany, crewTeamMonitorFirstWait)
 					if err != nil {
 						result.Error = err.Error()
 					} else {
-						result.Teams = teams
+						good, hasGood = read, true
 					}
 				}
-				if includeCompany {
-					if v, ok := crewTeamMonitorCompany.Load(key); ok {
-						result.Company = v.([]crewTeamAdminPerson)
+				if hasGood {
+					result.Teams = good.teams
+					if includeCompany {
+						result.Company = good.company
 					}
-				}
-				if v, ok := crewTeamMonitorHasCompany.Load(key); ok {
-					result.HasCompany = v.(bool)
-				}
-				if len(result.Company) > 0 {
-					result.HasCompany = true
-				}
-				// A server that shows this person no board (company Teams on, not an admin there, #8127) keeps its own list
-				// (cards, Needs you, Pair, chat copies) without board lines or Organization rows, as on its website.
-				if !crewTeamMonitorBoardAllowed(key) {
-					own := make([]crewTeamLiveView, len(result.Teams))
-					copy(own, result.Teams)
-					for i := range own {
-						own[i].Overview = nil
+					result.HasCompany = good.hasCompany || len(result.Company) > 0
+					// A server that shows this person no board (company Teams on, not an admin there, #8127) keeps its own list
+					// (cards, Needs you, Pair, chat copies) without board lines or Organization rows, as on its website.
+					if !good.overview {
+						own := make([]crewTeamLiveView, len(result.Teams))
+						copy(own, result.Teams)
+						for i := range own {
+							own[i].Overview = nil
+						}
+						result.Teams, result.Company, result.HasCompany = own, nil, false
+						if board {
+							result.Teams = []crewTeamLiveView{}
+						}
+						mu.Lock()
+						noBoard = append(noBoard, c.ID)
+						mu.Unlock()
+						logOnChange(fmt.Sprintf("company_teams_overview_mac|%s|%s", claims.UserID, c.ID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=mac_monitor connection=%s board=%t outcome=own_list projects=%d", logUsernameForUserID(claims.UserID), c.ID, board, len(own))
+					} else {
+						mu.Lock()
+						boardServers++
+						mu.Unlock()
 					}
-					result.Teams, result.Company, result.HasCompany = own, nil, false
-					if board {
-						result.Teams = []crewTeamLiveView{}
-					}
-					mu.Lock()
-					noBoard = append(noBoard, c.ID)
-					mu.Unlock()
-					logOnChange(fmt.Sprintf("company_teams_overview_mac|%s|%s", claims.UserID, c.ID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=mac_monitor connection=%s board=%t outcome=own_list projects=%d", logUsernameForUserID(claims.UserID), c.ID, board, len(own))
-				} else {
-					mu.Lock()
-					boardServers++
-					mu.Unlock()
 				}
 				if result.Error != "" {
 					label := result.Network
@@ -242,7 +238,6 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		// that don't stay out of it (#8127).
 		if len(noBoard) > 0 && boardServers == 0 {
 			overview, out.Overview = false, false
-			out.Connections[0].HasCompany, out.Connections[0].Company = false, nil
 			if board {
 				logOnChange(fmt.Sprintf("company_teams_overview|%s|true", claims.UserID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=mac_monitor board=true outcome=refused servers=%d", logUsernameForUserID(claims.UserID), len(noBoard))
 				externalError(w, http.StatusForbidden, "overview_admins_only", companyTeamsOverviewAdminsOnly)
@@ -410,7 +405,7 @@ func crewTeamMonitorRefresh(viewer string, c desktopConnection, period string, i
 }
 
 // crewTeamMonitorRead reads one saved server's Teams and remembers a good read.
-func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection, period string, includeCompany bool, wait time.Duration) ([]crewTeamLiveView, error) {
+func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection, period string, includeCompany bool, wait time.Duration) (crewTeamMonitorGood, error) {
 	key := crewTeamMonitorKey(viewer, c.ID, period)
 	round, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -435,7 +430,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 			authFailed: authFailed,
 			tokenHash:  crewTeamMonitorTokenFingerprint(c.Token),
 		})
-		return nil, &crewTeamMonitorReadError{reason: reason, cause: err}
+		return crewTeamMonitorGood{}, &crewTeamMonitorReadError{reason: reason, cause: err}
 	}
 	teams := []crewTeamLiveView{}
 	company := []crewTeamAdminPerson{}
@@ -456,15 +451,20 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 			teams = append(teams, live)
 		}
 	}
-	crewTeamMonitorGoodReads.Store(key, crewTeamMonitorGood{at: time.Now(), teams: teams})
-	crewTeamMonitorBoard.Store(key, reply.Overview)
-	crewTeamMonitorHasCompany.Store(key, hasCompany)
-	if includeCompany {
-		crewTeamMonitorCompany.Store(key, company)
+	good := crewTeamMonitorGood{
+		at:             time.Now(),
+		teams:          teams,
+		overview:       reply.Overview,
+		hasCompany:     hasCompany,
+		hasCompanyRows: includeCompany,
 	}
+	if includeCompany {
+		good.company = company
+	}
+	crewTeamMonitorGoodReads.Store(key, good)
 	crewTeamMonitorFailures.Delete(key)
 	logOnChangeLast.Delete(crewTeamMonitorFailureLogKey(viewer, c.ID, period))
-	return teams, nil
+	return good, nil
 }
 
 type crewTeamMonitorReadError struct {
@@ -508,33 +508,22 @@ func crewTeamMonitorFailure(err error) (status int, code, reason string, transie
 const crewTeamMonitorLastGoodFor = 2 * time.Minute
 
 type crewTeamMonitorGood struct {
-	at    time.Time
-	teams []crewTeamLiveView
+	at             time.Time
+	teams          []crewTeamLiveView
+	overview       bool
+	hasCompany     bool
+	hasCompanyRows bool
+	company        []crewTeamAdminPerson
 }
 
-var crewTeamMonitorGoodReads sync.Map // viewer\x00connection -> crewTeamMonitorGood
+var crewTeamMonitorGoodReads sync.Map // crewTeamMonitorKey -> crewTeamMonitorGood
 
-var crewTeamMonitorCompany sync.Map    // crewTeamMonitorKey -> []crewTeamAdminPerson from that server's last good read
-var crewTeamMonitorHasCompany sync.Map // crewTeamMonitorKey -> bool whether that server exposes the Company view
-var crewTeamMonitorBoard sync.Map      // crewTeamMonitorKey -> bool whether that server shows this viewer the board (#8127)
-
-// crewTeamMonitorBoardAllowed is a saved server's last answer on the board for viewer; unknown (never read) allows it.
-func crewTeamMonitorBoardAllowed(key string) bool {
-	if v, ok := crewTeamMonitorBoard.Load(key); ok {
-		return v.(bool)
-	}
-	return true
-}
-
-func crewTeamMonitorLastGood(viewer, connection, period string, transient bool) ([]crewTeamLiveView, bool) {
-	if !transient {
-		return nil, false
-	}
+func crewTeamMonitorLastGood(viewer, connection, period string) (crewTeamMonitorGood, bool) {
 	v, ok := crewTeamMonitorGoodReads.Load(crewTeamMonitorKey(viewer, connection, period))
 	if !ok || time.Since(v.(crewTeamMonitorGood).at) > crewTeamMonitorLastGoodFor {
-		return nil, false
+		return crewTeamMonitorGood{}, false
 	}
-	return v.(crewTeamMonitorGood).teams, true
+	return v.(crewTeamMonitorGood), true
 }
 
 // One Team-level summary, built only from the viewer-admitted live projection.
@@ -669,10 +658,13 @@ func crewTeamMonitorSummary(connections []crewTeamMonitorConnection, tokens int6
 	people, active := map[string]bool{}, 0
 	for _, source := range connections {
 		for _, team := range source.Teams {
+			if team.Overview == nil {
+				continue
+			}
 			for _, row := range team.Agents {
 				people[source.Connection+"\x00"+row.OwnerID] = true
 			}
-			if team.Overview != nil && !team.Overview.Quiet {
+			if !team.Overview.Quiet {
 				active++
 			}
 		}

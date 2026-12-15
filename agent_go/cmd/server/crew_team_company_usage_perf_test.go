@@ -299,7 +299,7 @@ func TestHandleCrewTeamMonitorSkipsCompanyWhenCompanyZero(t *testing.T) {
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","can_create":true,"products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"admin","can_create":true,"products":["work"]}]}`)
 
 	ledger, err := costledger.NewSQLiteLedger(filepath.Join(t.TempDir(), "costs.sqlite"))
 	if err != nil {

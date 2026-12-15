@@ -2,7 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,15 +175,170 @@ func TestInvalidateCrewTeamMonitorCacheClearsGoodAndKeepsFailureCooldown(t *test
 	invalidateCrewTeamMonitorCache(viewer, conn)
 
 	for _, period := range []string{"day", "week"} {
-		if _, ok := crewTeamMonitorLastGood(viewer, conn, period, true); ok {
+		if _, ok := crewTeamMonitorLastGood(viewer, conn, period); ok {
 			t.Fatalf("period=%s good read survived invalidation", period)
 		}
 		if _, failed := crewTeamMonitorRecentFailure(viewer, conn, period); !failed {
 			t.Fatalf("period=%s failure cooldown should be preserved (#6023)", period)
 		}
 	}
-	if _, ok := crewTeamMonitorLastGood(viewer, otherConn, "day", true); !ok {
+	if _, ok := crewTeamMonitorLastGood(viewer, otherConn, "day"); !ok {
 		t.Fatal("unrelated connection cache was cleared")
+	}
+}
+
+// #8444 / #8127: Mac remote monitor reads decode overview directly from crewTeamMonitorReply (no shadowed Board *bool
+// or fail-open nil default), never count a failed server as granting board access, strip non-admin servers from Summary
+// and People, and drop cached overview/company state when invalidated.
+func TestCrewTeamMonitorMacOverviewRequiresServerGrant(t *testing.T) {
+	desktopTestEnvironment(t)
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+
+	first, refresh := crewTeamMonitorFirstWait, crewTeamMonitorRefreshWait
+	crewTeamMonitorFirstWait, crewTeamMonitorRefreshWait = 2*time.Second, 2*time.Second
+	t.Cleanup(func() {
+		crewTeamMonitorFirstWait, crewTeamMonitorRefreshWait = first, refresh
+		crewTeamMonitorGoodReads.Clear()
+		crewTeamMonitorFailures.Clear()
+	})
+
+	poll := func(path string) (int, crewTeamMonitorReply) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		f.api.handleCrewTeamMonitor(w, desktopTestRequest(http.MethodGet, path, "", "owner"))
+		var out crewTeamMonitorReply
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+
+	var allowOverview atomic.Bool
+	memberTeam := crewTeamLiveView{
+		ProjectID: "member-team",
+		Name:      "Member Team",
+		Agents:    []crewTeamLiveAgent{{ID: "m1", OwnerID: "peer-m", Person: "Peer M", Name: "Helper", Activity: "running"}},
+		Overview:  &crewTeamOverview{Period: "day", Label: "today", People: []crewTeamOverviewPerson{{UserID: "peer-m", Person: "Peer M", Working: 1}}},
+	}
+	nonAdminSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		externalJSON(w, crewTeamMonitorReply{
+			Overview: false,
+			Connections: []crewTeamMonitorConnection{{
+				Connection: "local",
+				Teams:      []crewTeamLiveView{memberTeam},
+				HasCompany: true,
+			}},
+		})
+	}))
+	defer nonAdminSrv.Close()
+
+	failingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer failingSrv.Close()
+
+	// 1. Non-admin server (overview:false) + failing server (503): the failed server must NOT grant board access.
+	if err := writeDesktopConnections("owner", []desktopConnection{
+		{ID: "non-admin-1", Name: "Company A", Server: nonAdminSrv.URL, Token: "tok-a"},
+		{ID: "failing-1", Name: "Company B", Server: failingSrv.URL, Token: "tok-b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, plain := poll("/api/crew-team-monitor?company=0")
+	if code != http.StatusOK || plain.Overview || len(plain.People) != 0 || plain.Summary != "" {
+		t.Fatalf("plain read with non-admin + failing server: code=%d overview=%t people=%d summary=%q", code, plain.Overview, len(plain.People), plain.Summary)
+	}
+	if code, _ := poll("/api/crew-team-monitor?board=1&company=0"); code != http.StatusForbidden {
+		t.Fatalf("board=1 with non-admin + failing server: code=%d, want 403", code)
+	}
+
+	// 2. Omitted overview field fails closed (no legacy fail-open fallback).
+	omittedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"connections":[{"connection":"local","teams":[{"project_id":"p1","name":"Team"}]}]}`))
+	}))
+	defer omittedSrv.Close()
+	if err := writeDesktopConnections("owner", []desktopConnection{
+		{ID: "omitted-2", Name: "Old Server", Server: omittedSrv.URL, Token: "tok-old"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := poll("/api/crew-team-monitor?company=0"); code != http.StatusOK || out.Overview {
+		t.Fatalf("omitted overview plain read: code=%d overview=%t, want 200 overview=false", code, out.Overview)
+	}
+	if code, _ := poll("/api/crew-team-monitor?board=1&company=0"); code != http.StatusForbidden {
+		t.Fatalf("omitted overview board=1: code=%d, want 403", code)
+	}
+
+	// 3. Mixed admin + non-admin servers: admin keeps board, non-admin stays out of Summary/People and board=1.
+	adminTeam := crewTeamLiveView{
+		ProjectID: "admin-team",
+		Name:      "Admin Team",
+		Agents:    []crewTeamLiveAgent{{ID: "a1", OwnerID: "peer-a", Person: "Peer A", Name: "Lead", Activity: "running"}},
+		Overview:  &crewTeamOverview{Period: "day", Label: "today", People: []crewTeamOverviewPerson{{UserID: "peer-a", Person: "Peer A", Working: 1}}},
+	}
+	adminSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		externalJSON(w, crewTeamMonitorReply{
+			Overview: true,
+			Connections: []crewTeamMonitorConnection{{
+				Connection: "local",
+				Teams:      []crewTeamLiveView{adminTeam},
+				HasCompany: true,
+			}},
+		})
+	}))
+	defer adminSrv.Close()
+	if err := writeDesktopConnections("owner", []desktopConnection{
+		{ID: "admin-3", Name: "Admin Co", Server: adminSrv.URL, Token: "tok-admin"},
+		{ID: "non-admin-3", Name: "Member Co", Server: nonAdminSrv.URL, Token: "tok-a"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, mixed := poll("/api/crew-team-monitor?company=0")
+	if code != http.StatusOK || !mixed.Overview {
+		t.Fatalf("mixed plain read: code=%d overview=%t, want 200 overview=true", code, mixed.Overview)
+	}
+	if len(mixed.People) != 1 || mixed.People[0].UserID != "peer-a" {
+		t.Fatalf("mixed People leaked non-admin server: %+v", mixed.People)
+	}
+	if !strings.HasPrefix(mixed.Summary, "1 person working now") {
+		t.Fatalf("mixed Summary counted non-admin server agents: %q", mixed.Summary)
+	}
+	code, mixedBoard := poll("/api/crew-team-monitor?board=1&company=0")
+	if code != http.StatusOK || !mixedBoard.Overview {
+		t.Fatalf("mixed board=1: code=%d overview=%t, want 200 overview=true", code, mixedBoard.Overview)
+	}
+	for _, conn := range mixedBoard.Connections {
+		if conn.Connection == "non-admin-3" && (len(conn.Teams) != 0 || conn.HasCompany) {
+			t.Fatalf("non-admin server leaked into board=1: %+v", conn)
+		}
+	}
+
+	// 4. Cache invalidation drops cached overview/hasCompany together with teams when role changes.
+	roleSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		externalJSON(w, crewTeamMonitorReply{
+			Overview: allowOverview.Load(),
+			Connections: []crewTeamMonitorConnection{{
+				Connection: "local",
+				Teams:      []crewTeamLiveView{memberTeam},
+				HasCompany: true,
+			}},
+		})
+	}))
+	defer roleSrv.Close()
+	allowOverview.Store(true)
+	if err := writeDesktopConnections("owner", []desktopConnection{
+		{ID: "role-4", Name: "Company A", Server: roleSrv.URL, Token: "tok-a"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := poll("/api/crew-team-monitor?company=0"); code != http.StatusOK || !out.Overview {
+		t.Fatalf("promoted admin read: code=%d overview=%t, want 200 overview=true", code, out.Overview)
+	}
+	allowOverview.Store(false)
+	invalidateCrewTeamMonitorCache("owner", "role-4")
+	if code, _ := poll("/api/crew-team-monitor?board=1&company=0"); code != http.StatusForbidden {
+		t.Fatalf("demoted board=1 after cache invalidation: code=%d, want 403", code)
 	}
 }
 
