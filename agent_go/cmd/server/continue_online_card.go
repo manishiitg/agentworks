@@ -730,6 +730,17 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		text += "; it asked for something, and this chat's agent answers it"
 		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 	}
+	// Reuse the existing Mac follow-up, only after this exact chat opened.
+	// A real question already needs an answer; avoid a second turn in that case.
+	if done.FollowUp == "" {
+		route := fmt.Sprintf("using server_project_files action=continue_online_answer project=%q chat_id=%q", plan.ProjectID, reply.ChatID)
+		if !plan.Machine && reply.Address != "" {
+			route = fmt.Sprintf("using messages action=ask target=%q submission_id=%q", reply.Address, "setup-"+reply.ChatID)
+		}
+		done.FollowUp = fmt.Sprintf("Check the completed handoff. Send one setup check %s. Ask the new agent to verify its working folder, expected files and branches, available conversation context and required tools, then reply with what is ready or missing. No changes, credentials or private content. Do not repeat the move or try another destination. Report readiness only from its reply; if pending, say so.", route)
+	} else {
+		done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
+	}
 	continueOnlineCards.Lock()
 	if ctx.Err() != nil || plan.Status != "moving" || n >= len(plan.Steps) {
 		continueOnlineCards.Unlock()

@@ -61,7 +61,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         : CONTINUE_ONLINE_ASK
       const prompt = task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
       if (sendToTab(tabId, prompt)) {
-        if (place.kind === 'server') window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
+        window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
         close()
       }
       else setError('This chat closed. Reopen it and try again.')
