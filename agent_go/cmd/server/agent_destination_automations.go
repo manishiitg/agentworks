@@ -182,7 +182,7 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 		continueOnlineCards.Unlock()
 		return "", fmt.Errorf("continue this chat online first, then move its schedule from this same chat")
 	}
-	if plan.Done.SetupState != "ready" || (plan.Machine && !plan.wants("timer", id)) {
+	if plan.Done.SetupState != "ready" || (plan.Machine && !plan.wants("timer", id) && !plan.wants(slackWatchKind, id)) {
 		continueOnlineCards.Unlock()
 		return "", fmt.Errorf("finish the setup check first and choose the dev box schedule on its transfer card")
 	}
@@ -222,10 +222,19 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 		if s.ID != id {
 			continue
 		}
+		if plan.wants(slackWatchKind, id) || portableSlackWatch(s) {
+			if expected != plan || !portableSlackWatch(s) || !slices.ContainsFunc(plan.Review, func(r *transferChoice) bool {
+				return r.kind == slackWatchKind && r.ref == id && r.Selected && !r.Unavailable && r.signature == slackWatchSignature(s)
+			}) {
+				return "", fmt.Errorf("select the current Slack Watcher on the move card")
+			}
+			staged = true
+			return api.moveSlackWatch(ctx, user, conn, dest, tab, job)
+		}
 		if !plan.Machine && portablePRWatch(s) {
 			staged = true
 			return stagePRWatch(ctx, user, conn, dest, tab, s, func() bool {
-				return api.pausePRWatch(ctx, user, project, s)
+				return api.pauseNativeWatch(ctx, user, project, s)
 			})
 		}
 		req, ok := destinationTimerRequest(s, time.Now())

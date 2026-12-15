@@ -148,9 +148,10 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   </section> : null
   const chosen = (row: Choice) => choices[row.id] ?? row.selected
   const review = plan.review || []
+  const slackWatches = review.filter(row => row.group === 'Slack Watchers')
   const schedules = review.filter(row => row.group === 'Schedules')
   const selectedSchedules = schedules.filter(chosen).length
-  const groups = [...new Set(review.filter(row => row.group !== 'Schedules').map(row => row.group))]
+  const groups = [...new Set(review.filter(row => row.group !== 'Schedules' && row.group !== 'Slack Watchers').map(row => row.group))]
   const option = (row: Choice) => <label key={row.id} className="flex items-start gap-2 rounded px-1 py-1 hover:bg-muted/60">
     <input type="checkbox" className="mt-0.5 shrink-0" disabled={!!busy || row.unavailable}
       checked={chosen(row)} onChange={e => { const value = e.currentTarget.checked; setChoices(old => ({ ...old, [row.id]: value })) }} />
@@ -255,6 +256,11 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
             <p className="pl-1 text-[11px] text-muted-foreground">Anyone working in this project can use the selected credentials.</p>
           </details>}
           {plan.notices?.map((notice, i) => <p key={i} className="mt-1 text-muted-foreground">{notice}</p>)}
+          {slackWatches.length > 0 && <fieldset className="mt-3 min-w-0">
+            <legend className="mb-1 font-semibold">Move Slack Watchers too?</legend>
+            {slackWatches.map(option)}
+            <p className="mt-1 text-[11px] text-muted-foreground">Only selected Watchers move. After setup, this Mac pauses them before they start in {destination}.</p>
+          </fieldset>}
           {schedules.length > 0 && <fieldset className="mt-3 min-w-0">
             <legend className="mb-1 font-semibold">Move {schedules.length === 1 ? 'this schedule' : 'these schedules'} too?</legend>
             {schedules.map(option)}
@@ -293,6 +299,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
         </div>}
         {plan.status === 'moved' && plan.done && <p className="mt-2 text-muted-foreground">
           {plan.done.agent || 'The online agent'} runs in {destination}. Anything you type on this Mac stays in this separate chat.
+          {plan.done.setup_state === 'ready' && !slackWatches.some(chosen) && <span className="mt-1 block text-[11px]">Try 24/7 Slack watching in the new chat on {destination}.</span>}
           {onlineChat && <button type="button" className="mt-2 block rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:opacity-90"
             onClick={() => {
               if (!openOwnOnlineAgent(onlineChat.project, onlineKey)) {
