@@ -462,9 +462,9 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			} else if mine {
 				row.CanChange = true
 			}
-			row.CanMessage = !mine && (shared.canBeAsked(viewer) || !agentSharingOn() && a.pairedWithWholeTeam())
+			row.CanMessage = !mine && shared.canBeAsked(viewer)
 			row.Shared = shared.Shared
-			if hasReg && agentSharingOn() {
+			if hasReg {
 				// in_team on a row means "not Private" (#8197, Pair/Share split): paired with someone or the Team can ask it.
 				row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || shared.Shared
 			}

@@ -1215,9 +1215,6 @@ func registerContinuedAgent(ctx context.Context, project, maker, key, name, spac
 	}
 	// #8324: a Team project is a location, not permission to share the imported conversation.
 	valid := agent.private()
-	if !agentSharingOn() {
-		valid = agent.pairedWithWholeTeam() == (space == onlineSpaceTeam)
-	}
 	if !valid {
 		log.Printf("[ONLINE_SPACE] event=registration_mismatch project=%s chat=%q space=%s audience=%s shared=%t reason=unexpected_sharing", project, key, space, agent.audience(), agent.Shared)
 	}

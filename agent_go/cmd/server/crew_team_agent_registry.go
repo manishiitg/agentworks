@@ -69,32 +69,10 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 	return true // every new chat in a Team project starts Team: listed and readable (owner, 12 Dec, #7509; replaces #7404 Private)
 }
 
-// crewTeamNewAgentInTeam is how person's new agent in t starts. An online project's agent (on its own record, or a
-// Team's copy of it) is Team in a Team project and its maker's only in their own space (crewServerNewAgentInTeam);
-// an explicit choice saves an older agent as it was. A Mac Team's: an explicit choice wins, otherwise Team unless its
-// maker chose Private for their new agents.
+// crewTeamNewAgentInTeam is how person's new agent in t starts: every new chat starts Only me (#8197, owner 15 Dec),
+// on a Mac or online. Its person shares or pairs it explicitly from its box or its chat.
 func crewTeamNewAgentInTeam(t crewTeam, person string, choice *bool) bool {
-	// Every new chat starts Only me (#8197, owner 15 Dec): app, Claude Code, Codex, on a Mac or online. Its person
-	// shares it with chosen people or the whole Team from its box or its chat.
-	// A Mac's own "new chats join the Team" default (older apps report it true) is not a choice here.
-	if agentSharingOn() {
-		return false
-	}
-	online := func(project, maker string) bool {
-		if choice != nil && !*choice {
-			return false
-		}
-		return crewServerNewAgentInTeam(project, maker)
-	}
-	if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
-		return online(t.ProjectID, person)
-	}
-	if project, ok := crewTeamMemberProjectID(person); ok && project != t.ProjectID {
-		if maker := crewTeamProjectMaker(person); maker != "" && !IsLocalMode() {
-			return online(project, maker)
-		}
-	}
-	return crewTeamDefaultInTeam(choice) && t.AgentDefaults[person] != crewTeamAudienceOnlyMe
+	return false
 }
 
 // A new agent has no rule of its own: no limits (it helps teammates as it helps its person). Saved agents keep theirs.

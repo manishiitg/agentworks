@@ -579,7 +579,7 @@ func evictCrewTeamParsed(path string) {
 // cached parsed copy for that file. Callers hold crewTeamRecordMutex(dir).
 func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 	// A new record has nothing to move (#8197): stamp it so the one-off sharing move never runs on it later.
-	if t.SharingModel == 0 && len(t.Agents) == 0 && agentSharingOn() {
+	if t.SharingModel == 0 && len(t.Agents) == 0 {
 		t.SharingModel = crewTeamSharingModel
 	}
 	if t.Projects == nil {

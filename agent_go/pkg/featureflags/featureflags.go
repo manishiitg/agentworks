@@ -49,7 +49,7 @@ var flags = []Flag{
 	{Name: "team_brain", Description: "Team brain (Team notes) as a Team Context source.", Issue: "#7831", Stage: StageTest},
 	{Name: "autopilot_team_context", Description: "Autopilot's lead sees the Team context links and watches the ones that bring work, one Watcher each.", Issue: "#8134", Stage: StageTest},
 	{Name: "claude_ai_link", Description: "Claude chats on a personal claude.ai login show on claude.ai and the Claude app (Remote Control): two-way, approvals answered on either side.", Issue: "#8241", Stage: StageTest},
-	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online projects' People; agents are Team (read), Shared (message) or Private, and typing needs a Pair (#8179).", Issue: "#8127", Stage: StageEveryone},
+	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online and Mac projects' People; Pair (Only me / Chosen people / Whole Team) and Share (Let the Team ask it) are independent (#8197).", Issue: "#8127", Stage: StageEveryone},
 	{Name: "smart_watchers", Description: "Smart Watchers: ongoing Slack watches of online and dev-box agents, shown on their Team card as the public channels they cover.", Issue: "#8433", Stage: StageTest},
 	{Name: "autopilot_linked_asks", Description: "Autopilot tasks follow the ask that hands them out: linked when sent, moved on when the agent says done, marked stuck when it stalls.", Issue: "#8416", Stage: StageTest},
 }
