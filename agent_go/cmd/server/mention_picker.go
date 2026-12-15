@@ -102,7 +102,7 @@ func isMainChatMentionRow(row map[string]interface{}) bool {
 func mentionRowToItem(row map[string]interface{}, kind, projectID, projectName, deviceID, machineName string) mentionPickerItem {
 	target := firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"]))
 	id := firstNonEmptyTrimmed(stringField(row["id"]), target)
-	name := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]), "Agent")
+	name := mentionRowDisplayName(row)
 	online, _ := row["online"].(bool)
 	return mentionPickerItem{
 		ID:          id,
@@ -121,6 +121,26 @@ func mentionRowToItem(row map[string]interface{}, kind, projectID, projectName, 
 		Online:      online,
 		IsMain:      isMainChatMentionRow(row),
 	}
+}
+
+// mentionRowDisplayName names a row for #. An untitled helper chat is
+// registered under its project's name; show it as "<parent> · helper" instead,
+// so several helpers never collapse into identical project-named rows.
+func mentionRowDisplayName(row map[string]interface{}) string {
+	name := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]), "Agent")
+	parent := strings.TrimSpace(stringField(row["parent"]))
+	project := strings.TrimSpace(stringField(row["crew_name"]))
+	if parent == "" || project == "" {
+		return name
+	}
+	bare := strings.TrimSpace(name)
+	if i := strings.Index(bare, " ("); i > 0 && strings.HasSuffix(bare, ")") {
+		bare = strings.TrimSpace(bare[:i]) // strip a clash suffix like " (app-…)"
+	}
+	if strings.EqualFold(bare, project) {
+		return parent + " · helper"
+	}
+	return name
 }
 
 func sortMentionAgentItems(items []mentionPickerItem) {

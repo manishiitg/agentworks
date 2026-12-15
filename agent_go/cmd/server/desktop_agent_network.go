@@ -269,12 +269,20 @@ func fetchDesktopAgentNetworkDataForConnection(ctx context.Context, owner string
 		return nil, nil, err
 	}
 	rows := make([]map[string]interface{}, 0, len(directory.Agents))
+	thisMac := desktopMachineID()
+	ownMacCopies := 0
 	for _, row := range directory.Agents {
 		target, _ := row["target"].(string)
 		if target == "" {
 			target, _ = row["id"].(string)
 		}
 		if !strings.HasPrefix(target, "agent:") || (row["agent_id"] == nil && row["scope"] != "everyone") {
+			continue
+		}
+		// This Mac registers its own app chats on the server; the local
+		// directory already lists them, so the server copy would show twice.
+		if thisMac != "" && row["yours"] == true && stringField(row["device_id"]) == thisMac {
+			ownMacCopies++
 			continue
 		}
 		cp := make(map[string]interface{}, len(row)+2)
@@ -296,6 +304,9 @@ func fetchDesktopAgentNetworkDataForConnection(ctx context.Context, owner string
 		}
 		cp["reach"] = "messages action=send(target=<this exact id>, message=…); read replies using the returned inbox_id"
 		rows = append(rows, cp)
+	}
+	if ownMacCopies > 0 {
+		logOnChange("net_own_mac_copies|"+connection.ID, "[AGENT_DIRECTORY] event=remote_own_device_rows_dropped conn=%s device=%s count=%d reason=same_device", connection.ID, thisMac, ownMacCopies)
 	}
 	teamPeople := make([]map[string]interface{}, 0, len(directory.TeamPeople))
 	for _, person := range directory.TeamPeople {

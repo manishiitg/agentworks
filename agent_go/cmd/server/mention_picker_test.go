@@ -392,6 +392,8 @@ func TestMentionPickerListsOnlySharedAgentsAndPersonTeams(t *testing.T) {
 		"agents": []map[string]interface{}{
 			{"id": "agent:b/shared", "target": "agent:b/shared", "name": "shared-helper", "kind": "team_agent", "crew_id": fixtureCrewID, "owner_id": fixtureUserB},
 			{"id": "agent:b/teamonly", "target": "agent:b/teamonly", "name": "team-only", "kind": "team_agent", "crew_id": fixtureCrewID, "owner_id": fixtureUserB, "can_message": false},
+			// Real bug: untitled helper chats were registered under the project name and showed as "<project> (app-…)".
+			{"id": "agent:a/app-1", "target": "agent:a/app-1", "label": "storefront (app-1)", "crew_name": "storefront", "crew_id": fixtureCrewID, "parent": "Tools review", "yours": true},
 		},
 		"team_people": []map[string]interface{}{
 			{"user_id": fixtureUserB, "name": "Bea", "team_project_id": fixtureCrewID, "team_name": "Storefront Team"},
@@ -399,6 +401,9 @@ func TestMentionPickerListsOnlySharedAgentsAndPersonTeams(t *testing.T) {
 		},
 	}
 	mp := buildMentionPickerPayload(f.Ctx(fixtureUserA), claims, f.API, fixtureCrewID, "", "", "", dir)
+	if len(mp.OwnAgents) != 1 || mp.OwnAgents[0].Name != "Tools review · helper" {
+		t.Fatalf("expected an untitled helper named after its parent chat, got %+v", mp.OwnAgents)
+	}
 	if len(mp.TeamAgents) != 1 || mp.TeamAgents[0].Name != "shared-helper" {
 		t.Fatalf("expected only the Shared agent in # team agents, got %+v", mp.TeamAgents)
 	}
