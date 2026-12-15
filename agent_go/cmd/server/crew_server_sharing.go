@@ -253,6 +253,35 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			You:              id == viewer,
 		})
 	}
+	// Share without Pair (#8396): the chat directory below intentionally admits
+	// only readable chats. Use the registered card, never a private chat's title,
+	// session, watch key or activity. This does not grant any chat access.
+	if onlineProjectSpace(t.ProjectID) == onlineSpaceTeam {
+		for _, card := range t.Agents {
+			if !card.canBeAsked(viewer) || card.canRead(viewer) ||
+				card.ID == "" || card.ChatKey == "" || card.Kind == "terminal" ||
+				hiddenFromTabStrip(card.ChatKey) || crewFunctionTabKey(card.ChatKey) ||
+				!crewServerProjectBuilder(t.ProjectID, card.OwnerID) {
+				continue
+			}
+			owner := crewPersonShortName(card.OwnerID)
+			name := firstNonEmptyTrimmed(card.Name, "Agent")
+			avatar := avatarFieldsFor(card.OwnerID, t.ProjectID)
+			address := bridgeChatAddress(card.OwnerID, crewProfileID, t.ProjectID, card.ChatKey)
+			out.Agents = append(out.Agents, crewTeamTabAgent{
+				UserAvatarFields: avatar, ID: card.ID, Key: card.ID, Name: name, OwnerID: card.OwnerID, OwnerName: owner,
+				Place: apicontract.SidebarProjectLocationServer, Online: true, InTeam: true, Shared: true, CanMessage: true,
+				ChatPrivateLine: crewChatPrivateLine(card.OwnerID), Address: address, Purpose: card.Purpose,
+				Examples: card.Examples, QuestionsOnly: card.Rule.QuestionsOnly, Uses: []crewTeamAgentUse{},
+			})
+			out.Reachable = append(out.Reachable, crewTeamPanelReach{TeamReachableAgent: crewTeamReachableAgent{
+				UserAvatarFields: avatar, Team: t.ProjectID, ID: card.ID, Kind: "agent", Name: name, PersonID: card.OwnerID,
+				Person: owner, Place: "server", Online: true, Address: address, Purpose: card.Purpose, Examples: card.Examples,
+			}})
+			logOnChange("server_ask_card|"+t.ProjectID+"|"+viewer+"|"+card.ID, "[CREW_TEAM] event=server_ask_card project=%s viewer=%s agent=%s chat_readable=false", t.ProjectID, viewer, card.ID)
+		}
+	}
+
 	// Users' Team chats open through Project agents, not the builders' Pair directory.
 	for _, reg := range t.Agents {
 		if !reg.canBeAsked(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
@@ -350,13 +379,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			id = reg.ID
 		}
 		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
-		// Pair and Share (#8197): paired people read and type in its chat; with "Let the Team ask it" on, everyone in
-		// the Team project may ask it without seeing the chat.
-		canon, _ := crewServerProjectAgent(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey)
-		askable := admitted || canon.Shared && onlineProjectSpace(t.ProjectID) == onlineSpaceTeam
-		paired := admitted && reg.Kind != "terminal"
-		invited := admitted
-		if !askable {
+		if !admitted {
 			continue
 		}
 		ownerName := crewPersonShortName(tab.OwnerID)
@@ -374,7 +397,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			WatchKey:         tab.Record.ConversationKey,
 			Name:             name,
 			Detail:           ownerName,
-			InTeam:           askable,
+			InTeam:           true,
 			OwnerID:          tab.OwnerID,
 			OwnerName:        ownerName,
 			Mine:             false,
@@ -382,8 +405,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Online:           true,
 			Tab:              crewAgentKeyTab(tab.Record.ConversationKey),
 			Audience:         apicontract.TeamAudience(reg.audience()),
-			Shared:           canon.Shared,
-			CanMessage:       askable,
+			Shared:           reg.Shared,
+			CanMessage:       true,
 			Address:          address,
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    rule.WhenOthersAsk,
@@ -391,8 +414,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			WhenOthersLine:   crewTeamWhenOthersLine(rule, ownerName, false),
 			Purpose:          tab.Identity.Purpose,
 			Examples:         tab.Identity.Examples,
-			ChatInvited:      invited,
-			CanPairWrite:     paired && reg.Kind != "terminal",
+			ChatInvited:      true,
+			CanPairWrite:     reg.Kind != "terminal",
 			Activity:         apicontract.TeamActivityStatus(activity),
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
@@ -401,27 +424,25 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
 		}
 		out.Agents = append(out.Agents, row)
-		if admitted {
-			out.Reachable = append(out.Reachable, crewTeamPanelReach{
-				TeamReachableAgent: crewTeamReachableAgent{
-					Purpose:          tab.Identity.Purpose,
-					Examples:         tab.Identity.Examples,
-					UserAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
-					Team:             t.ProjectID,
-					ID:               id,
-					Kind:             "agent",
-					Name:             name,
-					PersonID:         tab.OwnerID,
-					Person:           ownerName,
-					Place:            "server",
-					Online:           true,
-					Activity:         activity,
-					Audience:         crewTeamAudienceWholeTeam,
-					Address:          address,
-					ChatReadable:     true,
-				},
-			})
-		}
+		out.Reachable = append(out.Reachable, crewTeamPanelReach{
+			TeamReachableAgent: crewTeamReachableAgent{
+				Purpose:          tab.Identity.Purpose,
+				Examples:         tab.Identity.Examples,
+				UserAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
+				Team:             t.ProjectID,
+				ID:               id,
+				Kind:             "agent",
+				Name:             name,
+				PersonID:         tab.OwnerID,
+				Person:           ownerName,
+				Place:            "server",
+				Online:           true,
+				Activity:         activity,
+				Audience:         reg.audience(),
+				Address:          address,
+				ChatReadable:     true,
+			},
+		})
 	}
 }
 
