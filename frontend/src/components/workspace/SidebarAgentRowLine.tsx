@@ -49,7 +49,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, connection, name, continuedFromMac, continuedOnline, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, connection, name, continuedFromMac, continuedOnline, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
   /** The server hosting this row's project (an online project on a Mac): its company Teams setting picks the share word (#8127). */
@@ -84,6 +84,8 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   lastAt?: string
   /** Its coding program, shown on hover (owner, 20 Nov). */
   provider?: string
+  /** External session source from the server (e.g. "claude_code" for From Claude Code sessions, #8241). */
+  source?: string
   state: AgentMenuState
   asking?: boolean
   active?: boolean
@@ -111,9 +113,11 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   const draftLine = pendingDraftCount > 0
     ? `${pendingDraftCount > 1 ? `${pendingDraftCount} draft replies` : 'Draft reply'} waiting for your approval${pendingDraftLabel ? ` · ${pendingDraftLabel}` : ''}`
     : ''
+  const isExternalClaudeCode = source === 'claude_code'
   const origin = continuedFromMac ? `Continued from ${continuedFromMac}’s Mac` : continuedOnline ? `Continued online as ${continuedOnline}` : ''
   const rowTitle = [
     title ? `${name} · ${title}` : name,
+    isExternalClaudeCode ? 'From Claude Code (claude.ai)' : '',
     origin,
     draftLine,
     [workerFor ? `Worker for ${workerFor}` : '', share?.tooltip, pairLine].filter(Boolean).join(' · '),
@@ -141,8 +145,9 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
       <span className="block truncate leading-4">{name}</span>
       <span className="block truncate text-[10px] leading-3 text-muted-foreground">{origin}</span>
     </span> : <span className="block min-w-0 truncate">{name}</span>}
-    {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
+    {/* Where it runs (owner, 15 Nov); external From Claude Code sessions keep an always-visible Claude mark (#8241). */}
     <AgentPlaceMark place={place} label={placeLabel} space={space} />
+    {isExternalClaudeCode && <CodingCliIcon provider="claude-code" label="From Claude Code (claude.ai)" className="inline-flex shrink-0 items-center" />}
     {app && <span role="img" aria-label={`Agent of the ${app} app`} title={`Agent of the ${app} app`} className="inline-flex shrink-0 text-muted-foreground/70"><LayoutGrid aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
@@ -156,7 +161,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     {/* One shared icon on your shared agents; schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
     {inTeam && !person && <AgentInTeamMark share={inTeam.share} connection={connection} className="inline-flex h-3.5 w-3.5 justify-center" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
-    <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
+    {!isExternalClaudeCode && <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />}
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <SidebarWatchMarks watches={watches} />
     <AgentMark state={state} asking={asking} dot />

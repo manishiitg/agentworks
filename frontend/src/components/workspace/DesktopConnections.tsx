@@ -570,6 +570,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     sidebarHidden,
     sidebarOrder,
     lastMessageAt: chat.last_message_at,
+    source: chat.source,
     place: chat.machine_name || chat.online_project?.kind === 'ssh' ? 'ssh' : chat.online_project?.kind === 'mac' ? 'laptop' : chat.online_project ? 'server' : chat.chat_location === 'mac' ? 'mac' : undefined,
     placeLabel: chat.machine_name || chat.online_project?.machineName,
     space: chat.online_project?.space,
