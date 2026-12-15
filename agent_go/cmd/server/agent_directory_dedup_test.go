@@ -32,13 +32,11 @@ func TestCrewTeamReachAndOwnProjectRowsReadsEachTeamOnce(t *testing.T) {
 	if len(reaches) != 0 || len(own) != 0 {
 		t.Fatalf("expected empty reaches/own for off teams, got reaches=%d own=%d", len(reaches), len(own))
 	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("expected loadTeam called once per team folder (2), got %d (%v)", got, loaded)
-	}
-	for _, id := range []string{"team-alpha", "team-beta"} {
-		if loaded[id] != 1 {
-			t.Fatalf("team %s loaded %d times, want 1", id, loaded[id])
-		}
+	// The scan reads each folder's team.json header first (#7004, #7141): a folder
+	// without a readable record is skipped before any full load. The full-decode
+	// counts for real records are covered by the crew_team_record_reads perf tests.
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("expected no full loads for folders without a team record, got %d (%v)", got, loaded)
 	}
 }
 

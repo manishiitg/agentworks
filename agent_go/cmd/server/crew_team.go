@@ -214,6 +214,17 @@ var (
 	crewTeamHeaderBytesRead   atomic.Int64
 )
 
+// crewTeamFullDecodeTrace, when a test sets it, is called on every full
+// team.json decode so a read-count guard can name the extra caller.
+var crewTeamFullDecodeTrace func()
+
+func countCrewTeamFullDecode() {
+	crewTeamRecordFullDecodes.Add(1)
+	if trace := crewTeamFullDecodeTrace; trace != nil {
+		trace()
+	}
+}
+
 type crewTeamHeader struct {
 	RegistryVersion int               `json:"registry_version,omitempty"`
 	ProjectID       string            `json:"project_id"`
@@ -551,7 +562,7 @@ func decodeCrewTeamFull(project, path string, raw []byte) (crewTeam, error) {
 	if raw == nil {
 		return readCrewTeam(project)
 	}
-	crewTeamRecordFullDecodes.Add(1)
+	countCrewTeamFullDecode()
 	t, err := decodeCrewTeamRecord(path, raw)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
@@ -648,7 +659,7 @@ func readCrewTeamRecordCtx(ctx context.Context, project string) (crewTeam, error
 	if readErr != nil {
 		return crewTeam{}, readErr
 	}
-	crewTeamRecordFullDecodes.Add(1)
+	countCrewTeamFullDecode()
 	if st := crewTeamReqStatsFrom(ctx); st != nil {
 		st.teamDecodes.Add(1)
 	}

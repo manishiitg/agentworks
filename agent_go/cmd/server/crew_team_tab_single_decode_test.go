@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -83,13 +84,16 @@ func TestCrewTeamTabSteadyReadSingleDecodeAndZeroRegistryWrites(t *testing.T) {
 	decodesBefore := crewTeamRecordFullDecodes.Load()
 	regReadsBefore := crewTeamAgentRegistryDiskReads.Load()
 	regWritesBefore := crewTeamAgentRegistryWrites.Load()
+	var decodeStacks []string
+	crewTeamFullDecodeTrace = func() { decodeStacks = append(decodeStacks, string(debug.Stack())) }
 	_ = callTab()
+	crewTeamFullDecodeTrace = nil
 	decodes := crewTeamRecordFullDecodes.Load() - decodesBefore
 	regReads := crewTeamAgentRegistryDiskReads.Load() - regReadsBefore
 	regWrites := crewTeamAgentRegistryWrites.Load() - regWritesBefore
 
 	if decodes != 1 {
-		t.Fatalf("expected steady GET /tab to decode team.json once, got %d", decodes)
+		t.Fatalf("expected steady GET /tab to decode team.json once, got %d; callers:\n%s", decodes, strings.Join(decodeStacks, "\n---\n"))
 	}
 	if regReads != 0 {
 		t.Fatalf("expected steady GET /tab to do 0 registry disk reads, got %d", regReads)

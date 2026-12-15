@@ -129,7 +129,7 @@ func TestDirectoryRegistryReadOnlySingleEntryLookupsAndResolveFastPath(t *testin
 	rawBytes, err := json.Marshal(productConversationRegistryDocument{
 		Version: productConversationRegistryVersion,
 		Entries: map[string]ProductConversationRecord{
-			"crew/proj:chat:one": {
+			productConversationRegistryEntryKey(crewProfileID, "proj:chat:one"): {
 				ConversationID:     "conv-1",
 				ConversationKey:    "proj:chat:one",
 				ProfileID:          crewProfileID,
@@ -141,7 +141,7 @@ func TestDirectoryRegistryReadOnlySingleEntryLookupsAndResolveFastPath(t *testin
 				SelectedSkills:     []string{"skill-a"},
 				CurrentWorkflowRun: &productConversationWorkflowRun{WorkflowID: "wf-1", Folder: "run-1"},
 			},
-			"crew/proj:chat:two": {
+			productConversationRegistryEntryKey(crewProfileID, "proj:chat:two"): {
 				ConversationID:  "conv-2",
 				ConversationKey: "proj:chat:two",
 				ProfileID:       crewProfileID,
@@ -153,8 +153,8 @@ func TestDirectoryRegistryReadOnlySingleEntryLookupsAndResolveFastPath(t *testin
 			},
 		},
 		Agents: map[string]ProductAgentIdentity{
-			"crew/proj:chat:one": {Name: "Alpha", Examples: []string{"ex-1"}, ForkNote: "fork-note-once"},
-			"crew/proj:chat:two": {Name: "Beta"},
+			productConversationRegistryEntryKey(crewProfileID, "proj:chat:one"): {Name: "Alpha", Examples: []string{"ex-1"}, ForkNote: "fork-note-once"},
+			productConversationRegistryEntryKey(crewProfileID, "proj:chat:two"): {Name: "Beta"},
 		},
 	})
 	if err != nil {
