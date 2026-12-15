@@ -24,7 +24,7 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 	}
 	t, err := readCrewTeam(project)
 	op := mux.Vars(r)["op"]
-	serverBuilder := (op == "agent-rule" || op == "agent-visibility") && crewServerProjectBuilder(project, claims.UserID)
+	serverBuilder := op == "agent-rule" && crewServerProjectBuilder(project, claims.UserID)
 	if serverBuilder && err != nil {
 		if owner := ownerOfCrewProjectID(project); owner != "" {
 			t, err = readCrewTeamOrNew(project, owner)
@@ -32,8 +32,8 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 	}
 	// Sharing an agent someone made in one of the Team's online projects is that person's, whether or not they are in
 	// the Team (a co-owner of the project), and is never a change to the Team's Mac project (owner, 26 Nov).
-	onlineAgent, sharingOnly := false, op == "agent-visibility"
-	if err == nil && (op == "agent-rule" || op == "agent-visibility") {
+	onlineAgent, sharingOnly := false, false
+	if err == nil && op == "agent-rule" {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		var peek crewTeamAgentRuleChange
@@ -56,30 +56,6 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 	// The caller's own agent's "When others ask" rule (crew_when_others_ask.go).
 	if mux.Vars(r)["op"] == "agent-rule" {
 		handleCrewTeamAgentRule(w, r, project, claims.UserID)
-		return
-	}
-	// In team / Only me for one of the caller's own agents, the owner's included, for every Crew kind (crew_team_in_team.go).
-	if mux.Vars(r)["op"] == "agent-visibility" {
-		var in struct {
-			Key    string `json:"agent_key"`
-			InTeam *bool  `json:"in_team"`
-		}
-		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || in.InTeam == nil {
-			externalError(w, 400, "invalid_agent", "Choose your agent and whether it is shared.")
-			return
-		}
-		var spaceRule errOnlineSpaceRule
-		if err = setCrewTeamAgentChoice(r.Context(), project, crewTeamRuleActor(t, claims.UserID, in.Key), in.Key, *in.InTeam); errors.As(err, &spaceRule) {
-			externalError(w, 409, "online_space_rule", spaceRule.Error())
-			return
-		} else if errors.Is(err, errCrewTeamAgentNotYours) {
-			externalError(w, 403, "agent_not_yours", "Choose one of your own agents in this Team.")
-			return
-		} else if err != nil {
-			externalError(w, 409, "agent_update_failed", "It was not saved. Try again.")
-			return
-		}
-		externalJSON(w, map[string]any{"in_team": *in.InTeam})
 		return
 	}
 	if t.OwnerID == claims.UserID {

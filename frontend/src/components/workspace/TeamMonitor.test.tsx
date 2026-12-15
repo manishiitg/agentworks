@@ -24,7 +24,7 @@ vi.mock('./SidebarServerGroup',()=>({openSidebarProject:f.openProject}))
 vi.mock('../../utils/openProjectInPlace',()=>({openProjectInPlace:f.openInPlace}))
 vi.mock('../../products/work/openTeammateAgent',()=>({findTeammateAgentTab:()=>undefined,openTeammateAgent:f.openTeammate,queueTeammateAgent:f.queueTeammate}))
 vi.mock('../../products/work/MacSharedAgents',()=>({openCrewAccess:f.openTeam}))
-vi.mock('../../products/work/teamApi',()=>({teamRequest:f.request,crewPairManage:f.pairManage,crewPairRequest:f.pairRequest,teamError:(e:unknown)=>String(e),teamFailure:(e:unknown)=>({code:'',message:String(e)})}))
+vi.mock('../../products/work/teamApi',()=>({teamRequest:f.request,teamError:(e:unknown)=>String(e),teamFailure:(e:unknown)=>({code:'',message:String(e)})}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
 it('groups server-admitted working agents by Team, pins personal needs, and expands one person without repeating identity',async()=>{
  const person={user_id:'peer',name:'Colleague',online:true,line:'Last seen just now'}
@@ -187,30 +187,6 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
   expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
   expect(host.querySelector('[aria-label="Join Alex\'s Checkout refactor"]')).toBeNull()
  }finally{f.surface.selectedWorkProjectId='';await act(async()=>root.unmount());host.remove()}
-})
-
-it('omits the owner Pairing top-bar pill and approves incoming pair requests (#4968, #5108, #6003)',async()=>{
- f.pairRequest.mockResolvedValueOnce({ok:true})
- const ownPairWaiting={id:'team-agent-own',you:true,owner_id:'viewer',tab:'pair-tab',chat_key:'crew:chat:pair-tab',watch_key:'crew:chat:pair-tab',name:'Multiplayer Test',person:'You',activity:'idle',can_pair_write:true,online:true,presence_count:0}
- const pairReq={id:'pair-req-1',agent_id:'team-agent-other',agent_name:'Checkout helper',owner_id:'viewer',requester_id:'priya',requester_name:'Priya',note:'debug cart',status:'pending'}
- f.list.mockResolvedValueOnce({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPairWaiting],needs:[],pair_requests:[pairReq]}]}]}})
- const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
- try{
-  await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
-  // Owner's own live Pairing never crowds the top bar (#6003; left menu + composer already show it).
-  expect(host.querySelector('[aria-label="Your live Pairing: Multiplayer Test"]')).toBeNull()
-  // Incoming pair request still surfaces on Team needs-you badge.
-  expect(host.querySelector('[aria-label="Open Team monitor"]')?.getAttribute('title')).toContain('1 needs you')
-  // Own sessions never trigger the teammate Join pill or Join toast.
-  expect(host.querySelector('[aria-label*="Join "]')).toBeNull()
-  expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
-  // Open Team monitor and approve Priya's pair request with 1 click.
-  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Open Team monitor"]')!.click())
-  const needs=document.querySelector('[aria-label="Needs you"]')!
-  expect(needs.textContent).toContain('Priya asked to pair on Checkout helper')
-  await act(async()=>{[...needs.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Pair with Priya')!.click();await Promise.resolve()})
-  expect(f.pairRequest).toHaveBeenCalledWith({project:'crew',connection:'local'},{request_id:'pair-req-1',agent_id:'team-agent-other',requester_id:'priya',action:'approve'})
- }finally{await act(async()=>root.unmount());host.remove()}
 })
 
 it('uses 15s minIntervalMs while closed, switches to 5s when open, and deduplicates in-flight monitor requests without caching (#7142)',async()=>{

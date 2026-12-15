@@ -2,7 +2,7 @@ import { MessageSquare, Sparkles, Users } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { teamAgentPerson } from '../../components/chat/chatTabName'
-import type { TeamPairRequest, TeamTarget } from './teamApi'
+import type { TeamTarget } from './teamApi'
 
 export type SidebarActionRow = {
   id: string
@@ -19,7 +19,6 @@ export type SidebarActionRow = {
   pair_joined?: boolean
   in_chat?: boolean
   can_fork?: boolean
-  pair_request?: TeamPairRequest
 }
 
 /** Compact per-row actions under teammate agents in the Team sidebar (#5930, #5991; approved mockup #8179): Summarize on

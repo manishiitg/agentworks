@@ -21,24 +21,25 @@ const crewTeamAgentIDPrefix = "team-agent-"
 // Team identity is independent of the chat binding and of where the agent runs.
 // Native keys remain transport details, never the public Team message address.
 type crewTeamRegisteredAgent struct {
-	// A projected linked row is for reads only. Save its original bit on unrelated writes.
+	// A projected linked row is for reads only. Save its original sharing on unrelated writes.
 	savedInTeam *bool
+	savedPeople []string
 
-	ChatTeam   bool              `json:"chat_team,omitempty"`
-	ChatPeople []string          `json:"chat_people,omitempty"`
-	Kind       string            `json:"kind,omitempty"`
-	Terminal   *crewTeamTerminal `json:"terminal,omitempty"`
-	ID         string            `json:"id"`
-	OwnerID    string            `json:"owner_id"`
-	Tab        string            `json:"tab"`
-	ChatKey    string            `json:"chat_key"`
-	Name       string            `json:"name"`
-	Purpose    string            `json:"purpose,omitempty"`
-	Examples   []string          `json:"examples,omitempty"`
-	Place      string            `json:"place"`
-	InTeam     bool              `json:"in_team"`
-	// Shared: its person lets people and their agents message it (#8179); only with InTeam. Team alone is read only.
-	Shared            bool              `json:"shared,omitempty"`
+	Kind     string            `json:"kind,omitempty"`
+	Terminal *crewTeamTerminal `json:"terminal,omitempty"`
+	ID       string            `json:"id"`
+	OwnerID  string            `json:"owner_id"`
+	Tab      string            `json:"tab"`
+	ChatKey  string            `json:"chat_key"`
+	Name     string            `json:"name"`
+	Purpose  string            `json:"purpose,omitempty"`
+	Examples []string          `json:"examples,omitempty"`
+	Place    string            `json:"place"`
+	// InTeam and People are the agent's one sharing choice (#8197, owner 15 Dec: "sharing and pairing are not two
+	// concepts"): Whole Team (InTeam), Chosen people (People) or Only me (neither). Anyone it is shared with reads it,
+	// types in it and their agents may message it. setAudience keeps the two exclusive.
+	InTeam            bool              `json:"in_team"`
+	People            []string          `json:"people,omitempty"`
 	Rule              crewTeamAgentRule `json:"rule"`
 	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`
 	ForkedFromOwnerID string            `json:"forked_from_owner_id,omitempty"`
@@ -70,6 +71,11 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 // an explicit choice saves an older agent as it was. A Mac Team's: an explicit choice wins, otherwise Team unless its
 // maker chose Private for their new agents.
 func crewTeamNewAgentInTeam(t crewTeam, person string, choice *bool) bool {
+	// Every new chat starts Only me (#8197, owner 15 Dec): app, Claude Code, Codex, on a Mac or online. Its person
+	// shares it with chosen people or the whole Team from its box or its chat.
+	if agentSharingOn() {
+		return choice != nil && *choice
+	}
 	online := func(project, maker string) bool {
 		if choice != nil && !*choice {
 			return false
@@ -84,7 +90,7 @@ func crewTeamNewAgentInTeam(t crewTeam, person string, choice *bool) bool {
 			return online(project, maker)
 		}
 	}
-	return crewTeamDefaultInTeam(choice) && t.AgentDefaults[person] != crewShareOnlyMe
+	return crewTeamDefaultInTeam(choice) && t.AgentDefaults[person] != crewTeamAudienceOnlyMe
 }
 
 // A new agent has no rule of its own: no limits (it helps teammates as it helps its person). Saved agents keep theirs.
@@ -202,7 +208,10 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 			st.teamDecodes.Add(1)
 		}
 		current = crewTeam{}
-		if err = json.Unmarshal(raw, &current); err != nil || current.RegistryVersion != 1 || current.ProjectID != t.ProjectID || current.OwnerID != t.OwnerID || t.On && !current.On {
+		if err = json.Unmarshal(raw, &current); err == nil {
+			current = current.withSharingModel(crewTeamSavedShared(raw, current))
+		}
+		if err != nil || current.RegistryVersion != 1 || current.ProjectID != t.ProjectID || current.OwnerID != t.OwnerID || t.On && !current.On {
 			return fmt.Errorf("Team registry is unavailable")
 		}
 	} else if !os.IsNotExist(err) {
@@ -338,9 +347,9 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 		st.registryWrites.Add(1)
 	}
 	for _, a := range created {
-		share, reason := crewShareTeam, "new_chat_in_team"
+		share, reason := crewTeamAudienceWholeTeam, "new_chat_in_team"
 		if !a.InTeam {
-			share, reason = crewShareOnlyMe, "private_choice"
+			share, reason = crewTeamAudienceOnlyMe, "private_choice"
 		}
 		log.Printf("[CREW_TEAM] event=share_default project=%s user=%s agent=%s share=%s reason=%s", current.ProjectID, logUsernameForUserID(a.OwnerID), a.ID, share, reason)
 	}
@@ -396,15 +405,15 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 			project, logUsernameForUserID(person), id, ok, ok && a.OwnerID == person, ownerOfCrewProjectID(project) == t.OwnerID, "registry_update_refused")
 		return errCrewTeamAgentNotYours
 	}
-	before := a.InTeam
+	before, beforePeople := a.audience(), len(a.People)
 	change(&a)
 	t.Agents[id] = a
 	t.Revision++
 	if err = writeCrewTeamFileAtomic(dir, t); err != nil {
 		return err
 	}
-	if before != a.InTeam && a.savedInTeam == nil {
-		log.Printf("[CREW_TEAM] event=in_team_saved project=%s agent=%s before=%t in_team=%t reason=agent_update", project, id, before, a.InTeam)
+	if (before != a.audience() || beforePeople != len(a.People)) && a.savedInTeam == nil {
+		log.Printf("[CREW_TEAM] event=audience_saved project=%s agent=%s before=%s audience=%s people=%d reason=agent_update", project, id, before, a.audience(), len(a.People))
 	}
 	publishCrewPanelChanged(project)
 	go pushCrewTeamRecordChanged(t)

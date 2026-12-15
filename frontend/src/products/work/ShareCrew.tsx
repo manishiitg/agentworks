@@ -6,6 +6,7 @@ import { AgentCardPreview } from './AgentCardPreview'
 import { OverlapChip } from './OverlapChip'
 import { AgentDetailSection } from '../../components/chat/AgentDetailSection'
 import { Avatar } from '../../components/ui/Avatar'
+import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
@@ -203,12 +204,14 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     try { await save(); return true } catch (e) { setError(teamFailure(e).message); return false } finally { setPending('') }
   }
   const updated = teamChanged
-  // Agent visibility is independent of conversation grants.
-  const members = !agent.team || agent.team === target.project
-    ? view?.people?.filter(person => !person.you && person.note !== 'invited') : undefined
+  // The people who may be chosen: everyone in this Team but you (#8197).
+  const members = (!agent.team || agent.team === target.project
+    ? view?.people?.filter(person => !person.you && person.note !== 'invited') : undefined) || []
+  const [picking, setPicking] = useState(false)
   // Shared with no card yet: the server returns fill_ask and the agent fills its card in its own chat (#8179).
-  const share = (value: string) => run('ask', async () => {
-    const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: key, share: value })
+  const share = (value: string, people?: string[]) => run('ask', async () => {
+    const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: key, share: value, ...(people ? { people } : {}) })
+    setPicking(false)
     if (saved?.fill_ask) inChat(saved.fill_ask)
     updated()
   })
@@ -227,6 +230,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     useChatStore.getState().addToast(`Open ${agent.name}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
   const choose = (value: string) => {
+    if (value === 'chosen') { setPicking(true); return }
     if (ask?.share === value) return
     const option = ask?.share_options.find(item => item.value === value)
     if (option?.setup_ask) setSetupFor(value)
@@ -239,22 +243,14 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const rowLine = agent.line || ''
   // An online agent has no switch: the server's fixed line says how its project shares it (#7878).
   const shareChoice = ask && (ask.can_change || !ask.fixed) && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">{bare ? 'Who can ask this agent?' : ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className={`flex overflow-hidden rounded-lg border border-border ${bare ? "" : "w-full"}`}>
       {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.share === option.value ? 'true' : undefined} aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
         onClick={() => choose(option.value)}
         className={`flex-1 border-r border-border last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60 ${segment(ask.share === option.value)}`}>{option.label}</button>)}
     </div>
-    {bare && ask.can_change ? <div className="w-full text-xs text-muted-foreground">
-      {ask.on ? <>
-        {members?.length ? <details>
-          <summary className="cursor-pointer"><span className="text-primary">{members.length} {members.length === 1 ? 'teammate' : 'teammates'}</span> can ask in separate chats.</summary>
-          <ul className="my-1 max-h-32 overflow-y-auto">{members.map(person =>
-            <li key={person.user_id} className="flex items-center gap-2 py-1"><Avatar {...person} connection={target.connection} className="h-5 w-5" /><span className="break-all">{person.name}</span></li>)}</ul>
-        </details> : 'Teammates can ask in separate chats.'}
-      </> : 'Only you can ask in a separate chat.'}
-      <p>Chat access is separate.</p>
-    </div> : choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{choice.line}</p>}
+    {choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{ask.share === 'chosen' && ask.line ? ask.line : choice.line}</p>}
+    {picking && <AudiencePeoplePicker members={members} chosen={(ask.people || []).map(person => person.user_id)} connection={target.connection} busy={busy} onSave={people => void share('chosen', people)} onCancel={() => setPicking(false)} />}
     {setupOption && <div role="group" aria-label="Set up before sharing" className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
       <p className="text-xs font-medium text-foreground">First, tell teammates what it's for</p>
       <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{agent.name} will suggest its purpose, features, responsibilities and example requests in this chat. Review them and set limits before sharing.</p>
@@ -265,10 +261,9 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
-  // Agent sharing (#8179, owner 15 Dec): where the server offers Shared, the card belongs only to a Shared agent; a Team
-  // or Private agent can't be messaged, so it shows no card. The header's Team box shows its own Shared card instead.
-  const threeWay = Boolean(ask?.share_options.some(option => option.value === 'shared'))
-  const cardShown = !threeWay || (ask?.share === 'shared' && !hideShareChoice)
+  // The card belongs only to a shared agent (#8197): Only me can't be asked by anyone else. The header's Team box shows
+  // its own card instead.
+  const cardShown = Boolean(ask?.on) && !hideShareChoice
   // The card teammates see, as they see it, with Edit on it (owner's person, 14 Dec: no title, no repeated purpose, no
   // folded preview). Edit opens the guided review in this chat.
   const preview = cardShown && ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="relative rounded-lg border border-border bg-background px-2.5 py-2">

@@ -35,7 +35,7 @@ func (TeamOverviewPeriod) JSONSchema() *jsonschema.Schema {
 	}
 }
 
-// TeamPairScope names who is admitted to an active standalone Pair session.
+// TeamPairScope is who an agent is shared with when it is shared (#8197): chosen people or the whole Team.
 type TeamPairScope string
 
 const (
@@ -64,30 +64,28 @@ func (TeamPairScope) JSONSchema() *jsonschema.Schema {
 	}
 }
 
-// TeamPairRequestStatus is the projected status of a Pair request.
-type TeamPairRequestStatus string
+// TeamAudience is an agent's one sharing choice (#8197): who works in its chat.
+type TeamAudience string
 
 const (
-	TeamPairRequestStatusPending  TeamPairRequestStatus = "pending"
-	TeamPairRequestStatusDeclined TeamPairRequestStatus = "declined"
+	TeamAudienceOnlyMe    TeamAudience = "only_me"
+	TeamAudienceChosen    TeamAudience = "chosen"
+	TeamAudienceWholeTeam TeamAudience = "whole_team"
 )
 
-// AllTeamPairRequestStatuses returns every valid TeamPairRequestStatus in deterministic order.
-func AllTeamPairRequestStatuses() []TeamPairRequestStatus {
-	return []TeamPairRequestStatus{
-		TeamPairRequestStatusPending,
-		TeamPairRequestStatusDeclined,
-	}
+// AllTeamAudiences returns every valid TeamAudience in deterministic order.
+func AllTeamAudiences() []TeamAudience {
+	return []TeamAudience{TeamAudienceOnlyMe, TeamAudienceChosen, TeamAudienceWholeTeam}
 }
 
 // JSONSchema emits a named string enum for json-schema-to-typescript.
-func (TeamPairRequestStatus) JSONSchema() *jsonschema.Schema {
-	values := make([]any, 0, len(AllTeamPairRequestStatuses()))
-	for _, v := range AllTeamPairRequestStatuses() {
+func (TeamAudience) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamAudiences()))
+	for _, v := range AllTeamAudiences() {
 		values = append(values, string(v))
 	}
 	return &jsonschema.Schema{
-		Title: "TeamPairRequestStatus",
+		Title: "TeamAudience",
 		Type:  "string",
 		Enum:  values,
 	}
@@ -328,19 +326,6 @@ type TeamForkOffer struct {
 	SelfFork   bool   `json:"self_fork,omitempty"`
 }
 
-// TeamPairRequest is a pending or declined Pair request projected for owner or requester.
-type TeamPairRequest struct {
-	ID            string                `json:"id"`
-	AgentID       string                `json:"agent_id"`
-	AgentName     string                `json:"agent_name,omitempty"`
-	OwnerID       string                `json:"owner_id"`
-	RequesterID   string                `json:"requester_id"`
-	RequesterName string                `json:"requester_name,omitempty"`
-	Note          string                `json:"note,omitempty"`
-	Status        TeamPairRequestStatus `json:"status"`
-	CreatedAt     string                `json:"created_at,omitempty"`
-}
-
 // TeamBridgeEvent links a Team activity feed item to an AgentBridge message thread.
 type TeamBridgeEvent struct {
 	ThreadID string `json:"thread_id"`
@@ -521,22 +506,21 @@ type TeamLivePerson struct {
 // TeamLiveView is one Crew Team's live projection returned by Team monitor, Team tab,
 // workspace navigation, and desktop inventory.
 type TeamLiveView struct {
-	Work           *TeamMonitorWork  `json:"work,omitempty"`
-	Overview       *TeamOverview     `json:"overview,omitempty"`
-	ProjectID      string            `json:"project_id"`
-	LocalProjectID string            `json:"local_project_id,omitempty"`
-	Connection     string            `json:"connection,omitempty"`
-	Name           string            `json:"name"`
-	Needs          []*TeamNeed       `json:"needs,omitempty"`
-	PairRequests   []TeamPairRequest `json:"pair_requests,omitempty"`
-	ForkOffers     []TeamForkOffer   `json:"fork_offers,omitempty"`
-	Recent         *TeamFeedItem     `json:"recent,omitempty"`
-	Network        string            `json:"network,omitempty"`
-	NetworkID      string            `json:"network_id,omitempty"`
-	Agents         []TeamLiveAgent   `json:"agents"`
-	Idle           []TeamLiveAgent   `json:"idle"`
-	People         []TeamLivePerson  `json:"people"`
-	Summary        string            `json:"summary"`
+	Work           *TeamMonitorWork `json:"work,omitempty"`
+	Overview       *TeamOverview    `json:"overview,omitempty"`
+	ProjectID      string           `json:"project_id"`
+	LocalProjectID string           `json:"local_project_id,omitempty"`
+	Connection     string           `json:"connection,omitempty"`
+	Name           string           `json:"name"`
+	Needs          []*TeamNeed      `json:"needs,omitempty"`
+	ForkOffers     []TeamForkOffer  `json:"fork_offers,omitempty"`
+	Recent         *TeamFeedItem    `json:"recent,omitempty"`
+	Network        string           `json:"network,omitempty"`
+	NetworkID      string           `json:"network_id,omitempty"`
+	Agents         []TeamLiveAgent  `json:"agents"`
+	Idle           []TeamLiveAgent  `json:"idle"`
+	People         []TeamLivePerson `json:"people"`
+	Summary        string           `json:"summary"`
 }
 
 // TeamAdminPerson is one person on the server in the Team menu's Company tab (everyone sees it; owner, 2 Dec).
@@ -777,9 +761,10 @@ type TeamTabSetup struct {
 
 // TeamTabAgent is one agent row in TeamTabView.
 type TeamTabAgent struct {
-	ChatAccess  map[string]string `json:"chat_access,omitempty"`
-	ChatInvited bool              `json:"chat_invited,omitempty"`
-	Kind        string            `json:"kind,omitempty"`
+	// ChatInvited: this teammate's agent is shared with the viewer, so they read it, type in it and their agents may
+	// message it (#8197: sharing is pairing).
+	ChatInvited bool   `json:"chat_invited,omitempty"`
+	Kind        string `json:"kind,omitempty"`
 	TeamPanelRuntime
 	UserAvatarFields
 	SidebarMessagePreview
@@ -789,9 +774,10 @@ type TeamTabAgent struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail"`
 	InTeam bool   `json:"in_team"`
-	// Shared: people and their agents can message it (#8179); Team alone is read only. Set only with agent sharing on.
-	Shared bool `json:"shared,omitempty"`
-	// CanMessage: the viewer may message this teammate's agent (Shared with agent sharing on; In team otherwise).
+	// Audience is the agent's one sharing choice (#8197): only_me, chosen or whole_team; People are the chosen ones.
+	Audience TeamAudience         `json:"audience,omitempty"`
+	People   []TeamAudiencePerson `json:"people,omitempty"`
+	// CanMessage: the agent is shared with the viewer, so they and their agents may message it.
 	CanMessage          bool                   `json:"can_message,omitempty"`
 	CanChange           bool                   `json:"can_change"`
 	Fixed               string                 `json:"fixed,omitempty"`
@@ -822,7 +808,6 @@ type TeamTabAgent struct {
 	ChatPrivateLine     string                 `json:"chat_private_line,omitempty"`
 	CanPairWrite        bool                   `json:"can_pair_write,omitempty"`
 	Pair                *TeamPairState         `json:"pair,omitempty"`
-	PairRequest         *TeamPairRequest       `json:"pair_request,omitempty"`
 	PresenceCount       int                    `json:"presence_count,omitempty"`
 	WatchKey            string                 `json:"watch_key,omitempty"`
 	NeedsSetup          bool                   `json:"needs_setup,omitempty"`
@@ -906,7 +891,6 @@ type TeamTabView struct {
 	NewTeam         bool                      `json:"new_team,omitempty"`
 	Help            []TeamHelpLine            `json:"help"`
 	HelpAsk         string                    `json:"help_ask,omitempty"`
-	PairRequests    []TeamPairRequest         `json:"pair_requests,omitempty"`
 	Trackers        []TeamTracker             `json:"trackers,omitempty"`
 	PendingForks    []TeamPendingFork         `json:"pending_forks,omitempty"`
 	TeamPanel       *TeamPanelView            `json:"team_panel,omitempty"`
@@ -1039,7 +1023,9 @@ type CrewShareAsk struct {
 	Limits       string                     `json:"limits"`
 	NeedsSetup   bool                       `json:"needs_setup"`
 	ChangeAsk    string                     `json:"change_ask,omitempty"`
-	// FillAsk is sent into a Shared agent's own chat so it fills and saves its card itself (Redo; #8179).
+	// People are the chosen people when Share is chosen (#8197).
+	People []TeamAudiencePerson `json:"people,omitempty"`
+	// FillAsk is sent into a shared agent's own chat so it fills and saves its card itself (Redo; #8179).
 	FillAsk  string `json:"fill_ask,omitempty"`
 	CopyLine string `json:"copy_line,omitempty"`
 }
@@ -1136,7 +1122,7 @@ type TeamSchema struct {
 	AudiencePerson           TeamAudiencePerson       `json:"audience_person"`
 	Overlap                  TeamOverlap              `json:"overlap"`
 	PairState                TeamPairState            `json:"pair_state"`
-	PairRequest              TeamPairRequest          `json:"pair_request"`
+	Audience                 TeamAudience             `json:"audience"`
 	BridgeEvent              TeamBridgeEvent          `json:"bridge_event"`
 	FeedItem                 TeamFeedItem             `json:"feed_item"`
 	OverviewCounts           TeamOverviewCounts       `json:"overview_counts"`

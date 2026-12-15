@@ -23,7 +23,7 @@ export async function applyInviteShares(target: TeamTarget, agents: TeamTabAgent
   for (const agent of agents) {
     const team = ticked(agent)
     if (team === agent.in_team) continue
-    try { await teamRequest(target, '/agent-rule', 'POST', { agent_key: agent.key, share: team ? 'team' : 'only_me' }); applied++ }
+    try { await teamRequest(target, '/agent-rule', 'POST', { agent_key: agent.key, share: team ? 'whole_team' : 'only_me' }); applied++ }
     catch (cause) { failure = failure || `${agent.name}: ${teamFailure(cause).message}` }
   }
   const unticked = agents.filter(agent => !ticked(agent)).length

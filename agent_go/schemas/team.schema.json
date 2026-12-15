@@ -330,6 +330,12 @@
         "on": {
           "type": "boolean"
         },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
         "purpose": {
           "type": "string"
         },
@@ -939,6 +945,15 @@
       ],
       "type": "object"
     },
+    "TeamAudience": {
+      "enum": [
+        "only_me",
+        "chosen",
+        "whole_team"
+      ],
+      "title": "TeamAudience",
+      "type": "string"
+    },
     "TeamAudiencePerson": {
       "additionalProperties": false,
       "properties": {
@@ -1374,12 +1389,6 @@
         },
         "overview": {
           "$ref": "#/$defs/TeamOverview"
-        },
-        "pair_requests": {
-          "items": {
-            "$ref": "#/$defs/TeamPairRequest"
-          },
-          "type": "array"
         },
         "people": {
           "items": {
@@ -1971,54 +1980,6 @@
       ],
       "type": "object"
     },
-    "TeamPairRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "agent_id": {
-          "type": "string"
-        },
-        "agent_name": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "note": {
-          "type": "string"
-        },
-        "owner_id": {
-          "type": "string"
-        },
-        "requester_id": {
-          "type": "string"
-        },
-        "requester_name": {
-          "type": "string"
-        },
-        "status": {
-          "$ref": "#/$defs/TeamPairRequestStatus"
-        }
-      },
-      "required": [
-        "id",
-        "agent_id",
-        "owner_id",
-        "requester_id",
-        "status"
-      ],
-      "type": "object"
-    },
-    "TeamPairRequestStatus": {
-      "enum": [
-        "pending",
-        "declined"
-      ],
-      "title": "TeamPairRequestStatus",
-      "type": "string"
-    },
     "TeamPairScope": {
       "enum": [
         "chosen",
@@ -2586,6 +2547,9 @@
         "address": {
           "type": "string"
         },
+        "audience": {
+          "$ref": "#/$defs/TeamAudience"
+        },
         "avatar_color": {
           "type": "string"
         },
@@ -2612,12 +2576,6 @@
         },
         "can_set_purpose": {
           "type": "boolean"
-        },
-        "chat_access": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
         },
         "chat_invited": {
           "type": "boolean"
@@ -2730,8 +2688,11 @@
         "pair": {
           "$ref": "#/$defs/TeamPairState"
         },
-        "pair_request": {
-          "$ref": "#/$defs/TeamPairRequest"
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
         },
         "place": {
           "$ref": "#/$defs/SidebarProjectLocation"
@@ -2756,9 +2717,6 @@
         },
         "setup": {
           "$ref": "#/$defs/TeamTabSetup"
-        },
-        "shared": {
-          "type": "boolean"
         },
         "status_label": {
           "type": "string"
@@ -3124,12 +3082,6 @@
           },
           "type": "array"
         },
-        "pair_requests": {
-          "items": {
-            "$ref": "#/$defs/TeamPairRequest"
-          },
-          "type": "array"
-        },
         "panel_kind": {
           "type": "string"
         },
@@ -3235,6 +3187,9 @@
     },
     "agent_when_offline": {
       "$ref": "#/$defs/TeamAgentWhenOffline"
+    },
+    "audience": {
+      "$ref": "#/$defs/TeamAudience"
     },
     "audience_person": {
       "$ref": "#/$defs/TeamAudiencePerson"
@@ -3356,9 +3311,6 @@
     "pair_queued_message": {
       "$ref": "#/$defs/PairQueuedMessage"
     },
-    "pair_request": {
-      "$ref": "#/$defs/TeamPairRequest"
-    },
     "pair_state": {
       "$ref": "#/$defs/TeamPairState"
     },
@@ -3419,7 +3371,7 @@
     "audience_person",
     "overlap",
     "pair_state",
-    "pair_request",
+    "audience",
     "bridge_event",
     "feed_item",
     "overview_counts",

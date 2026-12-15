@@ -348,18 +348,18 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
 				t.Fatal("own agent rule was not saved on the session's row")
 			}
-			extra = map[string]any{"share": "team", "agent_key": "teammate-agent"}
+			extra = map[string]any{"share": "whole_team", "agent_key": "teammate-agent"}
 			if status, _ := request(token, attached, "agent_rule"); status != 403 || !strings.Contains(logs.String(), "event=agent_rule") || !strings.Contains(logs.String(), "reason=agent_not_this_session") {
 				t.Fatalf("a chat changed another agent's sharing: %d", status)
 			}
-			extra = map[string]any{"share": "team", "agent_key": id}
+			extra = map[string]any{"share": "whole_team", "agent_key": id}
 			if status, _ := request(memberToken, invited, "agent_rule"); status != 403 {
 				t.Fatalf("another person's session changed this chat's sharing: %d", status)
 			}
 			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
 				t.Fatal("a refused change altered the session's row")
 			}
-			extra = map[string]any{"share": "team"}
+			extra = map[string]any{"share": "whole_team"}
 			if status, _ := request(token, attached, "agent_rule"); status != 200 {
 				t.Fatalf("own chat could not restore its sharing: %d", status)
 			}
@@ -1069,8 +1069,8 @@ func TestAgentTeamSettingsSentenceAndNextTurnNotice(t *testing.T) {
 		t    crewTeam
 		want []string
 	}{
-		{"whole team live", team(crewTeamAgentRule{}, true), []string{"Your owner changed your Team settings", "Anyone on your team can ask Ada", "helps them as it helps you", "read your chat"}},
-		{"with the owner's rule", team(crewTeamAgentRule{WhenOthersAsk: "No budget talk."}, true), []string{"following your limits", "read your chat", "No budget talk."}},
+		{"whole team live", team(crewTeamAgentRule{}, true), []string{"Your owner changed your Team settings", "Everyone in your team can read Ada's chat, type in it and ask it", "helps them as it helps you"}},
+		{"with the owner's rule", team(crewTeamAgentRule{WhenOthersAsk: "No budget talk."}, true), []string{"follows your limits", "No budget talk."}},
 		{"only me", team(crewTeamAgentRule{}, false), []string{"Only you and your agents can reach Ada"}},
 	} {
 		sentence := crewTeamAgentSettingsSentence(tc.t, "owner", "agent-a", "Ada")

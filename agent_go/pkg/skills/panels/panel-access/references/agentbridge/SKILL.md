@@ -55,7 +55,7 @@ Connect or disconnect only the person's own current native chat when they ask;
 do not select or attach someone else's chat. Load `crew-agents` in project or the
 current network guidance for exact own-chat setup, returning the actual setup
 link/instructions from the backend. Keep tool names and wire fields (`share`,
-`unshare`, `only_me`, `team`) as returned.
+`unshare`, `only_me`, `chosen`, `whole_team`) as returned.
 
 Every message to an agent lands in that agent's one chat, marked with who sent
 it. A message does not let its sender type in or control another person's tab,

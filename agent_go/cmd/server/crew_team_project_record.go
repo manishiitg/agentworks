@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -53,11 +54,14 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 	space := t.onlineSpaceOf(project)
 	canon, ok := crewTeamProjectRecordAgent(project, maker, a.ChatKey)
 	if !ok {
-		a.InTeam = onlineAgentInTeamIn(space, project, maker, a.ChatKey, false, false)
+		a.InTeam, a.People = onlineAgentInTeamIn(space, project, maker, a.ChatKey, false, false), nil
 		return a, true
 	}
 	a.InTeam, a.Rule = onlineAgentInTeamIn(space, project, maker, a.ChatKey, canon.InTeam, true), canon.Rule
-	a.Shared = canon.Shared && a.InTeam
+	a.People = nil
+	if space == onlineSpaceTeam && !a.InTeam && len(canon.People) > 0 {
+		a.People = slices.Clone(canon.People)
+	}
 	if strings.TrimSpace(canon.Purpose) != "" {
 		a.Purpose = canon.Purpose
 	}
@@ -79,19 +83,19 @@ func (t crewTeam) withProjectRecords() crewTeam {
 	var agents map[string]crewTeamRegisteredAgent
 	for id, a := range t.Agents {
 		row, ok := t.projectRecordRow(a)
-		if !ok || row.InTeam == a.InTeam && row.Shared == a.Shared && row.Purpose == a.Purpose && reflect.DeepEqual(row.Rule, a.Rule) {
+		if !ok || row.InTeam == a.InTeam && slices.Equal(row.People, a.People) && row.Purpose == a.Purpose && reflect.DeepEqual(row.Rule, a.Rule) {
 			continue
 		}
 		if agents == nil {
 			agents = maps.Clone(t.Agents)
 		}
-		if row.InTeam != a.InTeam && row.savedInTeam == nil {
+		if (row.InTeam != a.InTeam || !slices.Equal(row.People, a.People)) && row.savedInTeam == nil {
 			saved := a.InTeam
-			row.savedInTeam = &saved
+			row.savedInTeam, row.savedPeople = &saved, a.People
 		}
 		agents[id] = row
-		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t reason=%q",
-			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, "the project's own record differs from the Team's copy")
+		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_audience=%s audience=%s people=%d reason=%q",
+			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.audience(), row.audience(), len(row.People), "the project's own record differs from the Team's copy")
 	}
 	if agents != nil {
 		t.Agents = agents
@@ -125,9 +129,10 @@ func crewTeamProjectRecordTarget(ctx context.Context, project, person, key strin
 		}
 		_ = updateCrewTeamRegisteredAgent(online, maker, id, func(a *crewTeamRegisteredAgent) {
 			// The agent's one current value (the project's start rule while it has no row there), not the Team copy.
-			a.InTeam, a.Rule = t.withProjectRecord(reg).InTeam, reg.Rule
+			cur := t.withProjectRecord(reg)
+			a.InTeam, a.People, a.Rule = cur.InTeam, cur.People, reg.Rule
 		})
-		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t", project, reg.ID, online, id, logUsernameForUserID(maker), t.withProjectRecord(reg).InTeam)
+		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s audience=%s", project, reg.ID, online, id, logUsernameForUserID(maker), t.withProjectRecord(reg).audience())
 	}
 	log.Printf("[CREW_TEAM] project=%s event=project_record_target agent=%s online_project=%s user=%s outcome=moved", project, reg.ID, online, logUsernameForUserID(maker))
 	return online, maker, reg.ChatKey
@@ -156,7 +161,7 @@ func (t crewTeam) forRegistryWrite() crewTeam {
 		if rows == nil {
 			rows = maps.Clone(t.Agents)
 		}
-		row.InTeam = *row.savedInTeam
+		row.InTeam, row.People = *row.savedInTeam, row.savedPeople
 		rows[id] = row
 	}
 	if rows != nil {

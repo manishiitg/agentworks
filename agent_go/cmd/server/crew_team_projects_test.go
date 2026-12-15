@@ -378,19 +378,16 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 		t.Fatalf("expected private agent refusal, got %v", err)
 	}
 	// Sharing it is saved once, on the online project's own record (PLAT-746-2191), not on the Team's copy.
-	// #8018: continue into Team, then start a chosen Pair from the linked Mac.
-	// Make the copy say Team too, as on creation. Check both records after the Pair write.
+	// #8018: continue into Team from the linked Mac.
+	// Make the copy say Team too, as on creation. Check both records after an unrelated write.
 	copyRow := withOwn.Agents[ownID]
 	copyRow.InTeam = true
 	withOwn.Agents[ownID] = copyRow
 	if err := writeCrewTeamAgentFixture(withOwn); err != nil {
 		t.Fatal(err)
 	}
-	// #8024: without the project registration a read projects false. Neither
-	// Pair nor a whole-record write (e.g. a purpose edit) should persist it.
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}); err != nil {
-		t.Fatal(err)
-	}
+	// #8024: without the project registration a read projects false. A whole-record write (e.g. a purpose edit)
+	// must not persist it.
 	if err := updateCrewTeamRegisteredAgent("mac", annMade, ownID, func(a *crewTeamRegisteredAgent) { a.Purpose = "Test" }); err != nil {
 		t.Fatal(err)
 	}
@@ -398,22 +395,16 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if err != nil || !unregistered.Agents[ownID].InTeam || unregistered.withProjectRecord(unregistered.Agents[ownID]).InTeam {
 		t.Fatal("unrelated save overwrote the linked copy or exposed an unregistered chat")
 	}
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "stop_chat", "", nil); err != nil {
-		t.Fatal(err)
-	}
 	if !registerContinuedAgent(t.Context(), "srv", "ann", sender.ChatKey, "Helper", onlineSpaceTeam) {
 		t.Fatal("continued agent missing from the online project")
 	}
-	if _, _, pair, err := setCrewTeamPairSession(t.Context(), "mac", "ann", ownID, "participate", "chosen", []string{"owner"}); err != nil || pair == nil {
-		t.Fatalf("starting Pair on continued agent: pair=%v err=%v", pair != nil, err)
-	}
 	raw, err := readCrewTeamRecord("mac")
 	if err != nil || !raw.Agents[ownID].InTeam || !raw.pairAllows(ownID, "owner", time.Now().UTC()) {
-		t.Fatalf("Pair did not preserve the linked copy: %v", err)
+		t.Fatalf("the continued agent is not shared with the Team's people through its linked copy: %v", err)
 	}
 	canonical, registered := crewTeamProjectRecordAgent("srv", "ann", sender.ChatKey)
 	if !registered || !canonical.InTeam || !raw.withProjectRecord(raw.Agents[ownID]).InTeam {
-		t.Fatal("Pair lost the continued agent's Team visibility")
+		t.Fatal("the continued agent lost its Whole Team sharing")
 	}
 	joined, _, endpoint, err = api.agentTeamOfCaller(t.Context(), "ann", caller)
 	if got, ok := agentTeamAskerRow(joined, endpoint); err != nil || !ok || got.ID != ownID || endpoint.TeamAgentID != ownID || endpoint.TeamProjectID != "mac" {
@@ -476,14 +467,17 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	// 26 Nov regression: the maker's Only me / Whole Team change was refused (agent_not_yours) because the saved
 	// change checked the row owner (project:<id>/<maker>) as an account; it is checked as the maker.
 	ctx := context.Background()
-	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, false); err != nil {
-		t.Fatalf("asking for the value an older online agent already has (Private, waiting to move) failed: %v", err)
+	if err := setCrewTeamAgentAudience(ctx, "mac", made, id, crewTeamAudienceOnlyMe, nil); err != nil {
+		t.Fatalf("asking for the value an older online agent already has (Only me) failed: %v", err)
 	}
-	// #7878 (owner, 14 Dec): an online project with a Team is a Team project; its agents have no Team / Private
-	// switch, from the Team or the project.
+	// #8197 (owner, 15 Dec, replacing #7878): an online project with a Team is a Team project; each of its agents has
+	// its own choice, so sharing is never refused by the own-space rule there.
 	var spaceRule errOnlineSpaceRule
-	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, true); !errors.As(err, &spaceRule) {
-		t.Fatalf("an online agent was switched to Team by hand: %v", err)
+	if err := setCrewTeamAgentAudience(ctx, "mac", made, id, crewTeamAudienceWholeTeam, nil); errors.As(err, &spaceRule) {
+		t.Fatalf("an online agent in a Team project could not be shared: %v", err)
+	}
+	if err := setCrewTeamAgentAudience(ctx, "mac", made, id, crewTeamAudienceOnlyMe, nil); err != nil {
+		t.Fatalf("an online agent could not go back to Only me: %v", err)
 	}
 	purpose, limits, cleared := "Builds the app", "Answer questions only.", ""
 	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, Purpose: &purpose, WhenOthersAsk: &limits}); err != nil {
@@ -501,23 +495,9 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	// Live 2 Dec: a teammate's Pair request on an online agent reached no one, as its maker (bob) is not in the Team.
-	// The maker sees it in their project and answers it on the Team; nobody else can.
-	if _, _, _, err := mutateCrewTeamPairRequest(ctx, "mac", "ann", crewPairRequestInput{Action: "request", AgentID: id}); err != nil {
-		t.Fatalf("a teammate's Pair request on the online agent: %v", err)
-	}
-	reqs := crewJoinedPairRequestsForMaker("srv", "bob", crewTeam{}, time.Now().UTC())
-	if len(reqs) != 1 || reqs[0].AgentID != id {
-		t.Fatalf("the maker's project shows %d Pair requests, want the teammate's one", len(reqs))
-	}
-	if _, ok := crewJoinedTeamWithPairRequest("srv", "carl", reqs[0].ID); ok {
-		t.Fatal("someone who did not make the agent answered its Pair request")
-	}
-	if _, _, _, err := mutateCrewTeamPairRequest(ctx, "srv", "bob", crewPairRequestInput{Action: "approve", RequestID: reqs[0].ID}); err != nil {
-		t.Fatalf("the maker could not approve from their project: %v", err)
-	}
+	// The project's own record decides (#8197): Whole Team there lets the Team's people work in it.
 	if saved, err := readCrewTeam("mac"); err != nil || !saved.pairAllows(id, "ann", time.Now().UTC()) {
-		t.Fatalf("approving did not start Pair for the teammate on the Team: err=%v", err)
+		t.Fatalf("a Whole Team online agent was not shared with the teammate on the Team: err=%v", err)
 	}
 	// #4087: a Team member's own ask to an agent of an online project the Team uses is their User turn there (not Run);
 	// outsiders and Run turns stay Run.

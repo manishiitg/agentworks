@@ -61,12 +61,21 @@ func (t crewTeam) agentInTeam(person, key string) bool {
 }
 
 // seesAgent: the viewer may see, watch and hear about this person's agent. Their own always; someone else's only
-// while both are in the Team (Team on) and the agent is In team.
+// while both are in the Team (Team on) and the agent is shared with the viewer (Whole Team or chosen, #8197).
 func (t crewTeam) seesAgent(viewer, person, key string) bool {
 	if viewer == "" || person == "" {
 		return false
 	}
-	return viewer == person || t.member(viewer) && t.member(person) && t.agentInTeam(person, key)
+	if viewer == person {
+		return true
+	}
+	if !t.member(viewer) || !t.member(person) {
+		return false
+	}
+	if a, ok := t.registeredAgent(person, key); ok && a.sharedWith(viewer) {
+		return true
+	}
+	return t.agentInTeam(person, key)
 }
 
 // crewAgentInTeam is the same answer for a server agent by its chat key, from the Crew's Team record. A Crew with no
@@ -282,11 +291,13 @@ func crewTeamOwnAgentMatch(project string, row crewTeamAgent, key string, main, 
 	return ""
 }
 
-// setCrewTeamAgentChoice saves the person's own Team / Private for one of their Mac Team agents (an online agent's
-// project decides it, #7878). Only the agent's own person
-// chooses (owner, 5 Nov: Only me is per person); a server agent must be one of their chats in this Crew. A person may
-// have no shared agent at all (owner, 26 Nov). Purpose helps discovery, not admission.
-func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, inTeam bool) error {
+// setCrewTeamAgentAudience saves who works in one of the person's own agents' chat (#8197): only_me, chosen (people)
+// or whole_team. Only the agent's own person chooses. An online agent's choice is saved on its project's own record
+// (crewTeamProjectRecordTarget); in a project with only its owner there is nobody to share it with.
+func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audience string, people []string) error {
+	if audience != crewTeamAudienceOnlyMe && audience != crewTeamAudienceChosen && audience != crewTeamAudienceWholeTeam {
+		return errCrewShareUnknown
+	}
 	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
 	dir, err := crewTeamDir(project)
 	if err != nil {
@@ -305,38 +316,30 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 	if err != nil {
 		return err
 	}
-	// An online agent has no switch: its project decides (#7878), also on a Team's copy of it. Asking for what it
-	// already is changes nothing.
-	reg, ok := t.Agents[stored]
-	if !ok {
-		if fresh, e := readCrewTeamRecord(project); e == nil {
-			reg, ok = fresh.Agents[stored]
+	if audience != crewTeamAudienceOnlyMe && onlineProjectSpace(project) == onlineSpaceMine {
+		log.Printf("[CREW_TEAM] event=agent_access project=%s agent=%s viewer=%s what=share audience=%s outcome=refused reason=own_space", project, stored, logUsernameForUserID(person), audience)
+		return errOnlineSpaceRule{space: onlineSpaceMine}
+	}
+	chosen := []string(nil)
+	if audience == crewTeamAudienceChosen {
+		if chosen, err = sanitizePairPeople(t, person, people); err != nil {
+			return err
+		}
+		if len(chosen) == 0 {
+			audience = crewTeamAudienceOnlyMe
 		}
 	}
-	space, now := onlineProjectSpace(project), false
-	if online, isProject := crewTeamMemberProjectID(person); isProject && online != project {
-		space, now = t.onlineSpaceOf(online), t.withProjectRecord(reg).InTeam
-	} else if space != "" {
-		now = onlineAgentInTeam(project, person, reg.ChatKey, reg.InTeam, ok)
+	if a, ok := t.Agents[stored]; ok && a.Kind == "terminal" && audience == crewTeamAudienceChosen {
+		return errCrewPairTerminal
 	}
-	if space != "" {
-		if now == inTeam {
-			return nil
-		}
-		log.Printf("[ONLINE_SPACE] event=refused project=%s actor=%s agent=%s space=%s in_team=%t reason=online_space_rule", project, logUsernameForUserID(person), stored, space, inTeam)
-		return errOnlineSpaceRule{space: space}
-	}
-	was := t.agentInTeam(person, stored)
-	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) {
-		a.InTeam = inTeam
-		a.Shared = a.Shared && inTeam // Private is never Shared (#8179)
-	}); err != nil {
+	was := t.withProjectRecord(t.Agents[stored]).audience()
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.setAudience(audience, chosen) }); err != nil {
 		return err
 	}
-	if was != inTeam {
+	if was != audience {
 		defer noteCrewTeamAgentChanged(project, person, stored)
 	}
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
-	log.Printf("[CREW_TEAM] project=%s event=agent_visibility user=%s agent=%s in_team=%t revision=%d", project, logUsernameForUserID(person), stored, inTeam, t.Revision)
+	log.Printf("[CREW_TEAM] project=%s event=agent_audience user=%s agent=%s from=%s audience=%s people=%d revision=%d", project, logUsernameForUserID(person), stored, was, audience, len(chosen), t.Revision)
 	return nil
 }
