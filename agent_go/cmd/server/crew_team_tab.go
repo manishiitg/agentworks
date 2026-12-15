@@ -508,6 +508,9 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 					row.WatchKey = crewMacTabRow(t.ProjectID, crewMacTeamTab{Person: p.UserID, Tab: macDefaultTab}).ConversationKey
 				}
 			}
+			if !mine && row.OnlineProject != "" {
+				logOnChange("team_online_pair_row|"+t.ProjectID+"|"+viewer+"|"+a.ID, "[CREW_TEAM] project=%s event=online_pair_row viewer=%s agent=%s chat_invited=%t can_pair_write=%t shared=%t", t.ProjectID, viewer, a.ID, row.ChatInvited, row.CanPairWrite, shared.Shared)
+			}
 			row.Purpose, row.CanSetPurpose = a.Purpose, mine
 			row.Examples = a.Examples
 			row.Setup = setups.setup(t, a, p.UserID, viewer, row.InTeam)

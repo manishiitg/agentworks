@@ -19,7 +19,7 @@ type ContinueOnlinePlan = {
   also?: { id: string; label: string; source: string; kind: 'env' | 'file' | 'shell'; names?: string[]; by?: string; why?: string; dropped?: boolean; problem?: string }[]
   id?: string; status?: 'proposed' | 'moving' | 'moved' | 'failed'; note?: string
   steps?: { text: string; state: 'running' | 'done' | 'failed' }[]
-  done?: { project: string; project_name: string; agent: string; chat_id: string; reply?: string; still_working?: boolean; follow_up?: string }
+  done?: { project: string; project_name: string; agent: string; chat_id: string; reply?: string; still_working?: boolean; follow_up?: string; setup_state?: 'pending' | 'checking' | 'ready' | 'missing' }
 }
 
 /** After a server is chosen, this chat's agent reviews code's plan and
@@ -107,20 +107,29 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     return () => window.clearTimeout(timer)
   }, [preparing, streaming])
   useEffect(() => { setEditing(false); setSend({}) }, [plan?.id])
-  // Use the exact initiating tab's normal queue, not its unsent composer draft.
-  const follow = useCallback((id: string, message: string) => {
-    const store = useChatStore.getState()
-    if (!store.chatTabs[tabId] || followed.current === id) return
-    followed.current = id
-    const queue = store.getTabConfig(tabId)?.queuedMessages || []
-    store.setTabConfig(tabId, { queuedMessages: [...queue, message] })
-  }, [tabId])
+  // A re-mounted card can finish dispatching a move started in another view.
+  // The Mac owns the single claim. Never infer readiness from a successful upload.
   useEffect(() => {
-    const followUp = plan?.done?.follow_up
-    const id = plan?.id || ''
-    if (!followUp || !id || startedHere.current !== id || followed.current === id) return
-    follow(id, followUp)
-  }, [plan?.done?.follow_up, plan?.id, follow])
+    const id = plan?.id
+    const done = plan?.done
+    if (!id || !done?.follow_up || followed.current === id || !useChatStore.getState().chatTabs[tabId]) return
+    const enqueue = (message: string) => {
+      const store = useChatStore.getState()
+      if (!message || !store.chatTabs[tabId]) return
+      const queue = store.getTabConfig(tabId)?.queuedMessages || []
+      store.setTabConfig(tabId, { queuedMessages: [...queue, message] })
+    }
+    if (!done.setup_state && startedHere.current === id) {
+      // A running Mac backend may predate setup reporting.
+      followed.current = id
+      enqueue(done.follow_up)
+    } else if (done.setup_state === 'pending') {
+      followed.current = id
+      void teamRequest<{message: string}>({ project }, '/continue-online/card', 'POST', { key: chatKey, id, action: 'claim_check' })
+        .then(result => { enqueue(result.message); void load() })
+        .catch(() => { followed.current = ''; setError('Could not confirm the setup check.') })
+    }
+  }, [plan?.done, plan?.id, project, chatKey, tabId, load])
   const onlineChat = !plan?.machine && plan?.status === 'moved' && plan.done?.project && plan.done.chat_id
     ? plan.done : undefined
   const onlineKey = onlineChat ? onlineChat.project + ':chat:' + onlineChat.chat_id : ''
@@ -265,7 +274,10 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
                 window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
               }
             }}>Open the online chat</button>}
-          {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => follow(plan.id || '', plan.done!.follow_up!)}>Check setup in this chat</button></>}
+          {plan.done.setup_state && <span role="status" className="mt-1 block font-medium">
+            {plan.done.setup_state === 'ready' ? 'Setup ready' : plan.done.setup_state === 'missing'
+              ? 'Setup incomplete — see the missing items in this chat.' : 'Checking setup…'}
+          </span>}
         </p>}
       </div>
       {!minimized && error && <p role="alert" className="max-h-16 shrink-0 overflow-auto px-3 pb-2 text-destructive">{error}</p>}
