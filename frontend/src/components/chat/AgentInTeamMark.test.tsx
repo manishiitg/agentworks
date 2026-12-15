@@ -20,12 +20,12 @@ describe('AgentInTeamMark and describeAgentShare', () => {
     expect(describeAgentShare({ inTeam: false })).toBeNull()
     expect(agentTeamShareFromRow({ mine: true, in_team: false })).toBeUndefined()
     expect(agentTeamShareFromRow({ mine: true, audience: 'only_me' })).toBeUndefined()
-    expect(agentTeamShareFromRow({ mine: true, audience: 'chosen' })).toEqual({ inTeam: true, audience: 'chosen' })
+    expect(agentTeamShareFromRow({ mine: true, audience: 'chosen', people: [{ name: 'Ben' }] })).toEqual({ inTeam: true, audience: 'chosen', people: ['Ben'] })
     expect(describeAgentShare({ inTeam: true, audience: 'chosen' })?.headerLabel).toBe('Shared')
     expect(describeAgentShare({ inTeam: true, audience: 'whole_team' })).toEqual({
       headerLabel: 'Whole Team',
       shortLabel: 'Whole Team',
-      tooltip: 'Whole Team: everyone in the Team works in this chat with you',
+      tooltip: 'Shared with the whole Team',
       tone: 'team-visible',
       hidden: false,
     })
@@ -37,7 +37,7 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       expect(host.innerHTML).toBe('')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Whole Team: everyone in the Team works in this chat with you')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Shared with the whole Team')
     } finally {
       await act(async () => root.unmount())
     }
