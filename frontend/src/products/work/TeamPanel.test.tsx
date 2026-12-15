@@ -113,7 +113,7 @@ it('shows the server offline line without changing the ask identity',async()=>{
 // #2801: selecting a current person is a local view, never a new audience or direct Send.
 it('shows a selected person in place, working first and idle dimmed, and clears across scope or removal',async()=>{
  const selected={user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false}
- // #8179: their Shared agents first; the rest (an auto-joined chat here) behind one "Show N more" line.
+ // #8179: only their Shared agents are listed; a Team agent (an auto-joined chat here) is not.
  const rows=[{...agents[3],person:'Colleague',person_id:'person-1'}, {...agents[1],name:'worktracker'}, {...agents[1],id:'auto',name:'claude-auto-joined',shared:false}]
  const select=vi.fn()
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={rows} onAsk={ask} onNavigate={navigate}/>))
@@ -123,13 +123,11 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  expect(buttons[0].querySelector('.font-medium')?.classList.contains('flex-1')).toBe(true)
  expect(buttons[1].classList.contains('opacity-65')).toBe(true)
  expect(list.querySelector('input[type=search]')).toBeTruthy()
- expect(list.querySelectorAll('button')).toHaveLength(4) // Back, two compact rows and Show 1 more; an agent row opens its chat or ask.
+ expect(list.querySelectorAll('button')).toHaveLength(3) // Back and two compact rows; an agent row opens its chat or ask.
  expect(list.textContent).not.toContain('claude-auto-joined')
- await click('Show 1 more')
- expect(host.querySelector('[aria-label="Colleague\'s agents"]')!.textContent).toContain('claude-auto-joined')
  expect(list.textContent).not.toContain('To talk to')
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={[]} onAsk={ask} onNavigate={navigate}/>))
- expect(host.textContent).toContain("Colleague hasn't added an agent to this Team yet.")
+ expect(host.textContent).toContain("Colleague hasn't shared an agent yet.")
  expect(host.querySelector('button[aria-label^="Open"]')).toBeNull()
  await click('Back to people');expect(select).toHaveBeenCalledWith(undefined)
  await act(async()=>root.render(<TeamPanel scope="new-account" people={[]} selectedPerson="person-1" agents={[]} onAsk={ask} onNavigate={navigate}/>))
