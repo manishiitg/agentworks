@@ -182,12 +182,12 @@ func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, 
 		return
 	}
 	path := claudeAILinkStatePath(sessionID)
-	optedIn := claudeAILinkOptedIn(sessionID)
-
-	enabled, reason := claudeAILinkDecision(featureflags.On(claudeAILinkFlag), IsLocalMode() && !IsMultiUserMode(), personUser, account, optedIn)
-	if enabled && path == "" {
-		enabled, reason = false, "no_state_dir"
+	flagOn := featureflags.On(claudeAILinkFlag)
+	var stored *StoredProviderKeys
+	if flagOn && account == nil {
+		stored, _ = LoadProviderKeys(context.Background())
 	}
+	enabled, reason := claudeAILinkDecision(flagOn, claudeAILinkAccountView(personUser, account, stored), IsLocalMode(), IsMultiUserMode(), claudeAILinkOptedIn(sessionID), path != "")
 	event := "disabled"
 	if enabled {
 		event = "enabled"
@@ -206,29 +206,41 @@ func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, 
 	}
 }
 
-// claudeAILinkDecision: off by default; on only when the person opted this chat in ("Show on claude.ai") on a Mac app
-// chat running on their own claude.ai subscription login (owner decision 2026-12-15 12:37 IST, #8241).
-func claudeAILinkDecision(flagOn, personalMac bool, personUser string, account *storedProviderConnection, optedIn bool) (bool, string) {
+// claudeAILinkDecision is the one rule for whether a chat links to claude.ai (#8241): the account rule the chip and
+// the account views use (claudeAILinkEligibility), then the chat's own opt-in ("Show on claude.ai", off by default;
+// owner decision 2026-12-15 12:37 IST) and a folder to save its link state.
+func claudeAILinkDecision(flagOn bool, account providerAccountView, localHost, multiUser, optedIn, stateDir bool) (bool, string) {
 	if !flagOn {
 		return false, "flag_off"
 	}
-	if !personalMac {
-		return false, "not_mac"
-	}
-	if account != nil && strings.TrimSpace(account.ViaConnection) != "" {
-		return false, "proxy"
-	}
-	if account != nil && account.AuthMethod == "api_key" {
-		return false, "api_key"
-	}
-	own, _ := claudeChatOnOwnLogin(personUser, account, personalMac)
-	if !own {
-		return false, "shared_org"
+	if ok, why := claudeAILinkEligibility(account, localHost, multiUser); !ok {
+		return false, why
 	}
 	if !optedIn {
 		return false, "default_off"
 	}
+	if !stateDir {
+		return false, "no_state_dir"
+	}
 	return true, "opt_in"
+}
+
+// claudeAILinkAccountView is the account a chat runs on, as the eligibility rule reads it: a saved account, or the
+// Mac's own Claude login when there is none (stored tells whether that login is a saved key).
+func claudeAILinkAccountView(personUser string, account *storedProviderConnection, stored *StoredProviderKeys) providerAccountView {
+	if account == nil {
+		kind, _ := serverAccountSource("claude-code", stored)
+		return providerAccountView{
+			ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global", AuthMethod: "server"},
+			Kind:               kind,
+			Relation:           "server",
+		}
+	}
+	relation := "shared_with_you"
+	if account.OwnerUserID != "" && account.OwnerUserID == personUser {
+		relation = "own"
+	}
+	return providerAccountView{ProviderConnection: account.ProviderConnection, Kind: "user", Relation: relation}
 }
 
 type claudeAILinkStatusView struct {
@@ -258,17 +270,10 @@ func (api *StreamingAPI) claudeAILinkNativeStatus(sessionID string) (claudeAILin
 }
 
 func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, userID, accountID string) (bool, string) {
-	localHost := IsLocalMode()
-	multiUser := IsMultiUserMode()
 	accountID = strings.TrimSpace(accountID)
 	if accountID == "" || accountID == "global:claude-code" {
 		stored, _ := LoadProviderKeys(ctx)
-		kind, _ := serverAccountSource("claude-code", stored)
-		return claudeAILinkEligibility(providerAccountView{
-			ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global", AuthMethod: "server"},
-			Kind:               kind,
-			Relation:           "server",
-		}, localHost, multiUser)
+		return claudeAILinkEligibility(claudeAILinkAccountView(userID, nil, stored), IsLocalMode(), IsMultiUserMode())
 	}
 	providerConnectionsMu.Lock()
 	records, err := loadProviderConnections(ctx)
@@ -276,19 +281,10 @@ func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, use
 	if err != nil {
 		return false, "load_failed"
 	}
-	for _, rec := range records {
-		if rec.ID != accountID {
-			continue
+	for i := range records {
+		if records[i].ID == accountID {
+			return claudeAILinkEligibility(claudeAILinkAccountView(userID, &records[i], nil), IsLocalMode(), IsMultiUserMode())
 		}
-		relation := "shared"
-		if rec.OwnerUserID == userID {
-			relation = "own"
-		}
-		return claudeAILinkEligibility(providerAccountView{
-			ProviderConnection: rec.ProviderConnection,
-			Kind:               "user",
-			Relation:           relation,
-		}, localHost, multiUser)
 	}
 	return false, "account_not_found"
 }
