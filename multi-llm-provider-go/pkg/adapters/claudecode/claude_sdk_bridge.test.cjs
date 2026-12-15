@@ -988,3 +988,23 @@ test('#8241 claude.ai link: closing an idle warm chat passes chat_idle and logs 
   assert.deepEqual(sent.find(message => message.type === 'close'), { type: 'close', reason: 'chat_idle' });
   assert.deepEqual(logs.find(record => record.event === 'closed'), { event: 'closed', reason: 'chat_idle' });
 });
+
+test('#8241 claude.ai link: outbound user messages strip AgentWorks session framing and keep images', () => {
+  const { claudeAIOutbound, sanitizeClaudeAIUserText } = require('./claude_sdk_bridge.cjs');
+  const wrapped = '[AGENTWORKS SESSION]\nWhere the files in this message are on this computer.\n- "a" is at "/b"\n[/AGENTWORKS SESSION]\n\n[USER MESSAGE]\nPlease check the header\n\n📁 Files in context: Crew/x/uploads/a.png\n\n⚙️ Turn context: Current local time: Tuesday\nTeam update: foo';
+  assert.equal(sanitizeClaudeAIUserText(wrapped), 'Please check the header');
+  const imgBlock = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'abc' } };
+  const out = claudeAIOutbound({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [imgBlock, { type: 'text', text: wrapped }] },
+  });
+  assert.deepEqual(out.message.content, [imgBlock, { type: 'text', text: 'Please check the header' }]);
+  // Wrapper-only text with an image keeps the image and drops the empty wrapper text block.
+  const imgOnly = claudeAIOutbound({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [imgBlock, { type: 'text', text: '[AGENTWORKS SESSION]\nfoo\n[/AGENTWORKS SESSION]\n\n⚙️ Turn context: now' }] },
+  });
+  assert.deepEqual(imgOnly.message.content, [imgBlock]);
+});

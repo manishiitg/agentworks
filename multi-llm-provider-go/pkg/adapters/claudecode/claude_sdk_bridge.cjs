@@ -460,13 +460,45 @@ function claudeAIPermissionResult(response, input) {
   if (response?.subtype === 'success' && answer?.behavior === 'allow') return { behavior: 'allow', updatedInput: answer.updatedInput ?? input };
   return { behavior: 'deny', message: answer?.message || 'Declined on claude.ai.' };
 }
-// What goes to claude.ai: SDK messages as the SDK sent them, without partial stream events or this bridge's own
-// fields (sdk_*).
+// Strip AgentWorks' internal per-turn prompt framing ([AGENTWORKS SESSION]...[/AGENTWORKS SESSION],
+// [USER MESSAGE], Files in context, and Turn context / Chat settings footers) before mirroring a user
+// message to claude.ai, so claude.ai and the phone show only what the person actually wrote (#8241).
+function sanitizeClaudeAIUserText(text) {
+  if (typeof text !== 'string') return '';
+  let s = text;
+  s = s.replace(/^\s*\[AGENTWORKS SESSION\][\s\S]*?\[\/AGENTWORKS SESSION\]\s*/i, '');
+  s = s.replace(/^\s*\[USER MESSAGE\]\s*/i, '');
+  s = s.replace(/\n*(?:📁\s*Files in context:[^\n]*\n*)*⚙️\s*(?:Chat settings|Turn context):[\s\S]*$/i, '');
+  s = s.replace(/\n*📁\s*Files in context:[^\n]*$/i, '');
+  return s.trim();
+}
+// What goes to claude.ai: SDK messages as the SDK sent them, without partial stream events, this bridge's own
+// fields (sdk_*), or internal AgentWorks prompt wrappers on user bubbles.
 function claudeAIOutbound(event) {
   if (!event || event.type === 'stream_event' || event.type === 'prompt_suggestion' || event.type === 'rate_limit_event') return null;
   if (event.type === 'system' && event.subtype === 'thinking_tokens') return null; // dozens per turn, nothing to show
   const out = {};
   for (const [key, value] of Object.entries(event)) if (!key.startsWith('sdk_')) out[key] = value;
+  if (out.type === 'user' && !out.parent_tool_use_id && out.message) {
+    const content = out.message.content;
+    if (typeof content === 'string') {
+      const cleaned = sanitizeClaudeAIUserText(content);
+      if (!cleaned) return null;
+      out.message = { ...out.message, content: cleaned };
+    } else if (Array.isArray(content)) {
+      const nextBlocks = [];
+      for (const block of content) {
+        if (block?.type === 'text') {
+          const cleaned = sanitizeClaudeAIUserText(block.text || '');
+          if (cleaned) nextBlocks.push({ ...block, text: cleaned });
+        } else if (block) {
+          nextBlocks.push(block);
+        }
+      }
+      if (!nextBlocks.length) return null;
+      out.message = { ...out.message, content: nextBlocks };
+    }
+  }
   return out;
 }
 // The text of a user message's content (a string or text blocks) and how many images it carries.
@@ -618,9 +650,14 @@ async function main() {
     emitLog: record => emit({ type: 'sdk_link', link: record }) });
   const askInputs = new Map();
   const linkMetadata = () => {
-    let branch = '';
-    try { branch = require('node:child_process').execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: options.cwd, timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-    return { dir: options.cwd, ...(branch ? { branch } : {}) };
+    let branch = '', repo = '';
+    const git = args => {
+      try { return require('node:child_process').execFileSync('git', args, { cwd: options.cwd, timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+      catch { return ''; }
+    };
+    branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    repo = git(['remote', 'get-url', 'origin']);
+    return { dir: options.cwd, ...(branch ? { branch } : {}), ...(repo ? { repo } : {}) };
   };
   const turnSettings = { model: options.model || '', permission_mode: options.permissionMode || 'default', effort: options.effort || null };
   const launchMode = options.permissionMode || '';
@@ -1078,7 +1115,7 @@ async function main() {
     }
   } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(linkCloseReason); }
 }
-module.exports = { claudeAIMessageText, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
+module.exports = { sanitizeClaudeAIUserText, claudeAIMessageText, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
 if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.

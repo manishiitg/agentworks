@@ -45,3 +45,25 @@ func TestRCRepeatedCursorDoesNotPublishPartialInventory(t *testing.T) {
 		t.Fatal("partial inventory")
 	}
 }
+
+func TestRCInventoryEnrichesRepoFromSessionContext(t *testing.T) {
+	rows, err := readRCInventory(context.Background(), func(_ context.Context, _ string, dest any) error {
+		return json.Unmarshal([]byte(`{"data":[
+			{"id":"cse_web","session_context":{"sources":[{"type":"git_repository","url":"https://github.com/example/app.git","branch":"main"}]}},
+			{"id":"cse_out","session_context":{"outcomes":[{"type":"git_repository","git_info":{"repo":"example/other","branches":["dev"]}}]}},
+			{"id":"cse_ext","external_metadata":{"dir":"/work","repo":"example/keep","branch":"feat"},"session_context":{"sources":[{"type":"git_repository","url":"https://github.com/example/ignored"}]}}
+		]}`), dest)
+	})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("readRCInventory() = (%d, %v), want 3 rows", len(rows), err)
+	}
+	if rows[0].Checkout.Repo != "https://github.com/example/app.git" || rows[0].Checkout.Branch != "main" {
+		t.Fatalf("web checkout = %+v, want repo+branch from session_context.sources", rows[0].Checkout)
+	}
+	if rows[1].Checkout.Repo != "example/other" || rows[1].Checkout.Branch != "dev" {
+		t.Fatalf("outcome checkout = %+v, want repo+branch from outcomes.git_info", rows[1].Checkout)
+	}
+	if rows[2].Checkout.Repo != "example/keep" || rows[2].Checkout.Branch != "feat" {
+		t.Fatalf("external_metadata overwritten: %+v", rows[2].Checkout)
+	}
+}

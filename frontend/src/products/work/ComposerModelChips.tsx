@@ -2,6 +2,7 @@ import { accountConfigured, accountOptionLabel, accountRelation, accountUsable, 
 import { AccountColorSwatches, canEditAccountColor, saveAccountAccentColor } from '../../components/providers/AccountColorPicker'
 import { ComposerActionItems, ComposerAttachButton, type ComposerActions } from '../../components/chat/ComposerActionsMenu'
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
+import { ClaudeAILinkMenuItem } from './ClaudeAILinkMenuItem'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -1208,6 +1209,9 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
       ? <SharedTokenUsageItems accountProvider={selectedOption.provider} serverConnection={companyServer || serverConnection} hostConnection={companyServer ? sshMachine?.id : undefined} />
       : <SharedTokenUsageItems accountProvider={sharedAccountProvider(connectionId
         || (meta?.agentProfileChatProvider === selectedOption.provider ? meta?.agentProfileChatConnectionID : undefined), selectedOption.provider)} />}
+    {sessionId && !sshMachine && selectedOption.provider === 'claude-code' && (
+      <ClaudeAILinkMenuItem sessionId={sessionId} accountId={currentAccountId} />
+    )}
     <ComposerDisplayMenu busy={busy} />
     {separator}
     {actions && <ComposerActionItems {...actions} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}

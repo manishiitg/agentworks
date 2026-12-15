@@ -24,14 +24,67 @@ type rcCheckout struct {
 	Branch string `json:"branch"`
 }
 
+type rcSessionSource struct {
+	Type       string `json:"type"`
+	URL        string `json:"url"`
+	Repo       string `json:"repo"`
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	Ref        string `json:"ref"`
+}
+
+type rcSessionOutcome struct {
+	Type    string `json:"type"`
+	GitInfo struct {
+		Repo     string   `json:"repo"`
+		Branches []string `json:"branches"`
+	} `json:"git_info"`
+}
+
+type rcSessionContext struct {
+	Sources  []rcSessionSource  `json:"sources"`
+	Outcomes []rcSessionOutcome `json:"outcomes"`
+}
+
 type rcSession struct {
-	ID         string     `json:"id"`
-	Title      string     `json:"title"`
-	Status     string     `json:"status"`
-	Worker     string     `json:"worker_status"`
-	Connection string     `json:"connection_status"`
-	UpdatedAt  string     `json:"updated_at"`
-	Checkout   rcCheckout `json:"external_metadata"`
+	ID         string           `json:"id"`
+	Title      string           `json:"title"`
+	Status     string           `json:"status"`
+	Worker     string           `json:"worker_status"`
+	Connection string           `json:"connection_status"`
+	UpdatedAt  string           `json:"updated_at"`
+	Checkout   rcCheckout       `json:"external_metadata"`
+	Context    rcSessionContext `json:"session_context"`
+}
+
+// enrichRCSessionCheckout fills missing repo/branch from session_context.sources (and outcomes)
+// so cloud-started claude.ai/code sessions match local projects by repo instead of falling to no_match.
+func enrichRCSessionCheckout(s *rcSession) {
+	if s == nil {
+		return
+	}
+	if strings.TrimSpace(s.Checkout.Repo) == "" {
+		for _, src := range s.Context.Sources {
+			if candidate := firstNonEmptyTrimmed(src.Repo, src.Repository, src.URL); candidate != "" {
+				s.Checkout.Repo = candidate
+				if strings.TrimSpace(s.Checkout.Branch) == "" {
+					s.Checkout.Branch = firstNonEmptyTrimmed(src.Branch, src.Ref)
+				}
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(s.Checkout.Repo) == "" {
+		for _, out := range s.Context.Outcomes {
+			if candidate := strings.TrimSpace(out.GitInfo.Repo); candidate != "" {
+				s.Checkout.Repo = candidate
+				if strings.TrimSpace(s.Checkout.Branch) == "" && len(out.GitInfo.Branches) > 0 {
+					s.Checkout.Branch = strings.TrimSpace(out.GitInfo.Branches[0])
+				}
+				break
+			}
+		}
+	}
 }
 
 // RCReconciledRow is the server accessor view of one reconciled claude.ai
@@ -87,6 +140,9 @@ func readRCInventory(ctx context.Context, read rcPageReader) ([]rcSession, error
 		}
 		if page.Data == nil {
 			return nil, errors.New("missing_sessions")
+		}
+		for i := range page.Data {
+			enrichRCSessionCheckout(&page.Data[i])
 		}
 		sessions = append(sessions, page.Data...)
 		if page.Next == "" {
