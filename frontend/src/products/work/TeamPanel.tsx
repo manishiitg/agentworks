@@ -214,25 +214,27 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    const teams=tagged?(person?.via_teams||[]).join(', '):''
    const sub=invited?'Invited, not joined yet':project?project.line:teams
    const time=invited?'':when
+   const catchUp=item&&!invited&&onCatchUp
    return <div key={id} className="border-b border-border/60 pb-1">
-    <div className="flex min-w-0 items-center gap-0.5">
+    <div className="relative flex min-w-0 items-center gap-0.5">
     <button type="button" data-testid={TID.TEAM_MEMBER} data-id={id} aria-expanded={open}
      onClick={()=>onPersonSelect?.(open?undefined:id)} title={person?.note||undefined} className={personRow}>
      {face?<span className="relative shrink-0">
       <Avatar {...face} name={face.name} connection={avatarConnection} className="h-7 w-7 rounded-full text-[10px]"/>
       {item?.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
      </span>:globeBadge}
-     <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>
+     <span className={catchUp?'min-w-0 flex-1 pb-3.5 leading-[0.875rem]':'min-w-0 flex-1'}><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>
       {/* Their agent is running a turn right now: the server decides (#8127), the row only draws it. */}
       {item?.running&&<span role="img" aria-label="Running now" title="Running now" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"/>}
-</span>
-      {sub&&<span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
+      {catchUp&&sub&&<span className="truncate text-[11px] text-muted-foreground">· {sub}</span>}
+      </span>
+      {!catchUp&&sub&&<span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
      </span>
      {time&&<span className="shrink-0 text-[10.5px] text-muted-foreground">{time}</span>}
      <ChevronRight aria-hidden className={open?'h-3 w-3 shrink-0 rotate-90':'h-3 w-3 shrink-0'}/>
     </button>
+    {catchUp&&<button type="button" aria-label={`Catch me up on ${label}`} className="absolute bottom-1 left-[2.625rem] flex items-center gap-1 rounded text-[11px] font-medium leading-[0.875rem] text-primary hover:underline" onClick={()=>catchUp([id])}><Sparkles aria-hidden className="h-3 w-3"/>Catch me up</button>}
     </div>
-    {item&&!invited&&onCatchUp&&<button type="button" aria-label={`Catch me up on ${label}`} className="ml-9 flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-muted" onClick={()=>onCatchUp([id])}><Sparkles aria-hidden className="h-3 w-3"/>Catch me up</button>}
     {open&&<div className="ml-5 space-y-1">
      {members.map(compactAgent)}
      {!members.length&&!invited&&<p className="px-1.5 text-muted-foreground">{project?'No agents here yet.':'Nothing shared with you yet.'}</p>}
