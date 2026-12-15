@@ -201,7 +201,22 @@ export function SidebarNavigation({
           )
         ))}
 
-        <SidebarClaudeSessions projects={rows.filter(project => project.connection.id === 'local' && project.kind === 'crew' && project.mode !== 'run').map(project => ({ id: project.id, name: project.name }))} />
+        <SidebarClaudeSessions projects={(() => {
+          const isOwnLocal = (project: Project) => project.connection.id === 'local' && project.kind === 'crew' && project.mode !== 'run'
+          const seen = new Set<string>()
+          const out: { id: string; name: string; group: 'pinned' | 'recent' | 'all' }[] = []
+          const add = (list: Project[], group: 'pinned' | 'recent' | 'all') => {
+            for (const project of list) {
+              if (!isOwnLocal(project) || seen.has(project.id)) continue
+              seen.add(project.id)
+              out.push({ id: project.id, name: project.name, group })
+            }
+          }
+          add([...(openRow ? [openRow] : []), ...pinnedRows, ...sectionedRows], 'pinned')
+          add(recentRows, 'recent')
+          add(rows, 'all')
+          return out
+        })()} />
 
         {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
         {rows.length > 0 && <section
