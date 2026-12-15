@@ -48,130 +48,84 @@ func TestClaudeAILinkDecisionScope(t *testing.T) {
 	}
 
 	cases := []struct {
-		name          string
-		flagOn        bool
-		personalMac   bool
-		personUser    string
-		account       *storedProviderConnection
-		personStarted bool
-		chatOpened    bool
-		wasUnattended bool
-		stateExists   bool
-		wantOK        bool
-		wantReason    string
+		name        string
+		flagOn      bool
+		personalMac bool
+		personUser  string
+		account     *storedProviderConnection
+		optedIn     bool
+		wantOK      bool
+		wantReason  string
 	}{
 		{
-			name:          "person-started chat links on own Mac login",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: true,
-			chatOpened:    true,
-			wantOK:        true,
-			wantReason:    "own_account",
+			name:        "off by default even on own Mac login",
+			flagOn:      true,
+			personalMac: true,
+			personUser:  "alice",
+			account:     ownAcct,
+			optedIn:     false,
+			wantOK:      false,
+			wantReason:  "opt_in_off",
 		},
 		{
-			name:          "scheduled or automated start stays off until opened",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: false,
-			chatOpened:    false,
-			wantOK:        false,
-			wantReason:    "unattended",
+			name:        "opted-in chat links on own Mac login",
+			flagOn:      true,
+			personalMac: true,
+			personUser:  "alice",
+			account:     ownAcct,
+			optedIn:     true,
+			wantOK:      true,
+			wantReason:  "own_account",
 		},
 		{
-			name:          "previously unattended chat links with reason=opened once opened",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: false,
-			chatOpened:    true,
-			wasUnattended: true,
-			wantOK:        true,
-			wantReason:    "opened",
+			name:        "proxy account never links even when opted in",
+			flagOn:      true,
+			personalMac: true,
+			personUser:  "alice",
+			account:     proxyAcct,
+			optedIn:     true,
+			wantOK:      false,
+			wantReason:  "proxy",
 		},
 		{
-			name:          "scheduled chat opened before first turn links with reason=opened",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: false,
-			chatOpened:    true,
-			wasUnattended: false,
-			wantOK:        true,
-			wantReason:    "opened",
+			name:        "api key account never links even when opted in",
+			flagOn:      true,
+			personalMac: true,
+			personUser:  "alice",
+			account:     apiKeyAcct,
+			optedIn:     true,
+			wantOK:      false,
+			wantReason:  "api_key",
 		},
 		{
-			name:          "previously linked chat stays linked after restart",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: false,
-			chatOpened:    false,
-			stateExists:   true,
-			wantOK:        true,
-			wantReason:    "own_account",
+			name:        "someone else's account never links even when opted in",
+			flagOn:      true,
+			personalMac: true,
+			personUser:  "alice",
+			account:     otherAcct,
+			optedIn:     true,
+			wantOK:      false,
+			wantReason:  "shared_org",
 		},
 		{
-			name:          "proxy account never links",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       proxyAcct,
-			personStarted: true,
-			chatOpened:    true,
-			wantOK:        false,
-			wantReason:    "proxy",
+			name:        "server host never links",
+			flagOn:      true,
+			personalMac: false,
+			personUser:  "alice",
+			account:     ownAcct,
+			optedIn:     true,
+			wantOK:      false,
+			wantReason:  "not_mac",
 		},
 		{
-			name:          "api key account never links",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       apiKeyAcct,
-			personStarted: true,
-			chatOpened:    true,
-			wantOK:        false,
-			wantReason:    "api_key",
-		},
-		{
-			name:          "someone else's account never links",
-			flagOn:        true,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       otherAcct,
-			personStarted: true,
-			chatOpened:    true,
-			wantOK:        false,
-			wantReason:    "shared_org",
-		},
-		{
-			name:          "server host never links",
-			flagOn:        true,
-			personalMac:   false,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: true,
-			chatOpened:    true,
-			wantOK:        false,
-			wantReason:    "not_mac",
-		},
-		{
-			name:          "flag off never links",
-			flagOn:        false,
-			personalMac:   true,
-			personUser:    "alice",
-			account:       ownAcct,
-			personStarted: true,
-			chatOpened:    true,
-			wantOK:        false,
-			wantReason:    "flag_off",
+			name:        "flag off never links",
+			flagOn:      false,
+			personalMac: true,
+			personUser:  "alice",
+			account:     ownAcct,
+			optedIn:     true,
+			wantOK:      false,
+			wantReason:  "flag_off",
 		},
 	}
 
@@ -182,15 +136,33 @@ func TestClaudeAILinkDecisionScope(t *testing.T) {
 				tc.personalMac,
 				tc.personUser,
 				tc.account,
-				tc.personStarted,
-				tc.chatOpened,
-				tc.wasUnattended,
-				tc.stateExists,
+				tc.optedIn,
 			)
 			if gotOK != tc.wantOK || gotReason != tc.wantReason {
 				t.Fatalf("claudeAILinkDecision() = (%t, %q), want (%t, %q)", gotOK, gotReason, tc.wantOK, tc.wantReason)
 			}
 		})
+	}
+
+	// Verify per-chat opt-in persistence and claude.ai/code URL formatting.
+	prefPath := filepath.Join(t.TempDir(), "claude-ai-link-prefs.json")
+	if claudeAILinkOptedInAt(prefPath, "chat-1") {
+		t.Fatal("expected chat-1 to default to opted out")
+	}
+	if err := setClaudeAILinkOptInAt(prefPath, "chat-1", true); err != nil {
+		t.Fatalf("set opt-in true: %v", err)
+	}
+	if !claudeAILinkOptedInAt(prefPath, "chat-1") {
+		t.Fatal("expected chat-1 to be opted in after save")
+	}
+	if err := setClaudeAILinkOptInAt(prefPath, "chat-1", false); err != nil {
+		t.Fatalf("set opt-in false: %v", err)
+	}
+	if claudeAILinkOptedInAt(prefPath, "chat-1") {
+		t.Fatal("expected chat-1 to be opted out after toggle off")
+	}
+	if got := claudeCodeWebURL("cse_01ABC"); got != "https://claude.ai/code/session_01ABC" {
+		t.Fatalf("claudeCodeWebURL = %q, want session_ URL", got)
 	}
 }
 

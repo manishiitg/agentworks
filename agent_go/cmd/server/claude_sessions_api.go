@@ -63,7 +63,7 @@ func (api *StreamingAPI) claudeSessionsFor(userID string) claudeSessionsView {
 		r := byID[s.SessionID]
 		v := claudeSessionView{SessionID: r.SessionID, Title: sanitizeRCTitle(r.Title), State: claudeSessionState(r.WorkerStatus, r.ConnectionStatus),
 			UpdatedAt: r.UpdatedAt, ProjectID: firstNonEmptyTrimmed(r.ProjectID, claudeSessionsFromClaudeCode),
-			URL: "https://claude.ai/code/" + r.SessionID}
+			URL: claudeCodeWebURL(r.SessionID)}
 		if dir := strings.TrimSpace(r.Checkout.Dir); dir != "" && filepath.IsAbs(dir) {
 			v.Folder = filepath.Clean(dir)
 			if info, err := os.Stat(v.Folder); err == nil && info.IsDir() {
