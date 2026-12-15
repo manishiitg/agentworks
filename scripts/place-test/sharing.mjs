@@ -15,7 +15,7 @@ const read = (context, place) => messages(context, { action: 'history', target: 
 const ways = (context, place) => [
   ['Reading the chat', () => read(context, place)],
   ['Reading the chat\'s copy', () => context.ben.api('GET', `/api/crew-teams/${place.team}/agents/${encodeURIComponent(place.agentId)}/chat-backup`)],
-  ...place.session ? [['Opening the chat', () => context.ben.api('GET', `/api/sessions/${place.session}/events?since=0`)]] : [],
+  ...place.session ? [['Opening the chat', () => context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)]] : [],
 ]
 
 async function refused(what, request, reason) {
@@ -97,23 +97,56 @@ async function bensPanelRow(page, place) {
   return row
 }
 
+/** Matches Ben's read-only side-chat row for Anna's exact paired agent (same key rule as openTeammateAgent). */
+function matchesPairedSideChat(row, teamRow, projectId) {
+  if (!row || row.can_write === true || !row.session_id) return false
+  const key = teamRow?.watch_key || teamRow?.key
+  if (!key) return false
+  if (row.conversation_key === key || row.conversation_key?.endsWith(`:team:${key}`)) return true
+  return teamRow.tab === 'main' && row.conversation_key === `${projectId}:chat:mac-main`
+}
+
+/** Resolves the exact session ID Ben's side-chats expose for this paired agent, never an unrelated chat's session. */
+async function pairedSessionForBen(ben, place) {
+  return until('Recipient side-chats did not expose the exact paired session', async () => {
+    const teamRow = await agent(ben, place)
+    if (!teamRow) return undefined
+    const listed = await ben.api('GET', `/api/agent-profiles/work/side-chats?project_id=${place.team}`)
+    if (!Array.isArray(listed)) return undefined
+    const matches = listed.filter(row => matchesPairedSideChat(row, teamRow, place.team))
+    assert.ok(matches.length <= 1, `Expected at most one side-chat for ${place.agentId}, got ${matches.length}`)
+    return matches[0]?.session_id
+  })
+}
+
 /** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
-async function openAsBen({ ben: { page, api }, file, log }, place) {
-  let session
-  const sessions = request => { session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || session }
-  await page.reload()
-  const row = await bensPanelRow(page, place)
-  page.on('request', sessions)
+async function openAsBen({ ben, file, log }, place) {
+  const { page, api } = ben
+  const seenSessions = new Set()
+  const recordSession = request => {
+    const match = request.url().match(/\/api\/sessions\/([^/?]+)\/events(?:\/|\?|$)/)
+    if (match?.[1]) seenSessions.add(decodeURIComponent(match[1]))
+  }
+  const expectedSession = await pairedSessionForBen(ben, place)
+  // Attach before reload: when this is Ben's first/active paired chat, reload restores and fetches its events
+  // before the Team panel click runs (which then keeps the already-open tab active without re-fetching).
+  page.on('request', recordSession)
   try {
+    await page.reload()
+    const row = await bensPanelRow(page, place)
     await row.click()
     await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
-    place.session = session
+    assert.ok(
+      seenSessions.has(expectedSession),
+      `Expected session ${expectedSession} to be opened (saw: ${[...seenSessions].join(', ') || 'none'})`,
+    )
+    place.session = expectedSession
   } catch (error) {
     const listed = await api('GET', `/api/agent-profiles/work/side-chats?project_id=${place.team}`).catch(failed => failed.message)
-    log('Recipient chat count: ' + (Array.isArray(listed) ? listed.length : 'unavailable'))
+    log('Recipient chat count: ' + (Array.isArray(listed) ? listed.length : 'unavailable') + '; seen sessions: ' + ([...seenSessions].join(', ') || 'none'))
     throw error
   } finally {
-    page.off('request', sessions)
+    page.off('request', recordSession)
     await page.screenshot({ path: file(`ben-${place.id}.png`) })
   }
 }
@@ -235,7 +268,8 @@ export const sharing = [
       await checkAccess(context, place, true, true)
       await openAsBen(context, place)
       assert.ok(place.session, 'No session was opened')
-      await context.ben.api('GET', `/api/sessions/${place.session}/events?since=0`)
+      const events = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
+      assert.ok(JSON.stringify(events).includes(inChat(place)), 'The opened session events did not contain this chat\'s history')
       await joinAsBen(context.ben.page, place)
     },
   },
