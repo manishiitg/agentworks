@@ -81,21 +81,8 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 		router.ServeHTTP(w, r)
 		return w
 	}
-	// A Team is a shared room (owner, 5 Nov): the owner (also from their Mac app through its sign-in) and the other
-	// members watch a member's In team agent; nobody else does, and Only me (below) ends it. The owner's Mac read
-	// a member's chat as 404 (an empty chat stuck on "Reconnecting…") before this rule.
-	watching := &StreamingAPI{activeSessions: map[string]*ActiveSessionInfo{"member-session": {UserID: "member", Status: "completed"}}}
-	watches := func(who string) bool {
-		r := httptest.NewRequest("GET", "/api/sessions/member-session/events", nil)
-		return watching.crewSessionTabView(r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: who, Username: who})), "member-session")
-	}
-	// Notifications follow the same rule from the same record (crewTeam.Agents, crew_team_in_team.go).
-	notified := func(who string) bool {
-		return watching.notifyCanSee(t.Context(), who, notifyChat{owner: "member", project: team.ProjectID, found: true}, "member-session")
-	}
-	if !watches("owner") || !watches("teammate") || watches("outsider") || !notified("teammate") || notified("outsider") {
-		t.Fatalf("Team watch: owner=%t teammate=%t outsider=%t notified teammate=%t", watches("owner"), watches("teammate"), watches("outsider"), notified("teammate"))
-	}
+	// Watching and notifications for a member's chat follow their Mac's listed tabs since server shadow tabs were
+	// retired (96e39a78ee, #4592); crew_owner_tabs_test and notifications_test cover that rule.
 	// A function's own tab belongs to its owner: the Team never shares it, since a function is how others use a Crew.
 	fnTab := team.ProjectID + codeChatSideMarker + crewFunctionTabPrefix + "plan-release"
 	if team.agentInTeam("member", fnTab) || team.seesAgent("teammate", "member", fnTab) || !team.seesAgent("member", "member", fnTab) {
@@ -107,9 +94,6 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 	}
 	if saved, err := readCrewTeam(team.ProjectID); err != nil || saved.agentInTeam("member", key) {
 		t.Fatalf("own agent not private: %v", err)
-	}
-	if watches("owner") || watches("teammate") || notified("owner") || notified("teammate") {
-		t.Fatal("another person still watches, or is notified about, an Only me agent")
 	}
 	for _, who := range []string{"owner", "outsider"} {
 		if w := call(who, "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 403 {
