@@ -603,11 +603,15 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			}
 			finish(n, text)
 		}
-		// The apps (MCP tools) it used move too (#8053): a key app with its key, a sign-in app for one sign-in online.
+		// The apps (MCP tools) it used move too (#8053): a key app with its key, a sign-in app with its sign-in when it renews
+		// on that server (owner, 15 Dec), else for one sign-in online.
 		if apps := api.continueOnlineAppItems(ctx, userID, plan, true); len(apps) > 0 {
 			n := step("Moving " + continueOnlineCount(len(apps), "tool"))
-			saved, failed := api.continueOnlineCarryApps(ctx, userID, plan, apps)
+			saved, failed, signIn := api.continueOnlineCarryApps(ctx, userID, plan, apps)
 			text := "Moved " + continueOnlineCount(saved, "tool")
+			if len(signIn) > 0 {
+				text += "; sign in once online: " + strings.Join(signIn, ", ")
+			}
 			if len(failed) > 0 {
 				text += "; not moved: " + strings.Join(failed, ", ")
 			}

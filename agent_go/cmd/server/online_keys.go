@@ -54,8 +54,15 @@ type continueOnlineCarry struct {
 // onlineAppItem is one app (MCP tools) the Mac chat used: the request that adds it to the online project's vault. A
 // key app carries its key in memory for that one call; a sign-in app carries no token (#8053).
 type onlineAppItem struct {
-	name string
-	in   vaultMoveRequest
+	name    string
+	in      vaultMoveRequest
+	vaultID string // the app's connection in the Mac's Vault
+}
+
+// continueOnlineMoveSignIn moves one of the person's own signed-in Mac apps to their Vault on the server the chat moves
+// to (the "All my computers" move, #7107), refusing when that server isn't their Vault's home. Replaced in tests.
+var continueOnlineMoveSignIn = func(api *StreamingAPI, ctx context.Context, person, appID, serverID string) (vaultPlaceOutcome, error) {
+	return api.setVaultItemPlace(ctx, person, "mcp", appID, "all", serverID, false)
 }
 
 // sshKeySecretName is the Vault name for an SSH key file: id_ed25519 -> SSH_KEY_ID_ED25519.
@@ -192,24 +199,42 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 					continue
 				}
 			}
-			out = append(out, onlineAppItem{name: name, in: in})
+			out = append(out, onlineAppItem{name: name, in: in, vaultID: item.ID})
 		}
 	}
 	return out
 }
 
 // continueOnlineCarryApps adds each app to the online project's vault through the server's import (signed-in Mac
-// connection). An app already there counts as moved. It returns how many moved and the names that did not.
-func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem) (int, []string) {
-	saved, failed := 0, []string{}
+// connection). An app already there counts as moved. It returns how many moved, the names that did not, and the names
+// that still need one sign-in online.
+//
+// A sign-in app (Slack as me, Notion, ...) moves with its sign-in (owner, 15 Dec: "people log in on their Mac and it
+// should automatically work online"): it goes to the person's own Vault on that server, which their own chats in every
+// project there use, and the Mac keeps using it through the server. The move proves the sign-in renews there first; when
+// it can't (another server is their Vault's home, no refresh token, the provider refuses), the app is added to the
+// online project for one sign-in there, as before.
+func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem) (int, []string, []string) {
+	saved, failed, signIn := 0, []string{}, []string{}
 	for _, app := range apps {
 		app.in.CrewID = plan.ProjectID
 		outcome, reason := "ok", ""
+		if app.in.OAuthServer != "" && app.vaultID != "" {
+			moved, err := continueOnlineMoveSignIn(api, ctx, userID, app.vaultID, plan.conn.ID)
+			if err == nil && moved.Moved {
+				saved++
+				log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=ok reason=sign_in_moved_to_your_vault", plan.ProjectID, logUsernameForUserID(userID), app.name)
+				continue
+			}
+			// setVaultItemPlace logs its own reason; this line says the move fell back.
+			log.Printf("[ONLINE_KEYS] event=sign_in_not_moved project=%s maker=%s name=%q needs_replace=%t fallback=project_sign_in", plan.ProjectID, logUsernameForUserID(userID), app.name, moved.NeedsReplace)
+		}
 		status, answer := postOnlineAppImport(ctx, userID, plan.conn, app.in)
 		switch {
 		case status == http.StatusOK && answer.NeedsSignIn:
 			reason = "needs_sign_in"
 			saved++
+			signIn = append(signIn, app.name)
 		case status == http.StatusOK || status == http.StatusConflict:
 			saved++
 		default:
@@ -218,7 +243,7 @@ func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID str
 		}
 		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=%s reason=%q", plan.ProjectID, logUsernameForUserID(userID), app.name, outcome, reason)
 	}
-	return saved, failed
+	return saved, failed, signIn
 }
 
 type onlineAppImportAnswer struct {
