@@ -474,6 +474,20 @@ function sanitizeClaudeAIUserText(text) {
   s = s.replace(/\n*📁\s*Files in context:[^\n]*$/i, '');
   return s.trim();
 }
+// AgentWorks renders a reply's trailing ```next block as a question card; claude.ai shows it as raw JSON.
+// Mirror it as the plain question with its answers as a list, or drop it when it is not readable JSON (#8241).
+function claudeAIAssistantText(text) {
+  return text.replace(/\n*```next[ \t]*\n([\s\S]*?)\n```[ \t]*(?=\n|$)/g, (_, body) => {
+    let card;
+    try { card = JSON.parse(body.trim()); } catch { return ''; }
+    const question = typeof card?.question === 'string' ? card.question.trim() : '';
+    const answers = (Array.isArray(card?.options) ? card.options : [])
+      .map(option => (typeof option === 'string' ? option : option?.label || ''))
+      .filter(Boolean);
+    if (!question) return '';
+    return `\n\n**${question}**${answers.map(answer => `\n- ${answer}`).join('')}`;
+  }).trimEnd();
+}
 // What goes to claude.ai: SDK messages as the SDK sent them, without partial stream events, this bridge's own
 // fields (sdk_*), or internal AgentWorks prompt wrappers on user bubbles. When SDK 0.3.347 omits `effort` on
 // system/init even when launched with --effort, fill it from the chat's active effort so claude.ai sees it (#8241).
@@ -484,6 +498,11 @@ function claudeAIOutbound(event, { effort } = {}) {
   for (const [key, value] of Object.entries(event)) if (!key.startsWith('sdk_')) out[key] = value;
   if (out.type === 'system' && out.subtype === 'init' && out.effort == null && typeof effort === 'string' && effort) {
     out.effort = effort;
+  }
+  if (out.type === 'assistant' && !out.parent_tool_use_id && Array.isArray(out.message?.content)) {
+    out.message = { ...out.message, content: out.message.content.map(block => (
+      block?.type === 'text' && typeof block.text === 'string' ? { ...block, text: claudeAIAssistantText(block.text) } : block
+    )) };
   }
   if (out.type === 'user' && !out.parent_tool_use_id && out.message) {
     const content = out.message.content;

@@ -1012,6 +1012,14 @@ test('#8241 claude.ai link: outbound user messages strip AgentWorks session fram
   assert.equal(sanitizeClaudeAIUserText(continuity), 'Ship it');
 });
 
+test('#8241 claude.ai link: a reply\'s next card mirrors as a plain question, not raw JSON', () => {
+  const { claudeAIOutbound } = require('./claude_sdk_bridge.cjs');
+  const reply = text => claudeAIOutbound({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text }] } }).message.content[0].text;
+  const card = 'Done.\n\n```next\n{"summary":"s","question":"What next?","options":["Check logs",{"goal":"g","label":"Restart"}]}\n```\n';
+  assert.equal(reply(card), 'Done.\n\n**What next?**\n- Check logs\n- Restart');
+  assert.equal(reply('Done.\n\n```next\nnot json\n```'), 'Done.');
+});
+
 test('#8241 claude.ai link: pre-spawn queue preserves system/init and state, and fills effort + permission_mode', async () => {
   const { createClaudeAILink, claudeAIOutbound } = require('./claude_sdk_bridge.cjs');
   const { PassThrough } = require('node:stream');
