@@ -147,9 +147,10 @@ func isDismissedNextCard(sessionID, eventID string) bool {
 	return nextCardDismissed[sessionID] == eventID
 }
 
-// Card priority (owner, 14 Dec): "high" only when the agent cannot continue without the person; missing or unknown is
-// "low". Only a high card raises next_card_waiting (left-menu Pick, Mobile Needs you) and a worker's forward to its
-// parent; a low card shows only inside the chat.
+// Card priority (owner, 14 Dec; default flipped 15 Dec, #8210): a card is "high" unless the agent marks it "low" (work
+// done, only optional extras). With high as the opt-in, agents never marked a real choice high, so no card raised Pick
+// or went to a worker's parent. Only a high card raises next_card_waiting (left-menu Pick, Mobile Needs you) and a
+// worker's forward to its parent; a low card shows only inside the chat.
 const (
 	nextCardPriorityHigh = "high"
 	nextCardPriorityLow  = "low"
@@ -203,10 +204,10 @@ func parseNextCard(text string) *apicontract.RuntimeNextCard {
 	card := &apicontract.RuntimeNextCard{
 		Summary:  strings.TrimSpace(raw.Summary),
 		Question: strings.TrimSpace(raw.Question),
-		Priority: nextCardPriorityLow,
+		Priority: nextCardPriorityHigh,
 	}
-	if strings.EqualFold(strings.TrimSpace(raw.Priority), nextCardPriorityHigh) {
-		card.Priority = nextCardPriorityHigh
+	if strings.EqualFold(strings.TrimSpace(raw.Priority), nextCardPriorityLow) {
+		card.Priority = nextCardPriorityLow
 	}
 	for _, item := range raw.Options {
 		if len(card.Options) >= 3 {
