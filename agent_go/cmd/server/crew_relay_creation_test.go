@@ -91,7 +91,7 @@ func TestRemoteControlMakesRouteNotProject(t *testing.T) {
 	if code := tab(other); code == http.StatusOK {
 		t.Fatal("another person opened the Team tab of the owner's route")
 	}
-	save := adminRequest(http.MethodPut, "/api/crew-teams/"+id, `{"on":true}`, claims, map[string]string{"project": id})
+	save := adminRequest(http.MethodPut, "/api/crew-teams/"+id, `{"on":true,"people":[{"user_id":"other"}]}`, claims, map[string]string{"project": id})
 	save.Header.Set(crewMacPairHeader, "pair-a")
 	saved := httptest.NewRecorder()
 	f.api.handleCrewTeam(saved, save)

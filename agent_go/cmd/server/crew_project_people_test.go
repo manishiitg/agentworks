@@ -172,7 +172,7 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 			t.Fatalf("someone added directly carries Team tags: %+v", p)
 		}
 	}
-	// The panel is titled with the project where company Teams are on, and stays "Team · <name>" with the flag off.
+	// The panel is titled with the project now that company Teams are on for everyone (#8127).
 	panelHeader := func() string {
 		tr, _ := readCrewTeam(project)
 		return crewTeamPanelFor(context.Background(), tr, "owner", &crewTeamTabReply{PanelKind: "online_team"}, nil).Header
@@ -180,11 +180,6 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	if got := panelHeader(); got == "" {
 		t.Fatal("company Teams on: the Team panel has no project header")
 	}
-	t.Setenv("AGENTWORKS_INSTALL_RING", "")
-	if got := panelHeader(); got != "" {
-		t.Fatalf("company Teams off: the Team panel header changed to %q", got)
-	}
-	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
 	if !bobRow || !inProject("bob") || !crewIsProjectUser(root, "bob") || crewServerProjectBuilder(project, "bob") {
 		t.Fatalf("a Team member is not a Member via the Team: rows=%+v", view.People)
 	}
@@ -261,45 +256,9 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	}
 }
 
-// #8127: with the company_teams flag off (a customer installation), company Teams are refused and a saved link grants
-// nothing.
-func TestCompanyTeamsRefusedWhileTheFlagIsOff(t *testing.T) {
-	api, project, root := companyTeamsTestProject(t, "test")
-	owner := &UserClaims{UserID: "owner", Username: "owner"}
-	created, refusal := api.companyTeamsDo(owner, "create", "", "Engineering", "")
-	if refusal != nil {
-		t.Fatalf("create: %+v", refusal)
-	}
-	_, _ = api.companyTeamsDo(owner, "add_person", created.Team.ID, "", "bob")
-	if code := companyTeamLink(t, api, project, created.Team.ID, apicontract.CrewPeopleMoveTeamAdd); code != http.StatusOK {
-		t.Fatalf("team_add: %d", code)
-	}
-	// With the flag off the project's Team still reads team.json: its own person is in, the company Team's is not.
-	if err := writeCrewTeam(crewTeam{ProjectID: project, OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "cara"}}}); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("AGENTWORKS_INSTALL_RING", "")
-	if tr, err := readCrewTeam(project); err != nil || !tr.member("cara") || tr.member("bob") {
-		t.Fatalf("flag off: the Team did not read team.json (err=%v)", err)
-	}
-	if _, refusal := api.companyTeamsDo(owner, "create", "", "QA", ""); refusal == nil || refusal.code != "feature_off" {
-		t.Fatalf("create with the flag off: %+v", refusal)
-	}
-	if _, refusal := api.companyTeamsTool(context.Background(), owner, "company_team_catch_up", map[string]any{"team": "Engineering"}); refusal == nil || refusal.code != "feature_off" {
-		t.Fatalf("catch up with the flag off: %+v", refusal)
-	}
-	if code := companyTeamLink(t, api, project, created.Team.ID, apicontract.CrewPeopleMoveTeamRemove); code != http.StatusNotFound {
-		t.Fatalf("team_remove with the flag off: %d", code)
-	}
-	if crewIsCoOwner(root, "bob") {
-		t.Fatal("a company Team granted a project with the flag off")
-	}
-}
-
-// #8127 (owner, 15 Dec): where company Teams are on, the Teams overview is for admins. Someone who isn't an admin is
-// refused the board and its Team details; the plain read (top bar, phone home) still lists their own Teams, only the
-// projects whose People include them, without the board (owner, 15 Dec 09:19); an admin gets the board; with the flag
-// off everyone does, as before.
+// #8127 (owner, 15 Dec): the Teams overview is for admins. Someone who isn't an admin is refused the board and its
+// Team details; the plain read (top bar, phone home) still lists their own Teams, only the projects whose People
+// include them, without the board (owner, 15 Dec 09:19); an admin gets the board.
 func TestCompanyTeamsOverviewIsForAdmins(t *testing.T) {
 	api, project, _ := companyTeamsTestProject(t, "test")
 	// bob works in the project; a second project he isn't in must stay out of his list.
@@ -345,10 +304,6 @@ func TestCompanyTeamsOverviewIsForAdmins(t *testing.T) {
 	}
 	if code, out := read(api.handleCrewTeamMonitor, "ada", board); code != http.StatusOK || !out.Overview {
 		t.Fatalf("board for an admin: %d overview=%t", code, out.Overview)
-	}
-	t.Setenv("AGENTWORKS_INSTALL_RING", "")
-	if code, out := read(api.handleCrewTeamMonitor, "bob", board); code != http.StatusOK || !out.Overview {
-		t.Fatalf("board with the flag off: %d overview=%t, want it for everyone", code, out.Overview)
 	}
 }
 
@@ -401,13 +356,6 @@ func TestAddUserTeamsMakesMissingTeamWithThePerson(t *testing.T) {
 	}
 	if got := members("Engineering"); len(got) != 2 || got[1] != qa {
 		t.Fatalf("an existing Team got a second Team or lost a person: %v", got)
-	}
-	t.Setenv("AGENTWORKS_INSTALL_RING", "")
-	if _, err := addUser("--email", "ops@example.com", "--teams", "Ops"); err == nil {
-		t.Fatal("--teams was accepted with company Teams off")
-	}
-	if dir, _ := readUserDirectoryFile(); dir.byEmail("ops@example.com") != nil {
-		t.Fatal("a refused --teams still made the account")
 	}
 }
 
@@ -500,22 +448,12 @@ func TestCompanyTeamsReachMacProjects(t *testing.T) {
 	if !works("cara") {
 		t.Fatal("someone added directly lost the Mac project when taken off the Team")
 	}
-	// Flag off: team.json alone, and an added person is invited until they accept.
-	if _, refusal := api.companyTeamsDo(owner, "add_person", engineering, "", "bob"); refusal != nil {
-		t.Fatalf("add bob again: %+v", refusal)
+	// An older invite saved in team.json counts as a direct Person with nothing to accept (decided 15 Dec).
+	tr := team()
+	tr.People = append(tr.People, crewTeamPerson{UserID: "ada", Invited: true})
+	if err := writeCrewTeam(tr); err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("AGENTWORKS_INSTALL_RING", "")
-	if works("bob") || !works("cara") {
-		t.Fatal("flag off: a Mac project did not read team.json alone")
-	}
-	if code := change("owner", crewPeopleChange{Person: "ada", Level: apicontract.CrewPeopleMoveWorks}); code != http.StatusOK {
-		t.Fatalf("flag off: adding a person: %d", code)
-	}
-	if at := slices.IndexFunc(team().People, func(p crewTeamPerson) bool { return p.UserID == "ada" }); at < 0 || !team().People[at].Invited || works("ada") || !team().invited("ada") {
-		t.Fatal("flag off: an added person was not an invite")
-	}
-	// Flag on again: ada's invite from before it is a direct Person, in without accepting.
-	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
 	if !works("ada") || team().invited("ada") {
 		t.Fatal("an old invite on a Mac project still waits to be accepted with company Teams on")
 	}
