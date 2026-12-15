@@ -255,7 +255,7 @@ export async function createProductProject<P extends string>(options: {
   /** The start page's first message: with no title, the server names the project from it (#4439). */
   firstMessage?: string
   /** Who works here (#8127): Teams and people the server adds to the new online project's People. */
-  whoWorksHere?: { teams: string[]; people: string[] }
+  whoWorksHere?: { teams: string[]; people: string[]; server?: string }
   product: P
   title: string
   description: string

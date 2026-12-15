@@ -304,6 +304,11 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	if out.CanLeave {
 		out.LeaveConfirm = crewTeamLeaveConfirm(t)
 	}
+	// No Start Team where company Teams are on (#8127 Phase 4): adding a person or Team shares the project.
+	if out.CanSwitch && !t.On && companyTeamsOn() {
+		out.CanSwitch = false
+		logOnChange("company_teams_start_hidden|"+t.ProjectID, "[COMPANY_TEAMS] event=start_team_hidden project=%s reason=add_people_to_share", t.ProjectID)
+	}
 	if out.CanSwitch && t.On {
 		out.StopConfirm = crewTeamStopConfirm(t)
 	}

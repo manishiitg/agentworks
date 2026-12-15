@@ -827,8 +827,11 @@ func (t crewTeam) member(user string) bool {
 	if !t.On {
 		return false
 	}
-	if crewTeamPeopleFromProject(t) {
+	switch crewTeamPeopleSource(t) {
+	case crewPeopleSourceOnline:
 		return crewProjectPeopleHas(t.ProjectID, user) // an online project's People (#8127, company_teams.go)
+	case crewPeopleSourceMac:
+		return t.macPeopleHas(user) // a Mac project's People: team.json and its company Teams (#8127 Phase 4)
 	}
 	return slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && !p.Invited })
 }
@@ -1065,8 +1068,12 @@ func crewTeamPeople(project string) []string {
 	if !t.On {
 		return out
 	}
-	for _, p := range t.People {
-		if !p.Invited && (IsLocalMode() || crewTeamAccountActive(p.UserID)) {
+	rows := t.People
+	if !IsLocalMode() {
+		rows = t.peopleRows() // a project's People where company Teams are on (#8127)
+	}
+	for _, p := range rows {
+		if !p.Invited && p.UserID != t.OwnerID && !slices.Contains(out, p.UserID) && (IsLocalMode() || crewTeamAccountActive(p.UserID)) {
 			out = append(out, p.UserID)
 		}
 	}
@@ -1090,6 +1097,10 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 	}
 	if !crewTeamClaims(claims, project, r.Method != http.MethodGet) {
 		externalError(w, 403, "team_forbidden", "Use your own account to open this team.")
+		return
+	}
+	// Where company Teams are on there is no Start Team: adding a person or Team shares the project (#8127 Phase 4).
+	if r.Method == http.MethodPut && mux.Vars(r)["op"] == "" && refuseCrewMacStart(w, r, claims, project) {
 		return
 	}
 	// A Remote Route has no Team until its owner starts one: it reads as an empty Team, and Start Team (PUT) promotes
@@ -1232,16 +1243,26 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	// A person added to the Team is invited until they accept; existing people keep their own state.
+	// A person added to the Team is invited until they accept; existing people keep their own state. Where company
+	// Teams are on, a person added is in at once, with no invite to accept, and adding the first person switches the
+	// Team on: there is no Start Team (#8127 Phase 4).
+	joinAtOnce := companyTeamsOn()
+	if joinAtOnce && !previous.On && !input.On && slices.ContainsFunc(input.People, func(p crewTeamPerson) bool {
+		return !slices.ContainsFunc(previous.People, func(q crewTeamPerson) bool { return q.UserID == p.UserID })
+	}) {
+		input.On = true
+		log.Printf("[COMPANY_TEAMS] event=team_started project=%s actor=%s reason=first_person_added", project, logUsernameForUserID(claims.UserID))
+	}
 	for i := range input.People {
 		at := slices.IndexFunc(previous.People, func(p crewTeamPerson) bool { return p.UserID == input.People[i].UserID })
-		input.People[i].Invited = at < 0 || previous.People[at].Invited
+		input.People[i].Invited = at < 0 && !joinAtOnce || at >= 0 && previous.People[at].Invited
 		input.People[i].Where, input.People[i].MacPair = "", ""
 		if at >= 0 { // where a member works is theirs to choose
 			input.People[i].Where, input.People[i].MacPair = previous.People[at].Where, previous.People[at].MacPair
 		}
 		if at < 0 {
-			log.Printf("[CREW_TEAM] project=%s actor=%s event=invited user=%s", project, logUsernameForUserID(claims.UserID), logUsernameForUserID(input.People[i].UserID))
+			event := map[bool]string{true: "added", false: "invited"}[joinAtOnce]
+			log.Printf("[CREW_TEAM] project=%s actor=%s event=%s user=%s", project, logUsernameForUserID(claims.UserID), event, logUsernameForUserID(input.People[i].UserID))
 		}
 	}
 	for _, p := range previous.People {

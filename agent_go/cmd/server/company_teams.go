@@ -47,7 +47,7 @@ const (
 	companyTeamsOverviewAdminsOnly = "The Teams overview is for admins. Open a project to see its People and what they're working on."
 )
 
-// companyTeamsOn: the flag, on a server only (Mac projects come later, Phase 4).
+// companyTeamsOn: the flag, on a server only. A Mac project follows the flag of the server that keeps its Team record.
 func companyTeamsOn() bool { return !IsLocalMode() && featureflags.On(companyTeamsFlag) }
 
 // companyTeam is one company Team as saved.
@@ -244,25 +244,65 @@ func crewCompanyTeamHas(rec projectOwnerRecord, target string) bool {
 // --- Phase 2b (#8127): an online project's Team features (Team chats and agents, the shared folder's sync, the Team
 // vault) read who is in it from the project's People, not from team.json, while company_teams is on. So people moved
 // out of team.json into People (the migration) or into a company Team keep every Team feature, and someone taken off
-// the Team loses them at once. A Mac project's Team (Phase 4), a Remote Route's and every Team while the flag is off
-// keep reading team.json. The Team's on/off switch, folder and agents' Team/Private choices stay as they are.
+// the Team loses them at once. A Remote Route's Team and every Team while the flag is off keep reading team.json. The
+// Team's on/off switch, folder and agents' Team/Private choices stay as they are.
+//
+// Phase 4 (#8127; owner, 14 Dec 20:55: "Mac projects without sync"): a Mac project's People are its owner, the people
+// in its team.json (its direct People) and everyone in the company Teams on its owner record (company_teams, the same
+// field an online project uses). Adding a Team lists the project for its members: they work in it through its Team
+// agents or by opening it online. No file sync onto their Macs and no invite to accept.
 
-// crewTeamPeopleFromProject says whether t's people come from its online project's People.
-func crewTeamPeopleFromProject(t crewTeam) bool {
+const (
+	crewPeopleSourceTeamJSON = ""
+	crewPeopleSourceOnline   = "online"
+	crewPeopleSourceMac      = "mac"
+)
+
+// crewTeamPeopleSource says where t's people come from: its online project's People, its Mac project's People
+// (team.json plus its company Teams), or team.json alone (the flag off, or no project record).
+func crewTeamPeopleSource(t crewTeam) string {
 	if t.ProjectID == "" || !companyTeamsOn() {
-		return false
+		return crewPeopleSourceTeamJSON
 	}
-	source, reason := "people", "online_project"
-	_, found := crewOwnerRecord(t.ProjectID)
-	online := found && crewLivesOnServer(t.ProjectID)
-	switch {
-	case !found:
-		source, reason = "team_json", "no_project"
-	case !online:
-		source, reason = "team_json", "mac_project"
+	out, reason := crewPeopleSourceOnline, "online_project"
+	if _, found := crewOwnerRecord(t.ProjectID); !found {
+		out, reason = crewPeopleSourceTeamJSON, "no_project"
+	} else if !crewLivesOnServer(t.ProjectID) {
+		out, reason = crewPeopleSourceMac, "mac_project"
+	}
+	source := "people"
+	if out == crewPeopleSourceTeamJSON {
+		source = "team_json"
 	}
 	logOnChangeEvery("company_teams_people_source|"+t.ProjectID, logOnChangeSteady, "[COMPANY_TEAMS] event=people_source project=%s source=%s reason=%s", t.ProjectID, source, reason)
-	return online
+	return out
+}
+
+// crewMacProjectTeamMembers are the people a Mac project has through its company Teams (none while the flag is off),
+// without its owner, each once, with an active account.
+func crewMacProjectTeamMembers(t crewTeam) []string {
+	rec, ok := crewOwnerRecord(t.ProjectID)
+	if !ok {
+		return nil
+	}
+	ids := []string{}
+	for _, team := range companyTeamsLinked(rec) {
+		for _, id := range team.Members {
+			if id != "" && id != t.OwnerID && !containsID(ids, id) && crewTeamAccountActive(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// macPeopleHas: user is one of a Mac project's People besides its owner: joined in team.json, or in one of its company
+// Teams. The caller checked the flag and that the Team is on.
+func (t crewTeam) macPeopleHas(user string) bool {
+	if slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && !p.Invited }) {
+		return true
+	}
+	return containsID(crewMacProjectTeamMembers(t), user)
 }
 
 // crewProjectPeopleHas says whether user is in an online project's People: its owner, a co-owner, a direct Member or a
@@ -296,10 +336,22 @@ func crewProjectPeopleIDs(rec projectOwnerRecord) []string {
 
 // peopleRows are the Team's people as its features list them (who gets its folder synced, whose agents are listed,
 // who is in its vault): team.json's people, or for an online project with company_teams on, its People as joined
-// people (keeping a person's saved team.json entry, such as their Mac, when they still have one).
+// people (keeping a person's saved team.json entry, such as their Mac, when they still have one). A Mac project with
+// company_teams on lists team.json's people and then its company Teams' members as joined people.
 func (t crewTeam) peopleRows() []crewTeamPerson {
-	if !crewTeamPeopleFromProject(t) {
+	switch crewTeamPeopleSource(t) {
+	case crewPeopleSourceTeamJSON:
 		return t.People
+	case crewPeopleSourceMac:
+		out := slices.Clone(t.People)
+		for _, id := range crewMacProjectTeamMembers(t) {
+			if at := slices.IndexFunc(out, func(p crewTeamPerson) bool { return p.UserID == id }); at >= 0 {
+				out[at].Invited = false // in through a company Team: no invite to wait for
+				continue
+			}
+			out = append(out, crewTeamPerson{UserID: id})
+		}
+		return out
 	}
 	rec, ok := crewOwnerRecord(t.ProjectID)
 	if !ok {
@@ -324,16 +376,22 @@ func (t crewTeam) peopleRows() []crewTeamPerson {
 type newProjectPeople struct {
 	Teams  []string `json:"teams,omitempty"`
 	People []string `json:"people,omitempty"`
+	// Server is, for a project made on this Mac, the saved server it is shared through (#8127 Phase 4).
+	Server string `json:"server,omitempty"`
 }
 
 const newProjectPeopleMax = 50
 
 // addNewProjectPeople puts the chosen Teams and people in a just-made online project's People through the People
-// list's own change path (changeCrewServerPerson, confirmed), so the checks and log lines are the panel's. It returns
+// list's own change path (changeCrewServerPerson, confirmed), so the checks and log lines are the panel's. On the Mac
+// app it shares a project made on this Mac through its server (addNewMacProjectPeople). It returns
 // one plain warning when something could not be added; the project itself is made either way.
-func (api *StreamingAPI) addNewProjectPeople(claims *UserClaims, project string, in *newProjectPeople) []string {
+func (api *StreamingAPI) addNewProjectPeople(ctx context.Context, claims *UserClaims, project string, in *newProjectPeople) []string {
 	if in == nil || claims == nil || len(in.Teams)+len(in.People) == 0 {
 		return nil
+	}
+	if IsLocalMode() {
+		return api.addNewMacProjectPeople(ctx, claims, project, in) // a project made on this Mac (#8127 Phase 4)
 	}
 	refuse := func(reason, line string) []string {
 		log.Printf("[COMPANY_TEAMS] event=who_works_here project=%s actor=%s teams=%d people=%d added=0 outcome=refused reason=%s", project, logUsernameForUserID(claims.UserID), len(in.Teams), len(in.People), reason)
@@ -499,8 +557,9 @@ func companyTeamsListView(claims *UserClaims) companyTeamsView {
 	return view
 }
 
-// companyTeamsProjects are, by Team ID, the online projects whose People hold that Team, sorted by name. can_open is
-// whether viewer works in the project (its People, read live), so the screen opens only what the viewer can.
+// companyTeamsProjects are, by Team ID, the projects (online, and Mac projects with a Team record here) whose People
+// hold that Team, sorted by name. can_open is whether viewer works in the project (its People, read live), so the
+// screen opens only what the viewer can.
 func companyTeamsProjects(viewer string) map[string][]companyTeamProjectView {
 	all, err := defaultProjectOwners().All()
 	if err != nil {
@@ -509,11 +568,18 @@ func companyTeamsProjects(viewer string) map[string][]companyTeamProjectView {
 	}
 	out := map[string][]companyTeamProjectView{}
 	for _, rec := range all {
-		if len(rec.CompanyTeams) == 0 || rec.Product != crewProfileID || rec.ProjectID == "" || !crewLivesOnServer(rec.ProjectID) {
+		if len(rec.CompanyTeams) == 0 || rec.Product != crewProfileID || rec.ProjectID == "" {
 			continue
 		}
 		_, name := crewOwnerAndTitle(rec.ProjectID)
-		row := companyTeamProjectView{ID: rec.ProjectID, Name: name, CanOpen: crewProjectPeopleHas(rec.ProjectID, viewer)}
+		row := companyTeamProjectView{ID: rec.ProjectID, Name: name}
+		if crewLivesOnServer(rec.ProjectID) {
+			row.CanOpen = crewProjectPeopleHas(rec.ProjectID, viewer)
+		} else if t, err := readCrewTeamReadOnly(rec.ProjectID); err == nil && t.OwnerID == rec.OwnerID {
+			row.CanOpen = t.member(viewer) // a Mac project's People (#8127 Phase 4)
+		} else {
+			continue // a Mac project with no Team record here
+		}
 		for _, id := range rec.CompanyTeams {
 			if !slices.ContainsFunc(out[id], func(p companyTeamProjectView) bool { return p.ID == row.ID }) {
 				out[id] = append(out[id], row)
@@ -923,11 +989,18 @@ func companyTeamsToolActions() []string {
 	return []string{"company_teams_list", "company_team_create", "company_team_rename", "company_team_delete", "company_team_add_person", "company_team_remove_person", "company_team_catch_up"}
 }
 
+// companyTeamsMacChat: a chat on a Mac app whose own installation has company Teams on may add a company Team to its
+// Mac project's People (#8127 Phase 4). The project's server decides; with its flag off it refuses plainly.
+func companyTeamsMacChat() bool { return IsLocalMode() && featureflags.On(companyTeamsFlag) }
+
 func companyTeamsToolHelp() string {
+	if companyTeamsMacChat() {
+		return " Company Teams: people with level team_add / team_remove and a company Team's team_id (from people's team_choices) adds or removes a whole Team in this project's People: everyone in it works here through its agents, or online."
+	}
 	if !companyTeamsOn() {
 		return ""
 	}
-	return " Company Teams (groups of people, like Engineering, that work on many projects): company_teams_list; company_team_create (name); company_team_rename and company_team_delete (team_id; its maker or an admin); company_team_add_person and company_team_remove_person (team_id, person = user_id from directory); company_team_catch_up (team = the Team's name, period day or week, offset = next_offset) for \"catch me up on <Team>\": a short digest across that Team's projects the caller works in (who did what, what needs them, what waits on whom, what is stuck). people with level team_add / team_remove and a company Team's team_id adds or removes the whole Team in this online project: everyone in it is a Member."
+	return " Company Teams (groups of people, like Engineering, that work on many projects): company_teams_list; company_team_create (name); company_team_rename and company_team_delete (team_id; its maker or an admin); company_team_add_person and company_team_remove_person (team_id, person = user_id from directory); company_team_catch_up (team = the Team's name, period day or week, offset = next_offset) for \"catch me up on <Team>\": a short digest across that Team's projects the caller works in (who did what, what needs them, what waits on whom, what is stuck). people with level team_add / team_remove and a company Team's team_id adds or removes the whole Team in this project (online or on a Mac): everyone in it is a Member. There is no Start Team: adding the first person or Team shares a Mac project."
 }
 
 // --- A company Team in an online project's People (team_add / team_remove on the one People list).
@@ -1021,11 +1094,13 @@ func companyTeamsToolActionsAny() []any {
 // withCompanyTeamsChatProps lets the team_sync chat tool's people action add or remove a whole company Team where the
 // flag is on (team_id, level team_add / team_remove); off, the tool's schema is unchanged.
 func withCompanyTeamsChatProps(props map[string]any) map[string]any {
-	if !companyTeamsOn() {
+	if !companyTeamsOn() && !companyTeamsMacChat() {
 		return props
 	}
 	props["team_id"] = externalString("people with level team_add / team_remove, and the company_team actions: the company Team's team_id (from company_teams_list, or people's team_choices).")
-	withCompanyTeamCatchUpProps(props)
+	if companyTeamsOn() {
+		withCompanyTeamCatchUpProps(props)
+	}
 	if level, ok := props["level"].(map[string]any); ok {
 		if enum, ok := level["enum"].([]string); ok {
 			level["enum"] = append(slices.Clone(enum), "team_add", "team_remove")

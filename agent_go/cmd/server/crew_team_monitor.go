@@ -166,6 +166,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
+		noBoard, boardServers := []string{}, 0
 		for _, connection := range connections {
 			wg.Add(1)
 			go func(c desktopConnection) {
@@ -201,6 +202,27 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 				if len(result.Company) > 0 {
 					result.HasCompany = true
 				}
+				// A server that shows this person no board (company Teams on, not an admin there, #8127) keeps its own list
+				// (cards, Needs you, Pair, chat copies) without board lines or Organization rows, as on its website.
+				if !crewTeamMonitorBoardAllowed(key) {
+					own := make([]crewTeamLiveView, len(result.Teams))
+					copy(own, result.Teams)
+					for i := range own {
+						own[i].Overview = nil
+					}
+					result.Teams, result.Company, result.HasCompany = own, nil, false
+					if board {
+						result.Teams = []crewTeamLiveView{}
+					}
+					mu.Lock()
+					noBoard = append(noBoard, c.ID)
+					mu.Unlock()
+					logOnChange(fmt.Sprintf("company_teams_overview_mac|%s|%s", claims.UserID, c.ID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=mac_monitor connection=%s board=%t outcome=own_list projects=%d", logUsernameForUserID(claims.UserID), c.ID, board, len(own))
+				} else {
+					mu.Lock()
+					boardServers++
+					mu.Unlock()
+				}
 				if result.Error != "" {
 					label := result.Network
 					if label == "" {
@@ -216,6 +238,17 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 			}(connection)
 		}
 		wg.Wait()
+		// The Mac shows the board (and its Team button) only when a saved server shows it to this person: the servers
+		// that don't stay out of it (#8127).
+		if len(noBoard) > 0 && boardServers == 0 {
+			overview, out.Overview = false, false
+			out.Connections[0].HasCompany, out.Connections[0].Company = false, nil
+			if board {
+				logOnChange(fmt.Sprintf("company_teams_overview|%s|true", claims.UserID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=mac_monitor board=true outcome=refused servers=%d", logUsernameForUserID(claims.UserID), len(noBoard))
+				externalError(w, http.StatusForbidden, "overview_admins_only", companyTeamsOverviewAdminsOnly)
+				return
+			}
+		}
 	}
 	for _, source := range out.Connections {
 		outcome := "listed"
@@ -385,7 +418,12 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	if !includeCompany {
 		path += "&company=0"
 	}
-	var reply crewTeamMonitorReply
+	// Board is the server's own overview answer (#8127): false where company Teams are on and the viewer isn't an admin
+	// there. An older server that doesn't send it keeps the board.
+	var reply struct {
+		crewTeamMonitorReply
+		Board *bool `json:"overview"`
+	}
 	if err := crewTeamRemoteJSON(round, viewer, c, http.MethodGet, path, nil, &reply); err != nil {
 		status, code, reason, transient := crewTeamMonitorFailure(err)
 		authFailed := !transient && (status == http.StatusUnauthorized || status == http.StatusForbidden)
@@ -424,6 +462,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 		}
 	}
 	crewTeamMonitorGoodReads.Store(key, crewTeamMonitorGood{at: time.Now(), teams: teams})
+	crewTeamMonitorBoard.Store(key, reply.Board == nil || *reply.Board)
 	crewTeamMonitorHasCompany.Store(key, hasCompany)
 	if includeCompany {
 		crewTeamMonitorCompany.Store(key, company)
@@ -482,6 +521,15 @@ var crewTeamMonitorGoodReads sync.Map // viewer\x00connection -> crewTeamMonitor
 
 var crewTeamMonitorCompany sync.Map    // crewTeamMonitorKey -> []crewTeamAdminPerson from that server's last good read
 var crewTeamMonitorHasCompany sync.Map // crewTeamMonitorKey -> bool whether that server exposes the Company view
+var crewTeamMonitorBoard sync.Map      // crewTeamMonitorKey -> bool whether that server shows this viewer the board (#8127)
+
+// crewTeamMonitorBoardAllowed is a saved server's last answer on the board for viewer; unknown (never read) allows it.
+func crewTeamMonitorBoardAllowed(key string) bool {
+	if v, ok := crewTeamMonitorBoard.Load(key); ok {
+		return v.(bool)
+	}
+	return true
+}
 
 func crewTeamMonitorLastGood(viewer, connection, period string, transient bool) ([]crewTeamLiveView, bool) {
 	if !transient {

@@ -30,8 +30,9 @@ import (
 //	2  switched on, with people, used only by its own project: its people (joined and invited) become that project's
 //	   direct Members (the owner record's users);
 //	3  empty or switched off: nothing is made and the record is left as it is;
-//	mac its own project lives on a Mac (or is no online project here): left as it is until Mac projects move (Phase 4),
-//	   since a Mac project has no People list on the server and its Team is how its people reach it.
+//	mac_kept  its own project lives on a Mac (or is no online project here): nothing moves. Since Phase 4 a Mac project's
+//	   People are its team.json people (its direct People) plus its company Teams, so its people already are its
+//	   People and keep exactly the access they had; apply leaves the record as it is and verify proves it.
 //	unreadable  a record the server's reader refuses (it grants nothing): left as it is.
 //
 // For rules 1 and 2 the people and invites are taken out of team.json; its folder, repos, chats, agents and every other
@@ -133,7 +134,7 @@ func ctmTeams() ([]ctmTeam, error) {
 		case !team.On || len(team.Joined)+len(team.Invited) == 0:
 			team.Rule = "3"
 		case !ownOnline:
-			team.Rule = "mac"
+			team.Rule = "mac_kept"
 		case len(team.Linked) > 0:
 			team.Rule = "1"
 		default:

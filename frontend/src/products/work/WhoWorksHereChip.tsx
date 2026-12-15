@@ -5,7 +5,7 @@ import api from '../../services/api'
 /** The New screen's optional "Who works here" (#8127; owner, 14 Dec: a new project starts private, and the maker may
  * pick Teams and people in the form). Sent with the create request as who_works_here; the server adds them to the new
  * project's People after making it. */
-export type WhoWorksHere = { teams: string[]; people: string[] }
+export type WhoWorksHere = { teams: string[]; people: string[]; /** A project made on this Mac: the server it is shared through. */ server?: string }
 
 type TeamPerson = { user_id: string; name: string; you?: boolean }
 type CompanyTeam = { id: string; name: string; people: TeamPerson[] }

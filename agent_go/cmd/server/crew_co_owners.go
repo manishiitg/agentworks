@@ -48,7 +48,8 @@ func crewLivesOnServer(projectID string) bool {
 
 // crewCoOwnerIDs are everyone with a seat in the Crew besides its main owner, for PERMISSION: a server Crew's
 // co-owners and its Users (a User works in the project like a co-owner, with its setup locked: crew_setup_lock.go), or
-// the joined, active members of a Mac Crew's Team while it is on; none on a Mac. Read on every call, so a removal takes
+// the joined, active members of a Mac Crew's Team while it is on (with its company Teams' members where company Teams
+// are on); none on a Mac. Read on every call, so a removal takes
 // effect at once. Lists of who builds the Crew use crewCoOwnersOnly instead.
 func crewCoOwnerIDs(root string) []string {
 	return crewCoOwnerIDsWithTeamSet(root, nil)
@@ -75,8 +76,9 @@ func crewCoOwnerIDsWithTeamSet(root string, teamSet *crewCallerTeamProjectSet) [
 	if err != nil || !t.On || t.OwnerID != rec.OwnerID {
 		return nil
 	}
-	for _, p := range t.People {
-		if !p.Invited && p.UserID != t.OwnerID && crewTeamAccountActive(p.UserID) {
+	// peopleRows: with company Teams on, a Mac project's People also hold its company Teams' members (#8127 Phase 4).
+	for _, p := range t.peopleRows() {
+		if !p.Invited && p.UserID != t.OwnerID && crewTeamAccountActive(p.UserID) && !containsID(ids, p.UserID) {
 			ids = append(ids, p.UserID)
 		}
 	}
@@ -371,7 +373,8 @@ func crewIsCoOwnerWithTeamSet(root, userID string, teamSet *crewCallerTeamProjec
 	if err != nil || !t.On || t.OwnerID != rec.OwnerID {
 		return false
 	}
-	for _, p := range t.People {
+	// peopleRows: with company Teams on, a Mac project's People also hold its company Teams' members (#8127 Phase 4).
+	for _, p := range t.peopleRows() {
 		if !p.Invited && p.UserID != t.OwnerID && sanitizeUserIDForPath(p.UserID) == target {
 			return crewTeamAccountActive(p.UserID)
 		}
