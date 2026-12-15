@@ -125,6 +125,9 @@ func (api *StreamingAPI) handleCancelCurrentTurn(w http.ResponseWriter, r *http.
 		return
 	}
 
+	if api.rcHandleCancelTurn(w, r, sessionID) {
+		return
+	}
 	if err := api.verifySessionAccess(r, sessionID); err != nil {
 		// After a restart the live session table is empty while the chat's stored events still show a turn running.
 		// The stored owner of the chat decides who may end it; nobody else can.

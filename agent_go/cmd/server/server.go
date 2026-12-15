@@ -196,6 +196,7 @@ type ActiveSessionInfo struct {
 // StreamingAPI represents the streaming API server
 type StreamingAPI struct {
 	rcMacSessions     sync.Map // [owner, project, tab] -> *rcMacRelay; Mac only
+	rcManager         *rcDiscoveryManager
 	pluginReadOnce    sync.Once
 	pluginBroker      *pluginReadBroker
 	desktopFailedAcks desktopFailedAckCache
@@ -1518,6 +1519,8 @@ func runServer(cmd *cobra.Command, args []string) {
 	defer stopRemoteMachineTunnels()
 	stopMacWaiting := api.startCrewMacWaiting()
 	defer stopMacWaiting()
+	stopRCDiscovery := api.startRCDiscoveryLoop()
+	defer stopRCDiscovery()
 
 	api.registerPublicRoutes(router, actualPort)
 

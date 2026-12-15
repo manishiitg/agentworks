@@ -314,6 +314,8 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 			ForkedFrom      string                `json:"forked_from,omitempty"`
 			Worker          bool                  `json:"worker,omitempty"`
 			MachineName     string                `json:"machine_name,omitempty"`
+			ClaudeSession   string                `json:"claude_session,omitempty"`
+			MatchedBy       string                `json:"matched_by,omitempty"`
 		}
 		rows := []tabRow{}
 		for _, tab := range tabs {
@@ -322,7 +324,17 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 			if preview.LastMessageAt == "" {
 				preview.LastMessageAt = tab.LastMessageAt
 			}
-			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom, Worker: tab.Worker, MachineName: tab.MachineName})
+			wc := workContexts[tab.ConversationKey]
+			claudeSession, matchedBy := "", ""
+			if api.rcManager != nil {
+				if rcSess, rcMatch, rcWC, ok := api.rcManager.rcMetaFor(tab.ConversationKey); ok {
+					claudeSession, matchedBy = rcSess, rcMatch
+					if wc == nil {
+						wc = rcWC
+					}
+				}
+			}
+			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: wc, WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom, Worker: tab.Worker, MachineName: tab.MachineName, ClaudeSession: claudeSession, MatchedBy: matchedBy})
 		}
 		data, _ := json.Marshal(rows)
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}
