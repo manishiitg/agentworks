@@ -61,7 +61,10 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 	stale := false
 	switch in.Operation {
 	case "send":
-		if !in.NoteOnly {
+		// A linked SSH tab lives on its machine, not in the Mac registry.
+		// Never sync the rest of the project or use a stale Team copy for it.
+		machine := !in.NoteOnly && crewMachineTab(in.Tab)
+		if !in.NoteOnly && !machine {
 			// The copy comes from the chat the server keeps for this shared agent (#3218). Bring it up to date first,
 			// so sharing and sending straight away still copies the whole chat.
 			// Only the forked chat (#8147): another chat that can't be sent must not delay or fail this fork.
@@ -77,12 +80,14 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 			stale = crewForkSyncStale(project, in.Agent, syncErr)
 		}
 		var offer crewAgentFork
-		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]any{"agent_id": in.Agent, "recipient_id": in.Recipient, "pair_with_sender": in.PairWithSender, "note_only": in.NoteOnly, "note": in.Note}, &offer)
+		if !machine {
+			err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]any{"agent_id": in.Agent, "recipient_id": in.Recipient, "pair_with_sender": in.PairWithSender, "note_only": in.NoteOnly, "note": in.Note}, &offer)
+		}
 		// Owner decision (6 Dec, #5914): sending a copy works on Private / Only me chats too,
 		// uploading a one-off snapshot directly from the Mac without changing Share settings.
 		var remote *crewRemoteHTTPError
-		if !in.NoteOnly && err != nil && errors.As(err, &remote) && (remote.Status == http.StatusForbidden || remote.Status == http.StatusConflict) {
-			offer, err = api.sendCrewAgentForkDirectFromMac(r.Context(), claims, project, connection, binding.PeerProjectID, base, query, in.Agent, in.Recipient, in.PairWithSender, in.Note)
+		if machine || (!in.NoteOnly && errors.As(err, &remote) && (remote.Status == http.StatusForbidden || remote.Status == http.StatusConflict)) {
+			offer, err = api.sendCrewAgentForkDirectFromMac(r.Context(), claims, project, connection, binding.PeerProjectID, base, query, in.Agent, in.Tab, in.Recipient, in.PairWithSender, in.Note)
 		}
 		if err == nil && (offer.Project != binding.PeerProjectID || offer.Sender != connection.User.ID || !offer.Ready) {
 			err = fmt.Errorf("the copy on the server changed; send it again")
@@ -248,7 +253,7 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 
 // sendCrewAgentForkDirectFromMac uploads a one-off copy directly from this Mac so the maker can
 // send Private / Only me chats without turning on Team sharing (#5914).
-func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, claims *UserClaims, localProject string, connection desktopConnection, remoteProject, base, query, agentID, recipientID string, pairWithSender bool, note string) (crewAgentFork, error) {
+func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, claims *UserClaims, localProject string, connection desktopConnection, remoteProject, base, query, agentID, requestedTab, recipientID string, pairWithSender bool, note string) (crewAgentFork, error) {
 	transferCtx := context.WithValue(ctx, crewTeamTimeoutKey{}, crewForkTransferTimeout)
 	var offer crewAgentFork
 	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, base+query, map[string]any{"operation": "upload", "agent_id": agentID, "recipient_id": recipientID, "pair_with_sender": pairWithSender, "note": note}, &offer); err != nil {
@@ -266,13 +271,23 @@ func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, cla
 	if localDir, err := crewAgentForkDirectory(localProject, offer.ID); err == nil {
 		defer os.RemoveAll(localDir)
 	}
-	localKey := localProject + codeChatSideMarker + offer.Agent.Tab
-	if offer.Agent.Tab == "" || offer.Agent.Tab == macDefaultTab {
-		localKey = localProject
-	}
-	payload, err := api.captureCrewAgentForkAtKey(transferCtx, claims, localOffer, localProject, localKey)
-	if err != nil && (offer.Agent.Tab == "" || offer.Agent.Tab == macDefaultTab) {
-		payload, err = api.captureCrewAgentForkAtKey(transferCtx, claims, localOffer, localProject, crewOwnerDefaultAgentKey(localProject))
+	var payload crewAgentForkPayload
+	var err error
+	if crewMachineTab(offer.Agent.Tab) || crewMachineTab(requestedTab) {
+		if offer.Agent.ID != agentID || offer.Agent.Tab != requestedTab || offer.Agent.OwnerID != offer.Sender {
+			cancelOffer()
+			return crewAgentFork{}, fmt.Errorf("this machine agent changed; reopen the chat before sending")
+		}
+		payload, err = api.captureMachineFork(transferCtx, claims.UserID, localProject, offer.Agent.Tab)
+	} else {
+		localKey := localProject + codeChatSideMarker + offer.Agent.Tab
+		if offer.Agent.Tab == "" || offer.Agent.Tab == macDefaultTab {
+			localKey = localProject
+		}
+		payload, err = api.captureCrewAgentForkAtKey(transferCtx, claims, localOffer, localProject, localKey)
+		if err != nil && (offer.Agent.Tab == "" || offer.Agent.Tab == macDefaultTab) {
+			payload, err = api.captureCrewAgentForkAtKey(transferCtx, claims, localOffer, localProject, crewOwnerDefaultAgentKey(localProject))
+		}
 	}
 	if err != nil {
 		cancelOffer()
