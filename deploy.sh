@@ -33,6 +33,9 @@ EOF
   queue                 which servers are being deployed right now, by whom and since when (a deploy waits for one to the same server)
   builds                list the builds on the build host (name, age, revision, pinned) and the builds on GitHub
   publish [build]       upload a build (default: the newest) to github.com/manishiitg/agentworks-builds from the build host
+  compile-check [ref]   fast compile-only check on the build host (30-60s, no queue): go build + go vet on changed Go packages,
+                        tsc --noEmit when frontend/ changed. No unit tests, no npm ci on cache hit, no website or Mac CLI build
+  merge <pr> [flags]    run compile-check on the PR's head commit and run `gh pr merge <pr> --rebase` only if it passes
   verify [name]         build, vet and test the commit you are on (HEAD) on the build host with the Verify-Test / Verify-Vitest /
                         Verify-Frontend-Build lines of its commit message, like scripts/verify-remote.sh but faster; deploys nothing
   nightly-tests [opts]  run the full Go server test suite on the build host at idle CPU/IO priority (never takes verify slots,
@@ -46,6 +49,7 @@ Hetzner box (deploy/common/build-release.sh -> /srv/_builds/<name>, reused when 
 server only copies and activates it after verifying its manifest (architecture, glibc, every file hash).
   --build <name|sha>    deploy that existing build instead of main's head (see `builds`); its revision must be
                         on origin/main, or an older commit of it plus changes already on it
+  --sha <sha|ref>       pin the deploy to that exact checked commit (shorthand for DEPLOY_SHA_MCP_AGENT_BUILDER_GO)
   DEPLOY_BRANCH=main    branch to deploy (only main is supported; dev is retired)
   DEPLOY_BUILD_TRANSPORT=auto|github|stream   how the AWS server gets the build: it downloads it from the public builds repo on GitHub
                         (auto: streaming through this machine is the fallback when the release is missing), github (no fallback), stream (old path)
@@ -561,18 +565,29 @@ done
 echo "==> [$PRODUCT] Done."
 )
 
-# --build <name|sha> (or DEPLOY_BUILD): deploy that existing build; --force: rebuild even if these revisions were already built.
+# --build <name|sha> (or DEPLOY_BUILD): deploy that existing build; --sha <sha|ref> (or DEPLOY_SHA): pin exact commit; --force: rebuild.
 DEPLOY_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --build) [[ $# -ge 2 ]] || { echo "--build needs a build name or sha (see ./deploy.sh builds)" >&2; exit 2; }; DEPLOY_BUILD="$2"; shift 2 ;;
     --build=*) DEPLOY_BUILD="${1#--build=}"; shift ;;
+    --sha) [[ $# -ge 2 ]] || { echo "--sha needs a commit SHA or ref" >&2; exit 2; }; DEPLOY_SHA="$2"; shift 2 ;;
+    --sha=*) DEPLOY_SHA="${1#--sha=}"; shift ;;
     --force) if [[ "$SERVER" == build ]]; then DEPLOY_FORCE_BUILD=1; shift; else DEPLOY_ARGS+=("$1"); shift; fi ;;
     *) DEPLOY_ARGS+=("$1"); shift ;;
   esac
 done
 set -- ${DEPLOY_ARGS[@]+"${DEPLOY_ARGS[@]}"}
-export DEPLOY_BUILD DEPLOY_FORCE_BUILD
+if [[ -n "${DEPLOY_SHA:-}" && -z "${DEPLOY_SHA_MCP_AGENT_BUILDER_GO:-}" ]]; then
+  _resolved_sha="$(git -C "$REPO_ROOT" rev-parse --verify "${DEPLOY_SHA}^{commit}" 2>/dev/null || true)"
+  if [[ ! "$_resolved_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    git -C "$REPO_ROOT" fetch -q origin main >/dev/null 2>&1 || true
+    _resolved_sha="$(git -C "$REPO_ROOT" rev-parse --verify "${DEPLOY_SHA}^{commit}" 2>/dev/null || true)"
+  fi
+  [[ "$_resolved_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "--sha: cannot resolve commit '$DEPLOY_SHA'" >&2; exit 2; }
+  DEPLOY_SHA_MCP_AGENT_BUILDER_GO="$_resolved_sha"
+fi
+export DEPLOY_BUILD DEPLOY_FORCE_BUILD DEPLOY_SHA_MCP_AGENT_BUILDER_GO
 
 # ./deploy.sh builds: what the build host holds. ./deploy.sh build: make (or reuse) the build of the current main; deploys nothing.
 if [[ "$SERVER" == builds ]]; then
@@ -588,6 +603,15 @@ if [[ "$SERVER" == queue ]]; then
   reject_extra_arguments "$@"
   deploy_lock_list
   exit 0
+fi
+if [[ "$SERVER" == compile-check ]]; then
+  [[ $# -le 1 ]] || { echo "Usage: ./deploy.sh compile-check [ref]" >&2; exit 2; }
+  compile_check_remote "$@"
+  exit $?
+fi
+if [[ "$SERVER" == merge ]]; then
+  merge_pr_remote "$@"
+  exit $?
 fi
 if [[ "$SERVER" == verify ]]; then
   [[ $# -le 1 ]] || { echo "Usage: ./deploy.sh verify [name]" >&2; exit 2; }
