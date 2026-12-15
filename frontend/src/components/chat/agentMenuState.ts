@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { chatSessionInfo } from '../../utils/chatSessionInfo'
 import { chatRuntimeActivity } from '../../utils/chatRuntimeActivity'
@@ -70,5 +70,13 @@ export function useAgentMenuState(tabId: string, workspaceActivity?: 'running' |
     }
     setState(raw)
   }, [raw, state])
+  // The left-menu mark itself was blind in the logs (only Working was recorded): log each shown change.
+  const shown = useRef<AgentMenuState>(null)
+  useEffect(() => {
+    const before = shown.current
+    shown.current = state
+    if (workspaceActivity !== undefined || state === 'running' || state === before) return
+    recordTabMarkTelemetry(sessionId, tabId, 'on', `shown:${state ?? 'none'}:was_${before ?? 'none'}`)
+  }, [state, sessionId, tabId, workspaceActivity])
   return state
 }

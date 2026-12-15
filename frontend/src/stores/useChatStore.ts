@@ -1048,6 +1048,18 @@ const chatPersistStorage = (() => {
   }
 })()
 
+/** Every path that changes the open chat marks the opened chat seen and stamps the one being left.
+ * Paths that only set activeTabId kept an old last-opened time, so a reply the person watched came
+ * back as an unread dot once they left, and an opened chat's dot returned after they left it. */
+export const seenOnOpen = (chatTabs: Record<string, ChatTab>, fromTabId: string | null, toTabId: string, now: number): Record<string, ChatTab> => {
+  const patch: Record<string, ChatTab> = {}
+  const from = fromTabId && fromTabId !== toTabId ? chatTabs[fromTabId] : undefined
+  if (from) patch[from.tabId] = { ...from, lastAccessedAt: now }
+  const to = chatTabs[toTabId]
+  if (to) patch[toTabId] = { ...to, lastAccessedAt: now, hasUnreadCompletion: false }
+  return patch
+}
+
 // Exported for direct unit testing — this reconciliation is easier to verify
 // as a pure function than through the full getActiveSessions() network path.
 export const reconcileSessionTabStreamingState = (
@@ -2779,7 +2791,12 @@ export const useChatStore = create<ChatState>()(
             if (existingObserverId && existingObserverId !== existing.sessionId) {
               get().updateTabSessionId(existing.tabId, existingObserverId)
             }
-            if (options?.activate !== false) set({ activeTabId: existing.tabId })
+            if (options?.activate !== false) {
+              set(state => ({
+                activeTabId: existing.tabId,
+                chatTabs: { ...state.chatTabs, ...seenOnOpen(state.chatTabs, state.activeTabId, existing.tabId, Date.now()) },
+              }))
+            }
             logger.debug('TabStore', `Reusing single multi-agent tab ${existing.tabId} (single-tab invariant)`)
             return existing.tabId
           }
@@ -2853,13 +2870,11 @@ export const useChatStore = create<ChatState>()(
           hasSessionId: !!sessionIdForTab
         })
         
-        set((state) => ({
-          chatTabs: {
-            ...state.chatTabs,
-            [tabId]: tab
-          },
-          ...(options?.activate !== false ? { activeTabId: tabId } : {})
-        }))
+        set((state) => {
+          const chatTabs = { ...state.chatTabs, [tabId]: tab }
+          if (options?.activate === false) return { chatTabs }
+          return { chatTabs: { ...chatTabs, ...seenOnOpen(chatTabs, state.activeTabId, tabId, timestamp) }, activeTabId: tabId }
+        })
         
         // Verify the tab was stored correctly
         const storedTab = get().chatTabs[tabId]
@@ -3076,7 +3091,7 @@ export const useChatStore = create<ChatState>()(
         }
 
         // Remove tab
-        const newTabs = { ...state.chatTabs }
+        let newTabs = { ...state.chatTabs }
         delete newTabs[tabId]
 
         // Switch to another tab if this was active
@@ -3084,6 +3099,7 @@ export const useChatStore = create<ChatState>()(
         if (state.activeTabId === tabId) {
           const remainingTabs = Object.values(newTabs).sort((a, b) => b.createdAt - a.createdAt)
           newActiveTabId = remainingTabs.length > 0 ? remainingTabs[0].tabId : null
+          if (newActiveTabId) newTabs = { ...newTabs, ...seenOnOpen(newTabs, null, newActiveTabId, Date.now()) }
         }
 
         // Clean up all resources associated with this tab
