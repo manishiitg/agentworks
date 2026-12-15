@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -78,6 +79,9 @@ func claudeAITerminalHasInstallOrLink(userID, settingsPath string) bool {
 		if info, err := os.Stat(filepath.Dir(settingsPath)); err == nil && info.IsDir() {
 			return true
 		}
+	}
+	if _, err := exec.LookPath("claude"); err == nil {
+		return true
 	}
 	if claudeAILinkHasAnyOptIn() {
 		return true

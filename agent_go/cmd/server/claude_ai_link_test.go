@@ -65,7 +65,7 @@ func TestClaudeAILinkDecisionScope(t *testing.T) {
 			account:     ownAcct,
 			optedIn:     false,
 			wantOK:      false,
-			wantReason:  "opt_in_off",
+			wantReason:  "default_off",
 		},
 		{
 			name:        "opted-in chat links on own Mac login",
@@ -75,7 +75,7 @@ func TestClaudeAILinkDecisionScope(t *testing.T) {
 			account:     ownAcct,
 			optedIn:     true,
 			wantOK:      true,
-			wantReason:  "own_account",
+			wantReason:  "opt_in",
 		},
 		{
 			name:        "proxy account never links even when opted in",
@@ -179,6 +179,11 @@ func TestClaudeAITerminalOfferInspectAndAnswer(t *testing.T) {
 	// Preserve existing keys when accepting "Turn on".
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	// Surfaces for an eligible Mac subscription login with ~/.claude present
+	// even before any chat has opted in to "Show on claude.ai".
+	if !claudeAITerminalHasInstallOrLink("alice", settingsPath) {
+		t.Fatal("expected terminal offer to detect ~/.claude install without any opted-in chat")
 	}
 	if err := os.WriteFile(settingsPath, []byte(`{"theme":"dark","effortLevel":"high"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)

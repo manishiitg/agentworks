@@ -466,19 +466,25 @@ function claudeAIPermissionResult(response, input) {
 function sanitizeClaudeAIUserText(text) {
   if (typeof text !== 'string') return '';
   let s = text;
+  s = s.replace(/^\s*\[AGENTWORKS CONVERSATION CONTINUITY\][\s\S]*?\[\/AGENTWORKS CONVERSATION CONTINUITY\]\s*/i, '');
+  s = s.replace(/^\s*\[AgentWorks Instructions Changed\][\s\S]*?(?=\[AGENTWORKS SESSION\]|\[USER MESSAGE\]|\[Current User Message\])/i, '');
   s = s.replace(/^\s*\[AGENTWORKS SESSION\][\s\S]*?\[\/AGENTWORKS SESSION\]\s*/i, '');
-  s = s.replace(/^\s*\[USER MESSAGE\]\s*/i, '');
+  s = s.replace(/^\s*\[(?:USER MESSAGE|Current User Message)\]\s*/i, '');
   s = s.replace(/\n*(?:📁\s*Files in context:[^\n]*\n*)*⚙️\s*(?:Chat settings|Turn context):[\s\S]*$/i, '');
   s = s.replace(/\n*📁\s*Files in context:[^\n]*$/i, '');
   return s.trim();
 }
 // What goes to claude.ai: SDK messages as the SDK sent them, without partial stream events, this bridge's own
-// fields (sdk_*), or internal AgentWorks prompt wrappers on user bubbles.
-function claudeAIOutbound(event) {
+// fields (sdk_*), or internal AgentWorks prompt wrappers on user bubbles. When SDK 0.3.347 omits `effort` on
+// system/init even when launched with --effort, fill it from the chat's active effort so claude.ai sees it (#8241).
+function claudeAIOutbound(event, { effort } = {}) {
   if (!event || event.type === 'stream_event' || event.type === 'prompt_suggestion' || event.type === 'rate_limit_event') return null;
   if (event.type === 'system' && event.subtype === 'thinking_tokens') return null; // dozens per turn, nothing to show
   const out = {};
   for (const [key, value] of Object.entries(event)) if (!key.startsWith('sdk_')) out[key] = value;
+  if (out.type === 'system' && out.subtype === 'init' && out.effort == null && typeof effort === 'string' && effort) {
+    out.effort = effort;
+  }
   if (out.type === 'user' && !out.parent_tool_use_id && out.message) {
     const content = out.message.content;
     if (typeof content === 'string') {
@@ -520,17 +526,26 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
   // A message typed on claude.ai comes back as this chat's prompt; claude.ai already shows it, so its echo is not
   // written again.
   const typedThere = [];
+  const preStartQueue = [];
   let child, started = false, stopped = false, lastState = '';
-  const write = value => { if (child && !stopped && child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n'); };
-  const start = async ({ title, metadata }) => {
+  const write = value => {
+    if (stopped) return;
+    if (!child) {
+      if (preStartQueue.length < 500) preStartQueue.push(value);
+      return;
+    }
+    if (child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n');
+  };
+  const start = async ({ title, metadata, model }) => {
     if (started) return; started = true;
     const token = await readToken();
-    if (!token) { stopped = true; return void off('no_token'); }
+    if (stopped) return;
+    if (!token) { stopped = true; preStartQueue.length = 0; return void off('no_token'); }
     try {
       // Only what the helper needs: never the chat's secrets or other environment values.
       child = spawnHelper(bunPath, [join(__dirname, 'claude_ai_link.mjs')], { stdio: ['pipe', 'pipe', 'ignore'],
         env: { PATH: env.PATH || '', HOME: env.HOME || '', TMPDIR: env.TMPDIR || '' } });
-    } catch (error) { stopped = true; return void off('helper_spawn'); }
+    } catch (error) { stopped = true; preStartQueue.length = 0; return void off('helper_spawn'); }
     child.on('error', () => { if (!stopped) { stopped = true; log('helper_exit', { reason: 'spawn_error' }); } });
     child.on('exit', code => { if (!stopped) { stopped = true; log('helper_exit', { code: code ?? -1 }); } for (const id of pendingAsks) handlers.permission(id, null); pendingAsks.clear(); });
     createInterface({ input: child.stdout }).on('line', line => {
@@ -542,34 +557,38 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
         log('inbound', { kind: message.kind, ...(message.source ? { source: message.source } : {}) });
         if (message.kind === 'interrupt') handlers.interrupt(message.source);
         else {
-          if (message.kind === 'message') { const { text } = claudeAIMessageText(message.message?.content); if (text) { typedThere.push(text); if (typedThere.length > 20) typedThere.shift(); } }
+          if (message.kind === 'message') { const text = claudeAIMessageText(message.message?.content).text.trim(); if (text) { typedThere.push(text); if (typedThere.length > 20) typedThere.shift(); } }
           handlers.inbound(message);
         }
       }
       else if (message.type === 'stopped') { stopped = true; log('closed', { reason: message.reason, ...(message.sign_in ? { sign_in: true } : {}) }); }
     });
     write({ type: 'start', token, sdk_dir: resolve(sdkEntry, '..'), base_url: 'https://api.anthropic.com', state_path: statePath,
-      title: title || 'AgentWorks chat', cwd, metadata, claude_code_version: env.CLAUDE_CODE_VERSION || '' });
+      title: title || 'AgentWorks chat', cwd, metadata, ...(model ? { model } : {}), claude_code_version: env.CLAUDE_CODE_VERSION || '' });
+    // Flush events (including system/init and initial running state) queued while reading the login token.
+    for (const queued of preStartQueue.splice(0)) write(queued);
   };
   return {
     start,
     on(name, handler) { handlers[name] = handler; },
-    message(event) {
-      const out = claudeAIOutbound(event);
+    message(event, opts) {
+      const out = claudeAIOutbound(event, opts);
       if (!out) return;
       if (out.type === 'user' && !out.parent_tool_use_id && typedThere.length) {
-        const index = typedThere.indexOf(claudeAIMessageText(out.message?.content).text);
+        const index = typedThere.indexOf(claudeAIMessageText(out.message?.content).text.trim());
         if (index >= 0) { typedThere.splice(index, 1); return; }
       }
       write({ type: 'write', message: out });
     },
+    metadata(meta) { if (meta && typeof meta === 'object') write({ type: 'metadata', metadata: meta }); },
     state(state) { if (state !== lastState) { lastState = state; write({ type: 'state', state }); } },
     result() { write({ type: 'result' }); },
     ask(requestId, toolName, input, toolUseId) { pendingAsks.add(requestId); write({ type: 'permission', request_id: requestId, tool_name: toolName, input, tool_use_id: toolUseId }); },
     // The ask was answered in AgentWorks (or dropped): claude.ai's prompt goes away.
     cancel(requestId, by) { if (pendingAsks.delete(requestId)) { write({ type: 'permission_cancel', request_id: requestId }); if (by) log('approval_answered', { by }); } },
     close(reason = 'closed') {
-      if (!child || stopped) return Promise.resolve();
+      if (stopped) return Promise.resolve();
+      if (!child) { stopped = true; preStartQueue.length = 0; return Promise.resolve(); }
       write({ type: 'close', reason });
       return new Promise(done => { const timer = setTimeout(done, 3000); child.once('exit', () => { clearTimeout(timer); done(); }); });
     },
@@ -649,6 +668,8 @@ async function main() {
   const link = createClaudeAILink({ statePath: process.env.AGENTWORKS_CLAUDE_AI_LINK, sdkEntry, env: options.env, cwd: options.cwd,
     emitLog: record => emit({ type: 'sdk_link', link: record }) });
   const askInputs = new Map();
+  const turnSettings = { model: options.model || '', permission_mode: options.permissionMode || 'default', effort: options.effort || null };
+  let initModel = '', compactWindow = null;
   const linkMetadata = () => {
     let branch = '', repo = '';
     const git = args => {
@@ -657,9 +678,15 @@ async function main() {
     };
     branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
     repo = git(['remote', 'get-url', 'origin']);
-    return { dir: options.cwd, ...(branch ? { branch } : {}), ...(repo ? { repo } : {}) };
+    const model = turnSettings.model || initModel;
+    return {
+      dir: options.cwd,
+      ...(branch ? { branch } : {}),
+      ...(repo ? { repo } : {}),
+      ...(turnSettings.permission_mode ? { permission_mode: turnSettings.permission_mode } : {}),
+      ...(model ? { last_served_model: model } : {}),
+    };
   };
-  const turnSettings = { model: options.model || '', permission_mode: options.permissionMode || 'default', effort: options.effort || null };
   const launchMode = options.permissionMode || '';
   let launchModeChecked = false;
   let planExitMode = '';
@@ -672,7 +699,6 @@ async function main() {
   // Where Claude compacts by itself: the window the context bar is measured against. A 1M model now
   // compacts near 400K (SDK 0.3.334), or at a configured window. Asked once per model when the session
   // starts (about a second), so the result rarely waits for it.
-  let initModel = '', compactWindow = null;
   const compactWindowFor = () => {
     const model = turnSettings.model || initModel;
     if (compactWindow?.model === model || typeof run?.getContextUsage !== 'function') return compactWindow?.window || Promise.resolve(0);
@@ -790,7 +816,11 @@ async function main() {
           strayCheck = parked && parkedTurnRunning;
           parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false;
           input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
-          if (link) { void link.start({ title: String(request.text || '').split('\n')[0].trim().slice(0, 80), metadata: linkMetadata() }); link.state('running'); }
+          if (link) {
+            const title = sanitizeClaudeAIUserText(String(request.text || '')).split('\n')[0].trim().slice(0, 80);
+            void link.start({ title, metadata: linkMetadata(), model: turnSettings.model || initModel });
+            link.state('running');
+          }
         }
         else if (request.type === 'adopt') {
           keepWarm = request.keep_warm === true;
@@ -950,7 +980,10 @@ async function main() {
         const keptMode = turnSettings.permission_mode !== 'plan' ? turnSettings.permission_mode : '';
         planExitMode = next.settings?.permission_mode === 'plan' ? next.settings.plan_exit_mode || 'default' : next.settings?.permission_mode || keptMode || 'default';
         const fields = await applySDKTurnSettings(run, turnSettings, next.settings);
-        if (fields.length) emit({type:'sdk_turn_settings', settings_fields:fields});
+        if (fields.length) {
+          emit({type:'sdk_turn_settings', settings_fields:fields});
+          if (link && (fields.includes('permission_mode') || fields.includes('model'))) link.metadata(linkMetadata());
+        }
         const askedMode = next.settings?.permission_mode;
         if (fields.includes('permission_mode') && askedMode && turnSettings.permission_mode !== askedMode) {
           emit({type:'sdk_permission_mode', permission_mode_wanted:askedMode, permission_mode_in_effect:turnSettings.permission_mode});
@@ -1008,16 +1041,27 @@ async function main() {
       // Claude changes its own mode (it entered plan mode, or a plan was approved): track it, so the next turn's
       // settings set the chat's mode again instead of leaving the session in plan mode.
       const nativeMode = sdkReportedPermissionMode(event);
-      if (nativeMode) turnSettings.permission_mode = nativeMode;
+      if (nativeMode && nativeMode !== turnSettings.permission_mode) {
+        turnSettings.permission_mode = nativeMode;
+        link?.metadata(linkMetadata());
+      } else if (nativeMode) {
+        turnSettings.permission_mode = nativeMode;
+      }
       // The launch mode: init names the mode Claude actually started in.
       if (event.type === 'system' && event.subtype === 'init' && typeof event.model === 'string') { initModel = event.model; compactWindowFor(); }
+      if (event.type === 'system' && event.subtype === 'init') {
+        if (link) {
+          link.metadata(linkMetadata());
+          emit({ type: 'sdk_link', link: { event: 'footer_state', permission_mode: turnSettings.permission_mode || '', effort: turnSettings.effort || '', model: turnSettings.model || initModel || '', init_had_effort: event.effort != null, bridge_init_state_supported: false } });
+        }
+      }
       if (event.type === 'system' && event.subtype === 'init' && !launchModeChecked) {
         launchModeChecked = true;
         if (nativeMode && launchMode && nativeMode !== launchMode) emit({type:'sdk_permission_mode', permission_mode_wanted:launchMode, permission_mode_in_effect:nativeMode});
       }
       // Hook start/end lines are only for the slow-hook step; the host never needs them raw.
       if (slowHooks.observe(event)) continue;
-      link?.message(event);
+      link?.message(event, { effort: turnSettings.effort });
       helpers.observe(event);
       taskOutput.observe(event);
       const wakeAt = scheduledWake(event);

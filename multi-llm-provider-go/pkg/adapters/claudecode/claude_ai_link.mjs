@@ -156,7 +156,7 @@ async function main() {
   const attach = async why => {
     if (closed) return;
     if (!state.session_id) {
-      const created = await bridge.createCodeSession(start.base_url, token, start.title || 'AgentWorks chat', 20000, undefined, undefined, start.cwd || undefined);
+      const created = await bridge.createCodeSession(start.base_url, token, start.title || 'AgentWorks chat', 20000, undefined, undefined, start.cwd || undefined, start.model || undefined);
       if (typeof created !== 'string') {
         if (created && created.terminal === false) return stop('sign_in_again', { sign_in: true });
         if (!created) return retryLater('create_transient');

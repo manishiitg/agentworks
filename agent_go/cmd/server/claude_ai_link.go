@@ -179,14 +179,14 @@ func claudeAILinkDecision(flagOn, personalMac bool, personUser string, account *
 	if account != nil && account.AuthMethod == "api_key" {
 		return false, "api_key"
 	}
-	own, why := claudeChatOnOwnLogin(personUser, account, personalMac)
+	own, _ := claudeChatOnOwnLogin(personUser, account, personalMac)
 	if !own {
 		return false, "shared_org"
 	}
 	if !optedIn {
-		return false, "opt_in_off"
+		return false, "default_off"
 	}
-	return true, why
+	return true, "opt_in"
 }
 
 type claudeAILinkStatusView struct {
