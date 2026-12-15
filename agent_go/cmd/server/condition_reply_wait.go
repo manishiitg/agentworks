@@ -43,6 +43,8 @@ type replyWaitState struct {
 	Addressed []string `json:"addressed,omitempty"`
 	// ActiveThreads tracks thread timestamps this Smart Watcher already participated in so follow-ups wake directly (#8433).
 	ActiveThreads []string `json:"active_threads,omitempty"`
+	// A send alone wakes follow-ups for a limited time. A delivered match removes the deadline.
+	SentUntil map[string]int64 `json:"sent_until,omitempty"`
 }
 
 // replyItem is one normalized reply or response read from an external app's JSON API.
@@ -330,7 +332,7 @@ func replyWaitPoll(
 				if threadTS == "" {
 					threadTS, _ = r[idField].(string)
 				}
-				state.ActiveThreads = appendActiveThread(state.ActiveThreads, threadTS)
+				state.trackSlackThread(threadTS, 0)
 			}
 		}
 	}

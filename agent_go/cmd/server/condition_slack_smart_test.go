@@ -206,17 +206,9 @@ func TestSmartSlackPreviewAndValidation(t *testing.T) {
 	if err != nil || ch != "C0RELEASES" || ownerUID != "U0OWNER01" || len(previewMsgs) != 5 {
 		t.Fatalf("smartSlackPreviewCollect = ch:%q owner:%q len:%d err:%v", ch, ownerUID, len(previewMsgs), err)
 	}
-	now := time.Now()
-	agentAScope := smartSlackThreadScope{
-		UserID:       "user-owner",
-		SessionID:    "session-agent-a",
-		ConnectionID: "vault_conn-1",
-		Channel:      ch,
-	}
-	noteSlackChatThread(agentAScope, "1796284090.000000", now)
-	defer slackChatThreads.Delete(agentAScope.key("1796284090.000000"))
-
-	active := smartActiveThreadSet(agentAScope, slackWaitState{}, previewMsgs, now)
+	var state slackWaitState
+	state.trackSlackThread("1796284090.000000", time.Now().Add(replyWaitMaxLimit).Unix())
+	active := state.activeSlackThreads(time.Now())
 	_, summary, err := smartSlackFilterMessages(context.Background(), smartSlackFilterRequest{
 		ChannelID:     ch,
 		FilterRule:    "deploy failures or prod status",
@@ -262,46 +254,65 @@ func TestSmartSlackActiveThreadIsolationAndExpiry(t *testing.T) {
 		{Name: "Sam", UID: "U0SAM0001", TS: "1796285002.000000", ThreadTS: threadTS, Text: "thanks, unrelated follow-up"},
 	}
 
-	// Agent A sent in threadTS; also seed global replyChatSent to prove smartActiveThreadSet ignores it.
-	scopeA := smartSlackThreadScope{
-		UserID:       "user-1",
-		SessionID:    "session-a",
-		ConnectionID: "vault_conn-1",
-		Channel:      "C0RELEASES",
+	// Exercise the persisted watch and a fresh engine after restart (#8433).
+	ctx := context.Background()
+	svc, files := newProductScheduleTestService(t, []string{"user-1"})
+	c := svc.conditionService()
+	def := conditionCallerDefinition{Source: conditionSource{ProfileID: crewProfileID, ProjectID: "project"}}
+	def.Schedule.ID, def.Schedule.Enabled = "watch", true
+	def.Schedule.Condition = &conditiontrigger.Config{ReplyWait: &conditiontrigger.ReplyWait{
+		Source: conditiontrigger.ReplySourceSlack, TargetID: "C0RELEASES", ConnectionID: "vault_conn-1", SessionID: "session-a",
+	}}
+	job := conditionCallerJob("user-1", def, productScheduleUserState{})
+	if err := svc.updateStateByKey(ctx, job.UserID, scheduleStateKey(job), func(st *productScheduleUserState) { st.Watcher = &def }); err != nil {
+		t.Fatal(err)
 	}
-	noteSlackChatThread(scopeA, threadTS, now)
-	defer slackChatThreads.Delete(scopeA.key(threadTS))
+	key := conditionKey(job)
+	if err := c.Save(ctx, key, conditiontrigger.Ledger{State: json.RawMessage(`{"cursor":"123","delivered":2}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.noteSlackThread(ctx, job.UserID, job.ProjectID, job.Schedule.ID, threadTS, now); err != nil {
+		t.Fatal(err)
+	}
 	noteSlackChatSent(threadTS, now)
 	defer replyChatSent.Delete(conditiontrigger.ReplySourceSlack + ":" + threadTS)
 
-	// Same agent with canonical connection ID (with or without vault_ prefix) matches within expiry.
-	sameCanonical := smartSlackThreadScope{UserID: "user-1", SessionID: "session-a", ConnectionID: "conn-1", Channel: "C0RELEASES"}
-	if active := smartActiveThreadSet(sameCanonical, slackWaitState{}, msgs, now.Add(time.Hour)); !active[threadTS] {
-		t.Fatalf("expected same (user, session, conn, channel) within expiry to match active thread")
+	fresh, saved := newProductScheduleTestService(t, []string{"user-1"})
+	for k, v := range files {
+		saved[k] = v
 	}
-
-	// Different session (Agent B), different user, different connection, different channel, or missing session must NOT match.
-	isolated := []struct {
-		name  string
-		scope smartSlackThreadScope
-	}{
-		{"other_agent_session", smartSlackThreadScope{UserID: "user-1", SessionID: "session-b", ConnectionID: "conn-1", Channel: "C0RELEASES"}},
-		{"other_user", smartSlackThreadScope{UserID: "user-2", SessionID: "session-a", ConnectionID: "conn-1", Channel: "C0RELEASES"}},
-		{"other_connection", smartSlackThreadScope{UserID: "user-1", SessionID: "session-a", ConnectionID: "conn-2", Channel: "C0RELEASES"}},
-		{"other_channel", smartSlackThreadScope{UserID: "user-1", SessionID: "session-a", ConnectionID: "conn-1", Channel: "C0OTHER"}},
-		{"missing_session_no_global_fallback", smartSlackThreadScope{UserID: "user-1", SessionID: "", ConnectionID: "conn-1", Channel: "C0RELEASES"}},
+	c = fresh.conditionService()
+	ledger, err := c.engine.Read(ctx, key)
+	var state slackWaitState
+	if err != nil || json.Unmarshal(ledger.State, &state) != nil || state.Cursor != "123" || state.Delivered != 2 || !state.activeSlackThreads(now.Add(time.Hour))[threadTS] {
+		t.Fatalf("send did not preserve cursor and active thread across restart: %+v, %v", state, err)
 	}
-	for _, tc := range isolated {
-		active := smartActiveThreadSet(tc.scope, slackWaitState{}, msgs, now.Add(time.Minute))
-		if active[threadTS] {
-			t.Fatalf("%s must not inherit Agent A's active thread: %+v", tc.name, active)
+	preview := func(user, project, session, conn, channel string) map[string]bool {
+		t.Helper()
+		base := job
+		base.UserID, base.ProjectID = user, project
+		active, err := c.previewSlackThreads(ctx, base, session, conn, channel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return active
+	}
+	if !preview("user-1", "project", "session-a", "conn-1", "C0RELEASES")[threadTS] {
+		t.Fatal("matching preview did not recognize the saved thread")
+	}
+	activeB := preview("user-1", "project", "session-b", "conn-1", "C0RELEASES")
+	for name, set := range map[string]map[string]bool{
+		"other_agent":      activeB,
+		"other_user":       preview("user-2", "project", "session-a", "conn-1", "C0RELEASES"),
+		"other_project":    preview("user-1", "other", "session-a", "conn-1", "C0RELEASES"),
+		"other_connection": preview("user-1", "project", "session-a", "conn-2", "C0RELEASES"),
+		"other_channel":    preview("user-1", "project", "session-a", "conn-1", "C0OTHER"),
+		"no_session":       preview("user-1", "project", "", "conn-1", "C0RELEASES"),
+	} {
+		if set[threadTS] {
+			t.Fatalf("%s inherited another watch's active thread", name)
 		}
 	}
-
-	// Preview for Agent B must NOT treat Agent A's owner-UID reply as Agent B's active thread;
-	// off-rule follow-up must stay skipped.
-	scopeB := smartSlackThreadScope{UserID: "user-1", SessionID: "session-b", ConnectionID: "conn-1", Channel: "C0RELEASES"}
-	activeB := smartActiveThreadSet(scopeB, slackWaitState{}, msgs, now.Add(time.Minute))
 	_, summaryB, err := smartSlackFilterMessages(context.Background(), smartSlackFilterRequest{
 		ChannelID:     "C0RELEASES",
 		FilterRule:    "deploy failures only",
@@ -325,12 +336,12 @@ func TestSmartSlackActiveThreadIsolationAndExpiry(t *testing.T) {
 		t.Fatalf("Agent B preview leaked Agent A's thread: %+v", summaryB)
 	}
 
-	// Expiry: past replyWaitMaxLimit, even Agent A's own in-memory entry must expire and not match.
 	expiredAt := now.Add(replyWaitMaxLimit + time.Second)
-	if active := smartActiveThreadSet(sameCanonical, slackWaitState{}, msgs, expiredAt); active[threadTS] {
-		t.Fatalf("expired active thread entry must not match past replyWaitMaxLimit")
+	if state.activeSlackThreads(expiredAt)[threadTS] {
+		t.Fatal("a sent-only thread should expire")
 	}
-	if _, stillStored := slackChatThreads.Load(scopeA.key(threadTS)); stillStored {
-		t.Fatalf("expired active thread entry should be evicted on read")
+	state.trackSlackThread(threadTS, 0)
+	if !state.activeSlackThreads(expiredAt)[threadTS] {
+		t.Fatal("a delivered thread should stay active")
 	}
 }

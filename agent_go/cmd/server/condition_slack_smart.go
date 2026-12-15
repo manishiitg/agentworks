@@ -9,9 +9,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
@@ -40,99 +40,100 @@ const (
 	smartSlackParentMaxRunes     = 140
 )
 
-// smartSlackThreadScope isolates in-memory active-thread tracking to one user, originating
-// conversation (session), Slack connection, and channel so one agent's reply can never
-// bypass another agent's Smart Watcher filter (#8433).
-type smartSlackThreadScope struct {
-	UserID       string
-	SessionID    string
-	ConnectionID string
-	Channel      string
+// A watch cannot change chat, connection or channel in place. Match all three
+// before using its ledger, including when several chats use one Slack login.
+func slackThreadScopeMatches(w *apicontract.ReplyWaitConfig, session, conn, channel string) bool {
+	id := strings.TrimPrefix(strings.TrimSpace(conn), "vault_")
+	return w != nil && w.Source == apicontract.ReplyWaitSourceSlack &&
+		session != "" && w.SessionID == session && channel != "" && w.TargetID == channel &&
+		id != "" && strings.TrimPrefix(strings.TrimSpace(w.ConnectionID), "vault_") == id
 }
 
-func (s smartSlackThreadScope) key(threadTS string) string {
-	user := strings.TrimSpace(s.UserID)
-	session := strings.TrimSpace(s.SessionID)
-	conn := strings.TrimPrefix(strings.TrimSpace(s.ConnectionID), "vault_")
-	channel := strings.TrimSpace(s.Channel)
-	thread := strings.TrimSpace(threadTS)
-	if user == "" || session == "" || conn == "" || channel == "" || thread == "" {
-		return ""
-	}
-	return user + "\x00" + session + "\x00" + conn + "\x00" + channel + "\x00" + thread
-}
-
-// slackChatThreads remembers Slack threads a specific chat sent messages into
-// (scoped key -> sent time) so that chat's Smart Watcher recognizes follow-ups even before
-// the next persisted state write. Entries expire after replyWaitMaxLimit.
-var slackChatThreads sync.Map
-
-func noteSlackChatThread(scope smartSlackThreadScope, threadTS string, now time.Time) {
-	k := scope.key(threadTS)
-	if k == "" {
+func (s *replyWaitState) trackSlackThread(ts string, until int64) {
+	if ts == "" {
 		return
 	}
-	slackChatThreads.Store(k, now)
-	slackChatThreads.Range(func(key, value any) bool {
-		if when, _ := value.(time.Time); when.IsZero() || now.Sub(when) > replyWaitMaxLimit {
-			slackChatThreads.Delete(key)
+	if idx := slices.Index(s.ActiveThreads, ts); idx >= 0 {
+		if s.SentUntil[ts] == 0 {
+			until = 0 // a send must not shorten an already delivered thread's lifetime
 		}
-		return true
+		s.ActiveThreads = slices.Delete(s.ActiveThreads, idx, idx+1)
+	}
+	s.ActiveThreads = append(s.ActiveThreads, ts)
+	if len(s.ActiveThreads) > replyWaitMaxActiveThreads {
+		delete(s.SentUntil, s.ActiveThreads[0])
+		s.ActiveThreads = s.ActiveThreads[1:]
+	}
+	if until == 0 {
+		delete(s.SentUntil, ts)
+	} else {
+		if s.SentUntil == nil {
+			s.SentUntil = make(map[string]int64)
+		}
+		s.SentUntil[ts] = until
+	}
+}
+
+func (s replyWaitState) activeSlackThreads(now time.Time) map[string]bool {
+	active := make(map[string]bool, len(s.ActiveThreads))
+	for _, ts := range s.ActiveThreads {
+		if until := s.SentUntil[ts]; until == 0 || now.Unix() <= until {
+			active[ts] = true
+		}
+	}
+	return active
+}
+
+// The ledger key includes the sender, project and watch. Update only this
+// watch's state, never the cursor, delivery queue or filter configuration.
+func (c *conditionService) noteSlackThread(ctx context.Context, user, project, watch, thread string, now time.Time) error {
+	key := user + "/" + projectScheduleJobID(crewProfileID, project, watch)
+	return c.engine.UpdateState(ctx, key, func(raw json.RawMessage) (json.RawMessage, error) {
+		var state slackWaitState
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &state); err != nil {
+				return nil, err
+			}
+		}
+		state.trackSlackThread(thread, now.Add(replyWaitMaxLimit).Unix())
+		return json.Marshal(state)
 	})
 }
 
-func wasSlackChatThread(scope smartSlackThreadScope, threadTS string, now time.Time) bool {
-	k := scope.key(threadTS)
-	if k == "" {
-		return false
+// Preview only reads matching watches; it never changes a cursor or starts a watch.
+func (c *conditionService) previewSlackThreads(ctx context.Context, base productScheduleJob, session, conn, channel string) (map[string]bool, error) {
+	active := map[string]bool{}
+	if base.Profile.ID != crewProfileID || base.WatcherSource == nil || session == "" {
+		return active, nil
 	}
-	value, ok := slackChatThreads.Load(k)
-	if !ok {
-		return false
+	states, err := c.s.loadState(ctx, base.UserID)
+	if err != nil {
+		return nil, err
 	}
-	when, _ := value.(time.Time)
-	if when.IsZero() || now.Sub(when) > replyWaitMaxLimit {
-		slackChatThreads.Delete(k)
-		return false
-	}
-	return true
-}
-
-func appendActiveThread(list []string, ts string) []string {
-	ts = strings.TrimSpace(ts)
-	if ts == "" {
-		return list
-	}
-	if idx := slices.Index(list, ts); idx >= 0 {
-		list = append(list[:idx], list[idx+1:]...)
-	}
-	list = append(list, ts)
-	if len(list) > replyWaitMaxActiveThreads {
-		list = list[len(list)-replyWaitMaxActiveThreads:]
-	}
-	return list
-}
-
-// smartActiveThreadSet returns only threads owned by this specific watcher state or sent
-// by this exact (user, originating conversation, connection, channel) within replyWaitMaxLimit.
-// It never falls back to process-wide sent IDs or owner-UID heuristics across agents.
-func smartActiveThreadSet(scope smartSlackThreadScope, state slackWaitState, msgs []slackMsg, now time.Time) map[string]bool {
-	set := map[string]bool{}
-	for _, ts := range state.ActiveThreads {
-		if ts = strings.TrimSpace(ts); ts != "" {
-			set[ts] = true
-		}
-	}
-	for _, m := range msgs {
-		thread := strings.TrimSpace(m.ThreadTS)
-		if thread == "" {
+	for _, j := range conditionCallerJobs(base.UserID, states) {
+		if j.Profile.ID != base.Profile.ID || j.ProjectID != base.ProjectID || !j.Schedule.Enabled {
 			continue
 		}
-		if wasSlackChatThread(scope, thread, now) {
-			set[thread] = true
+		w := conditionReplyWaitContract(j.Schedule.Condition.EffectiveReplyWait())
+		if !slackThreadScopeMatches(w, session, conn, channel) {
+			continue
+		}
+		ledger, err := c.engine.Read(ctx, conditionKey(j))
+		if err != nil {
+			return nil, err
+		}
+		var state slackWaitState
+		if ledger.Done || !ledger.CompletedAt.IsZero() || !ledger.OnceCompletedAt.IsZero() || len(ledger.State) == 0 {
+			continue
+		}
+		if err := json.Unmarshal(ledger.State, &state); err != nil {
+			return nil, err
+		}
+		for ts := range state.activeSlackThreads(time.Now()) {
+			active[ts] = true
 		}
 	}
-	return set
+	return active, nil
 }
 
 type smartSlackFilterRequest struct {
@@ -474,7 +475,7 @@ func (api *StreamingAPI) smartSlackClassifier(ctx context.Context, userID, proje
 	}, agentName
 }
 
-func (c *conditionService) applySmartSlackFilter(ctx context.Context, job productScheduleJob, w *conditiontrigger.ReplyWait, connID, ownerUID string, state slackWaitState, msgs []slackMsg) ([]slackMsg, error) {
+func (c *conditionService) applySmartSlackFilter(ctx context.Context, job productScheduleJob, w *conditiontrigger.ReplyWait, ownerUID string, state slackWaitState, msgs []slackMsg) ([]slackMsg, error) {
 	cursor := state.Cursor
 	initial := firstNonEmptyTrimmed(w.SentID, w.SinceTS)
 	if cursor == "" || (initial != "" && cursor < initial) {
@@ -489,13 +490,7 @@ func (c *conditionService) applySmartSlackFilter(ctx context.Context, job produc
 		api = c.s.api
 	}
 	classify, agentName := api.smartSlackClassifier(ctx, job.UserID, job.ProjectID, w.SessionID, workspace)
-	scope := smartSlackThreadScope{
-		UserID:       job.UserID,
-		SessionID:    w.SessionID,
-		ConnectionID: firstNonEmptyTrimmed(connID, w.ConnectionID),
-		Channel:      w.TargetID,
-	}
-	active := smartActiveThreadSet(scope, state, msgs, time.Now())
+	active := state.activeSlackThreads(time.Now())
 	filtered, summary, err := smartSlackFilterMessages(ctx, smartSlackFilterRequest{
 		ChannelID:     w.TargetID,
 		FilterRule:    w.FilterRule,
@@ -582,13 +577,10 @@ func (c *conditionService) previewSlackWatcher(ctx context.Context, actor, profi
 
 	sessionID := chatSessionIDFromContext(ctx)
 	classify, agentName := c.s.api.smartSlackClassifier(ctx, actor, base.ProjectID, sessionID, workspace)
-	scope := smartSlackThreadScope{
-		UserID:       actor,
-		SessionID:    sessionID,
-		ConnectionID: connID,
-		Channel:      channel,
+	active, err := c.previewSlackThreads(ctx, base, sessionID, connID, channel)
+	if err != nil {
+		return nil, fmt.Errorf("read Slack watch activity: %w", err)
 	}
-	active := smartActiveThreadSet(scope, slackWaitState{}, msgs, time.Now())
 	_, summary, err := smartSlackFilterMessages(ctx, smartSlackFilterRequest{
 		ChannelID:     channel,
 		FilterRule:    rule,

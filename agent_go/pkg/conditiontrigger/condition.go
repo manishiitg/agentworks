@@ -845,6 +845,26 @@ func (e *Engine) Drain(ctx context.Context, key string, c Config, now time.Time)
 	return nil
 }
 
+// UpdateState serializes a source-side change with Poll's read/run/write cycle.
+// Take the locks in Poll order so neither a cursor nor concurrent delivery is lost.
+func (e *Engine) UpdateState(ctx context.Context, key string, update func(json.RawMessage) (json.RawMessage, error)) error {
+	poll := e.pollLock(key)
+	poll.Lock()
+	defer poll.Unlock()
+	m := e.lock(key)
+	m.Lock()
+	defer m.Unlock()
+	l, err := e.Store.Load(ctx, key)
+	if err != nil || l.Done || !l.CompletedAt.IsZero() || !l.OnceCompletedAt.IsZero() {
+		return err
+	}
+	l.State, err = update(l.State)
+	if err != nil {
+		return err
+	}
+	return e.Store.Save(ctx, key, l)
+}
+
 func (e *Engine) Read(ctx context.Context, key string) (Ledger, error) {
 	m := e.lock(key)
 	m.Lock()
