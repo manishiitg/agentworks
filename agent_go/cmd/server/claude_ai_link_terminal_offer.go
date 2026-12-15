@@ -16,6 +16,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 const (
@@ -161,34 +162,11 @@ func writeClaudeTerminalRemoteControlSetting(settingsPath string) error {
 		return err
 	}
 	encoded = append(encoded, '\n')
-	dir := filepath.Dir(settingsPath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// MkdirAll first so a new ~/.claude stays private (WriteFileAtomic makes missing folders 0755).
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".settings-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(encoded); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, settingsPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(settingsPath, encoded, mode)
 }
 
 func readClaudeAITerminalOfferStore(statePath string) claudeAITerminalOfferStore {
@@ -225,34 +203,10 @@ func saveClaudeAITerminalOfferDecision(statePath, userID, status, reason string)
 		return err
 	}
 	encoded = append(encoded, '\n')
-	dir := filepath.Dir(statePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".terminal-offer-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(encoded); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, statePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(statePath, encoded, 0o600)
 }
 
 // claudeAITerminalOfferNeed returns the one-time Needs-you offer card to turn
