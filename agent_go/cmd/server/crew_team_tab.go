@@ -400,7 +400,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	for _, p := range t.People {
 		note := ""
 		switch {
-		case p.Invited:
+		case t.waitsToJoin(p):
 			note = "invited"
 		case p.UserID == viewer:
 			note = "you" // they leave with Leave Team, not a remove button

@@ -414,7 +414,8 @@ func TestAddUserTeamsMakesMissingTeamWithThePerson(t *testing.T) {
 // #8127 Phase 4 (owner, 14 Dec: "Mac projects without sync"): a Mac project's People are its team.json people (direct)
 // plus its company Teams. There is no Start Team: adding the first person makes the Team record, switched on, with them
 // in at once. A company Team member works there while in the Team and loses it when taken off, unless added directly.
-// With the flag off the Mac project reads team.json alone and an added person is invited, as before.
+// With the flag off the Mac project reads team.json alone and an added person is invited, as before; once the flag is
+// on, that old invite is a direct Person with nothing to accept (decided 15 Dec).
 func TestCompanyTeamsReachMacProjects(t *testing.T) {
 	api, _, _ := companyTeamsTestProject(t, "test")
 	const folder, mac = "mac-12345678", "mac-proj"
@@ -510,7 +511,15 @@ func TestCompanyTeamsReachMacProjects(t *testing.T) {
 	if code := change("owner", crewPeopleChange{Person: "ada", Level: apicontract.CrewPeopleMoveWorks}); code != http.StatusOK {
 		t.Fatalf("flag off: adding a person: %d", code)
 	}
-	if at := slices.IndexFunc(team().People, func(p crewTeamPerson) bool { return p.UserID == "ada" }); at < 0 || !team().People[at].Invited || works("ada") {
+	if at := slices.IndexFunc(team().People, func(p crewTeamPerson) bool { return p.UserID == "ada" }); at < 0 || !team().People[at].Invited || works("ada") || !team().invited("ada") {
 		t.Fatal("flag off: an added person was not an invite")
+	}
+	// Flag on again: ada's invite from before it is a direct Person, in without accepting.
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	if !works("ada") || team().invited("ada") {
+		t.Fatal("an old invite on a Mac project still waits to be accepted with company Teams on")
+	}
+	if view := api.crewPeopleViewFor(owner, team()); slices.ContainsFunc(view.People, func(p crewPeoplePerson) bool { return p.UserID == "ada" && p.Invited }) {
+		t.Fatalf("the People list still shows ada as invited: %+v", view.People)
 	}
 }

@@ -840,9 +840,9 @@ func (t crewTeam) edits(user string) bool {
 	return t.Folder.shared() && t.member(user)
 }
 
-// invited: the person has an open invite to this team (Team on, not accepted yet).
+// invited: the person has an open invite to this team (Team on, not accepted yet, and still waiting: waitsToJoin).
 func (t crewTeam) invited(user string) bool {
-	return user != "" && t.On && slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && p.Invited })
+	return user != "" && t.On && slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && t.waitsToJoin(p) })
 }
 
 // Joined members manage the Team together. The main owner and each person's own

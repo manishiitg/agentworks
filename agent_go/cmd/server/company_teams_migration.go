@@ -30,13 +30,14 @@ import (
 //	2  switched on, with people, used only by its own project: its people (joined and invited) become that project's
 //	   direct Members (the owner record's users);
 //	3  empty or switched off: nothing is made and the record is left as it is;
-//	mac_kept  its own project lives on a Mac (or is no online project here): nothing moves. Since Phase 4 a Mac project's
-//	   People are its team.json people (its direct People) plus its company Teams, so its people already are its
-//	   People and keep exactly the access they had; apply leaves the record as it is and verify proves it.
+//	mac_kept  its own project lives on a Mac (or is no online project here): its people stay in team.json. Since Phase 4
+//	   a Mac project's People are its team.json people (its direct People) plus its company Teams, and its invites
+//	   from before the flag count as direct People (decided 15 Dec, as rule 2's invites); apply clears their invited
+//	   mark so team.json says they joined, and verify counts them as access added on purpose.
 //	unreadable  a record the server's reader refuses (it grants nothing): left as it is.
 //
-// For rules 1 and 2 the people and invites are taken out of team.json; its folder, repos, chats, agents and every other
-// field stay. Run it with the service environment loaded, the app server stopped and the workspace service up (the
+// For rules 1 and 2 the people and invites are taken out of team.json, and for mac_kept only the invites' invited mark;
+// its folder, repos, chats, agents and every other field stay. Run it with the service environment loaded, the app server stopped and the workspace service up (the
 // user directory is read through it), like `server add-user`.
 //
 //	server company-teams-migrate census                      read only: one line per Team (stderr) and a draft
@@ -46,8 +47,8 @@ import (
 //
 // apply backs up every team.json, ownership/projects.json and company-teams/teams.json to BACKUP_DIR first, records who
 // can open which project, applies the rules (and --assign), then verifies. Any lost access, or access gained that the
-// rules don't explain (people added on purpose: invites, rule 2's people, Team members in their Team's projects), puts
-// the backup back and exits nonzero.
+// rules don't explain (people added on purpose: invites, rule 2's people, a Mac project's joined invites, Team members
+// in their Team's projects), puts the backup back and exits nonzero.
 
 func init() {
 	root := &cobra.Command{Use: "company-teams-migrate", Short: "One-off: move project Teams to company Teams and project People (#8127)", Hidden: true}
@@ -153,6 +154,18 @@ func ctmID8(id string) string {
 	return id
 }
 
+// ctmMacInvites are a mac_kept Team's invites that apply joins: those of a Mac project with an owner record here (the
+// People resolver reads them as direct People). A Team with no project record keeps its invites.
+func ctmMacInvites(t ctmTeam) []string {
+	if t.Rule != "mac_kept" {
+		return nil
+	}
+	if _, ok := crewOwnerRecord(t.ID); !ok {
+		return nil
+	}
+	return t.Invited
+}
+
 // ctmCompanyTeamName is the company Team's name for a rule 1 Team: its own name, else its project's.
 func ctmCompanyTeamName(t ctmTeam) string {
 	name := t.Name
@@ -177,7 +190,11 @@ func companyTeamsMigrationCensus(out, errOut io.Writer) error {
 		for _, id := range t.Linked {
 			linked = append(linked, ctmID8(id))
 		}
-		fmt.Fprintf(errOut, "team=%s on=%t joined=%d invited=%d linked=%s rule=%s\n", ctmID8(t.ID), t.On, len(t.Joined), len(t.Invited), strings.Join(linked, ","), t.Rule)
+		line := fmt.Sprintf("team=%s on=%t joined=%d invited=%d linked=%s rule=%s", ctmID8(t.ID), t.On, len(t.Joined), len(t.Invited), strings.Join(linked, ","), t.Rule)
+		if t.Rule == "mac_kept" {
+			line += fmt.Sprintf(" invites=%d", len(ctmMacInvites(t))) // apply joins them
+		}
+		fmt.Fprintln(errOut, line)
 		if t.Rule == "1" {
 			for _, id := range t.people() {
 				suggested[id] = append(suggested[id], ctmCompanyTeamName(t))
@@ -383,9 +400,28 @@ func ctmRestore(files ctmFiles, backup string, hadCompanyTeams bool) error {
 	return errors.Join(errs...)
 }
 
-// ctmStripPeople takes the people and invites out of a migrated Team's team.json. Every other field stays, in its saved
-// order (the Team header reader relies on it, #7141); the revision moves on so readers see the change.
+// ctmStripPeople takes the people and invites out of a migrated Team's team.json (rules 1 and 2).
 func ctmStripPeople(project string) error {
+	return ctmRewritePeople(project, func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage("[]"), nil })
+}
+
+// ctmJoinInvites clears the invited mark of every person in a Mac project's team.json (mac_kept): its invites join.
+func ctmJoinInvites(project string) error {
+	return ctmRewritePeople(project, func(raw json.RawMessage) (json.RawMessage, error) {
+		var people []map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &people); err != nil {
+			return nil, err
+		}
+		for _, p := range people {
+			delete(p, "invited")
+		}
+		return json.Marshal(people)
+	})
+}
+
+// ctmRewritePeople rewrites the people of a Team's team.json with change. Every other field stays, in its saved order
+// (the Team header reader relies on it, #7141); the revision moves on so readers see the change.
+func ctmRewritePeople(project string, change func(json.RawMessage) (json.RawMessage, error)) error {
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return err
@@ -415,7 +451,9 @@ func ctmStripPeople(project string) error {
 		}
 		switch key {
 		case "people":
-			value = json.RawMessage("[]")
+			if value, err = change(value); err != nil {
+				return fmt.Errorf("team %s people: %w", ctmID8(project), err)
+			}
 		case "revision":
 			var n uint64
 			if err := json.Unmarshal(value, &n); err == nil {
@@ -590,6 +628,17 @@ func companyTeamsMigrationApply(backup, assignPath string, errOut io.Writer) err
 				expect([]string{id}, t.ID)
 			}
 			log.Printf("[COMPANY_TEAMS] event=migrated project=%s team=%s company_team= rule=2 people=%d invites_added=%d", t.ID, t.ID, added, invites)
+		case "mac_kept":
+			// Its invites join as direct People, as rule 2's do (decided 15 Dec); everyone else stays as they are.
+			invites := ctmMacInvites(t)
+			if len(invites) > 0 {
+				if err := ctmJoinInvites(t.ID); err != nil {
+					return fail(fmt.Errorf("team %s: %w", ctmID8(t.ID), err))
+				}
+				expect(invites, t.ID)
+			}
+			log.Printf("[COMPANY_TEAMS] event=migrated project=%s team=%s rule=mac_kept invites_joined=%d", t.ID, t.ID, len(invites))
+			continue
 		default:
 			log.Printf("[COMPANY_TEAMS] event=migrated project=%s team=%s company_team= rule=%s people=0 invites_added=0 kept=true", t.ID, t.ID, t.Rule)
 			continue

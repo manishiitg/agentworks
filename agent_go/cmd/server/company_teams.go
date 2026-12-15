@@ -296,13 +296,20 @@ func crewMacProjectTeamMembers(t crewTeam) []string {
 	return ids
 }
 
-// macPeopleHas: user is one of a Mac project's People besides its owner: joined in team.json, or in one of its company
-// Teams. The caller checked the flag and that the Team is on.
+// macPeopleHas: user is one of a Mac project's People besides its owner: in team.json (an invite from before the flag
+// counts: see waitsToJoin), or in one of its company Teams. The caller checked the flag and that the Team is on.
 func (t crewTeam) macPeopleHas(user string) bool {
-	if slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user && !p.Invited }) {
+	if slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user }) {
 		return true
 	}
 	return containsID(crewMacProjectTeamMembers(t), user)
+}
+
+// waitsToJoin: p is an invite still waiting to be accepted. Where company Teams are on, a Mac project's invites from
+// before the flag are direct People, in at once with nothing to accept (#8127; decided 15 Dec: "old invites on Mac
+// projects become direct People"); the migration then clears them in team.json (mac_kept, invites_joined).
+func (t crewTeam) waitsToJoin(p crewTeamPerson) bool {
+	return p.Invited && crewTeamPeopleSource(t) != crewPeopleSourceMac
 }
 
 // crewProjectPeopleHas says whether user is in an online project's People: its owner, a co-owner, a direct Member or a
@@ -337,16 +344,18 @@ func crewProjectPeopleIDs(rec projectOwnerRecord) []string {
 // peopleRows are the Team's people as its features list them (who gets its folder synced, whose agents are listed,
 // who is in its vault): team.json's people, or for an online project with company_teams on, its People as joined
 // people (keeping a person's saved team.json entry, such as their Mac, when they still have one). A Mac project with
-// company_teams on lists team.json's people and then its company Teams' members as joined people.
+// company_teams on lists team.json's people (invites included) and then its company Teams' members as joined people.
 func (t crewTeam) peopleRows() []crewTeamPerson {
 	switch crewTeamPeopleSource(t) {
 	case crewPeopleSourceTeamJSON:
 		return t.People
 	case crewPeopleSourceMac:
 		out := slices.Clone(t.People)
+		for i := range out {
+			out[i].Invited = false // a Mac project's invites are direct People (waitsToJoin)
+		}
 		for _, id := range crewMacProjectTeamMembers(t) {
-			if at := slices.IndexFunc(out, func(p crewTeamPerson) bool { return p.UserID == id }); at >= 0 {
-				out[at].Invited = false // in through a company Team: no invite to wait for
+			if slices.ContainsFunc(out, func(p crewTeamPerson) bool { return p.UserID == id }) {
 				continue
 			}
 			out = append(out, crewTeamPerson{UserID: id})
