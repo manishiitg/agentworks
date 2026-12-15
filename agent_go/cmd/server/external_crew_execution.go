@@ -429,7 +429,7 @@ func (api *StreamingAPI) executeCrewSelectedMCP(ctx context.Context, root string
 	if !result.Success {
 		return "", fmt.Errorf("MCP call refused: %s", result.Error)
 	}
-	encoded, err := json.Marshal(map[string]any{"result": result.Result, "images": result.Images})
+	encoded, err := json.Marshal(map[string]any{"result": result.Result, "images": result.Images, "files": result.Files})
 	return string(encoded), err
 }
 

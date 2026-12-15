@@ -61,6 +61,15 @@ func ConvertMCPResultToString(result *mcp.CallToolResult) string {
 			switch r := embedded.Resource.(type) {
 			case *mcp.TextResourceContents:
 				textParts = append(textParts, r.Text)
+			case mcp.TextResourceContents:
+				textParts = append(textParts, r.Text)
+			}
+		} else if embedded, ok := content.(mcp.EmbeddedResource); ok {
+			switch r := embedded.Resource.(type) {
+			case *mcp.TextResourceContents:
+				textParts = append(textParts, r.Text)
+			case mcp.TextResourceContents:
+				textParts = append(textParts, r.Text)
 			}
 		}
 	}
@@ -77,11 +86,49 @@ func ConvertMCPResultToString(result *mcp.CallToolResult) string {
 	if joined == "" && len(mcpResultImages(result)) > 0 {
 		return "MCP tool returned image content."
 	}
+	if joined == "" && len(mcpResultFiles(result)) > 0 {
+		return "MCP tool returned a file."
+	}
 	if joined == "" {
 		return "Tool execution completed (no output returned)"
 	}
 
 	return joined
+}
+
+// MCPResultFile is a binary file a tool returned as an embedded resource. Before it was kept, a PDF read from Slack
+// reached the agent as its name and size only.
+type MCPResultFile struct {
+	URI      string `json:"uri,omitempty"`
+	MIMEType string `json:"mimeType,omitempty"`
+	Blob     string `json:"blob"`
+}
+
+func mcpResultFiles(result *mcp.CallToolResult) []MCPResultFile {
+	if result == nil {
+		return nil
+	}
+	var files []MCPResultFile
+	for _, content := range result.Content {
+		var res mcp.ResourceContents
+		switch e := content.(type) {
+		case mcp.EmbeddedResource:
+			res = e.Resource
+		case *mcp.EmbeddedResource:
+			if e != nil {
+				res = e.Resource
+			}
+		}
+		switch b := res.(type) {
+		case mcp.BlobResourceContents:
+			files = append(files, MCPResultFile{URI: b.URI, MIMEType: b.MIMEType, Blob: b.Blob})
+		case *mcp.BlobResourceContents:
+			if b != nil {
+				files = append(files, MCPResultFile{URI: b.URI, MIMEType: b.MIMEType, Blob: b.Blob})
+			}
+		}
+	}
+	return files
 }
 
 // Preserve images alongside the legacy text result. HTTP bridge callers need

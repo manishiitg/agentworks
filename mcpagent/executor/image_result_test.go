@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -24,5 +25,23 @@ func TestMCPImageResultsPreserveValueAndPointerBlocks(t *testing.T) {
 	}
 	if mcpResultImages(nil) != nil {
 		t.Fatal("nil result has images")
+	}
+}
+
+// A PDF read from Slack came back as an embedded blob resource and was dropped: the agent saw only its name and
+// size. Parsed results hold value types, so the blob and the text resource must both survive.
+func TestMCPFileResultsKeepParsedBlobResources(t *testing.T) {
+	raw := json.RawMessage(`{"content":[{"type":"text","text":"Title: bill.pdf"},` +
+		`{"type":"resource","resource":{"uri":"slack://file/F1","mimeType":"application/pdf","blob":"JVBERi0="}},` +
+		`{"type":"resource","resource":{"uri":"slack://file/F2","mimeType":"text/plain","text":"notes"}}]}`)
+	result, err := mcp.ParseCallToolResult(&raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mcpResultFiles(result); !reflect.DeepEqual(got, []MCPResultFile{{URI: "slack://file/F1", MIMEType: "application/pdf", Blob: "JVBERi0="}}) {
+		t.Fatalf("files = %#v", got)
+	}
+	if got := ConvertMCPResultToString(result); got != "Title: bill.pdf\nnotes" {
+		t.Fatalf("text = %q", got)
 	}
 }
