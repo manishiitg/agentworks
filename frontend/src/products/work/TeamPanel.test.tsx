@@ -9,10 +9,10 @@ const host=document.createElement('div');document.body.append(host);const root=c
 const ask=vi.fn(),navigate=vi.fn()
 const agents:TeamPanelAgent[]=[
  {id:'own',name:'My private work',person:'You',mine:true,online:true,place:'mac',activity:'running'},
- {id:'peer',name:'Review',purpose:'Review shared changes',examples:['Check a patch','Explain a failure'],person:'Colleague',person_id:'person-1',mine:false,online:true,place:'mac',activity:'running',typing:true,last_message:'Checking the layout',cli:'Claude',client_build:'helper-build',update_needed:true,model_id:'server-model'},
- {id:'wait',name:'Measurements',person:'Colleague',person_id:'person-1',mine:false,online:true,place:'mac',activity:'waiting',engine:'codex',last_message:'Shared doing line'},
- {id:'idle',name:'Idle agent',person:'Idle person',mine:false,online:true,place:'mac'},
- {id:'offline',name:'Offline agent',person:'Away person',mine:false,online:false,place:'mac'},
+ {id:'peer',shared:true,name:'Review',purpose:'Review shared changes',examples:['Check a patch','Explain a failure'],person:'Colleague',person_id:'person-1',mine:false,online:true,place:'mac',activity:'running',typing:true,last_message:'Checking the layout',cli:'Claude',client_build:'helper-build',update_needed:true,model_id:'server-model'},
+ {id:'wait',shared:true,name:'Measurements',person:'Colleague',person_id:'person-1',mine:false,online:true,place:'mac',activity:'waiting',engine:'codex',last_message:'Shared doing line'},
+ {id:'idle',shared:true,name:'Idle agent',person:'Idle person',mine:false,online:true,place:'mac'},
+ {id:'offline',shared:true,name:'Offline agent',person:'Away person',mine:false,online:false,place:'mac'},
 ]
 const shared=[{key:'own',name:'My shared helper'}]
 async function render(view:TeamPanelView='live',rows=agents,scope='server:person:crew') {
@@ -113,7 +113,8 @@ it('shows the server offline line without changing the ask identity',async()=>{
 // #2801: selecting a current person is a local view, never a new audience or direct Send.
 it('shows a selected person in place, working first and idle dimmed, and clears across scope or removal',async()=>{
  const selected={user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false}
- const rows=[{...agents[3],person:'Colleague',person_id:'person-1'}, {...agents[1],name:'worktracker'}]
+ // #8179: their Shared agents first; the rest (an auto-joined chat here) behind one "Show N more" line.
+ const rows=[{...agents[3],person:'Colleague',person_id:'person-1'}, {...agents[1],name:'worktracker'}, {...agents[1],id:'auto',name:'claude-auto-joined',shared:false}]
  const select=vi.fn()
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={rows} onAsk={ask} onNavigate={navigate}/>))
  const list=host.querySelector('[aria-label="Colleague\'s agents"]')!
@@ -122,7 +123,10 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  expect(buttons[0].querySelector('.font-medium')?.classList.contains('flex-1')).toBe(true)
  expect(buttons[1].classList.contains('opacity-65')).toBe(true)
  expect(list.querySelector('input[type=search]')).toBeTruthy()
- expect(list.querySelectorAll('button')).toHaveLength(3) // Back and two compact rows; an agent row opens its chat or ask.
+ expect(list.querySelectorAll('button')).toHaveLength(4) // Back, two compact rows and Show 1 more; an agent row opens its chat or ask.
+ expect(list.textContent).not.toContain('claude-auto-joined')
+ await click('Show 1 more')
+ expect(host.querySelector('[aria-label="Colleague\'s agents"]')!.textContent).toContain('claude-auto-joined')
  expect(list.textContent).not.toContain('To talk to')
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={[]} onAsk={ask} onNavigate={navigate}/>))
  expect(host.textContent).toContain("Colleague hasn't added an agent to this Team yet.")
@@ -224,10 +228,10 @@ it('renders Summarize, Message and Join on teammate rows from the server flags (
 it('sorts waiting/working then recent agents, shows coding icons, and renders one-line icon actions only showing Join when live',async()=>{
  const person={user_id:'u2',name:'Colleague',you:false,active:true,can_remove:false}
  const rows:TeamPanelAgent[]=[
-  {id:'old-idle',name:'Old idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'codex',last_message_at:'2026-12-14T10:00:00Z',address:'agent:peer/old',in_team:true,can_pair_write:true,can_fork:true},
-  {id:'run-1',name:'Running one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'running',cli:'Claude Code',last_message_at:'2026-12-14T11:00:00Z',address:'agent:peer/run',in_team:true,can_message:true,can_pair_write:true,pair_active:true,can_fork:true},
-  {id:'wait-1',name:'Waiting one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'waiting',engine:'codex',last_message_at:'2026-12-14T09:00:00Z',address:'agent:peer/wait',in_team:true,can_pair_write:true},
-  {id:'recent-idle',name:'Recent idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'claude',last_message_at:'2026-12-14T12:00:00Z',address:'agent:peer/recent',in_team:true,can_pair_write:true,can_fork:true},
+  {id:'old-idle',shared:true,name:'Old idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'codex',last_message_at:'2026-12-14T10:00:00Z',address:'agent:peer/old',in_team:true,can_pair_write:true,can_fork:true},
+  {id:'run-1',shared:true,name:'Running one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'running',cli:'Claude Code',last_message_at:'2026-12-14T11:00:00Z',address:'agent:peer/run',in_team:true,can_message:true,can_pair_write:true,pair_active:true,can_fork:true},
+  {id:'wait-1',shared:true,name:'Waiting one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'waiting',engine:'codex',last_message_at:'2026-12-14T09:00:00Z',address:'agent:peer/wait',in_team:true,can_pair_write:true},
+  {id:'recent-idle',shared:true,name:'Recent idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'claude',last_message_at:'2026-12-14T12:00:00Z',address:'agent:peer/recent',in_team:true,can_pair_write:true,can_fork:true},
  ]
  await act(async()=>root.render(
   <WorkspaceContextCard>
