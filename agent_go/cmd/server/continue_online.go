@@ -1165,7 +1165,19 @@ func registerContinuedAgent(ctx context.Context, project, maker, key, name, spac
 		crewServerRegisterNewAgent(ctx, project, maker, key, name)
 		agent, found = crewTeamProjectRecordAgent(project, maker, key)
 	}
-	return found && agent.ChatKey == key && agent.OwnerID == maker && agent.pairedWithWholeTeam() == (space == onlineSpaceTeam)
+	if !found || agent.ChatKey != key || agent.OwnerID != maker {
+		log.Printf("[ONLINE_SPACE] event=registration_mismatch project=%s chat=%q found=%t owner_match=%t key_match=%t reason=destination_identity", project, key, found, agent.OwnerID == maker, agent.ChatKey == key)
+		return false
+	}
+	// #8324: a Team project is a location, not permission to share the imported conversation.
+	valid := agent.private()
+	if !agentSharingOn() {
+		valid = agent.pairedWithWholeTeam() == (space == onlineSpaceTeam)
+	}
+	if !valid {
+		log.Printf("[ONLINE_SPACE] event=registration_mismatch project=%s chat=%q space=%s audience=%s shared=%t reason=unexpected_sharing", project, key, space, agent.audience(), agent.Shared)
+	}
+	return valid
 }
 
 // Admission is checked by each destination before opening a chat.

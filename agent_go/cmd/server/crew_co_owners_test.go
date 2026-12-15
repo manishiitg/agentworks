@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/mcpagent/agent/codeexec"
 )
@@ -692,6 +693,22 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if a, ok := projectAgentForViewer(ownerCtx, "team", "owner", continued.ConversationKey); !ok || a.Session != continued.SessionID {
 		t.Fatal("continued agent unreachable by a teammate")
 	}
+	t.Run("private continuation in a Team project rejects pairing before import", func(t *testing.T) {
+		t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+		key := chat("other", "team:chat:from-mac").ConversationKey
+		if !registerContinuedAgent(otherCtx, "team", "other", key, "From Mac", onlineSpaceTeam) {
+			t.Fatal("#8324: private destination rejected")
+		}
+		if a, ok := crewTeamProjectRecordAgent("team", "other", key); !ok || !a.private() {
+			t.Fatal("continuation exposed the chat")
+		}
+		if err := share(otherCtx, "other", key, crewTeamAudienceWholeTeam); err != nil {
+			t.Fatal(err)
+		}
+		if registerContinuedAgent(otherCtx, "team", "other", key, "From Mac", onlineSpaceTeam) {
+			t.Fatal("allowed private history into a paired chat")
+		}
+	})
 	if _, err := defaultProjectOwners().RemoveUser("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
 	}
