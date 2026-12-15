@@ -48,6 +48,17 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The project folder is a checkout of example/app, so a web session on that repository places here.
+	gitDir := filepath.Join(checkoutDir, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/app.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	const projectID = "proj-rc-1"
 	const workspaceRoot = "_users/owner/Chats/Work/projects/proj-rc-1"
@@ -133,6 +144,16 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 			UpdatedAt:  updatedStamp,
 			Checkout:   rcCheckout{Dir: checkoutDir, Repo: "https://github.com/example/app.git", Branch: "old"},
 		},
+		{
+			// Started on claude.ai/code: no external_metadata repo, only session_context.sources.
+			ID:         "session_web",
+			Title:      "Web session",
+			Status:     "idle",
+			Worker:     "idle",
+			Connection: "connected",
+			UpdatedAt:  updatedStamp,
+			Context:    rcSessionContext{Sources: []rcSessionSource{{Type: "git_repository", URL: "https://github.com/example/app"}}},
+		},
 	}
 
 	rcServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -158,13 +179,13 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chats) != 2 {
-		t.Fatalf("expected 2 chats (part1 + 1 external rc row), got %d: %+v", len(chats), chats)
+	if len(chats) != 3 {
+		t.Fatalf("expected 3 chats (part1 + external rc row + web session), got %d: %+v", len(chats), chats)
 	}
 
 	reconciledRows := api.RCReconciledRows("owner")
-	if len(reconciledRows) != 4 {
-		t.Fatalf("expected 4 reconciled rows (including unmatched + archived), got %d: %+v", len(reconciledRows), reconciledRows)
+	if len(reconciledRows) != 5 {
+		t.Fatalf("expected 5 reconciled rows (including unmatched + archived), got %d: %+v", len(reconciledRows), reconciledRows)
 	}
 	byID := map[string]RCReconciledRow{}
 	for _, r := range reconciledRows {
@@ -182,10 +203,35 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	if byID["session_arch"].Status != "archived" || byID["session_arch"].ProjectID != projectID {
 		t.Fatalf("unexpected archived row: %+v", byID["session_arch"])
 	}
+	// Owner decision 15 Dec: a claude.ai/code session places by the repository in session_context.sources.
+	if byID["session_web"].ProjectID != projectID || byID["session_web"].MatchedBy != rcMatchedBySessionSources {
+		t.Fatalf("expected web session placed by session_sources, got %+v", byID["session_web"])
+	}
+
+	// Add to project is never undone by later discovery passes.
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	if status, msg := api.placeClaudeSessionManually(req, "owner", "session_unmatched", projectID); status != http.StatusOK {
+		t.Fatalf("manual place: %d %s", status, msg)
+	}
+	mgr.reconcileOnce(ctx)
+	mgr.reconcileOnce(ctx)
+	for _, r := range api.RCReconciledRows("owner") {
+		if r.SessionID == "session_unmatched" && (r.ProjectID != projectID || r.MatchedBy != rcMatchedByManual) {
+			t.Fatalf("manual placement lost: %+v", r)
+		}
+	}
+	mgr.mu.Lock()
+	for _, saved := range mgr.persisted {
+		if saved.ClaudeSessionID == "session_unmatched" && (saved.MatchedBy != rcMatchedByManual || saved.ProjectID != projectID || saved.ConversationKey == "") {
+			mgr.mu.Unlock()
+			t.Fatalf("manual placement overwritten in links.json: %+v", saved)
+		}
+	}
+	mgr.mu.Unlock()
 
 	var extRecord ProductConversationRecord
 	for _, c := range chats {
-		if c.SessionID != part1Conv.SessionID {
+		if c.ConversationKey == byID["session_ext1"].TabKey {
 			extRecord = c
 		}
 	}

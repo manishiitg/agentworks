@@ -55,6 +55,21 @@ type rcSession struct {
 	UpdatedAt  string           `json:"updated_at"`
 	Checkout   rcCheckout       `json:"external_metadata"`
 	Context    rcSessionContext `json:"session_context"`
+	// RepoFrom is rcMatchedBySessionSources when Checkout.Repo came from session_context, not external_metadata.
+	RepoFrom string `json:"-"`
+}
+
+// rcMatchedBySessionSources: a session started on claude.ai/code has no external_metadata.repo; its repository
+// came from session_context.sources (or outcomes) and placed it in the local project with that repository.
+const rcMatchedBySessionSources = "session_sources"
+
+// rcMatchedByManual: the person picked the project (Add to project). Discovery never re-places it.
+const rcMatchedByManual = "manual"
+
+// rcGitSource: a source that names a git repository. Other source kinds (files, uploads) are not repositories.
+func rcGitSource(src rcSessionSource) bool {
+	kind := strings.ToLower(strings.TrimSpace(src.Type))
+	return kind == "" || strings.Contains(kind, "git") || strings.Contains(kind, "repo")
 }
 
 // enrichRCSessionCheckout fills missing repo/branch from session_context.sources (and outcomes)
@@ -65,8 +80,11 @@ func enrichRCSessionCheckout(s *rcSession) {
 	}
 	if strings.TrimSpace(s.Checkout.Repo) == "" {
 		for _, src := range s.Context.Sources {
+			if !rcGitSource(src) {
+				continue
+			}
 			if candidate := firstNonEmptyTrimmed(src.Repo, src.Repository, src.URL); candidate != "" {
-				s.Checkout.Repo = candidate
+				s.Checkout.Repo, s.RepoFrom = candidate, rcMatchedBySessionSources
 				if strings.TrimSpace(s.Checkout.Branch) == "" {
 					s.Checkout.Branch = firstNonEmptyTrimmed(src.Branch, src.Ref)
 				}
@@ -77,7 +95,7 @@ func enrichRCSessionCheckout(s *rcSession) {
 	if strings.TrimSpace(s.Checkout.Repo) == "" {
 		for _, out := range s.Context.Outcomes {
 			if candidate := strings.TrimSpace(out.GitInfo.Repo); candidate != "" {
-				s.Checkout.Repo = candidate
+				s.Checkout.Repo, s.RepoFrom = candidate, rcMatchedBySessionSources
 				if strings.TrimSpace(s.Checkout.Branch) == "" && len(out.GitInfo.Branches) > 0 {
 					s.Checkout.Branch = strings.TrimSpace(out.GitInfo.Branches[0])
 				}
