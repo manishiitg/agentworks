@@ -695,12 +695,19 @@ func (api *StreamingAPI) desktopShareMacCrewAgents(w http.ResponseWriter, r *htt
 	externalJSON(w, map[string]any{"tabs": rows, "agents": readMacSharedAgents(project)})
 }
 
-// macSharedPurposesStale: a shared agent's saved name or purpose differs from its tab's now. A purpose cleared in the
+// macSharedPurposesStale: a shared agent’s saved name, purpose or questions differ from its tab's now. A purpose cleared in the
 // tab counts too (a purpose is optional), so the online copy's list drops it as well.
 func macSharedPurposesStale(rows []macAgentRow, agents []macSharedAgent) bool {
 	for _, agent := range agents {
 		for _, row := range rows {
-			if row.Tab == agent.Tab && (row.Purpose != agent.Purpose || row.Name != agent.Name) {
+			if row.Tab != agent.Tab {
+				continue
+			}
+			if !slices.Equal(row.Examples, agent.Examples) {
+				log.Printf("[CREW_SHARED_AGENT] event=card_questions_changed tab=%s previous=%d current=%d", row.Tab, len(agent.Examples), len(row.Examples))
+				return true
+			}
+			if row.Purpose != agent.Purpose || row.Name != agent.Name {
 				return true
 			}
 		}
