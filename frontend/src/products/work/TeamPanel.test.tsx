@@ -166,14 +166,14 @@ it('lists an online project and opens an online project view like a teammate',as
  ))
  const list=host.querySelector('[aria-label="Always-on agents in design-ops online"]')!
  const projectBtns=list.querySelectorAll('button[aria-label^="Open"]')
- // Includes all of your own online-project agents (#6057); Only-me ones are marked, since they left the left menu (owner, 9 Dec).
+ // Includes all of your own online-project agents (#6057); Private ones are tagged, since they left the left menu (owner, 9 Dec; #8179).
  expect(projectBtns).toHaveLength(4)
  expect(projectBtns[0].textContent).toContain('sync-worker')
  expect(projectBtns[1].textContent).toContain('docs-helper')
  expect(projectBtns[2].textContent).toContain('my-online-bot')
- expect(projectBtns[2].textContent).not.toContain('Only you')
+ expect(projectBtns[2].textContent).not.toContain('Private')
  expect(projectBtns[3].textContent).toContain('my-private-bot')
- expect(projectBtns[3].textContent).toContain('Only you')
+ expect(projectBtns[3].textContent).toContain('Private')
  expect(projectBtns[1].classList.contains('opacity-65')).toBe(true)
  expect(list.querySelector('input[type=search]')).toBeTruthy()
  await click('Open ↗');expect(openProject).toHaveBeenCalledWith('project:proj-online')
