@@ -1,3 +1,4 @@
+import { pairedPeer, inPeople, teamRowAction } from './teamRoster'
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
 import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
@@ -62,7 +63,7 @@ function MeetSharedAgents({ agents, scope, storageKey, onAsk, faceOf, connection
     <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate font-medium text-foreground">{row.name}</span><span title={row.person||'a teammate'} className="shrink-0"><Avatar {...faceOf(row.person_id)} name={row.person||'a teammate'} connection={connection} className="h-4 w-4 rounded-full text-[8px]"/></span></span>
     <span className="block text-[11px] text-muted-foreground">
       {row.online_project || row.place === 'server' ? 'Online · ' : ''}
-      {row.chat_invited || row.can_pair_write
+      {pairedPeer(row)
         ? row.audience === 'whole_team' ? 'Paired with whole Team' : 'Paired with you'
         : 'Shared with Team'}
     </span>
@@ -92,7 +93,7 @@ function ShareTag({ row }: { row: TeamPanelAgent }) {
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
  projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; can_message?: boolean; chat_invited?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; can_message?: boolean; chat_private_line?: string; chat_invited?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; can_pair_write?: boolean; presence_count?: number; worker?: boolean
@@ -142,15 +143,17 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const compactAgent=(row:TeamPanelAgent)=>{
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
   const alwaysOn=Boolean(row.online_project)
-  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={target&&!row.mine?undefined:agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
+  const action=teamRowAction(row)
+  const showVisibility=!pairedPeer(row)||row.shared
+  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} aria-description={status(row)} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`${action} ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={target&&!row.mine?undefined:agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,privateLine:action==='Ask'})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-transparent'}`}/>
     <CodingCliIcon provider={row.cli||row.engine} className="inline-flex h-3.5 w-3.5 shrink-0 items-center"/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     {/* Always-on agents (owner, 15 Dec 12:30): only Team or Private; the group already says they are online, and they
         open from the left menu, so no Online tag and no Open. */}
-    {alwaysOn?<span className={`shrink-0 rounded-full border px-1.5 text-[10px] leading-4 text-muted-foreground ${row.shared?'border-border':'border-dashed border-border'}`}>{row.shared?'Team':'Private'}</span>
-     :<><ShareTag row={row}/><span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{!row.mine&&row.shared&&row.can_message?'Ask':'Open'}</span></>}
+    {alwaysOn?showVisibility&&<span className={`shrink-0 rounded-full border px-1.5 text-[10px] leading-4 text-muted-foreground ${row.shared?'border-border':'border-dashed border-border'}`}>{row.shared?'Team':'Private'}</span>
+     :<><ShareTag row={row}/><span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{action}</span></>}
 
    </span>
    {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">A purpose helps teammates find this agent</span>}
@@ -195,7 +198,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   const members=agents.filter(row=>{
    if(row.worker || (panelKind==='online_team' && !row.in_team)) return false
    if(group.project) return row.online_project===group.project.project_id
-   return row.person_id===group.id && (!row.chat_invited || row.shared)
+   return row.person_id===group.id && inPeople(row)
   })
   // What they did today and when come from the server (#8102); no line is "Quiet today".
   const at=group.item?.today_at
