@@ -8,7 +8,9 @@
 # Designed never to slow down people's `./deploy.sh verify` runs or deploys:
 #   - takes its own single-instance lock (<builds>/.nightly-test.lock), never any verify slot lock (.verify.lock.1..4);
 #   - waits if a deploy lock (<builds>/.deploys/*) is active before starting compilation;
-#   - uses its own bounded GOCACHE (<builds>/.verify-cache/go-build-nightly, LRU-trimmed 2 GiB -> 1.5 GiB);
+#   - uses its own bounded GOCACHE (<builds>/.cache/nightly/go-build-nightly, LRU-trimmed 2 GiB -> 1.5 GiB);
+#   - after the run, drops entries of the shared build cache (<builds>/.cache/go-build) unused for
+#     BUILD_CACHE_MAX_AGE_DAYS (default 2) and logs [BUILD_CACHE] event=trimmed with bytes before and after;
 #   - runs under Nice=19, IOSchedulingClass=idle, CPUQuota=200%, MemoryMax=6G (via build-once.sh systemd-run),
 #     and caps Go compilation/test concurrency (GOMAXPROCS=2, -p 2 -parallel 2);
 #   - checks disk free space with a stricter floor (default 15 GiB) and exits 2 without modifying saved state if low;
@@ -126,6 +128,39 @@ print(f"[GOCACHE_TRIM] dir={os.path.basename(cache_dir)} before_gib={before / gi
 GOCACHE_TRIM
 }
 
+# trim_cache_by_age removes cache files not used for max_age_days. Go refreshes an entry's mtime when a build uses it
+# (at most hourly), so only entries no build has touched for days go. Go's own trim keeps 5 days, which let the shared
+# deploy/compile-check cache reach 17 GiB on a busy build host (team health 15 Dec: 15 GiB of disk lost in a day).
+trim_cache_by_age() { # dir max_age_days
+python3 - "$1" "$2" <<'CACHE_AGE_TRIM'
+import os, sys, time
+cache_dir, max_age_days = sys.argv[1], float(sys.argv[2])
+if max_age_days <= 0 or not os.path.isdir(cache_dir):
+    raise SystemExit(0)
+cutoff = time.time() - max_age_days * 86400
+before = after = removed = 0
+for root, dirs, files in os.walk(cache_dir):
+    for name in files:
+        if root == cache_dir and name in ("README", "trim.txt"):
+            continue
+        path = os.path.join(root, name)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        before += st.st_size
+        if max(st.st_mtime, st.st_atime) < cutoff:
+            try:
+                os.unlink(path)
+                removed += 1
+                continue
+            except OSError:
+                pass
+        after += st.st_size
+print(f"[BUILD_CACHE] event=trimmed dir={os.path.basename(cache_dir)} max_age_days={max_age_days:g} bytes_before={before} bytes_after={after} removed={removed}", file=sys.stderr)
+CACHE_AGE_TRIM
+}
+
 ensure_cache_dirs() { # user group dir...
   local user="$1" group="$2"
   shift 2
@@ -199,7 +234,7 @@ if [[ "$INNER" == 0 ]]; then
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve commit for $BRANCH" >&2; exit 2; }
 
   WORK="$BUILDS/.work/nightly-${SHA:0:8}-$(date -u +%Y%m%d%H%M%S)-$$"
-  CACHE="$BUILDS/.verify-cache"
+  CACHE="$BUILDS/.cache/nightly"
   mkdir -p "$WORK"
   trap 'rm -rf "$WORK"' EXIT
 
@@ -336,6 +371,7 @@ EXTRACT_FAILS
 
   step "Diffing results against previous run"
   python3 "$REPORT_SCRIPT" "${report_args[@]}"
+  trim_cache_by_age "$BUILDS/.cache/go-build" "${BUILD_CACHE_MAX_AGE_DAYS:-2}" || true
   exit 0
 fi
 

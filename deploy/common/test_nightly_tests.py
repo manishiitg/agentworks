@@ -301,6 +301,15 @@ exit 0
                 encoding="utf-8",
             )
             env = self._base_env(events1)
+            # The shared build cache: an entry no build used for 5 days goes after the run, a fresh one stays
+            # (team health 15 Dec: the shared go-build cache reached 17 GiB on Go's own 5-day trim).
+            shared = self.builds / ".cache" / "go-build" / "ab"
+            shared.mkdir(parents=True)
+            old_entry, fresh_entry = shared / "old-d", shared / "fresh-d"
+            old_entry.write_bytes(b"x" * 300)
+            fresh_entry.write_bytes(b"y" * 100)
+            five_days_ago = time.time() - 5 * 86400
+            os.utime(old_entry, (five_days_ago, five_days_ago))
             res1 = subprocess.run(
                 [
                     "bash",
@@ -325,9 +334,14 @@ exit 0
             self.assertEqual(diff1["failed_count"], 1)
             self.assertTrue(Path(diff1["log_path"]).is_file())
 
-            # Verify isolated GOCACHE and capped GOMAXPROCS/-p/-parallel.
+            self.assertFalse(old_entry.exists())
+            self.assertTrue(fresh_entry.exists())
+            self.assertIn("[BUILD_CACHE] event=trimmed dir=go-build max_age_days=2 bytes_before=400 bytes_after=100 removed=1", res1.stderr)
+
+            # Verify isolated GOCACHE (outside the retired verify cache) and capped GOMAXPROCS/-p/-parallel.
             go_log = (self.tmp / "go.log").read_text(encoding="utf-8")
-            self.assertIn("go-build-nightly", go_log)
+            self.assertIn(".cache/nightly/go-build-nightly", go_log)
+            self.assertNotIn(".verify-cache", go_log)
             self.assertIn("GOMAXPROCS=2", go_log)
             self.assertIn("-p 2 -parallel 2", go_log)
 
