@@ -730,8 +730,14 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		text += "; it asked for something, and this chat's agent answers it"
 		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 	}
-	update(func() { plan.Done, plan.Status = done, "moved" })
-	finish(n, text)
+	continueOnlineCards.Lock()
+	if ctx.Err() != nil || plan.Status != "moving" || n >= len(plan.Steps) {
+		continueOnlineCards.Unlock()
+		return
+	}
+	plan.Steps[n] = continueOnlineStep{Text: text, State: "done"}
+	plan.Done, plan.Status = done, "moved"
+	continueOnlineCards.Unlock()
 	log.Printf("[CONTINUE_ONLINE] event=move_finished project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d still_working=%t follow_up=%t", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems), reply.StillWorking, done.FollowUp != "")
 }
 
