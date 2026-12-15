@@ -98,6 +98,7 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 		if !crewTeamAccountActive(p.UserID) {
 			continue
 		}
+		p.Invited = t.waitsToJoin(p) // a Mac project's old invite shows as in, with Remove (#8127)
 		view.People = append(view.People, crewPeoplePerson{UserAvatarFields: avatarFieldsFor(p.UserID, project), UserID: p.UserID, Name: labels[p.UserID], Email: email(p.UserID),
 			Note: crewPeopleNote(p.Invited), Invited: p.Invited, You: p.UserID == claims.UserID, Role: crewPeopleRoleMember, Actions: crewPeopleAction(kind, canManage, p, claims.UserID)})
 	}
@@ -325,7 +326,7 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 		externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, Note: note, View: &view})
 		return
 	}
-	invited := at >= 0 && t.People[at].Invited
+	invited := at >= 0 && t.waitsToJoin(t.People[at])
 	if !in.Confirm {
 		preview := crewPeopleConfirm(name, crewPersonShortName(t.OwnerID), invited, t.On, level)
 		if level == crewPeopleWorks && companyTeamsOn() {
