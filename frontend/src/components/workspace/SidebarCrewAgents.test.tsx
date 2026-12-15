@@ -339,17 +339,6 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'waiting', session }] }} />))
    expect(host.querySelector('[data-testid="sidebar-forward-countdown"]')?.textContent).toBe('→ 12m')
    expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
-   // Owner 14 Dec: only a high-priority card (backend next_card_waiting) shows Pick; a low card stays in the chat.
-  const lowCard = {
-    session_id: 'unopened',
-    runtime_state: {
-      next_card: { event_id: 'ev-low', summary: 'Done', question: 'What next?', options: [{ text: 'More' }], priority: 'low' },
-      next_card_waiting: false,
-      observed_at: '2026-12-12T09:59:00Z',
-    },
-  } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: lowCard }] }} />))
-  expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
    const picking = {
      session_id: 'unopened',
      runtime_state: {

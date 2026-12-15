@@ -213,7 +213,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 	rows := api.eventStore.LastEventsRaw(sessionID, 120)
 	owner, workspacePath := api.nextCardSessionMeta(sessionID, false)
 	var card *workerNextCard
-	lowPriority := false
+	forTeammate := false
 	if parsed := api.lastReplyNextCardForSession(sessionID, rows); parsed != nil {
 		if setActiveNextCardWithMeta(sessionID, parsed, "turn_end", owner, workspacePath) {
 			api.observeRuntimeSnapshot(sessionID)
@@ -222,7 +222,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		// Only start a worker-forward countdown if the just-finished turn itself emitted a card
 		// (not an earlier card preserved across a peer agent message) and it hasn't been dismissed.
 		if api.activeNextCard(sessionID) != nil && latestTurnNextCard(rows) != nil {
-			lowPriority = parsed.Priority != nextCardPriorityHigh // a worker never asks a teammate (next_card_ask_teammate.go)
+			forTeammate = parsed.For != "" // a teammate's question waits on them (next_card_ask_teammate.go), not the parent
 			options := make([]string, 0, len(parsed.Options))
 			for _, opt := range parsed.Options {
 				options = append(options, opt.Text)
@@ -262,9 +262,8 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		}
 		return
 	}
-	if lowPriority {
-		// Only a high-priority card waits for the parent (owner, 14 Dec); a low card stays in the worker's chat.
-		log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=low_priority kind=next_card", sessionID, workerNextCardPromptID, plan.ParentKey)
+	if forTeammate {
+		log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=for_teammate kind=next_card", sessionID, workerNextCardPromptID, plan.ParentKey)
 		return
 	}
 	card.Minutes, card.Parent, card.ParentKey, card.Owner, card.WorkspacePath = plan.Minutes, plan.Parent, plan.ParentKey, owner, workspacePath

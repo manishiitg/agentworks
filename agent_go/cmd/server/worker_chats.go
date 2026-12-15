@@ -255,7 +255,7 @@ func workerForwardedEvent(event events.Event) bool {
 
 // workerPassUpRules tell the parent when a worker's question is its own to answer and when it is the person's.
 const workerPassUpRules = "Answer it yourself from your brief, your chat, the repo and the decisions log, and reply here; your reply starts my next turn. " +
-	"Ask your person in your own chat (end your reply with a high-priority ```next card) only for money, access, sharing or Team membership, secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide; then tell me you are waiting on them and pass their answer on. " +
+	"Ask your person in your own chat (end your reply with a ```next card) only for money, access, sharing or Team membership, secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide; then tell me you are waiting on them and pass their answer on. " +
 	"If you are a worker yourself, ask your own parent instead."
 
 func workerQuestionLines(questions []unifiedevents.CodingAgentQuestionPrompt) string {

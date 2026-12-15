@@ -588,11 +588,11 @@ func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, c
 		return nil, true, admissionRefused("Another person's request can't ask your teammates. Ask in your own chat.")
 	}
 	// An app chat asks its own person in the chat, never on a Needs-you card (#8206): its reply ends with a
-	// high-priority card, which alerts them. A shared online agent's chat has no such person, so it keeps the card.
+	// next card, which alerts them. A shared online agent's chat has no such person, so it keeps the card.
 	if inbox == "" && caller.Chat != nil && !projectAgentSession(caller.Chat.Key, caller.Chat.SessionID) {
 		if person := firstNonEmptyTrimmed(caller.Chat.OwnerID, userID); isSoloOwnerTarget(who, person) {
 			log.Printf("[NEEDS_YOU] event=refused reason=ask_in_chat project=%s session=%s person=%s", crewResourceProjectID(caller.Chat.Key), caller.Chat.SessionID, person)
-			return nil, true, admissionRefused("Ask them in this chat instead: write the question and end your reply with a ```next card with \"priority\":\"high\" and 2-3 answers. They get an alert, and their pick comes back here as their next message.")
+			return nil, true, admissionRefused("Ask them in this chat instead: write the question and end your reply with a ```next card with 2-3 answers. They get an alert, and their pick comes back here as their next message.")
 		}
 	}
 	// Explicit local-owner aliases (person:owner / person:me / person:user) always create a private

@@ -285,25 +285,9 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	api.eventStore.AddEvent(chat, completionEv)
 	api.observeNextCardEvent(chat, completionEv)
 	snap := api.collectRuntimeSnapshot(chat)
-	// #8210: a card without a priority is high and raises Pick/Needs you (agents never opted real choices in as high).
-	if !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityHigh || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
+	// Every card waits on the person and raises Pick/Needs you (priority levels removed, #8216).
+	if !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
 		t.Fatalf("runtime snapshot missing structured next_card after completion: %+v", snap.NextCard)
-	}
-	lowChat := "chat-pick-low"
-	lowReply := strings.Replace(reply, `{"summary"`, `{"priority":"LOW","summary"`, 1)
-	lowEv := events.Event{ID: "reply-low", Type: "unified_completion", Timestamp: time.Now(), SessionID: lowChat, Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", lowReply, "success", 0, 1))}
-	api.eventStore.AddEvent(lowChat, lowEv)
-	api.observeNextCardEvent(lowChat, lowEv)
-	if snap := api.collectRuntimeSnapshot(lowChat); snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityLow {
-		t.Fatalf("a card marked low stays in the chat without Pick: %+v", snap.NextCard)
-	}
-	// #8206: a card "for" a teammate waits on them (their Needs you list), so it shows here without raising Pick.
-	forChat := "chat-pick-for"
-	forEv := events.Event{ID: "reply-for", Type: "unified_completion", Timestamp: time.Now(), SessionID: forChat, Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", strings.Replace(reply, `{"summary"`, `{"for":"Teammate","summary"`, 1), "success", 0, 1))}
-	api.eventStore.AddEvent(forChat, forEv)
-	api.observeNextCardEvent(forChat, forEv)
-	if snap := api.collectRuntimeSnapshot(forChat); snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.For != "Teammate" {
-		t.Fatalf("a card for a teammate must show in the chat without raising Pick: waiting=%t card=%+v", snap.NextCardWaiting, snap.NextCard)
 	}
 	restart()
 	rebuilt := api.activeNextCard(chat)
@@ -692,7 +676,6 @@ func TestNextCardsAndWorkerCountdownsSurviveRestart(t *testing.T) {
 	// 1. Save an active Next steps card (alice), two worker next-card countdowns (alice) + another user's card (bob).
 	cardAlice := &apicontract.RuntimeNextCard{
 		EventID:  "ev-alice-1",
-		Priority: nextCardPriorityHigh, // a high card's priority survives the restart and keeps Pick on
 		Summary:  "Ready to ship",
 		Question: "Deploy now?",
 		Options:  []apicontract.RuntimeNextCardOption{{Text: "Deploy"}, {Text: "Wait"}},

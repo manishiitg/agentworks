@@ -16,7 +16,7 @@ import (
 )
 
 // Asking a teammate in the chat (#8206 step 2, approved 15 Dec): an agent asks a teammate the way it asks its own
-// person, with one high-priority ```next card, adding "for":"<name>". The server sends that teammate the question
+// person, with one ```next card, adding "for":"<name>". The server sends that teammate the question
 // (only its text and choices) on the same request record the Team uses, so it reaches them on another Mac too. They
 // answer from their Needs you list, or in the chat when it is shared with them, and the answer lands in the chat as
 // a message. There is no expiry: the question closes when it is answered, dismissed, or replaced by the agent's

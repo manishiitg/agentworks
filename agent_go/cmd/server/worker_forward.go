@@ -275,7 +275,7 @@ var workerForwardsOut sync.Map
 // workerForwardRules: what the parent may decide, and what stays the person's.
 const workerForwardRules = "Answer it yourself only when the decision is yours to make: from your brief, your chat, the repo and the decisions log. " +
 	"Reply with messages action=ask target=%s; your message starts its next turn. " +
-	"If it is the person's to decide (money, access, sharing or Team membership, logins or secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide), don't decide: ask the person in your own chat (end your reply with a high-priority ```next card) with your recommendation, and tell the worker you asked them. " +
+	"If it is the person's to decide (money, access, sharing or Team membership, logins or secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide), don't decide: ask the person in your own chat (end your reply with a ```next card) with your recommendation, and tell the worker you asked them. " +
 	"Don't pass it further up."
 
 func workerForwardText(workerName, address string, minutes int, via string, questions []unifiedevents.CodingAgentQuestionPrompt) string {
