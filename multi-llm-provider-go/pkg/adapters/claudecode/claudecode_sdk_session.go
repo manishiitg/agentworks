@@ -1284,6 +1284,18 @@ func SetClaudeAILinkForOwner(owner string, enabled bool, statePath, title string
 
 // IsClaudeAILinkConnected reports whether a live Claude SDK bridge for owner currently
 // has an attached claude.ai Remote Control link.
+// ClaudeAILinkHeldByChat reports that the chat's own Claude process (running a turn or kept warm between turns)
+// holds the claude.ai link, so a standby must not take it over (#8241).
+func ClaudeAILinkHeldByChat(owner string) bool {
+	s := claudeSDKSessionForOwner(owner)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closing && s.linkConnected
+}
+
 func IsClaudeAILinkConnected(owner string) bool {
 	s := claudeSDKSessionForOwner(owner)
 	if s == nil {
