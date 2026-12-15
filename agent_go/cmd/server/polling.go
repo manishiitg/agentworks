@@ -248,6 +248,9 @@ func (api *StreamingAPI) handleGetSessionEvents(w http.ResponseWriter, r *http.R
 	}
 
 	authDone = time.Now()
+	if !cursorOnly {
+		api.rcNoteSessionViewed(r.Context(), sessionID)
+	}
 	// Build options for GetEvents
 	opts := events.GetEventsOptions{
 		SinceIndex: -1, // Default: not using sinceIndex
@@ -735,6 +738,16 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 			seenSessionIDs[sessionID] = struct{}{}
 		}
 	}
+	for _, info := range api.rcActiveSessionInfos(currentUserID) {
+		if info == nil {
+			continue
+		}
+		if _, exists := seenSessionIDs[info.SessionID]; exists {
+			continue
+		}
+		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(info, retainedTmux, crewExecByWorkspace))
+		seenSessionIDs[info.SessionID] = struct{}{}
+	}
 
 	return activeSessions
 }
@@ -1144,8 +1157,13 @@ func (api *StreamingAPI) handleGetSessionStatus(w http.ResponseWriter, r *http.R
 
 	activeSession, exists := api.getActiveSession(sessionID)
 	if !exists {
-		http.Error(w, "Session not found", http.StatusNotFound)
-		return
+		if rcInfo, ok := api.rcSessionStatus(currentUserID, sessionID); ok {
+			activeSession = rcInfo
+			exists = true
+		} else {
+			http.Error(w, "Session not found", http.StatusNotFound)
+			return
+		}
 	}
 	if activeSession.UserID != "" && activeSession.UserID != currentUserID && !api.crewSessionTabView(r, sessionID) {
 		http.Error(w, "Session not found", http.StatusNotFound)

@@ -96,6 +96,8 @@ func (r *rcMacRelay) deliver(ctx context.Context, c crewChatCall, sender, readID
 			after = 1
 		}
 		return reply(200, map[string]any{"messages": items, "next_after": after, "turn_cursor": true, "working": d.Final == "", "waiting_approval": d.Waiting, "delivery_state": d.State})
+	case "agent_answer":
+		return fail(403, "share_only", "Only the owner or a paired teammate can approve this.")
 	case "pair_send", "agent_ask":
 	default:
 		return fail(403, "unsupported_action", "This action isn't available for this chat.")

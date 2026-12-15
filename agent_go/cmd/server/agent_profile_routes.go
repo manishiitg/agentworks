@@ -563,6 +563,9 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 		externalError(w, http.StatusForbidden, "tab_owner", err.Error())
 		return
 	}
+	if api.rcHandleChatQuery(w, r, conversation, input) {
+		return
+	}
 	// A teammate is just another person (owner, 5 Nov): their chat runs on the models and accounts they chose,
 	// the same way as any chat of theirs; nothing on top.
 	// The member's own copy of the team's shared folder syncs alongside, never before the message is accepted (a 19 s

@@ -232,7 +232,15 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		}
 		row := AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: name, Position: tab.Identity.Position, Pinned: !tab.Identity.Unpinned, TabOwnerID: tab.OwnerID, TabOwnerName: crewOwnerDisplayName(tab.OwnerID), CanWrite: tab.OwnerID == userID, Purpose: tab.Identity.Purpose, ForkedFrom: tab.Identity.ForkedFrom, Worker: tab.Identity.workerOn(), HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
 		if tab.OwnerID == userID {
-			row.TeamNewInTeam = joinDefault(record)
+			if strings.HasPrefix(id, "rc-") {
+				inTeam := false
+				row.TeamNewInTeam = &inTeam
+			} else {
+				row.TeamNewInTeam = joinDefault(record)
+			}
+		}
+		if row.WorkContext == nil && api.rcManager != nil {
+			row.WorkContext = api.rcManager.workContextFor(record.ConversationKey)
 		}
 		if tab.Identity.ContinuedFromMac {
 			row.ContinuedFromMac = crewPersonShortName(tab.OwnerID)

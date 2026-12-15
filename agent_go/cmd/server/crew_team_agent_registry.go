@@ -299,7 +299,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				inTeam := crewTeamNewAgentInTeam(current, people[i].UserID, a.initialInTeam)
+				inTeam := !strings.HasPrefix(tab, "rc-") && crewTeamNewAgentInTeam(current, people[i].UserID, a.initialInTeam)
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				changed = true

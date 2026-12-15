@@ -1,0 +1,1001 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+)
+
+const rcDiscoveryInterval = 15 * time.Second
+
+type rcProjectTarget struct {
+	projectID     string
+	workspacePath string
+	diskFolder    string
+	repo          string
+}
+
+type rcLinkEntry struct {
+	accountID       string
+	claudeSessionID string
+	matchedBy       string // "session_id", "dir_repo_branch", or "new"
+	isExternal      bool   // true when driven via /browser rather than local claude_sdk_bridge
+	projectID       string
+	workspacePath   string
+	conversationKey string
+	tab             string
+	awSessionID     string
+	title           string
+	state           apicontract.SidebarMacStateValue
+	checkout        rcCheckout
+	waitingSince    *time.Time
+	updatedAt       time.Time
+	browser         *rcBrowserSession
+}
+
+type rcPersistedLink struct {
+	AccountID       string `json:"account_id"`
+	ClaudeSessionID string `json:"claude_session_id"`
+	MatchedBy       string `json:"matched_by"`
+	ProjectID       string `json:"project_id"`
+	ConversationKey string `json:"conversation_key"`
+	Tab             string `json:"tab"`
+}
+
+// rcDiscoveryManager reconciles personal Mac claude.ai sessions into ordinary
+// Private AgentWorks chat rows and binds external sessions to /browser relays
+// and the local chat UI (#8241).
+type rcDiscoveryManager struct {
+	api         *StreamingAPI
+	statePath   string
+	triggerCh   chan struct{}
+	mu          sync.Mutex
+	links       map[string]*rcLinkEntry // account+"\x00"+claudeSessionID -> entry
+	byAW        map[string]*rcLinkEntry // awSessionID -> entry
+	byConvKey   map[string]*rcLinkEntry // conversationKey -> entry
+	persisted   map[string]rcPersistedLink
+	initialLoad bool
+}
+
+func newRCDiscoveryManager(api *StreamingAPI) *rcDiscoveryManager {
+	statePath := ""
+	if base, err := os.UserConfigDir(); err == nil && strings.TrimSpace(base) != "" {
+		statePath = filepath.Join(base, "agentworks", "claude-ai-rc", "links.json")
+	}
+	return &rcDiscoveryManager{
+		api:       api,
+		statePath: statePath,
+		triggerCh: make(chan struct{}, 1),
+		links:     map[string]*rcLinkEntry{},
+		byAW:      map[string]*rcLinkEntry{},
+		byConvKey: map[string]*rcLinkEntry{},
+		persisted: map[string]rcPersistedLink{},
+	}
+}
+
+func (api *StreamingAPI) ensureRCManager() *rcDiscoveryManager {
+	if api == nil {
+		return nil
+	}
+	if api.rcManager == nil {
+		api.rcManager = newRCDiscoveryManager(api)
+	}
+	return api.rcManager
+}
+
+// startRCDiscoveryLoop runs the Mac-only personal claude.ai session discovery loop.
+func (api *StreamingAPI) startRCDiscoveryLoop() func() {
+	if api == nil || !IsLocalMode() || IsMultiUserMode() {
+		return func() {}
+	}
+	mgr := api.ensureRCManager()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				mgr.shutdown()
+				return
+			case <-timer.C:
+				mgr.reconcileOnce(ctx)
+				timer.Reset(rcDiscoveryInterval)
+			case <-mgr.triggerCh:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				mgr.reconcileOnce(ctx)
+				timer.Reset(rcDiscoveryInterval)
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (m *rcDiscoveryManager) trigger() {
+	if m == nil {
+		return
+	}
+	select {
+	case m.triggerCh <- struct{}{}:
+	default:
+	}
+}
+
+func (m *rcDiscoveryManager) loadPersistedLocked() {
+	if m.initialLoad {
+		return
+	}
+	m.initialLoad = true
+	if m.statePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(m.statePath)
+	if err != nil {
+		return
+	}
+	var items []rcPersistedLink
+	if json.Unmarshal(raw, &items) != nil {
+		return
+	}
+	for _, item := range items {
+		if item.AccountID != "" && item.ClaudeSessionID != "" {
+			m.persisted[item.AccountID+"\x00"+item.ClaudeSessionID] = item
+		}
+	}
+}
+
+func (m *rcDiscoveryManager) savePersistedLocked() {
+	if m.statePath == "" {
+		return
+	}
+	out := make([]rcPersistedLink, 0, len(m.persisted))
+	for _, v := range m.persisted {
+		out = append(out, v)
+	}
+	_ = fsutil.WriteJSONAtomic(m.statePath, out, 0o600)
+}
+
+func (m *rcDiscoveryManager) shutdown() {
+	m.mu.Lock()
+	var browsers []*rcBrowserSession
+	for _, entry := range m.links {
+		if entry.browser != nil {
+			browsers = append(browsers, entry.browser)
+			entry.browser = nil
+		}
+		if entry.state != "" {
+			entry.state = ""
+		}
+	}
+	m.mu.Unlock()
+	for _, b := range browsers {
+		b.Close()
+	}
+}
+
+func (m *rcDiscoveryManager) markAllOffline() {
+	m.mu.Lock()
+	var changed bool
+	var userID string
+	var browsers []*rcBrowserSession
+	for _, entry := range m.links {
+		if entry.state != "" {
+			entry.state = ""
+			changed = true
+			logOnChange("rc_status|"+entry.projectID+"|"+entry.tab, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=offline", entry.projectID, entry.tab, entry.claudeSessionID)
+		}
+		if entry.browser != nil {
+			browsers = append(browsers, entry.browser)
+			entry.browser = nil
+		}
+		if entry.isExternal && entry.projectID != "" && entry.tab != "" && m.api != nil {
+			userID = firstNonEmptyTrimmed(userID, GetDefaultUserID())
+			m.api.rcMacSessions.Delete([3]string{userID, entry.projectID, entry.tab})
+		}
+	}
+	m.mu.Unlock()
+	for _, b := range browsers {
+		b.Close()
+	}
+	if changed && userID != "" {
+		m.notifyLiveFeed(userID, false)
+	}
+}
+
+func (m *rcDiscoveryManager) notifyLiveFeed(userID string, needsYou bool) {
+	livefeed.Default.PublishToUser(livefeed.Sessions, userID, "")
+	if needsYou {
+		livefeed.Default.PublishToUser(livefeed.NeedsYou, userID, "")
+	}
+}
+
+// reconcileOnce queries eligible personal claude.ai accounts on this Mac,
+// matches sessions against existing AgentWorks chats or local projects,
+// materializes Private rows for new sessions, and updates presence + relays.
+func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
+	if m == nil || m.api == nil {
+		return
+	}
+	if !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+		m.markAllOffline()
+		return
+	}
+	userID := GetDefaultUserID()
+	if strings.TrimSpace(userID) == "" {
+		return
+	}
+	accounts, err := m.api.listClaudeAILinkAccounts(ctx, userID)
+	if err != nil {
+		logOnChange("rc_accounts_err", "[CREW_TEAM] event=rc_discovery_skipped reason=accounts_error")
+		return
+	}
+	if len(accounts) == 0 {
+		logOnChange("rc_accounts_none", "[CREW_TEAM] event=rc_discovery_skipped reason=no_eligible_account")
+		m.markAllOffline()
+		return
+	}
+
+	projects := m.discoverLocalProjects(ctx, userID)
+	candidates, part1Keys, existingTabs := m.collectCandidates(ctx, userID, accounts, projects)
+
+	reader := func(accountID string) rcPageReader {
+		return func(reqCtx context.Context, path string, out any) error {
+			resp, reqErr := m.api.doClaudeAILinkRequest(reqCtx, userID, accountID, http.MethodGet, path, nil)
+			if reqErr != nil {
+				return reqErr
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				return fmt.Errorf("status_%d", resp.StatusCode)
+			}
+			return json.NewDecoder(resp.Body).Decode(out)
+		}
+	}
+
+	m.mu.Lock()
+	m.loadPersistedLocked()
+	m.mu.Unlock()
+
+	seenKeys := map[string]bool{}
+	anyNeedsYou := false
+	anyStateChanged := false
+
+	for _, accountID := range accounts {
+		if ctx.Err() != nil {
+			return
+		}
+		sessions, invErr := readRCInventory(ctx, reader(accountID))
+		if invErr != nil {
+			logOnChange("rc_inv_err|"+accountID, "[CREW_TEAM] event=rc_inventory_failed account=%s reason=%s", accountID, rcSafeErrReason(invErr))
+			continue
+		}
+		matches := reconcileRCSessions(accountID, sessions, candidates)
+		for _, match := range matches {
+			key := accountID + "\x00" + match.Session.ID
+			seenKeys[key] = true
+			changed, needsYou := m.applyMatch(ctx, userID, accountID, match, projects, part1Keys, existingTabs)
+			if changed {
+				anyStateChanged = true
+			}
+			if needsYou {
+				anyNeedsYou = true
+			}
+		}
+	}
+
+	// Mark sessions absent from current inventories as Offline and drop removed relay bindings.
+	m.mu.Lock()
+	var toClose []*rcBrowserSession
+	for key, entry := range m.links {
+		if seenKeys[key] {
+			continue
+		}
+		if entry.state != "" {
+			entry.state = ""
+			anyStateChanged = true
+			logOnChange("rc_status|"+entry.projectID+"|"+entry.tab, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=offline", entry.projectID, entry.tab, entry.claudeSessionID)
+		}
+		if entry.browser != nil {
+			toClose = append(toClose, entry.browser)
+			entry.browser = nil
+		}
+		if entry.isExternal && entry.projectID != "" && entry.tab != "" {
+			m.api.rcMacSessions.Delete([3]string{userID, entry.projectID, entry.tab})
+		}
+	}
+	m.mu.Unlock()
+	for _, b := range toClose {
+		b.Close()
+	}
+
+	if anyStateChanged || anyNeedsYou {
+		m.notifyLiveFeed(userID, anyNeedsYou)
+	}
+}
+
+func rcSafeErrReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	for _, prefix := range []string{"status_", "missing_sessions", "repeated_session_cursor"} {
+		if strings.HasPrefix(msg, prefix) {
+			return msg
+		}
+	}
+	if strings.Contains(msg, "subscription") || strings.Contains(msg, "api key") || strings.Contains(msg, "proxy") {
+		return "ineligible_account"
+	}
+	return "request_failed"
+}
+
+func (m *rcDiscoveryManager) discoverLocalProjects(ctx context.Context, userID string) []rcProjectTarget {
+	if m.api == nil || m.api.agentProfiles == nil {
+		return nil
+	}
+	workProfile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID)
+	if err != nil {
+		return nil
+	}
+	records, err := defaultProjectOwners().All()
+	if err != nil {
+		return nil
+	}
+	var out []rcProjectTarget
+	seen := map[string]bool{}
+	for _, rec := range records {
+		if rec.Product != crewProfileID {
+			continue
+		}
+		if rec.OwnerID != "" && rec.OwnerID != userID {
+			continue
+		}
+		projectID := firstNonEmptyTrimmed(rec.ProjectID, rec.Folder)
+		if projectID == "" || seen[projectID] {
+			continue
+		}
+		binding, bindErr := resolveCrewProjectBinding(ctx, userID, workProfile, projectID, "")
+		if bindErr != nil || !binding.OwnedByCaller {
+			continue
+		}
+		seen[projectID] = true
+		disk := firstNonEmptyTrimmed(rec.LocalRoot, localProjectFolder(binding.Binding.WorkspacePath))
+		if disk != "" {
+			disk = filepath.Clean(disk)
+		}
+		repo := ""
+		if disk != "" {
+			repo, _ = readGitCheckoutBranchAndRepo(disk)
+		}
+		out = append(out, rcProjectTarget{
+			projectID:     projectID,
+			workspacePath: binding.Binding.WorkspacePath,
+			diskFolder:    disk,
+			repo:          repo,
+		})
+	}
+	return out
+}
+
+func (m *rcDiscoveryManager) collectCandidates(
+	ctx context.Context,
+	userID string,
+	accounts []string,
+	projects []rcProjectTarget,
+) ([]rcCandidate, map[string]bool, map[string]ProductConversationRecord) {
+	var candidates []rcCandidate
+	part1Keys := map[string]bool{}
+	existingTabs := map[string]ProductConversationRecord{}
+	store := defaultProductConversationRegistryStore()
+
+	for _, proj := range projects {
+		chats, err := store.projectChats(ctx, userID, crewProfileID, proj.projectID)
+		if err != nil {
+			continue
+		}
+		for _, record := range chats {
+			if record.ConversationKey == "" {
+				continue
+			}
+			existingTabs[record.ConversationKey] = record
+			statePath := claudeAILinkStatePath(record.SessionID)
+			if statePath == "" {
+				continue
+			}
+			raw, err := os.ReadFile(statePath)
+			if err != nil {
+				continue
+			}
+			var saved struct {
+				SessionID string `json:"session_id"`
+			}
+			if json.Unmarshal(raw, &saved) != nil || strings.TrimSpace(saved.SessionID) == "" {
+				continue
+			}
+			part1Keys[record.ConversationKey] = true
+			if record.ConnectionID != "" {
+				candidates = append(candidates, rcCandidate{
+					Account: record.ConnectionID,
+					Session: strings.TrimSpace(saved.SessionID),
+					Key:     record.ConversationKey,
+				})
+				continue
+			}
+			for _, acc := range accounts {
+				candidates = append(candidates, rcCandidate{
+					Account: acc,
+					Session: strings.TrimSpace(saved.SessionID),
+					Key:     record.ConversationKey,
+				})
+			}
+		}
+	}
+	return candidates, part1Keys, existingTabs
+}
+
+func matchRCProjectForCheckout(checkout rcCheckout, projects []rcProjectTarget) (rcProjectTarget, bool) {
+	if len(projects) == 0 {
+		return rcProjectTarget{}, false
+	}
+	cleanDir := ""
+	if strings.TrimSpace(checkout.Dir) != "" {
+		cleanDir = filepath.Clean(checkout.Dir)
+	}
+	if cleanDir != "" {
+		var best rcProjectTarget
+		bestLen := -1
+		for _, p := range projects {
+			if p.diskFolder == "" {
+				continue
+			}
+			if cleanDir == p.diskFolder || strings.HasPrefix(cleanDir, p.diskFolder+string(os.PathSeparator)) {
+				if len(p.diskFolder) > bestLen {
+					best = p
+					bestLen = len(p.diskFolder)
+				}
+			}
+		}
+		if bestLen >= 0 {
+			return best, true
+		}
+	}
+	checkoutRepo := normalizeRCRepoName(checkout.Repo)
+	if checkoutRepo == "" && cleanDir != "" {
+		if r, _ := readGitCheckoutBranchAndRepo(cleanDir); r != "" {
+			checkoutRepo = normalizeRCRepoName(r)
+		}
+	}
+	if checkoutRepo != "" {
+		var matched []rcProjectTarget
+		for _, p := range projects {
+			if p.repo != "" && normalizeRCRepoName(p.repo) == checkoutRepo {
+				matched = append(matched, p)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0], true
+		}
+	}
+	return rcProjectTarget{}, false
+}
+
+func normalizeRCRepoName(raw string) string {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	s = strings.TrimSuffix(s, ".git")
+	if idx := strings.LastIndex(s, "github.com/"); idx >= 0 {
+		s = s[idx+len("github.com/"):]
+	} else if idx := strings.LastIndex(s, "github.com:"); idx >= 0 {
+		s = s[idx+len("github.com:"):]
+	}
+	return strings.Trim(s, "/")
+}
+
+func (m *rcDiscoveryManager) applyMatch(
+	ctx context.Context,
+	userID, accountID string,
+	match rcMatch,
+	projects []rcProjectTarget,
+	part1Keys map[string]bool,
+	existingTabs map[string]ProductConversationRecord,
+) (stateChanged bool, becameWaiting bool) {
+	s := match.Session
+	linkKey := accountID + "\x00" + s.ID
+
+	var projectID, workspacePath, convKey, tab, effectiveMatchedBy string
+	if strings.Contains(match.Key, codeChatSideMarker) {
+		p, t, _ := strings.Cut(match.Key, codeChatSideMarker)
+		projectID, tab, convKey = p, t, match.Key
+		for _, proj := range projects {
+			if proj.projectID == projectID {
+				workspacePath = proj.workspacePath
+				break
+			}
+		}
+		effectiveMatchedBy = match.MatchedBy
+	} else if strings.HasPrefix(match.Key, codeChatSideMarker) || strings.Contains(match.Key, ":") {
+		// Default chat or unexpected scoped key matched by session_id.
+		convKey = match.Key
+		if base, _, ok := strings.Cut(match.Key, ":"); ok {
+			projectID = base
+			tab = macDefaultTab
+		} else {
+			projectID = match.Key
+			tab = macDefaultTab
+		}
+		effectiveMatchedBy = match.MatchedBy
+	} else {
+		// New external session -> stable rc-<hash> tab id; preserve previously resolved project across re-polls.
+		tab = match.Key
+		if !crewMacTabID(tab) {
+			digest := sha256.Sum256([]byte(accountID + "\x00" + s.ID))
+			tab = fmt.Sprintf("rc-%x", digest[:16])
+		}
+		m.mu.Lock()
+		prev := m.links[linkKey]
+		persisted, hasPersisted := m.persisted[linkKey]
+		m.mu.Unlock()
+
+		if prev != nil && prev.projectID != "" {
+			projectID, workspacePath = prev.projectID, prev.workspacePath
+		} else if hasPersisted && persisted.ProjectID != "" {
+			projectID = persisted.ProjectID
+			for _, proj := range projects {
+				if proj.projectID == projectID {
+					workspacePath = proj.workspacePath
+					break
+				}
+			}
+		}
+		if projectID == "" || workspacePath == "" {
+			proj, ok := matchRCProjectForCheckout(s.Checkout, projects)
+			if !ok {
+				logOnChange("rc_unmatched|"+linkKey, "[CREW_TEAM] event=rc_session_unmatched account=%s session=%s reason=no_project", accountID, s.ID)
+				return false, false
+			}
+			projectID, workspacePath = proj.projectID, proj.workspacePath
+		}
+		convKey = projectID + codeChatSideMarker + tab
+		effectiveMatchedBy = firstNonEmptyTrimmed(match.MatchedBy, "new")
+	}
+
+	if projectID == "" || convKey == "" || tab == "" {
+		return false, false
+	}
+
+	isPart1 := part1Keys[convKey] && effectiveMatchedBy == "session_id"
+	title := sanitizeRCTitle(s.Title)
+
+	record, exists := existingTabs[convKey]
+	if !exists && !isPart1 && m.api.agentProfiles != nil {
+		workProfile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID)
+		if err != nil {
+			return false, false
+		}
+		store := defaultProductConversationRegistryStore()
+		created, err := store.resolveOrCreate(ctx, userID, workProfile, productConversationBinding{
+			ConversationKey: convKey,
+			WorkspacePath:   workspacePath,
+			ResourceID:      projectID,
+			Title:           title,
+		}, "")
+		if err != nil {
+			logOnChange("rc_create_err|"+convKey, "[CREW_TEAM] event=rc_session_link_failed project=%s agent=%s session=%s reason=create_failed", projectID, tab, s.ID)
+			return false, false
+		}
+		record = created
+		existingTabs[convKey] = record
+		// Name new rows once; never overwrite an owner's rename or emit "Remote Control".
+		if existingID, idErr := store.agentIdentity(ctx, userID, crewProfileID, convKey); idErr != nil || strings.TrimSpace(existingID.Name) == "" {
+			_, _ = store.setAgentIdentity(ctx, userID, crewProfileID, convKey, &title, nil, "rc discovery")
+		}
+		// Refresh Mac shared purposes roster so if the owner later enables Team/Share, sharedChatOfThisMac recognizes the tab.
+		go m.api.refreshMacSharedPurposes(context.WithoutCancel(ctx), projectID)
+	}
+	if record.SessionID == "" && !isPart1 {
+		return false, false
+	}
+
+	logOnChange("rc_mgr_link|"+projectID+"|"+tab+"|"+s.ID, "[CREW_TEAM] event=rc_session_linked project=%s agent=%s session=%s matched_by=%s", projectID, tab, s.ID, effectiveMatchedBy)
+
+	m.mu.Lock()
+	entry := m.links[linkKey]
+	prevState := apicontract.SidebarMacStateValue("")
+	if entry == nil {
+		entry = &rcLinkEntry{
+			accountID:       accountID,
+			claudeSessionID: s.ID,
+			matchedBy:       effectiveMatchedBy,
+			isExternal:      !isPart1,
+			projectID:       projectID,
+			workspacePath:   firstNonEmptyTrimmed(workspacePath, record.WorkspacePath),
+			conversationKey: convKey,
+			tab:             tab,
+			awSessionID:     record.SessionID,
+		}
+		m.links[linkKey] = entry
+	} else {
+		prevState = entry.state
+	}
+	entry.matchedBy = effectiveMatchedBy
+	entry.isExternal = !isPart1
+	entry.projectID = projectID
+	if entry.workspacePath == "" {
+		entry.workspacePath = firstNonEmptyTrimmed(workspacePath, record.WorkspacePath)
+	}
+	entry.conversationKey = convKey
+	entry.tab = tab
+	if record.SessionID != "" {
+		entry.awSessionID = record.SessionID
+	}
+	entry.title = title
+	entry.checkout = s.Checkout
+	entry.state = match.State
+	entry.updatedAt = time.Now().UTC()
+	if match.State == apicontract.SidebarMacStateWaiting {
+		if entry.waitingSince == nil {
+			now := time.Now().UTC()
+			entry.waitingSince = &now
+		}
+	} else {
+		entry.waitingSince = nil
+	}
+
+	if entry.awSessionID != "" {
+		m.byAW[entry.awSessionID] = entry
+	}
+	m.byConvKey[entry.conversationKey] = entry
+
+	if m.persisted[linkKey].ConversationKey != convKey {
+		m.persisted[linkKey] = rcPersistedLink{
+			AccountID:       accountID,
+			ClaudeSessionID: s.ID,
+			MatchedBy:       effectiveMatchedBy,
+			ProjectID:       projectID,
+			ConversationKey: convKey,
+			Tab:             tab,
+		}
+		m.savePersistedLocked()
+	}
+
+	var browser *rcBrowserSession
+	if entry.isExternal && entry.awSessionID != "" {
+		if entry.browser == nil {
+			entry.browser = newRCBrowserSession(m.api, userID, accountID, s.ID, entry.awSessionID)
+		}
+		browser = entry.browser
+	} else if !entry.isExternal && entry.browser != nil {
+		b := entry.browser
+		entry.browser = nil
+		go b.Close()
+	}
+	m.mu.Unlock()
+
+	if browser != nil {
+		m.api.rcMacSessions.Store([3]string{userID, projectID, tab}, &rcMacRelay{session: browser})
+	} else if isPart1 {
+		m.api.rcMacSessions.Delete([3]string{userID, projectID, tab})
+	}
+
+	stateLabel := firstNonEmptyTrimmed(string(match.State), "offline")
+	logOnChange("rc_status|"+projectID+"|"+tab, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=%s", projectID, tab, s.ID, stateLabel)
+
+	if prevState != match.State {
+		stateChanged = true
+		if match.State == apicontract.SidebarMacStateWaiting {
+			becameWaiting = true
+		}
+	}
+	return stateChanged, becameWaiting
+}
+
+func sanitizeRCTitle(raw string) string {
+	clean := strings.Join(strings.Fields(raw), " ")
+	if clean == "" {
+		return "Claude chat"
+	}
+	if runes := []rune(clean); len(runes) > 64 {
+		clean = string(runes[:61]) + "..."
+	}
+	return clean
+}
+
+func (m *rcDiscoveryManager) lookupByAWSession(awSessionID string) (*rcLinkEntry, bool) {
+	if m == nil || strings.TrimSpace(awSessionID) == "" {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.byAW[awSessionID]
+	if e == nil {
+		return nil, false
+	}
+	copy := *e
+	return &copy, true
+}
+
+func (m *rcDiscoveryManager) workContextFor(convKey string) *apicontract.SidebarWorkContext {
+	if m == nil || strings.TrimSpace(convKey) == "" {
+		return nil
+	}
+	m.mu.Lock()
+	e := m.byConvKey[convKey]
+	if e == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	repo := normalizeRCRepoName(e.checkout.Repo)
+	if repo == "" {
+		repo = strings.TrimSpace(e.checkout.Repo)
+	}
+	branch := strings.TrimSpace(e.checkout.Branch)
+	updatedAt := e.updatedAt
+	m.mu.Unlock()
+	if repo == "" && branch == "" {
+		return nil
+	}
+	ts := ""
+	if !updatedAt.IsZero() {
+		ts = updatedAt.Format(time.RFC3339)
+	}
+	return &apicontract.SidebarWorkContext{
+		Repo:      repo,
+		Branch:    branch,
+		UpdatedAt: ts,
+	}
+}
+
+func (m *rcDiscoveryManager) rcMetaFor(convKey string) (claudeSession, matchedBy string, wc *crewTeamWorkContext, ok bool) {
+	if m == nil || strings.TrimSpace(convKey) == "" {
+		return "", "", nil, false
+	}
+	m.mu.Lock()
+	e := m.byConvKey[convKey]
+	if e == nil {
+		m.mu.Unlock()
+		return "", "", nil, false
+	}
+	claudeSession = e.claudeSessionID
+	matchedBy = e.matchedBy
+	repo := normalizeRCRepoName(e.checkout.Repo)
+	if repo == "" {
+		repo = strings.TrimSpace(e.checkout.Repo)
+	}
+	branch := strings.TrimSpace(e.checkout.Branch)
+	updatedAt := e.updatedAt
+	m.mu.Unlock()
+	if repo != "" || branch != "" {
+		wc = &crewTeamWorkContext{
+			Repo:   repo,
+			Branch: branch,
+		}
+		if !updatedAt.IsZero() {
+			wc.UpdatedAt = updatedAt.Format(time.RFC3339)
+		}
+	}
+	return claudeSession, matchedBy, wc, true
+}
+
+func (m *rcDiscoveryManager) buildActiveSessionInfo(userID string, e *rcLinkEntry) *ActiveSessionInfo {
+	if e == nil || e.awSessionID == "" {
+		return nil
+	}
+	var status, displayStatus string
+	var phase RuntimePhase
+	var needsInput bool
+	var waitingMsg string
+	var waitingSince *time.Time
+
+	switch e.state {
+	case apicontract.SidebarMacStateWorking:
+		status = "running"
+		displayStatus = "Working"
+		phase = runtimePhaseRunning
+	case apicontract.SidebarMacStateWaiting:
+		status = "paused"
+		displayStatus = "Waiting"
+		phase = runtimePhaseWaiting
+		needsInput = true
+		waitingMsg = "Waiting for approval in Claude"
+		waitingSince = e.waitingSince
+	case apicontract.SidebarMacStateIdle:
+		status = "completed"
+		displayStatus = "Idle"
+		phase = runtimePhaseIdle
+	default:
+		return nil
+	}
+
+	if m.api != nil {
+		if askedAt, msg, pending := m.api.pendingCodingAgentQuestion(e.awSessionID); pending {
+			status = "paused"
+			displayStatus = "Waiting"
+			phase = runtimePhaseWaiting
+			needsInput = true
+			if msg != "" {
+				waitingMsg = msg
+			}
+			t := askedAt
+			waitingSince = &t
+		}
+	}
+
+	activity := e.updatedAt
+	if activity.IsZero() {
+		activity = time.Now().UTC()
+	}
+	var completedAt *time.Time
+	if phase == runtimePhaseIdle {
+		t := activity
+		completedAt = &t
+	}
+	return &ActiveSessionInfo{
+		SessionID:      e.awSessionID,
+		UserID:         userID,
+		AgentMode:      "coding-agent",
+		Status:         status,
+		DisplayStatus:  displayStatus,
+		Title:          e.title,
+		WorkspacePath:  e.workspacePath,
+		CrewProjectID:  e.projectID,
+		CreatedAt:      activity,
+		LastActivity:   activity,
+		NeedsUserInput: needsInput,
+		WaitingMessage: waitingMsg,
+		WaitingSince:   waitingSince,
+		RuntimeState: &RuntimeSnapshot{
+			SessionID:      e.awSessionID,
+			Phase:          phase,
+			WaitingForUser: needsInput,
+			WaitingMessage: waitingMsg,
+			LastProgressAt: activity,
+			StartedAt:      activity,
+			CompletedAt:    completedAt,
+			ObservedAt:     activity,
+		},
+	}
+}
+
+func (api *StreamingAPI) rcActiveSessionInfos(userID string) []*ActiveSessionInfo {
+	if api == nil || api.rcManager == nil {
+		return nil
+	}
+	if !featureflags.On(claudeAILinkFlag) {
+		return nil
+	}
+	api.rcManager.mu.Lock()
+	entries := make([]*rcLinkEntry, 0, len(api.rcManager.byAW))
+	for _, e := range api.rcManager.byAW {
+		if e != nil && e.state != "" {
+			cp := *e
+			entries = append(entries, &cp)
+		}
+	}
+	api.rcManager.mu.Unlock()
+	var out []*ActiveSessionInfo
+	for _, e := range entries {
+		if info := api.rcManager.buildActiveSessionInfo(userID, e); info != nil {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+func (api *StreamingAPI) rcSessionStatus(userID, awSessionID string) (*ActiveSessionInfo, bool) {
+	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
+		return nil, false
+	}
+	e, ok := api.rcManager.lookupByAWSession(awSessionID)
+	if !ok {
+		return nil, false
+	}
+	info := api.rcManager.buildActiveSessionInfo(userID, e)
+	if info == nil {
+		return nil, false
+	}
+	return info, true
+}
+
+func (api *StreamingAPI) rcNoteSessionViewed(ctx context.Context, awSessionID string) {
+	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
+		return
+	}
+	e, ok := api.rcManager.lookupByAWSession(awSessionID)
+	if !ok || !e.isExternal || e.browser == nil {
+		return
+	}
+	e.browser.NoteViewed(ctx)
+}
+
+func (api *StreamingAPI) rcHandleChatQuery(w http.ResponseWriter, r *http.Request, conversation ProductConversationRecord, input AgentProfileChatRequest) bool {
+	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
+		return false
+	}
+	e, ok := api.rcManager.lookupByAWSession(conversation.SessionID)
+	if !ok || !e.isExternal || e.browser == nil {
+		return false
+	}
+	if len(input.PendingAttachments) > 0 || len(input.AgentContextRefs) > 0 || len(input.WorkflowContextRefs) > 0 || len(input.WorkflowContextPaths) > 0 || strings.TrimSpace(input.RequestedSkillID) != "" {
+		log.Printf("[CREW_TEAM] event=rc_delivery_failed session=%s operation=owner_send reason=unsupported_attachment", conversation.SessionID)
+		writeAgentProfileError(w, http.StatusBadRequest, "Send text only to this Claude session.")
+		return true
+	}
+	queryID := uuid.NewString()
+	browser := e.browser
+	claudeSessionID := e.claudeSessionID
+	projectID := e.projectID
+	tab := e.tab
+	err := browser.Send(r.Context(), queryID, input.Message, func(d rcDelivery) {
+		api.rcManager.mu.Lock()
+		if live := api.rcManager.byAW[conversation.SessionID]; live != nil {
+			switch {
+			case d.Waiting:
+				live.state = apicontract.SidebarMacStateWaiting
+			case d.Final != "" || d.State == "processed":
+				live.state = apicontract.SidebarMacStateIdle
+			case d.State == "processing":
+				live.state = apicontract.SidebarMacStateWorking
+			}
+			live.updatedAt = time.Now().UTC()
+		}
+		api.rcManager.mu.Unlock()
+		logOnChange("rc_owner_delivery|"+queryID+"|"+d.State, "[CREW_TEAM] event=rc_owner_delivery project=%s agent=%s session=%s submission=%s state=%s", projectID, tab, claudeSessionID, queryID, firstNonEmptyTrimmed(d.State, "sent"))
+	})
+	if err != nil {
+		log.Printf("[CREW_TEAM] event=rc_delivery_failed session=%s operation=owner_send reason=unreachable", conversation.SessionID)
+		writeAgentProfileError(w, http.StatusConflict, "Claude isn't reachable. Check the session on its computer.")
+		return true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(QueryResponse{
+		QueryID:   queryID,
+		SessionID: conversation.SessionID,
+		Status:    "started",
+		Message:   "Query processing started. Use polling API to get real-time updates.",
+	})
+	return true
+}
+
+func (api *StreamingAPI) rcHandleCancelTurn(w http.ResponseWriter, r *http.Request, awSessionID string) bool {
+	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
+		return false
+	}
+	e, ok := api.rcManager.lookupByAWSession(awSessionID)
+	if !ok || !e.isExternal || e.browser == nil {
+		return false
+	}
+	if !api.crewSessionCanControl(r, awSessionID) {
+		log.Printf("[CREW_TEAM] event=rc_stop_refused session=%s reason=not_owner", awSessionID)
+		http.Error(w, "Only this tab's owner can control it", http.StatusForbidden)
+		return true
+	}
+	if err := e.browser.Stop(r.Context()); err != nil {
+		log.Printf("[CREW_TEAM] event=rc_delivery_failed session=%s operation=owner_stop reason=unreachable", awSessionID)
+		http.Error(w, "Claude isn't reachable. Check the session on its computer.", http.StatusConflict)
+		return true
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return true
+}
