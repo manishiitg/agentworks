@@ -27,68 +27,45 @@ function askTeammate(tabId: string, text = '#') {
   window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 30)
 }
 
-/** One line of the card, edited in place: saved when it loses focus with a change (owner, 15 Dec 10:18: live at once,
- *  no Save step). */
-function CardLine({ label, value, placeholder, onSave, busy }: { label: string; value: string; placeholder: string; onSave: (value: string) => void; busy: boolean }) {
-  const [text, setText] = useState(value)
-  useEffect(() => setText(value), [value])
-  return <label className="mt-2 block">
-    <span className="text-muted-foreground">{label}</span>
-    <input value={text} disabled={busy} placeholder={placeholder} onChange={event => setText(event.target.value)}
-      onBlur={() => { if (text.trim() !== value.trim()) onSave(text.trim()) }}
-      onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
-      className="mt-0.5 w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-  </label>
+/** One line of the card as the agent wrote it (owner, 15 Dec 13:33: the agent fills these, the person doesn't type). */
+function CardText({ label, value }: { label: string; value: string }) {
+  return <div className="mt-2">
+    <p className="text-muted-foreground">{label}</p>
+    <p className={`mt-0.5 whitespace-pre-wrap ${value.trim() ? 'text-foreground' : 'italic text-muted-foreground'}`}>{value.trim() || 'Not filled yet'}</p>
+  </div>
 }
 
-/** The card of an agent the Team can ask (approved mockup "Sharing an agent", #8197): the server writes it from the
- *  chat's work in one side call, it is live at once, and every line is edited in place. Redo drafts it again. */
-function SharedCard({ lines, drafting, note, busy, redo, edit, questionsOnly, whenAsks, people, rules }: {
-  lines: AgentCard; drafting: boolean; note: string; busy: boolean; redo: () => void
-  edit: (change: { purpose?: string; questions?: string[]; when_others_ask?: string }) => void
-  questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]; people: { user_id: string; name: string }[]
-  rules: (body: { questions_only?: boolean; when_asks?: Record<string, string> }) => void
+/** The card of an agent the Team can ask (#8197): the agent writes it from the chat's work in one side call (no turn
+ *  in the chat); the person reads it and asks the agent to fill or update it, and never types it (owner, 15 Dec 13:33). */
+function SharedCard({ lines, drafting, note, busy, fill, questionsOnly, whenAsks, rules }: {
+  lines: AgentCard; drafting: boolean; note: string; busy: boolean; fill: () => void
+  questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]
+  rules: (body: { questions_only?: boolean }) => void
 }) {
-  // Per-person lines and Only these questions (owner, 15 Dec 09:53–09:54): saved on the agent's Team record; the server
-  // adds a person's line to their asks and refuses others' free text when Only these questions is on.
-  const [adding, setAdding] = useState('')
-  const unlisted = people.filter(person => !whenAsks.some(line => line.user_id === person.user_id))
-  const questions = [...lines.questions, '', '', ''].slice(0, 3)
-  const saveQuestion = (index: number, value: string) => {
-    const next = [...questions]; next[index] = value
-    const kept = next.map(q => q.trim()).filter(Boolean)
-    if (kept.length) edit({ questions: kept })
-  }
-  if (drafting) return <p role="status" className="rounded-lg border border-dashed border-primary bg-primary/5 p-2.5 text-xs text-primary">✨ Writing its card from your work in this chat…</p>
+  if (drafting) return <p role="status" className="rounded-lg border border-dashed border-primary bg-primary/5 p-2.5 text-xs text-primary">✨ The agent is filling this from your work in this chat…</p>
+  const questions = lines.questions.map(q => q.trim()).filter(Boolean)
+  const filled = Boolean(lines.purpose.trim() || questions.length || lines.when_others_ask.trim())
   return <div className="text-xs">
     {note && <p className="text-muted-foreground">{note}</p>}
-    <CardLine label="People can ask it about" value={lines.purpose} placeholder="What it helps with" busy={busy} onSave={value => edit({ purpose: value })} />
-    <p className="mt-2 text-muted-foreground">Questions people can ask</p>
-    {questions.map((question, index) => <input key={`${index}:${question}`} aria-label={`Question ${index + 1}`} defaultValue={question} disabled={busy} placeholder={index === 0 ? 'A question a teammate could ask' : 'Another question (optional)'}
-      onBlur={event => { if (event.target.value.trim() !== question.trim()) saveQuestion(index, event.target.value) }}
-      onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
-      className="mt-0.5 w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />)}
+    <CardText label="People can ask it about" value={lines.purpose} />
+    <div className="mt-2">
+      <p className="text-muted-foreground">Questions people can ask</p>
+      {questions.length ? <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-foreground">{questions.map(question => <li key={question}>{question}</li>)}</ul>
+        : <p className="mt-0.5 italic text-muted-foreground">Not filled yet</p>}
+    </div>
+    {/* Only these questions (owner, 15 Dec 09:54): the server refuses others' free text when it is on. */}
     <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy} onClick={() => rules({ questions_only: !questionsOnly })}
       className="mt-1.5 flex w-full items-center gap-2 text-left disabled:opacity-50">
       <span aria-hidden="true" className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${questionsOnly ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
         <span className={`h-3 w-3 rounded-full bg-background shadow transition-transform ${questionsOnly ? 'translate-x-3' : ''}`} />
       </span>
-      <span><span className="font-medium text-foreground">Only these questions</span> <span className="text-muted-foreground">· others can send only these. Use ___ for a value they fill in.</span></span>
+      <span><span className="font-medium text-foreground">Only these questions</span> <span className="text-muted-foreground">· others can send only these.</span></span>
     </button>
-    <CardLine label="When others ask" value={lines.when_others_ask} placeholder="e.g. Read and draft only; no code changes" busy={busy} onSave={value => edit({ when_others_ask: value })} />
-    {whenAsks.map(line => <CardLine key={line.user_id} label={`When ${line.name} asks`} value={line.line} placeholder="Empty removes this line" busy={busy} onSave={value => rules({ when_asks: { [line.user_id]: value } })} />)}
-    {adding ? <CardLine label={`When ${people.find(person => person.user_id === adding)?.name || 'they'} ask${people.find(person => person.user_id === adding) ? 's' : ''}`} value="" placeholder="What it may do when they ask" busy={busy}
-      onSave={value => { if (value) rules({ when_asks: { [adding]: value } }); setAdding('') }} />
-      : unlisted.length > 0 && <label className="mt-1.5 flex items-center gap-1.5 text-muted-foreground">
-        <span>+ A line for one person</span>
-        <select aria-label="Add a line for one person" value="" disabled={busy} onChange={event => setAdding(event.target.value)} className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs text-foreground">
-          <option value="">Choose…</option>
-          {unlisted.map(person => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
-        </select>
-      </label>}
-    <div className="mt-2 flex items-center justify-between">
-      {!note && <span className="text-success">✓ Live now</span>}
-      <button type="button" disabled={busy} onClick={redo} className="ml-auto rounded-md border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-50">Redo</button>
+    <CardText label="When others ask" value={lines.when_others_ask} />
+    {whenAsks.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
+    <div className="mt-2.5 flex items-center gap-2">
+      <button type="button" disabled={busy} onClick={fill} className="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-muted disabled:opacity-50">{filled ? 'Update' : 'Ask the agent to fill this'}</button>
+      {filled && !note && <span className="text-success">✓ Live now</span>}
     </div>
   </div>
 }
@@ -290,13 +267,6 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     else void cardCall({ notice: 'shared' })
   }
   const shownLines: AgentCard = lines || { purpose: card?.ask?.purpose || agent?.purpose || '', questions: agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
-  const edit = async (change: { purpose?: string; questions?: string[]; when_others_ask?: string }) => {
-    setBusy(true)
-    const next = await cardCall(change)
-    setBusy(false)
-    if (next) { setLines(current => ({ ...(current || shownLines), ...next, when_others_ask: change.when_others_ask ?? next.when_others_ask ?? current?.when_others_ask ?? shownLines.when_others_ask })); setCardNote('') }
-    teamChanged()
-  }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
@@ -389,8 +359,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
         needs no Share (#8285, rule 0: no new gates). */}
     <div className="mt-3 grid gap-4 md:grid-cols-[1.2fr_1fr]">
       <div className={askable ? '' : 'pointer-events-none opacity-45'} aria-disabled={!askable}>
-        <SharedCard lines={shownLines} drafting={drafting} note={cardNote} busy={busy || !sharedNow} redo={() => void draft()} edit={change => void edit(change)}
-          questionsOnly={Boolean(agent?.questions_only)} whenAsks={agent?.when_asks || []} people={teammates.map(person => ({ user_id: person.user_id, name: person.name }))} rules={body => void save(body)} />
+        <SharedCard lines={shownLines} drafting={drafting} note={cardNote} busy={busy || !sharedNow} fill={() => void draft()}
+          questionsOnly={Boolean(agent?.questions_only)} whenAsks={agent?.when_asks || []} rules={body => void save(body)} />
       </div>
       <div className="text-xs">
         {functions.length > 0 && <div className={askable ? '' : 'pointer-events-none opacity-45'} aria-disabled={!askable}>
