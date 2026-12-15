@@ -18,6 +18,31 @@ const agents:TeamPanelAgent[]=[
 const click=async(text:string)=>{const button=[...host.querySelectorAll('button')].find(row=>row.textContent?.trim()===text||row.getAttribute('aria-label')?.includes(text)||row.textContent?.trim().startsWith(text));expect(button).toBeTruthy();await act(async()=>button!.click())}
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks()})
 
+// #8316: changing the roster used to redisplay every dismissed agent.
+it('introduces only new accessible IDs across direct and Team sharing',async()=>{
+ const first={...agents[1],id:'a',name:'First',shared:true}
+ const second={...first,id:'b',name:'Second'}
+ const direct={...first,id:'c',shared:false}
+ const render=async(rows:TeamPanelAgent[])=>{
+  await act(async()=>root.render(<TeamPanel scope="intro" agents={rows} onAsk={ask}/>))
+  return host.querySelector('[role="note"]')
+ }
+ localStorage.setItem('team-meet-shared:intro','First\nSecond')
+ try {
+  expect(await render([second,first])).toBeNull()
+  expect(await render([first])).toBeNull()
+  const card=await render([second,direct,direct,{...first,id:'denied',can_message:false}])
+  expect(card?.querySelectorAll('li')).toHaveLength(1)
+  expect(card?.textContent).toContain('First')
+  await click('Got it')
+  await act(async()=>root.render(null))
+  expect(await render([{...direct,shared:true,name:'Renamed'},first,second])).toBeNull()
+ } finally {
+  localStorage.removeItem('team-meet-shared:intro')
+  localStorage.removeItem('team-intro:intro')
+ }
+})
+
 // #7380: a helper agent works for another agent, so it is never listed under its person.
 it('lists teammates as rows and keeps helpers out of the agents under a person',async()=>{
  const select=vi.fn()
