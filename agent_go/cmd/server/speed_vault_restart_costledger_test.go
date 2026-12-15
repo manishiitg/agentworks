@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,5 +250,115 @@ func TestStoredRestartInterruptionAndSupersededDoNotHydrateColdSessions(t *testi
 	// Sanity-check the test helper strings import is used.
 	if !strings.HasPrefix(sidRestart, "cold-") {
 		t.Fatal("unexpected session prefix")
+	}
+}
+
+// A selected secret ID the server says does not exist (404) is asked again once an hour, not every minute, and the
+// selection is kept (team health 15 Dec: ~700 404s a day for 4 IDs left in one project's selection). A 403 keeps the
+// 1-minute re-check; a change to the selection asks again at once.
+func TestServerVaultNotFoundSecretBacksOffHourly(t *testing.T) {
+	desktopTestEnvironment(t)
+	docsDir := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docsDir)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	resetServerVaultSecretCache()
+	t.Cleanup(resetServerVaultSecretCache)
+
+	var goneCalls, deniedCalls atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/vault/me/secret/VLT_TEST2__GONE_KEY":
+			goneCalls.Add(1)
+			http.NotFound(w, r)
+		case "/api/vault/me/secret/VLT_TEST2__DENIED_KEY":
+			deniedCalls.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+
+	const owner = "alice"
+	const projectID = "vault-404-proj"
+	const connID = "conn-vault-404"
+	if err := os.MkdirAll(filepath.Join(docsDir, "Crew", projectID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: projectID, ProjectID: projectID, OwnerID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{{ID: connID, Name: "Company", Server: remote.URL, Token: "tok"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync(projectID, crewroot.SyncBinding{
+		Mode: "relay", PairID: "pair-vault-404", Side: "local", Editing: "local",
+		ConnectionID: connID, PeerProjectID: "remote-proj", PeerServer: remote.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	folder := "Crew/" + projectID
+	logs := captureLogs(t)
+	sel := []string{"VLT_TEST2__GONE_KEY", "VLT_TEST2__DENIED_KEY"}
+	ask := func() { _ = api.addServerVaultSelected(context.Background(), owner, folder, nil, &sel) }
+	waitFor := func(counter *atomic.Int32, want int32) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for counter.Load() < want && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := counter.Load(); got != want {
+			t.Fatalf("server calls = %d, want %d", got, want)
+		}
+	}
+
+	ask()
+	if goneCalls.Load() != 1 || deniedCalls.Load() != 1 {
+		t.Fatalf("first turn: gone=%d denied=%d, want 1 and 1", goneCalls.Load(), deniedCalls.Load())
+	}
+	goneKey := owner + "|" + connID + "|VLT_TEST2__GONE_KEY"
+	deniedKey := owner + "|" + connID + "|VLT_TEST2__DENIED_KEY"
+	// Two minutes later: the 403 is re-checked (in the background), the 404 is not.
+	for _, key := range []string{goneKey, deniedKey} {
+		v, _ := serverVaultSecretCache.Load(key)
+		entry := v.(serverVaultSecretCached)
+		entry.at = time.Now().Add(-2 * time.Minute)
+		serverVaultSecretCache.Store(key, entry)
+	}
+	ask()
+	waitFor(&deniedCalls, 2)
+	if goneCalls.Load() != 1 {
+		t.Fatalf("a 404 was re-asked within the hour: %d calls", goneCalls.Load())
+	}
+	if n := strings.Count(logs.String(), "event=not_found_backoff "); n != 1 || !strings.Contains(logs.String(), "secret_id=VLT_TEST2__GONE_KEY status=404 next_check_s=3600") {
+		t.Fatalf("want one not_found_backoff line for the 404 only, got %d in:\n%s", n, logs.String())
+	}
+	if !slices.Equal(sel, []string{"VLT_TEST2__GONE_KEY", "VLT_TEST2__DENIED_KEY"}) {
+		t.Fatalf("the selection must be kept, got %v", sel)
+	}
+
+	// After an hour: one re-check, in the background.
+	v, _ := serverVaultSecretCache.Load(goneKey)
+	entry := v.(serverVaultSecretCached)
+	entry.at = time.Now().Add(-serverVaultNotFoundBackoff - time.Second)
+	serverVaultSecretCache.Store(goneKey, entry)
+	ask()
+	waitFor(&goneCalls, 2)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, busy := serverVaultSecretRefreshing.Load(goneKey); !busy {
+			break
+		}
+	}
+
+	// The selection changes: the 404 is asked again at once.
+	sel = []string{"VLT_TEST2__GONE_KEY"}
+	ask()
+	if goneCalls.Load() != 3 {
+		t.Fatalf("after the selection changed: %d calls, want 3", goneCalls.Load())
+	}
+	if !strings.Contains(logs.String(), "event=not_found_backoff_reset user=alice") {
+		t.Fatalf("selection change did not log the reset:\n%s", logs.String())
 	}
 }

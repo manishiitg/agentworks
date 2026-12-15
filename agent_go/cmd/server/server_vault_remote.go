@@ -82,10 +82,16 @@ var (
 // serverVaultGet is one GET to the server's /api/vault/me routes with the saved sign-in (renewed when the server says
 // so). result is ok, sign_in (the sign-in expired), unreachable or refused.
 func serverVaultGet(ctx context.Context, owner string, c desktopConnection, route string) ([]byte, string) {
+	body, result, _ := serverVaultGetStatus(ctx, owner, c, route)
+	return body, result
+}
+
+// serverVaultGetStatus is serverVaultGet with the server's HTTP status (0 when no answer came back).
+func serverVaultGetStatus(ctx context.Context, owner string, c desktopConnection, route string) ([]byte, string, int) {
 	if c.ID != "" {
 		allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 		if !allowed {
-			return nil, "unreachable"
+			return nil, "unreachable", 0
 		}
 		if releaseProbe != nil {
 			defer releaseProbe()
@@ -100,7 +106,7 @@ func serverVaultGet(ctx context.Context, owner string, c desktopConnection, rout
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.Server, "/")+route, nil)
 	if err != nil {
-		return nil, "refused"
+		return nil, "refused", 0
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := crewTeamHTTPClient(ctx).Do(req)
@@ -108,7 +114,7 @@ func serverVaultGet(ctx context.Context, owner string, c desktopConnection, rout
 		if ctx.Err() != context.Canceled {
 			markDesktopProxyUnreachable(c.ID)
 		}
-		return nil, "unreachable"
+		return nil, "unreachable", 0
 	}
 	defer resp.Body.Close()
 	if err := saveRenewedDesktopToken(owner, c, resp.Header.Get("X-Renewed-Token")); err != nil {
@@ -117,20 +123,20 @@ func serverVaultGet(ctx context.Context, owner string, c desktopConnection, rout
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		clearDesktopProxyUnreachable(c.ID)
-		return nil, "sign_in"
+		return nil, "sign_in", resp.StatusCode
 	case resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout:
 		markDesktopProxyUnreachable(c.ID)
-		return nil, "unreachable"
+		return nil, "unreachable", resp.StatusCode
 	case resp.StatusCode != http.StatusOK:
 		clearDesktopProxyUnreachable(c.ID)
-		return nil, "refused"
+		return nil, "refused", resp.StatusCode
 	}
 	clearDesktopProxyUnreachable(c.ID)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, "unreachable"
+		return nil, "unreachable", resp.StatusCode
 	}
-	return body, "ok"
+	return body, "ok", resp.StatusCode
 }
 
 type serverVaultInventoryKey struct{}
@@ -689,12 +695,17 @@ const (
 	serverVaultSecretFresh     = 30 * time.Second
 	serverVaultRefusedFresh    = time.Minute
 	serverVaultRefusedStaleMax = 10 * time.Minute
+	// serverVaultNotFoundBackoff: a selected secret ID the server says does not exist (404) is asked again once an
+	// hour, not every minute (team health 15 Dec: ~700 404s a day for 4 IDs left in one project's selection). The
+	// selection is kept; a change to it, to this Mac's Vault or a restart asks again at once.
+	serverVaultNotFoundBackoff = time.Hour
 )
 
 type serverVaultSecretCached struct {
-	at     time.Time
-	result string // "ok" or "refused"
-	value  string
+	at       time.Time
+	result   string // "ok" or "refused"
+	value    string
+	notFound bool // refused with 404: the server has no such secret ID
 }
 
 var (
@@ -709,6 +720,10 @@ func resetServerVaultSecretCache() {
 	})
 	serverVaultSecretRefreshing.Range(func(k, _ any) bool {
 		serverVaultSecretRefreshing.Delete(k)
+		return true
+	})
+	serverVaultSelectionSeen.Range(func(k, _ any) bool {
+		serverVaultSelectionSeen.Delete(k)
 		return true
 	})
 }
@@ -737,6 +752,37 @@ func invalidateServerVaultCachesForOwner(owner string) {
 	})
 }
 
+// serverVaultSelectionSeen is each project's last secret selection, so a change to it clears the owner's not-found
+// back-offs and the changed selection is asked about at once.
+var serverVaultSelectionSeen sync.Map // owner|folder -> sorted selection joined by \x00
+
+func noteServerVaultSelection(owner, folder string, selection []string) {
+	names := slices.Clone(selection)
+	slices.Sort(names)
+	now := strings.Join(names, "\x00")
+	key := owner + "|" + folder
+	if prev, loaded := serverVaultSelectionSeen.Swap(key, now); !loaded || prev.(string) == now {
+		return
+	}
+	cleared := clearServerVaultNotFound(owner)
+	if cleared > 0 {
+		log.Printf("[VAULT_REMOTE] event=not_found_backoff_reset user=%s folder=%q reason=selection_changed cleared=%d", owner, folder, cleared)
+	}
+}
+
+// clearServerVaultNotFound drops the owner's not-found back-offs and reports how many there were.
+func clearServerVaultNotFound(owner string) int {
+	prefix, cleared := owner+"|", 0
+	serverVaultSecretCache.Range(func(k, v any) bool {
+		if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) && v.(serverVaultSecretCached).notFound {
+			serverVaultSecretCache.Delete(k)
+			cleared++
+		}
+		return true
+	})
+	return cleared
+}
+
 func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, folder string, have []resolvedSecret, selection *[]string) []resolvedSecret {
 	if !IsLocalMode() || selection == nil || len(*selection) == 0 || strings.TrimSpace(folder) == "" {
 		return have
@@ -756,6 +802,7 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 		return have
 	}
 	owner := api.projectSecretsOwner(userID, folder)
+	noteServerVaultSelection(owner, folder, *selection)
 	sources, err := macVaultSources(ctx, owner, folder)
 	misses, _ := ctx.Value(serverVaultSecretMissKey{}).(serverVaultSecretMisses)
 	if err != nil {
@@ -813,8 +860,12 @@ func serverVaultSecretFrom(round context.Context, owner string, src macVaultSour
 	}
 	ask := func(ctx context.Context) (string, string) {
 		started := time.Now()
-		body, result := serverVaultGet(ctx, owner, src.conn, route)
+		body, result, status := serverVaultGetStatus(ctx, owner, src.conn, route)
 		logServerVault(owner, src.conn, "secret", name, result, started)
+		notFound := result == "refused" && status == http.StatusNotFound
+		if notFound {
+			logOnChange("vault_not_found|"+cacheKey, "[VAULT_REMOTE] event=not_found_backoff user=%s conn=%s secret_id=%s status=404 next_check_s=%d", owner, serverVaultConnShort(src.conn.ID), name, int(serverVaultNotFoundBackoff.Seconds()))
+		}
 		var out struct {
 			Value string `json:"value"`
 		}
@@ -822,13 +873,27 @@ func serverVaultSecretFrom(round context.Context, owner string, src macVaultSour
 			result = "refused"
 		}
 		if result == "ok" || result == "refused" {
-			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: result, value: out.Value})
+			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: result, value: out.Value, notFound: notFound})
 		}
 		return out.Value, result
 	}
 	if cached, ok := serverVaultSecretCache.Load(cacheKey); ok {
 		entry := cached.(serverVaultSecretCached)
 		age := time.Since(entry.at)
+		if entry.result == "refused" && entry.notFound {
+			// Not on the server: no re-check for an hour, then one in the background (the turn never waits on it).
+			if age >= serverVaultNotFoundBackoff {
+				if _, already := serverVaultSecretRefreshing.LoadOrStore(cacheKey, struct{}{}); !already {
+					go func() {
+						defer serverVaultSecretRefreshing.Delete(cacheKey)
+						bg, cancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
+						defer cancel()
+						ask(bg)
+					}()
+				}
+			}
+			return "", "refused"
+		}
 		if entry.result == "ok" && age < serverVaultSecretFresh {
 			return entry.value, "ok"
 		}
