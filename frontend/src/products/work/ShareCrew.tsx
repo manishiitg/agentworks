@@ -265,15 +265,19 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
+  // Agent sharing (#8179, owner 15 Dec): where the server offers Shared, the card belongs only to a Shared agent; a Team
+  // or Private agent can't be messaged, so it shows no card. The header's Team box shows its own Shared card instead.
+  const threeWay = Boolean(ask?.share_options.some(option => option.value === 'shared'))
+  const cardShown = !threeWay || (ask?.share === 'shared' && !hideShareChoice)
   // The card teammates see, as they see it, with Edit on it (owner's person, 14 Dec: no title, no repeated purpose, no
   // folded preview). Edit opens the guided review in this chat.
-  const preview = ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="relative rounded-lg border border-border bg-background px-2.5 py-2">
+  const preview = cardShown && ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="relative rounded-lg border border-border bg-background px-2.5 py-2">
     {ask.change_ask && <button type="button" disabled={busy} className="absolute right-2 top-2 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up' : 'Edit'}</button>}
     <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} className={ask.change_ask ? 'pr-12' : ''} />
   </div>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
-    {ask?.on && !ask.purpose?.trim() && <p className="mt-1.5 text-xs text-muted-foreground">A purpose helps teammates find this agent</p>}
+    {cardShown && ask?.on && !ask.purpose?.trim() && <p className="mt-1.5 text-xs text-muted-foreground">A purpose helps teammates find this agent</p>}
     {preview && (bare ? <div className="mt-2 space-y-1.5">{preview}</div> : <section aria-label="What teammates see" className="mt-3 min-w-0 space-y-1.5">
       <div className="text-xs text-muted-foreground">What teammates see</div>
       {preview}
@@ -282,9 +286,9 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </>
   const failure = error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>
   if (compact && bare) {
-    const showPurposeNote = Boolean(ask?.on && !ask.purpose?.trim())
+    const showPurposeNote = Boolean(cardShown && ask?.on && !ask.purpose?.trim())
     const showNote = Boolean(ask && (ask.note || (!ask.can_change && ask.fixed)))
-    const showStandalonePurpose = Boolean(!preview && ask?.purpose)
+    const showStandalonePurpose = Boolean(cardShown && !preview && ask?.purpose)
     if (hideShareChoice && !preview && !showPurposeNote && !showNote && !showStandalonePurpose && !failure && !(!ask && status)) return null
     return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className={hideShareChoice ? 'pt-1 text-xs' : 'border-t border-border pt-2 text-xs'}>
       {!hideShareChoice && agent.team_name && <p className="mb-1.5 font-medium text-foreground">{agent.team_name}</p>}
