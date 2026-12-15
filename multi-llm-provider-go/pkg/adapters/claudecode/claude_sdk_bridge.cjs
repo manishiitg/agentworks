@@ -876,8 +876,6 @@ async function main() {
       ...(repo ? { repo } : {}),
       ...(shownMode() ? { permission_mode: shownMode() } : {}),
       ...(model ? { last_served_model: model } : {}),
-      // claude.ai's footer shows the effort saved on the session; report the one this chat runs (#8241).
-      ...(turnSettings.effort ? { flag_settings: { effortLevel: String(turnSettings.effort), ultracode: false } } : {}),
     };
   };
   let nativeSessionId = options.resume || options.sessionId || '';
@@ -1181,7 +1179,7 @@ async function main() {
         const fields = await applySDKTurnSettings(run, turnSettings, next.settings);
         if (fields.length) {
           emit({type:'sdk_turn_settings', settings_fields:fields});
-          if (link && (fields.includes('permission_mode') || fields.includes('model') || fields.includes('effort'))) link.metadata(linkMetadata());
+          if (link && (fields.includes('permission_mode') || fields.includes('model'))) link.metadata(linkMetadata());
         }
         const askedMode = next.settings?.permission_mode;
         if (fields.includes('permission_mode') && askedMode && turnSettings.permission_mode !== askedMode) {
