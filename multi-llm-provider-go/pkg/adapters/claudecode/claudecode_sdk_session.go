@@ -449,17 +449,18 @@ type claudeSDKSession struct {
 	// process logs and counts this process's launch, reuses and exit (#2886).
 	process *llmtypes.AgentProcess
 
-	mu        sync.Mutex
-	nativeID  string
-	tasks     []SDKBackgroundTask
-	helpers   map[string]SDKHelperTask
-	parked    bool
-	warm      bool // An ordinary persistent chat, kept even without tasks.
-	lastUsed  time.Time
-	closing   bool
-	idle      *time.Timer
-	drainStop chan struct{}
-	drainDone chan struct{}
+	mu            sync.Mutex
+	nativeID      string
+	linkConnected bool
+	tasks         []SDKBackgroundTask
+	helpers       map[string]SDKHelperTask
+	parked        bool
+	warm          bool // An ordinary persistent chat, kept even without tasks.
+	lastUsed      time.Time
+	closing       bool
+	idle          *time.Timer
+	drainStop     chan struct{}
+	drainDone     chan struct{}
 	// wakeGrace closes a session whose tasks all finished if Claude does not
 	// start its own turn soon; wakeFirst is the first line of that turn, held
 	// for the turn that adopts it.
@@ -827,6 +828,7 @@ func (s *claudeSDKSession) handleKeptLine(line string) bool {
 	case "sdk_task_output":
 		emitClaudeTaskOutput(s.owner, ev.TaskOutput)
 	case "sdk_link":
+		s.noteLinkEvent(ev.Link)
 		s.logf("%s", claudeAILinkLogLine(s.owner, ev.Link))
 	case "sdk_link_inbound":
 		emitClaudeAILinkInbound(s.owner, ev.Link)
@@ -1237,6 +1239,59 @@ func claudeSDKSessionForOwner(owner string) *claudeSDKSession {
 		return process.session
 	}
 	return nil
+}
+
+func (s *claudeSDKSession) noteLinkEvent(ev map[string]any) {
+	if s == nil || ev == nil {
+		return
+	}
+	name, _ := ev["event"].(string)
+	s.mu.Lock()
+	switch name {
+	case "attached":
+		s.linkConnected = true
+	case "closed", "helper_exit", "disabled":
+		s.linkConnected = false
+	}
+	s.mu.Unlock()
+}
+
+// SetClaudeAILinkForOwner turns claude.ai link on or off live on an already-running
+// or parked warm Claude SDK bridge for owner, without restarting or aborting its turn (#8241).
+// Returns true when a live bridge accepted the command.
+func SetClaudeAILinkForOwner(owner string, enabled bool, statePath, title string) bool {
+	s := claudeSDKSessionForOwner(owner)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	closing := s.closing
+	if !enabled {
+		s.linkConnected = false
+	}
+	s.mu.Unlock()
+	if closing || s.input == nil {
+		return false
+	}
+	payload := map[string]any{
+		"type":       "claude_ai_link",
+		"enabled":    enabled,
+		"state_path": strings.TrimSpace(statePath),
+		"title":      strings.TrimSpace(title),
+	}
+	return s.input.write(payload) == nil
+}
+
+// IsClaudeAILinkConnected reports whether a live Claude SDK bridge for owner currently
+// has an attached claude.ai Remote Control link.
+func IsClaudeAILinkConnected(owner string) bool {
+	s := claudeSDKSessionForOwner(owner)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closing && s.linkConnected
 }
 
 // ClaudeSDKBackgroundTasks lists the background tasks Claude started itself in

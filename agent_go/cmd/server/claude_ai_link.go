@@ -193,6 +193,7 @@ type claudeAILinkStatusView struct {
 	Visible         bool   `json:"visible"`
 	Eligible        bool   `json:"eligible"`
 	Enabled         bool   `json:"enabled"`
+	Connected       bool   `json:"connected"`
 	Reason          string `json:"reason,omitempty"`
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
 	URL             string `json:"url,omitempty"`
@@ -245,6 +246,7 @@ func (api *StreamingAPI) claudeAILinkStatus(ctx context.Context, userID, session
 		Visible:         true,
 		Eligible:        eligible,
 		Enabled:         enabled && eligible,
+		Connected:       enabled && eligible && claudecode.IsClaudeAILinkConnected(sessionID),
 		Reason:          reason,
 		ClaudeSessionID: savedID,
 		URL:             claudeCodeWebURL(savedID),
@@ -292,15 +294,20 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 		externalError(w, http.StatusInternalServerError, "save_failed", "Could not save claude.ai link preference.")
 		return
 	}
-	// Recycle an idle warm Claude process so the toggle takes effect immediately on the next turn (or disconnects right
-	// away when turned off) without interrupting an active reply.
-	api.agentCancelMux.RLock()
-	active := api.agentCancelFuncs[sessionID] != nil
-	api.agentCancelMux.RUnlock()
-	if !active {
-		llmproviders.CloseClaudeCodeInteractiveSessionForOwner(sessionID, "claude.ai link toggled")
+	// Apply live to an already-running or parked warm Claude bridge so mid-turn toggles attach/detach immediately
+	// without interrupting the active reply. If no live bridge exists and the chat is idle, recycle any stale session.
+	liveApplied := claudecode.SetClaudeAILinkForOwner(sessionID, in.Enabled, claudeAILinkStatePath(sessionID), "")
+	recycledIdle := false
+	if !liveApplied {
+		api.agentCancelMux.RLock()
+		active := api.agentCancelFuncs[sessionID] != nil
+		api.agentCancelMux.RUnlock()
+		if !active {
+			llmproviders.CloseClaudeCodeInteractiveSessionForOwner(sessionID, "claude.ai link toggled")
+			recycledIdle = true
+		}
 	}
-	log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t recycled_idle=%t", sessionID, claims.UserID, in.Enabled, !active)
+	log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t live=%t recycled_idle=%t", sessionID, claims.UserID, in.Enabled, liveApplied, recycledIdle)
 	writeAgentProfileJSON(w, http.StatusOK, api.claudeAILinkStatus(r.Context(), claims.UserID, sessionID, accountID))
 }
 

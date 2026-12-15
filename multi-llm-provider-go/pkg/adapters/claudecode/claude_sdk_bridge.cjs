@@ -665,9 +665,41 @@ async function main() {
     }
   }
   let run, wake, ended = false, keepWarm = false, linkCloseReason = 'closed';
-  const link = createClaudeAILink({ statePath: process.env.AGENTWORKS_CLAUDE_AI_LINK, sdkEntry, env: options.env, cwd: options.cwd,
-    emitLog: record => emit({ type: 'sdk_link', link: record }) });
+  let link = null;
+  let lastLinkTitle = '';
   const askInputs = new Map();
+  const wireLink = instance => {
+    if (!instance) return null;
+    instance.on('permission', (id, response) => {
+      const answer = permissions.get(id);
+      if (!answer || !response) return;
+      answer(claudeAIPermissionResult(response, askInputs.get(id)));
+      emit({ type: 'sdk_permission_cancel', request_id: id });
+      emit({ type: 'sdk_link', link: { event: 'approval_answered', by: 'claude_ai' } });
+    });
+    // A message typed on claude.ai goes to the host, which handles it like one typed in the app (a new turn, or a
+    // steer while one runs). A task stopped from claude.ai's task list stops like one stopped from the chat.
+    instance.on('inbound', message => {
+      if (message.kind === 'message') {
+        const { text, images } = claudeAIMessageText(message.message?.content);
+        if (text.trim()) emit({ type: 'sdk_link_inbound', link: { kind: 'message', text, images } });
+      } else if (message.kind === 'stop_task') {
+        if (run && ownRunning().includes(message.task_id)) run.stopTask(message.task_id).catch(() => {});
+      }
+    });
+    // Stop on claude.ai is the chat's Stop: the running turn ends the same way.
+    instance.on('interrupt', () => {
+      if (!run || !turnActive) return;
+      cancelPermissions();
+      run.interrupt().then(() => { unsettled.clear(); background.clear(); movedAside.clear(); finishInput(); }, () => {});
+    });
+    return instance;
+  };
+  const makeLink = statePath => wireLink(createClaudeAILink({
+    statePath, sdkEntry, env: options.env, cwd: options.cwd,
+    emitLog: record => emit({ type: 'sdk_link', link: record }),
+  }));
+  if (process.env.AGENTWORKS_CLAUDE_AI_LINK) link = makeLink(process.env.AGENTWORKS_CLAUDE_AI_LINK);
   const turnSettings = { model: options.model || '', permission_mode: options.permissionMode || 'default', effort: options.effort || null };
   let initModel = '', compactWindow = null;
   const linkMetadata = () => {
@@ -779,31 +811,6 @@ async function main() {
       if (link) { askInputs.delete(id); link.cancel(id); if (turnActive && !permissions.size) link.state('running'); }
     }
   };
-  if (link) {
-    link.on('permission', (id, response) => {
-      const answer = permissions.get(id);
-      if (!answer || !response) return;
-      answer(claudeAIPermissionResult(response, askInputs.get(id)));
-      emit({ type: 'sdk_permission_cancel', request_id: id });
-      emit({ type: 'sdk_link', link: { event: 'approval_answered', by: 'claude_ai' } });
-    });
-    // A message typed on claude.ai goes to the host, which handles it like one typed in the app (a new turn, or a
-    // steer while one runs). A task stopped from claude.ai's task list stops like one stopped from the chat.
-    link.on('inbound', message => {
-      if (message.kind === 'message') {
-        const { text, images } = claudeAIMessageText(message.message?.content);
-        if (text.trim()) emit({ type: 'sdk_link_inbound', link: { kind: 'message', text, images } });
-      } else if (message.kind === 'stop_task') {
-        if (run && ownRunning().includes(message.task_id)) run.stopTask(message.task_id).catch(() => {});
-      }
-    });
-    // Stop on claude.ai is the chat's Stop: the running turn ends the same way.
-    link.on('interrupt', () => {
-      if (!run || !turnActive) return;
-      cancelPermissions();
-      run.interrupt().then(() => { unsettled.clear(); background.clear(); movedAside.clear(); finishInput(); }, () => {});
-    });
-  }
   const first = new Promise((resolve, reject) => {
     lines.on('line', line => {
       try {
@@ -816,9 +823,10 @@ async function main() {
           strayCheck = parked && parkedTurnRunning;
           parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false;
           input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
+          const title = sanitizeClaudeAIUserText(String(request.text || '')).split('\n')[0].trim().slice(0, 80);
+          if (title) lastLinkTitle = title;
           if (link) {
-            const title = sanitizeClaudeAIUserText(String(request.text || '')).split('\n')[0].trim().slice(0, 80);
-            void link.start({ title, metadata: linkMetadata(), model: turnSettings.model || initModel });
+            void link.start({ title: title || lastLinkTitle, metadata: linkMetadata(), model: turnSettings.model || initModel });
             link.state('running');
           }
         }
@@ -949,6 +957,20 @@ async function main() {
           // One of Claude's own tasks, stopped from the chat's background-work list. Its task_notification
           // updates the list; an empty list between turns closes the session.
           if (run && ownRunning().includes(request.task_id)) run.stopTask(request.task_id).catch(() => {});
+        }
+        else if (request.type === 'claude_ai_link') {
+          if (request.enabled && request.state_path) {
+            if (!link) link = makeLink(String(request.state_path));
+            if (link) {
+              const title = String(request.title || lastLinkTitle || 'AgentWorks chat').trim().slice(0, 80);
+              void link.start({ title, metadata: linkMetadata(), model: turnSettings.model || initModel });
+              link.state(turnActive ? 'running' : 'idle');
+            }
+          } else if (link) {
+            const closing = link;
+            link = null;
+            void closing.close('toggled_off');
+          }
         }
         else if (request.type === 'stop_background') {
           if (request.reason === 'idle' || request.reason === 'cap' || request.reason === 'idle_compaction' || request.reason === 'tasks_finished') {
