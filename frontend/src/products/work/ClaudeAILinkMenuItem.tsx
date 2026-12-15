@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Check, ExternalLink, Smartphone } from 'lucide-react'
+import { ExternalLink, Smartphone } from 'lucide-react'
 import api from '../../services/api'
 import { menuRowClass } from './ChatContextItems'
 
@@ -15,34 +15,43 @@ type ClaudeAILinkStatus = {
 
 const PATH = '/api/chat/claude-ai-link'
 
-/** Per-chat opt-in toggle ("Show on claude.ai", #8241). Off by default; the server decides visibility and
- * eligibility (personal Mac claude.ai subscription login only). */
-export function ClaudeAILinkMenuItem({ sessionId, accountId }: { sessionId: string; accountId?: string }) {
+const inlineChipClass =
+  'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
+
+/** Inline composer chip ("Show on claude.ai", #8241) shown beside Model · Effort · Mode for eligible personal Mac
+ * Claude chats. Off by default: one click turns it on; when on, opens a small menu to open on claude.ai or turn off. */
+export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; accountId?: string }) {
   const [status, setStatus] = useState<ClaudeAILinkStatus | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    const abort = new AbortController()
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     const params = new URLSearchParams({ session_id: sessionId })
     if (accountId) params.set('account_id', accountId)
-    void api
-      .get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: 'local', signal: abort.signal })
-      .then(({ data }) => { if (!abort.signal.aborted) setStatus(data) })
-      .catch(() => { if (!abort.signal.aborted) setStatus(null) })
-    return () => abort.abort()
+    try {
+      const { data } = await api.get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: 'local', signal })
+      if (!signal?.aborted) setStatus(data)
+    } catch {
+      if (!signal?.aborted) setStatus(null)
+    }
   }, [sessionId, accountId])
 
-  if (!status?.visible) return null
+  useEffect(() => {
+    const abort = new AbortController()
+    void refresh(abort.signal)
+    return () => abort.abort()
+  }, [refresh])
 
-  const toggle = async () => {
-    if (saving || !status.eligible) return
+  if (!status?.visible || !status.eligible) return null
+
+  const setEnabled = async (next: boolean) => {
+    if (saving) return
     setSaving(true)
     setError(null)
     try {
       const { data } = await api.post<ClaudeAILinkStatus>(
         PATH,
-        { session_id: sessionId, enabled: !status.enabled, account_id: accountId || '' },
+        { session_id: sessionId, enabled: next, account_id: accountId || '' },
         { connection: 'local' },
       )
       setStatus(data)
@@ -54,36 +63,71 @@ export function ClaudeAILinkMenuItem({ sessionId, accountId }: { sessionId: stri
     }
   }
 
-  return <>
-    <Menu.Item
-      data-testid="chat-claude-ai-link-toggle"
-      data-enabled={status.enabled ? 'true' : 'false'}
-      className={menuRowClass}
-      disabled={saving || !status.eligible}
-      onSelect={event => {
-        event.preventDefault()
-        void toggle()
-      }}
-    >
-      <Smartphone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">Show on claude.ai</span>
-      {status.enabled && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-    </Menu.Item>
-    {!status.eligible && (
-      <p className="px-2.5 pb-1 text-[11px] leading-snug text-muted-foreground">
-        Requires your personal Claude subscription login on this Mac.
-      </p>
-    )}
-    {status.enabled && status.url && (
-      <Menu.Item
-        data-testid="chat-claude-ai-link-open"
-        className={menuRowClass}
-        onSelect={() => { window.open(status.url, '_blank', 'noopener,noreferrer') }}
+  if (!status.enabled) {
+    return (
+      <button
+        type="button"
+        data-testid="chat-claude-ai-link-toggle"
+        data-enabled="false"
+        disabled={saving}
+        title={error || 'Show this chat on claude.ai and the Claude app'}
+        onClick={() => void setEnabled(true)}
+        className={inlineChipClass}
       >
-        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">Open on claude.ai</span>
-      </Menu.Item>
-    )}
-    {error && <p role="alert" className="px-2.5 pb-1 text-[11px] text-destructive">{error}</p>}
-  </>
+        <Smartphone className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span className="whitespace-nowrap">Show on claude.ai</span>
+      </button>
+    )
+  }
+
+  return (
+    <Menu.Root onOpenChange={open => { if (open) void refresh() }}>
+      <Menu.Trigger asChild>
+        <button
+          type="button"
+          data-testid="chat-claude-ai-link-toggle"
+          data-enabled="true"
+          disabled={saving}
+          title={status.url ? 'Showing on claude.ai' : 'Will show on claude.ai on your next message'}
+          className={`${inlineChipClass} text-foreground`}
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+          <span className="whitespace-nowrap">On claude.ai</span>
+        </button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          className="z-[100] min-w-[190px] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+          data-theme-surface="menu"
+        >
+          {status.url ? (
+            <Menu.Item
+              data-testid="chat-claude-ai-link-open"
+              className={menuRowClass}
+              onSelect={() => { window.open(status.url, '_blank', 'noopener,noreferrer') }}
+            >
+              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">Open on claude.ai</span>
+            </Menu.Item>
+          ) : (
+            <p className="px-2.5 py-1 text-[11px] text-muted-foreground">Links on your next message.</p>
+          )}
+          <Menu.Item
+            data-testid="chat-claude-ai-link-disable"
+            className={menuRowClass}
+            disabled={saving}
+            onSelect={() => { void setEnabled(false) }}
+          >
+            <Smartphone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">Turn off</span>
+          </Menu.Item>
+          {error && <p role="alert" className="px-2.5 pt-1 text-[11px] text-destructive">{error}</p>}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  )
 }
