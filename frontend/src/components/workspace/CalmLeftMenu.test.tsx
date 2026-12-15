@@ -131,7 +131,7 @@ describe('Calm left menu (#4797)', () => {
 
   it('the pair icon and the share icon are separate; Private shows none (#8197, owner 15 Dec 10:03)', () => {
     act(() => root.render(<>
-      <AgentRowLine name="Paired helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'chosen', people: ['Ben', 'Priya'] })} state={null} onClick={() => {}} />
+      <AgentRowLine name="Paired helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'chosen', people: [{ name: 'Ben' }, { name: 'Priya' }] })} state={null} onClick={() => {}} />
       <AgentRowLine name="Both helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'whole_team', shared: true })} state={null} onClick={() => {}} />
       <AgentRowLine name="Private helper" state={null} onClick={() => {}} />
     </>))
