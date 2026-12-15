@@ -8,6 +8,7 @@ import type { VoiceEngineStatus } from '../services/api-types'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { buildVoiceStreamUrl } from './voiceStreamUrl'
+import { VoiceWaveform, type VoiceWaveformHandle } from './VoiceWaveform'
 
 /** Shared dictation states for chat composers. */
 export type MicState = 'idle' | 'preparing' | 'recording' | 'transcribing'
@@ -92,8 +93,9 @@ function isCompactTouchDevice(): boolean {
  *
  * - click / ⌥ tap / ⌘⇧M to start; the button turns red with a level ring that
  *   scales with LIVE input, and a "Listening" banner above the composer shows
- *   the running transcript as the engine hears it (it may revise itself
- *   between updates, as any live captioning does);
+ *   a moving waveform of the mic level (flat in silence) and the running
+ *   transcript as the engine hears it (it may revise itself between updates,
+ *   as any live captioning does);
  * - click / ⌥ tap / Enter while recording = stop; the committed text lands
  *   in the composer for the user to review and send. AgentWorks never
  *   passes autoSubmitOnStop, so it is always sent by hand there; other callers
@@ -160,12 +162,10 @@ export const MicButton = memo(forwardRef(function MicButton({
   } | null>(null)
   const suppressClickUntilRef = useRef(0)
 
-  const levelBarRef = useRef<HTMLSpanElement | null>(null)
+  const waveformRef = useRef<VoiceWaveformHandle | null>(null)
   const levelRingRef = useRef<HTMLSpanElement | null>(null)
   const handleMicLevel = useCallback((next: number) => {
-    if (levelBarRef.current) {
-      levelBarRef.current.style.width = `${Math.min(100, Math.max(12, Math.round(next * 140)))}%`
-    }
+    waveformRef.current?.push(next)
     if (levelRingRef.current) {
       levelRingRef.current.style.transform = `scale(${1 + next * 0.7})`
     }
@@ -830,7 +830,7 @@ export const MicButton = memo(forwardRef(function MicButton({
         role="status"
       >
         <span className="flex items-start gap-2">
-          <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+          <span className="mt-0.5 shrink-0"><VoiceWaveform ref={waveformRef} active={recording} /></span>
           <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
           <span
             className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
@@ -860,13 +860,6 @@ export const MicButton = memo(forwardRef(function MicButton({
         ) : (
           <span className="flex items-center justify-between gap-2 border-t border-border pt-2">
             <span className="inline-flex items-center gap-2">
-              <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                <span
-                  ref={levelBarRef}
-                  className="block h-full rounded-full bg-red-500 transition-[width] duration-75"
-                  style={{ width: '12%' }}
-                />
-              </span>
               <span className="text-[11px] tabular-nums text-muted-foreground">
                 {micState === 'transcribing' ? 'Finishing…' : formatElapsed(elapsedSec)}
               </span>
@@ -920,7 +913,7 @@ export const MicButton = memo(forwardRef(function MicButton({
         role="status"
       >
         <span className="flex items-start gap-2">
-          <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+          <span className="mt-0.5 shrink-0"><VoiceWaveform ref={waveformRef} active={recording} /></span>
           <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
           <span
             className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
