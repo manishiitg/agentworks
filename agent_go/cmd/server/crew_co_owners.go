@@ -46,6 +46,14 @@ func crewLivesOnServer(projectID string) bool {
 	return ownerOfCrewProjectID(projectID) != ""
 }
 
+// crewRecordLivesOnServer is crewLivesOnServer for a project record the caller already read, without reading it again.
+func crewRecordLivesOnServer(rec projectOwnerRecord) bool {
+	if rec.OwnerID == "" {
+		return crewLivesOnServer(rec.ProjectID) // a Remote Route's owner comes from the route (ownerOfCrewProjectID)
+	}
+	return !IsLocalMode() && rec.ProjectID != "" && !crewRelayTwin(rec.ProjectID)
+}
+
 // crewCoOwnerIDs are everyone with a seat in the Crew besides its main owner, for PERMISSION: a server Crew's
 // co-owners and its Users (a User works in the project like a co-owner, with its setup locked: crew_setup_lock.go), or
 // the joined, active members of a Mac Crew's Team while it is on (with its company Teams' members where company Teams
