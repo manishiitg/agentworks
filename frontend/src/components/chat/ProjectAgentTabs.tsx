@@ -566,7 +566,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   // The person's own online agent (#4121) is theirs to type into, though grouped under its project.
   const watchingOther = !!openTab && tabOwnerId(openTab) !== '' && !openTab.metadata?.agentProfileOnlineProject
   const ownChat = surface === 'work' && !nativeHeader && openTab && canControl(openTab) && isAgentTab(openTab) ? openTab : undefined
-  const { chatTeam, ownTeamRow, showTeam } = useHeaderTeam(teamState, placeProject, ownChat, ownChat?.tabId === canonicalTabId)
+  const ownIsDefault = Boolean(ownChat && (ownChat.tabId === canonicalTabId || ownChat.metadata?.agentProfileIsDefaultAgent === true || listedFor(ownChat)?.is_default_agent === true))
+  const { chatTeam, ownTeamRow, showTeam } = useHeaderTeam(teamState, placeProject, ownChat, ownIsDefault)
   const chatAccess = ownChat && placeProject && showTeam
     ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} identity={listedFor(ownChat)} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined}
       continueOnline={macProject && (ownChat.metadata?.agentProfileConversationKey || ownChat.tabId === canonicalTabId)
