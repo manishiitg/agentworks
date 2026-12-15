@@ -236,7 +236,7 @@ func (api *StreamingAPI) desktopCrewTeamTabMetadataWithPolicy(ctx context.Contex
 		}
 		allowed := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.pairedWithWholeTeam() {
+			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.pairedWithAnyone() {
 				allowed = true
 				break
 			}
@@ -322,12 +322,13 @@ func teamVisibleReply(rows []storeEvents.Event, display func(string) string, pro
 }
 
 // Shared projection for Monitor and the reachable-agents panel. Even cached Mac
-// metadata must pass TODAY's registry rule: a Private chat (#7509) shows nothing.
-func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crewTeamActivityPosts) func(string, crewTeamAgent) crewTeamMessagePreview {
+// metadata must pass TODAY's registry rule: a chat's text shows only to its person and the people paired with it
+// (TMM, 15 Dec: content needs Pair).
+func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crewTeamActivityPosts, viewer string) func(string, crewTeamAgent) crewTeamMessagePreview {
 	cache := map[string]map[string]crewTeamMessagePreview{}
 	return func(person string, agent crewTeamAgent) crewTeamMessagePreview {
 		registered, ok := team.Agents[agent.ID]
-		if !team.On || !ok || !registered.pairedWithWholeTeam() || registered.OwnerID != person || registered.ChatKey != agent.ChatKey || !team.member(person) {
+		if !team.On || !ok || !(registered.OwnerID == viewer || registered.canRead(viewer)) || registered.OwnerID != person || registered.ChatKey != agent.ChatKey || !team.member(person) {
 			return crewTeamMessagePreview{}
 		}
 		// Terminal native text/typing is never a shared preview, even with Live.

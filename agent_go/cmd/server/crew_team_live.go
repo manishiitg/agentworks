@@ -125,7 +125,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 	pairNow := time.Now().UTC()
 	out.ForkOffers = crewTeamForkOffersFor(t, viewer, pairNow)
 	doing := posts.Doing
-	preview := crewTeamAgentMessagePreviews(ctx, t, posts)
+	preview := crewTeamAgentMessagePreviews(ctx, t, posts, viewer)
 	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
 	overlaps := crewTeamComputeOverlaps(ctx, t, people, viewer, workContext)
 	// Teammates' agents come only from the one reach answer (the right panel, bridge discovery and admission use the
@@ -324,7 +324,7 @@ func crewTeamMessageWaitStartsWithSnapshotCtx(ctx context.Context, project strin
 	allowed := map[string]bool{}
 	for _, person := range people {
 		for _, agent := range person.Agents {
-			if agent.pairedWithWholeTeam() {
+			if !agent.private() {
 				allowed[agent.ChatKey] = true
 			}
 		}

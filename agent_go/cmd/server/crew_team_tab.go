@@ -380,7 +380,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		p := seen[id]
 		activity := ""
 		for _, a := range p.Agents {
-			if !a.pairedWithWholeTeam() {
+			if a.private() {
 				continue
 			}
 			if a.Activity == "running" {
@@ -558,7 +558,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	lap("rows")
 	ownPreview := liveDetail.preview
 	if ownPreview == nil {
-		ownPreview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsForCtx(ctx, t, viewer))
+		ownPreview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsForCtx(ctx, t, viewer), viewer)
 	}
 	ownWorkContext := liveDetail.workContext
 	if ownWorkContext == nil {

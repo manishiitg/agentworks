@@ -52,7 +52,7 @@ func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 			posts.Decisions = append(posts.Decisions, crewTeamActivityPost{Kind: "decision", Line: "Explicit Team decision", AgentID: agent.ID, OwnerID: "other", At: time.Now().UTC()})
 		}
 	}
-	reader := crewTeamAgentMessagePreviews(t.Context(), team, posts)
+	reader := crewTeamAgentMessagePreviews(t.Context(), team, posts, "owner")
 	for _, agent := range person.Agents {
 		got := reader("other", agent)
 		switch team.Agents[agent.ID].Tab {
@@ -78,7 +78,7 @@ func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 	leaver := team
 	leaver.People = nil
 	for _, agent := range person.Agents {
-		if got := crewTeamAgentMessagePreviews(t.Context(), leaver, posts)("other", agent); got.LastMessage != "" || got.Typing {
+		if got := crewTeamAgentMessagePreviews(t.Context(), leaver, posts, "owner")("other", agent); got.LastMessage != "" || got.Typing {
 			t.Fatal("removed member retained live text")
 		}
 	}

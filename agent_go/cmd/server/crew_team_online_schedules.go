@@ -74,7 +74,7 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 				logOnChange("team_schedules_skip|"+project+"|"+onlineID+"|load_failed", "[TEAM_SCHEDULES] project=%s online_project=%s schedule=- viewer=%s event=project_skipped reason=load_failed", project, onlineID, viewer)
 				continue
 			}
-			hidden := 0
+			hidden, namesOnly := 0, 0
 			for _, job := range jobs {
 				if job.ProjectID != onlineID || job.WatcherSource != nil || job.Schedule.Condition != nil {
 					continue
@@ -84,11 +84,26 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 				if runAs != "" && runAs != onlineOwner && runAs != claims.UserID {
 					continue
 				}
-				if !crewTeamOnlineScheduleChatShared(t, onlineID, onlineOwner, claims.UserID, job.Schedule) {
+				read, listed := crewTeamOnlineScheduleChatShared(t, onlineID, onlineOwner, claims.UserID, job.Schedule)
+				if !listed {
 					hidden++
 					continue
 				}
 				eff := job.Effective()
+				if !read {
+					// Listed only: that it exists, not its runs or message.
+					namesOnly++
+					schedules = append(schedules, apicontract.TeamOnlineSchedule{
+						ID:              job.Schedule.ID,
+						Name:            firstNonEmptyTrimmed(eff.Name, job.Schedule.ID),
+						OnlineProjectID: onlineID,
+						OnlineProject:   projectName,
+						Cadence:         teamOnlineScheduleCadence(eff),
+						Enabled:         eff.Enabled,
+						RefusalReason:   "This runs in a chat that isn't paired with you. Ask its person to pair you, or ask the agent.",
+					})
+					continue
+				}
 				jobID := job.ID()
 				run, running := api.projectActions.Running(job.UserID, jobID)
 
@@ -143,8 +158,8 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 					Message:         message,
 				})
 			}
-			if hidden > 0 {
-				logOnChange("team_schedules_filtered|"+project+"|"+onlineID+"|"+viewer, "[CREW_TEAM] project=%s event=online_schedules_filtered online_project=%s viewer=%s hidden=%d reason=chat_not_shared", project, onlineID, viewer, hidden)
+			if hidden > 0 || namesOnly > 0 {
+				logOnChange("team_schedules_filtered|"+project+"|"+onlineID+"|"+viewer, "[CREW_TEAM] project=%s event=online_schedules_filtered online_project=%s viewer=%s hidden=%d names_only=%d reason=chat_not_paired", project, onlineID, viewer, hidden, namesOnly)
 			}
 		}
 	}
@@ -255,7 +270,7 @@ func (api *StreamingAPI) teamOnlineScheduleFor(w http.ResponseWriter, r *http.Re
 		return teamOnlineScheduleTarget{}, false
 	}
 	// A schedule in a chat not shared with the viewer is not theirs to see or run (review of #6041).
-	if !crewTeamOnlineScheduleChatShared(t, onlineProject, onlineOwner, claims.UserID, matched.Schedule) {
+	if read, _ := crewTeamOnlineScheduleChatShared(t, onlineProject, onlineOwner, claims.UserID, matched.Schedule); !read {
 		log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=%s viewer=%s event=%s_refused reason=chat_not_shared", project, onlineProject, scheduleID, viewer, what)
 		externalErrorWithReason(w, http.StatusNotFound, "schedule_not_found", "chat_not_shared", "That schedule was not found in the linked online project.")
 		return teamOnlineScheduleTarget{}, false
@@ -572,25 +587,29 @@ func teamOnlineScheduleCadence(s productschedule.Schedule) string {
 	return "Manual"
 }
 
-// crewTeamOnlineScheduleChatShared says whether viewer may see and run a schedule of online project onlineID linked
-// to Team t (review of #6041). Workflow schedules are listed for everyone (only the owner may run them, #6094). A chat
-// schedule is the viewer's own, or the online project's builders', or it runs in a chat shared with the viewer: as
-// the project's own record has that chat (#6102), else as the Team's row for it. A chat neither has is not shared.
-func crewTeamOnlineScheduleChatShared(t crewTeam, onlineID, onlineOwner, viewer string, s productschedule.Schedule) bool {
+// crewTeamOnlineScheduleChatShared says what viewer gets of a schedule of online project onlineID linked to Team t
+// (review of #6041): read (its details, runs and Run) and listed (that it exists). Workflow schedules are listed for
+// everyone (only the owner may run them, #6094). A chat schedule is the viewer's own, or the online project's
+// builders', or runs in a chat the viewer is paired with (read); a chat that isn't Private only lists it (TMM, 15 Dec:
+// content needs Pair, existence needs not Private). The chat is the project's own record's (#6102), else the Team's.
+func crewTeamOnlineScheduleChatShared(t crewTeam, onlineID, onlineOwner, viewer string, s productschedule.Schedule) (read, listed bool) {
 	if strings.TrimSpace(s.WorkflowID) != "" {
-		return true
+		return true, true
 	}
 	maker := firstNonEmptyTrimmed(s.RunAs, onlineOwner)
 	if viewer == "" {
-		return false
+		return false, false
 	}
 	if maker == viewer || crewServerProjectBuilder(onlineID, viewer) {
-		return true
+		return true, true
 	}
 	key := firstNonEmptyTrimmed(s.ChatKey, macDefaultTab)
 	a, ok := crewTeamProjectRecordAgent(onlineID, maker, key)
 	if !ok {
 		a, ok = t.registeredAgent(crewTeamProjectMakerID(onlineID, maker), key)
 	}
-	return ok && a.pairedWithWholeTeam()
+	if !ok {
+		return false, false
+	}
+	return a.canRead(viewer), !a.private()
 }

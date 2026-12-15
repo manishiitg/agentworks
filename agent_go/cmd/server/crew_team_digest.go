@@ -363,7 +363,7 @@ func crewTeamDigestPlacementOf(t crewTeam, people []crewTeamAgentsPerson, cfg cr
 func crewTeamDigestCountsOf(t crewTeam) crewTeamDigestAgentCounts {
 	var counts crewTeamDigestAgentCounts
 	for _, a := range t.Agents {
-		if !a.pairedWithWholeTeam() {
+		if !a.pairedWithWholeTeam() { // the chats Catch me up reads: paired with the Whole Team, like collect
 			continue
 		}
 		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject {

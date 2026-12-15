@@ -434,7 +434,7 @@ func (api *StreamingAPI) discoverTeamSources(ctx context.Context, c *UserClaims,
 	}
 	for _, p := range teamAgentsByPerson(ctx, t, c.UserID) {
 		for _, a := range p.Agents {
-			if a.pairedWithWholeTeam() && a.ID != "" {
+			if a.ID != "" && (p.UserID == c.UserID && !a.private() || a.canRead(p.UserID, c.UserID)) {
 				v.Available = append(v.Available, teamSource{ID: a.ID, Title: a.Name, Kind: "Agent", Purpose: a.Purpose})
 			}
 		}
