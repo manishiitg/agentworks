@@ -236,7 +236,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
     {project.sheet}
-    {claudeOpen && <ContinueClaudeSessionSheet sessions={claudeSessions} project={claudeProject} onClose={() => setClaudeOpen(false)} />}
+    {claudeOpen && <ContinueClaudeSessionSheet sessions={claudeSessions} project={claudeProject} projects={(projects || []).filter(p => !p.connection).map(p => ({ id: p.id, name: p.name }))} onClose={() => setClaudeOpen(false)} />}
     {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} macSchedules={isSSH ? newMacSchedules : undefined} machineName={isSSH ? liveServer?.name : undefined}
       chats={{ ...newChats, claudeFolder: claude.claudeDir, onClaudeFolder: claude.setClaudeDir, onBrowseClaude: claude.onBrowseClaude }}
       onImport={(ids, chats, schedules) => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined, { chats, claudeDir: claude.claudeDir, schedules })} onClose={() => { setSheet(false); claude.setClaudeDir(undefined) }} />}
