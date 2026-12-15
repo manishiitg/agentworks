@@ -37,6 +37,8 @@ func (api *StreamingAPI) registerVaultMeRoutes(r *mux.Router) {
 	// Vault step 5B (vault_move.go): the server takes a moved sign-in; the Mac app's route moves one there.
 	r.HandleFunc("/vault/me/connections/import", api.handleVaultMeImport).Methods("POST")
 	r.HandleFunc("/desktop-connections/{connection}/vault-apps/{id}/move", api.handleDesktopVaultMove).Methods("POST")
+	// A chat moving online carries the person's Google account (online_google.go).
+	r.HandleFunc("/vault/me/google/import", api.handleVaultMeGoogleImport).Methods("POST")
 }
 
 // vaultMeCaller is the signed-in person on a company server; anything else is refused.
