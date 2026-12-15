@@ -521,11 +521,12 @@ func resolveTeamMessageEndpoint(ctx context.Context, endpoint agentMessageEndpoi
 	endpoint.ChatKey = crewTeamNativeChatKey(endpoint.ID, owner, a)
 	route := "server"
 	place := strings.TrimSpace(a.Place)
+	rawPlace := strings.TrimSpace(t.Agents[endpoint.TeamAgentID].Place)
 	if crewRelayTwin(endpoint.ID) && owner == ownerOfCrewProjectID(endpoint.ID) {
 		route = "owner_mac"
-	} else if strings.EqualFold(place, "mac") {
+	} else if strings.EqualFold(place, "mac") || strings.EqualFold(rawPlace, "mac") {
 		route = "member_mac"
-	} else if place == "" && a.Tab != "" {
+	} else if rawPlace == "" && a.Tab != "" {
 		prefix := endpoint.ID + codeChatSideMarker
 		if strings.HasPrefix(a.ChatKey, prefix+"root-") || strings.HasPrefix(a.ChatKey, prefix+"mac-") {
 			if _, hasMac := crewMacPairForTeam(owner, t); hasMac {
