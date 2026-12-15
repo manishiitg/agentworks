@@ -1026,6 +1026,8 @@ test('#8241 claude.ai link: teammate and agent messages mirror as sender + text,
   const { sanitizeClaudeAIUserText } = require('./claude_sdk_bridge.cjs');
   assert.equal(sanitizeClaudeAIUserText('[Teammate message from teammate1 in your shared chat — reply directly in this chat]\n\ntesting pairing\n\n⚙️ Chat settings: x'), 'teammate1: testing pairing');
   assert.equal(sanitizeClaudeAIUserText('[teammate@example.com is asking, not user.]\nlimits\n\n[You are an agent.]\n\n<<<BEGIN>>>\nConfirm the list\n<<<END>>>\n\n⚙️ Turn context: now'), 'teammate@example.com: Confirm the list');
+  // Live 15 Dec: the plan nudge showed on claude.ai as if the person typed it, instructions to the model included.
+  assert.equal(sanitizeClaudeAIUserText('[AGENT_CONTINUE] Your plan still has steps that are not done:\n- Live-test Stop\n\nContinue with them. If you are waiting for a person, say so.'), 'AgentWorks: your plan still has steps that are not done:\n- Live-test Stop');
   // Live 15 Dec: Instructions Changed + [Current User Message] before the session block left the block and label raw.
   assert.equal(sanitizeClaudeAIUserText('[AgentWorks Instructions Changed]\ndiff\n\n[Current User Message]\n[AGENTWORKS SESSION]\nfiles\n[/AGENTWORKS SESSION]\n\n[USER MESSAGE]\n[Teammate message from teammate1 in your shared chat — reply directly in this chat]\n\nTry this\n\n📁 Files in context: a.png\n\n⚙️ Chat settings: x'), 'teammate1: Try this');
   assert.equal(sanitizeClaudeAIUserText('[Agent message from onboarding. Reply address: inbox-1; message: msg-1. Reply with the messages tool (inbox above).]\n\nPR merged.'), 'Message from agent onboarding: PR merged.');
