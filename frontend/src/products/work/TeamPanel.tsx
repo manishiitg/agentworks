@@ -232,8 +232,8 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
      <ChevronRight aria-hidden className={open?'h-3 w-3 shrink-0 rotate-90':'h-3 w-3 shrink-0'}/>
     </button>
     </div>
+    {item&&!invited&&onCatchUp&&<button type="button" aria-label={`Catch me up on ${label}`} className="ml-9 flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-muted" onClick={()=>onCatchUp([id])}><Sparkles aria-hidden className="h-3 w-3"/>Catch me up</button>}
     {open&&<div className="ml-5 space-y-1">
-     {item&&onCatchUp&&<button type="button" className="flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-primary hover:bg-muted" onClick={()=>onCatchUp([id])}><Sparkles aria-hidden className="h-3 w-3"/>Catch me up on {item.you?'yourself':face?.name||label}</button>}
      {members.map(compactAgent)}
      {!members.length&&!invited&&<p className="px-1.5 text-muted-foreground">{project?'No agents here yet.':'Nothing shared with you yet.'}</p>}
      {/* What the row click doesn't do (role, remove, locked files, your photo) sits here, not in a second ••• button. */}
@@ -269,9 +269,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   <MeetSharedAgents key={introKey} storageKey={introKey} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
-  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-   <span>People</span><span>{active.length} of {everyone.length} active today</span>
-  </div>
+  <div className="text-[11px] font-medium text-muted-foreground">People</div>
   {everyone.length>=8&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
