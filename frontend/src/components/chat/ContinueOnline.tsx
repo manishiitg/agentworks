@@ -230,7 +230,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
           )}
         </>}
         {plan.steps && plan.steps.length > 0 && <ul className="mt-2 space-y-0.5">
-          {plan.steps.map((step, index) => <li key={index} className={`flex items-start gap-2 ${step.state === 'failed' ? 'text-destructive' : ''}`}>
+          {plan.steps.filter(step => moving || step.state !== 'running').map((step, index) => <li key={index} className={`flex items-start gap-2 ${step.state === 'failed' ? 'text-destructive' : ''}`}>
             {step.state === 'running' ? <Loader2 aria-hidden className="mt-0.5 h-3 w-3 shrink-0 animate-spin" /> : step.state === 'done' ? <Check aria-hidden className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" /> : <X aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
             <span>{step.text}</span>
           </li>)}

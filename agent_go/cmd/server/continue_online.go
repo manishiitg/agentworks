@@ -1216,8 +1216,15 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		if team != "" {
 			key := project + codeChatSideMarker + chatID
 			if !registerContinuedAgent(ctx, project, claims.UserID, key, name, in.space) {
+				// Archive only the tab just opened here, before importing any history.
+				// A retry must not leave an empty twin or affect a namesake.
+				cleanup := r.WithContext(context.WithoutCancel(ctx))
+				status, _ := scheduleHandler(cleanup, api.handlePinAgentProfileSideChat, http.MethodPost, "/api/agent-profiles/work/side-chats/pin", map[string]string{"id": crewProfileID}, nil, map[string]any{
+					"project_id": project, "conversation_key": key, "pinned": false,
+				})
+				log.Printf("[CONTINUE_ONLINE] event=archive_failed_transfer project=%s chat=%s status=%d reason=continuation_registration", project, chatID, status)
 				log.Printf("[ONLINE_SPACE] event=refused project=%s maker=%s chat=%s space=%s reason=continuation_registration", project, claims.UserID, key, in.space)
-				externalError(w, 409, "continuation_registration", "The online chat opened, but its sharing could not be confirmed. No history was sent. Check the project and try again.")
+				externalError(w, 409, "continuation_registration", "Sharing could not be confirmed. No history was sent. Check the project and try again.")
 				return
 			}
 			log.Printf("[ONLINE_SPACE] event=registered project=%s maker=%s chat=%s space=%s reason=continue_online", project, claims.UserID, key, in.space)
