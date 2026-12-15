@@ -18,7 +18,7 @@ func TestValidateCrewAttachmentAlias(t *testing.T) {
 		want  string
 	}{
 		{"", "required"},
-		{"project-a", "lowercase"},
+		{"Project-A", "lowercase"},
 		{"project-a reviewer", "lowercase"},
 		{"project-a/reviewer", "lowercase"},
 		{"runs", "shadow"},
@@ -118,7 +118,7 @@ func TestCrewAttachmentEnvKeys(t *testing.T) {
 		{Alias: "project-again", CrewWorkspacePath: "_users/owner/Chats/Work/projects/project-a2"},
 		{Alias: "project-a_again", CrewWorkspacePath: "_users/owner/Chats/Work/projects/project-a3"},
 	})
-	if env["WORKFLOW_CREW_project-a"] != "_users/owner/Chats/Work/projects/project-a" {
+	if env["WORKFLOW_CREW_PROJECT_A"] != "_users/owner/Chats/Work/projects/project-a" {
 		t.Fatalf("env = %v", env)
 	}
 	if len(env) != 3 {
