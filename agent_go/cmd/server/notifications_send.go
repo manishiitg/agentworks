@@ -106,6 +106,12 @@ func (api *StreamingAPI) notifyAskPerson(sessionID string, info *ActiveSessionIn
 	case info.CompactionOnlyTurn:
 		source = "compaction"
 	}
+	// On a turn the person typed they were just here, so the card keeps the usual "has next steps" alert; with cards
+	// high by default (#8210) "needs you" there would be noise. It fires only on turns they didn't type (TMM, 15 Dec).
+	alert := notifyEventNeedsYou
+	if source == "person" {
+		alert = "next_steps"
+	}
 	owner := info.UserID
 	go func() { // the tab lookup is for the log only; the turn's end never waits on it
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -118,8 +124,11 @@ func (api *StreamingAPI) notifyAskPerson(sessionID string, info *ActiveSessionIn
 			}
 			settingOff = !chatNextStepsOn(chatRepliesFor(ctx, owner, tab.Identity))
 		}
-		log.Printf("[CHAT] event=ask_person project=%s tab=%s session=%s turn_source=%s high=true setting_off=%t event_id=%s", project, tabKey, sessionID, source, settingOff, card.EventID)
+		log.Printf("[CHAT] event=ask_person project=%s tab=%s session=%s turn_source=%s high=true alert=%s setting_off=%t event_id=%s", project, tabKey, sessionID, source, alert, settingOff, card.EventID)
 	}()
+	if alert != notifyEventNeedsYou {
+		return false // the turn's usual finished alert says it has next steps
+	}
 	notifyEnqueue(notifyJob{
 		event:   notifyEventNeedsYou,
 		session: sessionID,
