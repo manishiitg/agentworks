@@ -102,7 +102,7 @@ func companyTeamsTestProject(t *testing.T, ring string) (api *StreamingAPI, proj
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENTWORKS_INSTALL_RING", ring)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","email":"owner@example.com","products":["work"]},{"id":"bob","username":"bob","email":"bob@example.com","products":["work"]},{"id":"cara","username":"cara","email":"cara@example.com","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","email":"owner@example.com","products":["work"]},{"id":"bob","username":"bob","email":"bob@example.com","products":["work"]},{"id":"cara","username":"cara","email":"cara@example.com","products":["work"]},{"id":"ada","username":"ada","email":"ada@example.com","role":"admin","products":["work"]}]}`)
 	registry := newTestRegistry(t)
 	prev := defaultProjectOwnersOverride
 	defaultProjectOwnersOverride = registry
@@ -215,6 +215,20 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	}
 	if !inProject("cara") || !inTeam("cara") {
 		t.Fatal("someone added directly lost the project when taken off the Team")
+	}
+	// Organization › Teams' "Not in a Team" row: an admin gets who is in no Team (bob, now off the Team); someone who
+	// isn't an admin gets neither the people nor their count.
+	admin := companyTeamsListView(&UserClaims{UserID: "ada", Username: "ada"})
+	bobIn, ownerIn := false, false
+	for _, p := range admin.Unassigned {
+		bobIn = bobIn || p.UserID == "bob" && p.Email == "bob@example.com"
+		ownerIn = ownerIn || p.UserID == "owner"
+	}
+	if !bobIn || ownerIn || admin.UnassignedPeople == nil || *admin.UnassignedPeople != len(admin.Unassigned) {
+		t.Fatalf("admin's people in no Team = %+v (count %v), want bob and not the Team's owner", admin.Unassigned, admin.UnassignedPeople)
+	}
+	if member := companyTeamsListView(&UserClaims{UserID: "bob", Username: "bob"}); member.Unassigned != nil || member.UnassignedPeople != nil {
+		t.Fatalf("someone who isn't an admin got the people in no Team: %+v (count %v)", member.Unassigned, member.UnassignedPeople)
 	}
 }
 
