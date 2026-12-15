@@ -38,9 +38,8 @@ func StartClaudeAILinkStandby(owner, statePath, cwd, title string) error {
 		cancel()
 		return err
 	}
-	if strings.TrimSpace(cwd) != "" {
-		cmd.Dir = cwd
-	}
+	// cwd is passed only as data: a chat's workspace path can be logical ("Crew/<project>"), and the standby never
+	// runs Claude, so it keeps the server's own folder.
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
