@@ -42,9 +42,12 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	if claims == nil || claims.UserID != viewer {
 		claims = &UserClaims{UserID: viewer}
 	}
-	panel.Onboarding, _ = crewChecklistToDo(claims, t)
-	if data, err := readCrewChecklists(t.ProjectID); err == nil {
-		steps = len(data.Setups)
+	panel.Setups = t.On
+	if t.On {
+		panel.Onboarding, _ = crewChecklistToDo(claims, t)
+		if data, err := readCrewChecklists(t.ProjectID); err == nil {
+			steps = len(data.Setups)
+		}
 	}
 	sources := 0
 	if dir, err := crewTeamDir(t.ProjectID); err == nil {
@@ -61,10 +64,10 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "context", Label: "Team context", Note: note},
 		apicontract.TeamPanelMenuItem{Key: "sync", Label: "Files", Note: "Instructions"})
 	owner := viewer == t.OwnerID
-	if owner || steps > 0 {
+	if t.On && (owner || steps > 0) {
 		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Onboarding steps"})
 	}
-	panel.SetUpOnboarding = owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
+	panel.SetUpOnboarding = t.On && owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
 	// Where company Teams are on (#8127) the panel is titled with the project, not "Team · <name>". This server hosts the
 	// Team, so a Mac project's panel follows this server's switch, not the Mac's.
 	running, runningNames := 0, []string(nil) // logged on the team_panel line below (#8127)

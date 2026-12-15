@@ -93,7 +93,8 @@ type crewChecklistRefusal struct{ reason, message string }
 func (e crewChecklistRefusal) Error() string { return e.message }
 
 // crewChecklistTeam admits the Team's owner, its current members while it is on, and the co-owners and Users of an
-// online project whatever the Team's switch (they work in it, so its Team panel reads their setups too).
+// online project while the Team is on (they work in it, so its Team panel reads their setups too). While the Team is
+// off the app does not ask (TeamPanelView.Setups).
 func crewChecklistTeam(claims *UserClaims, project string, write bool) (crewTeam, error) {
 	if !crewTeamClaims(claims, project, write) {
 		return crewTeam{}, crewChecklistRefusal{"token_scope", "Use your own account to open Team setups"}
@@ -106,7 +107,7 @@ func crewChecklistTeam(claims *UserClaims, project string, write bool) (crewTeam
 	if err != nil {
 		return crewTeam{}, join("no_team")
 	}
-	if crewTeamReachOpen(team, claims.UserID) || crewTeamOwnerReach(team, claims.UserID) || crewChecklistProjectPerson(project, claims.UserID) {
+	if crewTeamReachOpen(team, claims.UserID) || crewTeamOwnerReach(team, claims.UserID) || team.On && crewChecklistProjectPerson(project, claims.UserID) {
 		return team, nil
 	}
 	switch {
