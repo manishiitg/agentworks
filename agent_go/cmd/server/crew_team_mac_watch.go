@@ -546,6 +546,9 @@ func filterCrewMacTabsForTeam(tabs []crewMacTeamTab, person, viewer string, team
 		if !hasTeam {
 			return true
 		}
+		if team.agentAskable(person, tab.Tab) {
+			return false
+		}
 		if viewer != "" {
 			return !team.pairAllowsByOwnerTab(person, tab.Tab, viewer, now)
 		}
@@ -829,24 +832,38 @@ func crewMemberMacTarget(project, key string) (string, string, bool) {
 }
 
 // crewMemberMacAgentFor is a member's Mac agent the caller may message: the caller is in the Team, not that member,
-// and the agent is not Only me.
+// and the agent is shared with the Team (agentAskable) or paired with the caller (#8197, #8426).
 // own: the message comes from one of the member's own agents of this Crew (crewOwnAgentMessage); it reaches their own
-// agent only while that agent is In team (owner, 12 Nov: an agent and its online copy talk through Team messaging).
+// agent only while that agent is shared with the Team.
 func crewMemberMacAgentFor(ctx context.Context, project, key, caller string, own bool) (string, crewMacTeamTab, bool) {
+	person, tab, _, ok := crewMemberMacAgentForWithReason(ctx, project, key, caller, own)
+	return person, tab, ok
+}
+
+func crewMemberMacAgentForWithReason(ctx context.Context, project, key, caller string, own bool) (string, crewMacTeamTab, string, bool) {
 	person, tab, ok := crewMemberMacTarget(project, key)
-	if !ok || caller == person && !own {
-		return "", crewMacTeamTab{}, false
+	if !ok {
+		return "", crewMacTeamTab{}, "invalid_target", false
+	}
+	if caller == person && !own {
+		return person, crewMacTeamTab{Tab: tab}, "self_not_own", false
 	}
 	t, err := readCrewTeam(project)
-	if err != nil || !crewTeamMemberCurrent(t, caller) || !t.agentInTeam(person, tab) && (caller == person || !t.pairAllowsByOwnerTab(person, tab, caller, time.Now().UTC())) {
-		return "", crewMacTeamTab{}, false
+	if err != nil {
+		return person, crewMacTeamTab{Tab: tab}, "team_read_failed", false
 	}
-	for _, t := range crewMacTabsFor(ctx, person, project, caller) {
-		if t.Tab == tab {
-			return person, t, true
+	if !crewTeamMemberCurrent(t, caller) {
+		return person, crewMacTeamTab{Tab: tab}, "caller_not_member", false
+	}
+	if !t.agentAskable(person, tab) && (caller == person || !t.pairAllowsByOwnerTab(person, tab, caller, time.Now().UTC())) {
+		return person, crewMacTeamTab{Tab: tab}, "not_shared", false
+	}
+	for _, mt := range crewMacTabsFor(ctx, person, project, caller) {
+		if mt.Tab == tab {
+			return person, mt, "", true
 		}
 	}
-	return "", crewMacTeamTab{}, false
+	return person, crewMacTeamTab{Tab: tab}, "tab_not_found", false
 }
 
 // crewMemberMacOffLine is what the sender is told when the member's Mac is off and their agent cannot answer from the
@@ -860,9 +877,9 @@ const crewMemberMacOffLine = "Their Mac is off and their agent can't answer from
 func (api *StreamingAPI) deliverToMemberMacAgent(ctx context.Context, c agentConversation, m agentMessage, source, dest agentMessageEndpoint) error {
 	// The asker as the Team knows it: a joined online project's Builder turn asks as the project (#3664).
 	asker := crewTeamAskerOf(source)
-	person, agent, ok := crewMemberMacAgentFor(ctx, dest.ID, dest.ChatKey, asker, (source.ID == dest.ID || source.TeamPanel) && source.UserID != "" && crewOwnAgentMessage(agentMessageEndpoint{UserID: source.UserID, Mode: dest.Mode, Guest: dest.Guest}, source))
+	person, agent, reason, ok := crewMemberMacAgentForWithReason(ctx, dest.ID, dest.ChatKey, asker, (source.ID == dest.ID || source.TeamPanel) && source.UserID != "" && crewOwnAgentMessage(agentMessageEndpoint{UserID: source.UserID, Mode: dest.Mode, Guest: dest.Guest}, source))
 	if !ok {
-		log.Printf("[CREW_TEAM] project=%s event=member_mac_message refused user=%s", dest.ID, logUsernameForUserID(source.UserID))
+		log.Printf("[CREW_TEAM] project=%s event=member_mac_message refused user=%s of=%s tab=%s agent=%s reason=%s", dest.ID, logUsernameForUserID(source.UserID), logUsernameForUserID(person), agent.Tab, dest.TeamAgentID, reason)
 		return fmt.Errorf("This agent isn't shared with you.")
 	}
 	pair, _ := crewMacPairFor(person, dest.ID)

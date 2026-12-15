@@ -665,3 +665,55 @@ func TestCrewTeamMacCompanyRoutingAndActivityResolution(t *testing.T) {
 		t.Fatalf("crewTeamActivityEndpoint(member mac) = (%+v, %v), want %s", row, ok, idMemberMac)
 	}
 }
+
+// Regression (#8426): a non-owner member's Mac agent with Share with Team = on (Shared=true) and
+// Pairing = Only me (InTeam=false, OnlyMe=true) must pass filterCrewMacTabsForTeam and
+// crewMemberMacAgentForWithReason; an unshared private tab must still be refused with reason="not_shared".
+func TestCrewMemberMacSharedOnlyMeAskDelivery(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"member","username":"member","products":["work"]}]}`)
+	if err := withProjectOwnerRegistry(t).Register(projectOwnerRecord{Product: "work", Folder: "mac-share", ProjectID: "mac-share", OwnerID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	idShared := crewTeamAgentIDPrefix + "84260001-0000-4000-8000-000000000001"
+	idPrivate := crewTeamAgentIDPrefix + "84260002-0000-4000-8000-000000000002"
+	team := crewTeam{
+		ProjectID: "mac-share",
+		OwnerID:   "owner",
+		Name:      "Share Test",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "member", Where: "mac", MacPair: "member-mac-1"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			idShared:  {ID: idShared, OwnerID: "member", Tab: "fork-shared", ChatKey: "mac-share:chat:mac-member-fork-shared", Name: "Shared OnlyMe", Place: "mac", InTeam: false, Shared: true},
+			idPrivate: {ID: idPrivate, OwnerID: "member", Tab: "fork-private", ChatKey: "mac-share:chat:mac-member-fork-private", Name: "Private Tab", Place: "mac", InTeam: false, Shared: false},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readCrewTeam("mac-share")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. filterCrewMacTabsForTeam keeps Shared+OnlyMe tab and drops Private+OnlyMe tab.
+	rawTabs := []crewMacTeamTab{
+		{Tab: "fork-shared", Name: "Shared OnlyMe", OnlyMe: true},
+		{Tab: "fork-private", Name: "Private Tab", OnlyMe: true},
+	}
+	kept := filterCrewMacTabsForTeam(rawTabs, "member", "owner", saved, true)
+	if len(kept) != 1 || kept[0].Tab != "fork-shared" {
+		t.Fatalf("filterCrewMacTabsForTeam = %+v, want only fork-shared", kept)
+	}
+
+	// 2. crewMemberMacAgentForWithReason refuses unshared tab with reason="not_shared"
+	// and admits the Shared+OnlyMe tab past the sharing gate (reaching tab lookup).
+	if _, _, reason, ok := crewMemberMacAgentForWithReason(t.Context(), "mac-share", "mac-share:chat:mac-member-fork-private", "owner", false); ok || reason != "not_shared" {
+		t.Fatalf("private tab expected refused with reason=not_shared, got ok=%t reason=%q", ok, reason)
+	}
+	if _, _, reason, ok := crewMemberMacAgentForWithReason(t.Context(), "mac-share", "mac-share:chat:mac-member-fork-shared", "owner", false); !ok && reason == "not_shared" {
+		t.Fatalf("shared OnlyMe tab must not be refused with reason=not_shared (got ok=%t reason=%q)", ok, reason)
+	}
+}
