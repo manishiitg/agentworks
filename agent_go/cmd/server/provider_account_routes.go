@@ -60,6 +60,12 @@ type providerAccountView struct {
 	// DuplicateOf names an earlier configured account for the same provider that is signed in
 	// with the exact same email identity, so the UI can warn about accidental duplicates.
 	DuplicateOf string `json:"duplicate_of,omitempty"`
+	// ClaudeAILinkEligible reports whether a Claude account may use the claude.ai
+	// link / Remote Control session APIs (personal claude.ai subscription on this Mac only).
+	ClaudeAILinkEligible bool `json:"claude_ai_link_eligible,omitempty"`
+	// ClaudeAILinkReason is the machine reason when a Claude account is ineligible
+	// (api_key, proxy, shared_org, server_login, not_owner, not_signed_in, server_host).
+	ClaudeAILinkReason string `json:"claude_ai_link_reason,omitempty"`
 }
 
 // serverAccountEnvNames lists the installation variables that carry a
@@ -258,6 +264,7 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 	fillProviderAccountHealth(views)
 	applyProviderViewAccentColors(userID, views)
 	fillProviderAccountDuplicateIdentities(views)
+	fillProviderAccountClaudeAILink(views)
 	return views, nil
 }
 

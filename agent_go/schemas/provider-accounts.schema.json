@@ -676,6 +676,12 @@
         "can_manage": {
           "type": "boolean"
         },
+        "claude_ai_link_eligible": {
+          "type": "boolean"
+        },
+        "claude_ai_link_reason": {
+          "type": "string"
+        },
         "configured": {
           "type": "boolean"
         },
