@@ -65,48 +65,28 @@ it('tags people with their Teams where company Teams are on, and keeps Team rows
  expect(host.textContent).toContain('Engineering Team')
 })
 
-// #5930, #8179: Summarize on every readable agent, Message only when the server says it can be messaged (Shared), Join
-// only on a live Pair; no Fork on teammates' rows (Hand off is on your own agents).
-it('renders Summarize, Message and Join on teammate rows from the server flags (#8179)',async()=>{
- const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_message:true,can_fork:true}
- // A Team agent (not Shared) is read: Summarize only.
- const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,purpose:'',can_message:false,can_fork:false}
- const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,in_chat:true,can_fork:true}
+// Owner, 15 Dec 12:29: a teammate's agent row is one action (the row); no ••• with Message/Summarize/Join, and no
+// Paired tag (the left menu shows pairs). Pointing at it still opens its card (owner, 12 Dec).
+it('teammate rows have no extra actions or Paired tag, and open their card on hover',async()=>{
+ const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_message:true,shared:true,audience:'chosen'}
  await act(async()=>root.render(
   <WorkspaceContextCard>
-   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[sharedRow,privateRow,pairedRow].map(row=>({...row,person_id:'u2'}))} onAsk={ask}/>
+   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[{...sharedRow,person_id:'u2'}]} onAsk={ask}/>
   </WorkspaceContextCard>,
  ))
- await act(async()=>host.querySelector<HTMLElement>('summary[aria-label="More options for Tunnel POC"]')!.click())
- const sharedActions=host.querySelector('[aria-label="Actions for Tunnel POC"]')!
- expect(sharedActions.querySelector('button[aria-label="Message Tunnel POC"]')).toBeTruthy()
- expect(sharedActions.querySelector('button[aria-label="Summarize Tunnel POC"]')).toBeTruthy()
- expect(sharedActions.querySelector('button[aria-label="Fork Tunnel POC to my Mac"]')).toBeNull()
-
- // Owner, 12 Dec: pointing at a teammate's agent opens its card (line, Ask it to) beside the row.
+ const row=host.querySelector<HTMLElement>(`button[aria-label="Open Colleague's Tunnel POC"]`)!
+ expect(host.querySelector('summary[aria-label="More options for Tunnel POC"]')).toBeNull()
+ expect(row.textContent).not.toContain('Paired')
+ expect(row.textContent).toContain('Team can ask')
  vi.useFakeTimers()
  try {
-  await act(async()=>{sharedActions.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));vi.advanceTimersByTime(400)})
+  await act(async()=>{row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));vi.advanceTimersByTime(400)})
   const card=document.querySelector('[role="tooltip"] [data-testid="agent-card"]')
   expect(card?.textContent).toContain('Review shared changes')
-  expect(card?.textContent).toContain('Check a patch')
  } finally { vi.useRealTimers() }
- const privateActions=host.querySelector('[aria-label="Actions for Perf audit"]')!
- expect(privateActions.querySelector('button[aria-label="Message Perf audit"]')).toBeNull()
- expect(privateActions.querySelector('button[aria-label="Summarize Perf audit"]')).toBeTruthy()
-
- // #5974: when viewing a teammate's filtered agent list, an active Pair row shows In chat instead of Join.
- await act(async()=>root.render(
-  <WorkspaceContextCard>
-   <TeamPanel scope="sidebar-actions-person" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[{...pairedRow,person_id:'u2'}]} onAsk={ask}/>
-  </WorkspaceContextCard>,
- ))
- const personActions=host.querySelector('[aria-label="Actions for Live debug"]')!
- expect(personActions.querySelector('[aria-label="In chat with Live debug"]')).toBeTruthy()
- expect(personActions.querySelector('button[aria-label="Join Live debug"]')).toBeNull()
 })
 
-it('shows coding icons and one-line icon actions, Join only when live',async()=>{
+it('shows coding icons on teammate rows',async()=>{
  const person={user_id:'u2',name:'Colleague',you:false,active:true,can_remove:false}
  const rows:TeamPanelAgent[]=[
   {id:'old-idle',can_message:true,name:'Old idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'codex',last_message_at:'2026-12-14T10:00:00Z',address:'agent:peer/old',in_team:true,can_pair_write:true,can_fork:true},
@@ -123,15 +103,6 @@ it('shows coding icons and one-line icon actions, Join only when live',async()=>
  expect(open('Waiting one').querySelector('[role="img"][aria-label="Codex"]')).toBeTruthy()
  expect(open('Running one').querySelector('[role="img"][aria-label="Claude Code"]')).toBeTruthy()
 
- const runActions=host.querySelector('[aria-label="Actions for Running one"]')!
- expect(runActions.className).toContain('flex-nowrap')
- expect(runActions.className).toContain('[&_button>span]:hidden')
- expect(runActions.querySelector('button[aria-label="Message Running one"]')?.getAttribute('title')).toMatch(/^Message —/)
- expect(runActions.querySelector('button[aria-label="Summarize Running one"]')?.getAttribute('title')).toMatch(/^Summarize —/)
- expect(runActions.querySelector('button[aria-label="Join Running one"]')?.getAttribute('title')).toMatch(/^Join —/)
-
- const sharedActions=host.querySelector('[aria-label="Actions for Recent idle"]')!
- expect(sharedActions.querySelector('button[aria-label="Join Recent idle"]')).toBeNull()
 })
 
 it('only links reachable peers with evidence from the open agent, once per peer (#7386)',async()=>{

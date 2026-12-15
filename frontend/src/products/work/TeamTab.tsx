@@ -778,8 +778,9 @@ function PersonActions({ person, connection, pending, closed, onAction }: { pers
   if (!person.you && !actions.length) return null
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 pt-1 text-[11px]">
     {person.you && <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" onClick={() => setPhoto(true)}>Change photo</button>}
-    {actions.map(action => <button key={action.level} type="button" disabled={Boolean(pending)} onClick={() => onAction(action)}
-      className={`hover:underline disabled:opacity-50 ${action.danger ? 'text-destructive' : 'text-muted-foreground hover:text-foreground'}`}>{action.label}</button>)}
+    {/* Plain small buttons; a removal turns red only on hover and always asks first in the server's confirm box (owner, 15 Dec 12:29). */}
+    {actions.map(action => <button key={action.level} type="button" disabled={Boolean(pending)} onClick={() => onAction(action)} title={action.danger ? `${action.label} ${person.name} from this project` : undefined}
+      className={`rounded-md border border-border px-2 py-0.5 text-muted-foreground disabled:opacity-50 ${action.danger ? 'hover:border-destructive/60 hover:text-destructive' : 'hover:bg-muted hover:text-foreground'}`}>{action.label}</button>)}
     {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
   </div>
 }
