@@ -1007,4 +1007,38 @@ test('#8241 claude.ai link: outbound user messages strip AgentWorks session fram
     message: { role: 'user', content: [imgBlock, { type: 'text', text: '[AGENTWORKS SESSION]\nfoo\n[/AGENTWORKS SESSION]\n\n⚙️ Turn context: now' }] },
   });
   assert.deepEqual(imgOnly.message.content, [imgBlock]);
+  // Continuity wrapper + Current User Message also strips cleanly.
+  const continuity = '[AGENTWORKS CONVERSATION CONTINUITY]\nprior history\n[/AGENTWORKS CONVERSATION CONTINUITY]\n\n[USER MESSAGE]\nShip it';
+  assert.equal(sanitizeClaudeAIUserText(continuity), 'Ship it');
+});
+
+test('#8241 claude.ai link: pre-spawn queue preserves system/init and state, and fills effort + permission_mode', async () => {
+  const { createClaudeAILink, claudeAIOutbound } = require('./claude_sdk_bridge.cjs');
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const sent = [];
+  let resolveToken;
+  const tokenPromise = new Promise(resolve => { resolveToken = resolve; });
+  const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+  helper.stdin.on('data', chunk => String(chunk).split('\n').filter(Boolean).forEach(line => sent.push(JSON.parse(line))));
+  const link = createClaudeAILink({ statePath: '/state.json', sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: () => {},
+    deps: { bun: '/bun', spawn: () => helper, readToken: () => tokenPromise } });
+  const starting = link.start({ title: 'Clean title', metadata: { dir: '/w', permission_mode: 'bypassPermissions' }, model: 'claude-opus-4-6' });
+  // Events arriving while readToken() is pending must be queued, never dropped.
+  link.state('running');
+  link.message({ type: 'system', subtype: 'init', model: 'claude-opus-4-6', permissionMode: 'bypassPermissions' }, { effort: 'high' });
+  link.metadata({ dir: '/w', permission_mode: 'bypassPermissions', last_served_model: 'claude-opus-4-6' });
+  resolveToken('login-token');
+  await starting;
+  assert.equal(sent[0].type, 'start');
+  assert.equal(sent[0].model, 'claude-opus-4-6');
+  assert.equal(sent[0].metadata.permission_mode, 'bypassPermissions');
+  assert.deepEqual(sent[1], { type: 'state', state: 'running' });
+  assert.equal(sent[2].type, 'write');
+  assert.equal(sent[2].message.permissionMode, 'bypassPermissions');
+  assert.equal(sent[2].message.effort, 'high');
+  assert.equal(sent[3].type, 'metadata');
+  assert.equal(sent[3].metadata.permission_mode, 'bypassPermissions');
+  // Explicit effort on system/init is preserved as-is.
+  assert.equal(claudeAIOutbound({ type: 'system', subtype: 'init', effort: 'max' }, { effort: 'high' }).effort, 'max');
 });
