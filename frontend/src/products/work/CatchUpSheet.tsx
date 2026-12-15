@@ -77,7 +77,9 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
   // Follow the visible personal chat until the person explicitly selects another destination.
   // A project agent has no personal credentials: do not target a hidden tab by recency.
   const [choice, setTo] = useState<string>()
-  const to = choice ?? (projectId ? agents.find(tab => tab.tabId === active)?.tabId || '' : '')
+  // A paired or project chat isn't a personal destination. Only open a
+  // private chat on click; never send to a hidden tab or a teammate (#8394).
+  const to = choice ?? (projectId ? agents.find(tab => tab.tabId === active)?.tabId || (inline ? NEW_CHAT : '') : '')
 
   useEffect(() => {
     void api.get<{ buttons?: CatchUpButton[] }>('/api/catch-up-buttons').then(({ data }) => setMine((data.buttons || []).map(b => ({ ...b, custom: true })))).catch(() => {})
@@ -182,7 +184,7 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
           </select></label>
   )
   const sendButton = (
-    <button type="button" disabled={!ready} onClick={() => go(true)}
+    <button type="button" disabled={!ready} title={inline && to === NEW_CHAT ? "Catch up in a new private chat" : undefined} onClick={() => go(true)}
       className={inline
         ? "flex min-h-9 w-full items-center justify-center gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
         : "ml-auto rounded-xl bg-primary px-5 py-2.5 text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"}>
