@@ -649,12 +649,6 @@
         "project_id": {
           "type": "string"
         },
-        "scheduled_skip_reason": {
-          "type": "string"
-        },
-        "scheduled_skipped": {
-          "type": "boolean"
-        },
         "selected_date": {
           "type": "string"
         },

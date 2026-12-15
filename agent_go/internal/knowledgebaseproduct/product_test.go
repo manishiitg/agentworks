@@ -24,8 +24,11 @@ func TestManifestSeparatesAccessBuilderAndContent(t *testing.T) {
 	if p.ToolPolicy.Enabled[0] != "brain_access" || slices.Contains(p.ToolPolicy.Enabled, "brain_backup") || !slices.Contains(p.ToolPolicy.Enabled, "execute_shell_command") || len(p.Schedules) != 0 || p.UIPanels.Schedules || slices.Contains(p.ToolPolicy.Enabled, "brain_schedule") || slices.Contains(p.Runtime.BridgeTools, "brain_schedule") {
 		t.Fatalf("builder tools: %+v", p.ToolPolicy)
 	}
-	if len(m.Chat["mcp"].ExternalTools) != 5 {
-		t.Fatal("Brain must expose five action-based tools (no backup tool, PLAT-633)", m.Chat["mcp"].ExternalTools)
+	// Brain's MCP surface is its action-based tools only: no backup tool (PLAT-633)
+	// and no skills tool (company skills have their own registry).
+	external := m.Chat["mcp"].ExternalTools
+	if !slices.Contains(external, "brain_access") || slices.Contains(external, "brain_backup") || slices.Contains(external, "brain_skills") {
+		t.Fatal("Brain MCP tools", external)
 	}
 	if m.UI.FilesPanel || m.UI.WorkflowPanel || m.UI.Secrets {
 		t.Fatal("access builder exposes general workspace capabilities")

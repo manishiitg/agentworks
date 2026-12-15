@@ -19,9 +19,18 @@ func TestSharedPanelReferencesReachBothTransports(t *testing.T) {
 		for _, file := range native.SupportingFiles {
 			references[file.RelPath] = string(file.Content)
 		}
-		for _, match := range regexp.MustCompile("(?:\\]\\(|`)(references/[^)`]+)(?:\\)|`)").FindAllStringSubmatch(native.Content, -1) {
-			if references[match[1]] == "" {
-				t.Fatalf("%s points to missing %s", name, match[1])
+		// "`panel-access` → `references/sharing/SKILL.md`" points into another
+		// panel's package, so it must exist there instead.
+		for _, match := range regexp.MustCompile("(?:`(panel-[a-z-]+)` → )?(?:\\]\\(|`)(references/[^)`]+)(?:\\)|`)").FindAllStringSubmatch(native.Content, -1) {
+			owner, have := name, references[match[2]] != ""
+			if match[1] != "" && match[1] != name {
+				owner, have = match[1], false
+				for _, file := range skills.BuiltinDefinition(match[1]).SupportingFiles {
+					have = have || (file.RelPath == match[2] && len(file.Content) > 0)
+				}
+			}
+			if !have {
+				t.Fatalf("%s points to missing %s/%s", name, owner, match[2])
 			}
 		}
 		topic := externalGuidanceTopicByName(name)

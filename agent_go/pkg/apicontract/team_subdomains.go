@@ -184,9 +184,6 @@ type TeamDigestView struct {
 	OwnAgents      []TeamWriterAgent          `json:"own_agents,omitempty"`
 	LastPrompt     string                     `json:"last_prompt,omitempty"`
 	Next           string                     `json:"next,omitempty"`
-
-	ScheduledSkipped    bool   `json:"scheduled_skipped,omitempty"`
-	ScheduledSkipReason string `json:"scheduled_skip_reason,omitempty"`
 }
 
 // --- Crew People ---

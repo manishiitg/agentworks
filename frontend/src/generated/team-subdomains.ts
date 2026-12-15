@@ -184,8 +184,6 @@ export interface TeamDigestView {
   own_agents?: TeamWriterAgent[];
   placement: TeamDigestPlacement;
   project_id: string;
-  scheduled_skip_reason?: string;
-  scheduled_skipped?: boolean;
   selected_date?: string;
   team_name: string;
 }

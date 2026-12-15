@@ -28,7 +28,9 @@ func TestBuilderProductSelectionOnFreshAndResumedDefinitions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, name := range []string{"brain_read", "manage_vault_access", "test_relay", "set_workflow_secret", "list_mcp_servers"} {
+		// brain_access stays Brain-owned; brain_read on a Mac belongs to Work (it
+		// reaches the connected company's Brain), and the Relay product is retired.
+		for _, name := range []string{"brain_access", "manage_vault_access", "set_workflow_secret", "list_mcp_servers"} {
 			if err := w.RegisterCustomTool(name, text, map[string]interface{}{}, func(context.Context, map[string]interface{}) (string, error) { return "called", nil }, "test"); err != nil {
 				t.Fatal(err)
 			}

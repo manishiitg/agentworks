@@ -13,7 +13,7 @@ func TestBackupNetworkRejectsPrivateHostsAndPinsDNS(t *testing.T) {
 	for _, remote := range []string{
 		"https://localhost/repo.git", "https://private.localhost/repo.git", "https://127.0.0.1/repo.git", "https://10.0.0.1/repo.git", "https://169.254.169.254/repo.git", "https://100.64.1.2/repo.git", "https://[::ffff:127.0.0.1]/repo.git", "https://[fd00::1]/repo.git", "https://192.0.2.1/repo.git", "git@github.com:org/repo.git", "ssh://git@git.example/repo.git",
 	} {
-		mcpError(t, s, admin, "manage_knowledgebase_access", map[string]any{"action": "configure_backup", "remote_url": remote, "username": "git", "request_id": "unsafe-setup"}, "INVALID_ARGUMENT")
+		mcpError(t, s, admin, ToolAccess, map[string]any{"action": "configure_backup", "remote_url": remote, "username": "git", "request_id": "unsafe-setup"}, "INVALID_ARGUMENT")
 	}
 	remote := backupGitCredential{remote: "https://git.example/repo.git"}
 	for _, addresses := range [][]netip.Addr{
