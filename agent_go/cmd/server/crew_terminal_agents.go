@@ -184,10 +184,10 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 			last, stale := crewOwnTerminalMenuStale(named, label, now)
 			if stale {
 				item.Online, item.Presence, label = false, "Offline", "Offline"
-				logOnChange("menu_stale|"+current.ProjectID+"|"+a.ID, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=menu_offline_stale last_turn=%s", current.ProjectID, a.ID, last.UTC().Format(time.RFC3339))
+				logOnChangeEvery("menu_stale|"+current.ProjectID+"|"+a.ID, logOnChangeSteady, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=menu_offline_stale last_turn=%s", current.ProjectID, a.ID, last.UTC().Format(time.RFC3339))
 			} else {
 				// A turn brings it back; logged once on that change (the turn time itself is not a change).
-				logOnChange("menu_stale|"+current.ProjectID+"|"+a.ID, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=menu_listed", current.ProjectID, a.ID)
+				logOnChangeEvery("menu_stale|"+current.ProjectID+"|"+a.ID, logOnChangeSteady, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=menu_listed", current.ProjectID, a.ID)
 			}
 			item.Activity = label
 			counts[label]++
