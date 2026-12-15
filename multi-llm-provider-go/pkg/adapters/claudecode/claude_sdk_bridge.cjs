@@ -466,27 +466,36 @@ function claudeAIPermissionResult(response, input) {
 function sanitizeClaudeAIUserText(text) {
   if (typeof text !== 'string') return '';
   let s = text;
-  s = s.replace(/^\s*\[AGENTWORKS CONVERSATION CONTINUITY\][\s\S]*?\[\/AGENTWORKS CONVERSATION CONTINUITY\]\s*/i, '');
-  s = s.replace(/^\s*\[AgentWorks Instructions Changed\][\s\S]*?(?=\[AGENTWORKS SESSION\]|\[USER MESSAGE\]|\[Current User Message\])/i, '');
-  s = s.replace(/^\s*\[AGENTWORKS SESSION\][\s\S]*?\[\/AGENTWORKS SESSION\]\s*/i, '');
-  s = s.replace(/^\s*\[(?:USER MESSAGE|Current User Message)\]\s*/i, '');
+  // Leading wrappers come in any order (live 15 Dec: Instructions Changed, then [Current User Message], then the
+  // session block), so strip them until none is left.
+  const leading = [
+    /^\s*\[AGENTWORKS CONVERSATION CONTINUITY\][\s\S]*?\[\/AGENTWORKS CONVERSATION CONTINUITY\]\s*/i,
+    /^\s*\[AgentWorks Instructions Changed\][\s\S]*?(?=\[AGENTWORKS SESSION\]|\[USER MESSAGE\]|\[Current User Message\])/i,
+    /^\s*\[AGENTWORKS SESSION\][\s\S]*?\[\/AGENTWORKS SESSION\]\s*/i,
+    /^\s*\[(?:USER MESSAGE|Current User Message)\]\s*/i,
+  ];
+  for (let before = ''; before !== s;) {
+    before = s;
+    for (const pattern of leading) s = s.replace(pattern, '');
+  }
   s = s.replace(/\n*(?:📁\s*Files in context:[^\n]*\n*)*⚙️\s*(?:Chat settings|Turn context):[\s\S]*$/i, '');
   s = s.replace(/\n*📁\s*Files in context:[^\n]*$/i, '');
   return attributeClaudeAIUserText(s.trim());
 }
 // Messages from a paired teammate, a teammate's ask or another agent arrive wrapped in instructions for the model.
-// On claude.ai show who sent it and what they wrote, not the instructions (#8241).
+// On claude.ai show who sent it and what they wrote, not the instructions. Plain text: claude.ai does not render
+// Markdown in user bubbles (#8241).
 function attributeClaudeAIUserText(s) {
   const between = text => {
     const m = /<<<BEGIN>>>\n?([\s\S]*?)\n?<<<END>>>/.exec(text);
     return m ? m[1].trim() : text.trim();
   };
   let m = /^\[Teammate message from (.+?) in your shared chat[^\]\n]*\]\s*/.exec(s);
-  if (m) return `**${m[1]}:** ${s.slice(m[0].length).trim()}`;
+  if (m) return `${m[1]}: ${s.slice(m[0].length).trim()}`;
   m = /^\[(.+?) is asking, not [^\]\n]*\]/.exec(s);
-  if (m && s.includes('<<<BEGIN>>>')) return `**${m[1]}:** ${between(s)}`;
+  if (m && s.includes('<<<BEGIN>>>')) return `${m[1]}: ${between(s)}`;
   m = /^\[Agent message from ([^\s.,]+)[\s\S]*?\]\n\n/.exec(s);
-  if (m) return `**Message from agent ${m[1]}:** ${between(s.slice(m[0].length))}`;
+  if (m) return `Message from agent ${m[1]}: ${between(s.slice(m[0].length))}`;
   return s;
 }
 // AgentWorks renders a reply's trailing ```next block as a question card; claude.ai shows it as raw JSON.
