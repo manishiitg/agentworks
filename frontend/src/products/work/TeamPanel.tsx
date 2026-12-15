@@ -169,13 +169,13 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  const sorted=[...active.sort((a,b)=>String(b.at).localeCompare(String(a.at))),...everyone.filter(g=>!g.invited&&!g.at),...everyone.filter(g=>g.invited)]
  const groups=[...sorted,...projectGroups.map(withAgents)]
  const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
- const groupRow=({id,label,item,person,project,members,day,when,invited}:typeof shown[number])=>{
+ const groupRow=({id,label,item,person,project,members,when,invited}:typeof shown[number])=>{
    const open=selectedPerson===id
    const face=item||person
-   // Second line (owner, 15 Dec): the company Team(s) they are here through, then what they're working on, e.g.
-   // "Sector 8 · claude fixes"; only the activity when they're in no company Team.
+   // Second line (owner, 15 Dec): only the company Team(s) they are here through, e.g. "Sector 8"; empty when they
+   // are in no company Team.
    const teams=tagged?(person?.via_teams||[]).join(', '):''
-   const sub=invited?'Invited, not joined yet':project?project.line:[teams,day].filter(Boolean).join(' · ')||'Quiet today'
+   const sub=invited?'Invited, not joined yet':project?project.line:teams
    const time=invited?'':when
    return <div key={id} className="border-b border-border/60 pb-1">
     <div className="flex min-w-0 items-center gap-0.5">
