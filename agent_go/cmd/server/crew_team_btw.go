@@ -82,6 +82,11 @@ func admitTeammateBtw(ctx context.Context, viewer, target string) (crewTeamReach
 		log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s event=refused reason=not_agent", t.ProjectID, row.ID, viewer)
 		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, admissionRefused("Only a teammate's shared agent can answer a side-check (/btw).")
 	}
+	a = t.withProjectRecord(a)
+	if !crewTeamViewerCanReadChat(t, a, viewer) {
+		log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s event=refused reason=chat_not_readable", t.ProjectID, a.ID, viewer)
+		return crewTeamReachableAgent{}, crewTeam{}, crewTeamRegisteredAgent{}, admissionRefused(row.Name + "'s chat isn't paired with you, so a side-check (/btw) cannot inspect its history. Ask it instead (messages action=ask).")
+	}
 	return row, t, a, nil
 }
 
@@ -108,6 +113,7 @@ func (api *StreamingAPI) crewTeamBtw(ctx context.Context, viewer, target string,
 		return nil, err
 	}
 	askerName := firstNonEmptyTrimmed(crewPersonShortName(viewer), shareOwnerLabel(viewer), "a teammate")
+	ownerGuidance := strings.TrimSpace(a.Rule.forAsker(viewer))
 	pair, hasMac := crewMacPairFor(a.OwnerID, t.ProjectID)
 	isMac := hasMac && (strings.EqualFold(a.Place, "mac") || (strings.TrimSpace(a.Place) == "" && crewRelayTwin(t.ProjectID)))
 
@@ -121,7 +127,7 @@ func (api *StreamingAPI) crewTeamBtw(ctx context.Context, viewer, target string,
 			}
 		}
 		relayArgs, _ := json.Marshal(map[string]any{
-			"owner_guidance": strings.TrimSpace(a.Rule.WhenOthersAsk),
+			"owner_guidance": ownerGuidance,
 		})
 		res := callCrewMacPair(ctx, a.OwnerID, t.ProjectID, pair, crewChatCall{
 			ID:         uuid.NewString(),
@@ -153,7 +159,7 @@ func (api *StreamingAPI) crewTeamBtw(ctx context.Context, viewer, target string,
 			return nil, fmt.Errorf("The side-check reply from %s's Mac could not be read.", firstNonEmptyTrimmed(row.Person, "that teammate"))
 		}
 	} else {
-		item, err = api.runTeammateBtwLocal(ctx, a.OwnerID, t.ProjectID, a.Tab, question, viewer, askerName, a.Rule.WhenOthersAsk)
+		item, err = api.runTeammateBtwLocal(ctx, a.OwnerID, t.ProjectID, a.Tab, question, viewer, askerName, ownerGuidance)
 		if err != nil {
 			log.Printf("[TEAMMATE_BTW] project=%s agent=%s caller=%s owner=%s event=failed place=server reason=%q", t.ProjectID, a.ID, viewer, a.OwnerID, err.Error())
 			return nil, err
@@ -189,8 +195,8 @@ func (api *StreamingAPI) crewTeamBtw(ctx context.Context, viewer, target string,
 	if item.Error != "" {
 		out["error"] = item.Error
 	}
-	if guidance := strings.TrimSpace(a.Rule.WhenOthersAsk); guidance != "" && a.OwnerID != viewer {
-		out["owner_guidance"] = guidance
+	if ownerGuidance != "" && a.OwnerID != viewer && crewTeamProjectMaker(a.OwnerID) != viewer {
+		out["owner_guidance"] = ownerGuidance
 	}
 	return out, nil
 }

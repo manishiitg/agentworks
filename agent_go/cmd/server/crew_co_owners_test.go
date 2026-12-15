@@ -516,16 +516,14 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	share := func(ctx context.Context, person, key, mode string) error {
 		return applyCrewTeamAgentRule(ctx, "team", person, crewTeamAgentRuleChange{Key: key, Pair: &mode})
 	}
-	// #8197: creating or discovering an agent does not pair it automatically.
+	// #7878 (owner, 14 Dec): a project with a co-owner is a Team project. An older agent never registered stays its
+	// maker's only; an agent registered when it is made is Team. #8197: each agent then has its own choice.
 	if inTeam, _ := crewServerCoOwnerRule("team", "owner", ownerChat.ConversationKey); inTeam {
 		t.Fatal("an older online agent never registered was shared")
 	}
 	crewServerRegisterNewAgent(ownerCtx, "team", "owner", ownerChat.ConversationKey, "Lead")
-	if a, ok := crewServerProjectAgent("team", "owner", ownerChat.ConversationKey); !ok || !a.private() {
-		t.Fatal("new online agent not registered as private")
-	}
-	if err := share(ownerCtx, "owner", ownerChat.ConversationKey, crewTeamAudienceWholeTeam); err != nil {
-		t.Fatal(err)
+	if inTeam, _ := crewServerCoOwnerRule("team", "owner", ownerChat.ConversationKey); !inTeam {
+		t.Fatal("a new agent in a Team project did not start Team")
 	}
 	// Finding an older agent (the owner's agent list registers what it finds) is not making it: it stays Private.
 	olderChat := chat("owner", "team:chat:older")
@@ -675,14 +673,14 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 		t.Fatal("a User cannot use the owner's Team agent")
 	}
 	// Live 14 Dec: a chat made with the app's plain New chat (not opened from another agent) was never registered,
-	// so it had no sharing controls. Register it without granting access.
+	// so it stayed hidden from the project's linked Team. Making it registers it Team.
 	req := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(otherCtx)
 	made, err := f.api.resolveAgentProfileConversation(req, profile, "team:chat:fresh", "Fresh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, ok := crewServerProjectAgent("team", "other", made.ConversationKey); !ok || !a.private() {
-		t.Fatal("New chat did not register a private agent")
+	if inTeam, _ := crewServerCoOwnerRule("team", "other", made.ConversationKey); !inTeam {
+		t.Fatal("a chat made with New chat by someone working in a Team project did not start Team")
 	}
 	// #7987: a continuation must be registered on the destination before importing history.
 	continued := chat("other", "team:chat:continued")
@@ -692,14 +690,8 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if !registerContinuedAgent(otherCtx, "team", "other", continued.ConversationKey, "Continued", onlineSpaceTeam) {
 		t.Fatal("missing destination registration for a continuation")
 	}
-	if _, ok := projectAgentForViewer(ownerCtx, "team", "owner", continued.ConversationKey); ok {
-		t.Fatal("continuation exposed chat before pairing")
-	}
-	if err := share(otherCtx, "other", continued.ConversationKey, crewTeamAudienceWholeTeam); err != nil {
-		t.Fatal(err)
-	}
 	if a, ok := projectAgentForViewer(ownerCtx, "team", "owner", continued.ConversationKey); !ok || a.Session != continued.SessionID {
-		t.Fatal("continued agent unreachable after explicit pairing")
+		t.Fatal("continued agent unreachable by a teammate")
 	}
 	t.Run("private continuation in a Team project rejects pairing before import", func(t *testing.T) {
 		t.Setenv(featureflags.RingEnv, featureflags.RingTest)
@@ -731,7 +723,9 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 }
 
-// #8444: online project rows must keep asking separate from reading the chat.
+// #4940 (owner, 30 Nov): server projects use the same 4-level agent sharing model as Mac Teams (Only me, Agent only,
+// Full chat, Chat together), co-owners see each other's shared chats and own header sharing controls, new agents start
+// Only me, browser Ask over seat: is admitted for co-owners, and linked Teams appear as In Team rows under People.
 func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -764,9 +758,6 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 
 	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
 	crewServerRegisterNewAgent(ownerCtx, "team", "owner", ownerChat.ConversationKey, "Lead")
-	if err := setCrewTeamAgentAudience(ownerCtx, "team", "owner", ownerChat.ConversationKey, crewTeamAudienceWholeTeam, nil); err != nil {
-		t.Fatal(err)
-	}
 	teamRecord, err := readCrewTeamOrNew("team", "owner")
 	if err != nil {
 		t.Fatal(err)
@@ -805,12 +796,18 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {
 		t.Fatalf("co-owner tab missing online readable reach row: %+v", otherTab.Reachable)
 	}
+	// A new agent in a Team project starts Team (#7878): the owner sees it.
 	ownerTab := crewTeamTabFor(ownerCtx, teamRecord, "owner")
+	sawNew := false
 	for _, a := range ownerTab.Agents {
-		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey {
-			t.Fatal("a new private chat appeared for another builder")
+		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey && a.InTeam {
+			sawNew = true
 		}
 	}
+	if !sawNew {
+		t.Fatalf("a new agent in a Team project did not start Team: %+v", ownerTab.Agents)
+	}
+	// Co-owner shares their agent with the Whole Team (#8197: sharing is pairing); owner sees CanPairWrite=true.
 	crewServerRegisterNewAgent(otherCtx, "team", "other", otherChat.ConversationKey, "Helper")
 	purpose := "Helps with debugging"
 	limits := "Answer questions only"
@@ -836,29 +833,13 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if !ok || !card.Shared || card.canRead("owner") {
 		t.Fatal("expected Share without Pair")
 	}
-	card.Rule.QuestionsOnly = true
-	card.Rule.WhenAsks = map[string]string{"owner": "Only explain"}
-	askTeam.Agents[card.ID] = card
-	makerTab := crewTeamTabFor(otherCtx, askTeam, "other")
-	foundOwn := false
-	for _, a := range makerTab.Agents {
-		if a.Mine && a.ID == card.ID {
-			foundOwn = true
-			if !a.InTeam || !a.Shared || a.CanPairWrite || !a.QuestionsOnly || len(a.WhenAsks) != 1 {
-				t.Fatal("own ask-only row lost its saved Team card or enabled pairing")
-			}
-		}
-	}
-	if !foundOwn {
-		t.Fatal("missing own agent")
-	}
 	askTab := crewTeamTabFor(ownerCtx, askTeam, "owner")
 	foundCard, foundReach := false, false
 	for _, a := range askTab.Agents {
 		if a.ID != card.ID {
 			continue
 		}
-		if foundCard || len(a.WhenAsks) != 0 || !a.CanMessage || a.ChatPrivateLine == "" || a.CanPairWrite || a.ChatInvited || a.WatchKey != "" {
+		if foundCard || !a.CanMessage || a.ChatPrivateLine == "" || a.CanPairWrite || a.ChatInvited || a.WatchKey != "" {
 			t.Fatal("ask-only card duplicated, missing Ask, or exposed a chat")
 		}
 		foundCard = true

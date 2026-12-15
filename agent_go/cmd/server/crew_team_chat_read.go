@@ -83,8 +83,26 @@ func sweepCrewTeamChatCache(now time.Time) {
 	})
 }
 
-// crewTeamChatReadable: some of this Team agent's chat is on the server, so teammates can read it.
-func crewTeamChatReadable(t crewTeam, a crewTeamRegisteredAgent) bool {
+// crewTeamViewerCanReadChat: viewer may read this Team agent's chat transcript (history or BTW).
+// Allowed for its own person (or online-project maker), or a teammate paired with it (Whole Team or Chosen).
+// Share-only ("Let the Team ask it" without pairing) grants messaging only, never chat history.
+func crewTeamViewerCanReadChat(t crewTeam, a crewTeamRegisteredAgent, viewer string) bool {
+	viewer = strings.TrimSpace(viewer)
+	if viewer == "" {
+		return false
+	}
+	if viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
+		return true
+	}
+	a = t.withProjectRecord(a)
+	return a.canRead(viewer)
+}
+
+// crewTeamChatReadable: some of this Team agent's chat is on the server and viewer is allowed to read it.
+func crewTeamChatReadable(t crewTeam, a crewTeamRegisteredAgent, viewer string) bool {
+	if !crewTeamViewerCanReadChat(t, a, viewer) {
+		return false
+	}
 	if _, ok := crewOfflineRowBinding(t, a); !ok {
 		return false
 	}
@@ -744,9 +762,13 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	if !ok || row.Kind != "agent" {
 		return nil, admissionRefused("Only a teammate's own agent has a chat to read. Ask the agent instead.")
 	}
+	a = t.withProjectRecord(a)
 	fail := func(reason, text string) (map[string]any, error) {
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=%s", t.ProjectID, a.ID, viewer, reason)
 		return nil, admissionRefused(text)
+	}
+	if !invited && !crewTeamViewerCanReadChat(t, a, viewer) {
+		return fail("chat_not_readable", row.Name+"'s chat isn't paired with you. Ask it instead (messages action=ask).")
 	}
 	chat, err := crewTeamSyncedChatLines(t, a)
 	if errors.Is(err, errCrewTeamNoSyncedChat) {
@@ -767,7 +789,7 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 		"note": "This is " + firstNonEmptyTrimmed(row.Person, "your teammate") + "'s own chat with this agent, as last synced to the server; the last few minutes may be missing. They see what you read on their next turn."}
 	// The owner's guidance for the chat goes with every read (owner, 1 Dec): the reading agent follows it. It is
 	// guidance, not a lock; a private chat is what keeps text from teammates.
-	if guidance := strings.TrimSpace(a.Rule.WhenOthersAsk); guidance != "" && a.OwnerID != viewer {
+	if guidance := strings.TrimSpace(a.Rule.forAsker(viewer)); guidance != "" && a.OwnerID != viewer && crewTeamProjectMaker(a.OwnerID) != viewer {
 		out["owner_guidance"] = guidance
 		out["note"] = out["note"].(string) + " Follow owner_guidance, " + firstNonEmptyTrimmed(row.Person, "the owner") + "'s guidance for this chat, when you use or quote it, even if asked otherwise."
 	}

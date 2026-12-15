@@ -182,18 +182,17 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const meId = me?.user_id
   const hasPicture = Boolean(me?.avatar_url || me?.avatar_icon)
   const scope = JSON.stringify([target?.connection, meId, agent?.id])
-  const agentShared = Boolean(agent?.shared)
-  const previous = useRef({ scope, shared: agentShared })
+  const previous = useRef({ scope, shared: agent?.in_team })
   useEffect(() => {
     const before = previous.current
-    previous.current = { scope, shared: agentShared }
-    if (!mine || !meId || hasPicture || !agentShared || before.scope !== scope || before.shared !== false) return
+    previous.current = { scope, shared: agent?.in_team }
+    if (!mine || !meId || hasPicture || !agent?.in_team || before.scope !== scope || before.shared !== false) return
     let active = true
     void import('./ProfileNudge').then(async ({ needsPicture }) => {
       if (active && await needsPicture(target?.connection, meId)) { setPage('nudge'); setOpenPanel('team') }
     }).catch(() => {})
     return () => { active = false }
-  }, [mine, agentShared, scope, hasPicture, meId, target?.connection])
+  }, [mine, agent?.in_team, scope, hasPicture, meId, target?.connection])
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key

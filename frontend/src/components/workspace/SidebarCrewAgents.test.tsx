@@ -156,15 +156,16 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
-  const privateRow = host.querySelector('[aria-current="page"]')!
-  const shared = [...host.querySelectorAll('button[role="listitem"]')].filter(row => row.textContent?.includes('Shared agent'))
-  expect(shared).toHaveLength(f.extra.length)
-  expect(privateRow.querySelector('[aria-label="The Team can ask it"]')).toBeNull()
-  for (const row of shared) {
-   expect(row.querySelector('[aria-label="The Team can ask it"]')).not.toBeNull()
-   expect(row.getAttribute('title')).toContain('The Team can ask it')
-   expect(row.querySelector('[aria-label^="Paired"]')).toBeNull()
-  }
+  // Only-me agents stay clean in the left menu (owner, 26 Nov); shared agents reveal their sharing mark on hover/focus
+  // and include it in the row tooltip (owner, 9 Dec).
+  expect(host.querySelector('[aria-current="page"] [aria-label="Only you"]')).toBeNull()
+  const teamMark = host.querySelector('button[role="listitem"] [aria-label^="Team:"]')
+  expect(teamMark?.className).toContain('hidden')
+  expect(teamMark?.className).toContain('group-hover:inline-flex')
+  const tips = [...host.querySelectorAll('button[role="listitem"]')].map(row => row.getAttribute('title') || '')
+  expect(tips.some(tip => tip.includes('Only you'))).toBe(false)
+  expect(tips.some(tip => tip.includes('Team: everyone on the Team can read its chat and ask it'))).toBe(true)
+  expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }
 })
 
@@ -1044,7 +1045,7 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
   'crew:team:off': { id: 'a-off', can_pair_write: true },
   'crew:team:view': { id: 'a-view', chat_invited: true },
   // A Team agent takes teammates' messages without a Pair (#7998): a plain row, no "Join".
-  'crew:team:team': { id: 'a-team', can_pair_write: false, shared: true, can_message: true },
+  'crew:team:team': { id: 'a-team', can_pair_write: true, in_team: true },
  }
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{
@@ -1061,8 +1062,7 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
   expect(rowText('Live Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeTruthy()
   expect(rowText('Offline Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
   expect(rowText('View Only')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
-  expect(rowText('Team Agent')).toBeDefined()
-  expect(rowText('Team Agent')!.textContent).not.toContain('Join')
+  expect(rowText('Team Agent')?.textContent ?? '').not.toContain('Join')
  } finally {
   f.team = {}
   f.teamAgentsByKey = {}

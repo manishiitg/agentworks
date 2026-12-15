@@ -72,6 +72,7 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"owner","username":"owner","role":"member","products":["work"]},
 		{"id":"u-priya","username":"priya","role":"member","products":["work"]},
+		{"id":"u-charlie","username":"charlie","role":"member","products":["work"]},
 		{"id":"u-outsider","username":"outsider","role":"member","products":["work"]}
 	]}`)
 
@@ -81,10 +82,12 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	}
 
 	const (
-		idWhole   = "team-agent-11111111-1111-4111-8111-111111111111"
-		idSum     = "team-agent-22222222-2222-4222-8222-222222222222"
-		idPrivate = "team-agent-33333333-3333-4333-8333-333333333333"
-		idOnlyMe  = "team-agent-44444444-4444-4444-8444-444444444444"
+		idWhole      = "team-agent-11111111-1111-4111-8111-111111111111"
+		idSum        = "team-agent-22222222-2222-4222-8222-222222222222"
+		idPrivate    = "team-agent-33333333-3333-4333-8333-333333333333"
+		idOnlyMe     = "team-agent-44444444-4444-4444-8444-444444444444"
+		idSharedOnly = "team-agent-55555555-5555-4555-8555-555555555555"
+		idChosen     = "team-agent-66666666-6666-4666-8666-666666666666"
 	)
 	team := crewTeam{
 		RegistryVersion: 1,
@@ -92,12 +95,12 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		ProjectID:       project,
 		Name:            "Core Team",
 		OwnerID:         "owner",
-		People:          []crewTeamPerson{{UserID: "u-priya"}},
+		People:          []crewTeamPerson{{UserID: "u-priya"}, {UserID: "u-charlie"}},
 		Agents: map[string]crewTeamRegisteredAgent{
 			idWhole: {
 				ID: idWhole, OwnerID: "owner", Name: "Backend", Tab: "tab-whole",
 				ChatKey: project + codeChatSideMarker + "tab-whole", Place: "online", InTeam: true, Purpose: "Backend status",
-				Rule: crewTeamAgentRule{WhenOthersAsk: "Share status only, never credentials."},
+				Rule: crewTeamAgentRule{WhenOthersAsk: "Share status only, never credentials.", WhenAsks: map[string]string{"u-priya": "Include release ID."}},
 			},
 			idSum: { // #7509: a Team agent with no purpose line is readable and askable
 				ID: idSum, OwnerID: "owner", Name: "NoPurpose", Tab: "tab-sum",
@@ -114,6 +117,14 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 				ChatKey: project + codeChatSideMarker + "tab-onlyme", Place: "online", InTeam: false,
 				Rule: crewTeamAgentRule{},
 			},
+			idSharedOnly: { // #8444: Shared with Team (askable), Pair Only me (not readable via BTW)
+				ID: idSharedOnly, OwnerID: "owner", Name: "SharedOnly", Tab: "tab-shared-only",
+				ChatKey: project + codeChatSideMarker + "tab-shared-only", Place: "online", InTeam: false, Shared: true, Purpose: "Ask only",
+			},
+			idChosen: { // #8444: Paired with chosen teammate + Shared with Team
+				ID: idChosen, OwnerID: "owner", Name: "ChosenPair", Tab: "tab-chosen",
+				ChatKey: project + codeChatSideMarker + "tab-chosen", Place: "online", InTeam: false, People: []string{"u-priya"}, Shared: true, Purpose: "Chosen pair",
+			},
 		},
 	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
@@ -121,7 +132,9 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	}
 
 	api := f.api
+	ownerCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
 	priyaCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "u-priya"})
+	charlieCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "u-charlie"})
 	outsiderCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "u-outsider"})
 
 	hookCalls := 0
@@ -159,13 +172,28 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	if out["answered_at"] == "" || out["asked_by"] != "u-priya" || gotAsker != "u-priya" {
 		t.Fatalf("missing provenance fields: %#v", out)
 	}
-	if out["owner_guidance"] != "Share status only, never credentials." || gotGuidance != "Share status only, never credentials." {
-		t.Fatalf("missing owner_guidance: %#v", out)
+	if !strings.Contains(gotGuidance, "Share status only, never credentials.") || !strings.Contains(gotGuidance, "Include release ID.") {
+		t.Fatalf("missing owner_guidance / per-asker rule: %q out=%#v", gotGuidance, out)
 	}
 
 	// #7707: eligible agents need no purpose for a side question.
 	if _, _, _, err := admitTeammateBtw(priyaCtx, "u-priya", crewTeamAgentAddress(project, idSum)); err != nil {
 		t.Fatal(err)
+	}
+	// #8444: Share-only (Pair=OnlyMe) refuses teammates but allows owner; Chosen+Share allows chosen teammate and refuses unchosen.
+	sharedOnlyAddr := crewTeamAgentAddress(project, idSharedOnly)
+	if _, err := api.crewTeamBtw(priyaCtx, "u-priya", sharedOnlyAddr, map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden {
+		t.Fatalf("shared-only: expected 403 refusal for teammate, got %v", err)
+	}
+	if _, _, _, err := admitTeammateBtw(ownerCtx, "owner", sharedOnlyAddr); err != nil {
+		t.Fatalf("shared-only: owner should keep own access, got %v", err)
+	}
+	chosenAddr := crewTeamAgentAddress(project, idChosen)
+	if _, _, _, err := admitTeammateBtw(priyaCtx, "u-priya", chosenAddr); err != nil {
+		t.Fatalf("chosen teammate should be admitted for BTW, got %v", err)
+	}
+	if _, err := api.crewTeamBtw(charlieCtx, "u-charlie", chosenAddr, map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden {
+		t.Fatalf("unchosen teammate on chosen+shared agent: expected 403 refusal, got %v", err)
 	}
 	// 3. Private, Only-me, and UI View/Pair-only: refused without running BTW.
 	for _, id := range []string{idPrivate, idOnlyMe} {
@@ -183,11 +211,12 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		t.Fatalf("refused cases must never execute BTW; hookCalls=%d", hookCalls)
 	}
 
-	// 5. Made Private while BTW runs: answer is withheld before delivery!
+	// 5. Downgraded from Whole Team to Share-only (Pair=OnlyMe) while BTW runs: answer is withheld before delivery!
 	teammateBtwExecHook = func(_ context.Context, ownerID, projectID, tab, question, askerID, askerName, ownerGuidance string) (btwQuestion, error) {
 		updated := team
 		ag := updated.Agents[idWhole]
 		ag.InTeam = false
+		ag.Shared = true
 		updated.Agents[idWhole] = ag
 		if err := writeCrewTeamAgentFixture(updated); err != nil {
 			t.Fatal(err)

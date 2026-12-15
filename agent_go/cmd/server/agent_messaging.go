@@ -766,6 +766,15 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 		return nil, err
 	}
 	dest := c.Endpoints[1-side]
+	// Follow-up sends to an existing inbox must also enforce "Only these questions" (#8197, #8444):
+	// applies when the initiator sends a follow-up (side == 0) or starts a new request (newTask), never to a target's reply.
+	if inboxID != "" && dest.TeamAgentID != "" && (side == 0 || newTask) {
+		if err = crewTeamQuestionsOnlyAdmits(userID, triggerTarget{TeamAgentID: dest.TeamAgentID, TeamProjectID: dest.TeamProjectID, CrewID: dest.ID}, typed); err != nil {
+			stage = "questions_only"
+			agentMessageMu.Unlock()
+			return nil, err
+		}
+	}
 	if err = validateMessageDestination(ctx, dest); err != nil {
 		agentMessageMu.Unlock()
 		return nil, err
