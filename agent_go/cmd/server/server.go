@@ -195,6 +195,7 @@ type ActiveSessionInfo struct {
 
 // StreamingAPI represents the streaming API server
 type StreamingAPI struct {
+	rcMacSessions     sync.Map // [owner, project, tab] -> *rcMacRelay; Mac only
 	pluginReadOnce    sync.Once
 	pluginBroker      *pluginReadBroker
 	desktopFailedAcks desktopFailedAckCache

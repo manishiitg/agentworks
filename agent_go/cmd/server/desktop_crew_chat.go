@@ -378,6 +378,9 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 		if strings.TrimSpace(call.Caller) == "" {
 			return fail(403, "Verified sender required.")
 		}
+		if rc := api.rcForTab(claims.UserID, project, call.Tab); rc != nil {
+			return rc.deliver(ctx, call, call.Caller, "", 0)
+		}
 		// Anyone pairing may answer the chat's question cards and stop its turn (owner, 7 Dec): the server admitted
 		// the caller as pairing; here they run as this chat's own answer and Stop.
 		// A pairing teammate's ! picker lists this chat's own skills (#6275): the same catalog the owner's picker reads.
@@ -889,6 +892,15 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 	conversation, err := api.resolveAgentProfileConversation(r, profile, key, "")
 	if err != nil {
 		return reply(409, map[string]string{"error": "This agent is unavailable right now."})
+	}
+	if rc := api.rcForTab(claims.UserID, project, call.Tab); rc != nil {
+		if call.Operation == "agent_ask" && !args.OwnAgentMessage {
+			if strings.TrimSpace(call.Message) == "" {
+				return reply(400, map[string]string{"error": "Write a message first."})
+			}
+			call.Message = args.WhenOthersAsk + "\n" + crewMacSharedAgentText(*agent, call.Caller, call.Message)
+		}
+		return rc.deliver(ctx, call, args.SenderID, args.Submission, args.After)
 	}
 	if call.Operation == "agent_answer" {
 		var input struct {
