@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, ExternalLink, FolderPlus, Loader2, Search } 
 import api, { agentApi } from '../../services/api'
 
 /** One claude.ai session from the server's Claude Code sessions list (claude_sessions_api.go, #8241). */
-export type ClaudeSessionView = { session_id: string; title: string; state: 'working' | 'waiting' | 'idle' | 'offline'; updated_at: string; project_id: string; folder?: string; folder_here: boolean; url: string }
+export type ClaudeSessionView = { session_id: string; title: string; state: 'working' | 'waiting' | 'idle' | 'offline'; updated_at: string; project_id: string; folder?: string; folder_here: boolean; url: string; tab?: string }
 type ClaudeSessionsView = { sessions: ClaudeSessionView[]; archived: number }
 export type ClaudeSessionPickProject = { id: string; name: string; group?: 'pinned' | 'recent' | 'all' }
 
