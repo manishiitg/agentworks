@@ -36,9 +36,9 @@ func TestRCBrowserSeedAndProjectionAndCursorPersistence(t *testing.T) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"data":[
-			{"event_id":"ev-1","sequence_num":10,"created_at":"2026-12-15T05:00:00Z","payload":{"type":"user","message":{"role":"user","content":"Check tests"}}},
+			{"event_id":"ev-1","sequence_num":"10","created_at":"2026-12-15T05:00:00Z","payload":{"type":"user","message":{"role":"user","content":"Check tests"}}},
 			{"event_id":"ev-2","sequence_num":11,"created_at":"2026-12-15T05:00:02Z","payload":{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"ls"}},{"type":"text","text":"All good."}]}}},
-			{"event_id":"ev-3","sequence_num":12,"created_at":"2026-12-15T05:00:03Z","payload":{"type":"result","is_error":false,"result":"All good."}}
+			{"event_id":"ev-3","sequence_num":"12","created_at":"2026-12-15T05:00:03Z","payload":{"type":"result","is_error":false,"result":"All good."}}
 		]}`))
 	}))
 	defer srv.Close()

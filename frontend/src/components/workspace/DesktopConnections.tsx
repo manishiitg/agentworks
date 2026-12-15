@@ -427,7 +427,11 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
       if ((event as CustomEvent).detail?.projectId === projectId) setReload(value => value + 1)
     }
     window.addEventListener('archive-removed', refresh)
-    return () => window.removeEventListener('archive-removed', refresh)
+    window.addEventListener('crew-agents-refresh', refresh)
+    return () => {
+      window.removeEventListener('archive-removed', refresh)
+      window.removeEventListener('crew-agents-refresh', refresh)
+    }
   }, [expanded, here, projectId])
   useLiveRefetch(() => setReload(value => value + 1), { kinds: ['sessions', 'crew_panel'], project: projectId, ignoreUnscopedSessions: true, fallbackMs: 60_000, minIntervalMs: 5_000, enabled: expanded && here })
   useEffect(() => {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -189,9 +190,44 @@ func claudeAIBrowserRuntime(sdkDir string) (string, string) {
 	return "", ""
 }
 
+// rcFlexInt64 unmarshals a sequence_num sent by Anthropic's /v1/code/sessions/{id}/events
+// API as either a JSON number (12) or a quoted integer string ("12") (#8241).
+type rcFlexInt64 int64
+
+func (v *rcFlexInt64) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" || s == `""` {
+		*v = 0
+		return nil
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		unquoted, err := strconv.Unquote(s)
+		if err != nil {
+			return err
+		}
+		unquoted = strings.TrimSpace(unquoted)
+		if unquoted == "" {
+			*v = 0
+			return nil
+		}
+		n, err := strconv.ParseInt(unquoted, 10, 64)
+		if err != nil {
+			return err
+		}
+		*v = rcFlexInt64(n)
+		return nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return err
+	}
+	*v = rcFlexInt64(n)
+	return nil
+}
+
 type rcRESTEventEnvelope struct {
 	EventID      string          `json:"event_id"`
-	SequenceNum  int64           `json:"sequence_num"`
+	SequenceNum  rcFlexInt64     `json:"sequence_num"`
 	EventType    string          `json:"event_type"`
 	CreatedAt    string          `json:"created_at"`
 	ProcessingAt string          `json:"processing_at"`
@@ -269,7 +305,7 @@ func (s *rcBrowserSession) seedFromREST(ctx context.Context) error {
 		cursor = next
 	}
 	for _, env := range all {
-		s.applyEnvelope(env.SequenceNum, env.EventID, env.Source, env.CreatedAt, env.Payload)
+		s.applyEnvelope(int64(env.SequenceNum), env.EventID, env.Source, env.CreatedAt, env.Payload)
 	}
 	return nil
 }
@@ -509,13 +545,13 @@ func (s *rcBrowserSession) handleHelperLine(raw []byte) {
 		ID              string          `json:"id"`
 		OK              bool            `json:"ok"`
 		Error           string          `json:"error"`
-		SequenceNum     int64           `json:"sequence_num"`
-		LastSequenceNum int64           `json:"last_sequence_num"`
+		SequenceNum     rcFlexInt64     `json:"sequence_num"`
+		LastSequenceNum rcFlexInt64     `json:"last_sequence_num"`
 		CCREvent        *struct {
-			EventID     string `json:"event_id"`
-			SequenceNum int64  `json:"sequence_num"`
-			CreatedAt   string `json:"created_at"`
-			Source      string `json:"source"`
+			EventID     string      `json:"event_id"`
+			SequenceNum rcFlexInt64 `json:"sequence_num"`
+			CreatedAt   string      `json:"created_at"`
+			Source      string      `json:"source"`
 		} `json:"ccr_event"`
 		Message json.RawMessage `json:"message"`
 	}
@@ -544,11 +580,11 @@ func (s *rcBrowserSession) handleHelperLine(raw []byte) {
 	case "delivery_update":
 		s.handleDeliveryUpdate(msg.EventID, msg.Status)
 	case "sdk_message":
-		seq := msg.SequenceNum
+		seq := int64(msg.SequenceNum)
 		eventID, source, createdAt := "", "", ""
 		if msg.CCREvent != nil {
-			if msg.CCREvent.SequenceNum > seq {
-				seq = msg.CCREvent.SequenceNum
+			if int64(msg.CCREvent.SequenceNum) > seq {
+				seq = int64(msg.CCREvent.SequenceNum)
 			}
 			eventID = msg.CCREvent.EventID
 			source = msg.CCREvent.Source

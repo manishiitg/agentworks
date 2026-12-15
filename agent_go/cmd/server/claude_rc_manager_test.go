@@ -381,8 +381,17 @@ func TestRCOwnerSendStopAndShareOnlyRefusal(t *testing.T) {
 	mgr.byConvKey["proj-1:chat:rc-abc"] = entry
 	mgr.mu.Unlock()
 
-	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/agent-profiles/work/query", nil)
+	// Switching an external row to a non-Claude engine must never be intercepted by the Claude /browser relay (#8241).
+	codexRec := httptest.NewRecorder()
+	if api.rcHandleChatQuery(codexRec, req, ProductConversationRecord{
+		ConversationKey: "proj-1:chat:rc-abc",
+		SessionID:       "aw-ext",
+	}, AgentProfileChatRequest{Message: "check on astra", Engine: "codex-cli"}) {
+		t.Fatalf("expected non-claude engine query to bypass rcHandleChatQuery")
+	}
+
+	rec := httptest.NewRecorder()
 	handled := api.rcHandleChatQuery(rec, req, ProductConversationRecord{
 		ConversationKey: "proj-1:chat:rc-abc",
 		SessionID:       "aw-ext",

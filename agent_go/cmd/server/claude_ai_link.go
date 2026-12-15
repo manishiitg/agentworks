@@ -22,6 +22,7 @@ import (
 // explicitly turned on "Show on claude.ai" for this chat: the bridge starts the link helper when it sees it, and
 // refuses at run time when the chat runs on an API key or a proxy instead of the person's claude.ai login.
 const claudeAILinkEnv = "AGENTWORKS_CLAUDE_AI_LINK"
+const claudeAILinkTitleEnv = "AGENTWORKS_CLAUDE_AI_LINK_TITLE"
 
 const claudeAILinkFlag = "claude_ai_link"
 
@@ -136,6 +137,38 @@ func claudeCodeWebURL(claudeSessionID string) string {
 	return "https://claude.ai/code/" + id
 }
 
+// claudeAILinkChatTitle returns the AgentWorks chat's display name (e.g. "Team Module Manager")
+// so newly linked claude.ai/code sessions show up under the same name people know them by (#8241).
+func claudeAILinkChatTitle(ctx context.Context, userID, sessionID string) string {
+	userID = strings.TrimSpace(userID)
+	sessionID = strings.TrimSpace(sessionID)
+	if userID == "" || sessionID == "" {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, productConversationRegistryPath(userID))
+	if err != nil {
+		return ""
+	}
+	for entryKey, record := range doc.Entries {
+		if strings.TrimSpace(record.SessionID) != sessionID {
+			continue
+		}
+		name := firstNonEmptyTrimmed(doc.Agents[entryKey].Name, record.Title)
+		if name == "" {
+			return ""
+		}
+		clean := strings.Join(strings.Fields(name), " ")
+		if runes := []rune(clean); len(runes) > 80 {
+			return string(runes[:80])
+		}
+		return clean
+	}
+	return ""
+}
+
 // applyClaudeAILink turns on the claude.ai link for a Claude chat on the person's own claude.ai login on their Mac
 // when they have opted this chat in ("Show on claude.ai"; owner decision 2026-12-15 12:37 IST, #8241). Off by default.
 func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, account *storedProviderConnection) {
@@ -162,6 +195,9 @@ func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, 
 		cfg.CodingAgentSecretEnvironment = map[string]string{}
 	}
 	cfg.CodingAgentSecretEnvironment[claudeAILinkEnv] = path
+	if title := claudeAILinkChatTitle(context.Background(), personUser, sessionID); title != "" {
+		cfg.CodingAgentSecretEnvironment[claudeAILinkTitleEnv] = title
+	}
 }
 
 // claudeAILinkDecision: off by default; on only when the person opted this chat in ("Show on claude.ai") on a Mac app
@@ -296,7 +332,11 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 	}
 	// Apply live to an already-running or parked warm Claude bridge so mid-turn toggles attach/detach immediately
 	// without interrupting the active reply. If no live bridge exists and the chat is idle, recycle any stale session.
-	liveApplied := claudecode.SetClaudeAILinkForOwner(sessionID, in.Enabled, claudeAILinkStatePath(sessionID), "")
+	title := ""
+	if in.Enabled {
+		title = claudeAILinkChatTitle(r.Context(), claims.UserID, sessionID)
+	}
+	liveApplied := claudecode.SetClaudeAILinkForOwner(sessionID, in.Enabled, claudeAILinkStatePath(sessionID), title)
 	recycledIdle := false
 	if !liveApplied {
 		api.agentCancelMux.RLock()

@@ -430,6 +430,11 @@ func (m *rcDiscoveryManager) collectCandidates(
 	existingTabs := map[string]ProductConversationRecord{}
 	store := defaultProductConversationRegistryStore()
 
+	accountSet := make(map[string]bool, len(accounts))
+	for _, acc := range accounts {
+		accountSet[acc] = true
+	}
+
 	for _, proj := range projects {
 		chats, err := store.projectChats(ctx, userID, crewProfileID, proj.projectID)
 		if err != nil {
@@ -455,7 +460,11 @@ func (m *rcDiscoveryManager) collectCandidates(
 				continue
 			}
 			part1Keys[record.ConversationKey] = true
-			if record.ConnectionID != "" {
+			// Only bind directly to record.ConnectionID when it is one of the eligible Claude accounts;
+			// if the person switched this chat to another engine (e.g. Codex/Gemini), still match its
+			// saved Claude session against the eligible Claude accounts so discovery never treats a
+			// Part 1 AgentWorks chat as an external /browser session (#8241).
+			if record.ConnectionID != "" && accountSet[record.ConnectionID] {
 				candidates = append(candidates, rcCandidate{
 					Account: record.ConnectionID,
 					Session: strings.TrimSpace(saved.SessionID),
@@ -663,10 +672,12 @@ func (m *rcDiscoveryManager) applyMatch(
 		}
 	}
 
-	isPart1 := part1Keys[convKey] && effectiveMatchedBy == "session_id"
-	title := sanitizeRCTitle(s.Title)
-
 	record, exists := existingTabs[convKey]
+	// A chat with its own local claude-ai-link state file is always a Part 1 AgentWorks chat, never an external /browser session.
+	isPart1 := (part1Keys[convKey] && effectiveMatchedBy == "session_id") ||
+		(record.SessionID != "" && claudeAILinkSavedSessionID(record.SessionID) != "")
+	title := sanitizeRCTitle(s.Title)
+	createdTab := false
 	if !exists && !isPart1 && workspacePath != "" && m.api.agentProfiles != nil {
 		workProfile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID)
 		if err != nil {
@@ -685,6 +696,7 @@ func (m *rcDiscoveryManager) applyMatch(
 		}
 		record = created
 		existingTabs[convKey] = record
+		createdTab = true
 		// Name new rows once; never overwrite an owner's rename or emit "Remote Control".
 		if existingID, idErr := store.agentIdentity(ctx, userID, crewProfileID, convKey); idErr != nil || strings.TrimSpace(existingID.Name) == "" {
 			_, _ = store.setAgentIdentity(ctx, userID, crewProfileID, convKey, &title, nil, "rc discovery")
@@ -706,6 +718,9 @@ func (m *rcDiscoveryManager) applyMatch(
 	m.mu.Lock()
 	entry := m.links[linkKey]
 	prevState := apicontract.SidebarMacStateValue("")
+	prevProjectID := ""
+	prevConvKey := ""
+	var staleBrowser *rcBrowserSession
 	if entry == nil {
 		entry = &rcLinkEntry{
 			accountID:       accountID,
@@ -721,9 +736,20 @@ func (m *rcDiscoveryManager) applyMatch(
 		m.links[linkKey] = entry
 	} else {
 		prevState = entry.state
-		// Moved to another project (Add to project): drop the old row's lookups so only the new row answers.
+		prevProjectID = entry.projectID
+		prevConvKey = entry.conversationKey
+		// Moved to another project or re-keyed: clear old lookup keys and old awSessionID so an earlier
+		// AgentWorks chat is never hijacked by the new row.
 		if old := entry.conversationKey; old != "" && old != convKey {
 			delete(m.byConvKey, old)
+			if entry.awSessionID != "" && entry.awSessionID != record.SessionID {
+				delete(m.byAW, entry.awSessionID)
+				entry.awSessionID = ""
+				if entry.browser != nil {
+					staleBrowser = entry.browser
+					entry.browser = nil
+				}
+			}
 			if oldProject, oldTab, ok := strings.Cut(old, codeChatSideMarker); ok {
 				m.api.rcMacSessions.Delete([3]string{userID, oldProject, oldTab})
 			}
@@ -732,7 +758,7 @@ func (m *rcDiscoveryManager) applyMatch(
 	entry.matchedBy = effectiveMatchedBy
 	entry.isExternal = !isPart1
 	entry.projectID = projectID
-	if entry.workspacePath == "" {
+	if entry.workspacePath == "" || prevProjectID != projectID {
 		entry.workspacePath = firstNonEmptyTrimmed(workspacePath, record.WorkspacePath)
 	}
 	entry.conversationKey = convKey
@@ -789,11 +815,20 @@ func (m *rcDiscoveryManager) applyMatch(
 		go b.Close()
 	}
 	m.mu.Unlock()
+	if staleBrowser != nil {
+		go staleBrowser.Close()
+	}
 
 	if browser != nil {
 		m.api.rcMacSessions.Store([3]string{userID, projectID, tab}, &rcMacRelay{session: browser})
 	} else if isPart1 {
 		m.api.rcMacSessions.Delete([3]string{userID, projectID, tab})
+	}
+
+	if createdTab || (projectID != "" && projectID != claudeSessionsFromClaudeCode && (prevProjectID != projectID || prevConvKey != convKey)) {
+		stateChanged = true
+		publishCrewPanelChanged(projectID)
+		livefeed.Default.PublishToUser(livefeed.AgentGroups, userID, projectID)
 	}
 
 	stateLabel := firstNonEmptyTrimmed(string(match.State), "offline")
@@ -1096,8 +1131,16 @@ func (api *StreamingAPI) rcHandleChatQuery(w http.ResponseWriter, r *http.Reques
 	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
 		return false
 	}
+	// Never intercept a Part 1 AgentWorks chat (it has its own local claude-ai-link state) or a turn
+	// explicitly routed to a non-Claude engine (e.g. Codex/Gemini).
+	if engine := strings.TrimSpace(input.Engine); engine != "" && !strings.EqualFold(engine, "claude-code") {
+		return false
+	}
+	if claudeAILinkSavedSessionID(conversation.SessionID) != "" {
+		return false
+	}
 	e, ok := api.rcManager.lookupByAWSession(conversation.SessionID)
-	if !ok || !e.isExternal || e.browser == nil {
+	if !ok || !e.isExternal || e.browser == nil || !strings.HasPrefix(e.tab, "rc-") {
 		return false
 	}
 	if len(input.PendingAttachments) > 0 || len(input.AgentContextRefs) > 0 || len(input.WorkflowContextRefs) > 0 || len(input.WorkflowContextPaths) > 0 || strings.TrimSpace(input.RequestedSkillID) != "" {
@@ -1145,8 +1188,11 @@ func (api *StreamingAPI) rcHandleCancelTurn(w http.ResponseWriter, r *http.Reque
 	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
 		return false
 	}
+	if claudeAILinkSavedSessionID(awSessionID) != "" {
+		return false
+	}
 	e, ok := api.rcManager.lookupByAWSession(awSessionID)
-	if !ok || !e.isExternal || e.browser == nil {
+	if !ok || !e.isExternal || e.browser == nil || !strings.HasPrefix(e.tab, "rc-") {
 		return false
 	}
 	if !api.crewSessionCanControl(r, awSessionID) {
