@@ -211,11 +211,75 @@ OUT="$BUILDS/$NAME.partial"
 JOBS="${BUILD_JOBS:-$(nproc)}"
 export PATH="$BUILDS/.toolchain/go/bin:$HOME/.local/go/bin:/usr/local/go/bin:$PATH"
 export GOMAXPROCS="$JOBS" GOFLAGS="-p=$JOBS -modcacherw" NODE_OPTIONS=--max-old-space-size=4096
-# Build caches persist between builds (a cold build recompiled and re-downloaded everything, ~9 minutes) but each has a hard cap:
-# one over its cap is wiped before the build. Uncapped, the Go cache grew to 68 GB on this host (PLAT-545).
+# Build caches persist between builds (a cold build recompiled and re-downloaded everything, ~9 minutes) but each has a hard cap.
+# GOCACHE is LRU-trimmed oldest-first (24 GiB -> 18 GiB) instead of wiped to 0 bytes so hot objects survive;
+# GOMODCACHE (8 GB) and npm_config_cache (4 GB) keep hard caps. Uncapped, the Go cache grew to 68 GB on a build host.
+trim_gocache() { # dir max_mib target_mib
+python3 - "$1" "$2" "$3" <<'GOCACHE_TRIM'
+import os, sys
+
+cache_dir = sys.argv[1]
+max_bytes = int(float(sys.argv[2]) * 1024 * 1024)
+target_bytes = int(float(sys.argv[3]) * 1024 * 1024)
+if target_bytes > max_bytes:
+    target_bytes = max_bytes
+if not os.path.isdir(cache_dir):
+    raise SystemExit(0)
+
+entries = []
+total = 0
+
+def scan(path, is_root=False):
+    global total
+    try:
+        with os.scandir(path) as it:
+            for entry in it:
+                if is_root and entry.name in ("README", "trim.txt"):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        scan(entry.path, False)
+                    elif entry.is_file(follow_symlinks=False):
+                        st = entry.stat(follow_symlinks=False)
+                        last_used = max(st.st_mtime, st.st_atime)
+                        entries.append((last_used, st.st_mtime, st.st_size, entry.path))
+                        total += st.st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+scan(cache_dir, True)
+if total <= max_bytes:
+    raise SystemExit(0)
+
+entries.sort(key=lambda item: (item[0], item[1]))
+before = total
+removed = 0
+for _, _, size, path in entries:
+    if total <= target_bytes:
+        break
+    try:
+        os.unlink(path)
+        total -= size
+        removed += 1
+    except OSError:
+        pass
+
+gib = 1024 ** 3
+print(
+    f"[GOCACHE_TRIM] dir={os.path.basename(cache_dir)} "
+    f"before_gib={before / gib:.2f} after_gib={total / gib:.2f} removed={removed}",
+    file=sys.stderr,
+)
+GOCACHE_TRIM
+}
+
 CACHE="$BUILDS/.cache"
 export GOCACHE="$CACHE/go-build" GOMODCACHE="$CACHE/gomod" npm_config_cache="$CACHE/npm"
-for capped in "$GOCACHE:8" "$GOMODCACHE:4" "$npm_config_cache:2"; do
+mkdir -p "$GOCACHE" "$GOMODCACHE" "$npm_config_cache"
+trim_gocache "$GOCACHE" "${BUILD_GOCACHE_MAX_MIB:-24576}" "${BUILD_GOCACHE_TARGET_MIB:-18432}"
+for capped in "$GOMODCACHE:8" "$npm_config_cache:4"; do
   dir="${capped%:*}" cap_gb="${capped##*:}"
   if [[ -d "$dir" ]] && (( $(du -sk "$dir" | cut -f1) > cap_gb * 1024 * 1024 )); then
     echo "Build cache $dir is over ${cap_gb} GB; wiping it"
