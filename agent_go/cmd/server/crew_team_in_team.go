@@ -103,6 +103,11 @@ func crewTeamAgentKey(ctx context.Context, t crewTeam, person, key string) strin
 	if key == "" {
 		return ""
 	}
+	for _, a := range t.Agents {
+		if a.OwnerID == person && strings.EqualFold(strings.TrimSpace(a.Place), "mac") && a.Tab != "" && macSharedAgentChatKey(t.ProjectID, a.Tab) == key {
+			return a.ID
+		}
+	}
 	if !crewTeamAgentOnMac(t, person) {
 		return key
 	}
@@ -195,7 +200,7 @@ func crewTeamOwnRows(ctx context.Context, t crewTeam, person string) []crewTeamA
 	var rows []crewTeamAgent
 	for _, a := range t.Agents {
 		if a.OwnerID == person {
-			rows = append(rows, crewTeamAgent{ID: a.ID, ChatKey: a.ChatKey, Name: a.Name, Tab: a.Tab})
+			rows = append(rows, crewTeamAgent{ID: a.ID, ChatKey: a.ChatKey, Name: a.Name, Tab: a.Tab, Place: a.Place})
 		}
 	}
 	return rows
@@ -209,19 +214,26 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 		if crewServerProjectMaker(project, person) {
 			return crewServerEnsureOwnAgent(ctx, project, person, key)
 		}
+		reason := "team_owner_mismatch"
+		if err != nil {
+			reason = "team_unavailable"
+		}
+		log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q reason=%q", project, logUsernameForUserID(person), strings.TrimSpace(key), reason)
 		return t, "", errCrewTeamAgentNotYours
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
+		log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q reason=%q", project, logUsernameForUserID(person), key, "empty_agent_key")
 		return t, "", errCrewTeamAgentNotYours
 	}
 	rows := crewTeamOwnRows(ctx, t, person)
 	main := crewTeamDefaultAgentCtx(ctx, t, person, key)
+	onMac := crewTeamAgentOnMac(t, person)
 	for _, row := range rows {
 		if !crewTeamSourceRowAdmits(t, person, t.Agents[row.ID]) {
 			continue
 		}
-		if by := crewTeamOwnAgentMatch(row, key, main); by != "" {
+		if by := crewTeamOwnAgentMatch(t.ProjectID, row, key, main, onMac); by != "" {
 			log.Printf("[CREW_TEAM] project=%s event=agent_matched user=%s key=%q agent=%s by=%s", project, logUsernameForUserID(person), key, row.ID, by)
 			return t, row.ID, nil
 		}
@@ -247,12 +259,12 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 		tabs = append(tabs, row.Tab)
 	}
 	// own_tabs: the tabs the key was compared with, so a key in an unknown form shows next to the ones it missed.
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q on_mac=%t own_agents=%d same_name=%d own_tabs=%q reason=%q", project, logUsernameForUserID(person), key, crewTeamAgentOnMac(t, person), len(rows), len(named), strings.Join(tabs, ","), "no own agent has this ID, chat, tab or name")
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q on_mac=%t own_agents=%d same_name=%d own_tabs=%q reason=%q", project, logUsernameForUserID(person), key, onMac, len(rows), len(named), strings.Join(tabs, ","), "no own agent has this ID, chat, tab or name")
 	return t, "", errCrewTeamAgentNotYours
 }
 
 // crewTeamOwnAgentMatch says which of the row's identities the key named ("" when none), for the agent_matched line.
-func crewTeamOwnAgentMatch(row crewTeamAgent, key string, main bool) string {
+func crewTeamOwnAgentMatch(project string, row crewTeamAgent, key string, main, onMac bool) string {
 	switch {
 	case row.ID == key:
 		return "id"
@@ -262,6 +274,10 @@ func crewTeamOwnAgentMatch(row crewTeamAgent, key string, main bool) string {
 		return "tab"
 	case main && row.Tab == macDefaultTab:
 		return "default"
+	case (row.Place == "mac" || onMac) && row.Tab != "" && macSharedAgentChatKey(project, row.Tab) == key:
+		// Mac identity/archive calls send macSharedAgentChatKey(team, tab), while member and company-Team
+		// rows store mac-<person>- or root- ChatKeys (#8229).
+		return "mac_chat"
 	}
 	return ""
 }
