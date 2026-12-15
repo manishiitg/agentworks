@@ -1,7 +1,7 @@
 import { canPublishLocalApp, PublishApp } from './PublishApp'
 import { AppUsesChips } from './AppUsesChips'
 import { useEffect, useRef } from 'react'
-import { Ellipsis, ExternalLink, Trash2 } from 'lucide-react'
+import { Ellipsis, ExternalLink, RefreshCw, Trash2 } from 'lucide-react'
 import { fillOpenChatDraft } from '../../utils/agentPurposeDraft'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import api from '../../services/api'
@@ -10,7 +10,6 @@ import { useChatStore } from '../../stores/useChatStore'
 import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage as OpenPage } from './projectDashboardOpen'
 import { MotionDashboardVideoActions, useMotionPage } from './MotionDashboardVideos'
 
-const iconButton = 'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground'
 
 /** The app's own link from the server (its short link when it has one), opened in the system browser from the
  * Mac app or in a new tab on the website. */
@@ -71,12 +70,18 @@ function DashboardPage({ page }: { page: OpenPage }) {
     if (drafted) close()
     else useChatStore.getState().addToast('Open your own agent chat in the app’s project, then try again.', 'info')
   }
-  // Keep the controls mounted: dismissing More must not cancel export progress.
-  const actions = <><AppUsesChips page={page} /><details ref={more} className="relative">
-    <summary aria-label="More app actions" title="More app actions" className={iconButton + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
+  // One small floating menu (owner, 15 Dec: people just use the app; Move online, what it uses and Refresh live in
+  // the menu). Keep the controls mounted: dismissing the menu must not cancel export progress.
+  const actions = (reload: () => void) => <details ref={more} className="relative">
+    <summary aria-label="App menu" title="App menu" className="inline-flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden">
       <Ellipsis className="h-4 w-4" />
     </summary>
-    <div className="absolute -right-12 top-10 z-50 flex w-56 max-w-[85vw] flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg [&>button]:justify-start [&>button]:border-0 [&>button]:text-left [&>button]:shadow-none">
+    <div className="absolute right-0 top-9 z-50 flex w-64 max-w-[85vw] flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg [&>button]:justify-start [&>button]:border-0 [&>button]:text-left [&>button]:shadow-none">
+      {canPublishLocalApp(page) && <PublishApp page={page} share />}
+      <AppUsesChips page={page} inMenu />
+      <button type="button" onClick={() => { if (more.current) more.current.open = false; reload() }} className="flex h-8 items-center gap-2 rounded-md px-2 text-xs hover:bg-muted">
+        <RefreshCw className="h-3.5 w-3.5" />Refresh
+      </button>
       <PublishApp page={page} />
       <button type="button" onClick={() => { if (more.current) more.current.open = false; void openInBrowser(page.workspace, page.path) }} className="flex h-8 items-center gap-2 rounded-md px-2 text-xs hover:bg-muted">
         <ExternalLink className="h-3.5 w-3.5" />Open in browser
@@ -87,8 +92,8 @@ function DashboardPage({ page }: { page: OpenPage }) {
         <span>Remove app…<span className="block text-muted-foreground">Draft a request to your agent</span></span>
       </button>}
     </div>
-  </details></>
+  </details>
   return <div className="h-full min-h-0 bg-background">
-    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView shareAction={canPublishLocalApp(page) ? <PublishApp page={page} share /> : undefined} headerActions={actions} onClose={close} />
+    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView compactActions={actions} onClose={close} />
   </div>
 }
