@@ -1,7 +1,7 @@
 import { ArrowLeftRight, Eye, GripVertical, LayoutGrid } from 'lucide-react'
 import { appOfAgentAnywhere, useSidebarAppGroups } from './sidebarAppGroups'
 import { useEffect, useState, type ComponentProps } from 'react'
-import { AgentInTeamMark, describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
+import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon, codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
@@ -49,11 +49,9 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, connection, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, teamShare, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
-  /** The server hosting this row's project (an online project on a Mac): its company Teams setting picks the share word (#8127). */
-  connection?: string
   name: string
   continuedFromMac?: string
   /** This Mac chat's online sibling (#8053): it runs on its own and either can message the other. */
@@ -68,7 +66,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   /** The last reply ends with a next card nobody picked yet. */
   nextPick?: boolean
   person?: string
-  inTeam?: { on?: boolean; share?: AgentTeamShare }
+  teamShare?: AgentTeamShare
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
   place?: 'mac' | 'server' | 'ssh' | 'laptop'
   /** An online row's space from the server (#7878): team or mine. */
@@ -105,7 +103,6 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   // age reveal inline on hover/focus alongside the full row tooltip. Your paired or shared agent keeps its pair and/or
   // team icon visible (#8197, owner 15 Dec 10:03).
   // Only the server's own-row Pair/Share state draws the icons; the older in-team flag alone is not "shared" (#8197).
-  const share = inTeam ? describeAgentShare(inTeam.share) : null
   const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)
@@ -119,7 +116,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     isExternalClaudeCode ? 'From Claude Code (claude.ai)' : '',
     origin,
     draftLine,
-    [workerFor ? `Worker for ${workerFor}` : '', share?.tooltip, pairLine].filter(Boolean).join(' · '),
+    [workerFor ? `Worker for ${workerFor}` : '', teamShare?.tooltip, pairLine].filter(Boolean).join(' · '),
     automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
     [program, ago ? (ago === 'now' ? 'active now' : `last active ${ago} ago`) : ''].filter(Boolean).join(' · '),
   ].filter(Boolean).join('\n')
@@ -157,7 +154,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     {pendingDraftCount > 0 && <span data-testid="sidebar-pending-draft" title={draftLine} aria-label={draftLine} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">{pendingDraftCount > 1 ? `${pendingDraftCount} drafts` : 'Draft'}</span>}
     {nextPick && pendingDraftCount === 0 && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
     {/* One shared icon on your shared agents; schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
-    {inTeam && !person && <AgentInTeamMark share={inTeam.share} connection={connection} className="inline-flex h-3.5 w-3.5 justify-center" />}
+    {teamShare && !person && <AgentInTeamMark share={teamShare} className="inline-flex h-3.5 w-3.5 justify-center" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     {!isExternalClaudeCode && <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />}
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
