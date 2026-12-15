@@ -266,10 +266,23 @@ func TestCompanyTeamsRefusedWhileTheFlagIsOff(t *testing.T) {
 }
 
 // #8127 (owner, 15 Dec): where company Teams are on, the Teams overview is for admins. Someone who isn't an admin is
-// refused the board and its Team details, and the top bar's read keeps its own signals without the board; an admin gets
-// it; with the flag off everyone does, as before.
+// refused the board and its Team details; the plain read (top bar, phone home) still lists their own Teams, only the
+// projects whose People include them, without the board (owner, 15 Dec 09:19); an admin gets the board; with the flag
+// off everyone does, as before.
 func TestCompanyTeamsOverviewIsForAdmins(t *testing.T) {
 	api, project, _ := companyTeamsTestProject(t, "test")
+	// bob works in the project; a second project he isn't in must stay out of his list.
+	if _, err := defaultProjectOwners().AddUser("work", "teams-12345678", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "other-12345678", OwnerID: "owner", Shared: true, ProjectID: "other-proj"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{project, "other-proj"} {
+		if err := writeCrewTeam(crewTeam{ProjectID: id, Name: id, OwnerID: "owner", On: true, People: []crewTeamPerson{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	read := func(handler http.HandlerFunc, user, path string) (int, crewTeamMonitorReply) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -286,8 +299,15 @@ func TestCompanyTeamsOverviewIsForAdmins(t *testing.T) {
 	if code, _ := read(api.handleCrewTeamOverview, "bob", "/api/crew-teams/"+project+"/overview"); code != http.StatusForbidden {
 		t.Fatalf("Team details for someone who isn't an admin: %d, want 403", code)
 	}
-	if code, out := read(api.handleCrewTeamMonitor, "bob", "/api/crew-team-monitor?company=0"); code != http.StatusOK || out.Overview {
-		t.Fatalf("top bar for someone who isn't an admin: %d overview=%t, want 200 without the board", code, out.Overview)
+	code, out := read(api.handleCrewTeamMonitor, "bob", "/api/crew-team-monitor")
+	if code != http.StatusOK || out.Overview || len(out.People) != 0 || out.Summary != "" {
+		t.Fatalf("plain read for someone who isn't an admin: %d overview=%t people=%d summary=%q, want 200 without the board", code, out.Overview, len(out.People), out.Summary)
+	}
+	if len(out.Connections) != 1 || out.Connections[0].HasCompany || len(out.Connections[0].Company) != 0 {
+		t.Fatalf("Organization rows reached someone who isn't an admin: %+v", out.Connections)
+	}
+	if teams := out.Connections[0].Teams; len(teams) != 1 || teams[0].ProjectID != project || teams[0].Overview != nil {
+		t.Fatalf("own Teams list for someone who isn't an admin: %+v, want only %s without its board lines", teams, project)
 	}
 	if companyTeamsListView(&UserClaims{UserID: "bob", Username: "bob"}).Overview || !companyTeamsListView(&UserClaims{UserID: "ada", Username: "ada"}).Overview {
 		t.Fatal("the Teams view should offer the Overview tab to admins only")
