@@ -128,11 +128,11 @@ describe('Calm left menu (#4797)', () => {
     expect(nestedRow.getAttribute('title')).toContain('Worker for Parent')
   })
 
-  it('the pair icon and the share icon are separate; Private shows none (#8197, owner 15 Dec 10:03)', () => {
+  it('the pair icon and the share icon are separate; Private shows none even with the old in-team flag (#8197, owner 15 Dec 10:03)', () => {
     act(() => root.render(<>
       <AgentRowLine name="Paired helper" inTeam={{ on: true, share: { inTeam: true, audience: 'chosen', people: ['Ben', 'Priya'] } }} state={null} onClick={() => {}} />
       <AgentRowLine name="Both helper" inTeam={{ on: true, share: { inTeam: true, audience: 'whole_team', shared: true } }} state={null} onClick={() => {}} />
-      <AgentRowLine name="Private helper" inTeam={{ on: false }} state={null} onClick={() => {}} />
+      <AgentRowLine name="Private helper" inTeam={{ on: true }} state={null} onClick={() => {}} />
     </>))
     const [paired, both, solo] = [...host.querySelectorAll('button[role="listitem"]')]
     expect(paired.querySelector('[aria-label="Paired with Ben, Priya"]')).not.toBeNull()

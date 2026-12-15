@@ -104,7 +104,8 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest; schedule clock, coding CLI icon and last-active
   // age reveal inline on hover/focus alongside the full row tooltip. Your paired or shared agent keeps its pair and/or
   // team icon visible (#8197, owner 15 Dec 10:03).
-  const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true, shared: true } : undefined)) : null
+  // Only the server's own-row Pair/Share state draws the icons; the older in-team flag alone is not "shared" (#8197).
+  const share = inTeam ? describeAgentShare(inTeam.share) : null
   const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)
@@ -154,7 +155,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     {pendingDraftCount > 0 && <span data-testid="sidebar-pending-draft" title={draftLine} aria-label={draftLine} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">{pendingDraftCount > 1 ? `${pendingDraftCount} drafts` : 'Draft'}</span>}
     {nextPick && pendingDraftCount === 0 && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
     {/* One shared icon on your shared agents; schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
-    {inTeam && !person && <AgentInTeamMark on={inTeam.on} share={inTeam.share} connection={connection} className="inline-flex h-3.5 w-3.5 justify-center" />}
+    {inTeam && !person && <AgentInTeamMark share={inTeam.share} connection={connection} className="inline-flex h-3.5 w-3.5 justify-center" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
