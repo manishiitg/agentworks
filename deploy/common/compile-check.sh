@@ -171,15 +171,18 @@ NM_LINK
 
 run_frontend_check() {
   local frontend_dir="$WORK/repo/frontend"
+  local fe_rc=0
   prepare_node_modules "$frontend_dir" || return 1
   step "Frontend tsc --noEmit"
-  (
-    cd "$frontend_dir"
-    ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit
-    if grep -qE '^frontend/(vite.*\.ts|tsconfig\.node\.json|scripts/.*\.ts)$' "$WORK/changed.txt"; then
-      ./node_modules/.bin/tsc -p tsconfig.node.json --noEmit
+  if ! ( cd "$frontend_dir" && ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit ); then
+    fe_rc=1
+  fi
+  if grep -qE '^frontend/(vite.*\.ts|tsconfig\.node\.json|scripts/.*\.ts)$' "$WORK/changed.txt"; then
+    if ! ( cd "$frontend_dir" && ./node_modules/.bin/tsc -p tsconfig.node.json --noEmit ); then
+      fe_rc=1
     fi
-  )
+  fi
+  return "$fe_rc"
 }
 
 rc=0
