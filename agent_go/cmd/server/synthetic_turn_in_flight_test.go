@@ -76,16 +76,16 @@ func TestSyntheticTurnFailureSitesUseInFlightAwareSettle(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	start := strings.Index(body, "func (api *StreamingAPI) executeSyntheticTurnWithOutcome(")
+	start := strings.Index(body, "func (api *StreamingAPI) executeSyntheticTurnWithContext(")
 	if start < 0 {
-		t.Fatal("executeSyntheticTurnWithOutcome not found; update this test with the new name")
+		t.Fatal("executeSyntheticTurnWithContext not found; update this test with the new name")
 	}
 	fn := body[start:]
 	if end := strings.Index(fn[1:], "\nfunc "); end >= 0 {
 		fn = fn[:end+1]
 	}
 	if strings.Contains(fn, `updateSessionStatus(sessionID, "error")`) {
-		t.Fatal(`executeSyntheticTurnWithOutcome sets status "error" directly; route failures through settleFailedSyntheticTurn so in-flight refusals are not session errors`)
+		t.Fatal(`executeSyntheticTurnWithContext sets status "error" directly; route failures through settleFailedSyntheticTurn so in-flight refusals are not session errors`)
 	}
 	if n := strings.Count(fn, "api.settleFailedSyntheticTurn(sessionID, mainTerminalID,"); n != 2 {
 		t.Fatalf("settleFailedSyntheticTurn call sites = %d, want 2 (setup error and async outcome)", n)

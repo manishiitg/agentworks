@@ -77,6 +77,17 @@ func TestMCPOAuthMigratesLegacyUnboundedGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Close()
+	// The store shares one open handle per file; drop it so the next open runs
+	// the schema migration the way a restarted server does.
+	restart := func() {
+		mcpOAuthHandles.Lock()
+		if db := mcpOAuthHandles.byPath[path]; db != nil {
+			_ = db.Close()
+			delete(mcpOAuthHandles.byPath, path)
+		}
+		mcpOAuthHandles.Unlock()
+	}
+	restart()
 	old, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +99,7 @@ func TestMCPOAuthMigratesLegacyUnboundedGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
+		restart()
 		store, err = openMCPOAuthStore()
 		if err != nil {
 			t.Fatal(err)
