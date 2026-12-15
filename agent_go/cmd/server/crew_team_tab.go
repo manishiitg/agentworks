@@ -597,6 +597,8 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.WorkContext = live.WorkContext
 			row.Overlaps = live.Overlaps
 		}
+		// A shared agent's card says which public Slack channels it watches (#8433); its Mac's watches are not here.
+		row.Watching = crewTeamRowWatching(t, *row)
 	}
 	missingRuntime := liveDetail.labels == nil
 	if !missingRuntime {

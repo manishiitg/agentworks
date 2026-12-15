@@ -253,7 +253,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // The card teammates see, as they see it, with Edit on it (owner's person, 14 Dec: no title, no repeated purpose, no
   // folded preview). Edit opens the guided review in this chat.
   const preview = cardShown && ask?.can_edit && (ask.on || (bare && ask.purpose)) && <div className="relative rounded-lg border border-border bg-background px-2.5 py-2">
-    <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context }} />
+    <AgentCardPreview card={{ name: agent.name, purpose: ask.purpose, limits: ask.limits, features: row?.features, responsibilities: row?.responsibilities, examples: row?.examples, workContext: row?.work_context, watching: row?.watching }} />
   </div>
   const settings = <>
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}

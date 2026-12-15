@@ -2752,6 +2752,12 @@
         "watch_key": {
           "type": "string"
         },
+        "watching": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "when_asks": {
           "items": {
             "$ref": "#/$defs/TeamWhenAsk"

@@ -431,7 +431,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
         <AgentCardPreview teammate card={{
             name: agent?.name || 'Agent', purpose: shownLines.purpose, examples: shownLines.questions,
             limits: shownLines.when_others_ask, features: agent?.features,
-            responsibilities: agent?.responsibilities, workContext: agent?.work_context,
+            responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
           }} />
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
           generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
