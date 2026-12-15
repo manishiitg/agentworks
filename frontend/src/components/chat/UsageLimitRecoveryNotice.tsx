@@ -7,7 +7,15 @@ import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
 import type { UsageLimitFallbackAccount, UsageLimitRecoveryStatus } from '../../../shared/session/types'
 import { TID } from '../../testids'
 
-/** Same current-chat queue projection/actions as the composer; no extra timer. */
+/** Time left until the limit resets, as "1 h 25 min" or "4 min"; "" once it has passed. */
+export function limitCountdown(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const minutes = Math.ceil(ms / 60000)
+  const hours = Math.floor(minutes / 60)
+  return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`
+}
+
+/** Same current-chat queue projection/actions as the composer; its only timer redraws the countdown. */
 export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: string; eventId: string }) {
   const controls = useQueuedMessageControlsStore(state => state.bySession[sessionId])
   const sshMachine = useSessionSSHMachine(sessionId)
@@ -30,6 +38,14 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
   }, [currentKey])
 
   const recovery = controls?.recovery
+  // Display-only clock for the countdown to the reset; the server's queue timer does the continuing.
+  const [now, setNow] = useState(() => Date.now())
+  const counting = recovery?.state === 'scheduled' && !!recovery.retry_at
+  useEffect(() => {
+    if (!counting) return
+    const timer = window.setInterval(() => setNow(Date.now()), 30000)
+    return () => window.clearInterval(timer)
+  }, [counting])
   const hasSwitchInfo = recovery?.can_switch !== undefined || loadedFallbacks?.can_switch !== undefined
   // When a quota error had no reset time (state === 'not_scheduled'), fetch fallback accounts once on mount
   // and keep them locally so routine queue polls (which omit fallbacks=1) never hide the switcher.
@@ -52,11 +68,13 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
   if (recovery?.event_id && recovery.event_id !== eventId) return null
 
   const reset = recovery?.retry_at ? new Date(recovery.retry_at) : null
-  const resetText = reset && Number.isFinite(reset.getTime()) ? reset.toLocaleString() : ''
+  const resetValid = !!reset && Number.isFinite(reset.getTime())
+  const resetText = resetValid ? reset.toLocaleString() : ''
+  const left = resetValid ? limitCountdown(reset.getTime() - now) : ''
   const message = switchedTo
     ? `Switched to ${switchedTo} — continuing…`
     : recovery?.state === 'scheduled'
-      ? `Will resume automatically${resetText ? ` at ${resetText}` : ' when the limit resets'}.`
+      ? left ? `Continues automatically in ${left} (${resetText}).` : `Continues automatically${resetText ? ` at ${resetText}` : ' when the limit resets'}.`
       : recovery?.state === 'started' ? 'Automatic continuation started.'
       : recovery?.state === 'not_scheduled' ? 'No automatic continuation is scheduled.'
       : 'Automatic continuation status is unavailable.'

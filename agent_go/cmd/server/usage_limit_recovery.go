@@ -80,9 +80,14 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 	if err == nil {
 		record, known := document.Chats[sessionID]
 		reason := ""
-		// Foreground Session.Run is observed under its admitted host query. A
-		// retained native follow-up must still match its separately accepted native ID.
-		foregroundOwned := event.ObserverQueryID == record.QueryID && payload.Metadata.Source != "mcpagent_session" && completionMetadataFlag(event, "canonical_turn_completion")
+		api.retainedMainTurnsMu.Lock()
+		expected, tracked := api.retainedMainTurnCanonicalIDs[api.retainedMainTurnExecutionIDs[sessionID]]
+		api.retainedMainTurnsMu.Unlock()
+		// Foreground Session.Run is observed under its admitted host query. Its own failed completion is also marked
+		// source=mcpagent_session (mcpagent Session.Run), so that mark alone does not make it a follow-up: only while a
+		// retained native follow-up is tracked must the completion match that follow-up's accepted native ID (#8185).
+		foregroundOwned := event.ObserverQueryID == record.QueryID && completionMetadataFlag(event, "canonical_turn_completion") &&
+			(payload.Metadata.Source != "mcpagent_session" || !tracked)
 		queryOwned := event.ExecutionID == record.QueryID || foregroundOwned
 		switch {
 		case !known || record.QueryID == "":
@@ -102,9 +107,6 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 			reason = "already_considered"
 		}
 		// An older native completion cannot arm the newer accepted retained input.
-		api.retainedMainTurnsMu.Lock()
-		expected, tracked := api.retainedMainTurnCanonicalIDs[api.retainedMainTurnExecutionIDs[sessionID]]
-		api.retainedMainTurnsMu.Unlock()
 		if reason == "" && !queryOwned && !tracked {
 			reason = "native_turn_not_owned"
 		}
@@ -150,7 +152,7 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 				armed = err == nil
 			}
 		} else if reason != "" {
-			log.Printf("[USAGE_LIMIT_RECOVERY] session=%s turn=%s event=%s action=skipped reason=%s execution=%s kind=%s parent=%s observer_query=%s", sessionID, record.QueryID, event.ID, reason, event.ExecutionID, event.ExecutionKind, event.ParentExecutionID, event.ObserverQueryID)
+			log.Printf("[USAGE_LIMIT_RECOVERY] session=%s turn=%s event=%s action=skipped reason=%s execution=%s kind=%s parent=%s observer_query=%s source=%s retained_tracked=%t", sessionID, record.QueryID, event.ID, reason, event.ExecutionID, event.ExecutionKind, event.ParentExecutionID, event.ObserverQueryID, payload.Metadata.Source, tracked)
 		}
 	}
 	restartLock.Unlock()
