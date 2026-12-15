@@ -30,6 +30,12 @@ const mocks = vi.hoisted(() => ({
   stop: vi.fn(async () => 'check the retry logs'),
   cancel: vi.fn(),
   clearError: vi.fn(),
+  // The real hook re-renders MicButton when dictation state changes; MicButton is memoized (#8291),
+  // so re-rendering TeamAgentAsk with the same props no longer reaches it.
+  listeners: new Set<() => void>(),
+  notify() {
+    for (const listener of this.listeners) listener()
+  },
 }))
 
 vi.mock('../../hooks/useMobileViewport', () => ({
@@ -59,19 +65,32 @@ vi.mock('../../services/clientEvents', () => ({
   reportClientEvent: vi.fn(),
 }))
 
-vi.mock('../../../shared/voice/useVoiceDictation', () => ({
-  useVoiceDictation: () => ({
-    state: mocks.dictationState,
-    error: null,
-    level: 0,
-    liveText: '',
-    transcript: '',
-    start: mocks.start,
-    stop: mocks.stop,
-    cancel: mocks.cancel,
-    clearError: mocks.clearError,
-  }),
-}))
+vi.mock('../../../shared/voice/useVoiceDictation', async () => {
+  const { useEffect, useReducer } = await import('react')
+  return {
+    useVoiceDictation: () => {
+      const [, rerender] = useReducer((n: number) => n + 1, 0)
+      useEffect(() => {
+        const listener = () => rerender()
+        mocks.listeners.add(listener)
+        return () => {
+          mocks.listeners.delete(listener)
+        }
+      }, [])
+      return {
+        state: mocks.dictationState,
+        error: null,
+        level: 0,
+        liveText: '',
+        transcript: '',
+        start: mocks.start,
+        stop: mocks.stop,
+        cancel: mocks.cancel,
+        clearError: mocks.clearError,
+      }
+    },
+  }
+})
 
 import { TeamAgentAsk } from './TeamAgentAsk'
 import { crewPairSend } from './teamApi'
@@ -134,7 +153,7 @@ describe('Paired chat voice & queue delivery (#7547)', () => {
 
       mocks.dictationState = 'listening'
       await act(async () => {
-        root.render(<TeamAgentAsk tabId="tab-pair" />)
+        mocks.notify()
       })
 
       await act(async () => {

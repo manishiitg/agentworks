@@ -129,16 +129,18 @@ it('offers Fork only when the server allows it and shows a later Hidden refusal 
  await act(async()=>root.render(<TeammateChatIdentity tabId="watch" key="allowed"/>))
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Fork Peer agent to my Mac"]')!.click())
  expect(request).not.toHaveBeenCalled()
- const submit=()=>[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button=>button.textContent==='Fork to my Mac')!
+ // The first-visit "How a teammate's chat works" explainer is also a dialog in the header, so target the Fork one.
+ const forkDialog=()=>document.querySelector('[role="dialog"][aria-label="Fork Peer agent"]')
+ const submit=()=>[...forkDialog()!.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Fork to my Mac')!
  await act(async()=>submit().click())
  expect(document.querySelector('[role="alert"]')?.textContent).toContain('chat is hidden')
  expect(request).toHaveBeenCalledWith('/api/crew-teams/crew/agent-fork-local?self=1&async=1',expect.objectContaining({method:'POST',body:JSON.stringify({agent_id:'peer',name:'Peer agent'})}))
  expect(f.tabs.watch.metadata.agentProfileConversationKey).toBe('peer-chat');expect(f.open).not.toHaveBeenCalled()
  request.mockResolvedValue({ok:true,json:async()=>({id:'job-1',stage:'done',percent:100,result:{accepted:true,snapshot_at:'2026-11-17T05:00:00Z',project_id:'crew',conversation_key:'crew:chat:copy'}})})
  await act(async()=>submit().click())
- expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Copied from the version saved')
+ expect(forkDialog()?.textContent).toContain('Copied from the version saved')
  expect(f.refresh).toHaveBeenCalledWith(true)
- await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button=>button.textContent==='Done')!.click())
+ await act(async()=>[...forkDialog()!.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Done')!.click())
 })
 
 // #4940: server-project co-owner chats (team.on=false, agent.in_team=true) show the live chat and "the server" header,

@@ -15,6 +15,12 @@ const fixture = vi.hoisted(() => ({
   stop: vi.fn(async () => 'spoken text'),
   cancel: vi.fn(),
   clearError: vi.fn(),
+  // The real hook re-renders MicButton when dictation state changes. MicButton is memoized (#8291), so a
+  // parent re-render with the same props no longer reaches it; tests call notify() after changing state.
+  listeners: new Set<() => void>(),
+  notify() {
+    for (const listener of this.listeners) listener()
+  },
 }))
 
 vi.mock('../services/api', () => ({
@@ -22,19 +28,32 @@ vi.mock('../services/api', () => ({
   getAuthToken: () => 'tok-123',
 }))
 
-vi.mock('../../shared/voice/useVoiceDictation', () => ({
-  useVoiceDictation: () => ({
-    state: fixture.dictationState,
-    error: null,
-    level: 0,
-    liveText: fixture.transcript,
-    transcript: fixture.transcript,
-    start: fixture.start,
-    stop: fixture.stop,
-    cancel: fixture.cancel,
-    clearError: fixture.clearError,
-  }),
-}))
+vi.mock('../../shared/voice/useVoiceDictation', async () => {
+  const { useEffect, useReducer } = await import('react')
+  return {
+    useVoiceDictation: () => {
+      const [, rerender] = useReducer((n: number) => n + 1, 0)
+      useEffect(() => {
+        const listener = () => rerender()
+        fixture.listeners.add(listener)
+        return () => {
+          fixture.listeners.delete(listener)
+        }
+      }, [])
+      return {
+        state: fixture.dictationState,
+        error: null,
+        level: 0,
+        liveText: fixture.transcript,
+        transcript: fixture.transcript,
+        start: fixture.start,
+        stop: fixture.stop,
+        cancel: fixture.cancel,
+        clearError: fixture.clearError,
+      }
+    },
+  }
+})
 
 const notInstalled: VoiceEngineStatus = {
   available: true,
@@ -108,6 +127,7 @@ it('keeps the single-line download banner mounted in bannerHost when hideButton 
     .mockResolvedValueOnce({ ok: true, json: async () => downloading })
 
   await act(async () => {
+    fixture.notify()
     root.render(
       <MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} hideButton={false} />,
     )
@@ -124,6 +144,7 @@ it('keeps the single-line download banner mounted in bannerHost when hideButton 
   expect(bannerHost.textContent).not.toContain('Setting up')
 
   await act(async () => {
+    fixture.notify()
     root.render(
       <MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} hideButton={true} />,
     )
@@ -138,6 +159,7 @@ it('shows the first-click shortcut tip when clicking the mic and dismisses it on
   fixture.transcript = 'hello world'
 
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
   })
 
@@ -157,6 +179,7 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
 
   const rerender = async (canHoldSpace = () => true) => {
     await act(async () => {
+      fixture.notify()
       root.render(
         <MicButton
           profileId="work"
@@ -290,6 +313,7 @@ it('shows thumb-friendly Cancel and Send/Done buttons on touch devices and switc
   const onText = vi.fn()
 
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} />)
   })
 
@@ -309,6 +333,7 @@ it('shows thumb-friendly Cancel and Send/Done buttons on touch devices and switc
   // Turning off phone auto-send changes the primary button from Send to Done.
   useChatDisplayStore.setState({ voiceAutoSendPhone: false })
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} />)
   })
   const doneBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-finish-button"]')!
@@ -327,6 +352,7 @@ it('supports WhatsApp-style touch hold-to-talk, slide-left to cancel, and Lock t
 
   const rerender = async () => {
     await act(async () => {
+      fixture.notify()
       root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} />)
     })
   }
@@ -429,6 +455,7 @@ it('places the desktop shortcut hint on its own footer row once transcript text 
   fixture.transcript = ''
 
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
   })
   // Empty state keeps the hint inline on the single Listening… line.
@@ -439,6 +466,7 @@ it('places the desktop shortcut hint on its own footer row once transcript text 
   // Once words arrive, the transcript gets the full row and the hint moves below it.
   fixture.transcript = 'This is a longer dictated message that wraps across multiple lines without losing right-side width.'
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
   })
   const hintRow = bannerHost.querySelector('[data-testid="voice-live-hint-row"]')
@@ -448,6 +476,7 @@ it('places the desktop shortcut hint on its own footer row once transcript text 
   // During the finishing phase, the footer row reports Finishing…
   fixture.dictationState = 'finishing'
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
   })
   expect(bannerHost.querySelector('[data-testid="voice-live-hint-row"]')?.textContent).toBe('Finishing…')
@@ -461,6 +490,7 @@ it('flips Hold ⌥ between steer and queue with ⌘ on a busy chat and supports 
 
   const rerender = async () => {
     await act(async () => {
+      fixture.notify()
       root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} chatBusy />)
     })
   }
@@ -533,6 +563,7 @@ it('shows Queue and Steer buttons in the phone listening bar when chatBusy is tr
   const onText = vi.fn()
 
   await act(async () => {
+    fixture.notify()
     root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} chatBusy />)
   })
 
@@ -557,6 +588,7 @@ it('keeps Hold ⌥ and Hold Space recording in hands-free mode when another wind
 
   const rerender = async () => {
     await act(async () => {
+      fixture.notify()
       root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} canHoldSpace={() => true} />)
     })
   }
