@@ -27,11 +27,26 @@ async function refused(what, request, reason) {
 // Share lets someone ask; only Pairing gives access to the conversation (#8197).
 const agent = async (person, place) => (await team(person, place)).agents.find(row => row.id === place.agentId)
 const chip = (page, panel) => page.getByTestId(panel === 'Pairing' ? 'team-box' : 'team-chip').filter({ visible: true }).first()
+async function dismissProfileNudge(menu) {
+  const keep = menu.getByRole('button', { name: 'Keep initials' })
+  if (await keep.isVisible().catch(() => false)) {
+    await keep.click()
+    await keep.waitFor({ state: 'hidden' }).catch(() => {})
+    return true
+  }
+  return false
+}
+
 async function openMenu(context, place, panel) {
   await openChat(context, place)
   await chip(context.page, panel).click()
   const menu = context.page.getByRole('dialog', { name: panel, exact: true })
   await menu.waitFor()
+  if (await dismissProfileNudge(menu) && !await menu.isVisible()) {
+    // Clicking "Keep initials" closes the popover; reopen it for the actual control.
+    await chip(context.page, panel).click()
+    await menu.waitFor()
+  }
   return menu
 }
 
@@ -43,6 +58,7 @@ async function save(context, place, panel, control) {
     button.click(),
   ])
   assert.ok(saved.ok(), panel + ' was not saved: ' + saved.status())
+  await dismissProfileNudge(menu)
   if (await menu.isVisible()) await context.page.keyboard.press('Escape')
   await menu.waitFor({ state: 'hidden' })
 }
@@ -104,7 +120,8 @@ async function openAsBen({ ben: { page, api }, file, log }, place) {
 
 // Check the recipient's *visible* list, not just a successful save on the owner.
 async function joinAsBen(page, place) {
-  const rows = page.getByTestId('sidebar-agent').filter({ visible: true, hasText: place.chat })
+  // Match the paired chat's exact name so Ben's own "${place.chat} (fork)" copy isn't counted as a duplicate.
+  const rows = page.getByTestId('sidebar-agent').filter({ visible: true, has: page.getByText(place.chat, { exact: true }) })
   await rows.first().waitFor()
   assert.equal(await rows.count(), 1, 'A paired chat appears more than once')
   await rows.click()
@@ -259,7 +276,9 @@ export const sharing = [
       const problem = dialog.getByRole('alert')
       if (await problem.isVisible()) throw new Error(`The copy failed: ${await problem.innerText()}`)
       await dialog.getByRole('button', { name: 'Done' }).click()
-      await page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat }).first().click()
+      const forked = page.getByTestId('sidebar-agent').filter({ visible: true, has: page.getByText(`${place.chat} (fork)`, { exact: true }) }).first()
+      await forked.waitFor({ timeout: 30_000 })
+      await forked.click()
       await page.getByTestId('chat-input-textarea').filter({ visible: true }).first().waitFor() // it is his own chat now
       const copied = page.getByTestId('chat-messages').filter({ visible: true }).first()
       await copied.getByText(inChat(place)).first().waitFor()
@@ -296,7 +315,7 @@ export const sharing = [
       if (place.id === 'online') throw new Skip('An online agent is not forked')
       const { app: page } = context.ben
       if (!page) throw new Skip('Ben\'s app did not join the Team')
-      const copies = page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat })
+      const copies = page.locator('[data-testid="sidebar-agent"]').filter({ hasText: `${place.chat} (fork)` })
       const before = await copies.count()
       const menu = await openMenu(context, place, 'Pairing')
       await menu.getByRole('button', { name: /^Hand off to a teammate/ }).click()
