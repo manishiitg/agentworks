@@ -315,6 +315,7 @@ export interface TeamTabAgent {
   uses: TeamAgentUse[];
   uses_note?: string;
   watch_key?: string;
+  watching?: string[];
   when_asks?: TeamWhenAsk[];
   when_others_ask: string;
   when_others_line: string;

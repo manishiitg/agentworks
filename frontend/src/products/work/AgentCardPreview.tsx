@@ -17,6 +17,8 @@ export type AgentCardFields = {
   workContext?: WorkContext | null
   /** Whose agent it is, on a teammate's agent. */
   owner?: string
+  /** What its Slack watches cover, as the server words it ("Watching #releases · Draft & ask", #8433). */
+  watching?: string[]
 }
 
 /**
@@ -36,6 +38,7 @@ export function AgentCardPreview({ card, className = '', teammate = false }: { c
     {card.features && <div className="flex flex-wrap gap-1" aria-label="Features owned">{card.features.split(',').map(f => f.trim()).filter(Boolean).map((f,i) => <span key={i} className="max-w-full break-words rounded-md bg-primary/10 px-2 py-1 text-[11px] text-primary">{f}</span>)}</div>}
     {card.responsibilities && <p className="break-words">{card.responsibilities}</p>}
     {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive /></div>}
+    {(card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="truncate text-[11px] text-muted-foreground">{line}</div>)}
     {examples.length > 0 && <div className="break-words"><span className="text-[11px] text-muted-foreground">Ask it to: </span>{examples.join(' · ')}</div>}
     {(card.limits || !teammate) && <div className="break-words"><span className="text-[11px] text-muted-foreground">For teammates: </span>{card.limits || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}
   </div>
