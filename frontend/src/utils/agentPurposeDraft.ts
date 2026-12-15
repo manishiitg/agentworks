@@ -187,12 +187,12 @@ export function agentIdentitySaved(event: PollingEvent): boolean {
 }
 
 // Queue in the exact shared tab, preserving any unsent draft and active turn.
-export function requestTeamCard(tabId: string): boolean {
+export function requestTeamCard(tabId: string, request: string = TEAM_SHARE_REQUEST): boolean {
   const store = useChatStore.getState()
   const tab = store.chatTabs[tabId]
   if (!tab || tab.metadata?.isViewOnly || tab.metadata?.agentProfileTabCanWrite === false) return false
   const queue = store.getTabConfig(tabId)?.queuedMessages || []
-  if (!queue.includes(TEAM_SHARE_REQUEST)) store.setTabConfig(tabId, { queuedMessages: [...queue, TEAM_SHARE_REQUEST] })
+  if (!queue.includes(request)) store.setTabConfig(tabId, { queuedMessages: [...queue, request] })
   activateTab(tabId)
   window.dispatchEvent(new Event('agentworks:reveal-chat'))
   return true

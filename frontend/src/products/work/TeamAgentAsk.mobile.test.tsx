@@ -39,9 +39,7 @@ vi.mock('./YourComputerPanel', () => ({
 }))
 
 vi.mock('./TeammateChatIdentity', () => ({
-  SUMMARIZE_EVENT: 'agentworks:summarize-chat',
   useTeammateChatIdentity: () => mocks.teammateIdentity,
-  TeammateBoxActions: () => <button type="button" data-testid="mock-summarize">Summarize</button>,
   TeammateComposerActions: () => null,
 }))
 
