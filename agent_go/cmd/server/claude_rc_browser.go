@@ -30,9 +30,9 @@ import (
 var claudeAIBrowserHelper []byte
 
 const (
-	rcBrowserIdleSuspendAfter     = 10 * time.Minute
-	rcBrowserReceiveWarnAfter     = 20 * time.Second
-	rcBrowserMaxRESTEventPages    = 20
+	rcBrowserIdleSuspendAfter  = 10 * time.Minute
+	rcBrowserReceiveWarnAfter  = 20 * time.Second
+	rcBrowserMaxRESTEventPages = 20
 )
 
 type rcBrowserCursorState struct {
@@ -668,13 +668,13 @@ func (s *rcBrowserSession) applyEnvelope(seq int64, eventID, source, createdAt s
 		return
 	}
 	var env struct {
-		Type       string          `json:"type"`
-		Subtype    string          `json:"subtype"`
-		UUID       string          `json:"uuid"`
-		IsSynthetic bool         `json:"isSynthetic"`
-		IsError    bool            `json:"is_error"`
-		Result     string          `json:"result"`
-		Message    json.RawMessage `json:"message"`
+		Type        string          `json:"type"`
+		Subtype     string          `json:"subtype"`
+		UUID        string          `json:"uuid"`
+		IsSynthetic bool            `json:"isSynthetic"`
+		IsError     bool            `json:"is_error"`
+		Result      string          `json:"result"`
+		Message     json.RawMessage `json:"message"`
 	}
 	if json.Unmarshal(payloadRaw, &env) != nil {
 		return
@@ -975,8 +975,8 @@ func rcBuildPermissionPrompt(requestID, toolName string, rawInput json.RawMessag
 	case "AskUserQuestion":
 		var parsed struct {
 			Questions []struct {
-				Question    string                               `json:"question"`
-				MultiSelect bool                                 `json:"multiSelect"`
+				Question    string                                    `json:"question"`
+				MultiSelect bool                                      `json:"multiSelect"`
 				Options     []unifiedevents.CodingAgentQuestionOption `json:"options"`
 			} `json:"questions"`
 		}
