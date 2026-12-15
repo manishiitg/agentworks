@@ -115,7 +115,8 @@ async function startTeam() {
   await shot('start-a-team')
   await page.getByLabel('Server address').fill(company.server)
   await approve(() => page.getByRole('button', { name: 'Sign in with browser' }).click())
-  await page.getByRole('button', { name: 'Start Team' }).click()
+  // Under company_teams (#8127, StageEveryone), the unbound Mac Team button is "Add a person or Team".
+  await page.getByRole('button', { name: /^(Add a person or Team|Start Team)$/ }).click()
   const wizard = page.getByRole('region', { name: 'Set up the Team' })
   await wizard.getByRole('checkbox', { name: /ben/i }).click({ timeout: 60_000 })
   await shot('team-people')
@@ -147,7 +148,7 @@ async function joinAsBen() {
     record('all', check, 'fail', firstLine(error))
     bensPage = undefined
     await ben.goto(company.server) // it may still show the app's sign-in
-    await requester(() => ben)('POST', `/api/crew-teams/${online.team}/invite`, { accept: true }) // the other checks need him in it
+    await requester(() => ben)('POST', `/api/crew-teams/${online.team}/invite`, { accept: true }).catch(() => {}) // the other checks need him in it
   }
   await ben.goto(company.server)
   await ben.waitForTimeout(5000)
@@ -214,12 +215,34 @@ async function startBensApp() {
   await approveIn(bensApp, ben, () => bensPage.getByRole('button', { name: 'Sign in with browser' }).click(), true)
   await bensPage.getByText('Server connected', { exact: true }).waitFor()
   await bensPage.getByRole('button', { name: 'Continue to Home' }).click()
-  await addAccount({ api: requester(() => bensPage) })
+  const bensApi = requester(() => bensPage)
+  await addAccount({ api: bensApi })
   const invite = bensPage.getByRole('group', { name: /^Team invite/ })
-  // The invite's Join makes the Team its own new project (the old "New folder" choice).
-  await invite.getByRole('button', { name: 'Join', exact: true }).click({ timeout: 90_000 })
-  await invite.waitFor({ state: 'detached', timeout: 90_000 })
-  await bensPage.locator('[data-testid="sidebar-project"]').filter({ hasText: PROJECT }).first().click()
+  const { connections } = await bensApi('GET', '/api/desktop-connections')
+  const bensServer = connections.find(item => item.kind !== 'ssh' && item.server === company.server)?.id
+  if (!bensServer) throw new Error('Ben\'s app has no connection to the company server')
+  // Under company_teams (StageEveryone), adding Ben joins him at once with no Team invite banner;
+  // check the server list to handle either an open invite or direct membership.
+  const membership = await until('Ben is not listed in the Team on the company server', async () => {
+    const listed = await bensApi('GET', `/api/connections/${bensServer}/api/crew-teams`).catch(() => ({}))
+    if (listed.invites?.some(item => item.project_id === online.team)) return 'invited'
+    if (listed.teams?.some(item => item.project_id === online.team)) return 'member'
+    return ''
+  }, 60_000)
+  let localProjectId = ''
+  if (membership === 'invited') {
+    // The invite's Join makes the Team its own new project (the old "New folder" choice).
+    await invite.getByRole('button', { name: 'Join', exact: true }).click({ timeout: 90_000 })
+    await invite.waitFor({ state: 'detached', timeout: 90_000 })
+  } else {
+    const joined = await bensApi('POST', `/api/desktop-connections/${bensServer}/crew-teams/${online.team}/join`, { new: true })
+    localProjectId = joined?.project_id || ''
+    await bensPage.reload()
+  }
+  const projectRow = localProjectId
+    ? bensPage.locator(`[data-testid="sidebar-project"][data-id="${localProjectId}"]`).first()
+    : bensPage.locator('[data-testid="sidebar-project"]').filter({ hasText: PROJECT }).first()
+  await projectRow.click()
   await bensPage.waitForTimeout(3000)
   await bensPage.screenshot({ path: path.join(out, 'screenshots', 'bens-app-joined.png') })
 }
