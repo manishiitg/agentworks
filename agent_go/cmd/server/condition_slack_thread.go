@@ -19,6 +19,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // Wait for Slack replies (#5550). When a project owner's chat sends a Slack message as them, the server starts a
@@ -459,7 +460,7 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 	}
 	if strings.TrimSpace(w.FilterRule) != "" {
 		var filterErr error
-		msgs, filterErr = c.applySmartSlackFilter(ctx, job, w, conn, owner, state, msgs)
+		msgs, filterErr = c.applySmartSlackFilter(ctx, job, w, owner, state, msgs)
 		if filterErr != nil {
 			return fail("smart_filter_failed", filterErr)
 		}
@@ -726,12 +727,6 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		return
 	}
 	_, connID, _ := api.slackWaitToken(ctx, person, server)
-	noteSlackChatThread(smartSlackThreadScope{
-		UserID:       person,
-		SessionID:    chats.Self.SessionID,
-		ConnectionID: firstNonEmptyTrimmed(connID, server),
-		Channel:      channel,
-	}, threadTS, time.Now())
 	if name == "" || isRawSlackID(name) {
 		name = api.slackChannelLabelName(ctx, person, session, server, channel)
 	}
@@ -742,11 +737,25 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		return
 	}
 	var inherited *apicontract.ReplyWaitConfig
+	covered := false
+	remember := func(view apicontract.ConditionTrigger) {
+		if !slackThreadScopeMatches(view.ReplyWait, chats.Self.SessionID, firstNonEmptyTrimmed(connID, server), channel) {
+			return
+		}
+		if view.ReplyWait.FilterRule == "" && !featureflags.On("smart_watchers") {
+			return // ordinary waits outside the preview rollout need no extra write
+		}
+		if err := c.noteSlackThread(ctx, person, chats.ProjectID, view.ID, threadTS, time.Now()); err != nil {
+			log.Printf("[SLACK_WAIT] event=thread_not_saved watch=%s reason=state_update_failed", view.ID)
+		}
+	}
 	if result, ok := listed.(apicontract.ConditionTriggerListResponse); ok {
 		for _, view := range result.Triggers {
 			if slackWaitCoversSend(view.ReplyWait, view.Enabled, chats.Self.SessionID, channel, threadTS, sentTS) {
+				remember(view)
 				log.Printf("[SLACK_WAIT] event=not_started session=%s channel=%s thread=%s sent=%s reason=already_waiting watch=%v", session, channel, threadTS, sentTS, view.ID)
-				return
+				covered = true
+				continue
 			}
 			// Inherit the channel's (or chat's) existing Slack reply policy so follow-up posts don't reset (#6961).
 			if view.Enabled && view.ReplyWait != nil && view.ReplyWait.Source == apicontract.ReplyWaitSourceSlack && view.ReplyWait.SessionID == chats.Self.SessionID {
@@ -757,6 +766,9 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 				}
 			}
 		}
+	}
+	if covered {
+		return
 	}
 	replyWait := map[string]interface{}{
 		"source":        conditiontrigger.ReplySourceSlack,
@@ -812,6 +824,7 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 	id := ""
 	if view, ok := out.(apicontract.ConditionTrigger); ok {
 		id = view.ID
+		remember(view)
 	}
 	log.Printf("[SLACK_WAIT] event=started watch=%s project=%s session=%s channel=%s thread=%s sent=%s auto=true", id, chats.ProjectID, chats.Self.SessionID, channel, threadTS, sentTS)
 }
