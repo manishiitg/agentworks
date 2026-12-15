@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, Cloud, Folder, Laptop, Loader2, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
 import { FolderChoice, folderName, type FolderProject, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
+import { ClaudeSessionsCard } from './ClaudeSessionsCard'
 import type { RunsOnSelection } from './RunsOnPicker'
 import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
@@ -226,6 +227,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
     />}
     {setupResults && setupResults.length > 0 && !summaryClosed && <FolderSetupSummary folder={setupFolder || 'the folder'} results={setupResults} onClose={() => setSummaryClosed(true)} />}
     {/* Simplified start page (#7310): one centered message box and two compact selectors under it. */}
+    {mode === 'new' && <ClaudeSessionsCard />}
     <h1 className="text-center text-xl font-medium text-foreground">What should we work on?</h1>
     <div className="w-full max-w-2xl">
       <form data-chat-composer-card="" onSubmit={event => { event.preventDefault(); send() }} className="rounded-2xl border border-border bg-card px-3.5 pb-2.5 pt-3 shadow-sm focus-within:border-primary/55">
