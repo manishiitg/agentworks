@@ -86,7 +86,7 @@ function ShareTag({ row }: { row: TeamPanelAgent }) {
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
  projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; can_message?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; can_message?: boolean; chat_invited?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; can_pair_write?: boolean; presence_count?: number; worker?: boolean
@@ -185,7 +185,12 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   :teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item:item as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined})))
  const projectGroups=onlineProjects.map(project=>({id:project.id,label:onlineProjects.length>1?'Always-on agents · '+project.name:'Always-on agents',item:undefined as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project}))
  const withAgents=(group:typeof personGroups[number])=>{
-  const members=agents.filter(row=>!row.worker && (panelKind!=='online_team'||row.in_team) && (group.project ? row.online_project===group.project.project_id : row.person_id===group.id))
+  // #8329: the left menu already lists invited chats. Keep the agent here if it also accepts Team asks.
+  const members=agents.filter(row=>{
+   if(row.worker || (panelKind==='online_team' && !row.in_team)) return false
+   if(group.project) return row.online_project===group.project.project_id
+   return row.person_id===group.id && (!row.chat_invited || row.shared)
+  })
   // What they did today and when come from the server (#8102); no line is "Quiet today".
   const at=group.item?.today_at
   return {...group,members,day:group.item?.today||'',at,when:at?formatChatClock(at):'',invited:Boolean(group.person?.invited)}
@@ -197,6 +202,10 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const sorted=[...active.sort((a,b)=>String(b.at).localeCompare(String(a.at))),...everyone.filter(g=>!g.invited&&!g.at),...everyone.filter(g=>g.invited)]
  const groups=[...sorted,...projectGroups.map(withAgents)]
  const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
+ const visibleIDs=shown.find(group=>group.id===selectedPerson)?.members.map(row=>row.id).sort().join(',')
+ useEffect(()=>{
+  if(visibleIDs!==undefined) console.info('[CREW_TEAM] event=people_agents_shown',{person:selectedPerson,agents:visibleIDs})
+ },[selectedPerson,visibleIDs])
  const groupRow=({id,label,item,person,project,members,when,invited}:typeof shown[number])=>{
    const open=selectedPerson===id
    const face=item||person

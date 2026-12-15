@@ -93,12 +93,15 @@ it('tags people with their Teams where company Teams are on, and keeps Team rows
 // Owner, 15 Dec 12:29: a teammate's agent row is one action (the row); no ••• with Message/Summarize/Join, and no
 // Paired tag (the left menu shows pairs). Pointing at it still opens its card (owner, 12 Dec).
 it('teammate rows have no extra actions or Paired tag, and open their card on hover',async()=>{
- const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_message:true,shared:true,audience:'chosen'}
+ const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_message:true,shared:true,audience:'chosen',chat_invited:true}
+ // #8329: both chats are paired, but only one is also shared for Team asks.
+ const pairOnly={...sharedRow,person_id:'u2',id:'pair-only',name:'Paired chat',shared:false}
  await act(async()=>root.render(
   <WorkspaceContextCard>
-   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[{...sharedRow,person_id:'u2'}]} onAsk={ask}/>
+   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[{...sharedRow,person_id:'u2'},pairOnly]} onAsk={ask}/>
   </WorkspaceContextCard>,
  ))
+ expect([...host.querySelectorAll(`[data-testid="${TID.TEAM_AGENT}"]`)].map(row=>row.getAttribute('data-id'))).toEqual(['shared-1'])
  const row=host.querySelector<HTMLElement>(`button[aria-label="Open Colleague's Tunnel POC"]`)!
  expect(host.querySelector('summary[aria-label="More options for Tunnel POC"]')).toBeNull()
  expect(row.textContent).not.toContain('Paired')
