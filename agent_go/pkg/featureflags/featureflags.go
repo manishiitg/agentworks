@@ -47,6 +47,7 @@ var flags = []Flag{
 	{Name: "update_nudge", Description: "Mac app update nudge: the ready card comes back daily, a banner after 7 days or 3 releases behind, and a server's minimum app version.", Issue: "#8071", Stage: StageTest},
 	{Name: "team_brain", Description: "Team brain (Team notes) as a Team Context source.", Issue: "#7831", Stage: StageTest},
 	{Name: "autopilot_team_context", Description: "Autopilot's lead sees the Team context links and watches the ones that bring work, one Watcher each.", Issue: "#8134", Stage: StageTest},
+	{Name: "claude_ai_link", Description: "Claude chats on a personal claude.ai login show on claude.ai and the Claude app (Remote Control): two-way, approvals answered on either side.", Issue: "#8241", Stage: StageTest},
 	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online projects' People; agents are Team (read), Shared (message) or Private, and typing needs a Pair (#8179).", Issue: "#8127", Stage: StageTest},
 }
 

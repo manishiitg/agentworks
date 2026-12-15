@@ -9,6 +9,9 @@ const sdks = [
   { provider: 'claude-code', label: 'Claude', package: '@anthropic-ai/claude-agent-sdk', version: '0.3.347', entry: 'sdk.mjs', exported: 'query', variable: 'CLAUDE_AGENT_SDK_PATH' },
   { provider: 'cursor-cli', label: 'Cursor', package: '@cursor/sdk', version: '1.6.0', entry: 'dist/cjs/index.js', exported: 'Agent', variable: 'CURSOR_SDK_PATH' },
 ];
+// Bun runs the claude.ai link helper beside Claude chats on a Mac (#8241). Optional: without it a chat simply is not
+// linked (reason=no_bun), so a failed Bun install never fails setup.
+const bun = { package: 'bun', version: '1.4.5' };
 const probe = `
   const fs = await import('node:fs');
   const {pathToFileURL} = await import('node:url');
@@ -79,6 +82,7 @@ function main(args) {
     reason: '',
     npm_exit_code: null,
     npm_signal: '',
+    bun: '',
   };
   let npm, globalRoot;
   const runNpm = (npmArgs, timeoutMs) => {
@@ -151,6 +155,16 @@ function main(args) {
       result.entries[sdk.variable] = entry;
       result.sources[sdk.provider] = source;
       result.ready.push(sdk.label);
+      if (sdk.provider === 'claude-code' && process.platform === 'darwin' && (source === 'prefix' || source === 'installed') && !args.includes('--check-only')) {
+        const bunBin = path.join(prefix, 'bin', 'bun');
+        const bunReady = () => spawnSync(bunBin, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout?.trim() === bun.version;
+        if (bunReady()) result.bun = 'present';
+        else {
+          cleanStagingDirs(modules, bun.package);
+          runNpm(['install', '--global', '--prefix', prefix, '--include=optional', '--no-audit', '--no-fund', '--allow-scripts=bun', `${bun.package}@${bun.version}`], 600000);
+          result.bun = bunReady() ? 'installed' : 'failed';
+        }
+      }
     } catch (error) {
       if (!result.reason) result.reason = error instanceof SetupError ? 'setup_error' : 'unexpected_error';
       // npm output may contain proxy credentials. Never print it or a stack.

@@ -423,6 +423,107 @@ async function applySDKTurnSettings(run, current, wanted) {
   return changed;
 }
 
+// claude.ai link (#8241): the chat shows on claude.ai and the Claude app. Go sets AGENTWORKS_CLAUDE_AI_LINK (this
+// chat's state file) only for a chat on the person's own claude.ai login; this bridge starts the Bun helper and maps
+// the chat both ways. A link problem is logged and never stops the chat.
+const claudeAILinkKeychainName = configDir => configDir
+  ? `Claude Code-credentials-${require('node:crypto').createHash('sha256').update(configDir).digest('hex').slice(0, 8)}`
+  : 'Claude Code-credentials';
+// The chat's own claude.ai login: its CLAUDE_CONFIG_DIR credentials file, else the macOS Keychain item Claude Code
+// keeps. Only the access token is used; it goes to the helper on stdin and nowhere else.
+function readClaudeAILoginToken(env, { readFile = require('node:fs').readFileSync, execFile = require('node:child_process').execFile } = {}) {
+  const parse = raw => { try { return JSON.parse(raw)?.claudeAiOauth?.accessToken || ''; } catch { return ''; } };
+  const configDir = env.CLAUDE_CONFIG_DIR || '';
+  if (configDir) { try { const token = parse(readFile(join(configDir, '.credentials.json'), 'utf8')); if (token) return Promise.resolve(token); } catch {} }
+  if (process.platform !== 'darwin') return Promise.resolve('');
+  return new Promise(done => execFile('security', ['find-generic-password', '-s', claudeAILinkKeychainName(configDir), '-w'],
+    { timeout: 5000, encoding: 'utf8' }, (error, stdout) => done(error ? '' : parse(stdout))));
+}
+// Bun from the coding SDK install (<prefix>/bin/bun beside <prefix>/lib/node_modules/...), else Bun on PATH.
+function findBun(sdkEntry, env, exists = existsSync) {
+  const prefix = resolve(sdkEntry, '..', '..', '..', '..', '..');
+  const bundled = join(prefix, 'bin', 'bun');
+  if (exists(bundled)) return bundled;
+  for (const dir of String(env.PATH || '').split(':').filter(Boolean)) { const candidate = join(dir, 'bun'); if (exists(candidate)) return candidate; }
+  return '';
+}
+// Why a chat may not link even though Go turned it on: it runs on an API key or through a proxy, not the login.
+function claudeAILinkRefusal(env) {
+  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return 'api_key';
+  if (env.ANTHROPIC_BASE_URL || env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX) return 'proxy';
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) return 'shared_org';
+  return '';
+}
+// A permission answer from claude.ai, as the SDK's canUseTool result.
+function claudeAIPermissionResult(response, input) {
+  const answer = response?.response;
+  if (response?.subtype === 'success' && answer?.behavior === 'allow') return { behavior: 'allow', updatedInput: answer.updatedInput ?? input };
+  return { behavior: 'deny', message: answer?.message || 'Declined on claude.ai.' };
+}
+// What goes to claude.ai: SDK messages as the SDK sent them, without partial stream events or this bridge's own
+// fields (sdk_*).
+function claudeAIOutbound(event) {
+  if (!event || event.type === 'stream_event' || event.type === 'prompt_suggestion' || event.type === 'rate_limit_event') return null;
+  if (event.type === 'system' && event.subtype === 'thinking_tokens') return null; // dozens per turn, nothing to show
+  const out = {};
+  for (const [key, value] of Object.entries(event)) if (!key.startsWith('sdk_')) out[key] = value;
+  return out;
+}
+function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} }) {
+  const spawnHelper = deps.spawn || spawn, readToken = deps.readToken || (() => readClaudeAILoginToken(env)), bunPath = deps.bun ?? findBun(sdkEntry, env);
+  const log = (event, fields = {}) => emitLog({ event, ...fields });
+  const off = reason => { log('disabled', { reason }); return null; };
+  if (!statePath) return null;
+  const refused = claudeAILinkRefusal(env);
+  if (refused) return off(refused);
+  if (!bunPath) return off('no_bun');
+  const handlers = { permission: () => {}, interrupt: () => {}, inbound: () => {} };
+  const pendingAsks = new Set();
+  let child, started = false, stopped = false, lastState = '';
+  const write = value => { if (child && !stopped && child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n'); };
+  const start = async ({ title, metadata }) => {
+    if (started) return; started = true;
+    const token = await readToken();
+    if (!token) { stopped = true; return void off('no_token'); }
+    try {
+      // Only what the helper needs: never the chat's secrets or other environment values.
+      child = spawnHelper(bunPath, [join(__dirname, 'claude_ai_link.mjs')], { stdio: ['pipe', 'pipe', 'ignore'],
+        env: { PATH: env.PATH || '', HOME: env.HOME || '', TMPDIR: env.TMPDIR || '' } });
+    } catch (error) { stopped = true; return void off('helper_spawn'); }
+    child.on('error', () => { if (!stopped) { stopped = true; log('helper_exit', { reason: 'spawn_error' }); } });
+    child.on('exit', code => { if (!stopped) { stopped = true; log('helper_exit', { code: code ?? -1 }); } for (const id of pendingAsks) handlers.permission(id, null); pendingAsks.clear(); });
+    createInterface({ input: child.stdout }).on('line', line => {
+      let message; try { message = JSON.parse(line); } catch { return; }
+      if (message.type === 'log') { const { type, event, ...fields } = message; log(event, fields); }
+      else if (message.type === 'need_token') void readToken().then(fresh => write({ type: 'token', token: fresh }));
+      else if (message.type === 'permission_response') { if (pendingAsks.delete(message.request_id)) handlers.permission(message.request_id, message.response); }
+      else if (message.type === 'inbound') {
+        log('inbound', { kind: message.kind, ...(message.source ? { source: message.source } : {}) });
+        if (message.kind === 'interrupt') handlers.interrupt(message.source);
+        else handlers.inbound(message);
+      }
+      else if (message.type === 'stopped') { stopped = true; log('closed', { reason: message.reason, ...(message.sign_in ? { sign_in: true } : {}) }); }
+    });
+    write({ type: 'start', token, sdk_dir: resolve(sdkEntry, '..'), base_url: 'https://api.anthropic.com', state_path: statePath,
+      title: title || 'AgentWorks chat', cwd, metadata, claude_code_version: env.CLAUDE_CODE_VERSION || '' });
+  };
+  return {
+    start,
+    on(name, handler) { handlers[name] = handler; },
+    message(event) { const out = claudeAIOutbound(event); if (out) write({ type: 'write', message: out }); },
+    state(state) { if (state !== lastState) { lastState = state; write({ type: 'state', state }); } },
+    result() { write({ type: 'result' }); },
+    ask(requestId, toolName, input, toolUseId) { pendingAsks.add(requestId); write({ type: 'permission', request_id: requestId, tool_name: toolName, input, tool_use_id: toolUseId }); },
+    // The ask was answered in AgentWorks (or dropped): claude.ai's prompt goes away.
+    cancel(requestId, by) { if (pendingAsks.delete(requestId)) { write({ type: 'permission_cancel', request_id: requestId }); if (by) log('approval_answered', { by }); } },
+    close() {
+      if (!child || stopped) return Promise.resolve();
+      write({ type: 'close' });
+      return new Promise(done => { const timer = setTimeout(done, 3000); child.once('exit', () => { clearTimeout(timer); done(); }); });
+    },
+  };
+}
+
 async function main() {
   const [sdkEntry, executable, ...argv] = process.argv.slice(2);
   const { query } = await import(pathToFileURL(sdkEntry).href);
@@ -493,6 +594,14 @@ async function main() {
     }
   }
   let run, wake, ended = false, keepWarm = false;
+  const link = createClaudeAILink({ statePath: process.env.AGENTWORKS_CLAUDE_AI_LINK, sdkEntry, env: options.env, cwd: options.cwd,
+    emitLog: record => emit({ type: 'sdk_link', link: record }) });
+  const askInputs = new Map();
+  const linkMetadata = () => {
+    let branch = '';
+    try { branch = require('node:child_process').execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: options.cwd, timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
+    return { dir: options.cwd, ...(branch ? { branch } : {}) };
+  };
   const turnSettings = { model: options.model || '', permission_mode: options.permissionMode || 'default', effort: options.effort || null };
   const launchMode = options.permissionMode || '';
   let launchModeChecked = false;
@@ -579,9 +688,29 @@ async function main() {
     // An action auto mode could not check is approved once: never offer its "always allow" rule.
     const suggestions = context.autoModeUnchecked || context.suppressAlwaysAllowRule ? [] : context.suggestions || [];
     emit({ type: 'sdk_permission', request_id: id, tool_name: tool, input: toolInput, ...(context.autoModeUnchecked ? { auto_mode_unchecked: true } : {}), ...(suggestions.length ? { suggestions } : {}) });
+    // The same ask on claude.ai: whichever side answers first wins, and the other side's prompt goes away.
+    if (link) { askInputs.set(id, toolInput); link.ask(id, tool, toolInput, context.toolUseID); link.state('requires_action'); }
     try { return planApproval(tool, await response); }
-    finally { context.signal.removeEventListener('abort', abort); permissions.delete(id); }
+    finally {
+      context.signal.removeEventListener('abort', abort); permissions.delete(id);
+      if (link) { askInputs.delete(id); link.cancel(id); if (turnActive && !permissions.size) link.state('running'); }
+    }
   };
+  if (link) {
+    link.on('permission', (id, response) => {
+      const answer = permissions.get(id);
+      if (!answer || !response) return;
+      answer(claudeAIPermissionResult(response, askInputs.get(id)));
+      emit({ type: 'sdk_permission_cancel', request_id: id });
+      emit({ type: 'sdk_link', link: { event: 'approval_answered', by: 'claude_ai' } });
+    });
+    // Stop on claude.ai is the chat's Stop: the running turn ends the same way.
+    link.on('interrupt', () => {
+      if (!run || !turnActive) return;
+      cancelPermissions();
+      run.interrupt().then(() => { unsettled.clear(); background.clear(); movedAside.clear(); finishInput(); }, () => {});
+    });
+  }
   const first = new Promise((resolve, reject) => {
     lines.on('line', line => {
       try {
@@ -594,6 +723,7 @@ async function main() {
           strayCheck = parked && parkedTurnRunning;
           parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false;
           input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
+          if (link) { void link.start({ title: String(request.text || '').split('\n')[0].trim().slice(0, 80), metadata: linkMetadata() }); link.state('running'); }
         }
         else if (request.type === 'adopt') {
           keepWarm = request.keep_warm === true;
@@ -703,7 +833,10 @@ async function main() {
             }
           }
         }
-        else if (request.type === 'permission') (permissions.get(request.id) || elicitations.get(request.id))?.(request.response);
+        else if (request.type === 'permission') {
+          if (permissions.has(request.id)) link?.cancel(request.id, 'agentworks');
+          (permissions.get(request.id) || elicitations.get(request.id))?.(request.response);
+        }
         else if (request.type === 'interrupt' && run) {
           cancelPermissions();
           run.interrupt().then(() => { unsettled.clear(); background.clear(); movedAside.clear(); finishInput(); emit({ type: 'sdk_control_result', id: request.id }); }, () => emit({ type: 'sdk_control_result', id: request.id, is_error: true }));
@@ -814,6 +947,7 @@ async function main() {
       }
       // Hook start/end lines are only for the slow-hook step; the host never needs them raw.
       if (slowHooks.observe(event)) continue;
+      link?.message(event);
       helpers.observe(event);
       taskOutput.observe(event);
       const wakeAt = scheduledWake(event);
@@ -900,14 +1034,15 @@ async function main() {
           }
         }
       }
+      if (link && event.type === 'result' && !event.sdk_continues) { link.result(); link.state('idle'); }
       emit(event);
       // One host turn can consume several steers. Close only after their native
       // results, then drain transcript writes before the next host resumes.
       if (event.type === 'result' && !event.sdk_continues && !park) finishInput();
     }
-  } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); }
+  } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(); }
 }
-module.exports = { createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
+module.exports = { createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
 if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.
