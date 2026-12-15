@@ -98,6 +98,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  list?:PeopleListSlot
 }) {
  const [query,setQuery]=useState('')
+ const [showAll,setShowAll]=useState('')
  const [openTeam,setOpenTeam]=useState('')
  useEffect(()=>{setQuery('')},[scope,view,inline ? undefined : selectedPerson])
 
@@ -156,6 +157,11 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  const countLabel=(count:number)=> <span className="shrink-0 text-[11px] text-muted-foreground">{count} {count===1?'agent':'agents'}</span>
  const arrow=<ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground"/>
  const matches=personal.filter(row=>[row.name,row.purpose,row.features].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ // A teammate's list shows the agents they chose to share first (owner, 15 Dec, #8179); their other Team agents (readable,
+ // Summarize) wait behind one "Show N more" line. A search shows every match.
+ const folded=Boolean(selectedUser&&!selectedUser.you&&!query.trim()&&showAll!==selectedUser.user_id)
+ const visibleAgents=folded?matches.filter(row=>row.shared):matches
+ const hiddenCount=matches.length-visibleAgents.length
  const related=rows.flatMap(row=>{
   const match=!row.worker&&overlaps.find(o=>!o.peer_mine&&o.peer_id===row.id)
   if(!match)return []
@@ -284,7 +290,8 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      <button type="button" aria-label="Back to people" onClick={()=>onPersonSelect?.(undefined)} className="rounded p-0.5 text-muted-foreground hover:bg-background/40 hover:text-foreground"><X className="h-3.5 w-3.5"/></button>
     </div>
     {personal.length>0&&<input type="search" aria-label="Find an agent" placeholder="Find an agent…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"/>}
-    {matches.map(compactAgent)}
+    {visibleAgents.map(compactAgent)}
+    {hiddenCount>0&&<button type="button" onClick={()=>setShowAll(selectedUser!.user_id)} className="w-full rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-primary hover:bg-muted">{visibleAgents.length?`Show ${hiddenCount} more`:`Show ${hiddenCount} ${hiddenCount===1?'agent':'agents'}`}</button>}
     {!!personal.length&&!matches.length&&<p className="px-1.5 py-2 text-muted-foreground">No matching agents.</p>}
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents here yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
