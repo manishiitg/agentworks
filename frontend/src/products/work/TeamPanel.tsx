@@ -172,7 +172,10 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  const groupRow=({id,label,item,person,project,members,day,when,invited}:typeof shown[number])=>{
    const open=selectedPerson===id
    const face=item||person
-   const sub=invited?'Invited, not joined yet':project?project.line:day||'Quiet today'
+   // Second line (owner, 15 Dec): the company Team(s) they are here through, then what they're working on, e.g.
+   // "Sector 8 · claude fixes"; only the activity when they're in no company Team.
+   const teams=tagged?(person?.via_teams||[]).join(', '):''
+   const sub=invited?'Invited, not joined yet':project?project.line:[teams,day].filter(Boolean).join(' · ')||'Quiet today'
    const time=invited?'':when
    return <div key={id} className="border-b border-border/60 pb-1">
     <div className="flex min-w-0 items-center gap-0.5">
@@ -185,7 +188,7 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>
       {/* Their agent is running a turn right now: the server decides (#8127), the row only draws it. */}
       {item?.running&&<span role="img" aria-label="Running now" title="Running now" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"/>}
-      {tagged&&person?.via_teams?.map(name=><span key={name} className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{name}</span>)}</span>
+</span>
       {sub&&<span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
      </span>
      {time&&<span className="shrink-0 text-[10.5px] text-muted-foreground">{time}</span>}
