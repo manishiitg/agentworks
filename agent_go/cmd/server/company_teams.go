@@ -261,13 +261,21 @@ const (
 // crewTeamPeopleSource says where t's people come from: its online project's People, its Mac project's People
 // (team.json plus its company Teams), or team.json alone (the flag off, or no project record).
 func crewTeamPeopleSource(t crewTeam) string {
+	source, _ := crewTeamPeopleSourceRecord(t)
+	return source
+}
+
+// crewTeamPeopleSourceRecord is crewTeamPeopleSource plus the project record it read, so a member check reads the
+// record once instead of once here, once more in crewLivesOnServer and again in crewProjectPeopleHas.
+func crewTeamPeopleSourceRecord(t crewTeam) (string, projectOwnerRecord) {
 	if t.ProjectID == "" || !companyTeamsOn() {
-		return crewPeopleSourceTeamJSON
+		return crewPeopleSourceTeamJSON, projectOwnerRecord{}
 	}
 	out, reason := crewPeopleSourceOnline, "online_project"
-	if _, found := crewOwnerRecord(t.ProjectID); !found {
+	rec, found := crewOwnerRecord(t.ProjectID)
+	if !found {
 		out, reason = crewPeopleSourceTeamJSON, "no_project"
-	} else if !crewLivesOnServer(t.ProjectID) {
+	} else if !crewRecordLivesOnServer(rec) {
 		out, reason = crewPeopleSourceMac, "mac_project"
 	}
 	source := "people"
@@ -275,7 +283,7 @@ func crewTeamPeopleSource(t crewTeam) string {
 		source = "team_json"
 	}
 	logOnChangeEvery("company_teams_people_source|"+t.ProjectID, logOnChangeSteady, "[COMPANY_TEAMS] event=people_source project=%s source=%s reason=%s", t.ProjectID, source, reason)
-	return out
+	return out, rec
 }
 
 // crewMacProjectTeamMembers are the people a Mac project has through its company Teams (none while the flag is off),
@@ -316,7 +324,12 @@ func (t crewTeam) waitsToJoin(p crewTeamPerson) bool {
 // Member through a Team (company or linked project Team), read live, with an active account.
 func crewProjectPeopleHas(project, user string) bool {
 	rec, ok := crewOwnerRecord(project)
-	if !ok || strings.TrimSpace(user) == "" {
+	return ok && crewRecordPeopleHas(rec, user)
+}
+
+// crewRecordPeopleHas is crewProjectPeopleHas for a record the caller already read.
+func crewRecordPeopleHas(rec projectOwnerRecord, user string) bool {
+	if strings.TrimSpace(user) == "" {
 		return false
 	}
 	if user == rec.OwnerID {

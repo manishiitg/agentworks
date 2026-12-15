@@ -821,9 +821,10 @@ func (t crewTeam) member(user string) bool {
 	if !t.On {
 		return false
 	}
-	switch crewTeamPeopleSource(t) {
+	source, rec := crewTeamPeopleSourceRecord(t)
+	switch source {
 	case crewPeopleSourceOnline:
-		return crewProjectPeopleHas(t.ProjectID, user) // an online project's People (#8127, company_teams.go)
+		return crewRecordPeopleHas(rec, user) // an online project's People (#8127, company_teams.go)
 	case crewPeopleSourceMac:
 		return t.macPeopleHas(user) // a Mac project's People: team.json and its company Teams (#8127 Phase 4)
 	}

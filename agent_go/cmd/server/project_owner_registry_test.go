@@ -68,6 +68,47 @@ func TestProjectOwnerRegistryRegisterLookupConflictAndAliases(t *testing.T) {
 	}
 }
 
+// FindByProjectID scanned every record per call (8.8% of agent CPU on a server profile, via each Team member check).
+// Its index must follow every write, match product and id exactly, and never match a record without an id.
+func TestProjectOwnerRegistryFindsByProjectIDThroughWrites(t *testing.T) {
+	r := newTestRegistry(t)
+	if err := r.Register(projectOwnerRecord{Product: "work", Folder: "alpha-1a2b", OwnerID: "alice", ProjectID: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(projectOwnerRecord{Product: "work", Folder: "beta-3c4d", OwnerID: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok := r.FindByProjectID("work", "p1"); !ok || rec.Folder != "alpha-1a2b" {
+		t.Fatalf("by id = %+v ok=%v", rec, ok)
+	}
+	if _, ok := r.FindByProjectID("work", ""); ok {
+		t.Fatal("an empty id matched a record without one")
+	}
+	if _, ok := r.FindByProjectID("other", "p1"); ok {
+		t.Fatal("another product's lookup matched")
+	}
+	// A change to the record shows at once through the index.
+	if err := r.SetShared("work", "alpha-1a2b", true); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := r.FindByProjectID("work", "p1"); !rec.Shared {
+		t.Fatalf("index kept the old record: %+v", rec)
+	}
+	all, err := r.FindAllByProjectID("work", "p1")
+	if err != nil || len(all) != 1 || all[0].Folder != "alpha-1a2b" {
+		t.Fatalf("all by id = %+v %v", all, err)
+	}
+	if err := r.Remove("work", "alpha-1a2b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.FindByProjectID("work", "p1"); ok {
+		t.Fatal("removed project still found by id")
+	}
+	if all, _ := r.FindAllByProjectID("work", "p1"); len(all) != 0 {
+		t.Fatalf("removed project still listed by id: %+v", all)
+	}
+}
+
 func TestProjectOwnerRegistryFilesAreServerPrivate(t *testing.T) {
 	r := newTestRegistry(t)
 	if err := r.Register(projectOwnerRecord{Product: "work", Folder: "app-1", OwnerID: "alice"}); err != nil {

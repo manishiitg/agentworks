@@ -120,10 +120,14 @@ type projectOwnerRegistry struct {
 	// dir is the registry directory; empty means "no state area": lookups find nothing, writes fail loudly.
 	dir string
 
-	mu        sync.Mutex
-	cached    map[string]projectOwnerRecord
-	stamp     fileStamp
-	checkedAt time.Time // last time the file's stamp was compared
+	mu     sync.Mutex
+	cached map[string]projectOwnerRecord
+	// byProjectID indexes cached by product and project id (projectOwnerIDKey), built with it on each reload and
+	// replaced with it, never changed in place. FindByProjectID scanned every record per call: 8.8% of agent CPU on a
+	// server profile, through crewOwnerRecord on each Team member check.
+	byProjectID map[string][]projectOwnerRecord
+	stamp       fileStamp
+	checkedAt   time.Time // last time the file's stamp was compared
 }
 
 // projectOwnerStatLife is how long a cached registry is trusted without re-checking the file. This process's own
@@ -180,39 +184,49 @@ func (r *projectOwnerRegistry) path() string { return filepath.Join(r.dir, proje
 // load returns the registered projects. A missing file is an empty registry; an unreadable or corrupt one is
 // reported (and treated as empty by Lookup, which then falls back to the path owner, never to a manifest).
 func (r *projectOwnerRegistry) load() (map[string]projectOwnerRecord, error) {
+	projects, _, err := r.loadIndexed()
+	return projects, err
+}
+
+// projectOwnerIDKey is the byProjectID key of a product's project id.
+func projectOwnerIDKey(product, projectID string) string { return product + "\x00" + projectID }
+
+// loadIndexed is load plus the byProjectID index of the same snapshot.
+func (r *projectOwnerRegistry) loadIndexed() (map[string]projectOwnerRecord, map[string][]projectOwnerRecord, error) {
 	if r == nil || r.dir == "" {
-		return map[string]projectOwnerRecord{}, nil
+		return map[string]projectOwnerRecord{}, nil, nil
 	}
 	r.mu.Lock()
 	if r.cached != nil && time.Since(r.checkedAt) < projectOwnerStatLife {
-		cached := r.cached
+		cached, index := r.cached, r.byProjectID
 		r.mu.Unlock()
-		return cached, nil
+		return cached, index, nil
 	}
 	r.mu.Unlock()
 	info, err := os.Lstat(r.path())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return map[string]projectOwnerRecord{}, nil
+		return map[string]projectOwnerRecord{}, nil, nil
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case !info.Mode().IsRegular():
-		return nil, fmt.Errorf("%s is not a regular file", r.path())
+		return nil, nil, fmt.Errorf("%s is not a regular file", r.path())
 	}
 	stamp := fileStamp{size: info.Size(), mtime: info.ModTime(), ok: true}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cached != nil && r.stamp == stamp {
 		r.checkedAt = time.Now()
-		return r.cached, nil
+		return r.cached, r.byProjectID, nil
 	}
+	started := time.Now()
 	raw, err := os.ReadFile(r.path())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var file projectOwnerFile
 	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", r.path(), err)
+		return nil, nil, fmt.Errorf("parse %s: %w", r.path(), err)
 	}
 	if file.Projects == nil {
 		file.Projects = map[string]projectOwnerRecord{}
@@ -222,8 +236,30 @@ func (r *projectOwnerRegistry) load() (map[string]projectOwnerRecord, error) {
 			file.Projects[key] = migrateSetupLockedToUsers(rec)
 		}
 	}
-	r.cached, r.stamp, r.checkedAt = file.Projects, stamp, time.Now()
-	return file.Projects, nil
+	index := projectOwnerIndex(file.Projects)
+	r.cached, r.byProjectID, r.stamp, r.checkedAt = file.Projects, index, stamp, time.Now()
+	// Logged on each reload (a registry write), not per lookup: before, every lookup scanned records=N.
+	log.Printf("[OWNER_REGISTRY] event=index_built records=%d project_ids=%d ms=%d", len(file.Projects), len(index), time.Since(started).Milliseconds())
+	return file.Projects, index, nil
+}
+
+// projectOwnerIndex groups records by product and project id, each group in registry-key order so a lookup
+// that matches more than one record always returns the same one.
+func projectOwnerIndex(projects map[string]projectOwnerRecord) map[string][]projectOwnerRecord {
+	keys := make([]string, 0, len(projects))
+	for key, rec := range projects {
+		if rec.ProjectID != "" {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	index := make(map[string][]projectOwnerRecord, len(keys))
+	for _, key := range keys {
+		rec := projects[key]
+		id := projectOwnerIDKey(rec.Product, rec.ProjectID)
+		index[id] = append(index[id], rec)
+	}
+	return index
 }
 
 // Lookup returns the registered record of a project.
@@ -241,31 +277,29 @@ func (r *projectOwnerRegistry) Lookup(product, folder string) (projectOwnerRecor
 // copying it. crewOwnerRecord ran per request through All, and the copies were ~35-45% of agent allocations (#2989).
 // The cached map is replaced, never changed in place, so reading it after load returns is safe (as in Lookup).
 func (r *projectOwnerRegistry) FindByProjectID(product, projectID string) (projectOwnerRecord, bool) {
-	projects, err := r.load()
+	if projectID == "" {
+		return projectOwnerRecord{}, false
+	}
+	_, index, err := r.loadIndexed()
 	if err != nil {
 		return projectOwnerRecord{}, false
 	}
-	for _, record := range projects {
-		if record.Product == product && record.ProjectID == projectID {
-			return record, true
-		}
+	if matches := index[projectOwnerIDKey(product, projectID)]; len(matches) > 0 {
+		return matches[0], true
 	}
 	return projectOwnerRecord{}, false
 }
 
 // FindAllByProjectID returns every registered record matching product and projectID without copying the full registry map.
 func (r *projectOwnerRegistry) FindAllByProjectID(product, projectID string) ([]projectOwnerRecord, error) {
-	projects, err := r.load()
+	if projectID == "" {
+		return nil, nil
+	}
+	_, index, err := r.loadIndexed()
 	if err != nil {
 		return nil, err
 	}
-	var matches []projectOwnerRecord
-	for _, record := range projects {
-		if record.Product == product && record.ProjectID == projectID {
-			matches = append(matches, record)
-		}
-	}
-	return matches, nil
+	return slices.Clone(index[projectOwnerIDKey(product, projectID)]), nil
 }
 
 // All returns a copy of every registered project.
