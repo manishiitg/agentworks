@@ -173,6 +173,9 @@ type crewTeam struct {
 	// ChangeOnMac is the screen's line when the viewer is the owner of a Mac Crew reaching it through the server: all of
 	// Share is read only for them (crew_owner_on_mac.go; never saved).
 	ChangeOnMac string `json:"change_on_mac,omitempty"`
+	// SharedAgents are the Team's agents with "Let the Team ask it" on, for every agent's prompt; sent on a Team read
+	// so a Mac can build it too (crew_team_shared_agents_prompt.go; never saved).
+	SharedAgents []crewTeamSharedAgent `json:"shared_agents,omitempty"`
 	// Large/variable maps serialize last so streaming prefix header reads stop before reading or lexing them (#7141).
 	Agents map[string]crewTeamRegisteredAgent `json:"agents,omitempty"`
 	// SharingModel is set once the record has moved to the one audience per agent (#8197, withSharingModel).
@@ -730,6 +733,7 @@ func updateCrewTeam(project string, mutate func(*crewTeam) (bool, error)) (crewT
 	t.CanManage = false
 	t.FolderAccess = false
 	t.OwnerName = ""
+	t.SharedAgents = nil
 	if t.Agents == nil {
 		t.Agents = map[string]crewTeamRegisteredAgent{}
 	}
@@ -768,6 +772,7 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 	t.CanManage = false
 	t.FolderAccess = false
 	t.OwnerName = ""
+	t.SharedAgents = nil
 	mu := crewTeamRecordMutex(dir)
 	mu.Lock()
 	if raw, readErr := os.ReadFile(filepath.Join(dir, "team.json")); readErr == nil {
@@ -947,6 +952,7 @@ func (t crewTeam) viewLedgerWithReason(user string, writerLocked bool, placeReas
 		// scanning team.sqlite on every GET /api/crew-teams/{project} (#6917).
 		t.ServerData = &crewTeamServerData{Kind: "team_folder", Name: t.Folder.display(), TeamProjectID: t.ProjectID}
 	}
+	t.SharedAgents = crewTeamSharedAgents(t)
 	// Only an agent's person receives its editable settings snapshot.
 	visible := map[string]crewTeamRegisteredAgent{}
 	for id, a := range t.Agents {
