@@ -3,7 +3,7 @@ import { Check, ChevronDown, Cloud, Loader2, Minus, X } from 'lucide-react'
 import { openOwnOnlineAgent } from '../../products/work/openOwnOnlineAgent'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { forgetOnlineProjects, teamChanged, teamFailure, teamRequest } from '../../products/work/teamApi'
-import { sendToTab } from '../../utils/agentPurposeDraft'
+import { useChatStore } from '../../stores/useChatStore'
 
 type Line = { path: string; to?: string; status?: string; dropped?: boolean; reason?: string; by?: string }
 type Repo = { name: string; remote: string; branch: string; checkout: string; changed: number; unpushed: number; files: Line[]; dropped?: boolean; reason?: string; fetch: 'ok' | 'needs_key' | 'unknown' | '' }
@@ -55,14 +55,17 @@ export function ContinueOnlinePlanCard({ project, chatKey, tabId, streaming }: {
 
 function PlanCard({ project, chatKey, tabId, streaming }: { project: string; chatKey: string; tabId: string; streaming: boolean }) {
   const [plan, setPlan] = useState<ContinueOnlinePlan | null>(null)
+  const previousPlan = useRef('')
   const [preparing, setPreparing] = useState(false)
   useEffect(() => {
     const prepare = (event: Event) => {
-      if ((event as CustomEvent).detail?.tabId === tabId) setPreparing(true)
+      if ((event as CustomEvent).detail?.tabId !== tabId) return
+      previousPlan.current = plan?.id || ''
+      setPreparing(true)
     }
     window.addEventListener('agentworks:continue-preparing', prepare)
     return () => window.removeEventListener('agentworks:continue-preparing', prepare)
-  }, [tabId])
+  }, [tabId, plan?.id])
   const [minimizedPlan, setMinimizedPlan] = useState<string>()
   const [editing, setEditing] = useState(false)
   const [send, setSend] = useState<Record<string, boolean>>({})
@@ -90,25 +93,34 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   // A new card appears when the agent's turn ends (it proposed); a move is followed until it finishes.
   useEffect(() => { if (!streaming) void load() }, [streaming, load])
   useEffect(() => {
-    if (preparing && plan) setPreparing(false)
+    if (preparing && plan && plan.id !== previousPlan.current) {
+      startedHere.current = plan.id || ''
+      setPreparing(false)
+    }
     if (!preparing && plan?.status !== 'moving') return
     const timer = window.setInterval(() => { if (!document.hidden) void load() }, 1500)
     return () => window.clearInterval(timer)
-  }, [plan?.status, preparing, load])
+  }, [plan?.id, plan?.status, preparing, load])
   useEffect(() => {
     if (!preparing || streaming) return
     const timer = window.setTimeout(() => setPreparing(false), 10000)
     return () => window.clearTimeout(timer)
   }, [preparing, streaming])
   useEffect(() => { setEditing(false); setSend({}) }, [plan?.id])
-  // The online agent asked for something: this chat's agent answers it, once, when the move started from this card.
+  // Use the exact initiating tab's normal queue, not its unsent composer draft.
+  const follow = useCallback((id: string, message: string) => {
+    const store = useChatStore.getState()
+    if (!store.chatTabs[tabId] || followed.current === id) return
+    followed.current = id
+    const queue = store.getTabConfig(tabId)?.queuedMessages || []
+    store.setTabConfig(tabId, { queuedMessages: [...queue, message] })
+  }, [tabId])
   useEffect(() => {
     const followUp = plan?.done?.follow_up
     const id = plan?.id || ''
     if (!followUp || !id || startedHere.current !== id || followed.current === id) return
-    followed.current = id
-    sendToTab(tabId, followUp)
-  }, [plan?.done?.follow_up, plan?.id, tabId])
+    follow(id, followUp)
+  }, [plan?.done?.follow_up, plan?.id, follow])
   const onlineChat = !plan?.machine && plan?.status === 'moved' && plan.done?.project && plan.done.chat_id
     ? plan.done : undefined
   const onlineKey = onlineChat ? onlineChat.project + ':chat:' + onlineChat.chat_id : ''
@@ -119,7 +131,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: project } }))
   }, [project, onlineKey])
 
-  if (!plan) return preparing ? <section role="status" className="mx-3 mb-2 rounded-xl border border-border bg-card p-3 text-sm">
+  if (!plan || (preparing && plan.id === previousPlan.current)) return preparing ? <section role="status" className="mx-3 mb-2 rounded-xl border border-border bg-card p-3 text-sm">
     <span className="flex items-center gap-2 font-semibold"><Loader2 aria-hidden className="h-4 w-4 animate-spin" />Getting ready to move…</span>
     <p className="mt-1 text-xs text-muted-foreground">{streaming ? 'Your agent is reviewing this chat.' : 'Waiting for the move plan…'}</p>
   </section> : null
@@ -253,7 +265,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
                 window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
               }
             }}>Open the online chat</button>}
-          {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => { followed.current = plan.id || ''; sendToTab(tabId, plan.done!.follow_up!) }}>Ask this chat's agent to answer its question</button></>}
+          {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => follow(plan.id || '', plan.done!.follow_up!)}>Check setup in this chat</button></>}
         </p>}
       </div>
       {!minimized && error && <p role="alert" className="max-h-16 shrink-0 overflow-auto px-3 pb-2 text-destructive">{error}</p>}

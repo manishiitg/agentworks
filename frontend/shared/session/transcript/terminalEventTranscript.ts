@@ -285,13 +285,15 @@ const USER_MESSAGE_PREVIEW_LIMIT = 480
 // #8139: only the generated request has both the planner and the selected
 // destination reference. The expanded card still renders the original text.
 function isContinueOnlineRequest(content: string): boolean {
-  return content.startsWith('Continue this chat online. Call server_project_files action=continue_online_plan ') &&
+  return (content.startsWith('Continue this chat online. Call server_project_files action=continue_online_plan ') ||
+    content.startsWith('Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan,')) &&
     content.includes(' Pass server="pick:') && content.endsWith('Never substitute another destination.')
 }
 
 export function transcriptUserMessagePreview(content: string): string {
   if (content.trim() === TEAM_SHARE_REQUEST) return 'Shared with Team · Preparing agent card…'
-  if (isContinueOnlineRequest(content.trim())) return 'Moving this chat online…'
+  if (isContinueOnlineRequest(content.trim())) return content.trim().startsWith('Continue this chat on the selected dev box.') ? 'Preparing the dev box handoff…' : 'Moving this chat online…'
+  if (content.trim().startsWith('Check the completed handoff. Send one setup check ')) return 'Checking setup with the new agent…'
   return `${content.split(/\r?\n/).slice(0, 6).join('\n').slice(0, USER_MESSAGE_PREVIEW_LIMIT).trimEnd()}…`
 }
 
