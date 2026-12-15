@@ -22,21 +22,37 @@ const mocks = vi.hoisted(() => ({
   listFunctions: vi.fn(async () => ({ can_manage: false, functions: [], calls: [] })),
 }))
 
-vi.mock('../../stores/useConnectedWorkStore', () => ({
-  hasDesktopConnections: () => mocks.hasDesktopConnections(),
-}))
-vi.mock('../../utils/remoteSessions', () => ({
-  remoteProjectConnection: (project?: string) => mocks.remoteProjectConnection(project),
-}))
+vi.mock('../../stores/useConnectedWorkStore', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../stores/useConnectedWorkStore')>()
+  return {
+    ...actual,
+    hasDesktopConnections: () => mocks.hasDesktopConnections(),
+  }
+})
+vi.mock('../../utils/remoteSessions', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../utils/remoteSessions')>()
+  return {
+    ...actual,
+    remoteProjectConnection: (project?: string) => mocks.remoteProjectConnection(project),
+  }
+})
 vi.mock('./useChatPresence', () => ({
   useChatPresence: () => [],
 }))
-vi.mock('../../utils/agentPurposeDraft', () => ({
-  requestTeamCard: (...args: unknown[]) => mocks.requestTeamCard(...args),
-}))
-vi.mock('../../api/crewFunctions', () => ({
-  crewFunctionsApi: { list: () => mocks.listFunctions() },
-}))
+vi.mock('../../utils/agentPurposeDraft', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../utils/agentPurposeDraft')>()
+  return {
+    ...actual,
+    requestTeamCard: (...args: unknown[]) => mocks.requestTeamCard(...args),
+  }
+})
+vi.mock('../../api/crewFunctions', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../api/crewFunctions')>()
+  return {
+    ...actual,
+    crewFunctionsApi: { ...actual.crewFunctionsApi, list: () => mocks.listFunctions() },
+  }
+})
 vi.mock('./teamApi', async importOriginal => {
   const actual = await importOriginal<typeof import('./teamApi')>()
   return {
