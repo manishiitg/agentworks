@@ -167,6 +167,11 @@ func claudeSDKCommand(ctx context.Context, executable string, args []string) (*e
 		cleanup()
 		return nil, func() {}, err
 	}
+	// The claude.ai link helper (#8241) sits beside the bridge; the bridge starts it only when the chat is linked.
+	if err = os.WriteFile(filepath.Join(dir, "claude_ai_link.mjs"), claudeAILinkHelper, 0o600); err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
 	return exec.CommandContext(ctx, node, append([]string{bridge, entry, executable}, args...)...), cleanup, nil
 }
 

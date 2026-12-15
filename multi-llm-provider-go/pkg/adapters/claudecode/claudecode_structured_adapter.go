@@ -47,7 +47,9 @@ type claudeStreamEvent struct {
 	Background       []claudeSDKWireTask `json:"background,omitempty"`
 	// sdk_task_output: live output of Claude's own background command (#3131).
 	TaskOutput *claudeSDKTaskOutput `json:"task_output,omitempty"`
-	SDKHold    *struct {
+	// Link is one claude.ai link log record from the bridge (#8241): event name plus ids and counts, never text.
+	Link    map[string]any `json:"link,omitempty"`
+	SDKHold *struct {
 		Unsettled  int  `json:"unsettled"`
 		MovedAside int  `json:"moved_aside"`
 		Queued     int  `json:"queued"`
@@ -69,7 +71,7 @@ type claudeStreamEvent struct {
 	QueueRequired       bool     `json:"queue_required,omitempty"`
 	ControlError        string   `json:"control_error,omitempty"`
 	ControlID           string   `json:"id,omitempty"`
-	Errors       []string `json:"errors,omitempty"`
+	Errors              []string `json:"errors,omitempty"`
 	// TerminalReason is why the SDK ended the turn (prompt_too_long, blocking_limit, aborted_tools, ...).
 	// system/informational lines (Agent SDK): content is a plain string there,
 	// so it stays raw to keep other events with a non-string content decodable.
@@ -915,6 +917,10 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 				}
 			case "sdk_task_output":
 				emitClaudeTaskOutput(owner, ev.TaskOutput)
+			case "sdk_link":
+				if c.logger != nil {
+					c.logger.Infof("%s", claudeAILinkLogLine(owner, ev.Link))
+				}
 			case "sdk_scheduled_wake":
 				if sess != nil {
 					sess.setScheduledWake(claudeSDKScheduledWakeTime(ev.ScheduledFor))
@@ -1468,7 +1474,7 @@ func claudeUnshownEvent(ev claudeStreamEvent) string {
 	switch ev.Type {
 	case "stream_event", "assistant", "user", "result", "rate_limit_event",
 		"sdk_permission", "sdk_elicitation", "sdk_permission_cancel", "sdk_control_result", "sdk_background", "sdk_helper", "sdk_turn_settings",
-		"sdk_scheduled_wake", "sdk_steer_background", "sdk_task_output":
+		"sdk_scheduled_wake", "sdk_steer_background", "sdk_task_output", "sdk_link":
 		return ""
 	case "system":
 		switch ev.Subtype {

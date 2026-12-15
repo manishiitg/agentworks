@@ -43,6 +43,8 @@ type installerResult struct {
 	Reason      string            `json:"reason"`
 	NPMExitCode *int              `json:"npm_exit_code"`
 	NPMSignal   string            `json:"npm_signal"`
+	// Bun is the claude.ai link runtime's install state (#8241): present, installed, failed, or empty when not needed.
+	Bun string `json:"bun"`
 }
 
 type Manager struct {
@@ -268,8 +270,8 @@ func (m *Manager) prepare(provider string, run *setup, trigger string) {
 
 	durationMS := time.Since(started).Milliseconds()
 	if run.err == nil {
-		m.report("[CODING SDK] event=prepare_done provider=%s trigger=%s node=%q npm=%q source=%q ready=true reason=%s duration_ms=%d",
-			provider, trigger, result.Node, result.NPM, source, reason, durationMS)
+		m.report("[CODING SDK] event=prepare_done provider=%s trigger=%s node=%q npm=%q source=%q ready=true reason=%s duration_ms=%d bun=%q",
+			provider, trigger, result.Node, result.NPM, source, reason, durationMS, result.Bun)
 		return
 	}
 	npmExit := "none"

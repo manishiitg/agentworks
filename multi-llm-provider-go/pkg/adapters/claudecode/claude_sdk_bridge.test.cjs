@@ -892,3 +892,57 @@ export function query({ prompt }) {
   const bgList = events.find(e => e.type === 'sdk_background' && e.background?.some(task => task.task_id === 'b-2'));
   assert.ok(bgList, 'expected explicit background_task command in sdk_background');
 });
+
+test('#8241 claude.ai link: API keys and proxies never link, and claude.ai gets SDK messages without bridge fields', () => {
+  const { createClaudeAILink, claudeAIOutbound } = require('./claude_sdk_bridge.cjs');
+  const logs = [];
+  const make = env => createClaudeAILink({ statePath: '/state.json', sdkEntry: '/p/lib/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs', env, cwd: '/w', emitLog: record => logs.push(record), deps: { bun: '/bun' } });
+  assert.equal(make({ ANTHROPIC_API_KEY: 'x' }), null);
+  assert.equal(make({ ANTHROPIC_BASE_URL: 'https://proxy.example.com' }), null);
+  assert.equal(createClaudeAILink({ statePath: '/state.json', sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: record => logs.push(record), deps: { bun: '' } }), null);
+  assert.deepEqual(logs.map(record => record.reason), ['api_key', 'proxy', 'no_bun']);
+  assert.equal(createClaudeAILink({ statePath: '', sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: () => {}, deps: { bun: '/bun' } }), null);
+  assert.equal(claudeAIOutbound({ type: 'stream_event', event: {} }), null);
+  assert.deepEqual(claudeAIOutbound({ type: 'result', result: 'done', sdk_continues: false, sdk_hold: {} }), { type: 'result', result: 'done' });
+});
+
+test('#8241 claude.ai link: the first answer wins and the other side\'s prompt goes away', async () => {
+  const { createClaudeAILink, claudeAIPermissionResult } = require('./claude_sdk_bridge.cjs');
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const sent = [];
+  const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+  helper.stdin.on('data', chunk => String(chunk).split('\n').filter(Boolean).forEach(line => sent.push(JSON.parse(line))));
+  const link = createClaudeAILink({ statePath: '/state.json', sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: () => {},
+    deps: { bun: '/bun', spawn: () => helper, readToken: async () => 'login-token' } });
+  const answered = [];
+  link.on('permission', (id, response) => answered.push([id, response]));
+  await link.start({ title: 'Test', metadata: { dir: '/w' } });
+  link.ask('a', 'Write', { file_path: 'x' });
+  link.ask('b', 'Bash', { command: 'ls' });
+  helper.stdout.write(JSON.stringify({ type: 'permission_response', request_id: 'a', response: { subtype: 'success', response: { behavior: 'allow' } } }) + '\n');
+  helper.stdout.write(JSON.stringify({ type: 'permission_response', request_id: 'zzz', response: {} }) + '\n');
+  await new Promise(resolve => setImmediate(resolve));
+  link.cancel('a', 'agentworks'); // already answered on claude.ai: nothing to dismiss
+  link.cancel('b', 'agentworks'); // answered in AgentWorks first: claude.ai's prompt is dismissed
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(answered.map(([id]) => id), ['a']);
+  assert.equal(sent[0].type, 'start');
+  assert.equal(sent[0].token, 'login-token');
+  assert.deepEqual(sent.filter(message => message.type === 'permission_cancel').map(message => message.request_id), ['b']);
+  assert.deepEqual(claudeAIPermissionResult(answered[0][1], { file_path: 'x' }), { behavior: 'allow', updatedInput: { file_path: 'x' } });
+  assert.equal(claudeAIPermissionResult({ subtype: 'success', response: { behavior: 'deny' } }, {}).behavior, 'deny');
+});
+
+test('#8241 claude.ai link helper: close codes and refused credentials', async () => {
+  const { closeAction, credentialsRefusal, retryDelay } = await import('./claude_ai_link.mjs');
+  assert.equal(closeAction(401).action, 'recredential');
+  assert.equal(closeAction(4094).action, 'recredential');
+  assert.deepEqual(closeAction(4090), { action: 'stop', reason: 'opened_elsewhere' });
+  assert.equal(closeAction(4092).action, 'retry');
+  assert.equal(closeAction(404).action, 'stop');
+  assert.deepEqual([0, 1, 2, 3, 9].map(retryDelay), [5000, 30000, 120000, 300000, 300000]);
+  assert.equal(credentialsRefusal({ terminal: true, reason: 'session_stale_relogin' }).sign_in, true);
+  assert.equal(credentialsRefusal({ terminal: true, reason: 'request_rejected', status: 404, sessionNotBridge: true }).forget, true);
+  assert.equal(credentialsRefusal(null).retry, true);
+});
