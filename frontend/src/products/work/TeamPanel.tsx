@@ -42,7 +42,7 @@ function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; 
 function ShareTag({ row }: { row: TeamPanelAgent }) {
  const base='shrink-0 rounded-full border px-1.5 text-[10px] leading-4'
  const accent=base+' border-primary text-primary'
- const ask=row.shared&&<span className={base+' border-success/60 text-success'} title="The whole Team and their agents can ask it">Team can ask</span>
+ const ask=row.shared&&<span className={base+' border-border text-muted-foreground'} title="The whole Team and their agents can ask it">Team can ask</span>
  if(!row.mine){
   const paired=row.audience==='whole_team'||row.audience==='chosen'
   return <>{paired&&<span className={accent} title="You work in this chat with them">Paired</span>}{ask}</>
@@ -102,7 +102,6 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  useEffect(()=>{setQuery('')},[scope])
 
  const rows=agents.filter(row=>!row.mine)
- const ownRows=agents.filter(row=>row.mine&&!row.worker)
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
  const personRow='flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  const compactAgent=(row:TeamPanelAgent)=>{
@@ -230,11 +229,6 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
   }
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   <MeetSharedAgents key={scope} agents={agents} scope={scope} onAsk={onAsk}/>
-  {/* Your agents, who each is paired with and whether the Team can ask it (#8197). */}
-  {!!ownRows.length&&!needle&&<div data-testid="team-your-agents" className="space-y-1 border-b border-border/60 pb-1.5">
-   <div className="text-[11px] font-medium text-muted-foreground">Your agents</div>
-   {ownRows.map(compactAgent)}
-  </div>}
   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
    <span>People</span><span>{active.length} of {everyone.length} active today</span>
   </div>
