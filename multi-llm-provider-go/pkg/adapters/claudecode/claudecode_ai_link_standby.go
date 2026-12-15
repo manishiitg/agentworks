@@ -1,0 +1,128 @@
+package claudecode
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"strings"
+	"sync"
+)
+
+// claudeAIStandby is the claude.ai link held alone for a linked chat that has no Claude process (#8241): after a
+// restart, or once the chat went idle. The bridge runs it with --claude-ai-standby; it never runs Claude.
+type claudeAIStandby struct {
+	stdin     io.WriteCloser
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	connected bool
+}
+
+var claudeAIStandbys sync.Map // owner session ID -> *claudeAIStandby
+
+// StartClaudeAILinkStandby keeps a linked chat reachable on claude.ai while no Claude process runs for it. A message
+// typed there reaches the host through the inbound listener, like one sent while the chat runs. When the chat's own
+// process attaches, claude.ai hands the session to it and the standby ends by itself. One per chat.
+func StartClaudeAILinkStandby(owner, statePath, cwd, title string) error {
+	owner = strings.TrimSpace(owner)
+	if owner == "" || strings.TrimSpace(statePath) == "" {
+		return nil
+	}
+	if _, running := claudeAIStandbys.Load(owner); running {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd, cleanup, err := claudeSDKCommand(ctx, "--claude-ai-standby", []string{statePath, cwd, title})
+	if err != nil {
+		cancel()
+		return err
+	}
+	if strings.TrimSpace(cwd) != "" {
+		cmd.Dir = cwd
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		cleanup()
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		cleanup()
+		return err
+	}
+	standby := &claudeAIStandby{stdin: stdin, cancel: cancel}
+	if _, loaded := claudeAIStandbys.LoadOrStore(owner, standby); loaded {
+		cancel()
+		cleanup()
+		return nil
+	}
+	if err := cmd.Start(); err != nil {
+		claudeAIStandbys.Delete(owner)
+		cancel()
+		cleanup()
+		return err
+	}
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			var ev struct {
+				Type string         `json:"type"`
+				Link map[string]any `json:"link"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &ev) != nil || ev.Link == nil {
+				continue
+			}
+			switch ev.Type {
+			case "sdk_link":
+				name, _ := ev.Link["event"].(string)
+				standby.mu.Lock()
+				switch name {
+				case "attached":
+					standby.connected = true
+				case "closed", "helper_exit", "disabled":
+					standby.connected = false
+				}
+				standby.mu.Unlock()
+				log.Print(claudeAILinkLogLine(owner, ev.Link))
+			case "sdk_link_inbound":
+				emitClaudeAILinkInbound(owner, ev.Link)
+			}
+		}
+		_ = cmd.Wait()
+		cleanup()
+		cancel()
+		claudeAIStandbys.CompareAndDelete(owner, standby)
+		log.Printf("[CLAUDE_AI_LINK] event=standby chat=%s action=ended", owner)
+	}()
+	log.Printf("[CLAUDE_AI_LINK] event=standby chat=%s action=started", owner)
+	return nil
+}
+
+// StopClaudeAILinkStandby ends a chat's standby (the person turned the link off). Closing its input lets it detach.
+func StopClaudeAILinkStandby(owner string) {
+	if value, ok := claudeAIStandbys.Load(strings.TrimSpace(owner)); ok {
+		_ = value.(*claudeAIStandby).stdin.Close()
+	}
+}
+
+// ClaudeAILinkStandbyRunning reports whether a chat's standby process is running.
+func ClaudeAILinkStandbyRunning(owner string) bool {
+	_, ok := claudeAIStandbys.Load(strings.TrimSpace(owner))
+	return ok
+}
+
+// claudeAILinkStandbyConnected reports whether a chat's standby holds its claude.ai session right now.
+func claudeAILinkStandbyConnected(owner string) bool {
+	value, ok := claudeAIStandbys.Load(strings.TrimSpace(owner))
+	if !ok {
+		return false
+	}
+	standby := value.(*claudeAIStandby)
+	standby.mu.Lock()
+	defer standby.mu.Unlock()
+	return standby.connected
+}

@@ -74,7 +74,8 @@ async function main() {
     if (closed) return;
     closed = true;
     clearTimeout(retryTimer); clearTimeout(refreshTimer);
-    persist();
+    // A standby that the chat's own process took over must not write back its older sequence number.
+    if (!(start?.standby && reason === 'opened_elsewhere')) persist();
     try { handle?.close(); } catch {}
     send({ type: 'stopped', reason, ...extra });
     process.exit(0);
@@ -155,6 +156,8 @@ async function main() {
 
   const attach = async why => {
     if (closed) return;
+    // A standby only holds a session the chat already has; a new one is made by the chat itself.
+    if (!state.session_id && start.standby) return stop('no_session');
     if (!state.session_id) {
       const created = await bridge.createCodeSession(start.base_url, token, start.title || 'AgentWorks chat', 20000, undefined, undefined, start.cwd || undefined, start.model || undefined);
       if (typeof created !== 'string') {

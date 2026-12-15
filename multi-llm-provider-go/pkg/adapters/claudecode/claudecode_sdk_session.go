@@ -1287,7 +1287,8 @@ func SetClaudeAILinkForOwner(owner string, enabled bool, statePath, title string
 func IsClaudeAILinkConnected(owner string) bool {
 	s := claudeSDKSessionForOwner(owner)
 	if s == nil {
-		return false
+		// No Claude process: the standby may hold the session (#8241).
+		return claudeAILinkStandbyConnected(owner)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

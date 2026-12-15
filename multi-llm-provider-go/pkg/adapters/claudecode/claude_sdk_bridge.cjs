@@ -592,7 +592,52 @@ function claudeAIMessageText(content) {
   const blocks = Array.isArray(content) ? content : [];
   return { text: blocks.filter(block => block?.type === 'text').map(block => block.text || '').join('\n'), images: blocks.filter(block => block?.type === 'image').length };
 }
-function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} }) {
+// The standby writes what was typed on claude.ai beside the link state; the chat's own link reads it once.
+function claudeAIRememberTyped(statePath, text, fs = require('node:fs')) {
+  if (!statePath || !text) return;
+  let saved = [];
+  try { saved = JSON.parse(fs.readFileSync(`${statePath}.typed`, 'utf8')); } catch {}
+  if (!Array.isArray(saved)) saved = [];
+  saved.push(text);
+  try { fs.writeFileSync(`${statePath}.typed`, JSON.stringify(saved.slice(-20)), { mode: 0o600 }); } catch {}
+}
+function claudeAITypedWhileStandby(statePath, fs = require('node:fs')) {
+  if (!statePath) return [];
+  try {
+    const saved = JSON.parse(fs.readFileSync(`${statePath}.typed`, 'utf8'));
+    fs.rmSync(`${statePath}.typed`, { force: true });
+    return Array.isArray(saved) ? saved.filter(text => typeof text === 'string' && text.trim()).map(text => text.trim()) : [];
+  } catch { return []; }
+}
+// Standby (#8241): keeps a linked chat reachable on claude.ai and in the Claude app while no Claude process runs for
+// it (after a restart, or once the chat went idle). It holds the session only: a message typed there goes to the
+// host, which starts the chat's turn like one typed in AgentWorks; the chat's own process then takes the session
+// over and this one stops (closed reason=opened_elsewhere).
+async function claudeAIStandby({ sdkEntry, statePath, cwd, title }) {
+  const link = createClaudeAILink({ statePath, sdkEntry, env: process.env, cwd, standby: true,
+    emitLog: record => emit({ type: 'sdk_link', link: { ...record, standby: true } }) });
+  if (!link) return;
+  const done = new Promise(resolve => link.on('exit', resolve));
+  link.on('inbound', message => {
+    if (message.kind === 'message') {
+      const { text, images } = claudeAIMessageText(message.message?.content);
+      if (!text.trim()) return;
+      claudeAIRememberTyped(statePath, text.trim());
+      emit({ type: 'sdk_link_inbound', link: { kind: 'message', text, images } });
+    } else if (message.kind === 'set_model') {
+      emit({ type: 'sdk_link_inbound', link: { kind: 'set_model', model: String(message.model || '') } });
+    } else if (message.kind === 'rename') {
+      const name = String(message.title || '').trim().slice(0, 80);
+      if (name) emit({ type: 'sdk_link_inbound', link: { kind: 'rename', title: name } });
+    }
+  });
+  process.stdin.on('end', () => void link.close('standby_stopped'));
+  process.stdin.resume();
+  await link.start({ title, metadata: { dir: cwd } });
+  link.state('idle');
+  await done;
+}
+function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = false, deps = {} }) {
   const spawnHelper = deps.spawn || spawn, readToken = deps.readToken || (() => readClaudeAILoginToken(env)), bunPath = deps.bun ?? findBun(sdkEntry, env);
   const log = (event, fields = {}) => emitLog({ event, ...fields });
   const off = reason => { log('disabled', { reason }); return null; };
@@ -600,7 +645,7 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
   const refused = claudeAILinkRefusal(env);
   if (refused) return off(refused);
   if (!bunPath) return off('no_bun');
-  const handlers = { permission: () => {}, interrupt: () => {}, inbound: () => {} };
+  const handlers = { permission: () => {}, interrupt: () => {}, inbound: () => {}, exit: () => {} };
   const pendingAsks = new Set();
   // A message typed on claude.ai comes back as this chat's prompt; claude.ai already shows it, so its echo is not
   // written again.
@@ -637,7 +682,7 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
         env: { PATH: env.PATH || '', HOME: env.HOME || '', TMPDIR: env.TMPDIR || '' } });
     } catch (error) { stopped = true; preStartQueue.length = 0; return void off('helper_spawn'); }
     child.on('error', () => { if (!stopped) { stopped = true; log('helper_exit', { reason: 'spawn_error' }); } });
-    child.on('exit', code => { if (!stopped) { stopped = true; log('helper_exit', { code: code ?? -1 }); } for (const id of pendingAsks) handlers.permission(id, null); pendingAsks.clear(); });
+    child.on('exit', code => { if (!stopped) { stopped = true; log('helper_exit', { code: code ?? -1 }); } for (const id of pendingAsks) handlers.permission(id, null); pendingAsks.clear(); handlers.exit(); });
     createInterface({ input: child.stdout }).on('line', line => {
       let message; try { message = JSON.parse(line); } catch { return; }
       if (message.type === 'log') { const { type, event, ...fields } = message; log(event, fields); }
@@ -654,7 +699,11 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
       else if (message.type === 'stopped') { stopped = true; log('closed', { reason: message.reason, ...(message.sign_in ? { sign_in: true } : {}) }); }
     });
     write({ type: 'start', token, sdk_dir: resolve(sdkEntry, '..'), base_url: 'https://api.anthropic.com', state_path: statePath,
-      title: title || 'AgentWorks chat', cwd, metadata, ...(model ? { model } : {}), claude_code_version: env.CLAUDE_CODE_VERSION || '' });
+      title: title || 'AgentWorks chat', cwd, metadata, ...(model ? { model } : {}), ...(standby ? { standby: true } : {}), claude_code_version: env.CLAUDE_CODE_VERSION || '' });
+    // Messages typed on claude.ai while the standby held the session come back as this chat's prompt: not echoed.
+    if (!standby) {
+      for (const text of claudeAITypedWhileStandby(statePath)) { typedThere.push(text); if (typedThere.length > 20) typedThere.shift(); }
+    }
     for (const message of backlog) write({ type: 'write', message });
     // Flush events (including system/init and initial running state) queued while reading the login token.
     for (const queued of preStartQueue.splice(0)) write(queued);
@@ -1291,8 +1340,11 @@ async function main() {
     }
   } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(linkCloseReason); }
 }
-module.exports = { sanitizeClaudeAIUserText, claudeAIMessageText, claudeAIHistory, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
-if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
+module.exports = { sanitizeClaudeAIUserText, claudeAIMessageText, claudeAIHistory, claudeAIRememberTyped, claudeAITypedWhileStandby, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
+if (require.main === module && process.argv[3] === '--claude-ai-standby') {
+  const [sdkEntry, , statePath, cwd, title] = process.argv.slice(2);
+  claudeAIStandby({ sdkEntry, statePath, cwd, title }).then(() => process.exit(0), () => process.exit(1));
+} else if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.
   if (!nativeErrorReported) emit({ type: 'result', is_error: true, result: `Claude Agent SDK failed (${error?.name || 'Error'}). Check SDK installation and the selected Claude login.`,
