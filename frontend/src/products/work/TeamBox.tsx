@@ -156,7 +156,8 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   useEffect(() => { if (open !== 'team') setPreview(false) }, [open])
   useEffect(() => { if (!open) { setPage('menu'); setError(''); setPicking(false) } }, [open])
 
-  // The panel opens across the full width of the chat area (#8285), under the header row the chips sit in.
+  const compact = mine && open === 'team'
+  // Anchor the smaller Team menu to its chip, keeping it within the chat.
   useLayoutEffect(() => {
     const chip = anchor.current
     const box = panel.current
@@ -164,10 +165,15 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     const place = () => {
       const row = (chip.closest('[data-chat-header]') || chip.parentElement || chip) as HTMLElement
       const area = row.getBoundingClientRect()
-      const top = Math.max(area.bottom, chip.getBoundingClientRect().bottom) + 4
-      const left = Math.max(8, area.left)
+      const rect = chip.getBoundingClientRect()
+      const top = Math.max(area.bottom, rect.bottom) + 4
+      const useViewport = compact && area.width < 280
+      const start = useViewport ? 8 : Math.max(8, area.left)
+      const end = useViewport ? window.innerWidth - 8 : Math.min(area.right, window.innerWidth - 8)
+      const width = compact ? Math.min(400, Math.max(0, end - start)) : Math.max(280, end - start)
+      const left = compact ? Math.max(start, Math.min(rect.left, end - width)) : start
       box.style.left = left + 'px'
-      box.style.width = Math.max(280, Math.min(area.right, window.innerWidth - 8) - left) + 'px'
+      box.style.width = width + 'px'
       box.style.top = top + 'px'
       box.style.maxHeight = `calc(100dvh - ${top + 16}px)`
     }
@@ -198,7 +204,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', escape, true)
     }
-  }, [open, anchor])
+  }, [open, anchor, compact])
 
   const close = () => { const chip = anchor.current; setOpenPanel(null); chip?.focus() }
   const openSheet = (which: 'fork') => { setOpenPanel(null); setSheet(which) }
@@ -312,11 +318,10 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
 
   // Team: whether the Team can ask it, and everything about being asked.
   const answersFrom = <div className="flex flex-wrap items-center gap-2">
-    <span className="text-xs text-muted-foreground">Answers from</span>
     <div role="radiogroup" aria-label="Answers from" className="inline-flex overflow-hidden rounded-lg border border-border text-xs">
-      <button type="button" role="radio" aria-checked={!online} disabled={online || busy} className={`px-3 py-1.5 ${!online ? 'bg-success/10 font-semibold text-success' : 'text-muted-foreground'}`}>This Mac</button>
+      <button type="button" role="radio" aria-checked={!online} disabled={online || busy} className={`px-2 py-1 ${!online ? 'bg-success/10 font-semibold text-success' : 'text-muted-foreground'}`}>This Mac</button>
       <button type="button" role="radio" aria-checked={online} disabled={online || busy || !continueOnline} onClick={() => { if (!continueOnline) return; setOpenPanel(null); continueOnline() }}
-        className={`border-l border-border px-3 py-1.5 disabled:cursor-default ${online ? 'bg-success/10 font-semibold text-success' : 'hover:bg-muted disabled:opacity-60'}`}>Online 24/7</button>
+        className={`border-l border-border px-2 py-1 disabled:cursor-default ${online ? 'bg-success/10 font-semibold text-success' : 'hover:bg-muted disabled:opacity-60'}`}>Online 24/7</button>
     </div>
   </div>
   const questionsOnly = Boolean(agent?.questions_only)
@@ -328,13 +333,13 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           <span aria-hidden="true" className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-success' : 'bg-muted-foreground/30'}`}>
             <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
           </span>
-          <span className="text-sm font-medium">{sharing ? 'Sharing…' : 'Share with Team'}</span>
+          <span className="text-xs font-medium">{sharing ? 'Sharing…' : 'Share with Team'}</span>
         </button>
       </div>
       {answersFrom}
     </div>
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
-    {sharedNow && <div className="mt-3 rounded-lg border border-border bg-muted/20 px-3 py-2">
+    {sharedNow && <div className="mt-2 border-t border-border pt-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button type="button" aria-expanded={preview} onClick={() => setPreview(value => !value)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium hover:text-primary">
@@ -420,7 +425,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       </>}
     {open && createPortal(
       <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : 'Team'} data-workspace-collapse-ignore="true"
-        className="fixed z-[110] overflow-y-auto overscroll-contain rounded-b-2xl border border-border bg-popover p-4 text-popover-foreground shadow-xl outline-none">
+        className={`fixed z-[110] overflow-y-auto overscroll-contain border border-border bg-popover text-popover-foreground shadow-xl outline-none ${compact ? 'rounded-xl p-3' : 'rounded-b-2xl p-4'}`}>
         {page === 'nudge' && me ? <Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense>
           : !mine ? sharedWithYou : open === 'pair' ? pairPanel : teamPanel}
         {error && <p role="alert" className="pt-2 text-xs text-destructive">{error}</p>}
