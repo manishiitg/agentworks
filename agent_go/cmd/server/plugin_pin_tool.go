@@ -58,7 +58,11 @@ func personalPinRelease(result map[string]any, id, base string) (pluginbundle.Re
 }
 
 func (p portablePluginPin) inspect(ctx context.Context, api *StreamingAPI, root string) (pluginbundle.Release, error) {
-	result, err := api.requestPluginSource(ctx, root, pluginbundle.Request{Action: "inspect", Scope: "personal", ID: p.ID, Source: p.Source, Choice: p.Choice})
+	return p.inspectScope(ctx, api, root, "personal")
+}
+
+func (p portablePluginPin) inspectScope(ctx context.Context, api *StreamingAPI, root, scope string) (pluginbundle.Release, error) {
+	result, err := api.requestPluginSource(ctx, root, pluginbundle.Request{Action: "inspect", Scope: scope, ID: p.ID, Source: p.Source, Choice: p.Choice})
 	if err != nil {
 		return pluginbundle.Release{}, err
 	}
