@@ -24,6 +24,10 @@ const (
 	defaultPersonNeedTTL = 24 * time.Hour
 	minPersonNeedTTL     = 15 * time.Minute
 	maxPersonNeedTTL     = 7 * 24 * time.Hour
+	// personNeedNever: a question asked in a chat (#8206) has no expiry; it closes when answered, dismissed or
+	// replaced by the agent's next reply (next_card_ask_teammate.go).
+	personNeedNever    = "never"
+	personNeedNoExpiry = 10 * 365 * 24 * time.Hour
 )
 
 type agentTaskFields struct {
@@ -61,6 +65,9 @@ func parsePersonNeedTTL(raw string) (time.Duration, error) {
 	trimmed := strings.TrimSpace(strings.ToLower(raw))
 	if trimmed == "" {
 		return defaultPersonNeedTTL, nil
+	}
+	if trimmed == personNeedNever {
+		return personNeedNoExpiry, nil
 	}
 	var d time.Duration
 	if strings.HasSuffix(trimmed, "d") && !strings.ContainsAny(trimmed[:len(trimmed)-1], "hms.") {

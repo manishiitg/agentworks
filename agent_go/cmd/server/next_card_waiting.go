@@ -156,8 +156,10 @@ const (
 	nextCardPriorityLow  = "low"
 )
 
+// nextCardIsHigh: the card waits on the chat's own person. A high card for a teammate (For) waits on them instead,
+// through their Needs you list (next_card_ask_teammate.go), so it raises nothing here.
 func nextCardIsHigh(card *apicontract.RuntimeNextCard) bool {
-	return card != nil && card.Priority == nextCardPriorityHigh
+	return card != nil && card.Priority == nextCardPriorityHigh && card.For == ""
 }
 
 // parseNextCard reads a reply's trailing ```next JSON block into a structured RuntimeNextCard.
@@ -197,6 +199,7 @@ func parseNextCard(text string) *apicontract.RuntimeNextCard {
 		Question string            `json:"question"`
 		Options  []json.RawMessage `json:"options"`
 		Priority string            `json:"priority"`
+		For      string            `json:"for"`
 	}
 	if json.Unmarshal([]byte(body), &raw) != nil {
 		return nil
@@ -208,6 +211,8 @@ func parseNextCard(text string) *apicontract.RuntimeNextCard {
 	}
 	if strings.EqualFold(strings.TrimSpace(raw.Priority), nextCardPriorityLow) {
 		card.Priority = nextCardPriorityLow
+	} else if who := agentTaskOneLine(raw.For); who != "" && len([]rune(who)) <= 80 {
+		card.For = who // a card that waits on someone may ask a teammate; askTeammateFromCard drops it when it names the chat's own person
 	}
 	for _, item := range raw.Options {
 		if len(card.Options) >= 3 {
@@ -753,6 +758,9 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 			}
 			return
 		}
+		if isNonPersonUserMessageEvent(event) && api.cardAskAnswered(sessionID, userMessageEventMetadata(event)) {
+			return
+		}
 		if isNonPersonUserMessageEvent(event) || api.isSilentCompletionSession(sessionID) {
 			if existing := api.activeNextCard(sessionID); existing != nil {
 				log.Printf("[NEXT_CARD] event=preserved session=%s reason=non_person_message event_id=%s", sessionID, existing.EventID)
@@ -794,10 +802,15 @@ func (api *StreamingAPI) observeNextCardEvent(sessionID string, event storeevent
 		}
 		reason := "completion_no_card"
 		owner, workspacePath := "", ""
+		// The agent's next reply replaces its open question to a teammate (#8206).
+		api.closeCardAsk(sessionID, event.ID, "replaced")
 		if card != nil {
 			card.EventID = event.ID
 			reason = "completion"
 			owner, workspacePath = api.nextCardSessionMeta(sessionID, false)
+			if card.For != "" && card.Priority == nextCardPriorityHigh {
+				go api.askTeammateFromCard(sessionID, owner, cloneNextCard(card))
+			}
 		}
 		if setActiveNextCardWithMeta(sessionID, card, reason, owner, workspacePath) {
 			go func() {
@@ -829,6 +842,9 @@ func (api *StreamingAPI) resolveNextCard(sessionID, eventID, reason string) {
 		}
 	}
 	saved := persistDismissedNextCard(sessionID, eventID)
+	if reason == "dismissed" {
+		api.closeCardAsk(sessionID, "", "dismissed")
+	}
 	if reason == "dismissed" {
 		log.Printf("[NEXT_CARD] event=dismissed session=%s saved=%t event_id=%s", sessionID, saved, eventID)
 	} else if saved {

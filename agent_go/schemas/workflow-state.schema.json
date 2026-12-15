@@ -626,6 +626,9 @@
         "event_id": {
           "type": "string"
         },
+        "for": {
+          "type": "string"
+        },
         "options": {
           "items": {
             "$ref": "#/$defs/RuntimeNextCardOption"

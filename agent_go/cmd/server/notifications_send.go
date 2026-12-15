@@ -93,7 +93,8 @@ func (api *StreamingAPI) notifyAskPerson(sessionID string, info *ActiveSessionIn
 		return false
 	}
 	card := latestTurnNextCard(api.eventStore.LastEventsRaw(sessionID, 60))
-	if !nextCardIsHigh(card) {
+	// A card for a teammate alerts them, through their request (next_card_ask_teammate.go), not this chat's person.
+	if card == nil || card.Priority != nextCardPriorityHigh || card.For != "" && !isSoloOwnerTarget(card.For, info.UserID) {
 		return false
 	}
 	source := "person"

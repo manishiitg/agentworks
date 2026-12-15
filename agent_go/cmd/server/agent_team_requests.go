@@ -107,7 +107,9 @@ func (api *StreamingAPI) sendResolvedTeamRequest(ctx context.Context, t crewTeam
 	if err != nil {
 		return nil, err
 	}
-	if !row.InTeam && forID != userID {
+	// A question asked in the chat (#8206, submission card-<event>) reaches a teammate even from a chat that isn't
+	// shared with them: they see only the question and its choices.
+	if !row.InTeam && forID != userID && !strings.HasPrefix(submission, cardAskSubmissionPrefix) {
 		log.Printf("[TEAM_REQUEST] event=send outcome=refused reason=private_agent team=%s user=%s agent=%s", t.ProjectID, userID, row.ID)
 		return nil, admissionRefused("This agent isn't shared with the Team, so it can only ask its own person. Share it with the Team first.")
 	}
@@ -507,6 +509,9 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
+	if strings.HasPrefix(request.Submission, cardAskSubmissionPrefix) {
+		api.logCardAskAnswer(ctx, conversation, person, choice)
+	}
 	notifyCancelPhoneFallback(person, notifyTeamNeedSession(t.ProjectID, request.ID), "answered")
 	action, outcome := "answer", "queued"
 	out := map[string]any{"answer": firstNonEmptyTrimmed(choice, "note"), "delivered": true, "note": "Your answer is on its way to " + c.Endpoints[0].Label + "."}

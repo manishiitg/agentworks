@@ -130,6 +130,9 @@ type RuntimeNextCard struct {
 	// Priority is "high" when the agent cannot continue without the person (raises the left-menu Pick badge,
 	// Mobile Needs you and a worker's forward to its parent) or "low" for optional follow-ups shown only in the chat.
 	Priority string `json:"priority,omitempty"`
+	// For names the teammate a high card asks instead of the chat's own person (#8206). The server sends them the
+	// question; the chat shows it as waiting on them, and it doesn't raise the chat person's Pick.
+	For string `json:"for,omitempty"`
 }
 
 // RuntimeSnapshot is the immutable, revisioned session lifecycle read model.

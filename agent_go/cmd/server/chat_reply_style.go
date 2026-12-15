@@ -170,7 +170,7 @@ func chatAskPersonPrompt(cardOn bool) string {
 	if !cardOn {
 		how = "a block: a line ```next, one line of JSON {\"summary\":\"1 sentence\",\"question\":\"...\",\"options\":[\"...\",\"...\"],\"priority\":\"high\"}, then a line ```,"
 	}
-	return "\n\nAsking your person: when you cannot continue without the person whose chat this is (an approval, a choice between real options, a blocker), ask here on any turn: end the reply with " + how + " naming the question in plain words with 2-3 answers and \"priority\":\"high\". At most one per turn; they get an alert. Never pin a Needs-you card (messages target=person:owner or me) for them."
+	return "\n\nAsking your person: when you cannot continue without the person whose chat this is (an approval, a choice between real options, a blocker), ask here on any turn: end the reply with " + how + " naming the question in plain words with 2-3 answers and \"priority\":\"high\". At most one per turn; they get an alert. To ask a teammate in the Team instead, add \"for\":\"<their name>\" to that card: they get it in their Needs you list and their answer comes back here. Never pin a Needs-you card (messages target=person:owner or me) for them."
 }
 
 // chatRulesOnlyPersonTurnsLine limits whichever of the card and/or unrelated-work question is enabled to the person's own messages.
