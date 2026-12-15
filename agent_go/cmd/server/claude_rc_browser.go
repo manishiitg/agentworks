@@ -770,6 +770,14 @@ func (s *rcBrowserSession) applyEnvelope(seq int64, eventID, source, createdAt s
 
 	switch env.Type {
 	case "user":
+		// A message typed in AgentWorks comes back from claude.ai as a user frame with our uuid. AgentWorks already
+		// shows it, so showing the echo too left a second copy stuck at "Sending… No reply started" (#8241).
+		s.mu.Lock()
+		ownSend := env.UUID != "" && s.sendByUUID[env.UUID] != nil
+		s.mu.Unlock()
+		if ownSend {
+			break
+		}
 		s.projectUserPayload(evID, source, ts, env.IsSynthetic, env.Message)
 	case "assistant":
 		text := s.projectAssistantPayload(evID, ts, env.Message)
