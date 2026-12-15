@@ -57,7 +57,7 @@ export function AgentCardOnHover({ card, children }: { card: AgentCardFields; ch
       const rect = anchor.current?.getBoundingClientRect()
       if (!rect) return
       setAt({ top: Math.max(8, Math.min(rect.top, window.innerHeight - 220)), right: Math.max(8, window.innerWidth - rect.left + 8) })
-    }, 350)
+    }, 120)
   }
   const hide = () => { window.clearTimeout(timer.current); setAt(null) }
   return <div ref={anchor} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
