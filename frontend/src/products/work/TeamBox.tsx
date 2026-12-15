@@ -29,44 +29,33 @@ function askTeammate(tabId: string, text = '#') {
 
 /** One line of the card as the agent wrote it (owner, 15 Dec 13:33: the agent fills these, the person doesn't type). */
 function CardText({ label, value }: { label: string; value: string }) {
+  if (!value.trim()) return null
   return <div className="mt-2">
     <p className="text-muted-foreground">{label}</p>
-    <p className={`mt-0.5 whitespace-pre-wrap ${value.trim() ? 'text-foreground' : 'italic text-muted-foreground'}`}>{value.trim() || 'Not filled yet'}</p>
+    <p className="mt-0.5 whitespace-pre-wrap">{value.trim()}</p>
   </div>
 }
 
 /** The card of an agent the Team can ask (#8197): the agent writes it from the chat's work in one side call (no turn
  *  in the chat); the person reads it and asks the agent to fill or update it, and never types it (owner, 15 Dec 13:33). */
-function SharedCard({ lines, drafting, note, busy, fill, questionsOnly, whenAsks, rules }: {
-  lines: AgentCard; drafting: boolean; note: string; busy: boolean; fill: () => void
+function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
+  lines: AgentCard; busy: boolean
   questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]
   rules: (body: { questions_only?: boolean }) => void
 }) {
-  if (drafting) return <p role="status" className="rounded-lg border border-dashed border-primary bg-primary/5 p-2.5 text-xs text-primary">✨ The agent is filling this from your work in this chat…</p>
   const questions = lines.questions.map(q => q.trim()).filter(Boolean)
-  const filled = Boolean(lines.purpose.trim() || questions.length || lines.when_others_ask.trim())
   return <div className="text-xs">
-    {note && <p className="text-muted-foreground">{note}</p>}
-    <CardText label="People can ask it about" value={lines.purpose} />
-    <div className="mt-2">
-      <p className="text-muted-foreground">Questions people can ask</p>
-      {questions.length ? <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-foreground">{questions.map(question => <li key={question}>{question}</li>)}</ul>
-        : <p className="mt-0.5 italic text-muted-foreground">Not filled yet</p>}
-    </div>
+    {questions.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-4">{questions.map(question => <li key={question}>{question}</li>)}</ul>}
     {/* Only these questions (owner, 15 Dec 09:54): the server refuses others' free text when it is on. */}
-    <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy} onClick={() => rules({ questions_only: !questionsOnly })}
-      className="mt-1.5 flex w-full items-center gap-2 text-left disabled:opacity-50">
+    {(questions.length > 0 || questionsOnly) && <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy} onClick={() => rules({ questions_only: !questionsOnly })}
+      className="mt-2 flex items-center gap-2 text-left disabled:opacity-50">
       <span aria-hidden="true" className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${questionsOnly ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
         <span className={`h-3 w-3 rounded-full bg-background shadow transition-transform ${questionsOnly ? 'translate-x-3' : ''}`} />
       </span>
-      <span><span className="font-medium text-foreground">Only these questions</span> <span className="text-muted-foreground">· others can send only these.</span></span>
-    </button>
+      <span>Only these questions</span>
+    </button>}
     <CardText label="When others ask" value={lines.when_others_ask} />
     {whenAsks.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
-    <div className="mt-2.5 flex items-center gap-2">
-      <button type="button" disabled={busy} onClick={fill} className="rounded-md border border-border bg-background px-2.5 py-1 font-medium hover:bg-muted disabled:opacity-50">{filled ? 'Update' : 'Ask the agent to fill this'}</button>
-      {filled && !note && <span className="text-success">✓ Live now</span>}
-    </div>
   </div>
 }
 
@@ -331,49 +320,54 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   </section>
 
   // Team: whether the Team can ask it, and everything about being asked.
-  const answersFrom = <div>
-    <p className="mb-1 mt-2 text-xs text-muted-foreground">Answers from</p>
+  const answersFrom = <div className="flex flex-wrap items-center gap-2">
+    <span className="text-xs text-muted-foreground">Answers from</span>
     <div role="radiogroup" aria-label="Answers from" className="inline-flex overflow-hidden rounded-lg border border-border text-xs">
       <button type="button" role="radio" aria-checked={!online} disabled={online || busy} className={`px-3 py-1.5 ${!online ? 'bg-success/10 font-semibold text-success' : 'text-muted-foreground'}`}>This Mac</button>
       <button type="button" role="radio" aria-checked={online} disabled={online || busy || !continueOnline} onClick={() => { if (!continueOnline) return; setOpenPanel(null); continueOnline() }}
         className={`border-l border-border px-3 py-1.5 disabled:cursor-default ${online ? 'bg-success/10 font-semibold text-success' : 'hover:bg-muted disabled:opacity-60'}`}>Online 24/7</button>
     </div>
-    <p className="mt-1.5 text-xs text-muted-foreground">{online ? 'Answers 24/7 from the server, even when Macs are off. Cost is recorded to whoever asks.'
-      : continueOnline ? 'Answers while your Mac is on, with your logins. Online 24/7 moves its chat, files and logins to the server; you review what goes first.'
-      : 'Answers while your Mac is on, with your logins. Cost is recorded to whoever asks.'}</p>
   </div>
-  const askable = sharedNow || drafting
-  const teamPanel = <section aria-label="Let the Team ask it">
-    <div className="flex items-start gap-3">
-      <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Let the Team ask it</p>
-        <p className="text-xs text-muted-foreground">The whole Team and their agents can ask it. It shows in their Team panel with Ask.</p></div>
-      <button type="button" role="switch" aria-checked={sharedNow} aria-label="Let the Team ask it" disabled={Boolean(fixedLine) || !canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
-        className="mt-0.5 shrink-0 disabled:cursor-not-allowed disabled:opacity-60">
-        <span aria-hidden="true" className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-success' : 'bg-muted-foreground/30'}`}>
-          <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
-        </span>
+  const questionsOnly = Boolean(agent?.questions_only)
+  const teamPanel = <section aria-label="Let the Team ask it" className="text-xs [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <button type="button" role="switch" aria-checked={sharedNow} aria-label="Let the Team ask it" disabled={Boolean(fixedLine) || !canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
+          className="inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60">
+          <span aria-hidden="true" className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-success' : 'bg-muted-foreground/30'}`}>
+            <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
+          </span>
+          <span className="text-sm font-medium">Let the Team ask</span>
+        </button>
+      </div>
+      {answersFrom}
+    </div>
+    {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
+    {sharedNow && <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-3">
+      {shownLines.purpose.trim() && <span className="font-medium">{shownLines.purpose.trim()}</span>}
+      <button type="button" disabled={busy || drafting} onClick={() => void draft()} className="font-medium text-primary hover:underline disabled:opacity-60">
+        {drafting ? 'Updating…' : shownLines.purpose.trim() ? 'Update with AI' : 'Fill with AI'}
       </button>
-    </div>
-    {fixedLine && <p className="mt-2 text-xs text-muted-foreground">{fixedLine}</p>}
-    {/* Only the ask fields wait for Let the Team ask it; Answers from stays active, since moving a private chat online
-        needs no Share (#8285, rule 0: no new gates). */}
-    <div className="mt-3 grid gap-4 md:grid-cols-[1.2fr_1fr]">
-      <div className={askable ? '' : 'pointer-events-none opacity-45'} aria-disabled={!askable}>
-        <SharedCard lines={shownLines} drafting={drafting} note={cardNote} busy={busy || !sharedNow} fill={() => void draft()}
-          questionsOnly={Boolean(agent?.questions_only)} whenAsks={agent?.when_asks || []} rules={body => void save(body)} />
-      </div>
-      <div className="text-xs">
-        {functions.length > 0 && <div className={askable ? '' : 'pointer-events-none opacity-45'} aria-disabled={!askable}>
-          <p className="mb-1 mt-2 text-muted-foreground">Functions others can call</p>
-          {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
-            <span className="truncate font-medium">{fn.name}</span>
-            {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
-          </div>)}
-        </div>}
-        {answersFrom}
-        <p className="mt-3 text-muted-foreground">🔒 Always locked: secret values, your private chats, access and approvals.</p>
-      </div>
-    </div>
+      {cardNote && <p role="status" className="w-full text-muted-foreground">{cardNote}</p>}
+    </div>}
+    <details className="mt-2">
+      <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
+        Details{sharedNow && questionsOnly && <span className="ml-2 font-medium text-foreground">Only listed questions</span>}
+      </summary>
+      {sharedNow && <QuestionRules lines={shownLines} busy={busy || drafting} questionsOnly={questionsOnly}
+        whenAsks={agent?.when_asks || []} rules={body => void save(body)} />}
+      {sharedNow && functions.length > 0 && <div>
+        <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
+        {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
+          <span className="truncate font-medium">{fn.name}</span>
+          {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
+        </div>)}
+      </div>}
+      <p className="mt-2 text-muted-foreground">{online ? 'The server answers even when your Mac is off.'
+        : 'This agent uses your logins while your Mac is on.'} {continueOnline && !online
+          ? 'Review the chat, files and logins before moving online.' : 'Usage counts toward the person asking.'}</p>
+      <p className="mt-1 text-muted-foreground">Secret values, private chats and approvals stay private.</p>
+    </details>
   </section>
 
   // A teammate's chat: the one "Shared with you" chip, with who is in the Team and where the chat came from.
