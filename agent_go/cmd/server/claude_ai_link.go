@@ -10,10 +10,14 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/google/uuid"
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 )
@@ -364,7 +368,7 @@ func claudeAILinkStatePath(sessionID string) string {
 // message goes the same way as one typed in the chat (POST /api/query with the chat's own settings), so the backend
 // decides as usual: a new turn when the chat is idle, a steer or a queued message while a turn runs.
 func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInbound) {
-	if in.Kind != "message" {
+	if in.Kind != "message" && in.Kind != "set_model" && in.Kind != "rename" {
 		return
 	}
 	sessionID := strings.TrimSpace(in.Owner)
@@ -372,7 +376,15 @@ func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInb
 	prior, known := api.lastQueryRequests[sessionID]
 	api.lastQueryMu.RUnlock()
 	if !known || prior.userID == "" {
-		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=message chat=%s result=refused reason=no_chat_settings", sessionID)
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=%s chat=%s result=refused reason=no_chat_settings", in.Kind, sessionID)
+		return
+	}
+	switch in.Kind {
+	case "set_model":
+		api.claudeAILinkSetModel(prior, sessionID, in.Model)
+		return
+	case "rename":
+		api.claudeAILinkRename(prior.userID, sessionID, in.Title)
 		return
 	}
 	req := claudeAILinkMessageRequest(prior, in.Text)
@@ -387,6 +399,97 @@ func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInb
 		return
 	}
 	log.Printf("[CLAUDE_AI_LINK] event=inbound kind=message chat=%s person=%s result=submitted chars=%d images=%d", sessionID, prior.userID, len([]rune(in.Text)), in.Images)
+}
+
+// claudeAILinkChat finds the person's AgentWorks chat that runs this session.
+func claudeAILinkChat(ctx context.Context, userID, sessionID string) (ProductConversationRecord, ProductAgentIdentity, bool) {
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, productConversationRegistryPath(userID))
+	if err != nil {
+		return ProductConversationRecord{}, ProductAgentIdentity{}, false
+	}
+	for entryKey, record := range doc.Entries {
+		if strings.TrimSpace(record.SessionID) == sessionID {
+			return record, doc.Agents[entryKey], true
+		}
+	}
+	return ProductConversationRecord{}, ProductAgentIdentity{}, false
+}
+
+// claudeAILinkSetModel saves a model picked on claude.ai or in the Claude app as this chat's model, the same as
+// picking it in the chat's model menu: the chat's next turn runs on it, wherever it is typed (#8241).
+func (api *StreamingAPI) claudeAILinkSetModel(prior QueryRequest, sessionID, model string) {
+	ctx := context.Background()
+	record, identity, ok := claudeAILinkChat(ctx, prior.userID, sessionID)
+	if !ok {
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=set_model chat=%s result=refused reason=no_chat", sessionID)
+		return
+	}
+	engine, connection := strings.TrimSpace(identity.Engine), strings.TrimSpace(identity.ConnectionID)
+	label := func(engine, model string) string { return model }
+	if api.agentProfiles != nil {
+		if profile, err := api.agentProfiles.Resolve(record.ProfileID, 0, prior.userID); err == nil {
+			label = func(engine, model string) string { return chatModelDisplayLabel(profile.Runtime, engine, model) }
+			if engine == "" {
+				for _, option := range profile.Runtime.ProviderOptions {
+					if strings.EqualFold(option.Provider, "claude-code") {
+						engine = option.ID
+						break
+					}
+				}
+			}
+		}
+	}
+	if engine == "" {
+		engine = "claude-code"
+	}
+	if strings.TrimSpace(identity.Engine) == "" {
+		connection = strings.TrimSpace(prior.ConnectionID)
+	}
+	model = strings.TrimSpace(model)
+	if _, err := defaultProductConversationRegistryStore().setAgentModel(ctx, prior.userID, record.ProfileID, record.ConversationKey, engine, model, identity.ReasoningEffort, connection, "claude.ai"); err != nil {
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=set_model chat=%s model=%q result=refused reason=save_failed", sessionID, model)
+		return
+	}
+	log.Printf("[CLAUDE_AI_LINK] event=inbound kind=set_model chat=%s person=%s engine=%s model=%q result=saved", sessionID, prior.userID, engine, model)
+	// The chat shows "Model changed" and its model menu re-reads, the same as a change made in AgentWorks.
+	if api.eventStore != nil {
+		fields := map[string]interface{}{"previous_model": label(identity.Engine, identity.ModelID), "model": label(engine, model), "previous_effort": identity.ReasoningEffort, "effort": identity.ReasoningEffort}
+		event := unifiedevents.NewAgentEvent(storeevents.NewGenericEventData("chat_model_changed", fields))
+		event.SessionID = sessionID
+		if err := api.eventStore.AddEventChecked(sessionID, storeevents.Event{ID: "model-change:" + uuid.NewString(), Type: "chat_model_changed", Timestamp: time.Now(), SessionID: sessionID, Data: event}); err != nil {
+			log.Printf("[CLAUDE_AI_LINK] event=inbound kind=set_model chat=%s notice=failed", sessionID)
+		}
+	}
+	if project, _, _ := strings.Cut(record.ConversationKey, codeChatSideMarker); project != "" {
+		publishCrewPanelChanged(project)
+	}
+}
+
+// claudeAILinkRename renames the chat from claude.ai or the Claude app, the same as renaming it in AgentWorks.
+func (api *StreamingAPI) claudeAILinkRename(userID, sessionID, title string) {
+	title = strings.Join(strings.Fields(title), " ")
+	if runes := []rune(title); len(runes) > 80 {
+		title = string(runes[:80])
+	}
+	record, _, ok := claudeAILinkChat(context.Background(), userID, sessionID)
+	if title == "" || !ok {
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s result=refused reason=%s", sessionID, map[bool]string{true: "no_chat", false: "empty_title"}[title != ""])
+		return
+	}
+	if err := RenameChatHistorySession(userID, sessionID, record.WorkspacePath, title); err != nil {
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s result=refused reason=history_rename", sessionID)
+		return
+	}
+	project, err := defaultProductConversationRegistryStore().renameCurrentSideChat(context.Background(), userID, sessionID, title)
+	if err != nil {
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s result=refused reason=tab_rename", sessionID)
+		return
+	}
+	log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s person=%s chars=%d result=saved", sessionID, userID, len([]rune(title)))
+	if project != "" {
+		go api.refreshMacSharedPurposes(context.Background(), project)
+		publishCrewPanelChanged(project)
+	}
 }
 
 // claudeAILinkMessageRequest is the chat's last request with the person's claude.ai text as a new message typed by

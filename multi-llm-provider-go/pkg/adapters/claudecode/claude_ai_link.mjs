@@ -184,9 +184,18 @@ async function main() {
         },
         onInterrupt: interrupt => send({ type: 'inbound', kind: 'interrupt', source: interrupt?.source || 'user' }),
         onStopTask: async taskId => { send({ type: 'inbound', kind: 'stop_task', task_id: taskId }); },
-        onSetModel: model => { send({ type: 'inbound', kind: 'set_model', model: model || '' }); return { ok: false, error: 'Change the model in the AgentWorks chat.' }; },
-        onSetPermissionMode: mode => { send({ type: 'inbound', kind: 'set_permission_mode', mode }); return { ok: false, error: 'Change the mode in the AgentWorks chat.' }; },
-        onRenameSession: title => { send({ type: 'inbound', kind: 'rename', chars: String(title || '').length }); return { ok: false, error: 'Rename the chat in AgentWorks.' }; },
+        // A model or name picked here becomes the AgentWorks chat's own, as if picked there (#8241).
+        onSetModel: model => { send({ type: 'inbound', kind: 'set_model', model: model || '' }); return { ok: true, notices: ['Saved for this chat in AgentWorks. It applies from the next message.'] }; },
+        onRenameSession: title => {
+          const name = String(title || '').trim();
+          if (!name) return { ok: false, error: 'Give the chat a name.' };
+          send({ type: 'inbound', kind: 'rename', title: name });
+          return { ok: true };
+        },
+        // AgentWorks chats have no mode or effort setting of their own to save these to: tools already run without
+        // asking, and effort is picked in the chat's model menu. Logged so the request shows in the server log.
+        onSetPermissionMode: mode => { send({ type: 'inbound', kind: 'set_permission_mode', mode }); return { ok: false, error: 'AgentWorks runs this chat\'s tools without asking. Change how it works in the AgentWorks chat.' }; },
+        onSetMaxThinkingTokens: tokens => { send({ type: 'inbound', kind: 'set_thinking', tokens: tokens ?? null }); return { ok: false, error: 'Change effort in the AgentWorks chat\'s model menu.' }; },
         onClose,
       });
     } catch (error) {

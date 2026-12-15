@@ -1061,3 +1061,44 @@ test('#8241 claude.ai link: pre-spawn queue preserves system/init and state, and
   // Explicit effort on system/init is preserved as-is.
   assert.equal(claudeAIOutbound({ type: 'system', subtype: 'init', effort: 'max' }, { effort: 'high' }).effort, 'max');
 });
+
+test('#8241 claude.ai link: a chat linked for the first time copies its earlier messages first, once', async () => {
+  const { createClaudeAILink, claudeAIHistory } = require('./claude_sdk_bridge.cjs');
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const transcript = [
+    { type: 'user', uuid: 'u1', session_id: 's', parent_tool_use_id: null, message: { role: 'user', content: '[AGENTWORKS SESSION]\nx\n[/AGENTWORKS SESSION]\n\n[USER MESSAGE]\nFix the header\n\n⚙️ Turn context: now' } },
+    { type: 'assistant', uuid: 'a1', session_id: 's', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] } },
+    { type: 'user', uuid: 'r1', session_id: 's', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'ok' }] } },
+    { type: 'assistant', uuid: 'a2', session_id: 's', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'Fixed.' }] } },
+    { type: 'user', uuid: 'now', session_id: 's', parent_tool_use_id: null, message: { role: 'user', content: 'current prompt' } },
+  ];
+  // Tool calls and results are left out, prompt framing is cleaned, and the prompt being sent live is skipped.
+  assert.deepEqual(claudeAIHistory(transcript, { skip: new Set(['now']) }).map(m => [m.uuid, m.message.content[0].text]), [['u1', 'Fix the header'], ['a2', 'Fixed.']]);
+  assert.deepEqual(claudeAIHistory(transcript, { limit: 1 }).map(m => m.uuid), ['now']);
+
+  const run = async statePathContent => {
+    const sent = [];
+    const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+    helper.stdin.on('data', chunk => String(chunk).split('\n').filter(Boolean).forEach(line => sent.push(JSON.parse(line))));
+    const dir = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'link-'));
+    const statePath = require('node:path').join(dir, 'state.json');
+    if (statePathContent) require('node:fs').writeFileSync(statePath, statePathContent);
+    const link = createClaudeAILink({ statePath, sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: () => {},
+      deps: { bun: '/bun', spawn: () => helper, readToken: async () => 'login-token', sdk: { getSessionMessages: async () => transcript } } });
+    link.message({ type: 'system', subtype: 'init', session_id: 's', permissionMode: 'default' });
+    await link.start({ title: 'Test', history: { sessionId: 's', dir: '/w', skipUuid: 'now' } });
+    await new Promise(resolve => setImmediate(resolve));
+    return sent.map(m => m.type === 'write' ? m.message.uuid || m.message.subtype : m.type);
+  };
+  assert.deepEqual(await run(''), ['start', 'u1', 'a2', 'init']);
+  // Already linked before: claude.ai has the history, nothing is copied again.
+  assert.deepEqual(await run('{"session_id":"cse_1"}'), ['start', 'init']);
+});
+
+test('#8241 claude.ai link: the footer shows the mode the chat really runs in', () => {
+  const { claudeAIOutbound } = require('./claude_sdk_bridge.cjs');
+  // Live 15 Dec: an attended chat with every tool pre-allowed showed "Manual" on claude.ai.
+  assert.equal(claudeAIOutbound({ type: 'system', subtype: 'init', permissionMode: 'default' }, { permissionMode: 'auto' }).permissionMode, 'auto');
+  assert.equal(claudeAIOutbound({ type: 'system', subtype: 'init', permissionMode: 'plan' }, {}).permissionMode, 'plan');
+});
