@@ -153,8 +153,7 @@ func TestGoogleImportKeepsOnlyASameAppSameAccountSignIn(t *testing.T) {
 	}
 }
 
-// The Mac sends the account with its app's client ID only, and its card line says what happened. An old server answers
-// 404: the person signs in once online.
+// The Mac sends the account with its app's client ID only, and its card line says what happened.
 func TestContinueOnlineCarryGoogleSendsTheAccountAndSaysWhatHappened(t *testing.T) {
 	prevID, prevExport := googleCarryClientID, googleCarryExport
 	t.Cleanup(func() { googleCarryClientID, googleCarryExport = prevID, prevExport })
@@ -198,11 +197,11 @@ func TestContinueOnlineCarryGoogleSendsTheAccountAndSaysWhatHappened(t *testing.
 		t.Fatalf("moved: %q", text)
 	}
 	status, reply = http.StatusNotFound, `{"error":"not found"}`
-	if text := api.continueOnlineCarryGoogle(context.Background(), "alice", plan, nil, account); text != googleCarrySignIn {
-		t.Fatalf("old server: %q", text)
+	if text := api.continueOnlineCarryGoogle(context.Background(), "alice", plan, nil, account); text != googleCarryNotMoved {
+		t.Fatalf("server without the import: %q", text)
 	}
 	out := logs.String()
-	for _, want := range []string{`kind=google name="g1" outcome=needs_sign_in reason="different_client"`, `kind=google name="g1" outcome=ok reason=""`, `outcome=needs_sign_in reason="old_server"`} {
+	for _, want := range []string{`kind=google name="g1" outcome=needs_sign_in reason="different_client"`, `kind=google name="g1" outcome=ok reason=""`, `outcome=failed reason="not found"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing log %s in %s", want, out)
 		}
@@ -220,7 +219,7 @@ func TestOnlineGoogleOutcome(t *testing.T) {
 	}{
 		{200, googleImportAnswer{ID: "g1"}, "ok", "", googleCarryWorks},
 		{200, googleImportAnswer{Already: true}, "ok", "already", googleCarryWorks},
-		{404, googleImportAnswer{}, "needs_sign_in", "old_server", googleCarrySignIn},
+		{404, googleImportAnswer{}, "failed", "status 404", googleCarryNotMoved},
 		{409, googleImportAnswer{NeedsSignIn: true, Reason: "different_client"}, "needs_sign_in", "different_client", googleCarrySignIn},
 		{502, googleImportAnswer{Reason: "unreachable"}, "failed", "unreachable", googleCarryNotMoved},
 		{500, googleImportAnswer{}, "failed", "status 500", googleCarryNotMoved},
