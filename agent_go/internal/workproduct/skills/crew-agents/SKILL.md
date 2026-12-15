@@ -135,8 +135,9 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   - Its questions arrive as messages marked "Reply expected". Answer in that
     message's `inbox_id` from what you know; the worker waits until you do
     (unless it was opened with `on_question=assume`).
-  - Ask your person (`target=person:<name>`) only when the decision is
-    theirs, then pass their answer on in the worker's thread.
+  - Ask your person only when the decision is theirs: in your own chat,
+    ending your reply with a high-priority ```next card. Then pass their
+    answer on in the worker's thread.
   - Give it work with `messages action=ask` and its target (from the notice or
     `messages action=list_agents`): one complete task at a time.
   - To switch a worker's coding app, model, reasoning effort or account after

@@ -51,7 +51,15 @@ func (api *StreamingAPI) notifyTurnEnded(sessionID, previous, status string, inf
 	if previous != "running" || status != "completed" && status != "error" || info == nil {
 		return
 	}
-	if isScheduledSessionIdentity(sessionID, info.TriggeredBy) || strings.HasPrefix(info.TurnProvider, "bot_") {
+	if strings.HasPrefix(info.TurnProvider, "bot_") {
+		return
+	}
+	// An agent asks its person in the chat (#8206): a turn ending with a high-priority card alerts them, even on a
+	// scheduled or agent-message turn nobody is watching. That card replaces the Needs-you card.
+	if status == "completed" && api.notifyAskPerson(sessionID, info) {
+		return
+	}
+	if isScheduledSessionIdentity(sessionID, info.TriggeredBy) {
 		return
 	}
 	if status == "completed" {
@@ -73,6 +81,51 @@ func (api *StreamingAPI) notifyTurnEnded(sessionID, previous, status string, inf
 		hasNextSteps: hasNextSteps,
 		turnCount:    info.TurnCount,
 	})
+}
+
+// notifyAskPerson sends "<agent> needs you" when the turn that just ended asked the person with a high-priority card,
+// and reports whether it did. A worker's card goes to its parent instead (worker_forward_next.go).
+func (api *StreamingAPI) notifyAskPerson(sessionID string, info *ActiveSessionInfo) bool {
+	if api == nil || api.eventStore == nil {
+		return false
+	}
+	if _, worker := workerTurnOf(sessionID); worker {
+		return false
+	}
+	card := latestTurnNextCard(api.eventStore.LastEventsRaw(sessionID, 60))
+	if !nextCardIsHigh(card) {
+		return false
+	}
+	source := "person"
+	switch {
+	case isScheduledSessionIdentity(sessionID, info.TriggeredBy):
+		source = "schedule"
+	case info.AgentMessageOnlyTurn:
+		source = "agent_message"
+	case info.CompactionOnlyTurn:
+		source = "compaction"
+	}
+	owner := info.UserID
+	go func() { // the tab lookup is for the log only; the turn's end never waits on it
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		project, tabKey, settingOff := "", "", false
+		if tab, ok := chatContextTabForSession(ctx, owner, sessionID); ok {
+			tabKey = tab.Record.ConversationKey
+			if tab.ProfileID == crewProfileID {
+				project = crewResourceProjectID(tabKey)
+			}
+			settingOff = !chatNextStepsOn(chatRepliesFor(ctx, owner, tab.Identity))
+		}
+		log.Printf("[CHAT] event=ask_person project=%s tab=%s session=%s turn_source=%s high=true setting_off=%t event_id=%s", project, tabKey, sessionID, source, settingOff, card.EventID)
+	}()
+	notifyEnqueue(notifyJob{
+		event:   notifyEventNeedsYou,
+		session: sessionID,
+		owner:   owner,
+		snippet: cleanNotificationSnippet(firstNonEmptyTrimmed(card.Question, card.Summary), notifySnippetMaxRunes),
+	})
+	return true
 }
 
 func (api *StreamingAPI) sessionNotifyPreview(sessionID string) (string, bool) {

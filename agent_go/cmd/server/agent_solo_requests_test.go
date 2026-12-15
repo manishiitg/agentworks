@@ -20,10 +20,20 @@ func TestSoloNeedsYouLifecycleAndAuth(t *testing.T) {
 
 	f, _ := newExternalCrewCommandFixture(t)
 	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
-	caller := triggerLinkCaller{
+	// #8206: an app chat asks its own person in the chat, so a Needs-you card for them is refused.
+	chat := triggerLinkCaller{
 		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
 		Label: "Receipt sync",
 		Chat:  &codeChat{Key: "tab-receipt", SessionID: "session-receipt", Name: "Receipt sync"},
+	}
+	if _, handled, err := f.api.agentTeamToolSend(ctx, "owner", chat, map[string]any{"target": "person:owner", "message": "Archive?", "buttons": []any{"Approve"}}); !handled || err == nil || !strings.Contains(err.Error(), "Ask them in this chat") {
+		t.Fatalf("an app chat must be told to ask in the chat, got handled=%v err=%v", handled, err)
+	}
+	// A Watcher has no chat, so it still pins a card for its person.
+	caller := triggerLinkCaller{
+		Stamp:        triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
+		Label:        "Watcher: Receipt sync",
+		ConditionJob: "watch-receipt",
 	}
 
 	// Refuses non-owner targets when not in a Team.
@@ -117,14 +127,14 @@ func TestAgentWithdrawsOwnNeedsYouCard(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
 	asker := triggerLinkCaller{
-		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
-		Label: "Planner",
-		Chat:  &codeChat{Key: "tab-planner", SessionID: "session-planner", Name: "Planner"},
+		Stamp:        triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
+		Label:        "Watcher: Planner",
+		ConditionJob: "watch-planner",
 	}
 	otherAgent := triggerLinkCaller{
-		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
-		Label: "Other",
-		Chat:  &codeChat{Key: "tab-other", SessionID: "session-other", Name: "Other"},
+		Stamp:        triggerCaller{Type: triggerCallerCrew, ID: "other-project"},
+		Label:        "Watcher: Other",
+		ConditionJob: "watch-other",
 	}
 
 	out, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
@@ -190,9 +200,9 @@ func TestSoloNeedsPublishesNeedsYouLiveFeedOnCreateAnswerAndWithdraw(t *testing.
 	f, _ := newExternalCrewCommandFixture(t)
 	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
 	asker := triggerLinkCaller{
-		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-livefeed-project"},
-		Label: "Planner",
-		Chat:  &codeChat{Key: "tab-planner", SessionID: "session-planner", Name: "Planner"},
+		Stamp:        triggerCaller{Type: triggerCallerCrew, ID: "solo-livefeed-project"},
+		Label:        "Watcher: Planner",
+		ConditionJob: "watch-planner",
 	}
 
 	sub := livefeed.Default.Subscribe()
@@ -288,9 +298,9 @@ func TestPersonNeedTTLAndAutoDismiss(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
 	asker := triggerLinkCaller{
-		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-expiry"},
-		Label: "Planner",
-		Chat:  &codeChat{Key: "solo-expiry:chat:planner", SessionID: "session-expiry", Name: "Planner"},
+		Stamp:        triggerCaller{Type: triggerCallerCrew, ID: "solo-expiry"},
+		Label:        "Watcher: Planner",
+		ConditionJob: "watch-expiry",
 	}
 
 	created, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{

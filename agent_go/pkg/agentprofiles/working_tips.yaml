@@ -9,7 +9,7 @@
 - id: team-fork-agent
   text: 'Fork a teammate’s agent to carry its work on in your own chat.'
 - id: team-needs-you
-  text: 'When an agent needs your approval or a decision, it pins a Needs-you card in the Team panel.'
+  text: 'When an agent needs your approval or a decision, it asks you in its chat and you get an alert.'
 - id: team-invite
   text: 'Invite a teammate from the Team panel. Their agents work on the project beside yours.'
 - id: team-connect-cli
