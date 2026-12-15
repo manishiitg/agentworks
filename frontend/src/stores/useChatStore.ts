@@ -167,6 +167,23 @@ const incrementPerModeCounts = (
 const MAX_EVENTS = MAX_EVENTS_TO_PROCESS
 const MAX_RETAINED_EVENT_TEXT_CHARS = 200_000
 const MAX_COMPLETED_STREAMING_TEXT_CHARS = 60_000
+// Cap the number of idle background sessions that keep full tabEvents in RAM.
+// Active, streaming, SSE-connected, or provisional sessions are always pinned (#8288).
+export const MAX_RETAINED_INACTIVE_SESSIONS = 15
+
+// Monotonic last-access order for LRU eviction of inactive session event caches.
+const sessionLastAccessedAt = new Map<string, number>()
+let sessionAccessSeq = 0
+
+function touchSessionAccess(sessionId: string | null | undefined): void {
+  if (!sessionId) return
+  sessionLastAccessedAt.set(sessionId, ++sessionAccessSeq)
+}
+
+function isProvisionalSessionEvent(event: PollingEvent): boolean {
+  const outer = event.data as { data?: { metadata?: { provisional?: unknown } } } | undefined
+  return outer?.data?.metadata?.provisional === true
+}
 
 const truncateRetainedText = (value: string, fieldName: string): string => {
   if (value.length <= MAX_RETAINED_EVENT_TEXT_CHARS) return value
@@ -666,6 +683,7 @@ export interface ChatState extends StoreActions {
       clearTabEvents: (sessionId: string) => void
       cleanupTabEvents: (sessionId: string, keepCount: number) => void
       cleanupOrphanedTabEvents: () => void
+      evictInactiveSessionEvents: (maxInactive?: number) => number
       getTabLastEventIndex: (sessionId: string) => number
       setTabLastEventIndex: (sessionId: string, index: number) => void
       getTabHasMoreOlderEvents: (sessionId: string) => boolean
@@ -814,6 +832,7 @@ function purgeSessionSideState(sessionId: string): void {
   clearPendingEventBatch(sessionId)
   tabEventIdSets.delete(sessionId)
   tabAutoNotificationKeys.delete(sessionId)
+  sessionLastAccessedAt.delete(sessionId)
   clearPendingStreamingChunksForSession(sessionId)
 }
 
@@ -837,6 +856,8 @@ function clearAllRuntimeTimersAndBuffers(state: Pick<ChatState, 'sseConnections'
   }
   tabEventIdSets.clear()
   tabAutoNotificationKeys.clear()
+  sessionLastAccessedAt.clear()
+  sessionAccessSeq = 0
   eventPollInFlight = false
   previousDurableChatTabs = null
   previousDurableActiveTabId = undefined
@@ -1321,6 +1342,7 @@ export const useChatStore = create<ChatState>()(
 
       // Internal: immediate store update (called by the batch flush)
       _addTabEventsImmediate: (sessionId: string, incomingEvents: PollingEvent[]) => {
+        touchSessionAccess(sessionId)
         set((state) => {
           let currentEvents = state.tabEvents[sessionId] || []
 
@@ -1504,6 +1526,7 @@ export const useChatStore = create<ChatState>()(
       },
 
       setTabEvents: (sessionId: string, events: PollingEvent[]) => {
+        touchSessionAccess(sessionId)
         clearPendingEventBatch(sessionId)
         const retainedEvents = trimLargeRetainedEvents(
           coalesceThinkingDeltas(normalizeTranscriptChunkEvents(events).filter(event => retainEventInSessionWorkingSet(sessionId, event))),
@@ -1538,6 +1561,9 @@ export const useChatStore = create<ChatState>()(
             ...(nextViewedCounts !== state.tabLastViewedCounts ? { tabLastViewedCounts: nextViewedCounts } : {}),
           }
         })
+        if (Object.keys(get().tabEvents).length > MAX_RETAINED_INACTIVE_SESSIONS + 1) {
+          get().evictInactiveSessionEvents()
+        }
       },
 
       // Metadata-only upgrade of committed rows WITHOUT dropping the
@@ -1739,6 +1765,110 @@ export const useChatStore = create<ChatState>()(
         }
       },
 
+      // Bound renderer JS heap over multi-hour sessions by evicting cached event arrays
+      // for the oldest idle background sessions while keeping active, streaming, live-SSE,
+      // and provisional sessions pinned. Evicted tabs rehydrate cleanly on revisit (#8288).
+      evictInactiveSessionEvents: (maxInactive: number = MAX_RETAINED_INACTIVE_SESSIONS) => {
+        const limit = Math.max(0, maxInactive)
+        const state = get()
+        const retainedSessions = new Set<string>([
+          ...Object.keys(state.tabEvents),
+          ...Object.keys(state.completedStreamingText),
+          ...Object.keys(state.streamingTerminalText),
+        ])
+        if (retainedSessions.size <= limit) return 0
+
+        const pinned = new Set<string>()
+        if (state.sessionId) pinned.add(state.sessionId)
+        const activeSessionId = state.activeTabId ? state.chatTabs[state.activeTabId]?.sessionId : undefined
+        if (activeSessionId) pinned.add(activeSessionId)
+        for (const tab of Object.values(state.chatTabs)) {
+          if (tab.sessionId && (tab.isStreaming || tab.hasRunningBgAgents || tab.isSyntheticTurn)) {
+            pinned.add(tab.sessionId)
+          }
+        }
+        for (const sid of Object.keys(state.sseConnections)) pinned.add(sid)
+        for (const sid of Object.keys(state.streamingText)) {
+          if (state.streamingText[sid]) pinned.add(sid)
+        }
+        for (const sid of Object.keys(state.streamingStatus)) {
+          if (state.streamingStatus[sid]) pinned.add(sid)
+        }
+        for (const [sid, active] of Object.entries(state.streamingTerminalActive)) {
+          if (active) pinned.add(sid)
+        }
+        for (const [sid, pending] of Object.entries(_pendingStreamingChunks)) {
+          if (pending && pending.length > 0) pinned.add(sid)
+        }
+        for (const [sid, buffered] of _eventBatchBuffers.entries()) {
+          if (buffered.length > 0) pinned.add(sid)
+        }
+        for (const [sid, events] of Object.entries(state.tabEvents)) {
+          if (!pinned.has(sid) && events.some(isProvisionalSessionEvent)) {
+            pinned.add(sid)
+          }
+        }
+
+        const evictable: string[] = []
+        for (const sid of retainedSessions) {
+          if (!pinned.has(sid)) evictable.push(sid)
+        }
+        if (evictable.length <= limit) return 0
+
+        evictable.sort((a, b) => (sessionLastAccessedAt.get(a) ?? 0) - (sessionLastAccessedAt.get(b) ?? 0))
+        const toEvict = evictable.slice(0, evictable.length - limit)
+        if (toEvict.length === 0) return 0
+
+        let totalEventsBefore = 0
+        for (const events of Object.values(state.tabEvents)) totalEventsBefore += events.length
+
+        const newTabEvents = { ...state.tabEvents }
+        const newTabEventIndices = { ...state.tabEventIndices }
+        const newTabHasMore = { ...state.tabHasMoreOlderEvents }
+        const newTabHistoryPagination = { ...state.tabHistoryPagination }
+        const newTabHistoryLoaded = { ...state.tabHistoryLoaded }
+        const newCompletedStreaming = { ...state.completedStreamingText }
+        const newStreamingTerminalText = { ...state.streamingTerminalText }
+        const newLastStreamingChunkIndex = { ...state.lastStreamingChunkIndex }
+        const newLastStreamingTerminalChunkIndex = { ...state.lastStreamingTerminalChunkIndex }
+        const newMessageStates = { ...state.messageStates }
+
+        let evictedEvents = 0
+        for (const sid of toEvict) {
+          evictedEvents += newTabEvents[sid]?.length ?? 0
+          delete newTabEvents[sid]
+          delete newTabEventIndices[sid]
+          delete newTabHasMore[sid]
+          delete newTabHistoryPagination[sid]
+          delete newTabHistoryLoaded[sid]
+          delete newCompletedStreaming[sid]
+          delete newStreamingTerminalText[sid]
+          delete newLastStreamingChunkIndex[sid]
+          delete newLastStreamingTerminalChunkIndex[sid]
+          delete newMessageStates[sid]
+          purgeSessionSideState(sid)
+        }
+
+        const totalEventsAfter = Math.max(0, totalEventsBefore - evictedEvents)
+        const retainedCount = retainedSessions.size - toEvict.length
+        set({
+          tabEvents: newTabEvents,
+          tabEventIndices: newTabEventIndices,
+          tabHasMoreOlderEvents: newTabHasMore,
+          tabHistoryPagination: newTabHistoryPagination,
+          tabHistoryLoaded: newTabHistoryLoaded,
+          completedStreamingText: newCompletedStreaming,
+          streamingTerminalText: newStreamingTerminalText,
+          lastStreamingChunkIndex: newLastStreamingChunkIndex,
+          lastStreamingTerminalChunkIndex: newLastStreamingTerminalChunkIndex,
+          messageStates: newMessageStates,
+        })
+        console.info(
+          `[CHAT_STORE_MEM] event=evict_inactive_sessions evicted=${toEvict.length} retained=${retainedCount} total_events_before=${totalEventsBefore} total_events_after=${totalEventsAfter}`,
+        )
+        return toEvict.length
+      },
+
       getTabLastEventIndex: (sessionId: string) => {
         const state = get()
         return state.tabEventIndices[sessionId] ?? -1
@@ -1932,6 +2062,7 @@ export const useChatStore = create<ChatState>()(
       // Only parent agent streaming is processed - sub-agent streaming is filtered out in ChatArea
       appendStreamingChunk: (sessionId: string, chunkIndex: number, chunk: string, meta?: StreamingChunkMeta) => {
         if (typeof chunk !== 'string' || !chunk) return
+        touchSessionAccess(sessionId)
 
         // Reset the inactivity auto-clear timer.
         armStreamingInactivityClear(sessionId)
@@ -2746,7 +2877,11 @@ export const useChatStore = create<ChatState>()(
       },
       
       switchTab: (tabId: string) => {
-        if (get().activeTabId !== tabId) noteViewSwitchActivation(get().chatTabs[tabId]?.metadata?.agentProfileConversationKey)
+        const beforeSwitch = get()
+        if (beforeSwitch.activeTabId !== tabId) noteViewSwitchActivation(beforeSwitch.chatTabs[tabId]?.metadata?.agentProfileConversationKey)
+        // Touch previous active session first, then target session, so LRU keeps recent chats hot.
+        if (beforeSwitch.activeTabId) touchSessionAccess(beforeSwitch.chatTabs[beforeSwitch.activeTabId]?.sessionId)
+        touchSessionAccess(beforeSwitch.chatTabs[tabId]?.sessionId)
         // Use single atomic set() to avoid race conditions with stale state
         set((state) => {
           if (!state.chatTabs[tabId]) {
@@ -2876,6 +3011,9 @@ export const useChatStore = create<ChatState>()(
             executionStreaming: newExecutionStreaming,
           }
         })
+        if (Object.keys(get().tabEvents).length > MAX_RETAINED_INACTIVE_SESSIONS + 1) {
+          get().evictInactiveSessionEvents()
+        }
       },
       
       closeTab: async (tabId: string, stopSession: boolean = true, keepEvents: boolean = false) => {
