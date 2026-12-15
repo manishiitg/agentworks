@@ -1,0 +1,2 @@
+// Shared by the composer and the compact transcript preview.
+export const TEAM_SHARE_REQUEST = 'Shared with Team. Prepare your agent card from your work in this chat. Use sessions action=identity to save a short purpose and 2–3 useful example questions in examples. Keep your name, existing limits, sharing and pairing unchanged. Do not include private details. Reply with the purpose and questions once saved, or tell me if saving failed.'

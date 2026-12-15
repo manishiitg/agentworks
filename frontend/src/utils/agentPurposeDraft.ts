@@ -1,3 +1,4 @@
+import { TEAM_SHARE_REQUEST } from '../../shared/session/teamShareRequest'
 import type { PollingEvent } from '../services/api-types'
 import { getTypedEventData } from '../generated/event-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
@@ -183,4 +184,16 @@ export function agentIdentitySaved(event: PollingEvent): boolean {
   if ((getTypedEventData(event, 'product_interaction')?.kind || '').includes('identity')) return true
   const name = (getTypedEventData(event, 'tool_call_end') ?? getTypedEventData(event, 'tool_execution'))?.tool_name || ''
   return name === 'set_my_agent_identity' || name.endsWith('__set_my_agent_identity') || name.endsWith('.set_my_agent_identity')
+}
+
+// Queue in the exact shared tab, preserving any unsent draft and active turn.
+export function requestTeamCard(tabId: string): boolean {
+  const store = useChatStore.getState()
+  const tab = store.chatTabs[tabId]
+  if (!tab || tab.metadata?.isViewOnly || tab.metadata?.agentProfileTabCanWrite === false) return false
+  const queue = store.getTabConfig(tabId)?.queuedMessages || []
+  if (!queue.includes(TEAM_SHARE_REQUEST)) store.setTabConfig(tabId, { queuedMessages: [...queue, TEAM_SHARE_REQUEST] })
+  activateTab(tabId)
+  window.dispatchEvent(new Event('agentworks:reveal-chat'))
+  return true
 }

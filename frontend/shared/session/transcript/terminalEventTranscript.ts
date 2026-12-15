@@ -1,3 +1,4 @@
+import { TEAM_SHARE_REQUEST } from '../teamShareRequest'
 import { collapseNativeGoals } from './nativeGoal'
 import { collapseCodingAgentPlans } from './codingAgentPlan'
 import { collapseContextCompactions } from './contextCompaction'
@@ -289,6 +290,7 @@ function isContinueOnlineRequest(content: string): boolean {
 }
 
 export function transcriptUserMessagePreview(content: string): string {
+  if (content.trim() === TEAM_SHARE_REQUEST) return 'Shared with Team · Preparing agent card…'
   if (isContinueOnlineRequest(content.trim())) return 'Moving this chat online…'
   return `${content.split(/\r?\n/).slice(0, 6).join('\n').slice(0, USER_MESSAGE_PREVIEW_LIMIT).trimEnd()}…`
 }
@@ -296,7 +298,7 @@ export function transcriptUserMessagePreview(content: string): string {
 export function shouldCollapseTranscriptUserMessage(content: string): boolean {
   const normalized = content.trim()
   if (!normalized) return false
-  return isContinueOnlineRequest(normalized) || normalized.length > USER_MESSAGE_PREVIEW_LIMIT || normalized.split(/\r?\n/).length > 6
+  return normalized === TEAM_SHARE_REQUEST || isContinueOnlineRequest(normalized) || normalized.length > USER_MESSAGE_PREVIEW_LIMIT || normalized.split(/\r?\n/).length > 6
 }
 
 /**
