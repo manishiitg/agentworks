@@ -70,7 +70,7 @@ it('tags people with their Teams where company Teams are on, and keeps Team rows
 it('renders Summarize, Message and Join on teammate rows from the server flags (#8179)',async()=>{
  const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_message:true,can_fork:true}
  // A Team agent (not Shared) is read: Summarize only.
- const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,purpose:'',can_fork:false}
+ const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,purpose:'',can_message:false,can_fork:false}
  const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,in_chat:true,can_fork:true}
  await act(async()=>root.render(
   <WorkspaceContextCard>
@@ -138,11 +138,13 @@ it('only links reachable peers with evidence from the open agent, once per peer 
  const overlap={kind:'file',files:['src/main.ts'],repo:'app',peer_id:'peer',peer_name:'Review',peer_owner:'Colleague',peer_owner_id:'person-1'}
  const draw=(rows:TeamPanelAgent[])=>act(async()=>root.render(<TeamPanel scope="related" agents={rows} overlaps={[overlap,overlap]} onAsk={ask}/>))
  await draw(agents)
- const links=host.querySelectorAll('button')
+ // Only the "Related to your work" list (your own agents are listed above it).
+ const related=()=>[...host.querySelectorAll('h3')].find(h=>h.textContent==='Related to your work')?.parentElement
+ const links=related()!.querySelectorAll('button')
  expect(links).toHaveLength(1)
  expect(links[0].textContent).toContain('main.ts')
  await act(async()=>links[0].click())
  expect(ask).toHaveBeenCalledWith(agents[1])
  await draw(agents.filter(a=>a.id!=='peer'))
- expect(host.querySelector('button')).toBeNull()
+ expect(related()).toBeUndefined()
 })

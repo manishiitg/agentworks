@@ -771,7 +771,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	for _, a := range otherTab.Agents {
 		if a.Mine && a.WatchKey == otherChat.ConversationKey {
 			card := crewShareAgentCard(teamRecord, a)
-			if card.Ask == nil || !card.Ask.CanChange || card.Ask.Share != crewTeamAudienceOnlyMe {
+			if card.Ask == nil || !card.Ask.CanChange || card.Ask.Pair != crewTeamAudienceOnlyMe {
 				t.Fatalf("an online agent's Share card did not offer the choice: %+v", card.Ask)
 			}
 		}
