@@ -59,15 +59,16 @@ type rcPersistedLink struct {
 // Private AgentWorks chat rows and binds external sessions to /browser relays
 // and the local chat UI (#8241).
 type rcDiscoveryManager struct {
-	api         *StreamingAPI
-	statePath   string
-	triggerCh   chan struct{}
-	mu          sync.Mutex
-	links       map[string]*rcLinkEntry // account+"\x00"+claudeSessionID -> entry
-	byAW        map[string]*rcLinkEntry // awSessionID -> entry
-	byConvKey   map[string]*rcLinkEntry // conversationKey -> entry
-	persisted   map[string]rcPersistedLink
-	initialLoad bool
+	api              *StreamingAPI
+	statePath        string
+	triggerCh        chan struct{}
+	mu               sync.Mutex
+	links            map[string]*rcLinkEntry // account+"\x00"+claudeSessionID -> entry
+	byAW             map[string]*rcLinkEntry // awSessionID -> entry
+	byConvKey        map[string]*rcLinkEntry // conversationKey -> entry
+	persisted        map[string]rcPersistedLink
+	reconciledByUser map[string][]RCReconciledRow
+	initialLoad      bool
 }
 
 func newRCDiscoveryManager(api *StreamingAPI) *rcDiscoveryManager {
@@ -76,13 +77,14 @@ func newRCDiscoveryManager(api *StreamingAPI) *rcDiscoveryManager {
 		statePath = filepath.Join(base, "agentworks", "claude-ai-rc", "links.json")
 	}
 	return &rcDiscoveryManager{
-		api:       api,
-		statePath: statePath,
-		triggerCh: make(chan struct{}, 1),
-		links:     map[string]*rcLinkEntry{},
-		byAW:      map[string]*rcLinkEntry{},
-		byConvKey: map[string]*rcLinkEntry{},
-		persisted: map[string]rcPersistedLink{},
+		api:              api,
+		statePath:        statePath,
+		triggerCh:        make(chan struct{}, 1),
+		links:            map[string]*rcLinkEntry{},
+		byAW:             map[string]*rcLinkEntry{},
+		byConvKey:        map[string]*rcLinkEntry{},
+		persisted:        map[string]rcPersistedLink{},
+		reconciledByUser: map[string][]RCReconciledRow{},
 	}
 }
 
@@ -216,6 +218,7 @@ func (m *rcDiscoveryManager) markAllOffline() {
 			m.api.rcMacSessions.Delete([3]string{userID, entry.projectID, entry.tab})
 		}
 	}
+	m.reconciledByUser = map[string][]RCReconciledRow{}
 	m.mu.Unlock()
 	for _, b := range browsers {
 		b.Close()
@@ -259,6 +262,7 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 	}
 
 	projects := m.discoverLocalProjects(ctx, userID)
+	placeProjects := toClaudePlaceProjects(projects)
 	candidates, part1Keys, existingTabs := m.collectCandidates(ctx, userID, accounts, projects)
 
 	reader := func(accountID string) rcPageReader {
@@ -280,6 +284,8 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 	m.mu.Unlock()
 
 	seenKeys := map[string]bool{}
+	seenReconciled := map[string]bool{}
+	var reconciled []RCReconciledRow
 	anyNeedsYou := false
 	anyStateChanged := false
 
@@ -293,10 +299,12 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 			continue
 		}
 		matches := reconcileRCSessions(accountID, sessions, candidates)
+		byID := make(map[string]rcMatch, len(matches))
 		for _, match := range matches {
+			byID[match.Session.ID] = match
 			key := accountID + "\x00" + match.Session.ID
 			seenKeys[key] = true
-			changed, needsYou := m.applyMatch(ctx, userID, accountID, match, projects, part1Keys, existingTabs)
+			changed, needsYou := m.applyMatch(ctx, userID, accountID, match, projects, placeProjects, part1Keys, existingTabs)
 			if changed {
 				anyStateChanged = true
 			}
@@ -304,7 +312,17 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 				anyNeedsYou = true
 			}
 		}
+		for _, s := range sessions {
+			if !crewMacTabID(s.ID) || s.Status == "deleted" || seenReconciled[s.ID] {
+				continue
+			}
+			seenReconciled[s.ID] = true
+			reconciled = append(reconciled, m.buildReconciledRow(userID, accountID, s, byID[s.ID], placeProjects))
+		}
 	}
+	m.mu.Lock()
+	m.reconciledByUser[userID] = reconciled
+	m.mu.Unlock()
 
 	// Mark sessions absent from current inventories as Offline and drop removed relay bindings.
 	m.mu.Lock()
@@ -456,61 +474,88 @@ func (m *rcDiscoveryManager) collectCandidates(
 	return candidates, part1Keys, existingTabs
 }
 
-func matchRCProjectForCheckout(checkout rcCheckout, projects []rcProjectTarget) (rcProjectTarget, bool) {
-	if len(projects) == 0 {
-		return rcProjectTarget{}, false
+func toClaudePlaceProjects(projects []rcProjectTarget) []claudePlaceProject {
+	out := make([]claudePlaceProject, 0, len(projects))
+	for _, p := range projects {
+		out = append(out, claudePlaceProject{
+			ID:     p.projectID,
+			Folder: p.diskFolder,
+			Repo:   p.repo,
+		})
 	}
-	cleanDir := ""
-	if strings.TrimSpace(checkout.Dir) != "" {
-		cleanDir = filepath.Clean(checkout.Dir)
-	}
-	if cleanDir != "" {
-		var best rcProjectTarget
-		bestLen := -1
-		for _, p := range projects {
-			if p.diskFolder == "" {
-				continue
-			}
-			if cleanDir == p.diskFolder || strings.HasPrefix(cleanDir, p.diskFolder+string(os.PathSeparator)) {
-				if len(p.diskFolder) > bestLen {
-					best = p
-					bestLen = len(p.diskFolder)
-				}
-			}
-		}
-		if bestLen >= 0 {
-			return best, true
-		}
-	}
-	checkoutRepo := normalizeRCRepoName(checkout.Repo)
-	if checkoutRepo == "" && cleanDir != "" {
-		if r, _ := readGitCheckoutBranchAndRepo(cleanDir); r != "" {
-			checkoutRepo = normalizeRCRepoName(r)
-		}
-	}
-	if checkoutRepo != "" {
-		var matched []rcProjectTarget
-		for _, p := range projects {
-			if p.repo != "" && normalizeRCRepoName(p.repo) == checkoutRepo {
-				matched = append(matched, p)
-			}
-		}
-		if len(matched) == 1 {
-			return matched[0], true
-		}
-	}
-	return rcProjectTarget{}, false
+	return out
 }
 
-func normalizeRCRepoName(raw string) string {
-	s := strings.TrimSpace(strings.ToLower(raw))
-	s = strings.TrimSuffix(s, ".git")
-	if idx := strings.LastIndex(s, "github.com/"); idx >= 0 {
-		s = s[idx+len("github.com/"):]
-	} else if idx := strings.LastIndex(s, "github.com:"); idx >= 0 {
-		s = s[idx+len("github.com:"):]
+func rcCheckoutRepo(checkout rcCheckout) string {
+	if r := strings.TrimSpace(checkout.Repo); r != "" {
+		return r
 	}
-	return strings.Trim(s, "/")
+	if strings.TrimSpace(checkout.Dir) != "" {
+		if r, _ := readGitCheckoutBranchAndRepo(filepath.Clean(checkout.Dir)); r != "" {
+			return r
+		}
+	}
+	return ""
+}
+
+func placeRCSessionProject(userID string, s rcSession, state apicontract.SidebarMacStateValue, placeProjects []claudePlaceProject) string {
+	updatedAt := parseRCSessionTime(s.UpdatedAt)
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+	return placeClaudeSession(userID, claudeSessionRow{
+		SessionID: s.ID,
+		Title:     s.Title,
+		Status:    s.Status,
+		Active:    state == apicontract.SidebarMacStateWorking || state == apicontract.SidebarMacStateWaiting,
+		UpdatedAt: updatedAt,
+		Dir:       strings.TrimSpace(s.Checkout.Dir),
+		Repo:      rcCheckoutRepo(s.Checkout),
+	}, placeProjects)
+}
+
+func (m *rcDiscoveryManager) buildReconciledRow(
+	userID, accountID string,
+	s rcSession,
+	match rcMatch,
+	placeProjects []claudePlaceProject,
+) RCReconciledRow {
+	linkKey := accountID + "\x00" + s.ID
+	m.mu.Lock()
+	entry := m.links[linkKey]
+	m.mu.Unlock()
+
+	tabKey, matchedBy, projectID := "", "", ""
+	if entry != nil {
+		tabKey, matchedBy, projectID = entry.conversationKey, entry.matchedBy, entry.projectID
+	} else {
+		matchedBy = firstNonEmptyTrimmed(match.MatchedBy, "new")
+		digest := sha256.Sum256([]byte(accountID + "\x00" + s.ID))
+		tab := fmt.Sprintf("rc-%x", digest[:16])
+		projectID = placeRCSessionProject(userID, s, rcPresence(s), placeProjects)
+		if projectID != "" && projectID != claudeSessionsFromClaudeCode {
+			tabKey = projectID + codeChatSideMarker + tab
+		} else {
+			tabKey = tab
+		}
+	}
+	updatedAt := parseRCSessionTime(s.UpdatedAt)
+	if updatedAt.IsZero() && entry != nil {
+		updatedAt = entry.updatedAt
+	}
+	return RCReconciledRow{
+		SessionID:        s.ID,
+		Title:            sanitizeRCTitle(s.Title),
+		Status:           s.Status,
+		WorkerStatus:     s.Worker,
+		ConnectionStatus: s.Connection,
+		UpdatedAt:        updatedAt,
+		Checkout:         s.Checkout,
+		TabKey:           tabKey,
+		MatchedBy:        matchedBy,
+		ProjectID:        projectID,
+		Source:           rcSourceClaudeCode,
+	}
 }
 
 func (m *rcDiscoveryManager) applyMatch(
@@ -518,6 +563,7 @@ func (m *rcDiscoveryManager) applyMatch(
 	userID, accountID string,
 	match rcMatch,
 	projects []rcProjectTarget,
+	placeProjects []claudePlaceProject,
 	part1Keys map[string]bool,
 	existingTabs map[string]ProductConversationRecord,
 ) (stateChanged bool, becameWaiting bool) {
@@ -558,9 +604,9 @@ func (m *rcDiscoveryManager) applyMatch(
 		persisted, hasPersisted := m.persisted[linkKey]
 		m.mu.Unlock()
 
-		if prev != nil && prev.projectID != "" {
+		if prev != nil && prev.projectID != "" && prev.projectID != claudeSessionsFromClaudeCode {
 			projectID, workspacePath = prev.projectID, prev.workspacePath
-		} else if hasPersisted && persisted.ProjectID != "" {
+		} else if hasPersisted && persisted.ProjectID != "" && persisted.ProjectID != claudeSessionsFromClaudeCode {
 			projectID = persisted.ProjectID
 			for _, proj := range projects {
 				if proj.projectID == projectID {
@@ -569,15 +615,23 @@ func (m *rcDiscoveryManager) applyMatch(
 				}
 			}
 		}
-		if projectID == "" || workspacePath == "" {
-			proj, ok := matchRCProjectForCheckout(s.Checkout, projects)
-			if !ok {
-				logOnChange("rc_unmatched|"+linkKey, "[CREW_TEAM] event=rc_session_unmatched account=%s session=%s reason=no_project", accountID, s.ID)
-				return false, false
+		if projectID == "" || (workspacePath == "" && projectID != claudeSessionsFromClaudeCode) {
+			placed := placeRCSessionProject(userID, s, match.State, placeProjects)
+			projectID = placed
+			if placed != claudeSessionsFromClaudeCode {
+				for _, proj := range projects {
+					if proj.projectID == placed {
+						workspacePath = proj.workspacePath
+						break
+					}
+				}
 			}
-			projectID, workspacePath = proj.projectID, proj.workspacePath
 		}
-		convKey = projectID + codeChatSideMarker + tab
+		if projectID == claudeSessionsFromClaudeCode {
+			convKey = tab
+		} else {
+			convKey = projectID + codeChatSideMarker + tab
+		}
 		effectiveMatchedBy = firstNonEmptyTrimmed(match.MatchedBy, "new")
 	}
 
@@ -589,7 +643,7 @@ func (m *rcDiscoveryManager) applyMatch(
 	title := sanitizeRCTitle(s.Title)
 
 	record, exists := existingTabs[convKey]
-	if !exists && !isPart1 && m.api.agentProfiles != nil {
+	if !exists && !isPart1 && workspacePath != "" && m.api.agentProfiles != nil {
 		workProfile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID)
 		if err != nil {
 			return false, false
@@ -614,11 +668,16 @@ func (m *rcDiscoveryManager) applyMatch(
 		// Refresh Mac shared purposes roster so if the owner later enables Team/Share, sharedChatOfThisMac recognizes the tab.
 		go m.api.refreshMacSharedPurposes(context.WithoutCancel(ctx), projectID)
 	}
-	if record.SessionID == "" && !isPart1 {
+	if record.SessionID == "" && !isPart1 && workspacePath != "" {
 		return false, false
 	}
 
 	logOnChange("rc_mgr_link|"+projectID+"|"+tab+"|"+s.ID, "[CREW_TEAM] event=rc_session_linked project=%s agent=%s session=%s matched_by=%s", projectID, tab, s.ID, effectiveMatchedBy)
+
+	updatedAt := parseRCSessionTime(s.UpdatedAt)
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
 
 	m.mu.Lock()
 	entry := m.links[linkKey]
@@ -653,7 +712,7 @@ func (m *rcDiscoveryManager) applyMatch(
 	entry.title = title
 	entry.checkout = s.Checkout
 	entry.state = match.State
-	entry.updatedAt = time.Now().UTC()
+	entry.updatedAt = updatedAt
 	if match.State == apicontract.SidebarMacStateWaiting {
 		if entry.waitingSince == nil {
 			now := time.Now().UTC()
@@ -736,6 +795,35 @@ func (m *rcDiscoveryManager) lookupByAWSession(awSessionID string) (*rcLinkEntry
 	return &copy, true
 }
 
+func (m *rcDiscoveryManager) isExternalTab(convKey string) bool {
+	if m == nil || strings.TrimSpace(convKey) == "" {
+		return false
+	}
+	m.mu.Lock()
+	e := m.byConvKey[convKey]
+	m.mu.Unlock()
+	return e != nil && e.isExternal
+}
+
+// RCReconciledRows returns a snapshot of userID's reconciled personal claude.ai
+// session rows (active, idle, and archived), marked source="claude_code" and
+// placed via placeClaudeSession (#8241).
+func (api *StreamingAPI) RCReconciledRows(userID string) []RCReconciledRow {
+	if api == nil || api.rcManager == nil || !featureflags.On(claudeAILinkFlag) {
+		return nil
+	}
+	uid := firstNonEmptyTrimmed(userID, GetDefaultUserID())
+	if uid == "" {
+		return nil
+	}
+	api.rcManager.mu.Lock()
+	rows := api.rcManager.reconciledByUser[uid]
+	out := make([]RCReconciledRow, len(rows))
+	copy(out, rows)
+	api.rcManager.mu.Unlock()
+	return out
+}
+
 func (m *rcDiscoveryManager) workContextFor(convKey string) *apicontract.SidebarWorkContext {
 	if m == nil || strings.TrimSpace(convKey) == "" {
 		return nil
@@ -746,7 +834,7 @@ func (m *rcDiscoveryManager) workContextFor(convKey string) *apicontract.Sidebar
 		m.mu.Unlock()
 		return nil
 	}
-	repo := normalizeRCRepoName(e.checkout.Repo)
+	repo := normalizeClaudeRepo(e.checkout.Repo)
 	if repo == "" {
 		repo = strings.TrimSpace(e.checkout.Repo)
 	}
@@ -779,7 +867,7 @@ func (m *rcDiscoveryManager) rcMetaFor(convKey string) (claudeSession, matchedBy
 	}
 	claudeSession = e.claudeSessionID
 	matchedBy = e.matchedBy
-	repo := normalizeRCRepoName(e.checkout.Repo)
+	repo := normalizeClaudeRepo(e.checkout.Repo)
 	if repo == "" {
 		repo = strings.TrimSpace(e.checkout.Repo)
 	}

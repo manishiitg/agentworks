@@ -57,6 +57,7 @@ export interface SidebarAgent {
   provider?: string;
   purpose?: string;
   session_id: string;
+  source?: string;
   tab_owner_id?: string;
   tab_owner_name?: string;
   team_new_in_team?: boolean;
