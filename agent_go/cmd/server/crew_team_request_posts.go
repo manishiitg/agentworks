@@ -27,7 +27,7 @@ func crewTeamRequestPosts(ctx context.Context, t crewTeam, viewer string) (map[s
 			return
 		}
 		asker, ok := agentTeamAskerRow(t, c.Endpoints[0])
-		if !ok || !visible(!asker.InTeam, asker.ID, asker.OwnerID) {
+		if !ok || !visible(asker.private(), asker.ID, asker.OwnerID) {
 			return
 		}
 		state, _ := agentTaskState(c, request, now)

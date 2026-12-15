@@ -161,7 +161,7 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	// other person's activity are returned by this owner-only endpoint.
 	waitPeople := []crewTeamAgentsPerson{{UserID: claims.UserID}}
 	for _, a := range current.Agents {
-		if current.On && a.InTeam && a.OwnerID == claims.UserID {
+		if current.On && a.pairedWithWholeTeam() && a.OwnerID == claims.UserID {
 			waitPeople[0].Agents = append(waitPeople[0].Agents, crewTeamAgent{ChatKey: a.ChatKey, InTeam: true})
 		}
 	}
@@ -186,7 +186,7 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 		}
 		if named, err := currentCrewTeamTerminalWithLookup(r.Context(), current, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, current) }, postLookup); err == nil {
 			_, waiting := waits[a.ChatKey]
-			label, _ := crewTeamTerminalState(named, nil, waiting && a.InTeam, "", true)
+			label, _ := crewTeamTerminalState(named, nil, waiting && a.pairedWithWholeTeam(), "", true)
 			// Menu only (#6242): a chat whose host app stays open is still listed Offline after 3 hours without a turn.
 			last, stale := crewOwnTerminalMenuStale(named, label, now)
 			if stale {

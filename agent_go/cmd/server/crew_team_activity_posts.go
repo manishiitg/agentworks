@@ -117,13 +117,12 @@ func writeCrewTeamActivityPostAs(ctx context.Context, project, person string, ac
 	agent, registered := team.Agents[actor.ID]
 	if !registered {
 		agent = actor
-		agent.InTeam = false
 	}
 	if agent.OwnerID != person || agent.ChatKey == "" {
 		return empty, fmt.Errorf("Post activity from your own agent in this project")
 	}
-	private := !registered || !agent.InTeam
-	if actor.InTeam && private {
+	private := !registered || agent.private()
+	if !actor.private() && private {
 		return empty, fmt.Errorf("The agent is no longer shared with the team. Try again from its own chat")
 	}
 
@@ -241,7 +240,7 @@ func (api *StreamingAPI) handleCrewTeamActivityPosts(w http.ResponseWriter, r *h
 	// Resolve a current admitted registry identity, not an address alias or a
 	// chosen display name. A person cannot post as another person's agent.
 	actor, err := api.crewTeamActivityActorForRequest(r, team, claims.UserID, body.AgentID, body.ChatKey, body.Agent)
-	if err != nil || body.SharedAsk && !actor.InTeam {
+	if err != nil || body.SharedAsk && actor.private() {
 		externalError(w, 403, "activity_forbidden", "Post activity from your own agent in this project")
 		return
 	}

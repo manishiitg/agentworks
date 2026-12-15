@@ -678,7 +678,7 @@ func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string
 		own := person == viewer
 		if !own {
 			registered, ok := team.Agents[agent.ID]
-			if !team.On || !ok || !registered.InTeam || registered.OwnerID != person || registered.ChatKey != agent.ChatKey || !team.member(person) {
+			if !team.On || !ok || !team.withProjectRecord(registered).canRead(viewer) || registered.OwnerID != person || registered.ChatKey != agent.ChatKey || !team.member(person) {
 				return nil
 			}
 		}
@@ -741,7 +741,7 @@ func desktopCrewTeamWorkContextsForTeam(ctx context.Context, owner, localProject
 		}
 		inTeam := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == userID && agent.Tab == tab && agent.InTeam {
+			if agent.OwnerID == userID && agent.Tab == tab && agent.pairedWithWholeTeam() {
 				inTeam = true
 				break
 			}

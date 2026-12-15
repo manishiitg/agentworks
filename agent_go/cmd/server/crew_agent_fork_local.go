@@ -163,7 +163,7 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/accept"+query, nil, &prepared); err != nil {
 		return nil, err
 	}
-	if prepared.Copy.ID != offer.CopyAgentID || prepared.Copy.OwnerID != connection.User.ID || prepared.Copy.InTeam {
+	if prepared.Copy.ID != offer.CopyAgentID || prepared.Copy.OwnerID != connection.User.ID || !prepared.Copy.private() {
 		return nil, fmt.Errorf("the private copy identity changed")
 	}
 	var payload crewAgentForkPayload

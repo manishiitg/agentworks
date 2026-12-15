@@ -60,7 +60,7 @@ func checkCrewTeamRegistries(out io.Writer) error {
 			}
 			bindings[binding] = true
 			chats[chat] = true
-			if a.InTeam {
+			if a.pairedWithWholeTeam() {
 				shared++
 			}
 			if !a.Rule.empty() {

@@ -400,7 +400,7 @@ func (api *StreamingAPI) macSharedAgentCall(w http.ResponseWriter, r *http.Reque
 	if action == "ask" && !IsLocalMode() {
 		if team, e := readCrewTeam(projectID); e == nil && crewTeamAgentsVisible(team, claims.UserID) && claims.UserID != owner {
 			registered, ok := team.registeredAgent(owner, tab)
-			if !ok || !registered.InTeam {
+			if !ok || !team.withProjectRecord(registered).canBeAsked(claims.UserID) {
 				externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the team.")
 				return true
 			}

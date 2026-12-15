@@ -71,7 +71,7 @@ func projectTeamAgents(ctx context.Context, project string) map[string]projectAg
 		if !strings.HasPrefix(a.ChatKey, project+codeChatSideMarker) {
 			continue
 		}
-		if onlineAgentInTeam(project, a.OwnerID, a.ChatKey, a.InTeam, true) {
+		if onlineAgentInTeam(project, a.OwnerID, a.ChatKey, a.pairedWithWholeTeam(), true) {
 			seen[a.ChatKey]++
 		}
 	}
@@ -95,7 +95,7 @@ func projectTeamAgentFor(ctx context.Context, t crewTeam, project, key string) (
 	var reg crewTeamRegisteredAgent
 	found := 0
 	for _, a := range t.Agents {
-		if a.ChatKey == key && a.InTeam {
+		if a.ChatKey == key && a.pairedWithWholeTeam() {
 			reg = a
 			found++
 		}

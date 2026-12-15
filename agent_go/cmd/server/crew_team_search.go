@@ -1022,7 +1022,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 		for _, a := range p.Agents {
 			rRow, inReach := reachByID[a.ID]
 			reg, hasReg := t.Agents[a.ID]
-			if !ownPerson && (!a.InTeam || !inReach) {
+			if !ownPerson && (!a.canRead(p.UserID, viewer) || !inReach) {
 				continue
 			}
 

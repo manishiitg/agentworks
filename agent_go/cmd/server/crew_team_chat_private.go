@@ -26,7 +26,7 @@ func crewChatPrivateLine(person string) string {
 // anyChatLimit: some agent in this Team is Private, so a relay or session read must check whose chat it is.
 func (t crewTeam) anyChatLimit() bool {
 	for _, a := range t.Agents {
-		if !a.InTeam {
+		if !a.pairedWithWholeTeam() {
 			return true
 		}
 	}

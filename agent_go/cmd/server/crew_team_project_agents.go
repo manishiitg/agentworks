@@ -375,7 +375,7 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 		}
 		inTeam := t.agentInTeam(member, record.ConversationKey)
 		if canon, hasCanon := crewTeamProjectRecordAgent(project, maker, record.ConversationKey); hasCanon {
-			inTeam = canon.InTeam // the project's own record decides (#4940)
+			inTeam = canon.pairedWithWholeTeam() // the project's own record decides (#4940)
 		}
 		out = append(out, crewTeamAgent{Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: inTeam, Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel, forkedFrom: crewTeamParentTab(project, defaultKey, identity.ForkedFrom), worker: identity.workerOn()})
 	}

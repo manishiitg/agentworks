@@ -152,7 +152,7 @@ func crewAgentForkCopyMatches(offer crewAgentFork, person string, copy crewTeamR
 	memberMacKey := crewMacTabRow(offer.Project, crewMacTeamTab{Person: person, Tab: expectedTab}).ConversationKey
 	return copy.ID != offer.Agent.ID &&
 		copy.OwnerID == person &&
-		!copy.InTeam &&
+		copy.private() &&
 		copy.Tab == expectedTab &&
 		copy.ChatKey != offer.Agent.ChatKey &&
 		(copy.ChatKey == expectedKey || copy.ChatKey == memberMacKey)

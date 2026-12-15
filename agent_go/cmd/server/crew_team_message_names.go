@@ -28,7 +28,7 @@ func crewTeamMessageAgent(ctx context.Context, project, caller, requested string
 	labels := crewTeamPersonLabels(t)
 	for _, p := range teamAgentsByPerson(ctx, t, caller) {
 		for _, a := range p.Agents {
-			if !a.InTeam {
+			if !a.canBeAsked(p.UserID, caller) && p.UserID != caller {
 				continue
 			}
 			person := firstNonEmptyTrimmed(labels[p.UserID], p.Name)

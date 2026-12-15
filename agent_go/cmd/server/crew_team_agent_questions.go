@@ -98,7 +98,7 @@ func crewTeamQuestionsOnlyAdmits(userID string, target triggerTarget, message st
 		return nil
 	}
 	a := t.withProjectRecord(t.Agents[id])
-	if !a.Rule.QuestionsOnly || userID == "" || userID == a.OwnerID || userID == crewTeamProjectMaker(a.OwnerID) || a.pairedWith(userID) {
+	if !a.Rule.QuestionsOnly || userID == "" || userID == a.OwnerID || userID == crewTeamProjectMaker(a.OwnerID) || a.canRead(userID) {
 		return nil
 	}
 	if crewTeamQuestionMatches(a.Examples, message) {

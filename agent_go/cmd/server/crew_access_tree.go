@@ -150,7 +150,7 @@ func crewAccessTreeLines(f crewAccessFacts) []crewAccessLine {
 		names = append(names, name)
 		for _, agent := range person.Agents {
 			// Activity must never reveal an Only me agent.
-			if f.SuppressLive || !agent.InTeam || (agent.Activity != "running" && agent.Activity != "waiting") {
+			if f.SuppressLive || agent.private() || (agent.Activity != "running" && agent.Activity != "waiting") {
 				continue
 			}
 			detail := "Working"

@@ -166,7 +166,7 @@ func crewTeamPeopleFor(t crewTeam, people []crewTeamAgentsPerson, viewer string,
 		onMac := crewTeamAgentOnMac(t, p.UserID)
 		working, waiting, answers := false, false, false
 		for _, a := range p.Agents {
-			if !a.InTeam {
+			if !a.pairedWithWholeTeam() {
 				continue
 			}
 			working = working || a.Activity == "running"

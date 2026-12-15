@@ -23,7 +23,7 @@ func crewTeamMessageAdmits(t crewTeam, a crewTeamRegisteredAgent, viewer, via st
 		return nil
 	}
 	a = t.withProjectRecord(a)
-	if a.askableBy(viewer) {
+	if a.canBeAsked(viewer) {
 		logOnChange("team_message|"+t.ProjectID+"|"+a.ID+"|"+viewer, "[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=%t outcome=allowed", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience(), a.Shared)
 		return nil
 	}

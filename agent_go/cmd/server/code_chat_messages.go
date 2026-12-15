@@ -142,8 +142,12 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 					continue // an online project's agents live in that project; teammates reach them by address
 				}
 				admittedKeys := map[string]string{}
+				// Listed to the caller: agents they may ask, and their own that aren't Private (#8197).
+				listed := func(agent crewTeamAgent) bool {
+					return agent.canBeAsked(person.UserID, userID) || person.UserID == userID && !agent.private()
+				}
 				for _, agent := range person.Agents {
-					if agent.InTeam {
+					if listed(agent) {
 						admittedKeys[agent.Tab] = crewTeamNativeChatKey(manifest.ID, person.UserID, agent)
 					}
 				}
@@ -151,7 +155,7 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 					if person.UserID == userID && agent.ChatKey == project.Self.Key {
 						project.Self.TeamAgentID = agent.ID
 					}
-					if !agent.InTeam {
+					if !listed(agent) {
 						continue
 					}
 					// Resolve parent only among agents admitted to this caller so Only-me parents never leak.

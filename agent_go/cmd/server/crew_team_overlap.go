@@ -721,7 +721,7 @@ func desktopCrewTeamWorkFilesForTeam(ctx context.Context, team crewTeam, userID,
 		}
 		inTeam := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == userID && agent.Tab == tab && agent.InTeam {
+			if agent.OwnerID == userID && agent.Tab == tab && agent.pairedWithWholeTeam() {
 				inTeam = true
 				break
 			}
@@ -771,7 +771,7 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 		for _, agent := range person.Agents {
 			if !own {
 				registered, ok := team.Agents[agent.ID]
-				if !ok || !registered.InTeam || registered.OwnerID != person.UserID || registered.ChatKey != agent.ChatKey {
+				if !ok || !team.withProjectRecord(registered).canRead(viewer) || registered.OwnerID != person.UserID || registered.ChatKey != agent.ChatKey {
 					continue
 				}
 			}

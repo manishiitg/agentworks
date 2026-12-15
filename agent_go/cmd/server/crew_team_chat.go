@@ -373,7 +373,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 				if _, err := writeCrewTeamActivityPostAs(ctx, project, caller.UserID, actor, "finding", externalArg(args, "line"), "", name); err != nil {
 					return "", fmt.Errorf("Could not save activity. Use one short line from your own agent in this project.")
 				}
-				if !actor.InTeam {
+				if actor.private() {
 					return "Saved. Only you see it, because this agent isn't shared with the team.", nil
 				}
 				return "Posted to the Team as a finding from " + name + ".", nil

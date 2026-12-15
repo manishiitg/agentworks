@@ -42,7 +42,7 @@ type crewTeamAgent struct {
 	PlaceLabel  string `json:"place_label,omitempty"`
 	PlaceTone   string `json:"place_tone,omitempty"`
 	PlaceServer bool   `json:"place_server,omitempty"`
-	// InTeam: everyone in the Team sees it (its maker chose In team); false only on the viewer's own Only me agents.
+	// InTeam: Pair with the Whole Team (read it with pairedWithWholeTeam; private, canRead and canBeAsked also use people/shared).
 	InTeam bool `json:"in_team"`
 	// Activity is "running" while a turn is going in it, "waiting" while it waits for its person (crew_team_activity.go),
 	// "" otherwise.
@@ -50,7 +50,10 @@ type crewTeamAgent struct {
 	waitingSince time.Time
 	lastWorkedAt time.Time
 	// Address is how another agent messages it (send_message target), written here so no screen builds it.
-	Address    string `json:"address,omitempty"`
+	Address string `json:"address,omitempty"`
+	// people and shared: its saved Pair (chosen people) and Share, for private / canRead / canBeAsked (#8197).
+	people     []string
+	shared     bool
 	forkedFrom string
 	worker     bool
 }
@@ -296,7 +299,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		var missing []crewTeamRegisteredAgent
 		for _, a := range t.Agents {
-			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.Shared || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
+			if a.OwnerID == out[i].UserID && !seen[a.ID] && (!a.private() || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
 				missing = append(missing, a)
 				if !useSharedLookup && a.Kind == "terminal" {
 					preloadTerminals = append(preloadTerminals, a)
@@ -311,7 +314,8 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	}
 	for i := range out {
 		for _, a := range missingByPerson[i] {
-			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place, InTeam: a.InTeam}
+			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place}
+			row.withSharing(t.withProjectRecord(a))
 			if a.Kind == "terminal" {
 				terminalCount++
 				named, bindingErr := currentCrewTeamTerminalWithLookup(ctx, t, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, t) }, termLookup)
@@ -360,14 +364,14 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 					agent.lastWorkedAt = terminal.named.Attachment.ActivityAt
 				}
 				wait, waiting := waits[agent.ChatKey]
-				agent.StatusLabel, agent.Activity = crewTeamTerminalState(terminal.named, terminal.err, waiting && agent.InTeam && crewTeamLiveActivity("waiting", wait.Since, out[i].UserID == caller, now) == "waiting", out[i].Name, out[i].UserID == caller)
+				agent.StatusLabel, agent.Activity = crewTeamTerminalState(terminal.named, terminal.err, waiting && agent.pairedWithWholeTeam() && crewTeamLiveActivity("waiting", wait.Since, out[i].UserID == caller, now) == "waiting", out[i].Name, out[i].UserID == caller)
 				if agent.Activity == "waiting" {
 					agent.waitingSince = wait.Since
 				}
 				crewTeamPresenceNote(t.ProjectID, out[i].UserID, out[i].UserID == caller, *agent)
 				continue
 			}
-			if wait, ok := waits[agent.ChatKey]; ok && agent.InTeam && agent.Activity == "" {
+			if wait, ok := waits[agent.ChatKey]; ok && agent.pairedWithWholeTeam() && agent.Activity == "" {
 				agent.Activity, agent.waitingSince = "waiting", wait.Since
 				agent.StatusLabel = "Waiting for a teammate's reply"
 				if name := ownerOf[wait.On]; name != "" && name != out[i].Name {
@@ -388,7 +392,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				if t.chatInvite(a.ID, caller, pairNow) {
 					return false
 				}
-				return !a.InTeam
+				return !a.canBeAsked(out[i].UserID, caller)
 			})
 		}
 	}

@@ -287,7 +287,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	}
 	registered := team.Agents[id]
 	// The visibility the person gets by default (#8077): a new row is in the Team unless they made it private.
-	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s outcome=%s new=%t in_team=%t team_on=%t", project, id, named.Attachment.SessionID, outcome, newJoin, registered.InTeam, team.On)
+	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s outcome=%s new=%t in_team=%t team_on=%t", project, id, named.Attachment.SessionID, outcome, newJoin, registered.pairedWithWholeTeam(), team.On)
 	go pushCrewTeamRecordChanged(team)
 	if action == "join" && newJoin {
 		go api.crewTeamNativeJoinSetup(r.Context(), claims, team, named.ID)

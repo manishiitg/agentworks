@@ -110,9 +110,9 @@ func crewTeamReachRow(t crewTeam, viewer string, row crewTeamRegisteredAgent) bo
 		}
 		// The project's own record decides (#4940, #6102): active Team membership (above) AND its rule.
 		row = t.withProjectRecord(row)
-		return row.askableBy(viewer)
+		return row.canBeAsked(viewer)
 	}
-	return crewTeamReachOpen(t, viewer) && row.askableBy(viewer) && row.OwnerID != "" && row.OwnerID != viewer && crewTeamMemberCurrent(t, row.OwnerID)
+	return crewTeamReachOpen(t, viewer) && row.canBeAsked(viewer) && row.OwnerID != "" && row.OwnerID != viewer && crewTeamMemberCurrent(t, row.OwnerID)
 }
 
 // crewTeamReachableIn is one Team's reachable agents for the viewer.

@@ -42,7 +42,7 @@ func crewWizardAgents(ctx context.Context, t crewTeam) []crewWizardAgent {
 	for _, a := range crewTeamSoloAgents(ctx, t, crewTabSetupSource{}, defaultKey) {
 		inTeam := crewTeamDefaultInTeam(nil)
 		if saved, ok := t.registeredAgent(t.OwnerID, a.WatchKey); ok {
-			inTeam = saved.InTeam
+			inTeam = saved.pairedWithWholeTeam()
 		}
 		out = append(out, crewWizardAgent{Key: a.Key, Name: a.Name, InTeam: inTeam, IsDefault: a.Tab == macDefaultTab || crewTeamDefaultAgentWithKey(t, t.OwnerID, a.WatchKey, defaultKey)})
 	}
