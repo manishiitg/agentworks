@@ -16,7 +16,7 @@ const {
   installSignalShutdown,
   spawnServer,
 } = require('./lib');
-const { localPorts, vaultState, vaultEnv, startVault, AGENT_PORT, WORKSPACE_PORT } = require('./lib/vault');
+const { localPorts, vaultState, vaultEnv, startVaultWithRetry, AGENT_PORT, WORKSPACE_PORT } = require('./lib/vault');
 
 // Keep the historical data path while presenting the AgentWorks name to macOS.
 // Changing userData would make existing installs appear empty after the rename.
@@ -1239,21 +1239,35 @@ async function spawnVault(userDataPath, ports) {
   }
   const resolvedPorts = ports || await planLocalPorts();
   const state = vaultState(process.env.AGENTWORKS_STATE_ROOT || path.join(userDataPath, 'state'));
-  const env = vaultEnv({
-    inherited: process.env, port: resolvedPorts.vault, agentPort: resolvedPorts.agent, stateDir: state.dir, tokenFile: state.tokenFile,
-    docsDir: process.env.RUNLOOP_DOCS_DIR || path.join(userDataPath, 'workspace-docs'),
-  });
+  const docsDir = process.env.RUNLOOP_DOCS_DIR || path.join(userDataPath, 'workspace-docs');
+  const vaultLog = createBoundedLogWriter(path.join(userDataPath, 'logs', 'vault.log'));
   let started = null;
-  started = await startVault({
-    bin, env, log: createBoundedLogWriter(path.join(userDataPath, 'logs', 'vault.log')),
+  const result = await startVaultWithRetry({
+    bin,
+    port: resolvedPorts.vault,
+    takenPorts: [resolvedPorts.agent, resolvedPorts.workspace].filter(Boolean),
+    buildEnv: (vaultPort) => vaultEnv({
+      inherited: process.env, port: vaultPort, agentPort: resolvedPorts.agent, stateDir: state.dir, tokenFile: state.tokenFile,
+      docsDir,
+    }),
+    log: vaultLog,
     onExit: (code, signal) => handleLocalServerExit('vault', started, code, signal),
+    onPortRetry: ({ from, to, attempt }) => {
+      diagLog(`[VAULT] event=port_retry from=${from} to=${to} attempt=${attempt} reason=address_already_in_use`);
+    },
   });
+  started = result.child;
   if (appQuitting) {
     try { started.kill('SIGTERM'); } catch (_) {}
     return;
   }
+  resolvedPorts.vault = result.port;
+  if (result.retried) {
+    const settings = loadSettings();
+    saveSettings({ ...settings, localPorts: { ...(settings.localPorts || {}), agent: resolvedPorts.agent, vault: result.port } });
+  }
   vaultProcess = started;
-  dynamicVaultPort = resolvedPorts.vault;
+  dynamicVaultPort = result.port;
   vaultTokenFile = state.tokenFile;
   console.log(`[main] Vault ready on port: ${dynamicVaultPort}`);
 }
@@ -2114,6 +2128,8 @@ function startNotifications() {
 }
 
 function showErrorAndExit(message) {
+  const summary = String(message || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  diagLog(`[MAIN] event=startup_failed reason=${summary}`);
   dialog.showMessageBoxSync({
     type: 'error',
     title: 'AgentWorks',

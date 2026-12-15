@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 
-const { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs, windowsSystemTool } = require('./vault');
+const { localPorts, freePort, vaultState, vaultEnv, startVault, startVaultWithRetry, parseWindowsUserSID, windowsIcaclsArgs, windowsSystemTool } = require('./vault');
 const { createBoundedLogWriter } = require('./boundedLog');
 
 function listenOn(port) {
@@ -178,6 +178,76 @@ test('startVault spawns Vault once without GATEWAY_BOOTSTRAP_ONLY, waits for /he
       /ENOENT/,
     );
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('startVaultWithRetry moves to the next free port when another socket grabs the probed port (#8182)', { skip: process.platform === 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awvault-retry-'));
+  const base = await findFreePortBlock(48300, 4);
+  const blocker = await listenOn(base);
+  blocker.on('connection', (sock) => sock.destroy());
+  try {
+    const script = path.join(dir, 'bind-vault.js');
+    const bin = path.join(dir, 'bind-vault.sh');
+    fs.writeFileSync(script, `
+      const http = require('http');
+      const port = Number(process.env.GATEWAY_PORT);
+      const srv = http.createServer((req, res) => {
+        res.statusCode = req.url === '/healthz' ? 200 : 404;
+        res.end();
+      });
+      srv.on('error', (err) => {
+        console.error('gateway: listen tcp 127.0.0.1:' + port + ': bind: address already in use (' + err.code + ')');
+        process.exit(1);
+      });
+      srv.listen(port, '127.0.0.1', () => console.log('gateway: listening on 127.0.0.1:' + port));
+      process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+    `);
+    fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
+    const logFile = path.join(dir, 'vault.log');
+    const fileLog = createBoundedLogWriter(logFile);
+
+    // Single attempt tags the bind collision as EADDRINUSE so the retry loop can recover.
+    let singleOnExit = false;
+    await assert.rejects(
+      startVault({
+        bin,
+        env: { ...process.env, GATEWAY_PORT: String(base) },
+        log: fileLog,
+        pollMs: 20,
+        readyTimeoutMs: 5000,
+        onExit: () => { singleOnExit = true; },
+      }),
+      (err) => err && err.code === 'EADDRINUSE',
+    );
+    assert.equal(singleOnExit, false);
+
+    // Retry skips the taken sibling port (base + 1) and lands cleanly on base + 2.
+    const retries = [];
+    let retryOnExit = false;
+    const result = await startVaultWithRetry({
+      bin,
+      port: base,
+      takenPorts: [base + 1],
+      buildEnv: (p) => ({ ...process.env, GATEWAY_PORT: String(p) }),
+      log: fileLog,
+      pollMs: 20,
+      readyTimeoutMs: 5000,
+      onExit: () => { retryOnExit = true; },
+      onPortRetry: (info) => retries.push(info),
+    });
+    assert.equal(result.retried, true);
+    assert.equal(result.port, base + 2);
+    assert.deepEqual(retries, [{ from: base, to: base + 2, attempt: 1 }]);
+    assert.equal(retryOnExit, false);
+
+    const exited = new Promise((r) => result.child.on('exit', r));
+    result.child.kill('SIGTERM');
+    await exited;
+    assert.equal(retryOnExit, true);
+  } finally {
+    await closeServer(blocker);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
