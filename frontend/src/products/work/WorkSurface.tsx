@@ -1650,6 +1650,15 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     const local: FolderProject[] = sessions.filter(item => item.product === 'work' && !item.shared && !item.connectionId)
       .map(item => ({ id: item.id, name: item.title, folder: item.folder, place: startPlace }))
     const localIds = new Set(local.map(project => project.id))
+    // A local project's linked copies (online or on a machine) are the places it can run besides this Mac.
+    for (const server of inventoryCurrent ? startServers : []) {
+      const list = inventory[server.id]
+      if (!server.online || list?.status !== 'connected') continue
+      for (const item of list.projects) {
+        const home = item.kind === 'crew' && item.listed_in ? local.find(project => project.id === item.listed_in) : undefined
+        if (home) home.copies = [...(home.copies || []), { connection: server.id, id: item.id }]
+      }
+    }
     const remote = (inventoryCurrent ? startServers : []).flatMap(server => {
       const list = inventory[server.id]
       if (!server.online || list?.status !== 'connected') return []
