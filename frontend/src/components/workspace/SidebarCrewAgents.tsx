@@ -67,8 +67,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const connectionId = loaded?.connectionId
   // A shared server agent is a normal agent (owner, 13 Dec): your own stays in your list with the Team mark; a
   // teammate's read-only row gives way to its shared row, which lets you chat with it.
-  const markShared = <T extends { key?: string; inTeam?: boolean; teamShare?: { inTeam: boolean } }>(agent: T): T =>
-    agent.key && sharedKeys?.has(agent.key) ? { ...agent, inTeam: true, teamShare: { inTeam: true } } : agent
+  // Its icons still come only from the server's own Pair/Share state (teamShare), never from being listed here (#8197).
+  const markShared = <T extends { key?: string; inTeam?: boolean }>(agent: T): T =>
+    agent.key && sharedKeys?.has(agent.key) ? { ...agent, inTeam: true } : agent
   const rawAgents = (loaded ? loaded.agents : (crew.projectId === projectId ? crew.agents : []))
     .filter(agent => !agent.ownerId || !agent.key || !sharedKeys?.has(agent.key)).map(markShared)
   const closedSource = (loaded ? loaded.closed : (crew.projectId === projectId ? (crew.closed || []) : []))
