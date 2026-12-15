@@ -1020,7 +1020,7 @@ it('keeps your shared agent in the list and lets a teammate row give way to the 
  } finally {await act(async () => root.unmount())}
 })
 
-it('shows Pick on live paired teammate rows and hides Pick on view-only or offline teammate rows', async () => {
+it('shows Pick for live pairs only and keeps ask-only agents out of paired chats', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  const pickingSession = (id: string) => ({
   session_id: id,
@@ -1043,7 +1043,7 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
   'crew:team:live': { id: 'a-live', can_pair_write: true, pair: { joined: true } },
   'crew:team:off': { id: 'a-off', can_pair_write: true },
   'crew:team:view': { id: 'a-view', chat_invited: true },
-  // A Team agent takes teammates' messages without a Pair (#7998): a plain row, no "Join".
+  // Sharing alone gives access to the card, not the chat in the sidebar (#8444).
   'crew:team:team': { id: 'a-team', can_pair_write: false, shared: true, can_message: true },
  }
  try {
@@ -1061,8 +1061,7 @@ it('shows Pick on live paired teammate rows and hides Pick on view-only or offli
   expect(rowText('Live Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeTruthy()
   expect(rowText('Offline Pair')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
   expect(rowText('View Only')?.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
-  expect(rowText('Team Agent')).toBeDefined()
-  expect(rowText('Team Agent')!.textContent).not.toContain('Join')
+  expect(rowText('Team Agent')).toBeUndefined()
  } finally {
   f.team = {}
   f.teamAgentsByKey = {}
