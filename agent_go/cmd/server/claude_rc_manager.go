@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
@@ -701,8 +702,18 @@ func (m *rcDiscoveryManager) applyMatch(
 		if existingID, idErr := store.agentIdentity(ctx, userID, crewProfileID, convKey); idErr != nil || strings.TrimSpace(existingID.Name) == "" {
 			_, _ = store.setAgentIdentity(ctx, userID, crewProfileID, convKey, &title, nil, "rc discovery")
 		}
+		// Default rc-* tabs to claude-code so they show Claude rather than inheriting a non-Claude project default.
+		ensureRCTabClaudeModel(ctx, store, userID, convKey, accountID, &workProfile)
 		// Refresh Mac shared purposes roster so if the owner later enables Team/Share, sharedChatOfThisMac recognizes the tab.
 		go m.api.refreshMacSharedPurposes(context.WithoutCancel(ctx), projectID)
+	} else if exists && !isPart1 && strings.HasPrefix(tab, "rc-") && workspacePath != "" && m.api.agentProfiles != nil {
+		// Backfill earlier rc-* tabs that were created before claude-code was saved on the tab (never overwrites a chosen model).
+		store := defaultProductConversationRegistryStore()
+		if existingID, idErr := store.agentIdentity(ctx, userID, crewProfileID, convKey); idErr == nil && strings.TrimSpace(existingID.Engine) == "" {
+			if workProfile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID); err == nil {
+				ensureRCTabClaudeModel(ctx, store, userID, convKey, accountID, &workProfile)
+			}
+		}
 	}
 	if record.SessionID == "" && !isPart1 && workspacePath != "" {
 		return false, false
@@ -852,6 +863,36 @@ func sanitizeRCTitle(raw string) string {
 		clean = string(runes[:61]) + "..."
 	}
 	return clean
+}
+
+// ensureRCTabClaudeModel saves claude-code on an external rc-* tab when it has no saved model yet,
+// so From Claude Code chats display Claude instead of inheriting a project's non-Claude default (#8241).
+// Never overwrites a model the person already chose for the tab.
+func ensureRCTabClaudeModel(ctx context.Context, store productConversationRegistryStore, userID, convKey, accountID string, workProfile *agentprofiles.Profile) {
+	if strings.TrimSpace(convKey) == "" {
+		return
+	}
+	if existingID, err := store.agentIdentity(ctx, userID, crewProfileID, convKey); err == nil && strings.TrimSpace(existingID.Engine) != "" {
+		return
+	}
+	engine, model := "claude-code", ""
+	if workProfile != nil {
+		for _, option := range workProfile.Runtime.ProviderOptions {
+			if strings.EqualFold(option.Provider, "claude-code") {
+				engine, model = option.ID, option.ModelID
+				break
+			}
+		}
+	}
+	if model == "" {
+		q := QueryRequest{Provider: "claude-code", ConnectionID: accountID}
+		if constrainProductChatModel(ctx, &q) == nil {
+			model = strings.TrimSpace(q.ModelID)
+		}
+	}
+	if model != "" {
+		_, _ = store.setAgentModel(ctx, userID, crewProfileID, convKey, engine, model, "", accountID, "rc discovery")
+	}
 }
 
 // retireMovedRow removes the row a session had before Add to project moved it, so it never shows twice. A row
