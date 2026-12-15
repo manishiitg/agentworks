@@ -222,6 +222,8 @@ type ReplyWaitConfig struct {
 	MentionsOnly     bool            `json:"mentions_only,omitempty"`
 	ReactionsAllowed *bool           `json:"reactions_allowed,omitempty"`
 	CustomRule       string          `json:"custom_rule,omitempty"`
+	FilterRule       string          `json:"filter_rule,omitempty"`
+	AgentTag         bool            `json:"agent_tag,omitempty"`
 }
 
 // HeldReplyDraftStatus tracks the lifecycle of an outbound reply held by the send gate (#6961).

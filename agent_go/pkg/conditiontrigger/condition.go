@@ -151,11 +151,11 @@ type GitHubPR struct {
 type SlackThread struct {
 	ChatKey   string `json:"chat_key,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
-	Server    string `json:"server"`          // the personal Slack connection's bridge name, as the send used it
-	Tool      string `json:"tool,omitempty"`  // the send's tool name; the read tool keeps its prefix
-	ChannelID string `json:"channel_id"`      // where the message went (a D… channel for a direct message)
-	ThreadTS  string `json:"thread_ts"`       // the thread to read: the sent message, or the thread it replied in
-	SentTS    string `json:"sent_ts"`         // the sent message itself; only later messages count
+	Server    string `json:"server"`            // the personal Slack connection's bridge name, as the send used it
+	Tool      string `json:"tool,omitempty"`    // the send's tool name; the read tool keeps its prefix
+	ChannelID string `json:"channel_id"`        // where the message went (a D… channel for a direct message)
+	ThreadTS  string `json:"thread_ts"`         // the thread to read: the sent message, or the thread it replied in
+	SentTS    string `json:"sent_ts"`           // the sent message itself; only later messages count
 	Link      string `json:"link,omitempty"`    // Slack's link to the sent message
 	Label     string `json:"label,omitempty"`   // "#channel" or "a direct message", for the chat
 	Preview   string `json:"preview,omitempty"` // short single-line excerpt of the sent message (#5802)
@@ -245,6 +245,8 @@ type ReplyWait struct {
 	MentionsOnly     bool   `json:"mentions_only,omitempty"`
 	ReactionsAllowed *bool  `json:"reactions_allowed,omitempty"`
 	CustomRule       string `json:"custom_rule,omitempty"`
+	FilterRule       string `json:"filter_rule,omitempty"`
+	AgentTag         bool   `json:"agent_tag,omitempty"`
 }
 
 // EffectiveReplyMode resolves the active reply policy mode, keeping full backward
@@ -408,6 +410,9 @@ func (c Config) Validate() error {
 		}
 		if len([]rune(w.CustomRule)) > 400 || strings.ContainsRune(w.CustomRule, '\x00') {
 			return errors.New("custom_rule can be at most 400 characters")
+		}
+		if len([]rune(w.FilterRule)) > 400 || strings.ContainsRune(w.FilterRule, '\x00') {
+			return errors.New("filter_rule can be at most 400 characters")
 		}
 		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {
 			return errors.New("a reply wait checks on a schedule and sends to one existing project chat")

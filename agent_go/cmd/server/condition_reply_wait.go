@@ -27,6 +27,7 @@ const (
 	replyWaitReplyBytes           = 600
 	replyWaitPayloadBytes         = 7000
 	replyWaitMaxSeenIDs           = 500
+	replyWaitMaxActiveThreads     = 100
 )
 
 // replyWaitState is persisted in the Watcher engine between checks.
@@ -40,6 +41,8 @@ type replyWaitState struct {
 	Delivered int      `json:"delivered"`
 	// Addressed are the people the original item was for, captured on the first read so later incremental reads retain them.
 	Addressed []string `json:"addressed,omitempty"`
+	// ActiveThreads tracks thread timestamps this Smart Watcher already participated in so follow-ups wake directly (#8433).
+	ActiveThreads []string `json:"active_threads,omitempty"`
 }
 
 // replyItem is one normalized reply or response read from an external app's JSON API.
@@ -77,6 +80,8 @@ type replyWaitSpec struct {
 	ReplyRule       string
 	ExpiredNote     string
 	ExtraPayload    map[string]interface{} // source-specific fields included in reply and expiry payloads
+	// TrackActiveThreads records delivered threads into replyWaitState.ActiveThreads for Smart Watcher follow-ups (#8433).
+	TrackActiveThreads bool
 	// FilterFn optionally drops incoming items before waking the LLM, returning a non-empty skip reason (#6961).
 	FilterFn func(ownerUID, role string, item replyItem) string
 }
@@ -320,6 +325,13 @@ func replyWaitPoll(
 		res.Roles = map[string]int{}
 		for _, r := range replies {
 			res.Roles[r["role"].(string)]++
+			if spec.TrackActiveThreads {
+				threadTS, _ := r["thread_ts"].(string)
+				if threadTS == "" {
+					threadTS, _ = r[idField].(string)
+				}
+				state.ActiveThreads = appendActiveThread(state.ActiveThreads, threadTS)
+			}
 		}
 	}
 
@@ -395,6 +407,7 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 	w.SinceTS = strings.TrimSpace(w.SinceTS)
 	w.ReplyMode = strings.ToLower(strings.TrimSpace(w.ReplyMode))
 	w.CustomRule = strings.TrimSpace(w.CustomRule)
+	w.FilterRule = strings.TrimSpace(w.FilterRule)
 	if !conditiontrigger.ValidReplyMode(w.ReplyMode) {
 		return errors.New("reply_mode must be observe, draft, safe or full")
 	}

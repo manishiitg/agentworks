@@ -49,15 +49,17 @@ func slackToolBase(tool string) (prefix, base string) {
 }
 
 type slackMsg struct {
-	Name        string `json:"name"`
-	UID         string `json:"uid,omitempty"`
-	Time        string `json:"time,omitempty"`
-	TS          string `json:"ts"`
-	ThreadTS    string `json:"thread_ts,omitempty"`
-	LatestReply string `json:"latest_reply,omitempty"`
-	ParentText  string `json:"-"`
-	Text        string `json:"text"`
-	IsBot       bool   `json:"bot,omitempty"`
+	Name          string `json:"name"`
+	UID           string `json:"uid,omitempty"`
+	Time          string `json:"time,omitempty"`
+	TS            string `json:"ts"`
+	ThreadTS      string `json:"thread_ts,omitempty"`
+	LatestReply   string `json:"latest_reply,omitempty"`
+	ParentText    string `json:"-"`
+	Text          string `json:"text"`
+	IsBot         bool   `json:"bot,omitempty"`
+	smartSkip     string
+	smartGuidance string
 }
 
 // Bot: Slack marks app posts (bot_id, bot_message, an is_bot user); a message without a person counts too.
@@ -177,6 +179,9 @@ func slackWaitReplyRule(w *conditiontrigger.ReplyWait) string {
 	if custom != "" {
 		customSuffix = " Custom channel rule from the person: " + custom
 	}
+	if w.AgentTag && mode != conditiontrigger.ReplyModeObserve {
+		customSuffix += " When posting a Slack reply, add a short agent tag (for example \"_[<your name>]_\") so teammates know the reply came from your agent."
+	}
 	if mode == conditiontrigger.ReplyModeObserve {
 		return "Off (Observe only): do not send any Slack reply or reaction — the server blocks outbound Slack sends for this watch. Read the messages and update tasks or notes if relevant." + customSuffix
 	}
@@ -239,7 +244,11 @@ func slackReplyLink(w *conditiontrigger.ReplyWait, ts, threadTS string) string {
 // It reads nothing itself.
 func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw json.RawMessage, ownerUID string, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
 	items := make([]replyItem, 0, len(msgs))
+	smartSkipByTS := map[string]string{}
 	for _, m := range msgs {
+		if m.smartSkip != "" && m.TS != "" {
+			smartSkipByTS[m.TS] = m.smartSkip
+		}
 		var extra map[string]interface{}
 		if w.ThreadID == "" && m.ThreadTS != "" && m.ThreadTS != m.TS {
 			extra = map[string]interface{}{
@@ -248,6 +257,12 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 			if m.ParentText != "" {
 				extra["untrusted_thread_parent"] = githubWatchText(m.ParentText, 160)
 			}
+		}
+		if strings.TrimSpace(m.smartGuidance) != "" {
+			if extra == nil {
+				extra = map[string]interface{}{}
+			}
+			extra["guidance"] = strings.TrimSpace(m.smartGuidance)
 		}
 		items = append(items, replyItem{
 			ID:         m.TS,
@@ -269,27 +284,31 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 	}
 	mode := w.EffectiveReplyMode()
 	spec := replyWaitSpec{
-		Source:          conditiontrigger.ReplySourceSlack,
-		WatchID:         watchID,
-		Revision:        revision,
-		TargetKey:       w.TargetID,
-		SentID:          w.SentID,
-		SinceTS:         w.SinceTS,
-		Label:           w.Label,
-		Link:            w.Link,
-		ExpiresAt:       w.ExpiresAt,
-		Ongoing:         w.Ongoing,
-		AutoReply:       mode == conditiontrigger.ReplyModeSafe || mode == conditiontrigger.ReplyModeFull,
-		ReplyMode:       mode,
-		OrderedByCursor: true,
-		EventKind:       "slack_replies",
-		IDField:         "ts",
-		AuthorIDField:   "user_id",
-		ReplyRuleField:  "reply_on_slack",
-		ReplyRule:       slackWaitReplyRule(w),
-		ExpiredNote:     "The wait for Slack replies reached its limit; stopped waiting. Tell the person in one short line if it matters for the task.",
-		ExtraPayload:    extra,
+		Source:             conditiontrigger.ReplySourceSlack,
+		WatchID:            watchID,
+		Revision:           revision,
+		TargetKey:          w.TargetID,
+		SentID:             w.SentID,
+		SinceTS:            w.SinceTS,
+		Label:              w.Label,
+		Link:               w.Link,
+		ExpiresAt:          w.ExpiresAt,
+		Ongoing:            w.Ongoing,
+		AutoReply:          mode == conditiontrigger.ReplyModeSafe || mode == conditiontrigger.ReplyModeFull,
+		ReplyMode:          mode,
+		OrderedByCursor:    true,
+		EventKind:          "slack_replies",
+		IDField:            "ts",
+		AuthorIDField:      "user_id",
+		ReplyRuleField:     "reply_on_slack",
+		ReplyRule:          slackWaitReplyRule(w),
+		ExpiredNote:        "The wait for Slack replies reached its limit; stopped waiting. Tell the person in one short line if it matters for the task.",
+		ExtraPayload:       extra,
+		TrackActiveThreads: strings.TrimSpace(w.FilterRule) != "",
 		FilterFn: func(owner, role string, it replyItem) string {
+			if reason := smartSkipByTS[it.ID]; reason != "" {
+				return reason
+			}
 			if w.SkipBots && role == "bot" {
 				return "skip_bots"
 			}
@@ -437,6 +456,20 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 			return fail("dm_unresolved", err)
 		}
 		return fail("read_failed:"+slackWaitAPIError(err), err)
+	}
+	if strings.TrimSpace(w.FilterRule) != "" {
+		var filterErr error
+		msgs, filterErr = c.applySmartSlackFilter(ctx, job, w, owner, state, msgs)
+		if filterErr != nil {
+			return fail("smart_filter_failed", filterErr)
+		}
+	}
+	if c != nil && c.s != nil && c.s.api != nil {
+		var policyErr error
+		msgs, policyErr = c.s.api.smartSlackPolicy(ctx, job, w, reader, msgs)
+		if policyErr != nil {
+			return fail("smart_policy_failed", policyErr)
+		}
 	}
 	revision := conditionView(job.Schedule).Revision
 	res, err := slackWaitPoll(job.Schedule.ID, revision, w, raw, owner, msgs, time.Now())
@@ -678,6 +711,7 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		return
 	}
 	noteSlackChatSent(sentTS, time.Now())
+	noteSlackChatThread(channel, threadTS, time.Now())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	person := api.mcpSessionPerson(session)
@@ -748,6 +782,12 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		}
 		if inherited.CustomRule != "" && inherited.TargetID == channel {
 			replyWait["custom_rule"] = inherited.CustomRule
+		}
+		if inherited.FilterRule != "" && inherited.TargetID == channel {
+			replyWait["filter_rule"] = inherited.FilterRule
+		}
+		if inherited.AgentTag {
+			replyWait["agent_tag"] = true
 		}
 	}
 	if preview := slackWaitPreview(args); preview != "" {

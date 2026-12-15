@@ -391,5 +391,14 @@
     "description": "Set the project's task steps, rules and lead agent (name and chat), choose how it is run (auto, ask me first, or off for a plain list), pause and resume the lead, or (the lead) arrange the list into groups, set its focus line, and add goals and record their daily number.",
     "source": "manage_condition_triggers",
     "source_action": "task_settings"
+  },
+  {
+    "family": "automations",
+    "name": "preview_slack",
+    "scope": "watcher",
+    "member": "project_watchers_preview_slack",
+    "description": "Preview a Smart Watcher plain-English filter_rule against recent messages in a Slack channel or DM (counts and sample drafts), with no writes, sends, or cursor changes.",
+    "source": "manage_condition_triggers",
+    "source_action": "preview_slack"
   }
 ]

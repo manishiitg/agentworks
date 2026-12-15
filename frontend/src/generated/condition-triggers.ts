@@ -201,11 +201,13 @@ export interface ConditionTrigger {
   timezone: string;
 }
 export interface ReplyWaitConfig {
+  agent_tag?: boolean;
   auto_reply?: boolean;
   chat_key?: string;
   connection_id?: string;
   custom_rule?: string;
   expires_at?: number;
+  filter_rule?: string;
   label?: string;
   link?: string;
   mentions_only?: boolean;

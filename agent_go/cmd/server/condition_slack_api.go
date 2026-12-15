@@ -256,6 +256,24 @@ func (r slackWaitReader) RecentHistory(ctx context.Context, channel, since strin
 	return out, nil
 }
 
+// PreviewHistory reads up to limit recent top-level messages (single Slack API page, no cursor mutation)
+// for read-only Smart Watcher preview (#8433).
+func (r slackWaitReader) PreviewHistory(ctx context.Context, channel string, limit int) ([]slackMsg, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > slackWaitRecentHistoryLimit {
+		limit = slackWaitRecentHistoryLimit
+	}
+	res, err := r.client.GetConversationHistoryContext(ctx, &slack.GetConversationHistoryParameters{
+		ChannelID: channel, Limit: limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return r.convert(ctx, res.Messages), nil
+}
+
 // slackThreadStub captures an older parent message whose thread has replies newer than the cursor,
 // without calling users.info because the parent itself will not be delivered again.
 func slackThreadStub(m slack.Message) slackMsg {
