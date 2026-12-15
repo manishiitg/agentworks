@@ -86,7 +86,7 @@ describe('Calm left menu (#4797)', () => {
     expect(agoSpan.className).toContain('group-hover:inline')
 
     const tip = button.getAttribute('title') || ''
-    for (const part of ['Team: everyone', 'Daily 9 AM', 'Claude Code', '5m']) expect(tip).toContain(part)
+    for (const part of ['The Team can ask it', 'Daily 9 AM', 'Claude Code', '5m']) expect(tip).toContain(part)
 
     const doneMark = host.querySelector('[data-theme-agent-state="done"]')!
     expect(doneMark.className).not.toContain('hidden')
