@@ -184,7 +184,7 @@ func (api *StreamingAPI) askTeammateFromCard(sessionID, owner string, card *apic
 		return
 	}
 	setCardAsk(sessionID, &cardTeammateAsk{Owner: owner, EventID: card.EventID, For: card.For, Inbox: inbox})
-	log.Printf("[CHAT] event=ask_person project=%s session=%s for=%q high=true outcome=sent inbox=%s event_id=%s buttons=%d", project, sessionID, card.For, inboxCore(inbox), card.EventID, len(buttons))
+	log.Printf("[CHAT] event=ask_person project=%s session=%s for=%q high=true alert=needs_you outcome=sent inbox=%s event_id=%s buttons=%d", project, sessionID, card.For, inboxCore(inbox), card.EventID, len(buttons))
 }
 
 // closeCardAsk withdraws the chat's open question to a teammate (replaced by the agent's next reply, or dismissed).
