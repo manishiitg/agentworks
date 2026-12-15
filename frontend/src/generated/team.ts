@@ -235,6 +235,7 @@ export interface TeamTabPerson {
   name: string;
   note?: TeamTabPersonNote;
   presence?: TeamTabPresence;
+  running?: boolean;
   today?: string;
   today_at?: string;
   user_id: string;
@@ -669,6 +670,7 @@ export interface TeamMonitorConnection {
 export interface TeamMonitorResponse {
   connections: TeamMonitorConnection[];
   notice?: string;
+  overview: boolean;
   people: TeamOverviewPerson[];
   summary?: string;
   tokens: number;
@@ -878,6 +880,7 @@ export interface Team {
   where?: SidebarProjectWhere;
 }
 export interface TeamPanelView {
+  company_teams?: boolean;
   header?: string;
   menu: TeamPanelMenuItem[];
   onboarding?: number;

@@ -42,6 +42,8 @@ const (
 	companyTeamIDPrefix  = "cteam_"
 	companyTeamNameMax   = 60
 	companyTeamsOffLine  = "Company Teams aren't switched on on this server yet. Add people to the project one by one for now."
+	// companyTeamsOverviewAdminsOnly is the refusal of the Teams overview's data to someone who isn't an admin.
+	companyTeamsOverviewAdminsOnly = "The Teams overview is for admins. Open a project to see its People and what they're working on."
 )
 
 // companyTeamsOn: the flag, on a server only (Mac projects come later, Phase 4).
@@ -422,11 +424,20 @@ type companyTeamsView struct {
 	// they are, for the "Not in a Team" row.
 	UnassignedPeople *int                    `json:"unassigned_people,omitempty"`
 	Unassigned       []companyTeamPersonView `json:"unassigned,omitempty"`
+	// Overview: the viewer may open the Teams overview (admins only where company Teams are on); the app shows its tab
+	// only when true.
+	Overview bool `json:"overview"`
 }
 
 type companyTeamsRefusal struct {
 	status        int
 	code, message string
+}
+
+// companyTeamsOverviewAllowed: where company Teams are on, the Teams overview (Organization › Teams › Overview, and the
+// same board in the top bar's Team monitor) is for admins only (owner, 15 Dec, #8127). With the flag off everyone keeps it.
+func companyTeamsOverviewAllowed(claims *UserClaims) bool {
+	return !companyTeamsOn() || claimsIsAdmin(claims)
 }
 
 func companyTeamsCanUse(claims *UserClaims) bool {
@@ -466,12 +477,12 @@ func companyTeamViewFor(t companyTeam, viewer string, admin bool, projects []com
 
 func companyTeamsListView(claims *UserClaims) companyTeamsView {
 	if !companyTeamsOn() {
-		return companyTeamsView{Teams: []companyTeamView{}}
+		return companyTeamsView{Teams: []companyTeamView{}, Overview: true}
 	}
 	teams, _ := readCompanyTeams()
 	sort.SliceStable(teams, func(i, j int) bool { return strings.ToLower(teams[i].Name) < strings.ToLower(teams[j].Name) })
 	admin := claimsIsAdmin(claims)
-	view := companyTeamsView{On: true, CanCreate: companyTeamsCanUse(claims), Teams: []companyTeamView{},
+	view := companyTeamsView{On: true, CanCreate: companyTeamsCanUse(claims), Teams: []companyTeamView{}, Overview: admin,
 		Intro: "Add a Team to a project's People and everyone in it works there. A Team doesn't open anyone's private projects."}
 	projects := companyTeamsProjects(claims.UserID)
 	for _, t := range teams {
@@ -483,7 +494,7 @@ func companyTeamsListView(claims *UserClaims) companyTeamsView {
 		n := len(view.Unassigned)
 		view.UnassignedPeople, unassigned = &n, fmt.Sprint(n)
 	}
-	logOnChange("company_teams_list_view|"+claims.UserID, "[COMPANY_TEAMS] event=list_view viewer=%s teams=%d unassigned=%s", logUsernameForUserID(claims.UserID), len(teams), unassigned)
+	logOnChange("company_teams_list_view|"+claims.UserID, "[COMPANY_TEAMS] event=list_view viewer=%s teams=%d unassigned=%s overview=%t", logUsernameForUserID(claims.UserID), len(teams), unassigned, view.Overview)
 	return view
 }
 

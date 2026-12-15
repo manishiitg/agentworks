@@ -99,7 +99,8 @@ function CompanyCard({ p, connection }: { p: AdminPerson; connection: string }) 
 export default function TeamsOverviewPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [period, setPeriod] = useState<'day' | 'week'>('day')
   const [view, setView] = useState<'team' | 'person' | 'company'>('team')
-  const { sources, notice, people, summary, loading } = useTeamCrews(period, view === 'company')
+  // The board's own read (board=1): the server refuses it to anyone it doesn't show the Teams overview to (#8127).
+  const { sources, notice, people, summary, loading } = useTeamCrews(period, view === 'company', { board: true })
   const [showInHeader, setShowInHeader] = useTeamMonitorInHeader()
   const seen = new Set<string>()
   const cards: Card[] = []

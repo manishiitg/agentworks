@@ -520,6 +520,12 @@ func (api *StreamingAPI) handleCrewTeamOverview(w http.ResponseWriter, r *http.R
 		externalError(w, 403, "team_forbidden", "Open this Team from your own AgentWorks account.")
 		return
 	}
+	// A Team card's Details on the Teams overview, its only reader: admins only where company Teams are on (#8127).
+	if !companyTeamsOverviewAllowed(claims) {
+		logOnChange("company_teams_overview_details|"+project+"|"+claims.UserID, "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=details project=%s outcome=refused", logUsernameForUserID(claims.UserID), project)
+		externalError(w, http.StatusForbidden, "overview_admins_only", companyTeamsOverviewAdminsOnly)
+		return
+	}
 	t, err := readCrewTeam(project)
 	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
 		externalError(w, 404, "team_not_found", "This Team isn't open to you.")

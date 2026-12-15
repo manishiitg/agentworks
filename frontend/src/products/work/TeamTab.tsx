@@ -281,7 +281,9 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           {!online && (team.on || view.panel_kind === 'online_team') ? <CrewTeamPanel inline scope={projectId} projectId={projectId} team={state} selectedPerson={personId}
               onPersonSelect={setPersonId} onPanelView={() => choose('people')} onCatchUp={catchUp} list={peopleList} />
             : <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />}
-          {online && macTeam && <details key={'activity-' + selected} open={selected === 'live'} className={card}>
+          {/* The Live board ("Working now"); where company Teams are on the People list is the one place for members and
+              the panel opens straight on it (#8127). */}
+          {online && macTeam && !view.team_panel?.company_teams && <details key={'activity-' + selected} open={selected === 'live'} className={card}>
             <summary className="cursor-pointer font-medium">Working now · {working}</summary>
           <div className="space-y-3">
             {liveRefusalNote && (
