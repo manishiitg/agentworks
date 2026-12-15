@@ -44,6 +44,7 @@ var releaseAnsweredCodingTurn = func(sessionID string) bool {
 // runtime state and tells open screens to read it again.
 func (api *StreamingAPI) wireClaudeBackgroundTasks() {
 	claudecode.SetSDKAnswerListener(recordNativeTurnAnswer)
+	claudecode.SetClaudeAILinkInboundListener(api.handleClaudeAILinkInbound)
 	acpcli.SetTurnAnswerListener(recordACPTurnAnswer)
 	claudecode.SetSDKHelperListener(func(update claudecode.SDKHelperUpdate) {
 		if api.eventStore == nil || update.Owner == "" || !api.eventStore.IsDurableChatSession(update.Owner) {

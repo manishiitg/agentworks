@@ -186,7 +186,7 @@ async function main() {
         onStopTask: async taskId => { send({ type: 'inbound', kind: 'stop_task', task_id: taskId }); },
         onSetModel: model => { send({ type: 'inbound', kind: 'set_model', model: model || '' }); return { ok: false, error: 'Change the model in the AgentWorks chat.' }; },
         onSetPermissionMode: mode => { send({ type: 'inbound', kind: 'set_permission_mode', mode }); return { ok: false, error: 'Change the mode in the AgentWorks chat.' }; },
-        onRenameSession: title => { send({ type: 'inbound', kind: 'rename', chars: String(title || '').length }); return { ok: true }; },
+        onRenameSession: title => { send({ type: 'inbound', kind: 'rename', chars: String(title || '').length }); return { ok: false, error: 'Rename the chat in AgentWorks.' }; },
         onClose,
       });
     } catch (error) {
