@@ -26,6 +26,8 @@ type mentionPickerItem struct {
 	Online       bool   `json:"online,omitempty"`
 	IsMain       bool   `json:"is_main,omitempty"`
 	SharedAgents int    `json:"shared_agents,omitempty"`
+	// Teams lists the Team names a person shares with the viewer (team_member rows only).
+	Teams []string `json:"teams,omitempty"`
 }
 
 // mentionPickerLinkedGroup is a separate # picker group for one explicitly linked project.
@@ -75,6 +77,17 @@ func isMentionableAgentRow(row map[string]interface{}) bool {
 		return false
 	}
 	return firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])) != ""
+}
+
+// mentionRowMessageable reports whether the viewer can message this agent row.
+// A teammate's Team agent is read only (#8179): it never appears in #, which
+// lists only agents the viewer can actually hand work to (Shared, with a card).
+func mentionRowMessageable(row map[string]interface{}) bool {
+	if row["yours"] == true {
+		return true
+	}
+	can, ok := row["can_message"].(bool)
+	return !ok || can
 }
 
 func isMainChatMentionRow(row map[string]interface{}) bool {
@@ -132,6 +145,7 @@ func mentionItemMatchesQuery(item mentionPickerItem, q string) bool {
 		item.Owner,
 		item.ProjectName,
 		item.MachineName,
+		strings.Join(item.Teams, " "),
 	}, " "))
 	return strings.Contains(hay, q)
 }
@@ -252,6 +266,7 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 	seenOwn := map[string]bool{}
 	seenTeamAgents := map[string]bool{}
 	teamAgentCountByOwner := map[string]int{}
+	readOnlyHidden := 0
 
 	for _, row := range rows {
 		if !isMentionableAgentRow(row) {
@@ -279,6 +294,10 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 				continue
 			}
 			seenTeamAgents[targetKey] = true
+			if !mentionRowMessageable(row) {
+				readOnlyHidden++
+				continue
+			}
 			if oid := stringField(row["owner_id"]); oid != "" {
 				teamAgentCountByOwner[oid]++
 			}
@@ -292,6 +311,19 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 	sortMentionAgentItems(mp.TeamAgents)
 
 	// Group 2: Current project's Team members only (never other Teams or linked projects).
+	// Each row carries every Team the person shares with the viewer, so people in
+	// several Teams are recognisable by name + Teams.
+	teamsByPerson := map[string][]string{}
+	addPersonTeam := func(userID, teamName string) {
+		userID, teamName = strings.TrimSpace(userID), strings.TrimSpace(teamName)
+		if userID == "" || teamName == "" || slices.Contains(teamsByPerson[userID], teamName) {
+			return
+		}
+		teamsByPerson[userID] = append(teamsByPerson[userID], teamName)
+	}
+	for _, p := range teamPeopleRows {
+		addPersonTeam(firstNonEmptyTrimmed(stringField(p["user_id"]), stringField(p["id"])), stringField(p["team_name"]))
+	}
 	seenMembers := map[string]bool{}
 	addTeamMember := func(userID, name string, online bool) {
 		userID = strings.TrimSpace(userID)
@@ -310,6 +342,7 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 			ProjectName:  thisProjectName,
 			Online:       online,
 			SharedAgents: teamAgentCountByOwner[userID],
+			Teams:        teamsByPerson[userID],
 		}
 		if mentionItemMatchesQuery(item, q) {
 			mp.TeamMembers = append(mp.TeamMembers, item)
@@ -326,6 +359,12 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 		addTeamMember(uid, stringField(p["name"]), online)
 	}
 	if team, err := readCrewTeam(projectID); err == nil && team.On && crewTeamAgentsVisible(team, claims.UserID) {
+		addPersonTeam(team.OwnerID, team.Name)
+		for _, m := range team.peopleRows() {
+			if !m.Invited {
+				addPersonTeam(m.UserID, team.Name)
+			}
+		}
 		if team.OwnerID != "" && team.OwnerID != claims.UserID {
 			addTeamMember(team.OwnerID, firstNonEmptyTrimmed(crewPersonShortName(team.OwnerID), crewOwnerDisplayName(team.OwnerID)), false)
 		}
@@ -381,6 +420,10 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 				if len(allow) > 0 && !directoryRowMatchesAnyAgentID(row, allow) {
 					continue
 				}
+				if !mentionRowMessageable(row) {
+					readOnlyHidden++
+					continue
+				}
 				targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
 				if seenAgents[targetKey] {
 					continue
@@ -430,7 +473,7 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 			seenAgents := map[string]bool{}
 			var groupAgents []mentionPickerItem
 			for _, row := range rows {
-				if !mentionRowMatchesMachineLink(row, saved) {
+				if !mentionRowMatchesMachineLink(row, saved) || !mentionRowMessageable(row) {
 					continue
 				}
 				targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
@@ -469,8 +512,8 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 			log.Printf("[MENTION_PICKER] event=hint kind=search_match project=%s target=%s can_link=%t", projectID, hint.ProjectID, canLink)
 		}
 	}
-	log.Printf("[MENTION_PICKER] event=listed project=%s own=%d members=%d member_agents=%d linked_projects=%d rows=%d",
-		projectID, len(mp.OwnAgents), len(mp.TeamMembers), len(mp.TeamAgents), len(mp.LinkedProjects), totalRows)
+	log.Printf("[MENTION_PICKER] event=listed project=%s own=%d members=%d member_agents=%d linked_projects=%d rows=%d read_only_hidden=%d",
+		projectID, len(mp.OwnAgents), len(mp.TeamMembers), len(mp.TeamAgents), len(mp.LinkedProjects), totalRows, readOnlyHidden)
 	return mp
 }
 
@@ -510,7 +553,7 @@ func findMentionPickerSearchHint(ctx context.Context, claims *UserClaims, api *S
 		candRows, _ := candDir["agents"].([]map[string]interface{})
 		candMatchIDs := crewProjectMatchIDs(candID)
 		for _, row := range candRows {
-			if !isMentionableAgentRow(row) || !mentionRowBelongsToProjectIDs(row, candMatchIDs) {
+			if !isMentionableAgentRow(row) || !mentionRowBelongsToProjectIDs(row, candMatchIDs) || !mentionRowMessageable(row) {
 				continue
 			}
 			agentName := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]))

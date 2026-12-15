@@ -111,6 +111,10 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 				}
 				n := firstNonEmptyTrimmed(stringField(m["name"]), stringField(m["label"]), "Agent")
 				access := "chat readable, btw and ask allowed"
+				if !mentionRowMessageable(m) {
+					// Team agent (#8179): read only for teammates; never message it.
+					access = "read only: read its chat with messages action=history, do not message it"
+				}
 				presence := "offline"
 				if online, _ := m["online"].(bool); online {
 					presence = "online"

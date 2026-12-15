@@ -16,7 +16,7 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
       { id: 'a-main', target: 'agent:u/main', kind: 'own_agent', name: 'Storefront (Main)', project_id: 'proj-a', online: true, is_main: true },
     ],
     team_members: [
-      { id: 'person:u-b', target: 'person:u-b', kind: 'team_member', name: 'Riya', owner_id: 'u-b', project_id: 'proj-a', shared_agents: 1 },
+      { id: 'person:u-b', target: 'person:u-b', kind: 'team_member', name: 'Riya', owner_id: 'u-b', project_id: 'proj-a', shared_agents: 1, teams: ['Storefront', 'Backend'] },
     ],
     team_agents: [
       { id: 'b-bill', target: 'agent:b/billing', kind: 'team_agent', name: 'Billing', owner: 'Riya', owner_id: 'u-b', project_id: 'proj-a', online: true },
@@ -33,12 +33,13 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
     ],
   }
 
-  it('returns exact server group order: Your agents -> Team members -> Team agents -> Linked project', () => {
+  it('returns exact server group order: Your agents -> Team members -> Shared agents -> Linked project', () => {
     const { groups, flatItems } = buildGroupsFromMentionPicker(payload, '')
-    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Team agents', 'Backend API'])
+    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Shared agents', 'Backend API'])
     expect(flatItems).toHaveLength(5)
     expect(groups[1].items[0].kind).toBe('person')
     expect(groups[1].items[0].badge).toBe('Teammate')
+    expect(groups[1].items[0].secondaryLabel).toContain('Storefront, Backend')
     expect(groups[3].items.every(i => i.kind === 'agent' && i.linked)).toBe(true)
     expect(groups[3].items[0].badge).toBe('Main')
   })

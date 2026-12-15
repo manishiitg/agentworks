@@ -79,6 +79,8 @@ export interface MentionPickerItem {
   online?: boolean
   is_main?: boolean
   shared_agents?: number
+  /** Teams this person shares with the viewer (team_member rows only). */
+  teams?: string[]
 }
 
 export interface MentionPickerLinkedGroup {
@@ -117,7 +119,7 @@ export function buildGroupsFromMentionPicker(
   const q = rawQuery.trim().toLowerCase()
   const matches = (item: MentionPickerItem, groupTitle?: string) => {
     if (!q) return true
-    const hay = [item.name, item.purpose, item.owner, item.project_name, item.machine_name, groupTitle]
+    const hay = [item.name, item.purpose, item.owner, item.project_name, item.machine_name, ...(item.teams || []), groupTitle]
       .filter(Boolean)
       .join(' ')
       .toLowerCase()
@@ -138,9 +140,12 @@ export function buildGroupsFromMentionPicker(
           ? (item.is_main ? 'Main' : item.online ? 'Online' : undefined)
           : (item.online ? 'Online' : undefined)
     const secondaryLabel = isPerson
-      ? (item.shared_agents && item.shared_agents > 0
-          ? `${item.shared_agents} shared ${item.shared_agents === 1 ? 'agent' : 'agents'}`
-          : 'Ask directly')
+      ? [
+          (item.teams || []).join(', '),
+          item.shared_agents && item.shared_agents > 0
+            ? `${item.shared_agents} shared ${item.shared_agents === 1 ? 'agent' : 'agents'}`
+            : 'Ask directly',
+        ].filter(Boolean).join(' · ')
       : (item.purpose || undefined)
     return {
       presetId: isPerson ? `person:${item.owner_id || item.target}` : `agent:${item.target}`,
@@ -157,7 +162,7 @@ export function buildGroupsFromMentionPicker(
       online: item.online,
       badge,
       secondaryLabel,
-      matchAliases: [item.owner, item.project_name, item.machine_name, opts?.groupTitle].filter(Boolean) as string[],
+      matchAliases: [item.owner, item.project_name, item.machine_name, ...(item.teams || []), opts?.groupTitle].filter(Boolean) as string[],
     }
   }
 
@@ -178,10 +183,10 @@ export function buildGroupsFromMentionPicker(
   }
 
   const teamAgentItems = (payload.team_agents || [])
-    .filter(item => matches(item, 'Team agents'))
+    .filter(item => matches(item, 'Shared agents'))
     .map(item => toRef(item, 'team'))
   if (teamAgentItems.length > 0) {
-    groups.push({ key: 'team_agents', title: 'Team agents', items: teamAgentItems })
+    groups.push({ key: 'team_agents', title: 'Shared agents', items: teamAgentItems })
   }
 
   for (const lg of payload.linked_projects || []) {
