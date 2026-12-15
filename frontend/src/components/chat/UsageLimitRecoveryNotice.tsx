@@ -6,6 +6,8 @@ import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { useChatMachinePlace, useSessionSSHMachine } from '../../products/work/chatMachinePlace'
 import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
 import { useWorkModelChoices, useWorkModelSources } from '../../products/work/useWorkModelChoices'
+import { Chip, ChoiceItems } from '../../products/work/ComposerModelChips'
+import { AccountModelPicker } from '../ui/AccountModelPicker'
 import type { UsageLimitFallbackAccount, UsageLimitRecoveryStatus } from '../../../shared/session/types'
 import { TID } from '../../testids'
 
@@ -15,24 +17,6 @@ export function limitCountdown(ms: number): string {
   const minutes = Math.ceil(ms / 60000)
   const hours = Math.floor(minutes / 60)
   return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`
-}
-
-function groupModelOptions(models: { model_id: string; model_name?: string }[]) {
-  const groups: { label: string; models: { id: string; label: string }[] }[] = []
-  const byFamily = new Map<string, { id: string; name: string }[]>()
-  for (const model of models) {
-    const name = model.model_name || model.model_id
-    const match = name.match(/^(.*\S)\s*\(([^)]+)\)$/)
-    const family = match ? match[1] : name
-    if (!byFamily.has(family)) byFamily.set(family, [])
-    byFamily.get(family)!.push({ id: model.model_id, name })
-  }
-  for (const [family, entries] of byFamily) {
-    groups.push(entries.length > 1
-      ? { label: family, models: entries.map(({ id, name }) => ({ id, label: name })) }
-      : { label: '', models: entries.map(({ id, name }) => ({ id, label: name })) })
-  }
-  return groups
 }
 
 /** Inline model (and effort) picker shown before switching to a different CLI (#8272). */
@@ -116,18 +100,21 @@ function CrossCliModelPicker({
     ? destination.effortForPick(effectiveModelId, pickedEffort ?? meta?.agentProfileReasoningEffort, targetOption)
     : undefined
 
-  const modelGroups = useMemo(() => {
-    if (selectableModels.length > 0) return groupModelOptions(selectableModels)
-    if (account.model_id) return [{ label: '', models: [{ id: account.model_id, label: account.model_id }] }]
-    return []
-  }, [selectableModels, account.model_id])
-
-  const selectedModelLabel = selectableModels.find(model => model.model_id === effectiveModelId)?.model_name || effectiveModelId
+  const models = destination.accountSelectionDisabled ? [] : selectableModels.length > 0
+    ? selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id, isFree: Boolean(model.is_free) }))
+    : account.model_id ? [{ id: account.model_id, label: account.model_id }] : []
+  const accountModels = destination.accountModels.filter(item => models.some(model => model.id === item.model_id))
+  const selectedModelLabel = models.find(model => model.id === effectiveModelId)?.label || effectiveModelId
   const loadingSources = Boolean(profileId) && sources.options.length === 0
   const loadingModels = loadingSources || (Boolean(targetOption) && destination.accountModelsLoading)
-  const confirmDisabled = switching || loadingModels || destination.accountSelectionDisabled || (modelGroups.length > 0 && !effectiveModelId)
-
-  const selectClass = 'min-w-0 max-w-[240px] rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  const confirmDisabled = switching || loadingModels || destination.accountSelectionDisabled || (models.length > 0 && !effectiveModelId)
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const pickModel = (id: string) => {
+    setPickedModelId(id)
+    setPickedEffort(undefined)
+    setModelMenuOpen(false)
+  }
+  const modelLabel = loadingModels ? 'Loading models…' : models.length === 0 ? 'No models available' : selectedModelLabel
 
   return (
     <div data-testid="limit-recovery-model-picker" className="space-y-2 rounded-md border border-border bg-card/80 p-2.5 text-xs">
@@ -137,44 +124,16 @@ function CrossCliModelPicker({
         {account.quota_summary && <span className="text-[11px] text-muted-foreground tabular-nums">· {account.quota_summary}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex items-center gap-1.5">
-          <span className="text-muted-foreground">Model</span>
-          <select
-            data-testid="limit-recovery-model"
-            aria-label="Model"
-            className={selectClass}
-            disabled={loadingModels || destination.accountSelectionDisabled || modelGroups.length === 0}
-            value={loadingModels ? '' : effectiveModelId}
-            onChange={event => {
-              setPickedModelId(event.target.value)
-              setPickedEffort(undefined)
-            }}
-          >
-            {loadingModels ? (
-              <option value="">Loading models…</option>
-            ) : modelGroups.length === 0 ? (
-              <option value="">No models available</option>
-            ) : (
-              modelGroups.map(group => group.label
-                ? <optgroup key={group.label} label={group.label}>{group.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</optgroup>
-                : group.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>))
-            )}
-          </select>
-        </label>
+        <Chip label={modelLabel} ariaLabel={`Model: ${modelLabel}`} wide testId="limit-recovery-model" open={modelMenuOpen} onOpenChange={setModelMenuOpen}
+          disabled={loadingModels || destination.accountSelectionDisabled || models.length === 0}>
+          {accountModels.length > 1
+            ? <AccountModelPicker models={accountModels} selectedModelId={effectiveModelId} loading={destination.accountModelsLoading} onSelect={pickModel} />
+            : <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={models} value={effectiveModelId} onPick={pickModel} />}
+        </Chip>
         {levels.length > 0 && (
-          <label className="inline-flex items-center gap-1.5">
-            <span className="text-muted-foreground">Effort</span>
-            <select
-              data-testid="limit-recovery-effort"
-              aria-label="Reasoning effort"
-              className={selectClass}
-              disabled={switching}
-              value={effectiveEffort || ''}
-              onChange={event => setPickedEffort(event.target.value)}
-            >
-              {levels.map(level => <option key={level.id} value={level.id}>{level.label}</option>)}
-            </select>
-          </label>
+          <Chip label={levels.find(level => level.id === effectiveEffort)?.label || 'Effort'} ariaLabel="Reasoning effort" testId="limit-recovery-effort" disabled={switching}>
+            <ChoiceItems title="Effort" choices={levels} value={effectiveEffort} onPick={setPickedEffort} />
+          </Chip>
         )}
       </div>
       {destination.accountModelsError && (
