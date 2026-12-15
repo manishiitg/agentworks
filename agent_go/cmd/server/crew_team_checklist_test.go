@@ -574,15 +574,22 @@ func TestTeamChecklistAdmitsOnlineCoOwnerWhileTeamIsOn(t *testing.T) {
 		f.api.handleCrewTeamChecklists(rec, adminRequest(http.MethodGet, "/api/crew-teams/team/checklists", "", claims, map[string]string{"project": "team"}))
 		return rec.Code
 	}
-	for _, on := range []bool{false, true} {
-		if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "team", OwnerID: "owner", On: on, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}}); err != nil {
-			t.Fatal(err)
+	// Team off, and no shared folder (a live project's team.json): an empty list for everyone, never a refusal.
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "team", OwnerID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range []string{"owner", "other", "outsider"} {
+		if code := list(person); code != 200 {
+			t.Fatalf("%s, Team off: %d, want an empty list", person, code)
 		}
-		if code, want := list("other"), map[bool]int{false: 403, true: 200}[on]; code != want {
-			t.Fatalf("online co-owner, Team on=%t: %d, want %d", on, code, want)
-		}
-		if code := list("outsider"); code != 403 {
-			t.Fatalf("someone outside the project read its setups (Team on=%t): %d", on, code)
-		}
+	}
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "team", OwnerID: "owner", On: true, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := list("other"); code != 200 {
+		t.Fatalf("online co-owner, Team on: %d", code)
+	}
+	if code := list("outsider"); code != 403 {
+		t.Fatalf("someone outside the project read its setups: %d", code)
 	}
 }

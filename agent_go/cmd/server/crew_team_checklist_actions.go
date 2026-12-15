@@ -53,10 +53,10 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	}
 	write := action == "setup_plugin_dismiss" || action == "setup_hint_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
 	team, err := crewChecklistTeam(claims, project, write)
+	// No Team, a Team that is off or one without its shared folder has nothing to set up: the list is empty, not a
+	// refusal, and is not logged (the app does not ask then; an older app still may).
 	var refused crewChecklistRefusal
-	if action == "setup_list" && errors.As(err, &refused) && refused.reason == "no_team" {
-		// No Team record yet: nothing to set up, so the panel gets an empty list instead of a refusal.
-		logOnChange("team_setup_empty|"+project+"|"+claims.UserID, "[TEAM_SETUP] project=%q person=%q operation=setup_list outcome=empty reason=no_team", project, claims.UserID)
+	if action == "setup_list" && (errors.As(err, &refused) && (refused.reason == "no_team" || refused.reason == "team_off") || err == nil && (!team.On || team.Folder.ID == "")) {
 		return map[string]any{"setups": []map[string]any{}, "to_do": 0}, nil
 	}
 	if err != nil {
