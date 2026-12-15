@@ -24,6 +24,7 @@ type crewTeamRegisteredAgent struct {
 	// A projected linked row is for reads only. Save its original sharing on unrelated writes.
 	savedInTeam *bool
 	savedPeople []string
+	savedShared bool
 
 	Kind     string            `json:"kind,omitempty"`
 	Terminal *crewTeamTerminal `json:"terminal,omitempty"`
@@ -35,11 +36,13 @@ type crewTeamRegisteredAgent struct {
 	Purpose  string            `json:"purpose,omitempty"`
 	Examples []string          `json:"examples,omitempty"`
 	Place    string            `json:"place"`
-	// InTeam and People are the agent's one sharing choice (#8197, owner 15 Dec: "sharing and pairing are not two
-	// concepts"): Whole Team (InTeam), Chosen people (People) or Only me (neither). Anyone it is shared with reads it,
-	// types in it and their agents may message it. setAudience keeps the two exclusive.
+	// Two separate choices (#8197, owner 15 Dec 10:03, "Pair vs Share"). Pair, who works in this chat with its person:
+	// Whole Team (InTeam), chosen people (People) or only its person (neither); they read the whole chat and type in
+	// it. Share, "Let the Team ask it": the whole Team and their agents may message it and get answers, without seeing
+	// the chat.
 	InTeam            bool              `json:"in_team"`
 	People            []string          `json:"people,omitempty"`
+	Shared            bool              `json:"shared,omitempty"`
 	Rule              crewTeamAgentRule `json:"rule"`
 	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`
 	ForkedFromOwnerID string            `json:"forked_from_owner_id,omitempty"`
@@ -209,7 +212,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 		}
 		current = crewTeam{}
 		if err = json.Unmarshal(raw, &current); err == nil {
-			current = current.withSharingModel(crewTeamSavedShared(raw, current))
+			current = current.withSharingModel(crewTeamSavedPairs(raw, current))
 		}
 		if err != nil || current.RegistryVersion != 1 || current.ProjectID != t.ProjectID || current.OwnerID != t.OwnerID || t.On && !current.On {
 			return fmt.Errorf("Team registry is unavailable")
@@ -405,15 +408,15 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 			project, logUsernameForUserID(person), id, ok, ok && a.OwnerID == person, ownerOfCrewProjectID(project) == t.OwnerID, "registry_update_refused")
 		return errCrewTeamAgentNotYours
 	}
-	before, beforePeople := a.audience(), len(a.People)
+	before, beforePeople, beforeShared := a.audience(), len(a.People), a.Shared
 	change(&a)
 	t.Agents[id] = a
 	t.Revision++
 	if err = writeCrewTeamFileAtomic(dir, t); err != nil {
 		return err
 	}
-	if (before != a.audience() || beforePeople != len(a.People)) && a.savedInTeam == nil {
-		log.Printf("[CREW_TEAM] event=audience_saved project=%s agent=%s before=%s audience=%s people=%d reason=agent_update", project, id, before, a.audience(), len(a.People))
+	if (before != a.audience() || beforePeople != len(a.People) || beforeShared != a.Shared) && a.savedInTeam == nil {
+		log.Printf("[CREW_TEAM] event=audience_saved project=%s agent=%s before=%s pair=%s people=%d shared_before=%t shared=%t reason=agent_update", project, id, before, a.audience(), len(a.People), beforeShared, a.Shared)
 	}
 	publishCrewPanelChanged(project)
 	go pushCrewTeamRecordChanged(t)

@@ -253,7 +253,7 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 	if err := assignCrewTeamAgentIDs(mustReadCrewTeam(t, "team-test"), []crewTeamAgentsPerson{{UserID: "member", Agents: []crewTeamAgent{{Tab: macDefaultTab, ChatKey: memberMain, Name: "Main"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"*","share":"only_me"}`, ""); w.Code < 400 {
+	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"*","pair":"only_me"}`, ""); w.Code < 400 {
 		t.Fatalf("member's all-agents choice was accepted: %d %s", w.Code, w.Body.String())
 	}
 	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"main","share":"only_me"}`, ""); w.Code != 200 {

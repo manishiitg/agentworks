@@ -202,7 +202,7 @@ func macSharedAgentFor(project, tab, caller, owner string) (macSharedAgent, stri
 	agents := readMacSharedAgents(project)
 	// The relay advertises native bindings, never Team permission. Only the
 	// server's Team record decides whether a teammate may use this agent.
-	if t, err := liveCrewTeamReadOnly(project); err == nil && t.OwnerID == owner && caller != owner && crewTeamMemberCurrent(t, caller) && (t.agentInTeam(owner, tab) || t.pairAllowsByOwnerTab(owner, tab, caller, time.Now().UTC())) {
+	if t, err := liveCrewTeamReadOnly(project); err == nil && t.OwnerID == owner && caller != owner && crewTeamMemberCurrent(t, caller) && (t.agentAskable(owner, tab) || t.pairAllowsByOwnerTab(owner, tab, caller, time.Now().UTC())) {
 		for _, a := range agents {
 			if a.Tab == tab {
 				return a, ""
@@ -252,7 +252,7 @@ func macCrewAddressTab(project string) string {
 	}
 	first := ""
 	for _, agent := range readMacSharedAgents(project) {
-		inTeam := t.agentInTeam(t.OwnerID, agent.Tab)
+		inTeam := t.agentAskable(t.OwnerID, agent.Tab)
 		if agent.Tab == macDefaultTab && inTeam {
 			return macDefaultTab
 		}
@@ -911,10 +911,10 @@ func crewOwnTeamAgentMessage(project, tab string, source, dest agentMessageEndpo
 			return false
 		}
 		t, err := decodeCrewTeamFull(project, path, raw)
-		return err == nil && t.agentInTeam(dest.UserID, tab)
+		return err == nil && t.agentAskable(dest.UserID, tab)
 	}
 	t, err := liveCrewTeam(project)
-	return err == nil && t.On && t.OwnerID == dest.UserID && t.agentInTeam(dest.UserID, tab)
+	return err == nil && t.On && t.OwnerID == dest.UserID && t.agentAskable(dest.UserID, tab)
 }
 
 // macAgentReplyWindow bounds how long the server waits for a Mac agent's answer to another person's message.

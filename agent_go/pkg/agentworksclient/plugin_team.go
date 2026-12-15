@@ -103,7 +103,8 @@ func addTeamPane(s *server.MCPServer, root, hostKey string, session func(mcp.Cal
 	// tool like answering. The server changes only this exact session's Team row (#6242).
 	share := mcp.NewTool(TeamShareToolName,
 		mcp.WithDescription("The person's choice in the AgentWorks Team view's Change menu. Called by the view only."),
-		mcp.WithString("share", mcp.Enum("only_me", "whole_team"), mcp.Description("only_me: only the person; whole_team: everyone in the Team works in this chat. Chosen people are picked by asking the agent.")),
+		mcp.WithString("pair", mcp.Enum("only_me", "whole_team"), mcp.Description("Who works in this chat with the person: only_me, or whole_team (everyone in the Team reads and types in it). Chosen people are picked by asking the agent.")),
+		mcp.WithBoolean("shared", mcp.Description("Let the Team ask it: on, teammates and their agents can ask this chat's agent questions without seeing the chat.")),
 		mcp.WithTitleAnnotation("Change this chat's Team sharing"),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithOpenWorldHintAnnotation(false),
@@ -156,14 +157,20 @@ func readTeamPane(ctx context.Context, root, hostKey, thread, agent string) map[
 	return pane
 }
 
-// teamShare is the person's pick in the card's Change menu: Only me or Whole Team (agent_rule share, #8197), for this
-// exact session's own Team row. The server may refuse; the card shows its reason.
+// teamShare is the person's pick in the card's Change menu (#8197): who works in this chat (pair: Only me or Whole
+// Team) or whether the Team can ask it (shared), for this exact session's own Team row. The server may refuse; the
+// card shows its reason.
 func teamShare(ctx context.Context, root, hostKey, thread string, args map[string]any) map[string]any {
-	share, _ := args["share"].(string)
-	if share != "only_me" && share != "whole_team" {
-		return map[string]any{"saved": false, "note": "Choose Only me or Whole Team for this chat."}
+	request := map[string]any{"team_action": "agent_rule"}
+	if pair, _ := args["pair"].(string); pair == "only_me" || pair == "whole_team" {
+		request["pair"] = pair
 	}
-	request := map[string]any{"team_action": "agent_rule", "share": share}
+	if shared, ok := args["shared"].(bool); ok {
+		request["share"] = shared
+	}
+	if len(request) == 1 {
+		return map[string]any{"saved": false, "note": "Choose who works in this chat, or whether the Team can ask it."}
+	}
 	ctx, cancel := context.WithTimeout(ctx, teamPaneTimeout*3)
 	defer cancel()
 	out, err := CallLocalBridge(ctx, root, LocalBridgeRequest{Action: "team_sync", Provider: "codex", SessionID: thread, HostKey: hostKey, Arguments: request})
@@ -270,13 +277,13 @@ func TeamPaneText(p map[string]any) string {
 		return "The Team for " + teamStr(p["crew_name"]) + " is off. The project's owner turns it on in AgentWorks."
 	}
 	if p["in_team"] != true {
-		return "Team · " + teamStr(p["crew_name"]) + "\nShared with: Only me. Teammates can't see this chat; the person can change it in the Team view."
+		return "Team · " + teamStr(p["crew_name"]) + "\nPrivate: teammates can't see this chat or ask it; the person can change it in the Team view."
 	}
 	if a, ok := p["agent"].(map[string]any); ok {
 		return teamAgentText(a)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Team · %s\nShared with: %s · they work in this chat with you\n", teamStr(p["crew_name"]), teamShareLabel(teamStr(p["share"])))
+	fmt.Fprintf(&b, "Team · %s\nWorks in this chat: %s · Team can ask it: %s\n", teamStr(p["crew_name"]), teamShareLabel(teamStr(p["pair"])), map[bool]string{true: "on", false: "off"}[p["shared"] == true])
 	needs := teamList(p["needs"])
 	fmt.Fprintf(&b, "\nNeeds you (%d)\n", len(needs))
 	for _, n := range needs {
@@ -418,9 +425,12 @@ func teamList(v any) []map[string]any {
 }
 
 // teamShareLabel is the plain name of a chat's sharing choice.
-func teamShareLabel(share string) string {
-	if share == "chosen" {
-		return "Chosen people"
+func teamShareLabel(pair string) string {
+	switch pair {
+	case "chosen":
+		return "you and chosen people"
+	case "whole_team":
+		return "the whole Team"
 	}
-	return "Whole Team"
+	return "only you"
 }

@@ -29,7 +29,7 @@ func decodeCrewTeamRecord(path string, raw []byte) (crewTeam, error) {
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return t, err
 	}
-	t = t.withSharingModel(crewTeamSavedShared(raw, t))
+	t = t.withSharingModel(crewTeamSavedPairs(raw, t))
 	crewTeamDecoded.Store(path, &crewTeamDecodedRecord{raw: raw, team: t})
 	return cloneCrewTeamRecord(t), nil
 }
@@ -130,24 +130,22 @@ func plainKind(k reflect.Kind) bool {
 	return false
 }
 
-// crewTeamSavedShared reads the removed Shared bit of an unmoved record (#8197), for its one-off move.
-func crewTeamSavedShared(raw []byte, t crewTeam) map[string]bool {
+// crewTeamOldPair is a removed live Pair session (#5108) of an unmoved record, read only for its one-off move (#8197).
+type crewTeamOldPair struct {
+	Scope  string   `json:"scope"`
+	People []string `json:"people,omitempty"`
+}
+
+// crewTeamSavedPairs reads the removed Pair sessions of an unmoved record (#8197): each becomes the agent's Pair.
+func crewTeamSavedPairs(raw []byte, t crewTeam) map[string]crewTeamOldPair {
 	if t.SharingModel >= crewTeamSharingModel {
 		return nil
 	}
 	var old struct {
-		Agents map[string]struct {
-			Shared bool `json:"shared"`
-		} `json:"agents"`
+		Pairs map[string]crewTeamOldPair `json:"pairs"`
 	}
 	if json.Unmarshal(raw, &old) != nil {
 		return nil
 	}
-	out := map[string]bool{}
-	for id, a := range old.Agents {
-		if a.Shared {
-			out[id] = true
-		}
-	}
-	return out
+	return old.Pairs
 }

@@ -203,12 +203,13 @@ export interface CrewShareAsk {
   needs_setup: boolean;
   note?: string;
   on: boolean;
+  pair: string;
   people?: TeamAudiencePerson[];
   purpose: string;
   rules_label: string;
   setup_ask?: string;
-  share: string;
   share_options: CrewShareChatOption[];
+  shared: boolean;
   summary: string;
   title: string;
 }
@@ -306,6 +307,7 @@ export interface TeamTabAgent {
   reasoning_effort?: string;
   responsibilities?: string;
   setup?: TeamTabSetup;
+  shared?: boolean;
   status_label?: string;
   tab: string;
   title?: string;

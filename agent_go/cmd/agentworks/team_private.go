@@ -11,17 +11,20 @@ import (
 // teammates by default, and this keeps one chat to its person. "/agentworks private off" shares it with the Team again.
 // It changes only this chat's own Team row, through the same rule the app's Private switch uses.
 func personPrivateCommand(ctx context.Context, root string, o *options, req agentworksclient.LocalBridgeRequest, words []string) string {
+	// Private: nobody else works in this chat (pair only_me) and the Team can't ask it; "off" lets the Team ask it
+	// again (#8197: Pair and Share are separate; Pair is changed in the app or by asking the agent).
 	share := "only_me"
+	args := map[string]any{"team_action": "agent_rule", "pair": "only_me", "share": false}
 	switch {
 	case len(words) == 2:
 	case len(words) == 3 && strings.EqualFold(words[2], "off"):
-		share = "team"
+		share, args = "team", map[string]any{"team_action": "agent_rule", "share": true}
 	default:
 		return "Use /agentworks private to keep this chat to yourself, or /agentworks private off to share it with your Team again."
 	}
 	call := req
 	call.Action = "team_sync"
-	call.Arguments = map[string]any{"team_action": "agent_rule", "share": share}
+	call.Arguments = args
 	out, err := bridgeCall(ctx, root, o, call)
 	if err == nil && out.Error != "" {
 		err = errString(out.Error)
@@ -35,9 +38,9 @@ func personPrivateCommand(ctx context.Context, root string, o *options, req agen
 	}
 	hookLog(root, "event=private provider=%s session=%s share=%s outcome=saved", req.Provider, req.SessionID, share)
 	if share == "team" {
-		return "This chat is shared with your Team again: teammates can see it and ask it for help."
+		return "Your Team can ask this chat's agent again (they don't see the chat)."
 	}
-	return "This chat is now private: teammates no longer see it or ask it. Type /agentworks private off to share it again."
+	return "This chat is now private: nobody else works in it and teammates can't ask it. Type /agentworks private off to let the Team ask it again."
 }
 
 type errString string

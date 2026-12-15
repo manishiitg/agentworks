@@ -453,7 +453,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			if hasReg {
 				row.Audience = apicontract.TeamAudience(crewTeamRowAudience(t, shared))
 			}
-			if mine && row.Audience != apicontract.TeamAudienceWholeTeam && row.Audience != apicontract.TeamAudienceChosen {
+			if mine && row.Audience != apicontract.TeamAudienceWholeTeam && row.Audience != apicontract.TeamAudienceChosen && !shared.Shared {
 				row.NotSharedLine = crewTeamNotSharedLineFor(a.Place == "mac", a.MachineKind, a.MachineName)
 			}
 			if space := t.onlineSpaceOf(row.OnlineProject); mine && space == onlineSpaceMine {
@@ -462,7 +462,12 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			} else if mine {
 				row.CanChange = true
 			}
-			row.CanMessage = !mine && (shared.sharedWith(viewer) || !agentSharingOn() && a.InTeam)
+			row.CanMessage = !mine && (shared.askableBy(viewer) || !agentSharingOn() && a.InTeam)
+			row.Shared = shared.Shared
+			if hasReg && agentSharingOn() {
+				// in_team on a row means "not Private" (#8197, Pair/Share split): paired with someone or the Team can ask it.
+				row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || shared.Shared
+			}
 			// Every row carries its address, yours too: Quick answer sends your question to one of your own agents.
 			row.Address = a.Address
 			rule := t.agentRule(p.UserID, crewTeamRuleKey(ctx, t, p.UserID, a.ChatKey))
