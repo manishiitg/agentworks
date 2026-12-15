@@ -49,7 +49,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, connection, name, continuedFromMac, continuedOnline, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, connection, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, inTeam, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
   /** The server hosting this row's project (an online project on a Mac): its company Teams setting picks the share word (#8127). */
@@ -57,7 +57,6 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   name: string
   continuedFromMac?: string
   /** This Mac chat's online sibling (#8053): it runs on its own and either can message the other. */
-  continuedOnline?: string
   title?: string
   /** A worker chat: the chat its questions go to. Shown in the row tooltip and countdown, not as a row gear icon (owner, 8 Dec). */
   workerFor?: string
@@ -114,7 +113,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     ? `${pendingDraftCount > 1 ? `${pendingDraftCount} draft replies` : 'Draft reply'} waiting for your approval${pendingDraftLabel ? ` · ${pendingDraftLabel}` : ''}`
     : ''
   const isExternalClaudeCode = source === 'claude_code'
-  const origin = continuedFromMac ? `Continued from ${continuedFromMac}’s Mac` : continuedOnline ? `Continued online as ${continuedOnline}` : ''
+  const origin = continuedFromMac ? `Continued from ${continuedFromMac}’s Mac` : ''
   const rowTitle = [
     title ? `${name} · ${title}` : name,
     isExternalClaudeCode ? 'From Claude Code (claude.ai)' : '',
