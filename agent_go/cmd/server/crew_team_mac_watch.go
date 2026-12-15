@@ -68,7 +68,7 @@ func crewMacPairFor(person, project string) (string, bool) {
 	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID {
 		return "", false
 	}
-	return t.memberMac(person)
+	return t.recordedMacPair(person)
 }
 
 // crewMacPairForTeam is crewMacPairFor when the caller already loaded t, avoiding a redundant team.json read.
@@ -85,7 +85,7 @@ func crewMacPairForTeam(person string, t crewTeam) (string, bool) {
 	if ownerOfCrewProjectID(project) != t.OwnerID {
 		return "", false
 	}
-	return t.memberMac(person)
+	return t.recordedMacPair(person)
 }
 
 // callCrewMacPair sends one command to this person's Mac for this Crew.
