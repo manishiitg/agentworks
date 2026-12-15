@@ -1,7 +1,10 @@
 package server
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -9,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
@@ -75,16 +79,19 @@ func (api *StreamingAPI) claudeSessionsFor(userID string) claudeSessionsView {
 	return out
 }
 
-// placeClaudeSessionManually saves the project the person picked for a session; discovery reads it on its next
-// pass (links.json), so the session becomes an ordinary chat in that project.
+// placeClaudeSessionManually saves the project the person picked for a session and materializes the
+// project chat tab immediately so the left menu shows it right away without waiting for the next poll.
 func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, sessionID, projectID string) (int, string) {
 	m := api.rcManager
 	if m == nil {
 		return http.StatusNotFound, "Your Claude Code sessions are not connected on this Mac."
 	}
+	projects := m.discoverLocalProjects(r.Context(), userID)
+	var target rcProjectTarget
 	owned := false
-	for _, p := range m.discoverLocalProjects(r.Context(), userID) {
+	for _, p := range projects {
 		if p.projectID == projectID {
+			target = p
 			owned = true
 			break
 		}
@@ -109,13 +116,107 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 		return http.StatusNotFound, "That Claude Code session isn't listed any more. Refresh and try again."
 	}
 	from := entry.projectID
-	entry.projectID = "" // the next pass takes the saved project instead of the earlier placement and retires the old row
-	entry.workspacePath = ""
-	m.persisted[linkKey] = rcPersistedLink{AccountID: entry.accountID, ClaudeSessionID: sessionID, MatchedBy: rcMatchedByManual, ProjectID: projectID, ConversationKey: entry.conversationKey, Tab: entry.tab}
-	m.savePersistedLocked()
+	oldKey := entry.conversationKey
+	oldAWSessionID := entry.awSessionID
+	accountID := entry.accountID
+	tab := entry.tab
+	if !crewMacTabID(tab) {
+		digest := sha256.Sum256([]byte(accountID + "\x00" + sessionID))
+		tab = fmt.Sprintf("rc-%x", digest[:16])
+	}
+	newConvKey := projectID + codeChatSideMarker + tab
+	title := sanitizeRCTitle(entry.title)
 	m.mu.Unlock()
+
+	var record ProductConversationRecord
+	if target.workspacePath != "" && api.agentProfiles != nil {
+		if workProfile, err := api.agentProfiles.Resolve(crewProfileID, 0, userID); err == nil {
+			store := defaultProductConversationRegistryStore()
+			if created, err := store.resolveOrCreate(r.Context(), userID, workProfile, productConversationBinding{
+				ConversationKey: newConvKey,
+				WorkspacePath:   target.workspacePath,
+				ResourceID:      projectID,
+				Title:           title,
+			}, ""); err == nil {
+				record = created
+				if existingID, idErr := store.agentIdentity(r.Context(), userID, crewProfileID, newConvKey); idErr != nil || strings.TrimSpace(existingID.Name) == "" {
+					_, _ = store.setAgentIdentity(r.Context(), userID, crewProfileID, newConvKey, &title, nil, "rc discovery")
+				}
+				go api.refreshMacSharedPurposes(context.WithoutCancel(r.Context()), projectID)
+			} else {
+				log.Printf("[CLAUDE_SYNC] event=manual_place_create_failed user=%s session=%s project=%s reason=create_failed", userID, sessionID, projectID)
+			}
+		}
+	}
+
+	if oldKey != "" && oldKey != newConvKey {
+		m.retireMovedRow(r.Context(), userID, sessionID, oldKey, newConvKey, projects, map[string]ProductConversationRecord{})
+	}
+
+	var staleBrowser, activeBrowser *rcBrowserSession
+	m.mu.Lock()
+	if live := m.links[linkKey]; live != nil {
+		if oldKey != "" && oldKey != newConvKey {
+			delete(m.byConvKey, oldKey)
+			if oldProject, oldTab, ok := strings.Cut(oldKey, codeChatSideMarker); ok {
+				api.rcMacSessions.Delete([3]string{userID, oldProject, oldTab})
+			}
+		}
+		if oldAWSessionID != "" && oldAWSessionID != record.SessionID {
+			delete(m.byAW, oldAWSessionID)
+			if live.browser != nil {
+				staleBrowser = live.browser
+				live.browser = nil
+			}
+		}
+		live.matchedBy = rcMatchedByManual
+		live.isExternal = true
+		live.projectID = projectID
+		live.workspacePath = target.workspacePath
+		live.conversationKey = newConvKey
+		live.tab = tab
+		if record.SessionID != "" {
+			live.awSessionID = record.SessionID
+			m.byAW[record.SessionID] = live
+			if live.browser == nil {
+				live.browser = newRCBrowserSession(api, userID, accountID, sessionID, record.SessionID)
+			}
+			activeBrowser = live.browser
+		}
+		m.byConvKey[newConvKey] = live
+	}
+	m.persisted[linkKey] = rcPersistedLink{
+		AccountID:       accountID,
+		ClaudeSessionID: sessionID,
+		MatchedBy:       rcMatchedByManual,
+		ProjectID:       projectID,
+		ConversationKey: newConvKey,
+		Tab:             tab,
+	}
+	m.savePersistedLocked()
+	if rows := m.reconciledByUser[userID]; len(rows) > 0 {
+		for i := range rows {
+			if rows[i].SessionID == sessionID {
+				rows[i].ProjectID = projectID
+				rows[i].TabKey = newConvKey
+				rows[i].MatchedBy = rcMatchedByManual
+			}
+		}
+		m.reconciledByUser[userID] = rows
+	}
+	m.mu.Unlock()
+
+	if staleBrowser != nil {
+		go staleBrowser.Close()
+	}
+	if activeBrowser != nil {
+		api.rcMacSessions.Store([3]string{userID, projectID, tab}, &rcMacRelay{session: activeBrowser})
+	}
+	publishCrewPanelChanged(projectID)
+	livefeed.Default.PublishToUser(livefeed.AgentGroups, userID, projectID)
+	m.notifyLiveFeed(userID, false)
 	m.trigger()
-	log.Printf("[CLAUDE_SYNC] event=manual_place user=%s session=%s from=%s project=%s", userID, sessionID, firstNonEmptyTrimmed(from, "none"), projectID)
+	log.Printf("[CLAUDE_SYNC] event=manual_place user=%s session=%s from=%s project=%s tab=%s aw_session=%s", userID, sessionID, firstNonEmptyTrimmed(from, "none"), projectID, tab, record.SessionID)
 	return http.StatusOK, ""
 }
 

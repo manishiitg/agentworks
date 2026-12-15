@@ -666,7 +666,8 @@ async function main() {
   }
   let run, wake, ended = false, keepWarm = false, linkCloseReason = 'closed';
   let link = null;
-  let lastLinkTitle = '';
+  let chatLinkTitle = String(process.env.AGENTWORKS_CLAUDE_AI_LINK_TITLE || '').trim().slice(0, 80);
+  let lastLinkTitle = chatLinkTitle;
   const askInputs = new Map();
   const wireLink = instance => {
     if (!instance) return null;
@@ -823,10 +824,10 @@ async function main() {
           strayCheck = parked && parkedTurnRunning;
           parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false;
           input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
-          const title = sanitizeClaudeAIUserText(String(request.text || '')).split('\n')[0].trim().slice(0, 80);
-          if (title) lastLinkTitle = title;
+          const promptTitle = sanitizeClaudeAIUserText(String(request.text || '')).split('\n')[0].trim().slice(0, 80);
+          if (!chatLinkTitle && promptTitle) lastLinkTitle = promptTitle;
           if (link) {
-            void link.start({ title: title || lastLinkTitle, metadata: linkMetadata(), model: turnSettings.model || initModel });
+            void link.start({ title: chatLinkTitle || promptTitle || lastLinkTitle, metadata: linkMetadata(), model: turnSettings.model || initModel });
             link.state('running');
           }
         }
@@ -961,8 +962,12 @@ async function main() {
         else if (request.type === 'claude_ai_link') {
           if (request.enabled && request.state_path) {
             if (!link) link = makeLink(String(request.state_path));
+            if (typeof request.title === 'string' && request.title.trim()) {
+              chatLinkTitle = request.title.trim().slice(0, 80);
+              lastLinkTitle = chatLinkTitle;
+            }
             if (link) {
-              const title = String(request.title || lastLinkTitle || 'AgentWorks chat').trim().slice(0, 80);
+              const title = chatLinkTitle || lastLinkTitle || 'AgentWorks chat';
               void link.start({ title, metadata: linkMetadata(), model: turnSettings.model || initModel });
               link.state(turnActive ? 'running' : 'idle');
             }
