@@ -134,7 +134,7 @@ func TestRCBrowserDeliveryUpdatesAndPermissionLifecycle(t *testing.T) {
 	ansBody, _ := json.Marshal(apicontract.CodingAgentQuestionAnswerRequest{
 		Provider: "claude-code",
 		PromptID: clarificationPromptPrefix + "rc-req-99",
-		Answers:  []codingAgentQuestionAnswerInput{{ID: "approval", SelectedLabel: "Approve"}},
+		Answers:  []codingAgentQuestionAnswerInput{{ID: "command_permission", SelectedLabel: "Allow"}},
 	})
 	res := r.deliver(context.Background(), crewChatCall{Operation: "pair_answer", Tab: "rc-1", Answer: ansBody}, "priya", "", 0)
 	if res.Status != http.StatusOK {

@@ -194,46 +194,30 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 	}
 	switch tool {
 	case "AskUserQuestion":
-		var request struct {
-			Questions []struct {
-				Question    string               `json:"question"`
-				Options     []nativeinput.Option `json:"options"`
-				MultiSelect bool                 `json:"multiSelect"`
-			} `json:"questions"`
-		}
-		if json.Unmarshal(input, &request) != nil || len(request.Questions) == 0 {
+		_, questions, ok := PermissionCard(tool, value)
+		if !ok {
 			return deny
-		}
-		questions := make([]nativeinput.Question, 0, len(request.Questions))
-		for i, q := range request.Questions {
-			questions = append(questions, nativeinput.Question{ID: fmt.Sprint(i), Question: q.Question, Options: q.Options, MultiSelect: q.MultiSelect, AllowOther: true})
 		}
 		answers, err := nativeinput.Ask(ctx, questions)
 		if err != nil {
 			return claudeSDKDeny(err, "No person is attending this turn to answer an interactive question card. Proceed with your best judgment or ask in your reply.")
 		}
-		mapped := map[string]string{}
-		for i, a := range answers {
-			mapped[request.Questions[i].Question] = strings.Join(nativeinput.Values(a), ", ")
-		}
-		value["answers"] = mapped
+		return PermissionResult(tool, value, answers)
 	case "ExitPlanMode":
-		plan, _ := value["plan"].(string)
-		// The person approves, rejects, or types what to change (#3711); a change or a rejection keeps Claude planning.
-		answers, err := nativeinput.AskWithKind(ctx, nativeinput.PlanApprovalRequest, []nativeinput.Question{{ID: "plan", Question: "Approve this plan?\n" + plan, Options: []nativeinput.Option{{Label: "Approve"}, {Label: "Reject"}}, AllowOther: true}})
+		// A change or a rejection keeps Claude planning (PermissionResult).
+		_, questions, _ := PermissionCard(tool, value)
+		answers, err := nativeinput.AskWithKind(ctx, nativeinput.PlanApprovalRequest, questions)
 		if err != nil || len(answers) != 1 {
 			return claudeSDKDeny(err, deny["message"].(string))
 		}
-		if denied := planAnswerDenial(answers[0]); denied != nil {
-			return denied
-		}
+		return PermissionResult(tool, value, answers)
 	case "Bash", "PowerShell", "Monitor":
 		command, _ := value["command"].(string)
 		if strings.TrimSpace(command) == "" {
 			return deny
 		}
 		rules := claudeSDKChatScopedRules(suggestions...)
-		choice, err := nativeinput.ApproveCommandChoice(ctx, "Allow Claude to run this command?\n\n"+command, len(rules) > 0)
+		choice, err := nativeinput.ApproveCommandChoice(ctx, PermissionDescription(tool, value), len(rules) > 0)
 		if err != nil {
 			return claudeSDKDeny(err, "Command not run: no answer. Ask again in chat when you are ready.")
 		}
@@ -251,7 +235,7 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 	case "Artifact":
 		// #6851: an Artifact publishes to, or deletes or shares from, the person's Claude account.
 		rules := claudeSDKChatScopedRules(suggestions...)
-		choice, err := nativeinput.ApproveCommandChoice(ctx, claudeSDKToolDescription(tool, value), len(rules) > 0)
+		choice, err := nativeinput.ApproveCommandChoice(ctx, PermissionDescription(tool, value), len(rules) > 0)
 		if err != nil {
 			log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=tool tool=%s action=decline reason=not_answered", tool)
 			return claudeSDKDeny(err, "Not done: no answer. Ask again in chat when you are ready.")
@@ -266,7 +250,7 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 	case "Edit", "MultiEdit", "Write", "NotebookEdit":
 		// #3133: a file change Claude may not make on its own in this mode.
 		rules := claudeSDKChatScopedRules(suggestions...)
-		choice, err := nativeinput.ApproveCommandChoice(ctx, claudeFileChangeDescription(tool, value), len(rules) > 0)
+		choice, err := nativeinput.ApproveCommandChoice(ctx, PermissionDescription(tool, value), len(rules) > 0)
 		if err != nil {
 			log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=file_change tool=%s action=decline reason=not_answered", tool)
 			return claudeSDKDeny(err, "File not changed: no answer. Ask again in chat when you are ready.")

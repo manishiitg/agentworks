@@ -29,9 +29,7 @@ func approvalDisplay(description string) string {
 func ApproveCommand(ctx context.Context, description string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	description = approvalDisplay(description)
-	answers, err := AskWithKind(ctx, CommandApprovalRequest, []Question{{ID: "command_permission", Question: description,
-		Options: []Option{{Label: "Deny"}, {Label: "Allow", Description: "Allow this command once."}}}})
+	answers, err := AskWithKind(ctx, CommandApprovalRequest, []Question{CommandQuestion(description)})
 	if err != nil {
 		return false, err
 	}
@@ -39,6 +37,13 @@ func ApproveCommand(ctx context.Context, description string) (bool, error) {
 		return false, err
 	}
 	return len(answers) == 1 && len(answers[0].SelectedLabels) == 1 && strings.EqualFold(answers[0].SelectedLabels[0], "Allow"), nil
+}
+
+// CommandQuestion is the allow-once approval card for description (secrets in it are hidden). Deny is first because
+// the generic card's "use defaults" must never grant command execution.
+func CommandQuestion(description string) Question {
+	return Question{ID: "command_permission", Question: approvalDisplay(description),
+		Options: []Option{{Label: "Deny"}, {Label: "Allow", Description: "Allow this command once."}}}
 }
 
 // ApprovalChoice is the person's answer to a command approval.

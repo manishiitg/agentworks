@@ -25,6 +25,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 )
 
 //go:embed claude_ai_browser.mjs
@@ -1020,109 +1021,51 @@ func (s *rcBrowserSession) projectResultPayload(evID string, ts time.Time, isErr
 	})
 }
 
-func rcBuildPermissionPrompt(requestID, toolName string, rawInput json.RawMessage) (string, []unifiedevents.CodingAgentQuestionPrompt) {
-	var input map[string]any
-	_ = json.Unmarshal(rawInput, &input)
-	switch toolName {
-	case "AskUserQuestion":
-		var parsed struct {
-			Questions []struct {
-				Question    string                                    `json:"question"`
-				MultiSelect bool                                      `json:"multiSelect"`
-				Options     []unifiedevents.CodingAgentQuestionOption `json:"options"`
-			} `json:"questions"`
-		}
-		if json.Unmarshal(rawInput, &parsed) == nil && len(parsed.Questions) > 0 {
-			out := make([]unifiedevents.CodingAgentQuestionPrompt, 0, len(parsed.Questions))
-			for i, q := range parsed.Questions {
-				out = append(out, unifiedevents.CodingAgentQuestionPrompt{
-					ID:          fmt.Sprintf("q-%d", i),
-					Question:    firstNonEmptyTrimmed(q.Question, "Answer question"),
-					Options:     q.Options,
-					MultiSelect: q.MultiSelect,
-					AllowOther:  true,
-				})
-			}
-			return "question", out
-		}
-	case "ExitPlanMode":
-		plan, _ := input["plan"].(string)
-		qText := "Approve this plan?"
-		if strings.TrimSpace(plan) != "" {
-			qText += "\n" + plan
-		}
-		return "plan_approval", []unifiedevents.CodingAgentQuestionPrompt{{
-			ID:         "plan",
-			Question:   qText,
-			AllowOther: true,
-			Options: []unifiedevents.CodingAgentQuestionOption{
-				{Label: "Approve"},
-				{Label: "Reject"},
-			},
-		}}
+// rcBuildPermissionPrompt is the card for a claude.ai session's permission request: the same card a chat AgentWorks
+// runs shows (claudecode.PermissionCard).
+func rcBuildPermissionPrompt(toolName string, rawInput json.RawMessage) (string, []unifiedevents.CodingAgentQuestionPrompt, bool) {
+	kind, questions, ok := claudecode.PermissionCard(toolName, rcPermissionInput(rawInput))
+	if !ok {
+		return "", nil, false
 	}
-	detail := toolName
-	if cmd, _ := input["command"].(string); strings.TrimSpace(cmd) != "" {
-		detail = toolName + ": " + strings.TrimSpace(cmd)
-	} else if path, _ := input["file_path"].(string); strings.TrimSpace(path) != "" {
-		detail = toolName + ": " + strings.TrimSpace(path)
+	out := make([]unifiedevents.CodingAgentQuestionPrompt, 0, len(questions))
+	for _, q := range questions {
+		options := make([]unifiedevents.CodingAgentQuestionOption, 0, len(q.Options))
+		for _, o := range q.Options {
+			options = append(options, unifiedevents.CodingAgentQuestionOption{Label: o.Label, Description: o.Description})
+		}
+		out = append(out, unifiedevents.CodingAgentQuestionPrompt{ID: q.ID, Header: q.Header, Question: q.Question, Options: options, MultiSelect: q.MultiSelect, AllowOther: q.AllowOther})
 	}
-	return "command_approval", []unifiedevents.CodingAgentQuestionPrompt{{
-		ID:       "approval",
-		Question: "Allow Claude to run " + detail + "?",
-		Options: []unifiedevents.CodingAgentQuestionOption{
-			{Label: "Approve"},
-			{Label: "Deny"},
-		},
-	}}
+	return kind, out, true
 }
 
+// rcPermissionResponseFromAnswers is the result Claude gets for the person's answers (claudecode.PermissionResult).
 func rcPermissionResponseFromAnswers(toolName string, rawInput json.RawMessage, answers []unifiedevents.CodingAgentQuestionAnswer) map[string]any {
+	mapped := make([]claudecode.PermissionAnswer, 0, len(answers))
+	for _, a := range answers {
+		mapped = append(mapped, claudecode.PermissionAnswer{ID: a.ID, SelectedLabels: a.SelectedLabels, OtherText: a.OtherText})
+	}
+	return claudecode.PermissionResult(toolName, rcPermissionInput(rawInput), mapped)
+}
+
+func rcPermissionInput(raw json.RawMessage) map[string]any {
 	var input map[string]any
-	if json.Unmarshal(rawInput, &input) != nil || input == nil {
+	if json.Unmarshal(raw, &input) != nil || input == nil {
 		input = map[string]any{}
 	}
-	if toolName == "AskUserQuestion" {
-		mapped := map[string]string{}
-		var parsed struct {
-			Questions []struct {
-				Question string `json:"question"`
-			} `json:"questions"`
-		}
-		_ = json.Unmarshal(rawInput, &parsed)
-		for i, a := range answers {
-			qText := a.ID
-			if i < len(parsed.Questions) && parsed.Questions[i].Question != "" {
-				qText = parsed.Questions[i].Question
-			}
-			val := strings.Join(a.SelectedLabels, ", ")
-			if strings.TrimSpace(a.OtherText) != "" {
-				if val != "" {
-					val += ", " + strings.TrimSpace(a.OtherText)
-				} else {
-					val = strings.TrimSpace(a.OtherText)
-				}
-			}
-			mapped[qText] = val
-		}
-		input["answers"] = mapped
-		return map[string]any{"behavior": "allow", "updatedInput": input}
-	}
-	if len(answers) == 1 && strings.TrimSpace(answers[0].OtherText) == "" && len(answers[0].SelectedLabels) == 1 && answers[0].SelectedLabels[0] == "Approve" {
-		return map[string]any{"behavior": "allow", "updatedInput": input}
-	}
-	msg := "Declined in AgentWorks."
-	if len(answers) == 1 && strings.TrimSpace(answers[0].OtherText) != "" {
-		msg = strings.TrimSpace(answers[0].OtherText)
-	}
-	return map[string]any{"behavior": "deny", "message": msg}
+	return input
 }
 
 func (s *rcBrowserSession) handlePermissionRequest(requestID, toolName, toolUseID string, input json.RawMessage) {
 	if requestID == "" {
 		return
 	}
-	requestKind, questions := rcBuildPermissionPrompt(requestID, toolName, input)
+	requestKind, questions, ok := rcBuildPermissionPrompt(toolName, input)
+	if !ok {
+		// Nothing to ask (a question request without questions): decline, as a chat AgentWorks runs does.
+		s.sendPermissionDecision(requestID, map[string]any{"behavior": "deny", "message": "This request was not approved. Use the chat or account setup to continue."})
+		return
+	}
 	promptID := clarificationPromptPrefix + "rc-" + requestID
 	perm := &rcPendingPermission{
 		requestID: requestID,
