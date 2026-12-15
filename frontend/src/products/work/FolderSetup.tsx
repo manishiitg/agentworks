@@ -8,7 +8,7 @@ import { RemoteFolderPickerModal } from './RemoteFolderPickerModal'
 
 /** One thing a folder's Claude Code, Codex or Cursor setup can bring in (server: folder_setup_import.go, #6160). */
 export type FolderSetupItem = { id: string; kind: string; name: string; detail?: string; source: string; checked: boolean; note?: string }
-export type FolderSetupScan = { items: FolderSetupItem[]; native?: string[]; summary?: string; /** Why no schedules were found, when none were (#7241). */ schedules_note?: string; /** The folder's path on the machine that scanned it. */ folder?: string; /** Why it could not be read, in the server's words. */ error?: string }
+export type FolderSetupScan = { items: FolderSetupItem[]; native?: string[]; summary?: string; /** Why no schedules were found, when none were (#7241). */ schedules_note?: string; /** The folder's path on the machine that scanned it. */ folder?: string; /** Server-decided sign-in line when no Claude subscription login can show claude.ai sessions (#8241). */ claude_ai_note?: string; /** Why it could not be read, in the server's words. */ error?: string }
 /** One of this Mac's Claude desktop tasks for a project on an SSH machine (#7280): mapped to the project's folder there, or why not. */
 export type MacSchedule = { id: string; name: string; detail: string; cron: string; enabled: boolean; mac_folder: string; mapped: boolean; prompt?: string; reason?: string }
 export type FolderSetupResult = { id: string; kind: string; name: string; status: 'added' | 'needs_key' | 'failed'; message?: string }
@@ -288,6 +288,7 @@ export function FolderSetupSheet({ folder, scan, chats, macSchedules, machineNam
       <div className="min-h-0 flex-1 overflow-y-auto">
         {rows.length ? rows : <p role={scan.error ? 'alert' : undefined} className="border-t border-border px-4 py-6 text-center text-sm text-muted-foreground">{scan.error || `Nothing to bring in from ${folder}.`}</p>}
       </div>
+      {scan.claude_ai_note && <p data-testid="folder-sheet-claude-ai-note" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">{scan.claude_ai_note}</p>}
       {error && <p role="alert" className="px-4 pt-2 text-xs text-destructive">{error}</p>}
       <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
         {onOtherFolder ? <button type="button" disabled={busy} onClick={onOtherFolder} className="text-xs text-muted-foreground hover:text-foreground">Another folder…</button> : <span />}

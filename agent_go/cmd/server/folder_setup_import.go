@@ -20,6 +20,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/commands"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dotenv"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
@@ -51,6 +52,29 @@ type folderSetupScan struct {
 	// Folder is the scanned folder's path on this machine; a project on an SSH machine maps the Mac's Claude
 	// schedules onto it (#7280).
 	Folder string `json:"folder,omitempty"`
+	// ClaudeAINote asks the person to sign in with a Claude subscription when no Claude login on this Mac
+	// can show their claude.ai sessions (#8241).
+	ClaudeAINote string `json:"claude_ai_note,omitempty"`
+}
+
+// claudeAISessionsNote decides the sheet's sign-in line: on a Mac with the claude_ai_link flag on and no
+// eligible personal Claude subscription login. Chats from this Mac still come in either way.
+func (api *StreamingAPI) claudeAISessionsNote(ctx context.Context, userID string) string {
+	if !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+		return ""
+	}
+	accounts, err := api.listClaudeAILinkAccounts(ctx, userID)
+	reason := "eligible"
+	if err != nil {
+		reason = "store_error"
+	} else if len(accounts) == 0 {
+		reason = "no_subscription_login"
+	}
+	logOnChange("claude_sync_note|"+userID, "[CLAUDE_SYNC] event=sign_in_note user=%s shown=%t accounts=%d reason=%s", userID, reason != "eligible", len(accounts), reason)
+	if reason == "eligible" {
+		return ""
+	}
+	return "Sign in with your Claude subscription to see your claude.ai sessions too."
 }
 
 type folderSetupPayload struct {
@@ -438,6 +462,7 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 		}
 		scan, _ := api.scanFolderItems(folder, r.URL.Query().Get("project_id") != "")
 		scan.Folder = folder
+		scan.ClaudeAINote = api.claudeAISessionsNote(r.Context(), claims.UserID)
 		if from != "" {
 			scan = withoutFolderScripts(scan)
 		}
