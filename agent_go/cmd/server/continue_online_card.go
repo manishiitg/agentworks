@@ -617,6 +617,11 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			}
 			finish(n, text)
 		}
+		// And the person's Google account, so it works online with no new sign-in (#8188).
+		if svc, account, ok := continueOnlineGoogleAccount(userID, plan.macRoot); ok {
+			n := step("Moving your Google account")
+			finish(n, api.continueOnlineCarryGoogle(ctx, userID, plan, svc, account))
+		}
 	}
 	// Do not let a destination ignore an explicit account choice.
 	if plan.model != nil {
