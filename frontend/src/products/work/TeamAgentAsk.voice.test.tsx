@@ -37,9 +37,7 @@ vi.mock('../../hooks/useMobileViewport', () => ({
 }))
 
 vi.mock('./TeammateChatIdentity', () => ({
-  SUMMARIZE_EVENT: 'agentworks:summarize-chat',
   useTeammateChatIdentity: () => mocks.teammateIdentity,
-  TeammateBoxActions: () => <button type="button">Summarize</button>,
   TeammateComposerActions: () => null,
 }))
 

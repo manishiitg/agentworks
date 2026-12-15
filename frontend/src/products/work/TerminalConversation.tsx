@@ -162,7 +162,7 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
 
 /** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
  * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
- * (#6242); a teammate's agent keeps the back arrow its app chats have. Identity only: Fork and Ask to pair sit at the box. */
+ * (#6242); a teammate's agent keeps the back arrow its app chats have. Fork uses the same server eligibility as the app header. */
 export type ProjectChatStatus = { working: boolean; online: boolean; purpose?: string }
 export function TerminalConversationHeader({ selection, close, projectName, status }: { selection: TerminalConversationSelection; close: () => void; projectName?: string; status?: ProjectChatStatus }) {
   if (selection.kind === 'project') return <SharedChatHeader onBack={close} mode="pairing" identity={{
@@ -189,6 +189,7 @@ function NativeConversationHeader({ selection, close, projectName }: { selection
       </span>
       {purpose && <span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
     </span>
+    {!selection.owner && agent?.can_fork && <ForkTeammateAgent target={selection.target} agent={selection.agent.id} name={name} label="Fork" size="xs" />}
     {workContext && <WorkContextChip workContext={workContext} interactive />}
   </div>
 }
@@ -214,7 +215,6 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   const sharedOwner = agent?.owner_id
   useEffect(() => { if (sharedKey) openTeammateAgent(selection.projectId, sharedKey, sharedOwner) }, [selection.projectId, sharedKey, sharedOwner])
   const showAbout = hidden && (teammate || purpose || examples.length > 0 || workContext || statusDetail)
-  const fork = teammate && agent?.can_fork ? <ForkTeammateAgent target={selection.target} agent={selection.agent.id} name={name} label="Fork" size="xs" /> : undefined
   return <section aria-label={`${selection.agent.name} conversation`} className="flex min-h-0 flex-1 flex-col">
     {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} working={state === 'Working'} />}
     {showAbout && (
@@ -245,7 +245,7 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
       </div></div>
     )}
     <TeammateAsk target={selection.target} address={address} name={name} person={owner && person} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
-      actions={fork} share={hidden && teammate ? 'private' : undefined}
+      share={hidden && teammate ? 'private' : undefined}
       note={hidden ? (teammate ? undefined : privateLine) : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }

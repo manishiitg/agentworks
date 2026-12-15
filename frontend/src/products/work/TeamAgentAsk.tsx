@@ -24,13 +24,12 @@ import { markNextSubmissionVoice } from '../../voice/voiceMessages'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
-import { crewPairAction, crewPairCancelQueued, crewPairQueue, crewPairRefs, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import { crewPairAction, crewPairCancelQueued, crewPairQueue, crewPairRefs, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget } from './teamApi'
 import type { CrewReference, CrewReferencePickerHandle, CrewReferenceSource } from '../../components/CrewReferencePicker'
 import type { NativeSkillCatalog, NativeSkillChoice } from '../../api/skills'
 import { getComposerTrigger, replaceComposerTrigger, type ComposerTrigger } from '../../utils/composerReferences'
 import { agentContextRefs, referenceTag, textMentionsReference, workflowContextRefs, type ReferenceContextItem } from '../../utils/referenceTags'
-import { SUMMARIZE_EVENT, SharedBoxActions, TeammateBoxActions, useTeammateChatIdentity } from './TeammateChatIdentity'
-import { formatWorkContextSummary } from './WorkContextChip'
+import { useTeammateChatIdentity } from './TeammateChatIdentity'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
@@ -290,12 +289,12 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 export function SharedChatComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded, sendProject, projectEvents, projectQueue,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, onPairEnded, sendProject, projectEvents, projectQueue,
 }: {
  projectQueue?: PairQueuedMessage[]
  projectEvents?: import('../../services/api-types').PollingEvent[]
  sendProject?: (text: string, files: File[], submission: string, mode: 'steer' | 'queue') => Promise<void>
- tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
+ tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
  const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
@@ -626,11 +625,6 @@ export function SharedChatComposer({
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:flex-nowrap max-md:overflow-hidden">
        <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
        {runtimeLabel && <span title={sendProject ? 'Project model: ' + runtimeLabel : `Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground max-md:max-w-[130px] max-md:text-xs"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{isMobile ? (runtime?.model_id || runtime?.cli || runtime?.engine) : runtimeLabel}</span></span>}
-       {/* Summarize and Fork sit in the box; what pairing means is explained once by the header's intro (owner, 9 Dec). */}
-       {sendProject ? <SharedBoxActions name={name} title="Draft a summary request in this shared chat" summarize={()=>{
-         setDraft(value => [value.trimEnd(), 'Summarize the decisions, progress and next steps in this chat.'].filter(Boolean).join('\n\n'))
-         inputRef.current?.focus()
-       }}/> : actions}
       </span>
       <span className="flex shrink-0 items-center gap-1 max-md:gap-1.5">
        {micMounted && <MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} chatBusy={working} bannerHost={micBannerHost} shortcutEnabled takesShortcuts canHoldSpace={canHoldSpaceForVoice} />}
@@ -649,21 +643,6 @@ export function SharedChatComposer({
  </section>
 }
 
-function buildSummarizePrompt(person: string, name: string, address: string, workContext?: WorkContext): string {
- const ctx = formatWorkContextSummary(workContext)
- return [
-  `Catch me up on what ${person}'s agent ${name} is working on so I can review or take over, without messaging ${name} or ${person}.`,
-  ctx ? `Known live work context: ${ctx}.` : '',
-  `Read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${address}; read the latest turns).`,
-  'Reply concisely with:',
-  '1. Current work (issue, branch, PR and CI status if any)',
-  '2. What is done so far',
-  '3. Blockers or open questions',
-  '4. Suggested next step',
-  `Say the summary comes from what ${name} said earlier, so the last few minutes may be missing.`,
- ].filter(Boolean).join('\n')
-}
-
 function buildAskAboutPrompt(person: string, name: string, address: string, question: string): string {
  return `Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`
 }
@@ -675,17 +654,10 @@ function buildAskAboutPrompt(person: string, name: string, address: string, ques
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
  const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; isPrivate?: boolean } | null>(null)
- const [quickRefresh, setQuickRefresh] = useState(0)
- const [pairSummary, setPairSummary] = useState<QuickAnswerItem | null>(null)
- const catchingUpRef = useRef(false)
  const wasPairScopeRef = useRef<string>('')
  const pairScope = tabId
  const canPairWriteNow = Boolean(identity?.canPairWrite)
  const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked)
-
- useEffect(() => {
-  setPairSummary(null)
- }, [pairScope])
 
  useEffect(() => {
   if (canPairWriteNow) {
@@ -710,74 +682,14 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   }
  }, [canPairWriteNow, pairScope, identity?.person, identity?.readable, identity?.inTeam]) // eslint-disable-line react-hooks/exhaustive-deps
 
- // Summarize (#5071) from the TeammateChatIdentity header: your own In-team agent reads this chat and answers in the
- // panel above the box; the teammate's agent is never messaged.
- const askOwnAgent = (question: string, message: (person: string, name: string, address: string) => string, failure: string) => {
-  if (!identity || catchingUpRef.current) return
-  if (identity.hidden || !identity.readable || !identity.ask.target || !identity.ask.address || !identity.own.length) return
-  // identity.own is ranked ready + used first, so this never picks an unused default tab (#6018).
-  const helper = identity.own[0]
-  const target = identity.ask.target
-  const aboutAddress = identity.ask.address
-  const chatIdentity = captureChatIdentity()
-  catchingUpRef.current = true
-  void teamAgentMail(target, {
-   action: 'ask',
-   target: helper.address,
-   message: message(identity.person, identity.name, aboutAddress),
-   submission_id: randomUUID(),
-  }).then(data => {
-   if (!isChatIdentityCurrent(chatIdentity)) return
-   if (!data.inbox_id) throw new Error('No conversation receipt was returned. Try again.')
-   const item: QuickAnswerItem = { inbox: data.inbox_id, message: data.message_id, question, helper: helper.name, at: Date.now() }
-   saveQuickAnswer(aboutAddress, item)
-   keepQuickAnswerOpen(aboutAddress, item)
-   setPairSummary(item)
-   setQuickRefresh(n => n + 1)
-  }).catch(cause => {
-   if (isChatIdentityCurrent(chatIdentity)) {
-    useChatStore.getState().addToast(cause instanceof Error ? cause.message : failure, 'error')
-   }
-  }).finally(() => {
-   catchingUpRef.current = false
-  })
- }
- const askOwnAgentRef = useRef(askOwnAgent)
- askOwnAgentRef.current = askOwnAgent
- useEffect(() => {
-  const onSummarize = (event: Event) => {
-   const detail = (event as CustomEvent<{ tabId?: string }>).detail
-   if (!detail || detail.tabId !== tabId) return
-   askOwnAgentRef.current('Summarize', (person, name, address) => buildSummarizePrompt(person, name, address, identity?.workContext), 'Could not summarize this chat.')
-  }
-  window.addEventListener(SUMMARIZE_EVENT, onSummarize)
-  return () => window.removeEventListener(SUMMARIZE_EVENT, onSummarize)
- }, [tabId, identity?.workContext]) // eslint-disable-line react-hooks/exhaustive-deps
-
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,sessionId}=identity
  const composerActions = undefined
  const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
- // Summarize · Fork at the box (#6071): in the box when not paired, on the Pairing row when paired.
- const boxActions = <TeammateBoxActions tabId={tabId} identity={identity} />
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
   return <>
-   {pairSummary && (
-    <QuickAnswerPanel
-     target={ask.target}
-     read={teamAgentMail}
-     name={name}
-     item={pairSummary}
-     earlier={0}
-     onDismiss={() => {
-      setPairSummary(null)
-      if (ask.address) keepQuickAnswerOpen(ask.address, null)
-     }}
-     onEarlier={() => {}}
-    />
-   )}
-   <SharedChatComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
+   <SharedChatComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = !identity.readable && (code === 'not_shared' || !identity.inTeam)
@@ -800,7 +712,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  // Private (owner, 7 Dec): the server keeps the chat private. A chat whose copy is only briefly unreadable (a Team view
  // reload) stays in Ask so open answers aren't lost.
  if (!canPairWrite && identity.hidden) {
-  return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} actions={boxActions} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`} questions={identity.questions} questionsOnly={identity.questionsOnly}/>
+  return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`} questions={identity.questions} questionsOnly={identity.questionsOnly}/>
  }
  const offlinePairNote = canPairWrite && !pairRevokedNow && online === false
   ? `${person}'s Mac is offline. Ask about its work from the saved copy; the shared chat box comes back when ${person}'s Mac is online.`
@@ -811,7 +723,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
    <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
   </div>}
-  <TeammateChatAskAbout target={ask.target} address={ask.address} name={name} person={person} online={online} enabled={ask.enabled} canAsk={canQuick && !identity.hidden} own={own} project={identity.project} scope={`${tabId}:${ask.address||''}`} note={offlinePairNote || note} quickRefresh={quickRefresh} pairAction={composerActions} boxActions={boxActions} todoBar={todoBar}/>
+  <TeammateChatAskAbout target={ask.target} address={ask.address} name={name} person={person} online={online} enabled={ask.enabled} canAsk={canQuick && !identity.hidden} own={own} project={identity.project} scope={`${tabId}:${ask.address||''}`} note={offlinePairNote || note} pairAction={composerActions} todoBar={todoBar}/>
  </>
 }
 
@@ -849,14 +761,14 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
 }
 
 /** Not-paired box in a teammate's chat (owner, 6 Dec, #6065): asks about the chat through your own In-team agent
- * (picked silently: own is ranked ready + used first). Answers and Summarize show in the panel above, kept by this
+ * (picked silently: own is ranked ready + used first). Answers show in the panel above, kept by this
  * agent's address so a Team view reload that briefly drops it doesn't close them. Ask to pair sits beside Send. */
-function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,own,project,scope,note,quickRefresh,pairAction,boxActions,todoBar}:{target?:TeamTarget;address?:string;name:string;person:string;online?:boolean;enabled:boolean;canAsk:boolean;own:OwnAskAgent[];project?:string;scope:string;note?:string;quickRefresh:number;pairAction?:ReactNode;boxActions?:ReactNode;todoBar?:ReactNode}) {
+function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,own,project,scope,note,pairAction,todoBar}:{target?:TeamTarget;address?:string;name:string;person:string;online?:boolean;enabled:boolean;canAsk:boolean;own:OwnAskAgent[];project?:string;scope:string;note?:string;pairAction?:ReactNode;todoBar?:ReactNode}) {
  const helper=canAsk?own[0]:undefined
  const about=useRef(address||'');if(address)about.current=address
  const [answers,setAnswers]=useState<QuickAnswerItem[]>(()=>about.current?quickAnswers(about.current):[])
  const [openAnswer,setOpen]=useState<QuickAnswerItem|null>(()=>about.current?openQuickAnswer(about.current):null),[earlierOpen,setEarlierOpen]=useState(false)
- useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpen(about.current?openQuickAnswer(about.current):null);setEarlierOpen(false)},[about.current,quickRefresh]) // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpen(about.current?openQuickAnswer(about.current):null);setEarlierOpen(false)},[about.current]) // eslint-disable-line react-hooks/exhaustive-deps
  const setOpenAnswer=useCallback((item:QuickAnswerItem|null)=>{setOpen(item);if(about.current)keepQuickAnswerOpen(about.current,item)},[])
  const dismiss=useCallback(()=>{setOpenAnswer(null);setEarlierOpen(false)},[setOpenAnswer])
  const sent=(inbox:string,question:string,message?:string)=>{
@@ -870,13 +782,12 @@ function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,
   // Nothing to ask with: you need one of your agents in this Team.
   return <>{above}<div className="mx-3 my-3"><ModeStrip mode="ask" title="View · Ask your own agent privately" actions={<>
    {project&&<button type="button" onClick={()=>openAppProduct({surface:'work',id:project})} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">Go to my agents</button>}
-   {boxActions}
    {pairAction}
   </>}>To ask about this chat, share one of your own agents with this Team.</ModeStrip></div></>
  }
  const earlierButton=!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier answers ({answers.length})</button>:undefined
  // Ask mode (owner, 7 Dec): blue strip; answers come from what the agent already said, so it isn't interrupted.
- const top=<>{todoBar}{earlierButton&&<div className="mb-1 flex justify-end px-0.5">{earlierButton}</div>}<ModeStrip mode="ask" title="View · Ask your own agent privately" actions={<>{boxActions}{pairAction}</>}>Answers come from what {name} has already said. {name} isn't interrupted and doesn't see your question.</ModeStrip></>
+ const top=<>{todoBar}{earlierButton&&<div className="mb-1 flex justify-end px-0.5">{earlierButton}</div>}<ModeStrip mode="ask" title="View · Ask your own agent privately" actions={<>{pairAction}</>}>Answers come from what {name} has already said. {name} isn't interrupted and doesn't see your question.</ModeStrip></>
  return <AgentAskThread target={target} address={helper.address} label={`Ask about ${name}'s work`} scope={scope} thread={`quick:${helper.address}`} enabled={enabled} sender={helper.name}
   top={top} chip={<></>} mode="ask" sendLabel="Ask" placeholder={online===false?`Ask about ${name}'s work… (answered from the saved copy)`:`Ask about ${name}'s work…`}
   wrap={question=>buildAskAboutPrompt(person,name,address||'',question)} note={note} onSent={sent} above={above}/>

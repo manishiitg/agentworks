@@ -38,41 +38,38 @@ function CardText({ label, value }: { label: string; value: string }) {
   </div>
 }
 
-function PersonInstructions({ people, lines, busy, save }: {
+function PersonInstructions({ people, lines, busy, save, prepare }: {
+  prepare: (person: string) => void
   people: { user_id: string; name: string }[]
   lines: { user_id: string; line: string }[]
   busy: boolean
   save: (body: { when_asks: Record<string, string> }) => Promise<unknown>
 }) {
   const [person, setPerson] = useState('')
-  const [text, setText] = useState('')
   if (!people.length) return null
   const previous = lines.find(item => item.user_id === person)?.line || ''
   return <div className="mt-3 space-y-1.5 border-t border-border pt-2 text-xs">
     <label className="block font-medium">Instructions by person
       <select className="mt-1 block w-full rounded border border-border bg-background p-1.5" value={person} disabled={busy}
-        onChange={e => {
-          const id = e.target.value
-          setPerson(id)
-          setText(lines.find(item => item.user_id === id)?.line || '')
-        }}>
+        onChange={e => setPerson(e.target.value)}>
         <option value="">Choose a teammate</option>
         {people.map(item => <option key={item.user_id} value={item.user_id}>{item.name}</option>)}
       </select>
     </label>
     {person && <>
-      <p className="text-muted-foreground">Adds guidance for this person’s requests. Chat access stays unchanged.</p>
-      <textarea className="block w-full rounded border border-border bg-background p-2" aria-label="Instructions for this teammate" rows={2}
-        placeholder="For example, explain changes without editing files." disabled={busy} maxLength={1000} value={text} onChange={e => setText(e.target.value)} />
-      <button type="button" className="font-medium text-primary disabled:opacity-50" disabled={busy || previous === text.trim()}
-        onClick={async () => { if (await save({ when_asks: { [person]: text.trim() } })) setPerson('') }}>
-        {busy ? 'Saving…' : text.trim() || !previous ? 'Save instructions' : 'Remove instructions'}
-      </button>
+      <div className="flex gap-3">
+        <button type="button" className="font-medium text-primary" disabled={busy} onClick={() => prepare(person)}>
+          {previous ? 'Update with AI' : 'Fill with AI'}
+        </button>
+        {previous && <button type="button" disabled={busy} className="text-muted-foreground hover:underline"
+          onClick={() => void save({ when_asks: { [person]: '' } })}>Remove instructions</button>}
+      </div>
     </>}
   </div>
 }
 
-function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
+function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules, generate }: {
+  generate: () => void
   lines: AgentCard; busy: boolean
   questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]
   rules: (body: { questions_only?: boolean }) => void
@@ -80,13 +77,15 @@ function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
   const questions = lines.questions.map(q => q.trim()).filter(Boolean)
   return <div className="text-xs">
     {/* Only these questions (owner, 15 Dec 09:54): the server refuses others' free text when it is on. */}
-    {(questions.length > 0 || questionsOnly) && <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy} onClick={() => rules({ questions_only: !questionsOnly })}
+    <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy || (!questions.length && !questionsOnly)} onClick={() => rules({ questions_only: !questionsOnly })}
       className="mt-2 flex items-center gap-2 text-left disabled:opacity-50">
       <span aria-hidden="true" className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${questionsOnly ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
         <span className={`h-3 w-3 rounded-full bg-background shadow transition-transform ${questionsOnly ? 'translate-x-3' : ''}`} />
       </span>
       <span>Only these questions</span>
-    </button>}
+    </button>
+    {!questions.length && <button type="button" className="mt-1 font-medium text-primary" disabled={busy}
+      onClick={generate}>Generate questions</button>}
     {whenAsks.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
   </div>
 }
@@ -303,6 +302,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     if (requestTeamCard(tabId)) setOpenPanel(null)
     else setError('Shared with Team. Reopen this chat to prepare the card.')
   }
+  const prepareCard = (request?: string) => {
+    if (requestTeamCard(tabId, request)) setOpenPanel(null)
+    else setError('Reopen this chat to prepare the card.')
+  }
   const shownLines: AgentCard = { purpose: savedCard?.purpose || identity?.purpose || card?.ask?.purpose || agent?.purpose || '', questions: savedCard?.questions?.length ? savedCard.questions : identity?.examples?.length ? identity.examples : agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
@@ -398,10 +401,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
           <span>{preview ? 'Agent card' : shownLines.purpose.trim() || 'Agent card'}</span>
         </button>
         {questionsOnly && <span className="text-muted-foreground">Only listed questions</span>}
-        <button type="button" disabled={busy} onClick={() => {
-          if (requestTeamCard(tabId)) setOpenPanel(null)
-          else setError('Reopen this chat to prepare the card.')
-        }}
+        <button type="button" disabled={busy} onClick={() => prepareCard()}
           className="font-medium text-primary hover:underline disabled:opacity-60">
           {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
         </button>
@@ -413,8 +413,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
             responsibilities: agent?.responsibilities, workContext: agent?.work_context,
           }} />
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
+          generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
           whenAsks={savedRules || agent?.when_asks || []} rules={body => void save(body)} />
-        {canChange && <PersonInstructions people={teammates} lines={savedRules || agent?.when_asks || []} busy={busy} save={save} />}
+        {canChange && <PersonInstructions people={teammates} lines={savedRules || agent?.when_asks || []} busy={busy} save={save}
+          prepare={person => prepareCard(`Prepare one short instruction for this teammate from this agent’s purpose and existing limits. Do not infer roles or grant permissions. Use sessions action=identity to save only when_asks with the single user ID key ${JSON.stringify(person)}. Preserve all other instructions, sharing and pairing. Omit private details. Tell me what you saved or report the error.`)} />}
         {functions.length > 0 && <div>
           <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
           {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
@@ -424,13 +426,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
         </div>}
       </div>}
     </div>}
-    <details className="mt-2">
-      <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">Details</summary>
-      <p className="mt-2 text-muted-foreground">{online ? 'The server answers even when your Mac is off.'
-        : 'This agent uses your logins while your Mac is on.'} {continueOnline && !online
-          ? 'Review the chat, files and logins before moving online.' : 'Usage counts toward the person asking.'}</p>
-      <p className="mt-1 text-muted-foreground">Secret values, private chats and approvals stay private.</p>
-    </details>
   </section>
 
   // A teammate's chat: the one "Shared with you" chip, with who is in the Team and where the chat came from.

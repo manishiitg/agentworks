@@ -1,4 +1,4 @@
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
@@ -11,7 +11,6 @@ import { teamAgentFor, useTeamTab, type TeamTabAgent, type WorkContext } from '.
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { ModeChip, ModeIntro, teammateChatMode, type TeammateChatMode } from './TeammateChatMode'
 
-export const SUMMARIZE_EVENT = 'agentworks:summarize-chat'
 
 /** Display only the observed tab and its server row, never the last own tab. */
 export function useTeammateChatIdentity(tabId?:string|null) {
@@ -36,7 +35,7 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
   // Your own In-team agents in this Team, ranked with ready + used + idle + most-recently-active first
-  // so Summarize never picks a never-used default Mac "Agent" tab (#5989, #6018).
+  // so Ask never picks a never-used default Mac "Agent" tab (#5989, #6018).
   own:rankOwnAskAgents(team.view?.agents,viewer)}
 }
 
@@ -62,7 +61,7 @@ export function rankOwnAskAgents(agents:TeamTabAgent[]|undefined,viewer?:string)
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
 
 /** Identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6065/#6071): back, avatar + never-squished name +
- * short status/purpose and conflict overlap chip only. Summarize, Fork and Ask to pair live at the box. */
+ * short status/purpose, Fork and conflict overlap chip. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
@@ -82,6 +81,7 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  if(!identity)return null
  return <SharedChatHeader identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden})}
   backLabel={back?`Back to ${back.name}`:'Back'} onBack={project?()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project}):undefined}>
+  {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
  </SharedChatHeader>
 }
@@ -92,34 +92,6 @@ export function SharedChatHeader({identity,mode,onBack,backLabel='Back to chat',
   <TeammateAgentIdentity identity={identity} mode={mode}/>
   {children}
  </div>
-}
-
-/** Summarize · Fork at the box (owner, 6 Dec, #6071): Summarize is a ready-made question your own agent answers from
- * this chat (same panel and Earlier list as your own questions); Fork copies the agent when the server allows it. */
-export function TeammateBoxActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
- const canSummarize=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
- if(!canSummarize&&!identity.fork)return null
- const summarize=()=>{
-  if(!identity.own.length||!identity.ask.target||!identity.ask.address){
-   useChatStore.getState().addToast('Share one of your own agents with this Team to use Summarize.','info')
-   return
-  }
-  window.dispatchEvent(new CustomEvent(SUMMARIZE_EVENT,{detail:{tabId}}))
- }
- return <SharedBoxActions name={identity.name} summarize={canSummarize?summarize:undefined} title={`Summarize what ${identity.name} is working on. ${identity.name} isn't interrupted`}>
-  {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
- </SharedBoxActions>
-}
-
-export function SharedBoxActions({name,summarize,title,children}:{name:string;summarize?:()=>void;title:string;children?:React.ReactNode}) {
- const btn='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:!min-h-8 max-md:h-8 max-md:rounded-full max-md:px-2.5 max-md:text-xs max-md:[&_svg]:!h-3.5 max-md:[&_svg]:!w-3.5'
- return <span className="flex shrink-0 items-center gap-0.5">
-  {summarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${name}`} title={title} className={btn}>
-   <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
-   <span>Summarize</span>
-  </button>}
-  {children}
- </span>
 }
 
 export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {
