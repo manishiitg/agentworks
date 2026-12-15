@@ -13,6 +13,7 @@ import { CrewWorkflowHeader } from './CrewWorkflowHeader'
 import { noRunsView, type RunsView } from './CrewWorkflowRuns'
 import { StepsRunsSwitch, type StepsRunsSection } from './StepsRunsSwitch'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
+import { useProjectRefusalStop } from '../../hooks/useProjectRefusalStop'
 
 function failureMessage(error: unknown, fallback: string) {
   if (isAxiosError(error) && typeof error.response?.data === 'string') return error.response.data
@@ -42,11 +43,16 @@ export function CrewExecutablesPanel({ projectId, chatTabId, onBack }: { project
     setItems(data.executables)
     setLoaded(true)
   }, [projectId])
+  // A 403 (only the project's owners manage its workflows) stops the timer and live re-reads until the project's
+  // Team or access changes; it was re-asked every 15-60 s before (team health 15 Dec).
+  const { stopped, noteRefusal } = useProjectRefusalStop(projectId, () => { void refresh(new AbortController().signal).catch(e => { noteRefusal(e) }) }, 'crew_executables')
   useEffect(() => {
     const controller = new AbortController()
     setItems([]); setSelectedId(null); setSection('steps'); setRuns(noRunsView); setLoaded(false); setError('')
-    void refresh(controller.signal).catch(e => { if (!controller.signal.aborted) setError(failureMessage(e, 'Could not load. Try again.')) })
+    void refresh(controller.signal).catch(e => { if (!controller.signal.aborted) { noteRefusal(e); setError(failureMessage(e, 'Could not load. Try again.')) } })
     return () => controller.abort()
+    // noteRefusal only marks the stop; reading again follows the project, not it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh])
   useEffect(() => {
     if (!loaded || target?.crewId !== projectId) return
@@ -57,7 +63,7 @@ export function CrewExecutablesPanel({ projectId, chatTabId, onBack }: { project
     useWorkflowRunNavigation.setState({ target: null })
   }, [target, loaded, items, projectId])
   // Inputs, saved settings and run steps change when the Crew's agent edits the workflow: read them again then.
-  useLiveRefetch(() => { void refresh(new AbortController().signal).catch(() => undefined) }, { kinds: ['sessions', 'plan'], refreshOnFocus: true, fallbackMs: 15_000, safetyMs: 60_000, minIntervalMs: 3_000 })
+  useLiveRefetch(() => { if (!stopped.current) void refresh(new AbortController().signal).catch(e => { noteRefusal(e) }) }, { kinds: ['sessions', 'plan'], refreshOnFocus: true, fallbackMs: 15_000, safetyMs: 60_000, minIntervalMs: 3_000 })
   async function ask(message: string) {
     try {
       await openWorkspacePaneChatWithDraft({ tabId: chatTabId, message })

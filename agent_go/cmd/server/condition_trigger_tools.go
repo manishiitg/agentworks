@@ -799,6 +799,14 @@ func (s *ProjectActionDispatcher) conditionHTTP(w http.ResponseWriter, r *http.R
 		return
 	}
 	out, err := s.conditionService().manage(ctx, claims.UserID, profile, project, args)
+	if errors.Is(err, errCrewProjectUnavailable) {
+		// A project the person can no longer open is a steady refusal, not a bad request: answer 403 project_unavailable
+		// (as the other project routes do) so the left menu stops polling it until that project's access changes, and log
+		// it once per change (team health 15 Dec: 476 refusals a day for two projects, one per minute per project).
+		logOnChange("watcher_refused|"+claims.UserID+"|"+project+"|"+profile, "[WATCHER] event=request_refused user=%s project=%s profile=%s reason=project_unavailable status=403", claims.UserID, project, profile)
+		externalError(w, http.StatusForbidden, "project_unavailable", err.Error())
+		return
+	}
 	if err != nil {
 		// The 400s were blind in the [API] lines (only status=400): say which action was refused and why.
 		log.Printf("[WATCHER] event=request_refused user=%s project=%s profile=%s action=%s reason=%q", claims.UserID, project, profile, action, truncateForLog(err.Error(), 120))
