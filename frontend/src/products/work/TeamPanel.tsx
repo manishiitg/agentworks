@@ -98,7 +98,6 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  list?:PeopleListSlot
 }) {
  const [query,setQuery]=useState('')
- const [showAll,setShowAll]=useState('')
  const [openTeam,setOpenTeam]=useState('')
  useEffect(()=>{setQuery('')},[scope,view,inline ? undefined : selectedPerson])
 
@@ -106,9 +105,11 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  const busy=rows.filter(row=>working(row))
  const selectedUser=people.find(person=>person.user_id===selectedPerson&&person.note!=='invited')
  const selectedProject=!selectedUser?onlineProjects.find(mate=>mate.id===selectedPerson):undefined
- // A helper agent works for another agent, so it isn't listed under the person.
+ // A helper agent works for another agent, so it isn't listed under the person. Under a teammate only their Shared agents
+ // are listed (owner, 15 Dec, #8179); their Team agents stay readable from chat and Catch up.
+ const listed=(row:TeamPanelAgent,person:{user_id:string,you?:boolean})=>row.person_id===person.user_id&&!row.worker&&(Boolean(person.you)||Boolean(row.shared))
  const personal=selectedUser
-  ?[...agents.filter(row=>row.person_id===selectedUser.user_id&&!row.worker)].sort(compareAgents)
+  ?[...agents.filter(row=>listed(row,selectedUser))].sort(compareAgents)
   :selectedProject
    ?[...agents.filter(row=>row.online_project===selectedProject.project_id&&!row.worker)].sort(compareAgents)
    :[]
@@ -157,11 +158,6 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
  const countLabel=(count:number)=> <span className="shrink-0 text-[11px] text-muted-foreground">{count} {count===1?'agent':'agents'}</span>
  const arrow=<ChevronRight aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground"/>
  const matches=personal.filter(row=>[row.name,row.purpose,row.features].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- // A teammate's list shows the agents they chose to share first (owner, 15 Dec, #8179); their other Team agents (readable,
- // Summarize) wait behind one "Show N more" line. A search shows every match.
- const folded=Boolean(selectedUser&&!selectedUser.you&&!query.trim()&&showAll!==selectedUser.user_id)
- const visibleAgents=folded?matches.filter(row=>row.shared):matches
- const hiddenCount=matches.length-visibleAgents.length
  const related=rows.flatMap(row=>{
   const match=!row.worker&&overlaps.find(o=>!o.peer_mine&&o.peer_id===row.id)
   if(!match)return []
@@ -290,10 +286,9 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
      <button type="button" aria-label="Back to people" onClick={()=>onPersonSelect?.(undefined)} className="rounded p-0.5 text-muted-foreground hover:bg-background/40 hover:text-foreground"><X className="h-3.5 w-3.5"/></button>
     </div>
     {personal.length>0&&<input type="search" aria-label="Find an agent" placeholder="Find an agent…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"/>}
-    {visibleAgents.map(compactAgent)}
-    {hiddenCount>0&&<button type="button" onClick={()=>setShowAll(selectedUser!.user_id)} className="w-full rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-primary hover:bg-muted">{visibleAgents.length?`Show ${hiddenCount} more`:`Show ${hiddenCount} ${hiddenCount===1?'agent':'agents'}`}</button>}
+    {matches.map(compactAgent)}
     {!!personal.length&&!matches.length&&<p className="px-1.5 py-2 text-muted-foreground">No matching agents.</p>}
-    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents here yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
+    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents here yet.':selectedUser!.you?"You haven't added an agent to this Team yet.":`${selectedUser!.name} hasn't shared an agent yet.`}</p>}
    </section>:<>
     {!!related.length&&<section className="border-b border-border/60 pb-2">
      <h3 className="px-1.5 py-1 font-medium text-muted-foreground">Related to your work</h3>
@@ -301,7 +296,7 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
     </section>}
     {teammates.length>0&&<div role="group" aria-label="Team people" className="space-y-1.5">
      {teammates.map(item=>{
-      const count=agents.filter(row=>row.person_id===item.user_id&&!row.worker).length
+      const count=agents.filter(row=>listed(row,item)).length
       return <div key={item.user_id}>
        <button type="button" data-testid={TID.TEAM_MEMBER} data-id={item.user_id} aria-label={`Show ${item.name}'s agents`} title={[item.name,item.doing,item.presence?.line].filter(Boolean).join(' · ')} onClick={()=>onPersonSelect?.(item.user_id)} className={personRow}>
         <span className="relative inline-flex shrink-0"><Avatar {...item} name={item.name} connection={avatarConnection} className="h-6 w-6 shrink-0 aspect-square leading-none text-[10px]"/>{item.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-background bg-emerald-500"/>}</span>
