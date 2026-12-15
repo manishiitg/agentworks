@@ -1641,6 +1641,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       sshKeyFile: connection.ssh?.identity_file,
     }))
     : [], [startCanChooseFolder, connections, inventory])
+  const startPinned = useProjectMenuHistoryStore(state => state.pinned[connectedWorkHistoryScope()])
   const startProjects = useMemo<FolderProject[]>(() => {
     if (!createOpen) return []
     const local: FolderProject[] = sessions.filter(item => item.product === 'work' && !item.shared && !item.connectionId)
@@ -1657,8 +1658,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     // listed under a local project is not a separate thread destination.
     const unique = new Map<string, FolderProject>()
     for (const row of [...local, ...remote]) unique.set(JSON.stringify([row.connection, row.id]), row)
-    return [...unique.values()].sort((a, b) => a.name.localeCompare(b.name) || a.place.localeCompare(b.place) || a.id.localeCompare(b.id))
-  }, [createOpen, sessions, startServers, inventory, inventoryCurrent, startPlace])
+    // Pinned projects first, in the left menu's pinned order (owner, 15 Dec), then the rest by name.
+    const pinnedOrder = new Map((startPinned || []).map((key, index) => [key, index]))
+    const localConnection = getRawActiveWorkspaceId()
+    const pinIndex = (row: FolderProject) => pinnedOrder.get(connectedProjectKey(row.connection || localConnection, 'crew', row.id)) ?? Infinity
+    return [...unique.values()].sort((a, b) => pinIndex(a) - pinIndex(b) || a.name.localeCompare(b.name) || a.place.localeCompare(b.place) || a.id.localeCompare(b.id))
+  }, [createOpen, sessions, startServers, inventory, inventoryCurrent, startPlace, startPinned])
   useEffect(() => { if (createOpen && startCanChooseFolder) void useConnectedWorkStore.getState().refresh() }, [createOpen, startCanChooseFolder])
   // Choosing another project leaves the start page.
   useEffect(() => { setCreateOpen(false) }, [selected?.id])
