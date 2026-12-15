@@ -5,17 +5,34 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // claudeAILinkPlatformHeader is the truthful client platform header verified
 // against Anthropic's /v1/code/sessions endpoint (#8241).
-const claudeAILinkPlatformHeader = "agentworks"
+const (
+	claudeAILinkPlatformHeader   = "agentworks"
+	claudeAILinkAnthropicVersion = "2023-06-01"
+	claudeAILinkAnthropicBeta    = "ccr-byoc-2025-07-29"
+)
+
+// claudeAILinkBaseURL and claudeAILinkHTTPClient are swappable in tests.
+var (
+	claudeAILinkBaseURL    = "https://api.anthropic.com"
+	claudeAILinkHTTPClient = &http.Client{
+		Transport: &http.Transport{
+			ResponseHeaderTimeout: 20 * time.Second,
+		},
+	}
+)
 
 // claudeAILinkAuth holds an in-memory claude.ai OAuth token resolved for an
 // eligible personal Claude Code account on this Mac. Never log or serialize
@@ -237,3 +254,112 @@ func (api *StreamingAPI) resolveClaudeAILinkAuth(ctx context.Context, userID, ac
 	}
 	return claudeAILinkAuth{AccountID: accountID, AccessToken: token, Source: "credentials_file", PlatformHeader: claudeAILinkPlatformHeader}, nil
 }
+
+// validateClaudeAILinkAPIPath restricts the personal claude.ai OAuth token to
+// Anthropic's /v1/code/sessions endpoints only.
+func validateClaudeAILinkAPIPath(apiPath string) error {
+	if strings.ContainsAny(apiPath, "\r\n") || strings.Contains(apiPath, "..") || strings.Contains(apiPath, "//") {
+		return errors.New("invalid claude.ai link API path")
+	}
+	if apiPath == "/v1/code/sessions" || strings.HasPrefix(apiPath, "/v1/code/sessions?") || strings.HasPrefix(apiPath, "/v1/code/sessions/") {
+		return nil
+	}
+	return errors.New("claude.ai link API path must target /v1/code/sessions")
+}
+
+// listClaudeAILinkAccounts returns all eligible personal Mac Claude account IDs
+// for userID without returning credentials. Returns an empty slice on servers.
+func (api *StreamingAPI) listClaudeAILinkAccounts(ctx context.Context, userID string) ([]string, error) {
+	localHost := IsLocalMode()
+	multiUser := IsMultiUserMode()
+	if !localHost || multiUser {
+		return nil, nil
+	}
+	var out []string
+	stored, _ := LoadProviderKeys(ctx)
+	kind, _ := serverAccountSource("claude-code", stored)
+	if ok, _ := claudeAILinkEligibility(providerAccountView{
+		ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global", AuthMethod: "server"},
+		Kind:               kind,
+		Relation:           "server",
+	}, localHost, multiUser); ok {
+		out = append(out, "global:claude-code")
+	}
+	providerConnectionsMu.Lock()
+	records, err := loadProviderConnections(ctx)
+	providerConnectionsMu.Unlock()
+	if err != nil {
+		return out, err
+	}
+	for _, rec := range records {
+		if rec.Provider != "claude-code" || rec.OwnerUserID != userID {
+			continue
+		}
+		if ok, _ := claudeAILinkEligibility(providerAccountView{
+			ProviderConnection: rec.ProviderConnection,
+			Kind:               "user",
+			Relation:           "own",
+		}, localHost, multiUser); ok {
+			out = append(out, rec.ID)
+		}
+	}
+	return out, nil
+}
+
+// doClaudeAILinkRequest sends an authenticated Mac-only request to Anthropic's
+// /v1/code/sessions API using the caller's personal Claude login. Callers never
+// receive or handle the OAuth token; credentials never cross APIs or relays.
+func (api *StreamingAPI) doClaudeAILinkRequest(ctx context.Context, userID, accountID, method, apiPath string, body io.Reader) (*http.Response, error) {
+	if err := validateClaudeAILinkAPIPath(apiPath); err != nil {
+		return nil, err
+	}
+	auth, err := api.resolveClaudeAILinkAuth(ctx, userID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && !strings.Contains(apiPath, "/events/stream") {
+		reqCtx, cancel = context.WithTimeout(ctx, 20*time.Second)
+	}
+	reqURL := strings.TrimRight(claudeAILinkBaseURL, "/") + apiPath
+	req, err := http.NewRequestWithContext(reqCtx, method, reqURL, body)
+	if err != nil {
+		if cancel != nil {
+			cancel()
+		}
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+auth.AccessToken)
+	req.Header.Set("anthropic-version", claudeAILinkAnthropicVersion)
+	req.Header.Set("anthropic-beta", claudeAILinkAnthropicBeta)
+	req.Header.Set("anthropic-client-platform", auth.PlatformHeader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := claudeAILinkHTTPClient.Do(req)
+	if err != nil {
+		if cancel != nil {
+			cancel()
+		}
+		return nil, err
+	}
+	if cancel != nil {
+		origBody := resp.Body
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{
+			Reader: origBody,
+			Closer: closerFunc(func() error {
+				defer cancel()
+				return origBody.Close()
+			}),
+		}
+	}
+	return resp, nil
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
