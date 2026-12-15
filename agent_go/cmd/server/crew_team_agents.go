@@ -364,14 +364,14 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 					agent.lastWorkedAt = terminal.named.Attachment.ActivityAt
 				}
 				wait, waiting := waits[agent.ChatKey]
-				agent.StatusLabel, agent.Activity = crewTeamTerminalState(terminal.named, terminal.err, waiting && agent.pairedWithWholeTeam() && crewTeamLiveActivity("waiting", wait.Since, out[i].UserID == caller, now) == "waiting", out[i].Name, out[i].UserID == caller)
+				agent.StatusLabel, agent.Activity = crewTeamTerminalState(terminal.named, terminal.err, waiting && !agent.private() && crewTeamLiveActivity("waiting", wait.Since, out[i].UserID == caller, now) == "waiting", out[i].Name, out[i].UserID == caller)
 				if agent.Activity == "waiting" {
 					agent.waitingSince = wait.Since
 				}
 				crewTeamPresenceNote(t.ProjectID, out[i].UserID, out[i].UserID == caller, *agent)
 				continue
 			}
-			if wait, ok := waits[agent.ChatKey]; ok && agent.pairedWithWholeTeam() && agent.Activity == "" {
+			if wait, ok := waits[agent.ChatKey]; ok && !agent.private() && agent.Activity == "" {
 				agent.Activity, agent.waitingSince = "waiting", wait.Since
 				agent.StatusLabel = "Waiting for a teammate's reply"
 				if name := ownerOf[wait.On]; name != "" && name != out[i].Name {

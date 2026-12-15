@@ -120,7 +120,8 @@ func crewWorkBrief(ctx context.Context, scope crewWorkScope, person string, agen
 }
 
 // crewWorkVisible applies the Team post rule: an Only-me entry is its owner's;
-// a shared entry needs its agent still In team and its owner still a member. A
+// a shared entry needs its agent not Private (paired or Shared: a post it made
+// for the Team, not its chat) and its owner still a member. A
 // person's own MCP entry needs that person still a member.
 func crewWorkVisible(team crewTeam, viewer string) func(private bool, agentID, ownerID string) bool {
 	active := map[string]bool{}
@@ -150,7 +151,7 @@ func crewWorkVisible(team crewTeam, viewer string) func(private bool, agentID, o
 			enabled = crewTeamAccountActive(agent.OwnerID)
 			active[agent.OwnerID] = enabled
 		}
-		return team.On && ok && agent.pairedWithWholeTeam() && agent.OwnerID == ownerID && team.member(agent.OwnerID) && enabled
+		return team.On && ok && !agent.private() && agent.OwnerID == ownerID && team.member(agent.OwnerID) && enabled
 	}
 }
 

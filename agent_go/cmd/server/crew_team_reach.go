@@ -397,7 +397,7 @@ func crewTeamPanelReachFromWithDetail(ctx context.Context, t crewTeam, viewer st
 	}
 	preview := detail.preview
 	if preview == nil {
-		preview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsForCtx(ctx, t, viewer))
+		preview = crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsForCtx(ctx, t, viewer), viewer)
 	}
 	workContext := detail.workContext
 	if workContext == nil {

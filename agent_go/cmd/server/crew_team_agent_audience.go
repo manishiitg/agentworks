@@ -48,6 +48,12 @@ func (a crewTeamRegisteredAgent) pairedWithWholeTeam() bool {
 	return a.InTeam
 }
 
+// pairedWithAnyone: someone besides its person reads its chat (Pair is chosen people or the Whole Team). For chat
+// content with no single viewer at hand, such as keeping the server copy teammates' agents read.
+func (a crewTeamRegisteredAgent) pairedWithAnyone() bool {
+	return a.audience() != crewTeamAudienceOnlyMe
+}
+
 // canRead: viewer reads and types in this chat (Pair: the Whole Team, or viewer is one of its chosen people). Its own
 // person is not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
 func (a crewTeamRegisteredAgent) canRead(viewer string) bool {
