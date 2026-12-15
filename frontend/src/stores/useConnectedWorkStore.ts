@@ -7,6 +7,7 @@ import { agentApi, connectionApiBase, getAuthToken } from '../services/api'
 import type { ActiveSessionInfo, HeaderSummaryResponse } from '../services/api-types'
 import { connectionLiveFeed, liveFeed } from '../services/liveFeed'
 import { captureChatIdentity, isChatIdentityCurrent } from '../utils/chatIdentity'
+import { cancelWakeRefresh, scheduleWakeRefresh } from '../utils/wakeStagger'
 import { setPlaceProjects, setSavedConnections, setServerProjectList } from '../utils/remoteSessions'
 import { getRawActiveWorkspaceId, useWorkspaceConnectionStore } from './useWorkspaceConnectionStore'
 
@@ -311,14 +312,20 @@ export function useConnectedWorkPolling(enabled = true) {
         if (shouldNudge) void desktopRequest('/ssh/reconnect', 'POST').catch(() => {})
       }
       const machines = () => { if (!document.hidden) void readSettlingMachines() }
-      const focus = () => { nudgeSSHIfNeeded(false); void store().refresh(); void store().refreshActivity() }
+      const focus = () => {
+        scheduleWakeRefresh('connected-work:focus', () => {
+          nudgeSSHIfNeeded(false)
+          void store().refresh()
+          void store().refreshActivity()
+        }, 200)
+      }
       const online = () => { nudgeSSHIfNeeded(true); void store().refresh(true); void store().refreshActivity() }
       void store().refresh().then(() => store().refreshActivity())
       const stopStreams = watchConnectionStreams()
       const timers = [window.setInterval(activity, ACTIVITY_POLL_MS), window.setInterval(directory, DIRECTORY_POLL_MS), window.setInterval(machines, SETTLING_POLL_MS)]
       window.addEventListener('focus', focus)
       window.addEventListener('online', online)
-      stopPolling = () => { stopStreams(); timers.forEach(window.clearInterval); window.removeEventListener('focus', focus); window.removeEventListener('online', online) }
+      stopPolling = () => { cancelWakeRefresh('connected-work:focus'); stopStreams(); timers.forEach(window.clearInterval); window.removeEventListener('focus', focus); window.removeEventListener('online', online) }
     }
     return () => { if (--pollSubscribers === 0) { stopPolling?.(); stopPolling = undefined } }
   }, [enabled])

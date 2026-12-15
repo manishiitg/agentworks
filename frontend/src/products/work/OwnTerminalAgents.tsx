@@ -88,7 +88,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
     void read()
     return () => { active = false; refresh.current = () => {}; window.removeEventListener('agentworks:team-updated', onTeamUpdated) }
   }, [key, projectId, connection])
-  useLiveRefetch(() => refresh.current(), { kinds: ['sessions', 'crew_panel'], project: projectId, connection, ignoreUnscopedSessions: true, scopeKey: key, fallbackMs: 60_000, safetyMs: 0, minIntervalMs: 15_000, refreshOnFocus: true, enabled: !pollStopped })
+  useLiveRefetch(() => refresh.current(), { kinds: ['sessions', 'crew_panel'], project: projectId, connection, ignoreUnscopedSessions: true, scopeKey: key, fallbackMs: 60_000, safetyMs: 0, minIntervalMs: 15_000, refreshOnFocus: true, wakeDelayMs: 260, enabled: !pollStopped })
   const current = state?.key === key && isChatIdentityCurrent(state.identity) ? state : readCachedTerminalAgents(key)
   if (!current?.agents.length) return null
   const onlineAgents = current.agents.filter(item => !isOfflineTerminalAgent(item))

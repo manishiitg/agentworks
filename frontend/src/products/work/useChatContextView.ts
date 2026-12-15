@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { cancelWakeRefresh, scheduleWakeRefresh } from '../../utils/wakeStagger'
 import { useChatStore } from '../../stores/useChatStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { agentApi } from '../../services/api'
@@ -146,12 +147,20 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
         setView(next)
       }
     }
-    const onVisibility = () => { if (document.visibilityState !== 'hidden') refresh(false, isCancelled) }
+    const wakeKey = `chat-context:${sessionId}`
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        cancelWakeRefresh(wakeKey)
+        return
+      }
+      scheduleWakeRefresh(wakeKey, () => refresh(false, isCancelled), 160)
+    }
     const interval = busy ? window.setInterval(() => refresh(true, isCancelled), 30000) : undefined
     window.addEventListener('agentworks:chat-context-changed', changed)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       cancelled = true
+      cancelWakeRefresh(wakeKey)
       if (interval !== undefined) window.clearInterval(interval)
       window.removeEventListener('agentworks:chat-context-changed', changed)
       document.removeEventListener('visibilitychange', onVisibility)
