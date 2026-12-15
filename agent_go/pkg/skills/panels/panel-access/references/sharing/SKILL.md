@@ -15,19 +15,17 @@ not grant permission or another person's tab controls.
 
 ## A project on the server
 
-Sharing is three separate things; the right menu shows them as **People**, **Bots** and **Dashboard**:
+Sharing is two separate things; the right menu shows them as **People** and **Dashboard**:
 
 - **People** work *in* the project: co-owners build it with the main owner, Users work in it through chat with its
   setup (locked files). Use `team_sync action=people` and read `references/owners/SKILL.md`. After setting up a shared or Team
   project for others, offer once to create `WELCOME.md` with starter buttons so people don't land on a blank screen.
-- **Bots** are its agents whose functions others call without joining (the functions the maker ticks); nobody
-  chats with a bot. Use `bots` and read `references/bots/SKILL.md`.
 - **App** Share is one choice of four (`share_dashboard`, `access`): **Team** (`team`, only People: the
   default), **Specific people** (`people`, the Team plus the people in `emails`), **Whole company** (`company`,
   anyone at the company with the link) or **Anyone with the link** (`public`, a frozen copy of one page, no sign-in;
   the main owner's, per page by `dashboard_id`). Someone with only the dashboard opens its pages and their data,
-  never the project, its chats, agents or files, and gets no Ask or function buttons. To let people use the
-  project's functions without joining, share an agent as a bot. A project only on a Mac (no online copy and no Team) shares nothing:
+  never the project, its chats, agents or files, and gets no Ask or function buttons. To let people ask one of
+  its agents, add them to its Team and turn on "Let the Team ask it" on that agent. A project only on a Mac (no online copy and no Team) shares nothing:
   its link opens on that Mac (`local_only`, refusal `mac_only`); share the live app through an online project.
 
 Only the main owner can request a public page. Explain first that the frozen copy exposes query results, including hidden columns. It has no live actions. Repeating public refreshes that snapshot; switching that page back to signed-in access disables its public link.

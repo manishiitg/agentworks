@@ -741,14 +741,6 @@ type TeamTabAutomation struct {
 	On        bool       `json:"on"`
 }
 
-// TeamTabBot describes an agent shared as a Bot in its tab setup badge.
-type TeamTabBot struct {
-	UserAvatarFields
-	Icon      string `json:"icon,omitempty"`
-	Functions int    `json:"functions"`
-	Line      string `json:"line"`
-}
-
 // TeamTabSetup is one agent tab's setup icon and card rows.
 type TeamTabSetup struct {
 	NextAutomation string                `json:"next_automation,omitempty"`
@@ -756,7 +748,6 @@ type TeamTabSetup struct {
 	Reach          TeamSetupReach        `json:"reach"`
 	StartsOnOwn    bool                  `json:"starts_on_own"`
 	Automations    []TeamTabAutomation   `json:"automations"`
-	Bot            *TeamTabBot           `json:"bot,omitempty"`
 }
 
 // TeamTabAgent is one agent row in TeamTabView.
@@ -1160,7 +1151,6 @@ type TeamSchema struct {
 	AgentUse                 TeamAgentUse             `json:"agent_use"`
 	AgentWhenOffline         TeamAgentWhenOffline     `json:"agent_when_offline"`
 	TabAutomation            TeamTabAutomation        `json:"tab_automation"`
-	TabBot                   TeamTabBot               `json:"tab_bot"`
 	TabSetup                 TeamTabSetup             `json:"tab_setup"`
 	TabAgent                 TeamTabAgent             `json:"tab_agent"`
 	SyncProgress             TeamSyncProgress         `json:"sync_progress"`

@@ -403,9 +403,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
         setup: setupOf(tab),
         onAddAutomation: () => { sendToTab(tab.tabId, 'Add an automation for this agent. Ask what I want it to do and when, then use the existing automation tools.') },
         onAutomations: automationsAsk ? () => { sendToTab(tab.tabId, automationsAsk) } : undefined,
-        // Bots live on the server (#4545); the server checks the agent is yours.
-        bot: (elsewhere ? (!elsewhere.kind || elsewhere.kind === 'online') : (!projectSSH && (projectConnection || !isLocalDeployment()))) && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
-          ? { onlineId: elsewhere?.id, connection: elsewhere?.connection ?? projectConnection, workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
         // Chat-first Watch updates / Slack handoff (#5985, #7010, #7046); active pill still reflects live watches (#5963).
         onWatchSlack: surface === 'work' && placeProject && canControl(tab)
           ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) }

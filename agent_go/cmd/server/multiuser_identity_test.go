@@ -392,14 +392,14 @@ func TestCrewLaunchUsesCurrentShareWithoutChangingOwner(t *testing.T) {
 	if err := checkProjectLaunchOwner(f.Ctx(fixtureUserB), in, defaultRunAsDeps()); err == nil {
 		t.Fatal("a private Crew admitted another person")
 	}
-	shareCrewBotForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
+	shareCrewUsersForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
 	if err := checkProjectLaunchOwner(f.Ctx(fixtureUserB), in, defaultRunAsDeps()); err != nil {
 		t.Fatalf("shared Crew refused: %v", err)
 	}
 	if got := decideTurnRunAs(f.Ctx(fixtureUserB), in, defaultRunAsDeps()); got.Slot == fixtureSlotB || got.User == fixtureUserB {
 		t.Fatalf("sharing made B's turn run as B: %+v", got)
 	}
-	stopCrewBotForTest(t, "Crew/"+fixtureCrewFolder)
+	stopCrewUsersForTest(t, "Crew/"+fixtureCrewFolder)
 	if err := checkProjectLaunchOwner(f.Ctx(fixtureUserB), in, defaultRunAsDeps()); err == nil {
 		t.Fatal("unshare did not revoke launch")
 	}

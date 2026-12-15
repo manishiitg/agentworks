@@ -46,7 +46,7 @@ func crewSessionModeNotice(crewRoot, runFolder string, shared bool) string {
 		}
 		output = "Save everything a run produces (evidence, recordings, reports, results, scratch files) in the project's output folder " + where + ", " +
 			"also in the environment variable " + crewOutputDirEnv + ". It exists already and is the only place you can write; when a script writes elsewhere, point it there with an argument or environment variable rather than editing it. " +
-			"Change nothing else: not the project's files, code, memory, skills, functions, database, schedules, triggers, selections, identity, folders or bots; those tools are not available, so do not work around that. "
+			"Change nothing else: not the project's files, code, memory, skills, functions, database, schedules, triggers, selections, identity or folders; those tools are not available, so do not work around that. "
 	}
 	return sessionModeOpen + "\nYou are a shared user of " + who + " Project: you use what its owner built and cannot change the project. " +
 		"Inspect freely (files, briefs, configuration, schedules, triggers, run history), and run the project's functions, scripts and attached workflow triggers when asked. " +

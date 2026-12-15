@@ -642,7 +642,7 @@ func newCrewRunModeFixture(t *testing.T) *crewRunModeFixture {
 	registerTestCrew(t, "alpha", "owner", true, "crew-aaa")
 	registerTestCrew(t, "beta", "reader", true, "crew-bbb")
 	// The reader uses Alpha in Run mode through a bot; its open dashboard alone would give its pages only (#4545).
-	shareCrewBotForTest(t, crewRunModeOwnerRoot, "reader")
+	shareCrewUsersForTest(t, crewRunModeOwnerRoot, "reader")
 
 	shared := NewWorkflowManifest("Shared")
 	shared.CreatedBy = "owner"

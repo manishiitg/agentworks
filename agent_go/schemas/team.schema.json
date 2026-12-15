@@ -2823,34 +2823,6 @@
       ],
       "type": "object"
     },
-    "TeamTabBot": {
-      "additionalProperties": false,
-      "properties": {
-        "avatar_color": {
-          "type": "string"
-        },
-        "avatar_icon": {
-          "type": "string"
-        },
-        "avatar_url": {
-          "type": "string"
-        },
-        "functions": {
-          "type": "integer"
-        },
-        "icon": {
-          "type": "string"
-        },
-        "line": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "functions",
-        "line"
-      ],
-      "type": "object"
-    },
     "TeamTabPerson": {
       "additionalProperties": false,
       "properties": {
@@ -2975,9 +2947,6 @@
             "$ref": "#/$defs/TeamTabAutomation"
           },
           "type": "array"
-        },
-        "bot": {
-          "$ref": "#/$defs/TeamTabBot"
         },
         "next_automation": {
           "type": "string"
@@ -3374,9 +3343,6 @@
     "tab_automation": {
       "$ref": "#/$defs/TeamTabAutomation"
     },
-    "tab_bot": {
-      "$ref": "#/$defs/TeamTabBot"
-    },
     "tab_person": {
       "$ref": "#/$defs/TeamTabPerson"
     },
@@ -3436,7 +3402,6 @@
     "agent_use",
     "agent_when_offline",
     "tab_automation",
-    "tab_bot",
     "tab_setup",
     "tab_agent",
     "sync_progress",

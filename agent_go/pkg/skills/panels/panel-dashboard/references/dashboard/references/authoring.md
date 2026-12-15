@@ -282,8 +282,7 @@ Connections gain no new scopes automatically; expiry and revocation remain enfor
 Apps and Artifacts are pages for everyone. They have no chat: no Ask
 button, chat panel or "ask about this" menu, and a page cannot send messages
 into a chat (`report.sendChatMessage` and `report.chat` do not exist). People ask
-in the project's own chat; to let people outside the project ask, its owner
-shares an agent as a bot. For an action an authorized project user starts from the page, use a
+in the project's own chat, or ask one of its agents through its Team. For an action an authorized project user starts from the page, use a
 function button (below): the person fills its form and presses Run.
 
 ## Page look for the function form

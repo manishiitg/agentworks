@@ -379,7 +379,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 					continue
 				}
 				coOwner := crewIsCoOwnerWithTeamSet(projectRoot, claims.UserID, callerTeamSet)
-				if !coOwner && !crewBotAdmitsAny(projectRoot, callerOwnerID) {
+				if !coOwner {
 					continue
 				}
 				binding = crewProjectBinding{

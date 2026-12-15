@@ -47,7 +47,7 @@ func reviewSpaceLink(t crewTeam, actor, id string) (spaceLinkReview, error) {
 				row.Replaces = append(row.Replaces, crewTeamProjectName(p.ProjectID))
 			}
 		}
-	} else if !rec.Private || len(rec.RunPeople)+len(rec.SharedAgents)+len(rec.Bots) > 0 {
+	} else if !rec.Private || len(rec.RunPeople)+len(rec.SharedAgents) > 0 {
 		return row, errors.New("Only a project with no other access can be Just me.")
 	}
 	slices.Sort(ids)

@@ -280,11 +280,11 @@ func TestCrewPanelTwentyWorkflowsAvoidsInspectionAndDeepHistory(t *testing.T) {
 	}
 	// Registry sharing is the rule: a bot of this Crew permits another real account, then stopping it must refuse
 	// that same account after warm reads.
-	shareCrewBotForTest(t, "Crew/panel-crew-00", "other")
+	shareCrewUsersForTest(t, "Crew/panel-crew-00", "other")
 	if _, _, code := call("other", "panel-crew-00"); code != 200 {
 		t.Fatalf("shared Crew panel refused allowed account: %d", code)
 	}
-	stopCrewBotForTest(t, "Crew/panel-crew-00")
+	stopCrewUsersForTest(t, "Crew/panel-crew-00")
 	if _, _, code := call("other", "panel-crew-00"); code != 403 {
 		t.Fatalf("private Crew panel admitted revoked account: %d", code)
 	}

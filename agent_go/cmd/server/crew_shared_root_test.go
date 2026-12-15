@@ -169,7 +169,7 @@ func TestCrewRunReaderComesFromABotNotTheDashboardShare(t *testing.T) {
 	if got, err := resolveCrewProjectBinding(f.Ctx(fixtureUserB), fixtureUserB, f.Crew, fixtureCrewID, ref.Root); err == nil {
 		t.Fatalf("the dashboard's audience opened the project: %+v", got)
 	}
-	shareCrewBotForTest(t, root, fixtureUserB)
+	shareCrewUsersForTest(t, root, fixtureUserB)
 	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessReader || !newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root, livefeed.Plan) {
 		t.Fatal("a person the bot is shared with is not a reader")
 	}
@@ -181,7 +181,7 @@ func TestCrewRunReaderComesFromABotNotTheDashboardShare(t *testing.T) {
 	if got, err := resolveCrewProjectBinding(f.Ctx(fixtureUserB), fixtureUserB, f.Crew, fixtureCrewID, ""); err != nil || got.OwnedByCaller || got.OwnerID != fixtureUserA {
 		t.Fatalf("reader binding through the shared root = %+v err=%v, want owner %q", got, err, fixtureUserA)
 	}
-	stopCrewBotForTest(t, root)
+	stopCrewUsersForTest(t, root)
 	if crewAccessFor(f.Claims(fixtureUserB), ref) != crewAccessNone || newLiveFeedAccess(f.Claims(fixtureUserB)).visible(f.Ctx(fixtureUserB), ref.Root, livefeed.Plan) {
 		t.Fatal("another user kept the project after its bot stopped")
 	}

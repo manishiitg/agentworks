@@ -72,7 +72,6 @@ export interface TeamSchema {
   sync_progress: TeamSyncProgress;
   tab_agent: TeamTabAgent;
   tab_automation: TeamTabAutomation;
-  tab_bot: TeamTabBot;
   tab_person: TeamTabPerson;
   tab_presence: TeamTabPresence;
   tab_setup: TeamTabSetup;
@@ -348,7 +347,6 @@ export interface TeamPairState {
 }
 export interface TeamTabSetup {
   automations: TeamTabAutomation[];
-  bot?: TeamTabBot;
   next_automation?: string;
   reach: TeamSetupReach;
   starts_on_own: boolean;
@@ -361,14 +359,6 @@ export interface TeamTabAutomation {
   next_run_at?: string;
   on: boolean;
   tab: string;
-}
-export interface TeamTabBot {
-  avatar_color?: string;
-  avatar_icon?: string;
-  avatar_url?: string;
-  functions: number;
-  icon?: string;
-  line: string;
 }
 export interface TeamWhenAsk {
   line: string;

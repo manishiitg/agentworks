@@ -778,6 +778,8 @@ func runServer(cmd *cobra.Command, args []string) {
 			if _, err := openServerState(context.Background()); err == nil {
 				bootstrapUserDirectory(context.Background())
 				importAllAutomationRecords(context.Background())
+				// Bots are removed (#8197): each bot's agent moves to "Let the Team ask it".
+				moveBotsToShare(context.Background())
 				rewriteAutomationRecordScriptPaths(context.Background())
 				return
 			}
@@ -5214,10 +5216,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				}
 				if err := api.registerCrewTeamChatTool(llmAgent, toolGate, GetUserFromContext(r.Context()), crewReadOnly || currentUserIsReadOnly, sessionID, chatWorkingFolder, req.SharedAgentSender, teamSourceKey); err != nil {
 					sendError(fmt.Sprintf("Failed to register Team Sync: %v", err), true)
-					return
-				}
-				if err := api.registerCrewBotsChatTool(llmAgent, toolGate, GetUserFromContext(r.Context()), crewReadOnly || currentUserIsReadOnly, chatWorkingFolder); err != nil {
-					sendError("Failed to register bots tool", true)
 					return
 				}
 				if err := api.registerProviderAccountsChatTool(llmAgent, toolGate, GetUserFromContext(r.Context()), crewReadOnly || currentUserIsReadOnly, getBaseURL(r)); err != nil {

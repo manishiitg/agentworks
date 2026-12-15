@@ -344,7 +344,7 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 		// Projects whose dashboard is shared with the caller, though they don't work in them (#4545).
 		if records, err := defaultProjectOwners().All(); err == nil {
 			for _, rec := range records {
-				if root := crewBotRoot(rec); isProjectProfileID(rec.Product) && crewDashboardSharedWith(root, claims.UserID) {
+				if root := crewRecordRoot(rec); isProjectProfileID(rec.Product) && crewDashboardSharedWith(root, claims.UserID) {
 					roots = append(roots, root)
 				}
 			}

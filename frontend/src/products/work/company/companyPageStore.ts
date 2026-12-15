@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
 /** The Company page's own tabs. Brain is a full screen of its own; its Company tab opens it. */
-export type CompanyTab = 'bots' | 'skills' | 'teams' | 'vault' | 'dashboards' | 'costs' | 'signin'
+export type CompanyTab = 'skills' | 'teams' | 'vault' | 'dashboards' | 'costs' | 'signin'
 
 /** The Teams tab's two views (owner, 15 Dec, #8127): the company Teams list, and the Overview of who is working where. */
 export type CompanyTeamsView = 'teams' | 'overview'
@@ -15,7 +15,7 @@ export const useCompanyPageStore = create<{
   setOpen: (open: boolean) => void; show: (tab?: CompanyTab, teamsView?: CompanyTeamsView) => void
   setTeamsView: (teamsView: CompanyTeamsView) => void
 }>(set => ({
-  open: false, tab: 'bots', teamsView: 'teams',
+  open: false, tab: 'teams', teamsView: 'teams',
   setOpen: open => set({ open }),
   show: (tab, teamsView) => set(state => ({ open: true, tab: tab ?? state.tab, teamsView: teamsView ?? state.teamsView })),
   setTeamsView: teamsView => set({ teamsView }),

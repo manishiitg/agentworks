@@ -92,7 +92,7 @@ func TestProjectManagerListChats(t *testing.T) {
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "shared-folder", OwnerID: fixtureUserB, ProjectID: "shared-crew", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
-	shareCrewBotForTest(t, sharedFromB, fixtureUserA)
+	shareCrewUsersForTest(t, sharedFromB, fixtureUserA)
 
 	call := func(userID string, args map[string]any) (int, map[string]any) {
 		req := httptest.NewRequest(http.MethodPost, "/api/external/call", nil)

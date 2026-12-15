@@ -70,18 +70,15 @@ func TestCrewSharedAgentsKeepExistingConversationAndAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectRecordedCatalog(t, reg)
-	// The colleague uses the Coach as a bot (#4545: the dashboard's audience opens pages only); the selection keeps the
-	// history boundary of the shared tab.
+	// The colleague works in the project as a User (bots are removed, #8197); the selection keeps the history boundary
+	// of the shared tab.
 	coachBot := func(on bool) {
 		t.Helper()
-		bot := &crewBot{Maker: "owner", People: []string{"other"}}
-		if !on {
-			bot = nil
+		if on {
+			shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
+		} else {
+			stopCrewUsersForTest(t, externalCommandCrewRoot)
 		}
-		if err := writeCrewBot(externalCommandCrewRoot, coach.ConversationKey, bot); err != nil {
-			t.Fatal(err)
-		}
-		resetCrewOwnerCache()
 	}
 	activateTestAccounts(t, "other")
 	coachBot(true)

@@ -214,10 +214,7 @@ func readCrewProjectBinding(ctx context.Context, callerID string, profile agentp
 			co.OwnedByCaller, co.CoOwner = true, true
 			return co, nil
 		}
-		if !crewBotAdmitsAny(binding.WorkspacePath, sanitizeUserIDForPath(callerID)) {
-			return denied()
-		}
-		return readerCrewProjectBinding(ownerID, binding), nil
+		return denied()
 	}
 	// A Crew at the shared root (PLAT-442 step 4) has its owner in the server's registry: one listing of Crew/ finds
 	// it whoever the owner is (not the caller, whose own were tried above).

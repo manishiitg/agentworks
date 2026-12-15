@@ -40,28 +40,31 @@ func registerTestCrew(t *testing.T, folder, owner string, shared bool, projectID
 	return "Crew/" + folder
 }
 
-// shareCrewBotForTest opens the project at root in Run mode to people the way the product does it: through a bot of its
-// owner (#4545: the dashboard's audience opens its pages only, never the project). A bot admits active accounts with the
-// projects product on a project on the server, so people without a directory record get one.
-func shareCrewBotForTest(t *testing.T, root string, people ...string) {
+// shareCrewUsersForTest adds people as Users of the project at root: they work in it through chat with its setup (bots
+// are removed, #8197). Users need active accounts with the projects product, so people without a record get one.
+func shareCrewUsersForTest(t *testing.T, root string, people ...string) {
 	t.Helper()
 	rec, ok := crewOwnerRecordAt(root)
 	if !ok || rec.ProjectID == "" {
-		t.Fatalf("%s needs a registered project id to have a bot", root)
+		t.Fatalf("%s needs a registered project to have Users", root)
 	}
 	activateTestAccounts(t, people...)
-	if err := writeCrewBot(root, rec.ProjectID+codeChatSideMarker+"test-bot", &crewBot{Maker: rec.OwnerID, People: people}); err != nil {
-		t.Fatal(err)
+	for _, person := range people {
+		if _, err := defaultProjectOwners().AddUser(rec.Product, rec.Folder, person); err != nil {
+			t.Fatal(err)
+		}
 	}
 	resetCrewOwnerCache()
 }
 
-// stopCrewBotForTest stops the bot shareCrewBotForTest made.
-func stopCrewBotForTest(t *testing.T, root string) {
+// stopCrewUsersForTest removes every User shareCrewUsersForTest added.
+func stopCrewUsersForTest(t *testing.T, root string) {
 	t.Helper()
 	rec, _ := crewOwnerRecordAt(root)
-	if err := writeCrewBot(root, rec.ProjectID+codeChatSideMarker+"test-bot", nil); err != nil {
-		t.Fatal(err)
+	for _, person := range rec.Users {
+		if _, err := defaultProjectOwners().RemoveUser(rec.Product, rec.Folder, person); err != nil {
+			t.Fatal(err)
+		}
 	}
 	resetCrewOwnerCache()
 }

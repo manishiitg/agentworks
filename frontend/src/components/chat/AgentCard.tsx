@@ -9,8 +9,6 @@ import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
 import type { AgentTeamShare } from './AgentInTeamMark'
 import { AgentDetailSection } from './AgentDetailSection'
-import { BotCard, botSummary } from '../../products/work/bots/BotCard'
-import { BotAvatar } from '../../products/work/bots/BotAvatar'
 import { AgentMessageFrom, CodingAppIcons } from './AgentMessageFrom'
 import { CodingCliIcon } from './CodingCliIcon'
 import { useLLMStore } from '../../stores/useLLMStore'
@@ -58,8 +56,6 @@ export interface AgentCardInfo {
   /** Sends the server's Automations… message to this agent's own chat; only on your own agents. */
   onAutomations?: () => void
   onAddAutomation?: () => void
-  /** Your own agent in a project on the server: it can be made a bot (#4545). */
-  bot?: { connection?: string; onlineId?: string; workspace: string; agentKey: string; ask?: (message: string) => void }
   /** Sends a chat-first Watch Slack prompt to this agent (#5985); only on your own agents. */
   onWatchSlack?: () => void
   /** Sends a generalized Watch updates prompt from the agent header menu (#7010); falls back to onWatchSlack. */
@@ -143,9 +139,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const [automationsOpen, setAutomationsOpen] = useState(false)
   const [renameDraft, setRenameDraft] = useState<string | null>(null)
   const [forking, setForking] = useState(false)
-  const [botLine, setBotLine] = useState('')
-  // The header's Bot chip opens the card on its Bot section.
-  const [botFirst, setBotFirst] = useState(false)
   const anchor = useRef<HTMLSpanElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState<{ top: number; left: number; view: 'details' | 'automations' | 'sharing' | 'slack' } | null>(null)
@@ -209,12 +202,10 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const content = typeof children === 'function' ? children(at?.view === 'details', at?.view === 'sharing') : children
   if (!info) return <>{content}</>
   const enabled = enabledAgentAutomations(info.setup)
-  const bot = info.setup?.bot
-  const open = (view: 'details' | 'automations' | 'sharing' | 'slack' = 'details', onBot = false) => {
+  const open = (view: 'details' | 'automations' | 'sharing' | 'slack' = 'details') => {
     const rect = anchor.current?.getBoundingClientRect()
     if (!rect) return
     setAutomationsOpen(false)
-    setBotFirst(onBot)
     // The collapsed rail opens the card beside it; everywhere else below the name.
     if (side === 'right') setAt({ top: Math.max(8, Math.min(rect.top - 8, window.innerHeight - 240)), left: rect.right + 8, view })
     else setAt({ top: rect.bottom + 8, left: Math.max(8, Math.min(rect.left - 8, window.innerWidth - 448)), view })
@@ -310,14 +301,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           trigger.current = event.currentTarget
           if (at?.view === 'automations') dismiss(); else open('automations')
         }}><Clock aria-hidden="true" className="h-3.5 w-3.5" />{enabled.length}</button>}
-      {automationShortcut && bot && <button type="button" aria-label={`Shared as a bot: ${bot.line}`} aria-haspopup="dialog"
-        title={`Shared as a bot\n${bot.line}${info.bot ? '\nClick for bot settings' : ''}`}
-        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-300 max-md:h-10 max-md:px-2"
-        onClick={event => {
-          event.stopPropagation()
-          trigger.current = event.currentTarget
-          if (at?.view === 'details' && botFirst) dismiss(); else open('details', true)
-        }}><BotAvatar bot={{ ...bot, name: info.name }} className="h-4 w-4 text-[10px]" />{bot.functions ? `Bot · ${bot.functions}` : 'Bot'}</button>}
     </span>
     {at && createPortal(<>{sheet && <div ref={backdrop} aria-hidden="true" className="fixed inset-0 z-[100] bg-black/40" onClick={event => { event.stopPropagation(); dismiss() }} />}
     <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : at.view === 'slack' ? `Watch Slack for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left, maxWidth: at.view === 'sharing' ? '22rem' : undefined }} onClick={event => event.stopPropagation()}
@@ -363,8 +346,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
       {(!clickToOpen || sheet) && <div className="flex items-center gap-2 text-sm font-semibold"><p className="min-w-0 flex-1 truncate">{info.name}</p>{shortcut && <kbd className="rounded border border-border px-1 font-sans text-[10px] font-normal text-muted-foreground">{AGENT_KEY}{shortcut}</kbd>}{clickToOpen && close('Close agent details')}</div>}
       {!clickToOpen && developerMode && <AgentModelRow tabId={info.tabId} />}
       {clickToOpen ? <AgentDetailSection title={setupTitle} value={setupValue}>{setupDetails}</AgentDetailSection> : setupDetails}
-      {clickToOpen && developerMode && info.bot && <AgentDetailSection key={botFirst ? 'bot-first' : 'bot'} defaultOpen={botFirst} title="Bot" value={botLine || (bot ? `On · ${bot.line}` : botSummary(null))}
-        aside={(botLine ? botLine.startsWith('On ·') : !!bot) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-success" />}><BotCard key={JSON.stringify([info.bot.connection, info.bot.agentKey])} connection={info.bot.connection} onlineId={info.bot.onlineId} workspace={info.bot.workspace} agentKey={info.bot.agentKey} onSummary={setBotLine} onAsk={info.bot.ask && (message => finish(() => info.bot!.ask!(message)))} /></AgentDetailSection>}
       {clickToOpen && developerMode && info.messageLine && <AgentDetailSection title="Message it from another agent" aside={<CodingAppIcons />}><AgentMessageFrom line={info.messageLine} copyText={info.messageCopy} /></AgentDetailSection>}
       {!shareShortcut && info.sharing && <HeaderAgentSharing {...info.sharing} status={!info.owner ? <AgentOnlineCopyStatus setup={info.setup} /> : undefined} />}
       {info.owner ? <div className="flex justify-between gap-3 border-t border-border py-1.5"><span>Whose</span><span className="min-w-0 truncate text-muted-foreground">{info.owner}'s · shared with the team</span></div>

@@ -340,7 +340,7 @@ func TestExternalCrewCostsAreOwnerOnly(t *testing.T) {
 		}
 	}
 	// The owner uses gamma through its bot, so this refusal is the costs rule itself, not missing access.
-	shareCrewBotForTest(t, linkGammaPath, "owner")
+	shareCrewUsersForTest(t, linkGammaPath, "owner")
 	if code, _ := call(owner, map[string]any{"crew_id": "gamma"}); code != 403 {
 		t.Fatalf("a Crew someone else owns must be refused, got %d", code)
 	}

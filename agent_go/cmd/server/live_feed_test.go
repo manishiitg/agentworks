@@ -234,7 +234,7 @@ func TestHandleLiveFeedWriteTimeoutClosesStream(t *testing.T) {
 func TestLiveFeedAccessDoesNotCacheCrewRevocation(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	_, _ = newExternalCrewCommandFixture(t)
-	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 
 	other := &UserClaims{UserID: "other", Username: "other"}
 	access := newLiveFeedAccess(other)
@@ -243,7 +243,7 @@ func TestLiveFeedAccessDoesNotCacheCrewRevocation(t *testing.T) {
 		t.Fatal("expected shared Crew to be visible before revocation")
 	}
 	// Revoke sharing without touching workflow.json / manifestMutationGeneration.
-	stopCrewBotForTest(t, externalCommandCrewRoot)
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	if access.visible(t.Context(), externalCommandCrewRoot, livefeed.Plan) {
 		t.Fatal("revoked Crew remained visible in liveFeedAccess cache")
 	}
@@ -252,7 +252,7 @@ func TestLiveFeedAccessDoesNotCacheCrewRevocation(t *testing.T) {
 func TestCrewPanelNoticeAllowedOwnerSharedAndRevoked(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	f, _ := newExternalCrewCommandFixture(t)
-	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
@@ -267,7 +267,7 @@ func TestCrewPanelNoticeAllowedOwnerSharedAndRevoked(t *testing.T) {
 	}
 
 	// Revoke sharing: FindAllByProjectID + live admission must deny immediately.
-	stopCrewBotForTest(t, externalCommandCrewRoot)
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	if f.api.crewPanelNoticeAllowed(t.Context(), other, notice) {
 		t.Fatal("revoked user still received crew_panel notice")
 	}
