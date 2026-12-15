@@ -35,15 +35,15 @@ func (api *StreamingAPI) claudeAILinkStandbyPass(ctx context.Context) {
 		if claudeAILinkSavedSessionID(sessionID) == "" || claudecode.ClaudeSDKSessionActive(sessionID) || claudecode.ClaudeAILinkStandbyRunning(sessionID) {
 			continue
 		}
-		reason := api.claudeAILinkStandbySkip(ctx, owner, sessionID)
+		reason, detail := api.claudeAILinkStandbySkip(ctx, owner, sessionID), ""
 		if reason == "" {
 			record, _, _ := claudeAILinkChat(ctx, owner, sessionID)
 			if err := claudecode.StartClaudeAILinkStandby(sessionID, claudeAILinkStatePath(sessionID), record.WorkspacePath, claudeAILinkChatTitle(ctx, owner, sessionID)); err != nil {
-				reason = "start_failed"
+				reason, detail = "start_failed", oneLine(err.Error(), 160)
 			}
 		}
 		if reason != "" {
-			logOnChange("claude_ai_standby|"+sessionID, "[CLAUDE_AI_LINK] event=standby chat=%s action=skip reason=%s", sessionID, reason)
+			logOnChange("claude_ai_standby|"+sessionID, "[CLAUDE_AI_LINK] event=standby chat=%s action=skip reason=%s err=%q", sessionID, reason, detail)
 		}
 	}
 }
