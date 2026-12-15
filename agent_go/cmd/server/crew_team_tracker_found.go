@@ -160,7 +160,7 @@ func crewTeamTrackers(team crewTeam, now time.Time) []apicontract.TeamTracker {
 	for _, t := range out {
 		urls = append(urls, t.URL)
 	}
-	logOnChange("team_trackers:"+team.ProjectID, "[WORK_CONTEXT] event=team_trackers project=%s set=%t found=%d trackers=%q", team.ProjectID, set != "", len(found), strings.Join(urls, ","))
+	logOnChangeEvery("team_trackers:"+team.ProjectID, logOnChangeSteady, "[WORK_CONTEXT] event=team_trackers project=%s set=%t found=%d trackers=%q", team.ProjectID, set != "", len(found), strings.Join(urls, ","))
 	return out
 }
 

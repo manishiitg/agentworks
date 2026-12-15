@@ -644,7 +644,7 @@ func crewTeamTracker(team crewTeam) string {
 			break
 		}
 	}
-	logOnChange("team_tracker:"+team.ProjectID, "[WORK_CONTEXT] event=team_tracker project=%s set=%t", team.ProjectID, tracker != "")
+	logOnChangeEvery("team_tracker:"+team.ProjectID, logOnChangeSteady, "[WORK_CONTEXT] event=team_tracker project=%s set=%t", team.ProjectID, tracker != "")
 	return tracker
 }
 
