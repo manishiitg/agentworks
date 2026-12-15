@@ -818,6 +818,47 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("co-owner agent-rule update failed: %v", err)
 	}
+	// #8396: an ask-only card must survive the chat directory's Pair filter.
+	if err := setCrewTeamAgentAudience(otherCtx, "team", "other", otherChat.ConversationKey, crewTeamAudienceOnlyMe, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := setCrewTeamAgentShare(otherCtx, "team", "other", otherChat.ConversationKey, true); err != nil {
+		t.Fatal(err)
+	}
+	askTeam, err := readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, ok := askTeam.registeredAgent("other", otherChat.ConversationKey)
+	if !ok || !card.Shared || card.canRead("owner") {
+		t.Fatal("expected Share without Pair")
+	}
+	askTab := crewTeamTabFor(ownerCtx, askTeam, "owner")
+	foundCard, foundReach := false, false
+	for _, a := range askTab.Agents {
+		if a.ID != card.ID {
+			continue
+		}
+		if foundCard || !a.CanMessage || a.ChatPrivateLine == "" || a.CanPairWrite || a.ChatInvited || a.WatchKey != "" {
+			t.Fatal("ask-only card duplicated, missing Ask, or exposed a chat")
+		}
+		foundCard = true
+	}
+	for _, a := range askTab.Reachable {
+		if a.ID != card.ID {
+			continue
+		}
+		if foundReach || a.ChatReadable || a.ProjectTab != "" {
+			t.Fatal("ask-only row duplicated or readable")
+		}
+		foundReach = true
+	}
+	if !foundCard || !foundReach {
+		t.Fatal("ask-only agent missing from People")
+	}
+	if err := setCrewTeamAgentShare(otherCtx, "team", "other", otherChat.ConversationKey, false); err != nil {
+		t.Fatal(err)
+	}
 	if err := setCrewTeamAgentAudience(otherCtx, "team", "other", otherChat.ConversationKey, crewTeamAudienceWholeTeam, nil); err != nil {
 		t.Fatalf("co-owner Whole Team share failed: %v", err)
 	}
