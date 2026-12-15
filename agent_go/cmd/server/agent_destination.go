@@ -35,6 +35,7 @@ type agentDestinationReport struct {
 
 type agentAutomationInventory struct {
 	StayingReasons  map[string]int `json:"not_movable_by_reason,omitempty"`
+	ReviewSlack     []string       `json:"slack_watch_ids_for_review,omitempty"`
 	MovablePR       []string       `json:"movable_pr_watch_ids,omitempty"`
 	Movable         []string       `json:"movable_timer_ids,omitempty"`
 	Schedules       int            `json:"schedules"`
@@ -49,6 +50,8 @@ func chatAutomationInventory(jobs []productScheduleJob) agentAutomationInventory
 		s := job.Effective()
 		if portablePRWatch(s) {
 			out.MovablePR = append(out.MovablePR, s.ID)
+		} else if portableSlackWatch(s) {
+			out.ReviewSlack = append(out.ReviewSlack, s.ID)
 		} else if portableTimer(s) {
 			out.Movable = append(out.Movable, s.ID)
 		} else {

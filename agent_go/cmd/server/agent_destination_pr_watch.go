@@ -22,7 +22,7 @@ func portablePRWatch(s productschedule.Schedule) bool {
 	return (p.Mode == "checks" || p.Mode == "deployment") && p.Login != "" && p.HeadSHA != "" && p.SessionID != ""
 }
 
-func (api *StreamingAPI) pausePRWatch(ctx context.Context, user, project string, s productschedule.Schedule) bool {
+func (api *StreamingAPI) pauseNativeWatch(ctx context.Context, user, project string, s productschedule.Schedule) bool {
 	result, err := api.projectActions.conditionService().manage(ctx, user, crewProfileID, project, map[string]any{
 		"action": "update", "id": s.ID, "expected_revision": conditionView(s).Revision, "trigger": map[string]any{"enabled": false},
 	})
@@ -34,13 +34,7 @@ func (api *StreamingAPI) pausePRWatch(ctx context.Context, user, project string,
 // authorized GitHub connection, checkout, current head and chat session.
 func stagePRWatch(ctx context.Context, user string, conn desktopConnection, dest, tab string, s productschedule.Schedule, pause func() bool) (string, error) {
 	p := s.Condition.GitHubPR
-	post := func(args map[string]any) (apicontract.ConditionTrigger, error) {
-		args["project_id"] = dest
-		args["profile_id"] = crewProfileID
-		var reply apicontract.ConditionTrigger
-		err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/condition-triggers", args, &reply)
-		return reply, err
-	}
+	post := destinationWatchPost(ctx, user, conn, dest)
 	staged, err := post(map[string]any{"action": "create", "request_id": "move-" + conditiontrigger.Hash(s.ID+"\x00"+tab), "trigger": map[string]any{
 		"name": s.Name, "enabled": false, "cron_expression": s.CronExpression, "timezone": s.Timezone,
 		"github_pr": map[string]any{"repository": p.Repository, "number": p.Number, "mode": p.Mode, "review_bots": p.ReviewBots},
@@ -66,4 +60,14 @@ func stagePRWatch(ctx context.Context, user string, conn desktopConnection, dest
 		return "", fmt.Errorf("the Mac Watcher is paused. Check the online Watcher before resuming either one")
 	}
 	return active.ID, nil
+}
+
+func destinationWatchPost(ctx context.Context, user string, conn desktopConnection, dest string) func(map[string]any) (apicontract.ConditionTrigger, error) {
+	return func(args map[string]any) (apicontract.ConditionTrigger, error) {
+		args["project_id"] = dest
+		args["profile_id"] = crewProfileID
+		var reply apicontract.ConditionTrigger
+		err := crewTeamRemoteJSON(ctx, user, conn, http.MethodPost, "/api/condition-triggers", args, &reply)
+		return reply, err
+	}
 }

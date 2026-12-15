@@ -39,7 +39,7 @@ const (
 )
 
 func (p *continueOnlinePlan) option(group, kind, ref, label, detail string) *transferChoice {
-	row := &transferChoice{ID: uuid.NewString(), Group: group, Label: label, Detail: detail, kind: kind, ref: ref, Selected: kind != "timer"}
+	row := &transferChoice{ID: uuid.NewString(), Group: group, Label: label, Detail: detail, kind: kind, ref: ref, Selected: kind != "timer" && kind != slackWatchKind}
 	p.Review = append(p.Review, row)
 	return row
 }
@@ -168,6 +168,14 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 	for _, job := range jobs {
 		s := job.Effective()
 		if s.Condition != nil {
+			if portableSlackWatch(s) {
+				detail := "Uses your Slack account and resumes from the last checked message"
+				if !s.Enabled {
+					detail = "Stays paused"
+				}
+				row := p.option("Slack Watchers", slackWatchKind, s.ID, firstNonEmptyTrimmed(s.Name, "Slack Watcher"), detail)
+				row.signature = slackWatchSignature(s)
+			}
 			continue
 		}
 		req, ok := destinationTimerRequest(s, time.Now())
@@ -327,13 +335,17 @@ func (api *StreamingAPI) finishContinuationReview(ctx context.Context, user, ses
 	p := continueOnlineCards.plans[key]
 	if p == nil || p.Done == nil || p.ProjectID != dest || p.Done.ChatID != tab || p.macProject != source {
 		continueOnlineCards.Unlock()
-		return map[string]any{"setup_state": "superseded"}
+		return map[string]any{"setup_state": "superseded", "failed": 1, "slack_watchers_moved": 0}
 	}
 	state, chat := p.Done.SetupState, p.sourceKey
 	continueOnlineCards.Unlock()
 	var results []string
+	failed, moved := 0, 0
 	for _, row := range p.Review {
-		if row.kind != "timer" || !row.Selected {
+		if row.kind == slackWatchKind && !row.Selected {
+			log.Printf("[SMART_WATCHER] event=handoff_move project=%s watcher=%s outcome=left reason=not_selected", source, row.ref)
+		}
+		if (row.kind != "timer" && row.kind != slackWatchKind) || !row.Selected {
 			continue
 		}
 		line, step := row.Label+" stayed on this Mac. Check setup before moving it.", "failed"
@@ -346,11 +358,22 @@ func (api *StreamingAPI) finishContinuationReview(ctx context.Context, user, ses
 				step = "done"
 			}
 		}
+		if step == "failed" {
+			failed++
+		}
+		if row.kind == slackWatchKind {
+			if step == "done" {
+				moved++
+				log.Printf("[SMART_WATCHER] event=handoff_move project=%s watcher=%s outcome=moved reason=confirmed", source, row.ref)
+			} else {
+				log.Printf("[SMART_WATCHER] event=handoff_move project=%s watcher=%s outcome=failed reason=transfer_not_confirmed setup=%s", source, row.ref, state)
+			}
+		}
 		results = append(results, line)
 		continueOnlineCards.Lock()
 		p.Steps = append(p.Steps, continueOnlineStep{Text: line, State: step})
 		continueOnlineCards.Unlock()
 		log.Printf("[AGENT_DESTINATION] event=schedule_review source=%s destination=%s tab=%s schedule=%s outcome=%s", source, dest, tab, row.ref, step)
 	}
-	return map[string]any{"setup_state": state, "schedules": results}
+	return map[string]any{"setup_state": state, "schedules": results, "failed": failed, "slack_watchers_moved": moved}
 }
