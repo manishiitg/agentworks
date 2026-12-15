@@ -1104,3 +1104,25 @@ test('#8241 claude.ai link: the footer shows the mode the chat really runs in', 
   assert.equal(claudeAIOutbound({ type: 'system', subtype: 'init', permissionMode: 'default' }, { permissionMode: 'auto' }).permissionMode, 'auto');
   assert.equal(claudeAIOutbound({ type: 'system', subtype: 'init', permissionMode: 'plan' }, {}).permissionMode, 'plan');
 });
+
+test('#8241 claude.ai link: a message typed while the standby held the session is not echoed back by the chat', async () => {
+  const { createClaudeAILink, claudeAIRememberTyped } = require('./claude_sdk_bridge.cjs');
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+  const statePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'link-')), 'state.json');
+  fs.writeFileSync(statePath, '{"session_id":"cse_1"}');
+  claudeAIRememberTyped(statePath, 'sent from the phone');
+  const sent = [];
+  const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+  helper.stdin.on('data', chunk => String(chunk).split('\n').filter(Boolean).forEach(line => sent.push(JSON.parse(line))));
+  const link = createClaudeAILink({ statePath, sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: () => {},
+    deps: { bun: '/bun', spawn: () => helper, readToken: async () => 'login-token' } });
+  await link.start({ title: 'Test' });
+  link.message({ type: 'user', parent_tool_use_id: null, uuid: 'p', message: { role: 'user', content: '[USER MESSAGE]\nsent from the phone' } });
+  link.message({ type: 'user', parent_tool_use_id: null, uuid: 'q', message: { role: 'user', content: 'typed in AgentWorks' } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent.filter(m => m.type === 'write').map(m => m.message.uuid), ['q']);
+  assert.equal(fs.existsSync(`${statePath}.typed`), false);
+  assert.equal(sent[0].standby, undefined);
+});

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
@@ -341,6 +343,9 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 		title = claudeAILinkChatTitle(r.Context(), claims.UserID, sessionID)
 	}
 	liveApplied := claudecode.SetClaudeAILinkForOwner(sessionID, in.Enabled, claudeAILinkStatePath(sessionID), title)
+	if !in.Enabled {
+		claudecode.StopClaudeAILinkStandby(sessionID)
+	}
 	recycledIdle := false
 	if !liveApplied {
 		api.agentCancelMux.RLock()
@@ -365,8 +370,9 @@ func claudeAILinkStatePath(sessionID string) string {
 }
 
 // handleClaudeAILinkInbound takes input the person gave on claude.ai or in the Claude app for a linked chat. A
-// message goes the same way as one typed in the chat (POST /api/query with the chat's own settings), so the backend
-// decides as usual: a new turn when the chat is idle, a steer or a queued message while a turn runs.
+// message goes the same way as one typed in the chat, so the backend decides as usual: a new turn when the chat is
+// idle, a steer or a queued message while a turn runs. With no Claude process for the chat (the standby held the
+// session after a restart or an idle close), the message starts the chat through its normal chat route (#8241).
 func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInbound) {
 	if in.Kind != "message" && in.Kind != "set_model" && in.Kind != "rename" {
 		return
@@ -376,8 +382,9 @@ func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInb
 	prior, known := api.lastQueryRequests[sessionID]
 	api.lastQueryMu.RUnlock()
 	if !known || prior.userID == "" {
-		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=%s chat=%s result=refused reason=no_chat_settings", in.Kind, sessionID)
-		return
+		// The link runs only on the person's own Mac (single user), so the chat is the default user's.
+		prior, known = QueryRequest{}, false
+		prior.userID = GetDefaultUserID()
 	}
 	switch in.Kind {
 	case "set_model":
@@ -385,6 +392,10 @@ func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInb
 		return
 	case "rename":
 		api.claudeAILinkRename(prior.userID, sessionID, in.Title)
+		return
+	}
+	if !known || !claudecode.ClaudeSDKSessionActive(sessionID) {
+		api.claudeAILinkStartTurn(prior.userID, sessionID, in.Text, in.Images)
 		return
 	}
 	req := claudeAILinkMessageRequest(prior, in.Text)
@@ -399,6 +410,34 @@ func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInb
 		return
 	}
 	log.Printf("[CLAUDE_AI_LINK] event=inbound kind=message chat=%s person=%s result=submitted chars=%d images=%d", sessionID, prior.userID, len([]rune(in.Text)), in.Images)
+}
+
+// claudeAILinkStartTurn sends text typed on claude.ai to the chat the way the chat box does (the chat's own model,
+// account and resume target), for a chat whose Claude process is not running.
+func (api *StreamingAPI) claudeAILinkStartTurn(owner, sessionID, text string, images int) {
+	ctx := context.Background()
+	record, _, ok := claudeAILinkChat(ctx, owner, sessionID)
+	if !ok {
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=message chat=%s result=refused reason=no_chat", sessionID)
+		return
+	}
+	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner, Username: owner})
+	body, _ := json.Marshal(AgentProfileChatRequest{Message: text, ConversationKey: record.ConversationKey})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/"+record.ProfileID+"/query", bytes.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"id": record.ProfileID})
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "claude-ai:"+sessionID+":"+uuid.NewString())
+	capture := &internalResponseCapture{}
+	api.handleAgentProfileChatQuery(capture, req)
+	if capture.status >= 300 {
+		reason := capture.Header().Get("X-Query-Refusal-Reason")
+		if reason == "" {
+			reason = "unspecified"
+		}
+		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=message chat=%s person=%s result=refused route=chat status=%d reason=%s", sessionID, owner, capture.status, reason)
+		return
+	}
+	log.Printf("[CLAUDE_AI_LINK] event=inbound kind=message chat=%s person=%s result=submitted route=chat chars=%d images=%d", sessionID, owner, len([]rune(text)), images)
 }
 
 // claudeAILinkChat finds the person's AgentWorks chat that runs this session.

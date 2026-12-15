@@ -1,0 +1,86 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
+)
+
+// claudeAILinkStandbyEvery is how often the server checks that every linked chat is reachable on claude.ai.
+const claudeAILinkStandbyEvery = 30 * time.Second
+
+// startClaudeAILinkStandbys keeps each chat with "Show on claude.ai" on reachable from claude.ai and the Claude app
+// while no Claude process runs for it (after a restart, or once the chat went idle): before, claude.ai showed
+// "Can't reach your computer" and a message typed there went nowhere (owner, 15 Dec, #8241).
+func (api *StreamingAPI) startClaudeAILinkStandbys() {
+	go func() {
+		time.Sleep(10 * time.Second)
+		for {
+			api.claudeAILinkStandbyPass(context.Background())
+			time.Sleep(claudeAILinkStandbyEvery)
+		}
+	}()
+}
+
+func (api *StreamingAPI) claudeAILinkStandbyPass(ctx context.Context) {
+	if !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+		return
+	}
+	owner := GetDefaultUserID()
+	for _, sessionID := range claudeAILinkOptedInChats() {
+		// Never linked yet: it links on its next turn. Its own process or a standby already holds it: nothing to do.
+		if claudeAILinkSavedSessionID(sessionID) == "" || claudecode.ClaudeSDKSessionActive(sessionID) || claudecode.ClaudeAILinkStandbyRunning(sessionID) {
+			continue
+		}
+		reason := api.claudeAILinkStandbySkip(ctx, owner, sessionID)
+		if reason == "" {
+			record, _, _ := claudeAILinkChat(ctx, owner, sessionID)
+			if err := claudecode.StartClaudeAILinkStandby(sessionID, claudeAILinkStatePath(sessionID), record.WorkspacePath, claudeAILinkChatTitle(ctx, owner, sessionID)); err != nil {
+				reason = "start_failed"
+			}
+		}
+		if reason != "" {
+			logOnChange("claude_ai_standby|"+sessionID, "[CLAUDE_AI_LINK] event=standby chat=%s action=skip reason=%s", sessionID, reason)
+		}
+	}
+}
+
+// claudeAILinkStandbySkip says why a linked chat gets no standby: it is gone, or it now runs another model.
+func (api *StreamingAPI) claudeAILinkStandbySkip(ctx context.Context, owner, sessionID string) string {
+	record, identity, ok := claudeAILinkChat(ctx, owner, sessionID)
+	if !ok {
+		return "no_chat"
+	}
+	engine := strings.TrimSpace(identity.Engine)
+	if engine == "" || api.agentProfiles == nil {
+		return ""
+	}
+	profile, err := api.agentProfiles.Resolve(record.ProfileID, 0, owner)
+	if err != nil {
+		return ""
+	}
+	if option, found := findProviderOptionByID(profile.Runtime.ProviderOptions, engine); found && !strings.EqualFold(strings.TrimSpace(option.Provider), "claude-code") {
+		return "not_claude"
+	}
+	return ""
+}
+
+// claudeAILinkOptedInChats lists the chats the person turned "Show on claude.ai" on for.
+func claudeAILinkOptedInChats() []string {
+	path := claudeAILinkPrefPath()
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	claudeAILinkPrefMu.Lock()
+	defer claudeAILinkPrefMu.Unlock()
+	var out []string
+	for sessionID, on := range readClaudeAILinkPrefsFrom(path).Chats {
+		if on {
+			out = append(out, sessionID)
+		}
+	}
+	return out
+}
