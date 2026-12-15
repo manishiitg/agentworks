@@ -7,7 +7,11 @@ import { openCrewAccess } from './MacSharedAgents'
 import { teamRequest } from './teamApi'
 
 vi.mock('./MacSharedAgents', () => ({ openCrewAccess: vi.fn() }))
-vi.mock('../../stores/useWorkspaceConnectionStore', () => ({ useWorkspaceConnectionStore: () => 'local' }))
+vi.mock('../../stores/useWorkspaceConnectionStore', () => ({
+  getRawActiveWorkspaceId: () => 'local',
+  getWorkspaceScopedStorageKey: (key: string) => key,
+  useWorkspaceConnectionStore: () => 'local',
+}))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: () => 'member' }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: vi.fn() }))
 vi.mock('./teamApi', () => ({
