@@ -15,15 +15,15 @@ func TestBindingAudienceIsRestrictionNotGrant(t *testing.T) {
 	grant(t, s, a, "priya", "Shared", "Reader", "reader")
 	e := create(t, s, a, "Shared", "note.md", "visible", "new")
 	p.BindingPolicy = &BindingPolicy{Bindings: []Binding{b}, Audience: []string{"admin", "priya"}}
-	if _, err := s.CallTool(t.Context(), p, "read_knowledgebase", map[string]any{"action": "read", "entry_id": e["entry_id"]}); err != nil {
+	if _, err := s.CallTool(t.Context(), p, ToolRead, map[string]any{"action": "read", "entry_id": e["entry_id"]}); err != nil {
 		t.Fatal(err)
 	}
 	p.IsAdmin = true
-	if _, err := s.CallTool(t.Context(), p, "update_knowledgebase", map[string]any{"action": "update", "entry_id": e["entry_id"], "expected_version": e["version"], "content": "blocked", "request_id": "bound_write"}); err == nil {
+	if _, err := s.CallTool(t.Context(), p, ToolUpdate, map[string]any{"action": "update", "entry_id": e["entry_id"], "expected_version": e["version"], "content": "blocked", "request_id": "bound_write"}); err == nil {
 		t.Fatal("read binding allowed write")
 	}
 	p.BindingPolicy.Audience = append(p.BindingPolicy.Audience, "editor")
-	if _, err := s.CallTool(t.Context(), p, "read_knowledgebase", map[string]any{"action": "read", "entry_id": e["entry_id"]}); err == nil {
+	if _, err := s.CallTool(t.Context(), p, ToolRead, map[string]any{"action": "read", "entry_id": e["entry_id"]}); err == nil {
 		t.Fatal("ungranted audience read shared data")
 	}
 }

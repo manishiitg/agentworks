@@ -14,7 +14,7 @@ func TestBackupPATEncryptionRotationAndRemoval(t *testing.T) {
 	admin.AccessOnly = true
 	pat := "kb-test-only-token-value"
 	args := map[string]any{"action": "configure_backup", "remote_url": "https://github.com/org/knowledge", "username": "kb-user", "pat": pat, "request_id": "pat-setup"}
-	got := mcpCall(t, s, admin, "manage_knowledgebase_access", args)
+	got := mcpCall(t, s, admin, ToolAccess, args)
 	if got["pat_configured"] != true || got["pat"] != nil || got["encrypted_pat"] != nil {
 		t.Fatal("unsafe setup result", got)
 	}
@@ -73,12 +73,12 @@ func TestBackupPATEncryptionRotationAndRemoval(t *testing.T) {
 	// Omitting the field keeps the secret; an explicit empty string removes it.
 	without := merge(args, map[string]any{"request_id": "pat-keep"})
 	delete(without, "pat")
-	mcpCall(t, s, admin, "manage_knowledgebase_access", without)
-	mcpCall(t, s, admin, "manage_knowledgebase_access", merge(args, map[string]any{"pat": "replacement-test-only", "request_id": "pat-rotate"}))
-	mcpCall(t, s, admin, "manage_knowledgebase_access", merge(args, map[string]any{"pat": "", "request_id": "pat-remove"}))
+	mcpCall(t, s, admin, ToolAccess, without)
+	mcpCall(t, s, admin, ToolAccess, merge(args, map[string]any{"pat": "replacement-test-only", "request_id": "pat-rotate"}))
+	mcpCall(t, s, admin, ToolAccess, merge(args, map[string]any{"pat": "", "request_id": "pat-remove"}))
 	d, err = s.configuredBackupDestination()
 	if err != nil || d.EncryptedPAT != "" {
 		t.Fatal("PAT not removed", err)
 	}
-	mcpError(t, s, admin, "manage_knowledgebase_access", merge(args, map[string]any{"remote_url": "git@github.com:org/knowledge.git", "request_id": "pat-ssh"}), "INVALID_ARGUMENT")
+	mcpError(t, s, admin, ToolAccess, merge(args, map[string]any{"remote_url": "git@github.com:org/knowledge.git", "request_id": "pat-ssh"}), "INVALID_ARGUMENT")
 }
