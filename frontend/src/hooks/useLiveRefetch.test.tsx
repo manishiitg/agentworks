@@ -199,4 +199,48 @@ describe('useLiveRefetch (#4732)', () => {
       connectionLiveFeed('/api/connections/ssh-box').reset({ reopen: false })
     }
   })
+
+  it('staggers visibilitychange/focus wake refetch when wakeDelayMs is set (#8306)', async () => {
+    const localStream = makeStream()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(localStream.response)
+    let hidden = true
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+
+    const refetch = vi.fn()
+    function Probe() {
+      useLiveRefetch(refetch, {
+        kinds: ['crew_panel'],
+        project: 'stagger-proj',
+        fallbackMs: 15_000,
+        safetyMs: 0,
+        minIntervalMs: 3_000,
+        refreshOnFocus: true,
+        wakeDelayMs: 140,
+      })
+      return null
+    }
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<Probe />) })
+      await vi.advanceTimersByTimeAsync(0)
+      localStream.push('event: resync\ndata: {}\n\n')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(refetch).toHaveBeenCalledTimes(0)
+
+      hidden = false
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+      // Must yield Frame 0 to active chat catch-up.
+      expect(refetch).toHaveBeenCalledTimes(0)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(139) })
+      expect(refetch).toHaveBeenCalledTimes(0)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(refetch).toHaveBeenCalledTimes(1)
+    } finally {
+      await act(async () => root.unmount())
+      localStream.close()
+    }
+  })
 })

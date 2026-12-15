@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { liveFeed, type LiveFeedKind, type LiveFeedNotice, type LiveFeedStatus } from '../services/liveFeed'
+import { cancelWakeRefresh, scheduleWakeRefresh } from '../utils/wakeStagger'
 
 export interface LiveRefetchOptions {
   // Notice kinds that should trigger a refetch.
@@ -24,6 +25,9 @@ export interface LiveRefetchOptions {
   safetyMs?: number
   // Coalesce bursts: at most one refetch per this many ms (trailing call kept).
   minIntervalMs?: number
+  // Optional stagger delay (ms) after visibilitychange/focus wake so background
+  // panels yield Frame 0 to active chat catch-up (#8306). Defaults to 0.
+  wakeDelayMs?: number
   enabled?: boolean
 }
 
@@ -47,7 +51,7 @@ export function useLiveFeedStatus(project?: string | null, enabled = true, conne
  * polling whenever the feed is not live.
  */
 export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions): void {
-  const { kinds, workflow = null, project = null, connection = null, ignoreUnscopedSessions = false, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, enabled = true } = options
+  const { kinds, workflow = null, project = null, connection = null, ignoreUnscopedSessions = false, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, wakeDelayMs = 0, enabled = true } = options
   const refetchRef = useRef(refetch)
   refetchRef.current = refetch
   const scoped = useRef(options.refetchProjects)
@@ -95,30 +99,42 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
     const feed = liveFeed.forConnection?.(connection, project) ?? liveFeed
     const unsubscribe = feed.subscribe(kindsKey.split(',') as LiveFeedKind[], workflow, onNotice, project)
     let lastVisibleRunAt = 0
+    const wakeKey = `live-refetch:${kindsKey}:${connection ?? ''}:${project ?? ''}:${scopeKey ?? ''}`
+    const runAfterWake = () => {
+      if (wakeDelayMs > 0) {
+        scheduleWakeRefresh(wakeKey, run, wakeDelayMs)
+      } else {
+        run()
+      }
+    }
     const onVisible = () => {
-      if (document.hidden) return
+      if (document.hidden) {
+        if (wakeDelayMs > 0) cancelWakeRefresh(wakeKey)
+        return
+      }
       if (dirtyWhileHidden || refreshOnFocus || statusRef.current !== 'live') {
         dirtyWhileHidden = false
         if (refreshOnFocus || statusRef.current !== 'live') pending = null
         lastVisibleRunAt = Date.now()
-        run()
+        runAfterWake()
       }
     }
     const onFocus = () => {
       // Returning to a tab fires visibilitychange immediately followed by window focus; avoid double-fetching (#5776).
       if (Date.now() - lastVisibleRunAt < 500) return
       pending = null
-      run()
+      runAfterWake()
     }
     if (refreshOnFocus) window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       unsubscribe()
+      if (wakeDelayMs > 0) cancelWakeRefresh(wakeKey)
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisible)
       if (trailing) clearTimeout(trailing)
     }
-  }, [enabled, kindsKey, workflow, project, connection, ignoreUnscopedSessions, scopeKey, refreshOnFocus, minIntervalMs])
+  }, [enabled, kindsKey, workflow, project, connection, ignoreUnscopedSessions, scopeKey, refreshOnFocus, minIntervalMs, wakeDelayMs])
 
   // Timer: the old poll rate while the feed is down, a slow safety check
   // while it is live. Hidden tabs skip ticks.

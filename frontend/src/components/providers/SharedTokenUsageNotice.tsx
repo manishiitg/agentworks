@@ -1,6 +1,7 @@
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { desktopMachineRequest } from '../../services/desktopConnections'
 import { memo, useEffect, useState } from 'react'
+import { cancelWakeRefresh, scheduleWakeRefresh } from '../../utils/wakeStagger'
 import { authApi, type SharedAccountTokenUsage } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { resetLabel, shownTokenFigures, type TokenFigures } from '../../utils/tokenLimits'
@@ -60,11 +61,23 @@ function useSharedTokenUsage(serverConnection?: string, enabled = true, hostConn
         .then(next => { if (!cancelled && isChatIdentityCurrent(identity)) setUsage(next) })
         .catch(() => undefined)
     }
-    const onVisibility = () => { if (!document.hidden) load() }
+    const wakeKey = `shared-token-usage:${hostConnection || ''}:${serverConnection || 'local'}`
+    const onVisibility = () => {
+      if (document.hidden) {
+        cancelWakeRefresh(wakeKey)
+        return
+      }
+      scheduleWakeRefresh(wakeKey, load, 320)
+    }
     load()
     const timer = window.setInterval(load, 60_000)
     document.addEventListener('visibilitychange', onVisibility)
-    return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility) }
+    return () => {
+      cancelled = true
+      cancelWakeRefresh(wakeKey)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [serverConnection, hostConnection, enabled])
   return usage
 }

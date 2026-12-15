@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Eye, GitPullRequest, Hourglass, Loader2, Mail, MessageSquare, SlidersHorizontal, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { cancelWakeRefresh, scheduleWakeRefresh } from '../../utils/wakeStagger'
 import axios from 'axios'
 import { CONDITION_TRIGGERS_CHANGED_EVENT, conditionTriggersApi, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
@@ -144,9 +145,9 @@ export function useSessionSlackWaits(sessionId: string) {
     const tick = () => {
       void load().then(({ sessionWaits, watches, all }) => {
         if (live) {
-          setWaits(sessionWaits)
-          setSessionWatches(watches)
-          setProjectTriggers(all)
+          setWaits(prev => (prev.length === 0 && sessionWaits.length === 0 ? prev : sessionWaits))
+          setSessionWatches(prev => (prev.length === 0 && watches.length === 0 ? prev : watches))
+          setProjectTriggers(prev => (prev.length === 0 && all.length === 0 ? prev : all))
         }
       }).catch(() => undefined)
     }
@@ -156,12 +157,15 @@ export function useSessionSlackWaits(sessionId: string) {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
       if (!detail?.projectId || detail.projectId === projectId) tick()
     }
-    window.addEventListener('focus', tick)
+    const wakeKey = `slack-waits:${projectId}:${sessionId}`
+    const onFocus = () => { scheduleWakeRefresh(wakeKey, tick, 240) }
+    window.addEventListener('focus', onFocus)
     window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     return () => {
       live = false
+      cancelWakeRefresh(wakeKey)
       window.clearInterval(timer)
-      window.removeEventListener('focus', tick)
+      window.removeEventListener('focus', onFocus)
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
   }, [load, projectId, sessionId])
