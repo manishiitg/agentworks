@@ -108,9 +108,9 @@ The person adds a goal by telling any agent in chat ("I want to set up goals for
 - **Every hand-off leaves a trace:** a step change or a reassign carries a `note` saying why. The history is how the person follows along.
 - **Needs you is for real decisions only:** an approval, a choice between options, something only the person can do. Not for FYIs.
 - **When to use Tasks vs `messages` vs chat reply:**
-  - A question for your own person (live, scheduled or agent-message turn) → ask in this chat; if you cannot continue without them, end with one ```next card with `"priority":"high"` (it alerts them).
+  - A question for your own person (live, scheduled or agent-message turn) → ask in this chat; if you cannot continue without them, end with one ```next card (it alerts them).
   - Tracked project work / ongoing blocker (due date, checklist, sign-in/OTP, recurring review) → set `waiting` and `choices` on the Task (it shows in the project sidebar and rolls up into the top-bar **Needs you** tray under **Tasks**).
-  - Decision from a teammate in a Team → ask in this chat with the high-priority ```next card plus `"for":"<name>"`; their answer comes back here.
+  - Decision from a teammate in a Team → ask in this chat with a ```next card plus `"for":"<name>"`; their answer comes back here.
 - **Keep it current:** a task that says "working" when nobody is working on it is worse than no task. If you stop, say so (`note`) and clear yourself as `assignee` or tell the lead.
 - **No private details:** titles, notes and activity lines are visible to everyone in the project. Link to private material; don't copy it in. Never put secret values in a task.
 

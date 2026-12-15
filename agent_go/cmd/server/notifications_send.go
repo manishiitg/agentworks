@@ -54,7 +54,7 @@ func (api *StreamingAPI) notifyTurnEnded(sessionID, previous, status string, inf
 	if strings.HasPrefix(info.TurnProvider, "bot_") {
 		return
 	}
-	// An agent asks its person in the chat (#8206): a turn ending with a high-priority card alerts them, even on a
+	// An agent asks its person in the chat (#8206): a turn ending with a next card alerts them, even on a
 	// scheduled or agent-message turn nobody is watching. That card replaces the Needs-you card.
 	if status == "completed" && api.notifyAskPerson(sessionID, info) {
 		return
@@ -83,7 +83,7 @@ func (api *StreamingAPI) notifyTurnEnded(sessionID, previous, status string, inf
 	})
 }
 
-// notifyAskPerson sends "<agent> needs you" when the turn that just ended asked the person with a high-priority card,
+// notifyAskPerson sends "<agent> needs you" when the turn that just ended asked the person with a next card,
 // and reports whether it did. A worker's card goes to its parent instead (worker_forward_next.go).
 func (api *StreamingAPI) notifyAskPerson(sessionID string, info *ActiveSessionInfo) bool {
 	if api == nil || api.eventStore == nil {
@@ -94,7 +94,7 @@ func (api *StreamingAPI) notifyAskPerson(sessionID string, info *ActiveSessionIn
 	}
 	card := latestTurnNextCard(api.eventStore.LastEventsRaw(sessionID, 60))
 	// A card for a teammate alerts them, through their request (next_card_ask_teammate.go), not this chat's person.
-	if card == nil || card.Priority != nextCardPriorityHigh || card.For != "" && !isSoloOwnerTarget(card.For, info.UserID) {
+	if card == nil || card.For != "" && !isSoloOwnerTarget(card.For, info.UserID) {
 		return false
 	}
 	source := "person"

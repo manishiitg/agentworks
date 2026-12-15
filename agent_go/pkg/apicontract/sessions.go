@@ -127,10 +127,7 @@ type RuntimeNextCard struct {
 	Summary  string                  `json:"summary,omitempty"`
 	Question string                  `json:"question"`
 	Options  []RuntimeNextCardOption `json:"options"`
-	// Priority is "high" when the agent cannot continue without the person (raises the left-menu Pick badge,
-	// Mobile Needs you and a worker's forward to its parent) or "low" for optional follow-ups shown only in the chat.
-	Priority string `json:"priority,omitempty"`
-	// For names the teammate a high card asks instead of the chat's own person (#8206). The server sends them the
+	// For names the teammate a card asks instead of the chat's own person (#8206). The server sends them the
 	// question; the chat shows it as waiting on them, and it doesn't raise the chat person's Pick.
 	For string `json:"for,omitempty"`
 }
@@ -160,8 +157,8 @@ type RuntimeSnapshot struct {
 	// NextCard is the active Summary & next steps card on the chat's latest reply (single source of truth for both
 	// the in-chat card and the left-menu "Pick" badge).
 	NextCard *RuntimeNextCard `json:"next_card,omitempty"`
-	// NextCardWaiting: true only while NextCard is a high-priority card (drives Pick and Mobile Needs you; a low card
-	// shows only inside the chat).
+	// NextCardWaiting: true while NextCard waits on the chat's own person (drives Pick and Mobile Needs you); false
+	// for a card that asks a teammate (For).
 	NextCardWaiting bool `json:"next_card_waiting,omitempty"`
 	// SilentCompletion is true when the current or most recently completed turn is a pure
 	// agent-to-agent turn (no person input), so the left-menu green unread dot stays quiet.

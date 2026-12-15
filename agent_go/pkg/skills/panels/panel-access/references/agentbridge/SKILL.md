@@ -101,7 +101,7 @@ Approve, Changes needed, Ask my agent) — **reserve these for critical, blockin
 decisions only** (never routine FYIs or summaries), because they pin into the
 top header's **Needs you** tray:
 - **Project owner (any project, solo or Team):** an AgentWorks app chat asks
-  its own person in the chat (a high-priority ```next card), never with a card.
+  its own person in the chat (a ```next card), never with a card.
   An AgentBridge agent outside the app (or a Watcher) may use
   `target=person:owner` (or `person:me`), which pins a Needs-you card under
   **Blocked right now** in the top-bar **Needs you** tray, for critical

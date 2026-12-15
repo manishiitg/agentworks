@@ -499,7 +499,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
     // 3. Pending Next-steps choice card from backend runtime_state.next_card (#7443), with safe fallback to
     // tabEvents only when runtime_state.next_card is absent on older Macs / offline relay caches.
     // Keep showing the card while a silent agent-to-agent turn runs (#7512).
-    // Only a high-priority card needs you: the backend sets next_card_waiting for those alone (owner, 14 Dec).
+    // A card needs you unless it asks a teammate: the backend sets next_card_waiting (#8216).
     const backendCard = session?.runtime_state?.next_card_waiting === true ? session.runtime_state.next_card : undefined
     if (!tab.isStreaming || session?.runtime_state?.silent_completion === true) {
       let eventId = ''
@@ -516,7 +516,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
       } else if (events.length > 0 && canFallbackParseNextSteps(tab.sessionId, session?.runtime_state)) {
         const fallbackEvent = currentNextStepsEvent(events)
         const parsed = nextStepsOf(fallbackEvent)
-        if (fallbackEvent && parsed && parsed.priority === 'high') {
+        if (fallbackEvent && parsed && !parsed.for) {
           eventId = fallbackEvent.id
           steps = parsed
           contextEventId = fallbackEvent.id

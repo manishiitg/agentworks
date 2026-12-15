@@ -39,7 +39,7 @@ const chatNextStepsBlock = "When a reply has a clear next step or waits on a cho
 
 const chatNextStepsModes = " For multi-step work only, an option may be {\"goal\":\"clear done check\",\"label\":\"plain answer\"} (Start as goal) or {\"plan\":\"what to plan\",\"label\":\"...\"} (Plan first)."
 
-const chatNextStepsEnd = " Add \"priority\":\"low\" only when the work is done and the options are optional extras nobody needs to wait on; otherwise leave it out. Omit on quick answers with no clear follow-up; never mention the block."
+const chatNextStepsEnd = " Omit on quick answers with no clear follow-up; never mention the block."
 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
@@ -162,15 +162,15 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 }
 
 // chatAskPersonPrompt (#8206, approved 15 Dec): an agent asks the person whose chat it is here, never on a separate
-// Needs-you card. One high-priority card is allowed on any turn, and even with the card setting off, because it is
+// Needs-you card. One card is allowed on any turn, and even with the card setting off, because it is
 // the question itself; the turn's end alerts the person (notifyAskPerson). With the card off the prompt has no card
 // format, so this line carries it.
 func chatAskPersonPrompt(cardOn bool) string {
 	how := "the ```next card above"
 	if !cardOn {
-		how = "a block: a line ```next, one line of JSON {\"summary\":\"1 sentence\",\"question\":\"...\",\"options\":[\"...\",\"...\"],\"priority\":\"high\"}, then a line ```,"
+		how = "a block: a line ```next, one line of JSON {\"summary\":\"1 sentence\",\"question\":\"...\",\"options\":[\"...\",\"...\"]}, then a line ```,"
 	}
-	return "\n\nAsking your person: when you cannot continue without the person whose chat this is (an approval, a choice between real options, a blocker), ask here on any turn: end the reply with " + how + " naming the question in plain words with 2-3 answers and \"priority\":\"high\". At most one per turn; they get an alert. To ask a teammate in the Team instead, add \"for\":\"<their name>\" to that card: they get it in their Needs you list and their answer comes back here. Never pin a Needs-you card (messages target=person:owner or me) for them."
+	return "\n\nAsking your person: when you cannot continue without the person whose chat this is (an approval, a choice between real options, a blocker), ask here on any turn: end the reply with " + how + " naming the question in plain words with 2-3 answers. At most one per turn; they get an alert. To ask a teammate in the Team instead, add \"for\":\"<their name>\" to that card: they get it in their Needs you list and their answer comes back here. Never pin a Needs-you card (messages target=person:owner or me) for them."
 }
 
 // chatRulesOnlyPersonTurnsLine limits whichever of the card and/or unrelated-work question is enabled to the person's own messages.
@@ -204,7 +204,7 @@ func chatRulesTurnNote(identity ProductAgentIdentity, attended, reminderDue, wor
 		return chatRepliesMarker + " This message is not from the person in the app: no unrelated-work question. If you end waiting on a choice or a go-ahead, end with the ```next card; it goes to your parent when nobody picks."
 	}
 	if !attended {
-		return chatRepliesMarker + " This message is not from the person in the app: no unrelated-work question and no next card, except one high-priority card if you cannot continue without your person."
+		return chatRepliesMarker + " This message is not from the person in the app: no unrelated-work question and no next card, except one to ask your person if you cannot continue without them."
 	}
 	if planTurn {
 		if card {

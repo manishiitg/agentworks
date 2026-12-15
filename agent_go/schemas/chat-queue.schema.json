@@ -262,9 +262,6 @@
           },
           "type": "array"
         },
-        "priority": {
-          "type": "string"
-        },
         "question": {
           "type": "string"
         },
