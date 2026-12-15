@@ -94,6 +94,8 @@ it('scopes ChatChangesRow storageKey by server, user, and workspace path', async
   ))
   expect(f.changesKeys.at(-1)).toBe(JSON.stringify(['agentworks.changes-panel', 'local', 'owner', 'Crew/demo']))
 
+  // The panel is memoized (#7901) and these mocked stores do not notify subscribers, so remount to read the new server and user.
+  await act(async () => root.render(null))
   f.server = 'remote-1'
   f.user = { id: 'peer', allowed_products: ['work'] }
   await act(async () => root.render(
