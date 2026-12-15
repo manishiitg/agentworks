@@ -40,6 +40,8 @@ type appPublishOptions struct {
 	Release *appRelease       `json:"release,omitempty"`
 	// NewProject names the online project that mode new_project makes for this app (#8041).
 	NewProject string `json:"new_project_name,omitempty"`
+	// Unlink lists IDs or names that link_app removes from the app's links (#8041).
+	Unlink []string `json:"unlink,omitempty"`
 }
 type appRelease struct {
 	Roles map[string]string
@@ -442,7 +444,12 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			return out, e
 		}
 		out.Links = in.appLinks
-		return out, saveLinkedApp(file, in.appLinks)
+		if e := saveLinkedApp(file, in.appLinks); e != nil {
+			return out, e
+		}
+		// The left menu re-reads app groups on a report change, so new links show at once (#8041).
+		publishReportChanged(t.Root)
+		return out, nil
 	}
 	if !publishing {
 		return out, nil
