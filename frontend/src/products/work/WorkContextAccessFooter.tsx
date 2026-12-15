@@ -8,7 +8,7 @@ import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
-import type { PeopleListSlot, TeamPanelView } from './TeamPanel'
+import type { PeopleListSlot } from './TeamPanel'
 import { TeamTab } from './TeamTab'
 import { TeamPanelHeader } from './TeamPanelHeader'
 import { TeamPanelMenu, openTeamPanelSheet, teamPanelMenu } from './TeamPanelShell'
@@ -66,7 +66,6 @@ export function WorkContextAccessFooter({
   onPlugins,
   onSelectPerson,
   onToggleTeamCollapsed,
-  onOpenTeamPane,
   onHideTeam,
 }: {
   projectId: string
@@ -84,7 +83,6 @@ export function WorkContextAccessFooter({
   onPlugins?: () => void
   onSelectPerson: (id?: string) => void
   onToggleTeamCollapsed: () => void
-  onOpenTeamPane: (view: TeamPanelView, agent?: string) => void
   onHideTeam: () => void
 }) {
   // Remote Control and Artifacts live in WorkContextToolsStrip (#5754); this footer owns Team rows.
@@ -122,9 +120,9 @@ export function WorkContextAccessFooter({
     </div>
   })
 
-  const roster = (onCatchUp: (users?: string[]) => void, list?: PeopleListSlot) => <CrewTeamPanel inline projectId={projectId}
+  const roster = (onCatchUp: (users?: string[]) => void, list?: PeopleListSlot) => <CrewTeamPanel projectId={projectId}
     scope={scope} team={teamState} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson}
-    onPanelView={onOpenTeamPane} onCatchUp={onCatchUp} list={list} />
+    onCatchUp={onCatchUp} list={list} />
 
   const renderAccessRow = (item: CrewMenuItem) => noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}

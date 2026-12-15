@@ -7,7 +7,7 @@ import { openTerminalConversation } from './terminalConversationSelection'
 import { openTeammateAgent } from './openTeammateAgent'
 afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks() })
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
-const f=vi.hoisted(()=>({navigate:vi.fn(),desktop:vi.fn(),view:vi.fn()}))
+const f=vi.hoisted(()=>({navigate:vi.fn(),desktop:vi.fn()}))
 vi.mock('../../utils/appNavigation',()=>({openAppProduct:(...args:unknown[])=>f.navigate(...args)}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:Object.assign((select:any)=>select({user:{id:'member'}}),{getState:()=>({user:{id:'member'}})})}))
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:Object.assign((select:any)=>select({activeWorkspaceId:'mac'}),{getState:()=>({activeWorkspaceId:'mac'})})}))
@@ -29,7 +29,7 @@ it('opens a hidden-chat teammate agent in the main chat',async()=>{
  const team:any={target:{project:'crew',connection:'server'},view:{panel_kind:'mac_team',team:{on:true},agents:[{id:'native',key:'native',mine:false,owner_id:'teammate',chat_private_line:'Example teammate keeps this chat private.'}],reachable:[native]}}
  const host=document.createElement('div');const root=createRoot(host)
  try {
-  await act(async()=>root.render(<CrewTeamPanel scope="native-scope" projectId="crew" team={team} panelView="live" onPanelView={f.view}/>))
+  await act(async()=>root.render(<CrewTeamPanel scope="native-scope" projectId="crew" team={team} />))
   await act(async()=>host.querySelector('button')!.click())
   expect(openTerminalConversation).toHaveBeenCalledWith('crew',team.target,{id:'native',name:'Computer use',address:'agent:example/native'},false,'app')
   expect(openTeammateAgent).not.toHaveBeenCalled()
@@ -41,10 +41,10 @@ it('opens a server-marked native peer in the main transcript even when its chat 
  const native={id:'native',key:'native',kind:'terminal',name:'Review',mine:false,owner_id:'peer',chat_private_line:'Peer keeps this chat private.'}
  const team:any={target:{project:'crew',connection:'server'},view:{panel_kind:'mac_team',team:{on:true},agents:[native],reachable:[{agent_id:'native',name:'Review',kind:'agent',address:'agent:peer/review',place:'mac',online:true}]}}
  const host=document.createElement('div'),root=createRoot(host)
- await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team} onPanelView={f.view}/>))
+ await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team}/>))
  await act(async()=>host.querySelector('button')!.click())
  expect(openTerminalConversation).toHaveBeenCalledWith('crew',team.target,{id:'native',name:'Review'},false)
- expect(openTeammateAgent).not.toHaveBeenCalled();expect(f.view).not.toHaveBeenCalled()
+ expect(openTeammateAgent).not.toHaveBeenCalled()
  await act(async()=>root.unmount())
 
 })
@@ -56,7 +56,7 @@ it('renders the Team panel for a server project with an online Team when team.on
  const team:any={target:{project:'crew',connection:'server'},view:{team:{on:false,name:'Project'},panel_kind:'online_team',agents:[{id:'peer-1',key:'crew:chat:lead',mine:false,owner_id:'owner',chat_share:'live'}],reachable:[peer]}}
  const host=document.createElement('div'),root=createRoot(host)
  try {
-  await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team} onPanelView={f.view}/>))
+  await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team}/>))
   expect(host.textContent).toContain('Lead')
   await act(async()=>host.querySelector('button')!.click())
   expect(openTeammateAgent).toHaveBeenCalledWith('crew','crew:chat:lead','owner')

@@ -120,13 +120,12 @@ describe('right_panel render churn regressions (#7901)', () => {
     const tab = makeTab('tab-1')
     useChatStore.setState({ activeTabId: tab.tabId, chatTabs: { [tab.tabId]: tab } })
     const { state: teamState } = makeTeamState()
-    const onPanelView = vi.fn()
     const phases: string[] = []
 
     await act(async () => {
       root.render(
         <Profiler id="right_panel" onRender={(_id, phase) => phases.push(phase)}>
-          <CrewTeamPanel scope="local:user-1:work:proj-1" projectId="proj-1" team={teamState} onPanelView={onPanelView} />
+          <CrewTeamPanel scope="local:user-1:work:proj-1" projectId="proj-1" team={teamState} />
         </Profiler>,
       )
     })
