@@ -150,7 +150,10 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   const newMacSchedules = useMacSchedules(sheet && isSSH && folder ? folder : undefined, isSSH ? liveServer?.name : undefined)
   const newChats = useFolderChats(sheet && folder ? { root_path: folder, ...(claude.claudeDir ? { claude_dir: claude.claudeDir } : {}) } : null, isSSH ? liveServer?.id : undefined)
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
-  const targetAvailable = !target || projects?.some(p => p.id === target.id && p.connection === target.connection)
+  const targetAvailable = !target || projects?.some(p => (p.id === target.id && p.connection === target.connection) || (target.home && p.id === target.home.id && !p.connection))
+  // A chosen project runs only where it lives: this Mac and its linked copies (owner, 15 Dec).
+  const targetHome = target?.home || target
+  const targetPlaces = targetHome ? new Set(targetHome.connection ? [targetHome.connection] : ['mac', ...(targetHome.copies || []).map(copy => copy.connection)]) : undefined
   const placeOffline = Boolean(liveServer && !liveServer.online)
   // A new project made online (on this server, or on a server this Mac is connected to) can start with people. One made
   // on this Mac can too (#8127 Phase 4): it is shared through the first server this Mac is connected to, which lists the
@@ -171,6 +174,18 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
     }
   }
   const pickPlace = (next?: StartServer) => {
+    // With a project chosen, switching place switches to that project's copy there, not to a new project.
+    if (targetHome && !targetHome.connection && next?.id !== server?.id) {
+      const copy = next ? targetHome.copies?.find(entry => entry.connection === next.id) : undefined
+      if (!next || copy) {
+        setTarget(copy && next ? { ...targetHome, id: copy.id, connection: next.id, place: next.name, copies: undefined, home: targetHome } : targetHome)
+        setRunsOn(undefined)
+        setServer(next)
+        setMenu(false)
+        input.current?.focus()
+        return
+      }
+    }
     if (next?.id !== server?.id) {
       setTarget(undefined)
       setSheet(false)
@@ -193,7 +208,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   // A machine connected a moment ago may not be in the list yet.
   const placeServers = liveServer && !servers.some(entry => entry.id === liveServer.id) ? [liveServer, ...servers] : servers
   const awayLine = `Keeps going with ${machine.yourComputer} closed`
-  const placeCards: PlaceCard[] = [
+  const allPlaceCards: PlaceCard[] = [
     { id: 'mac', kind: 'mac', name: displayPlace, line: place === 'This Mac' ? `While ${machine.yourComputer} is on` : 'Runs on the server', browser: place === 'This Mac' ? undefined : PLACE_BROWSER.online },
     ...placeServers.map(entry => ({
       id: entry.id,
@@ -205,6 +220,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
       unavailable: !entry.online,
     })),
   ]
+  const placeCards = targetPlaces ? allPlaceCards.filter(card => targetPlaces.has(card.id)) : allPlaceCards
   const imports = (liveServer && !isSSH) ? [] : [
     // One step for a folder's chats and setup (#7241, #7267, #7293).
     mode === 'new' && folder && onBringInSetup && supportsFolderAndImport && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${folderName(folder)}${isSSH && liveServer ? ` on ${liveServer.name}` : ''}: its chats${scan?.summary ? `, ${scan.summary}` : ' and setup'}`, run: () => setSheet(true) },
@@ -277,12 +293,12 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
         {menu === 'place' && <div role="region" aria-label="Choose where this project runs" className="absolute bottom-full left-0 z-30 mb-1.5 max-h-[min(40vh,22rem)] w-[min(24rem,80vw)] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
           <p className="mb-2 text-xs text-muted-foreground">Runs on</p>
           <PlaceCards compact places={placeCards} value={liveServer?.id ?? 'mac'} onPick={id => pickPlace(placeServers.find(entry => entry.id === id))} />
-          {(canChooseFolder || sshServers.length > 0) && <div className="mt-2.5 border-t border-border pt-2.5">
+          {!target && (canChooseFolder || sshServers.length > 0) && <div className="mt-2.5 border-t border-border pt-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               {canChooseFolder && <button type="button" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setMenu(false); setConnectSSHOpen(true) }}>
                 <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Add SSH machine…
               </button>}
-              {(target || folder) && <span className="text-xs text-muted-foreground">{target ? 'Changing place starts a new project' : 'Switching machine resets the folder'}</span>}
+              {folder && <span className="text-xs text-muted-foreground">Switching machine resets the folder</span>}
             </div>
             {sshServers.length > 0 && <details className="mt-2 space-y-1">
               <summary className="cursor-pointer px-2 text-xs text-muted-foreground">Manage SSH machines</summary>
