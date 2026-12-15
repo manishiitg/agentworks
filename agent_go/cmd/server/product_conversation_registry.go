@@ -298,6 +298,9 @@ func (store productConversationRegistryStore) setAgentIdentity(ctx context.Conte
 		return ProductAgentIdentity{}, err
 	}
 	log.Printf("[AGENT_IDENTITY] %s set the agent %s to name=%q purpose=%q", identity.UpdatedBy, entryKey, identity.Name, identity.Purpose)
+	if cleanName != nil && identity.UpdatedBy != claudeAILinkActor {
+		go claudeAILinkPushTitle(document.Entries[entryKey].SessionID, identity.Name)
+	}
 	return identity, nil
 }
 

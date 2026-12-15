@@ -534,10 +534,17 @@ func (api *StreamingAPI) claudeAILinkRename(userID, sessionID, title string) {
 	if runes := []rune(title); len(runes) > 80 {
 		title = string(runes[:80])
 	}
-	record, _, ok := claudeAILinkChat(context.Background(), userID, sessionID)
+	record, identity, ok := claudeAILinkChat(context.Background(), userID, sessionID)
 	if title == "" || !ok {
 		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s result=refused reason=%s", sessionID, map[bool]string{true: "no_chat", false: "empty_title"}[title != ""])
 		return
+	}
+	// The menu shows the agent's name when it has one, so that is renamed too (#8241).
+	if strings.TrimSpace(identity.Name) != "" && identity.Name != title {
+		if _, err := defaultProductConversationRegistryStore().setAgentIdentity(context.Background(), userID, record.ProfileID, record.ConversationKey, &title, nil, claudeAILinkActor); err != nil {
+			log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s result=refused reason=agent_rename", sessionID)
+			return
+		}
 	}
 	if err := RenameChatHistorySession(userID, sessionID, record.WorkspacePath, title); err != nil {
 		log.Printf("[CLAUDE_AI_LINK] event=inbound kind=rename chat=%s result=refused reason=history_rename", sessionID)
@@ -553,6 +560,27 @@ func (api *StreamingAPI) claudeAILinkRename(userID, sessionID, title string) {
 		go api.refreshMacSharedPurposes(context.Background(), project)
 		publishCrewPanelChanged(project)
 	}
+}
+
+// claudeAILinkActor marks changes that came from claude.ai or the Claude app, so they are not sent back there.
+const claudeAILinkActor = "claude.ai"
+
+// claudeAILinkPushTitle sends a chat renamed in AgentWorks to claude.ai and the Claude app (#8241): through the
+// chat's own Claude process when it holds the link, else through the standby. A chat with neither sends its name
+// when it next links.
+func claudeAILinkPushTitle(sessionID, title string) {
+	sessionID, title = strings.TrimSpace(sessionID), strings.TrimSpace(title)
+	if sessionID == "" || title == "" || !claudeAILinkOptedIn(sessionID) {
+		return
+	}
+	via := "next_link"
+	switch {
+	case claudecode.ClaudeAILinkHeldByChat(sessionID) && claudecode.SetClaudeAILinkForOwner(sessionID, true, claudeAILinkStatePath(sessionID), title):
+		via = "chat"
+	case claudecode.RetitleClaudeAILinkStandby(sessionID, title):
+		via = "standby"
+	}
+	log.Printf("[CLAUDE_AI_LINK] event=title_push chat=%s chars=%d via=%s", sessionID, len([]rune(title)), via)
 }
 
 // claudeAILinkMessageRequest is the chat's last request with the person's claude.ai text as a new message typed by

@@ -108,6 +108,23 @@ func StopClaudeAILinkStandby(owner string) {
 	}
 }
 
+// RetitleClaudeAILinkStandby sends a chat's new name to claude.ai through its standby; false when none runs.
+func RetitleClaudeAILinkStandby(owner, title string) bool {
+	value, ok := claudeAIStandbys.Load(strings.TrimSpace(owner))
+	if !ok {
+		return false
+	}
+	standby := value.(*claudeAIStandby)
+	line, err := json.Marshal(map[string]string{"type": "title", "title": strings.TrimSpace(title)})
+	if err != nil {
+		return false
+	}
+	standby.mu.Lock()
+	defer standby.mu.Unlock()
+	_, err = standby.stdin.Write(append(line, '\n'))
+	return err == nil
+}
+
 // ClaudeAILinkStandbyRunning reports whether a chat's standby process is running.
 func ClaudeAILinkStandbyRunning(owner string) bool {
 	_, ok := claudeAIStandbys.Load(strings.TrimSpace(owner))
