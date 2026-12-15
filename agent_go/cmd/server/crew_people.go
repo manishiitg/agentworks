@@ -101,12 +101,76 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 		view.People = append(view.People, crewPeoplePerson{UserAvatarFields: avatarFieldsFor(p.UserID, project), UserID: p.UserID, Name: labels[p.UserID], Email: email(p.UserID),
 			Note: crewPeopleNote(p.Invited), Invited: p.Invited, You: p.UserID == claims.UserID, Role: crewPeopleRoleMember, Actions: crewPeopleAction(kind, canManage, p, claims.UserID)})
 	}
-	// A Mac project's people are its Team's own (company Teams reach Mac projects in Phase 4), so none has a Team tag.
+	viaTeam := 0
+	if view.CompanyTeams && kind == crewKindMacOnline {
+		viaTeam = crewMacPeopleViewTeams(&view, t, claims.UserID, canManage, email)
+	}
 	if view.CompanyTeams {
-		logCompanyTeamsPanelView(project, claims.UserID, kind, len(view.People), 0)
+		logCompanyTeamsPanelView(project, claims.UserID, kind, len(view.People), viaTeam)
 	}
 	return view
 }
+
+// crewMacPeopleViewTeams adds a Mac project's company Teams to its People list (#8127 Phase 4): each Team in it (with
+// Remove for anyone who manages the project), the Teams that can be added, and each Team member not added directly as
+// a row tagged with their Teams. It returns how many rows carry a Team tag.
+func crewMacPeopleViewTeams(view *crewPeopleView, t crewTeam, viewer string, canManage bool, email func(string) string) int {
+	linked := []companyTeam{}
+	if rec, ok := crewOwnerRecord(t.ProjectID); ok {
+		linked = companyTeamsLinked(rec)
+	}
+	ids := []string{}
+	names := []string{}
+	for _, team := range linked {
+		ids = append(ids, team.ID)
+		names = append(names, team.Name)
+		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: team.ID, Name: team.Name, People: companyTeamActivePeople(team), CanRemove: canManage, Company: true})
+	}
+	if canManage {
+		all, _ := readCompanyTeams()
+		for _, team := range all {
+			if !slices.Contains(ids, team.ID) {
+				view.TeamChoices = append(view.TeamChoices, apicontract.CrewPeopleTeam{TeamID: team.ID, Name: team.Name, People: companyTeamActivePeople(team), Company: true})
+			}
+		}
+	}
+	direct := func(id string) bool {
+		return id == t.OwnerID || slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == id })
+	}
+	tags, first := map[string][]string{}, map[string]string{}
+	order := []string{}
+	for _, team := range linked {
+		for _, id := range team.Members {
+			if id == "" || direct(id) || !crewTeamAccountActive(id) {
+				continue
+			}
+			if _, seen := first[id]; !seen {
+				first[id] = team.ID
+				order = append(order, id)
+			}
+			if !slices.Contains(tags[id], team.Name) {
+				tags[id] = append(tags[id], team.Name)
+			}
+		}
+	}
+	for _, id := range order {
+		view.People = append(view.People, crewPeoplePerson{UserAvatarFields: avatarFieldsFor(id, t.ProjectID), UserID: id, Name: crewPersonShortName(id), Email: email(id),
+			Note: "Member via the " + tags[id][0] + " Team", You: id == viewer, Role: crewPeopleRoleMember, ViaTeam: first[id], ViaTeams: tags[id]})
+	}
+	switch {
+	case !t.On || len(view.People) == 0:
+		view.Intro = crewMacShareLine
+	default:
+		view.Intro = "Everyone here works in this project through its agents, or by opening it online. Nothing is copied to their computers."
+		if len(names) > 0 {
+			view.Intro += " The " + strings.Join(names, ", ") + " " + plural(len(names), "Team is", "Teams are") + " in it."
+		}
+	}
+	return len(order)
+}
+
+// crewMacShareLine is what a Mac project says where Start Team was (#8127 Phase 4): adding someone shares it.
+const crewMacShareLine = "Only you work here. Add a person or Team to share this project."
 
 // handleCrewPeopleView is GET /crew-teams/{project}/people: the one People list, for the owner and the Team.
 func (api *StreamingAPI) handleCrewPeopleView(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +266,10 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 	}
 	person, level := strings.TrimSpace(in.Person), strings.TrimSpace(string(in.Level))
 	actor := logUsernameForUserID(claims.UserID)
+	if level == string(apicontract.CrewPeopleMoveTeamAdd) || level == string(apicontract.CrewPeopleMoveTeamRemove) {
+		api.changeCompanyTeamInMacProject(w, r, claims, project, in)
+		return
+	}
 	if person == "" || !slices.Contains([]string{crewPeopleWorks, crewPeopleNone}, level) {
 		log.Printf("[CREW_TEAM] project=%s actor=%s event=person_refused level=%q reason=invalid_person", project, actor, level)
 		externalError(w, 400, "invalid_person", "Choose one person, and works to add them or none to remove them.")
@@ -233,6 +301,20 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 	}
 	at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == person })
 	name := crewPersonShortName(person)
+	// Someone in a Mac project only through a company Team leaves it with that Team (#8127 Phase 4).
+	if level == crewPeopleNone && at < 0 && crewTeamPeopleSource(t) == crewPeopleSourceMac && containsID(crewMacProjectTeamMembers(t), person) {
+		team := ""
+		if rec, ok := crewOwnerRecord(project); ok {
+			for _, linked := range companyTeamsLinked(rec) {
+				if slices.Contains(linked.Members, person) {
+					team = linked.Name
+					break
+				}
+			}
+		}
+		refuse(409, "via_team", name+" is here through the "+team+" Team. Remove them from that Team, or remove the Team from this project.")
+		return
+	}
 	if (at >= 0) == (level == crewPeopleWorks) {
 		changed := false
 		view := api.crewPeopleViewFor(claims, t)
@@ -246,6 +328,9 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 	invited := at >= 0 && t.People[at].Invited
 	if !in.Confirm {
 		preview := crewPeopleConfirm(name, crewPersonShortName(t.OwnerID), invited, t.On, level)
+		if level == crewPeopleWorks && companyTeamsOn() {
+			preview = crewMacPeopleAddConfirm(name)
+		}
 		externalJSON(w, apicontract.CrewPeopleReply{
 			ConfirmNeeded: true,
 			Preview:       &preview,

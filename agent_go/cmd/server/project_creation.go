@@ -238,7 +238,7 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 		warnings = append(warnings, projectCreationWarning(setupErr))
 	}
 	if profileID == crewProfileID {
-		warnings = append(warnings, api.addNewProjectPeople(claims, id, input.WhoWorksHere)...)
+		warnings = append(warnings, api.addNewProjectPeople(r.Context(), claims, id, input.WhoWorksHere)...)
 	}
 	warningsCount := len(warnings)
 	if warningsCount > 0 {

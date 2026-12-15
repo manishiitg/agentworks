@@ -1,16 +1,21 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // #8127 migration rules 1 and 2 (owner, 14 Dec): a Team used by more than its own project becomes a company Team in
 // each of those projects; a single-project Team's people (invites included) become that project's direct Members; an
-// off Team is left alone. Nobody loses a project, and apply's own check and verify find nothing else changed.
+// off Team is left alone, and so is a Mac project's Team (mac_kept, Phase 4: its people already are its People). Nobody loses a project, and apply's own check and verify find nothing else changed.
 func TestCompanyTeamsMigrationKeepsEveryonesProjects(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("AGENTWORKS_STATE_ROOT", state)
@@ -29,7 +34,7 @@ func TestCompanyTeamsMigrationKeepsEveryonesProjects(t *testing.T) {
 	prev := defaultProjectOwnersOverride
 	defaultProjectOwnersOverride = registry
 	t.Cleanup(func() { defaultProjectOwnersOverride = prev })
-	for _, p := range []struct{ id, folder, owner string }{{"p-home1", "home1-11111111", "owner"}, {"p-used", "used-22222222", "eve"}, {"p-home2", "home2-33333333", "owner"}} {
+	for _, p := range []struct{ id, folder, owner string }{{"p-home1", "home1-11111111", "owner"}, {"p-used", "used-22222222", "eve"}, {"p-home2", "home2-33333333", "owner"}, {"p-mac", "mac-44444444", "owner"}} {
 		if err := registry.Register(projectOwnerRecord{Product: "work", Folder: p.folder, OwnerID: p.owner, Shared: true, ProjectID: p.id}); err != nil {
 			t.Fatal(err)
 		}
@@ -47,11 +52,20 @@ func TestCompanyTeamsMigrationKeepsEveryonesProjects(t *testing.T) {
 	// Rule 1: used by p-used too. Rule 2: only its own project. Rule 3: switched off.
 	writeTeam("p-home1", `{"registry_version":1,"project_id":"p-home1","name":"Engineering","owner_id":"owner","on":true,"people":[{"user_id":"bob"},{"user_id":"dan","invited":true}],"projects":[{"project_id":"p-used"}],"repos":["github.com/example/app"],"revision":3,"can_manage":false,"folder_access":false}`)
 	writeTeam("p-home2", `{"registry_version":1,"project_id":"p-home2","name":"Design","owner_id":"owner","on":true,"people":[{"user_id":"cara"},{"user_id":"dan","invited":true}],"projects":[],"revision":1,"can_manage":false,"folder_access":false}`)
+	// mac_kept (Phase 4): a Mac project's Team; its team.json people already are its People, so nothing moves.
+	if err := crewroot.WriteSync("p-mac", crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "mac-pair", PeerProjectID: "owner-mac"}); err != nil {
+		t.Fatal(err)
+	}
+	writeTeam("p-mac", `{"registry_version":1,"project_id":"p-mac","name":"Mac work","owner_id":"owner","on":true,"people":[{"user_id":"eve"}],"projects":[],"revision":2,"can_manage":false,"folder_access":false}`)
 	writeTeam("p-off", `{"registry_version":1,"project_id":"p-off","name":"Old","owner_id":"eve","on":false,"people":[{"user_id":"bob"}],"projects":[],"revision":1,"can_manage":false,"folder_access":false}`)
 	opens := func(user, project string) bool {
 		return crewIsCoOwner(crewProjectRootByID(project), user)
 	}
-	if !opens("bob", "p-used") || opens("cara", "p-home2") {
+	var census bytes.Buffer
+	if err := companyTeamsMigrationCensus(io.Discard, &census); err != nil || !strings.Contains(census.String(), "rule=mac_kept") {
+		t.Fatalf("census: %v %q, want the Mac project's Team as mac_kept", err, census.String())
+	}
+	if !opens("eve", "p-mac") || !opens("bob", "p-used") || opens("cara", "p-home2") {
 		t.Fatal("fixture: bob works in p-used through the Team's link, cara isn't in p-home2 yet")
 	}
 	assign := filepath.Join(t.TempDir(), "people.csv")
@@ -86,6 +100,12 @@ func TestCompanyTeamsMigrationKeepsEveryonesProjects(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(state, "team-folders", "p-home1", "team.json"))
 	if err := json.Unmarshal(raw, &migrated); err != nil || len(migrated.People) != 0 || len(migrated.Repos) != 1 || migrated.Revision != 4 {
 		t.Fatalf("migrated team.json = %s", raw)
+	}
+	if !opens("eve", "p-mac") {
+		t.Error("someone in a Mac project's Team lost it in the migration")
+	}
+	if kept, err := readCrewTeamRecord("p-mac"); err != nil || len(kept.People) != 1 || kept.Revision != 2 {
+		t.Fatalf("a Mac project's Team was changed: %+v %v", kept, err)
 	}
 	if t3, err := readCrewTeamRecord("p-off"); err != nil || len(t3.People) != 1 {
 		t.Fatalf("a switched-off Team was changed: %+v %v", t3, err)

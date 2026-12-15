@@ -196,6 +196,9 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const back = onBack && <ProjectBackButton onClick={onBack}/>
   // The one People list (#7981) is read wherever this Team has people: the roster shows its rows, roles and menus.
   const peopleList = usePeopleList(target, view || undefined, Boolean(view && target && (view.team.on || view.panel_kind === 'online_team'))).slot
+  // Where the server has company Teams on there is no Start Team (#8127 Phase 4): the button puts the project online,
+  // then + Add a person or Team shares it.
+  const shareByAdding = useCompanyTeamsOn(state.unbound ? goOnline?.servers : undefined)
   // The Mac app's own Crew before Mac online pairs it: the Team is off, and turning it on turns Mac online on too.
   if (state.unbound) return <div>
     {back && <ProjectPageHeader title="Team" onBack={onBack}/>}
@@ -207,8 +210,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             <div className="flex items-center gap-2">
               <h3 className="flex-1 font-semibold">People</h3>
             </div>
-            <p className="text-xs text-muted-foreground">Only you work here. Start a Team to work on this project with people and with your projects on the server.</p>
-            {goOnline && <Button size="sm" variant="outline" onClick={() => { if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }}>Start Team</Button>}
+            <p className="text-xs text-muted-foreground">{shareByAdding ? 'Only you work here. Add a person or Team to share this project.' : 'Only you work here. Start a Team to work on this project with people and with your projects on the server.'}</p>
+            {goOnline && <Button size="sm" variant="outline" onClick={() => { if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }}>{shareByAdding ? 'Add a person or Team' : 'Start Team'}</Button>}
             <NeverOnlinePeople projectId={projectId} sshConnection={goOnline?.sshConnectionId} />
           </section>
           {goOnline?.sshConnectionId && goOnline.servers.length > 0 && (
@@ -372,6 +375,22 @@ function WhereStep({ projectId, online, onCancel }: { projectId: string; online:
       <Button size="sm" disabled={going || !server} onClick={() => void go(server)}>{failed ? 'Try again' : 'Put this project online'}</Button>
     </div>
   </section>
+}
+
+/** Whether a server this Mac is signed in to has company Teams on (its own /api/company-teams answer), for the copy of a
+ * Mac project that is not online yet. */
+function useCompanyTeamsOn(servers?: { id: string }[]) {
+  const [on, setOn] = useState(false)
+  const ids = (servers || []).map(item => item.id).join(',')
+  useEffect(() => {
+    let active = true
+    setOn(false)
+    for (const id of ids ? ids.split(',') : []) {
+      void api.get<{ on?: boolean }>('/api/company-teams', { connection: id, skipSessionContext: true }).then(r => { if (active && r?.data?.on) setOn(true) }).catch(() => undefined)
+    }
+    return () => { active = false }
+  }, [ids])
+  return on
 }
 
 function NeverOnlinePeople({ projectId, sshConnection }: { projectId: string; sshConnection?: string }) {
@@ -904,7 +923,7 @@ function PeopleCard({ view, target, projectId, onPerson }: { onPerson: (id: stri
       <h3 className="flex-1 font-semibold">People</h3>
       <AskButton projectId={projectId} card="team" />
     </div>
-    {team && !team.on && !online && <div className="space-y-2">
+    {team && !team.on && !online && !people?.company_teams && <div className="space-y-2">
       <p className="text-xs text-muted-foreground">The Team is stopped. Only you work here.</p>
       {view?.can_switch && <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={() => void start()}><Saving on={pending === 'team'}>{null}</Saving>Start Team</Button>}
     </div>}

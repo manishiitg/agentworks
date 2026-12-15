@@ -147,9 +147,11 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   const targetAvailable = !target || projects?.some(p => p.id === target.id && p.connection === target.connection)
   const placeOffline = Boolean(liveServer && !liveServer.online)
-  // A new project made online (on this server, or on a server this Mac is connected to) can start with people; one on
-  // this Mac or an SSH machine stays Just me until Mac projects get People (Phase 4).
+  // A new project made online (on this server, or on a server this Mac is connected to) can start with people. One made
+  // on this Mac can too (#8127 Phase 4): it is shared through the first server this Mac is connected to, which lists the
+  // Teams and people; the Mac adds the picks there after making it. An SSH machine's project stays Just me.
   const makesOnline = mode === 'new' && !target && (liveServer ? !isSSH : !canChooseFolder && place !== 'This Mac')
+  const macShareServer = mode === 'new' && !target && !liveServer && place === 'This Mac' ? servers.find(entry => entry.kind !== 'ssh' && entry.online) : undefined
   const send = () => {
     if (text.trim() && !submitting && !placeOffline) {
       if (target) {
@@ -159,6 +161,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
       const makeNewFolder = supportsFolderAndImport && choice === 'new'
       const args = [text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined, makeNewFolder || undefined] as const
       if (makesOnline && !whoWorksHereEmpty(who)) onSend(...args, who)
+      else if (macShareServer && !whoWorksHereEmpty(who)) onSend(...args, { ...who, server: macShareServer.id })
       else onSend(...args)
     }
   }
@@ -300,7 +303,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
         </div>}
 
         </div>
-        {makesOnline && <WhoWorksHereChip connection={liveServer?.id} value={who} onChange={setWho} disabled={submitting} />}
+        {(makesOnline || macShareServer) && <WhoWorksHereChip connection={liveServer?.id ?? macShareServer?.id} value={who} onChange={setWho} disabled={submitting} />}
         {placeOffline && liveServer && <div role="alert" className="w-full mt-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
           <p className="font-medium text-foreground">Can&apos;t reach {liveServer.name}{liveServer.sshError ? ` — ${liveServer.sshError}` : ''}.</p>
           <div className="mt-2 flex flex-wrap gap-2">

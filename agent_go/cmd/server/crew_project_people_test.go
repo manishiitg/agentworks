@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/spf13/cobra"
 )
 
@@ -407,5 +408,109 @@ func TestAddUserTeamsMakesMissingTeamWithThePerson(t *testing.T) {
 	}
 	if dir, _ := readUserDirectoryFile(); dir.byEmail("ops@example.com") != nil {
 		t.Fatal("a refused --teams still made the account")
+	}
+}
+
+// #8127 Phase 4 (owner, 14 Dec: "Mac projects without sync"): a Mac project's People are its team.json people (direct)
+// plus its company Teams. There is no Start Team: adding the first person makes the Team record, switched on, with them
+// in at once. A company Team member works there while in the Team and loses it when taken off, unless added directly.
+// With the flag off the Mac project reads team.json alone and an added person is invited, as before.
+func TestCompanyTeamsReachMacProjects(t *testing.T) {
+	api, _, _ := companyTeamsTestProject(t, "test")
+	const folder, mac = "mac-12345678", "mac-proj"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: folder, OwnerID: "owner", Shared: true, ProjectID: mac}); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync(mac, crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "owner-pair", PeerProjectID: "owner-mac"}); err != nil {
+		t.Fatal(err)
+	}
+	root := crewProjectRootByID(mac)
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	request := func(actor string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/crew-teams/"+mac+"/people", nil)
+		r.Header.Set(crewMacPairHeader, "owner-pair") // the owner's own Mac
+		return r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: actor, Username: actor}))
+	}
+	change := func(actor string, in crewPeopleChange) int {
+		t.Helper()
+		in.Confirm = true
+		w := httptest.NewRecorder()
+		api.changeCrewPerson(w, request(actor), &UserClaims{UserID: actor, Username: actor}, mac, in)
+		return w.Code
+	}
+	team := func() crewTeam {
+		t.Helper()
+		tr, err := readCrewTeam(mac)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	works := func(id string) bool { return team().member(id) && crewIsCoOwner(root, id) }
+	// A bare Start Team is refused plainly; adding the first person shares the project.
+	w := httptest.NewRecorder()
+	api.putCrewTeam(w, request("owner"), mac, crewTeam{On: true, People: []crewTeamPerson{}})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "add_people_to_share") {
+		t.Fatalf("Start Team with company Teams on: %d %s, want the add-people refusal", w.Code, w.Body.String())
+	}
+	if code := change("owner", crewPeopleChange{Person: "cara", Level: apicontract.CrewPeopleMoveWorks}); code != http.StatusOK {
+		t.Fatalf("adding the first person: %d", code)
+	}
+	if tr := team(); !tr.On || len(tr.People) != 1 || tr.People[0].Invited || !works("cara") {
+		t.Fatalf("the first person did not make a switched-on Team with them in at once: %+v", tr)
+	}
+	created, refusal := api.companyTeamsDo(owner, "create", "", "Engineering", "")
+	if refusal != nil || created.Team == nil {
+		t.Fatalf("create: %+v", refusal)
+	}
+	engineering := created.Team.ID
+	for _, person := range []string{"bob", "cara"} {
+		if _, refusal := api.companyTeamsDo(owner, "add_person", engineering, "", person); refusal != nil {
+			t.Fatalf("add %s: %+v", person, refusal)
+		}
+	}
+	if works("bob") {
+		t.Fatal("a company Team member reached a Mac project the Team isn't in")
+	}
+	if code := change("owner", crewPeopleChange{Level: apicontract.CrewPeopleMoveTeamAdd, Team: engineering}); code != http.StatusOK {
+		t.Fatalf("team_add on a Mac project: %d", code)
+	}
+	if !works("bob") || !slices.ContainsFunc(team().peopleRows(), func(p crewTeamPerson) bool { return p.UserID == "bob" && !p.Invited }) {
+		t.Fatal("a company Team member has no place in the Mac project the Team is in")
+	}
+	view := api.crewPeopleViewFor(owner, team())
+	tagged := slices.ContainsFunc(view.People, func(p crewPeoplePerson) bool {
+		return p.UserID == "bob" && slices.Equal(p.ViaTeams, []string{"Engineering"})
+	})
+	if !tagged || len(view.Teams) != 1 || !view.Teams[0].Company || slices.ContainsFunc(view.People, func(p crewPeoplePerson) bool { return p.UserID == "cara" && len(p.ViaTeams) > 0 }) {
+		t.Fatalf("Mac People list = %+v teams=%+v, want bob tagged Engineering and cara direct", view.People, view.Teams)
+	}
+	if code := change("owner", crewPeopleChange{Person: "bob", Level: apicontract.CrewPeopleMoveNone}); code != http.StatusConflict || !works("bob") {
+		t.Fatalf("removing someone who is here only through a Team: %d, want the via_team refusal", code)
+	}
+	for _, person := range []string{"bob", "cara"} {
+		if _, refusal := api.companyTeamsDo(owner, "remove_person", engineering, "", person); refusal != nil {
+			t.Fatalf("remove %s: %+v", person, refusal)
+		}
+	}
+	if works("bob") {
+		t.Fatal("someone taken off the Team still works in its Mac project")
+	}
+	if !works("cara") {
+		t.Fatal("someone added directly lost the Mac project when taken off the Team")
+	}
+	// Flag off: team.json alone, and an added person is invited until they accept.
+	if _, refusal := api.companyTeamsDo(owner, "add_person", engineering, "", "bob"); refusal != nil {
+		t.Fatalf("add bob again: %+v", refusal)
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "")
+	if works("bob") || !works("cara") {
+		t.Fatal("flag off: a Mac project did not read team.json alone")
+	}
+	if code := change("owner", crewPeopleChange{Person: "ada", Level: apicontract.CrewPeopleMoveWorks}); code != http.StatusOK {
+		t.Fatalf("flag off: adding a person: %d", code)
+	}
+	if at := slices.IndexFunc(team().People, func(p crewTeamPerson) bool { return p.UserID == "ada" }); at < 0 || !team().People[at].Invited || works("ada") {
+		t.Fatal("flag off: an added person was not an invite")
 	}
 }
