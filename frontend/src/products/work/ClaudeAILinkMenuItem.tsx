@@ -12,6 +12,8 @@ type ClaudeAILinkStatus = {
   reason?: string
   claude_session_id?: string
   url?: string
+  /** The chat is itself a claude.ai session (moved in from the Claude menu): always on, nothing to turn off. */
+  native?: boolean
 }
 
 const PATH = '/api/chat/claude-ai-link'
@@ -132,7 +134,9 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
               {connected ? 'Connecting to claude.ai…' : 'Not linked yet — links on your next message.'}
             </p>
           )}
-          <Menu.Item
+          {status.native ? (
+            <p className="px-2.5 py-1 text-[11px] text-muted-foreground">This chat is a claude.ai session, so it is always there.</p>
+          ) : <Menu.Item
             data-testid="chat-claude-ai-link-disable"
             className={menuRowClass}
             disabled={saving}
@@ -140,7 +144,7 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
           >
             <Smartphone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">Turn off</span>
-          </Menu.Item>
+          </Menu.Item>}
           {error && <p role="alert" className="px-2.5 pt-1 text-[11px] text-destructive">{error}</p>}
         </Menu.Content>
       </Menu.Portal>

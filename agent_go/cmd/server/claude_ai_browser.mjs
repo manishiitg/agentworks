@@ -190,6 +190,9 @@ async function main() {
             type: 'user',
             uuid,
             message: { role: 'user', content: String(req.text || '') },
+            // Typed by the person in AgentWorks. Without this, Claude treats it as a message from another
+            // Claude session ("not typed by your user") and often takes no action (#8241).
+            origin: { kind: 'human' },
             parent_tool_use_id: null,
             session_id: sessionId,
           });

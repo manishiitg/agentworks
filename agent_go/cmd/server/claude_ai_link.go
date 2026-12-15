@@ -239,6 +239,22 @@ type claudeAILinkStatusView struct {
 	Reason          string `json:"reason,omitempty"`
 	ClaudeSessionID string `json:"claude_session_id,omitempty"`
 	URL             string `json:"url,omitempty"`
+	// Native: the chat is itself a claude.ai session (a Claude chat moved in from the Claude menu), so it is always
+	// on claude.ai and there is nothing to turn on or off.
+	Native bool `json:"native,omitempty"`
+}
+
+// claudeAILinkNativeStatus reports a chat that is itself a claude.ai Remote Control session (#8241).
+func (api *StreamingAPI) claudeAILinkNativeStatus(sessionID string) (claudeAILinkStatusView, bool) {
+	if api == nil || api.rcManager == nil {
+		return claudeAILinkStatusView{}, false
+	}
+	e, ok := api.rcManager.lookupByAWSession(sessionID)
+	if !ok || !e.isExternal || e.claudeSessionID == "" {
+		return claudeAILinkStatusView{}, false
+	}
+	return claudeAILinkStatusView{Visible: true, Eligible: true, Enabled: true, Connected: true, Native: true, Reason: "claude_session",
+		ClaudeSessionID: e.claudeSessionID, URL: claudeCodeWebURL(e.claudeSessionID)}, true
 }
 
 func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, userID, accountID string) (bool, string) {
@@ -280,6 +296,9 @@ func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, use
 func (api *StreamingAPI) claudeAILinkStatus(ctx context.Context, userID, sessionID, accountID string) claudeAILinkStatusView {
 	if !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
 		return claudeAILinkStatusView{Visible: false}
+	}
+	if native, ok := api.claudeAILinkNativeStatus(sessionID); ok {
+		return native
 	}
 	eligible, reason := api.claudeAILinkAccountEligibility(ctx, userID, accountID)
 	enabled := claudeAILinkOptedIn(sessionID)
@@ -323,6 +342,11 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 	}
 	sessionID := strings.TrimSpace(in.SessionID)
 	accountID := strings.TrimSpace(in.AccountID)
+	if native, ok := api.claudeAILinkNativeStatus(sessionID); ok {
+		log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t result=ignored reason=claude_session", sessionID, claims.UserID, in.Enabled)
+		writeAgentProfileJSON(w, http.StatusOK, native)
+		return
+	}
 	if in.Enabled {
 		eligible, reason := api.claudeAILinkAccountEligibility(r.Context(), claims.UserID, accountID)
 		if !eligible {
