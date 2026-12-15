@@ -67,11 +67,11 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	panel.SetUpOnboarding = owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
 	// Where company Teams are on (#8127) the panel is titled with the project, not "Team · <name>". This server hosts the
 	// Team, so a Mac project's panel follows this server's switch, not the Mac's.
+	running, runningNames := 0, []string(nil) // logged on the team_panel line below (#8127)
 	if companyTeamsOn() {
 		// The People list is the one place for members (#8127): each teammate whose agent runs a turn now gets a green dot.
 		panel.CompanyTeams = true
-		running, names := crewTeamMarkRunning(out, people)
-		logOnChange("company_teams_panel_running|"+t.ProjectID+"|"+viewer, "[COMPANY_TEAMS] event=panel_view project=%s viewer=%s kind=%s running=%d running_people=%s", t.ProjectID, logUsernameForUserID(viewer), out.PanelKind, running, strings.Join(names, ","))
+		running, runningNames = crewTeamMarkRunning(out, people)
 		panel.Header = crewTeamProjectName(t.ProjectID)
 		if panel.Header == "Project" && strings.TrimSpace(t.Name) != "" {
 			panel.Header = strings.TrimSpace(t.Name) // a Mac project's name, as its Team was named after it
@@ -82,7 +82,7 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	for _, item := range panel.Menu {
 		keys = append(keys, item.Key)
 	}
-	logOnChange("team_panel|"+t.ProjectID+"|"+viewer, "[CREW_TEAM] event=team_panel project=%s viewer=%s kind=%s people=%d active_today=%d online=%d today_by_person=%s menu=%s onboarding=%d set_up_onboarding=%t steps=%d", t.ProjectID, viewer, out.PanelKind, len(out.People), today, panel.Online, strings.Join(byPerson, ","), strings.Join(keys, ","), panel.Onboarding, panel.SetUpOnboarding, steps)
+	logOnChange("team_panel|"+t.ProjectID+"|"+viewer, "[CREW_TEAM] event=team_panel project=%s viewer=%s kind=%s people=%d active_today=%d online=%d today_by_person=%s menu=%s onboarding=%d set_up_onboarding=%t steps=%d running=%d running_people=%s", t.ProjectID, viewer, out.PanelKind, len(out.People), today, panel.Online, strings.Join(byPerson, ","), strings.Join(keys, ","), panel.Onboarding, panel.SetUpOnboarding, steps, running, strings.Join(runningNames, ","))
 	return panel
 }
 
