@@ -4,7 +4,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronRight, CirclePlay, Clock, Cloud, LayoutGrid, MessageSquare, Plus, Table2, Trash2, Workflow } from 'lucide-react'
+import { ChevronRight, CirclePlay, Clock, Cloud, LayoutGrid, MessageSquare, Plus, Trash2, Workflow } from 'lucide-react'
 import { describeCron } from '../scheduler/scheduleRuns/cron'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import api from '../../services/api'
@@ -199,7 +199,7 @@ export function openAppSchedules(projectId: string, scheduleId: string, connecti
 }
 
 /** One app in the left menu as a group (#8041): its name opens the page; the arrow shows the agent, workflows and
- * tables it uses. Apps from a linked online project have no saved links here and show as a plain row. */
+ * schedules it uses. Tables stay in its links for Move online but are not shown (owner, 15 Dec: not useful to people). Apps from a linked online project have no saved links here and show as a plain row. */
 function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, onOpenMacCopy, onRemoveMacCopy, projectId, connection, workflowRows }: {
   row: Row; group?: AppGroup; statuses: Record<string, WorkflowRowStatus>; selected: boolean; open: boolean
   onToggle: () => void; onOpen: () => void; onOpenMacCopy?: () => void; onRemoveMacCopy?: () => void; projectId: string; connection?: string
@@ -218,12 +218,11 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
     group.agents.length && (group.agents.length === 1 ? '1 agent' : `${group.agents.length} agents`),
     workflows.length && (workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`),
     schedules.length && (schedules.length === 1 ? '1 schedule' : `${schedules.length} schedules`),
-    group.tables && (group.tables === 1 ? '1 table' : `${group.tables} tables`),
   ].filter(Boolean) as string[] : []
-  const linked = (group?.agents.length ?? 0) + workflows.length + schedules.length + (group?.tables ? 1 : 0)
+  const linked = (group?.agents.length ?? 0) + workflows.length + schedules.length
   const rowClass = `${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground`
   const kind = 'shrink-0 text-[10.5px] text-muted-foreground/80'
-  return <div role="listitem" className={open ? 'my-0.5 rounded-md bg-card/50 pb-0.5 ring-1 ring-inset ring-border/60' : undefined}>
+  return <div role="listitem">
     <div className={`flex min-w-0 items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
       {group ? <button type="button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} what ${row.title} uses`} onClick={onToggle}
         className="grid h-[26px] w-5 shrink-0 place-items-center rounded-md hover:bg-muted hover:text-foreground max-md:min-h-10">
@@ -270,11 +269,6 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
           <span className={kind}>{item.enabled ? 'schedule' : 'off'}</span>
         </button>
       })}
-      {group.tables > 0 && <button type="button" role="listitem" onClick={onOpen} className={`${rowClass} text-muted-foreground`}>
-        <Table2 aria-hidden="true" className="h-3 w-3 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-left text-foreground">{group.tables === 1 ? '1 table' : `${group.tables} tables`}</span>
-        <span className={kind}>data</span>
-      </button>}
       {group.online && onOpenMacCopy && <button type="button" role="listitem" onClick={onOpenMacCopy} className={`${rowClass} text-muted-foreground`}>
         <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left text-foreground">Mac copy</span>

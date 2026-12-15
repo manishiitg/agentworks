@@ -1,4 +1,4 @@
-import { MessageSquare, Plus, Table2 } from 'lucide-react'
+import { MessageSquare, Plus } from 'lucide-react'
 import { dotClass, openAppAgent } from '../../components/workspace/SidebarProjectDashboards'
 import { openSidebarWorkflow } from '../../components/workspace/SidebarProjectWorkflows'
 import { sidebarGroupKey, useSidebarAppGroups } from '../../components/workspace/sidebarAppGroups'
@@ -7,7 +7,7 @@ import type { ProjectDashboardPage } from './projectDashboardOpen'
 
 const chip = 'inline-flex h-6 max-w-[11rem] shrink-0 items-center gap-1 rounded-full border border-border px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground'
 
-/** The app page header's "Uses" chips (#8041, owner-approved mockup): its agent, workflows and tables, from the same
+/** The app page header's "Uses" chips (#8041, owner-approved mockup): its agent and workflows (tables are not shown, owner 15 Dec), from the same
  * saved links the left menu shows. An app opened from another project's list has no links here and shows none. */
 export function AppUsesChips({ page }: { page: ProjectDashboardPage }) {
   const key = sidebarGroupKey(page.projectId, page.connection)
@@ -29,8 +29,5 @@ export function AppUsesChips({ page }: { page: ProjectDashboardPage }) {
         <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(info?.state)}`} /><span className="truncate">{row.title}</span>
       </button>
     })}
-    {group.tables > 0 && <span className={chip.replace(' hover:bg-muted hover:text-foreground', '')}>
-      <Table2 aria-hidden="true" className="h-3 w-3 shrink-0" />{group.tables === 1 ? '1 table' : `${group.tables} tables`}
-    </span>}
   </div>
 }
