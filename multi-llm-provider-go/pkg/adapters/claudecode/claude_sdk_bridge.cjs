@@ -472,7 +472,22 @@ function sanitizeClaudeAIUserText(text) {
   s = s.replace(/^\s*\[(?:USER MESSAGE|Current User Message)\]\s*/i, '');
   s = s.replace(/\n*(?:📁\s*Files in context:[^\n]*\n*)*⚙️\s*(?:Chat settings|Turn context):[\s\S]*$/i, '');
   s = s.replace(/\n*📁\s*Files in context:[^\n]*$/i, '');
-  return s.trim();
+  return attributeClaudeAIUserText(s.trim());
+}
+// Messages from a paired teammate, a teammate's ask or another agent arrive wrapped in instructions for the model.
+// On claude.ai show who sent it and what they wrote, not the instructions (#8241).
+function attributeClaudeAIUserText(s) {
+  const between = text => {
+    const m = /<<<BEGIN>>>\n?([\s\S]*?)\n?<<<END>>>/.exec(text);
+    return m ? m[1].trim() : text.trim();
+  };
+  let m = /^\[Teammate message from (.+?) in your shared chat[^\]\n]*\]\s*/.exec(s);
+  if (m) return `**${m[1]}:** ${s.slice(m[0].length).trim()}`;
+  m = /^\[(.+?) is asking, not [^\]\n]*\]/.exec(s);
+  if (m && s.includes('<<<BEGIN>>>')) return `**${m[1]}:** ${between(s)}`;
+  m = /^\[Agent message from ([^\s.,]+)[\s\S]*?\]\n\n/.exec(s);
+  if (m) return `**Message from agent ${m[1]}:** ${between(s.slice(m[0].length))}`;
+  return s;
 }
 // AgentWorks renders a reply's trailing ```next block as a question card; claude.ai shows it as raw JSON.
 // Mirror it as the plain question with its answers as a list, or drop it when it is not readable JSON (#8241).
@@ -486,7 +501,7 @@ function claudeAIAssistantText(text) {
       .filter(Boolean);
     if (!question) return '';
     return `\n\n**${question}**${answers.map(answer => `\n- ${answer}`).join('')}`;
-  }).trimEnd();
+  }).replace(/\n*```next[ \t]*\n(?![\s\S]*\n```)[\s\S]*$/, '').trimEnd(); // a reply cut off inside its card
 }
 // What goes to claude.ai: SDK messages as the SDK sent them, without partial stream events, this bridge's own
 // fields (sdk_*), or internal AgentWorks prompt wrappers on user bubbles. When SDK 0.3.347 omits `effort` on
