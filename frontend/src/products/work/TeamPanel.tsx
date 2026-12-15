@@ -12,13 +12,13 @@ import { formatChatClock } from '../../utils/relativeTime'
 import { TID } from '../../testids'
 
 const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : 'full-chat'
-const needsPurpose = (row: TeamPanelAgent) => row.mine && !!row.audience && row.audience !== 'only_me' && !row.purpose?.trim()
+const needsPurpose = (row: TeamPanelAgent) => row.mine && !!row.shared && !row.purpose?.trim()
 
-/** Top card (approved mockup, #8197): the teammates' agents shared with you, until you dismiss it. Got it is remembered
+/** Top card (approved mockup, #8197): the teammates' agents the Team can ask, until you dismiss it. Got it is remembered
  *  on this device; a newly shared agent brings the card back. One row per agent, "<agent> · <who shared it>", with its purpose underneath (owner, 15 Dec);
  *  clicking a row opens it. */
 function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; scope?: string; onAsk:(row:TeamPanelAgent)=>void }) {
- const rows=agents.filter(row=>!row.mine&&row.can_message&&!row.worker)
+ const rows=agents.filter(row=>!row.mine&&row.shared&&row.can_message&&!row.worker)
  const key='team-meet-shared:'+(scope||'')
  const seen=rows.map(row=>row.name).join('\n')
  const [dismissed,setDismissed]=useState(()=>{try{return localStorage.getItem(key)||''}catch{return ''}})
@@ -37,25 +37,28 @@ function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; 
  </div>
 }
 
-/** The row's one sharing choice as the server reports it (approved mockup, #8197). Your agent: Only me (dashed), the
- *  chosen people's names, or Whole Team. A teammate's agent is listed only when shared with you: Whole Team or With you. */
+/** The row's two choices as the server reports them (owner, 15 Dec 10:03, #8197): Pair (who works in its chat) and
+ *  Share (the Team can ask it). Your agent: Private (dashed) when neither, else the pair tag and/or Team can ask. */
 function ShareTag({ row }: { row: TeamPanelAgent }) {
  const base='shrink-0 rounded-full border px-1.5 text-[10px] leading-4'
  const accent=base+' border-primary text-primary'
- if(!row.mine)return row.audience==='whole_team'?<span className={accent} title="Shared with the whole Team">Whole Team</span>:<span className={accent} title="Shared with you">With you</span>
- if(row.audience==='whole_team')return <span className={accent} title="Everyone in the Team works in this chat">Whole Team</span>
- if(row.audience==='chosen'){
-  const names=(row.people||[]).map(person=>person.name)
-  return <span className={accent} title={names.join(', ')}>{names.length===1?names[0]:`${names.length||1} people`}</span>
+ const ask=row.shared&&<span className={base+' border-success/60 text-success'} title="The whole Team and their agents can ask it">Team can ask</span>
+ if(!row.mine){
+  const paired=row.audience==='whole_team'||row.audience==='chosen'
+  return <>{paired&&<span className={accent} title="You work in this chat with them">Paired</span>}{ask}</>
  }
- return <span className={base+' border-dashed border-border text-muted-foreground'} title="Only you see it">Only me</span>
+ const names=(row.people||[]).map(person=>person.name)
+ const pair=row.audience==='whole_team'?<span className={accent} title="Everyone in the Team works in this chat">Whole Team</span>
+  :row.audience==='chosen'?<span className={accent} title={`Paired with ${names.join(', ')}`}>{names.length===1?names[0]:`${names.length||1} people`}</span>:null
+ if(!pair&&!ask)return <span className={base+' border-dashed border-border text-muted-foreground'} title="Only you see it">Private</span>
+ return <>{pair}{ask}</>
 }
 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string
  projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; can_message?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; can_message?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; can_pair_write?: boolean; presence_count?: number; worker?: boolean
@@ -111,7 +114,7 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     <ShareTag row={row}/>
     {(row.online_project||row.place==='server')&&<span className="shrink-0 rounded-full border border-emerald-500/50 px-1.5 text-[10px] leading-4 text-emerald-600 dark:text-emerald-400">Online</span>}
-    <span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{!row.mine&&row.can_message?'Message':'Open'}</span>
+    <span className="shrink-0 text-[10.5px] text-muted-foreground group-hover:text-primary">{!row.mine&&row.shared&&row.can_message?'Ask':'Open'}</span>
 
    </span>
    {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">A purpose helps teammates find this agent</span>}
@@ -227,7 +230,7 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
   }
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   <MeetSharedAgents key={scope} agents={agents} scope={scope} onAsk={onAsk}/>
-  {/* Your agents and who each is shared with (approved mockup, #8197). */}
+  {/* Your agents, who each is paired with and whether the Team can ask it (#8197). */}
   {!!ownRows.length&&!needle&&<div data-testid="team-your-agents" className="space-y-1 border-b border-border/60 pb-1.5">
    <div className="text-[11px] font-medium text-muted-foreground">Your agents</div>
    {ownRows.map(compactAgent)}

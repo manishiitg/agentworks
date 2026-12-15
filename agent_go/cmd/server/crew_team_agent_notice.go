@@ -34,7 +34,8 @@ func crewTeamAgentSettingsSentence(t crewTeam, person, key, name string) string 
 	rule := t.agentRule(person, key)
 	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), WhenOthersAsk: rule.WhenOthersAsk, Audience: apicontract.TeamAudienceOnlyMe}
 	if reg, ok := t.registeredAgent(person, key); ok {
-		agent.Audience = apicontract.TeamAudience(t.withProjectRecord(reg).audience())
+		cur := t.withProjectRecord(reg)
+		agent.Audience, agent.Shared = apicontract.TeamAudience(cur.audience()), cur.Shared
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On || serverSharing, agent)

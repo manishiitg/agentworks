@@ -41,9 +41,11 @@ func (api *StreamingAPI) externalTerminalStatus(w http.ResponseWriter, r *http.R
 		return
 	}
 	out["crew_name"] = firstNonEmptyTrimmed(manifest.Title, manifest.Label, t.Name, "Crew")
-	out["team_on"], out["in_team"], out["share"] = t.On, row.audience() != crewTeamAudienceOnlyMe, row.audience()
+	// Pair (who works in this chat) and Share (the Team can ask it) are two choices (#8197); in_team is either.
+	inTeam := row.audience() != crewTeamAudienceOnlyMe || row.Shared
+	out["team_on"], out["in_team"], out["pair"], out["shared"] = t.On, inTeam, row.audience(), row.Shared
 	pane := externalArg(args, "action") == "team_pane"
-	if t.On && row.audience() != crewTeamAudienceOnlyMe {
+	if t.On && inTeam {
 		online := 0
 		people := teamAgentsByPersonWithDefault(r.Context(), t, claims.UserID, crewOwnerDefaultAgentKey(t.ProjectID))
 		reach := crewTeamReachableFrom(r.Context(), t, claims.UserID, people)

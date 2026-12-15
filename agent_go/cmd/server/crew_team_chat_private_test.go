@@ -91,22 +91,22 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 		handleCrewTeamAgentRule(w, r, "team", who)
 		return w
 	}
-	if w := choose("owner", macDefaultTab, `"share":"everything"`); w.Code != 400 {
+	if w := choose("owner", macDefaultTab, `"pair":"everything"`); w.Code != 400 {
 		t.Fatalf("an unknown share choice was accepted: %d", w.Code)
 	}
-	if w := choose("other", crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey, `"share":"only_me"`); w.Code != 403 {
+	if w := choose("other", crewMacTabRow("team", crewMacTeamTab{Person: "owner", Tab: macDefaultTab}).ConversationKey, `"pair":"only_me"`); w.Code != 403 {
 		t.Fatalf("a member changed the owner's agent: %d %s", w.Code, w.Body.String())
 	}
-	if w := choose("owner", serverKey, `"share":"only_me"`); w.Code != 403 {
+	if w := choose("owner", serverKey, `"pair":"only_me"`); w.Code != 403 {
 		t.Fatalf("the Crew's owner changed a member's agent: %d %s", w.Code, w.Body.String())
 	}
 	if w := get("other", macSession, "events"); w.Code != 200 {
 		t.Fatalf("a refused change still took effect: %d", w.Code)
 	}
-	if w := choose("owner", macDefaultTab, `"share":"only_me"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"in_team":false`) {
+	if w := choose("owner", macDefaultTab, `"pair":"only_me"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"pair":"only_me"`) {
 		t.Fatalf("the owner could not make their agent Private: %d %s", w.Code, w.Body.String())
 	}
-	if w := choose("other", serverKey, `"share":"only_me"`); w.Code != 200 {
+	if w := choose("other", serverKey, `"pair":"only_me"`); w.Code != 200 {
 		t.Fatalf("other could not make their own chat Private: %d %s", w.Code, w.Body.String())
 	}
 	// Saving sharing drops the Mac's tab list cache; the Mac would send it again, the fixture seeds it again.
@@ -161,7 +161,7 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	}
 
 	// Team again: listed and readable, the card kept.
-	if w := choose("owner", macDefaultTab, `"share":"whole_team"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"share":"whole_team"`) {
+	if w := choose("owner", macDefaultTab, `"pair":"whole_team"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"pair":"whole_team"`) {
 		t.Fatalf("back to Team: %d %s", w.Code, w.Body.String())
 	}
 	saved, _ = readCrewTeam("team")

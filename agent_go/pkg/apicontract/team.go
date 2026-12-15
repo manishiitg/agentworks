@@ -64,7 +64,7 @@ func (TeamPairScope) JSONSchema() *jsonschema.Schema {
 	}
 }
 
-// TeamAudience is an agent's one sharing choice (#8197): who works in its chat.
+// TeamAudience is an agent's Pair (#8197): who works in its chat with its person.
 type TeamAudience string
 
 const (
@@ -774,10 +774,12 @@ type TeamTabAgent struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail"`
 	InTeam bool   `json:"in_team"`
-	// Audience is the agent's one sharing choice (#8197): only_me, chosen or whole_team; People are the chosen ones.
+	// Audience is the agent's Pair (#8197): who works in its chat (only_me, chosen or whole_team); People are the
+	// chosen ones. Shared is "Let the Team ask it": the whole Team and their agents may ask it without seeing the chat.
 	Audience TeamAudience         `json:"audience,omitempty"`
 	People   []TeamAudiencePerson `json:"people,omitempty"`
-	// CanMessage: the agent is shared with the viewer, so they and their agents may message it.
+	Shared   bool                 `json:"shared,omitempty"`
+	// CanMessage: the viewer and their agents may message it (Shared, or the viewer is paired with it).
 	CanMessage          bool                   `json:"can_message,omitempty"`
 	CanChange           bool                   `json:"can_change"`
 	Fixed               string                 `json:"fixed,omitempty"`
@@ -1003,16 +1005,18 @@ type CrewShareChatLevelOption struct {
 }
 
 type CrewShareAsk struct {
-	On           bool                       `json:"on"`
-	CanChange    bool                       `json:"can_change"`
-	Title        string                     `json:"title"`
-	Line         string                     `json:"line"`
-	Summary      string                     `json:"summary"`
-	Fixed        string                     `json:"fixed,omitempty"`
-	Note         string                     `json:"note,omitempty"`
-	CanEdit      bool                       `json:"can_edit"`
-	ChatShare    string                     `json:"chat_share"`
-	Share        string                     `json:"share"`
+	On        bool   `json:"on"`
+	CanChange bool   `json:"can_change"`
+	Title     string `json:"title"`
+	Line      string `json:"line"`
+	Summary   string `json:"summary"`
+	Fixed     string `json:"fixed,omitempty"`
+	Note      string `json:"note,omitempty"`
+	CanEdit   bool   `json:"can_edit"`
+	ChatShare string `json:"chat_share"`
+	// Pair is who works in its chat (only_me, chosen or whole_team); Shared is "Let the Team ask it" (#8197).
+	Pair         string                     `json:"pair"`
+	Shared       bool                       `json:"shared"`
 	ShareOptions []CrewShareChatOption      `json:"share_options"`
 	ChatLevel    string                     `json:"chat_level" jsonschema:"enum=whole,enum=summaries,enum=private"`
 	ChatPrivate  bool                       `json:"chat_private"`
@@ -1023,7 +1027,7 @@ type CrewShareAsk struct {
 	Limits       string                     `json:"limits"`
 	NeedsSetup   bool                       `json:"needs_setup"`
 	ChangeAsk    string                     `json:"change_ask,omitempty"`
-	// People are the chosen people when Share is chosen (#8197).
+	// People are the chosen people when Pair is chosen (#8197).
 	People []TeamAudiencePerson `json:"people,omitempty"`
 	// FillAsk is sent into a shared agent's own chat so it fills and saves its card itself (Redo; #8179).
 	FillAsk  string `json:"fill_ask,omitempty"`

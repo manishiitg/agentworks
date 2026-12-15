@@ -12,35 +12,31 @@ import (
 // pairing: whoever it is shared with reads it, types in it, and they and their agents may message it. Behind
 // company_teams while the owner tests the new Teams as one package; with the flag off, In team keeps today's rules.
 
-// agentSharingOn is the flag for the one audience. Unlike companyTeamsOn it holds on a Mac too, so a Mac run from
+// agentSharingOn is the flag for Pair and Share (#8197). Unlike companyTeamsOn it holds on a Mac too, so a Mac run from
 // source and its test server decide the same way.
 func agentSharingOn() bool { return featureflags.On(companyTeamsFlag) }
 
 // crewTeamMessageAdmits is the one message rule for people and agents alike: a new message or ask to someone else's
-// agent needs it shared with the caller. The agent's own person (or, for an online project's agent, its maker) always
+// agent needs "Let the Team ask it" on, or the caller paired with it (#8197). The agent's own person (or, for an online project's agent, its maker) always
 // reaches it. via names the path for the log.
 func crewTeamMessageAdmits(t crewTeam, a crewTeamRegisteredAgent, viewer, via string) error {
 	if !agentSharingOn() || viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
 		return nil
 	}
 	a = t.withProjectRecord(a)
-	if a.sharedWith(viewer) {
-		logOnChange("team_message|"+t.ProjectID+"|"+a.ID+"|"+viewer, "[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s audience=%s outcome=allowed", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience())
+	if a.askableBy(viewer) {
+		logOnChange("team_message|"+t.ProjectID+"|"+a.ID+"|"+viewer, "[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=%t outcome=allowed", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience(), a.Shared)
 		return nil
 	}
-	reason := "only_me"
-	if a.audience() == crewTeamAudienceChosen {
-		reason = "not_chosen"
-	}
-	log.Printf("[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s audience=%s outcome=refused reason=%s", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience(), reason)
-	return admissionRefused(a.Name + " isn't shared with you. Ask " + crewAgentPersonName(a.OwnerID) + " to add you.")
+	log.Printf("[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=false outcome=refused reason=not_shared", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience())
+	return admissionRefused(crewAgentPersonName(a.OwnerID) + " hasn't let the Team ask " + a.Name + ". Ask them to turn on \"Let the Team ask it\".")
 }
 
 // crewTeamSharedFillAsk is what a Shared agent is sent in its own chat so it fills its card itself (owner, 15 Dec: no
 // typing): what people can ask it and its "when others ask" limits, saved at once with the identity action. The owner
 // changes them later by telling the agent, or Redo sends this again.
 func crewTeamSharedFillAsk(a crewTeamTabAgent) string {
-	return "You are now shared: the teammates you are shared with can work in this chat, and they and their agents can message you. Fill in your own agent card now from our work so far, with no questions: " +
+	return "The Team can ask you now: teammates and their agents can send you questions and get answers (they don't see this chat). Fill in your own agent card now from our work so far, with no questions: " +
 		"a purpose of 3–5 words (40 characters max) saying what people can ask you, and \"when others ask\" limits in one or two plain sentences saying what you may and may not do for someone else (for example read and draft, but don't change code or open pull requests). " +
 		"Save both at once with sessions action=identity (purpose, when_others_ask) in this chat; keep sharing as it is. Exclude private details. Then reply in one short line with what you saved." +
 		crewTeamSharedFillCurrent(a)

@@ -296,7 +296,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		var missing []crewTeamRegisteredAgent
 		for _, a := range t.Agents {
-			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
+			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.Shared || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
 				missing = append(missing, a)
 				if !useSharedLookup && a.Kind == "terminal" {
 					preloadTerminals = append(preloadTerminals, a)

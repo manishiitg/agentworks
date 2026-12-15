@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, GitFork, Lock, Plus, Users } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, GitFork, Lock, Plus, Users } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
@@ -98,14 +98,15 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const teammates = (view?.people || []).filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
   const teamName = view?.team?.name || 'This Team'
   const mine = Boolean(agent?.mine && agent.kind !== 'terminal')
-  // One sharing choice per agent (#8197): Only me / Chosen people / Whole Team. Sharing is pairing: whoever it is
-  // shared with works in this chat.
-  const audience = agent?.audience || (agent?.in_team ? 'whole_team' : 'only_me')
-  const inTeam = audience !== 'only_me'
+  // Two separate choices (owner, 15 Dec 10:03, #8197): Pair (who works in this chat: Only me / Chosen people / Whole
+  // Team) and Share (Let the Team ask it: one switch, the whole Team and their agents).
+  const audience = agent?.audience || 'only_me'
+  const paired = audience !== 'only_me'
+  const inTeam = paired
   const chosen = (mine ? agent?.people : agent?.pair?.people) || []
   const chosenIDs = new Set(chosen.map(person => person.user_id))
-  const audienceLine = audience === 'whole_team' ? 'Whole Team'
-    : audience === 'chosen' ? (chosen.length === 1 ? `Shared with ${chosen[0].name}` : `Shared with ${chosen.length || 1} people`)
+  const audienceLine = audience === 'whole_team' ? 'Paired with the whole Team'
+    : audience === 'chosen' ? (chosen.length === 1 ? `Paired with ${chosen[0].name}` : `Paired with ${chosen.length || 1} people`)
     : ''
   // Who is reading this chat now (#4863): live faces come first, then chosen people, then the rest.
   const live = useChatPresence(inTeam && mine ? target : undefined, agent?.id, sessionId)
@@ -141,7 +142,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       setCard(cards.find(entry => !entry.team || entry.team === target.project) || cards[0])
     }).catch(() => {}).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
-  }, [open, target, mine, agentKey, audience, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
+  }, [open, target, mine, agentKey, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
   useEffect(() => { if (!open) { setPage('menu'); setSetupAsk(''); setError(''); setPicking(false) } }, [open])
 
@@ -189,24 +190,30 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const close = () => { setOpen(false); trigger.current?.focus() }
   const openSheet = (which: 'fork') => { setOpen(false); setSheet(which) }
 
-  // The agent's one sharing choice (POST /agent-rule share, people), the same call as its Share card.
-  const current = card?.ask?.share || audience
-  const share = async (value: string, people?: string[]) => {
-    if (!target || !agent || busy) return
-    if (value === 'chosen' && !people) { setPicking(true); return }
-    if (value === current && value !== 'chosen') return
-    const option = card?.ask?.share_options.find(choice => choice.value === value)
-    if (option?.setup_ask) { setSetupAsk(option.setup_ask); return }
+  // Pair (POST /agent-rule pair, people) and Share (POST /agent-rule share), the same calls as its Share card.
+  const current = card?.ask?.pair || audience
+  const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
+  const save = async (body: Record<string, unknown>) => {
+    if (!target || !agent) return
     setBusy(true); setError('')
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, share: value, ...(people ? { people } : {}) })
+      const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
       setPicking(false)
-      // Shared with no card yet: the agent fills it in this chat by itself (owner, 15 Dec: nothing to type).
+      // Let the Team ask it with no card yet: the agent fills it in this chat by itself (owner, 15 Dec: nothing to type).
       if (saved?.fill_ask) sendAgentSetup(tabId, saved.fill_ask)
       teamChanged()
     } catch (cause) { setError(teamFailure(cause).message) } finally { setBusy(false) }
   }
+  const pair = async (value: string, people?: string[]) => {
+    if (busy) return
+    if (value === 'chosen' && !people) { setPicking(true); return }
+    if (value === current && value !== 'chosen') return
+    const option = card?.ask?.share_options.find(choice => choice.value === value)
+    if (option?.setup_ask) { setSetupAsk(option.setup_ask); return }
+    await save({ pair: value, ...(people ? { people } : {}) })
+  }
+  const share = (on: boolean) => { if (!busy) void save({ share: on }) }
   const redo = () => {
     if (card?.ask?.fill_ask && sendAgentSetup(tabId, card.ask.fill_ask)) { setOpen(false); return }
     useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to fill in its card.`, 'info')
@@ -219,14 +226,15 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
 
-  // The pill: your agent shows who it is shared with (nothing for Only me); someone else's says it is shared with you.
-  // The chip shows only the truth (owner, 09:14, 09:16): Only me is a lock and Private, Chosen people shows those
-  // people's faces and Shared, Whole Team a team icon. Never faces of people it isn't shared with.
-  const pillWord = !mine ? 'Shared with you' : audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? 'Shared' : 'Private'
+  // The chips show only the truth (owner, 15 Dec 10:03): neither on is a lock and Private; paired shows the chosen
+  // people's faces (a team icon for Whole Team) and Paired; shared shows a team icon and Team can ask. Both when both.
+  const isPrivate = mine && !paired && !sharedNow
   const chipFaces = mine && audience === 'chosen'
     ? chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
     : []
-  const label = mine ? (audience === 'only_me' ? 'Share this chat. Only you see it now.' : audience === 'chosen' ? audienceLine : 'Shared with the whole Team') : 'Shared with you'
+  const label = !mine ? 'Shared with you'
+    : isPrivate ? 'Pair or share this chat. Only you see it now.'
+    : [audienceLine, sharedNow ? 'The Team can ask it' : ''].filter(Boolean).join(' · ')
 
   const menu = teammates.length === 0 ? <>
     <p className="px-2.5 pb-1.5 pt-1 text-xs text-muted-foreground">{teamName} · only you so far</p>
@@ -263,22 +271,35 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           <button type="button" className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted" onClick={() => setSetupAsk('')}>Cancel</button>
         </div>
       </div> : <>
-        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : <section aria-label="Who works in this chat?" className="px-1 pt-1">
-          <p className="px-1.5 text-sm font-semibold">Who works in this chat?</p>
-          <p className="px-1.5 text-xs text-muted-foreground">Also from chat: "share this chat with Sam".</p>
-          <div role="radiogroup" aria-label="Who works in this chat?" className="mt-1 space-y-1.5">
-            {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
-              disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead)} onClick={() => void share(choice.value)}
-              className={`flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left disabled:cursor-not-allowed disabled:opacity-60 ${current === choice.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
-              <span aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 rounded-full ${current === choice.value ? 'border-[5px] border-primary' : 'border-2 border-border'}`} />
-              <span className="min-w-0"><span className="block text-sm font-semibold">{choice.label}</span><span className={sub}>{choice.value === 'chosen' && current === 'chosen' && card?.ask?.line ? card.ask.line : choice.line}</span></span>
-            </button>)}
-          </div>
-          {picking && <div className="mt-1.5"><AudiencePeoplePicker members={teammates} chosen={(card?.ask?.people || chosen).map(person => person.user_id)} connection={target?.connection} busy={busy}
-            onSave={people => void share('chosen', people)} onCancel={() => setPicking(false)} /></div>}
-          {current !== 'only_me' && !picking && <SharedCard ask={card?.ask} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={redo}
-            continueOnline={continueOnline ? () => { setOpen(false); continueOnline() } : undefined} />}
-        </section>}
+        {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : <>
+          <section aria-label="Work together in this chat" className="px-1 pt-1">
+            <p className="px-1.5 text-sm font-semibold">Work together in this chat</p>
+            <p className="px-1.5 text-xs text-muted-foreground">They read it and type in it with you. Works on Private chats too.</p>
+            <div role="radiogroup" aria-label="Work together in this chat" className="mt-1 space-y-1.5">
+              {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
+                disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead)} onClick={() => void pair(choice.value)}
+                className={`flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left disabled:cursor-not-allowed disabled:opacity-60 ${current === choice.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
+                <span aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 rounded-full ${current === choice.value ? 'border-[5px] border-primary' : 'border-2 border-border'}`} />
+                <span className="min-w-0"><span className="block text-sm font-semibold">{choice.label}</span><span className={sub}>{choice.value === 'chosen' && current === 'chosen' && card?.ask?.line ? card.ask.line : choice.line}</span></span>
+              </button>)}
+            </div>
+            {picking && <div className="mt-1.5"><AudiencePeoplePicker members={teammates} chosen={(card?.ask?.people || chosen).map(person => person.user_id)} connection={target?.connection} busy={busy}
+              onSave={people => void pair('chosen', people)} onCancel={() => setPicking(false)} /></div>}
+          </section>
+          <div className="mx-1 my-2 h-px bg-border" />
+          <section aria-label="Let the Team ask it" className="px-1">
+            <button type="button" role="switch" aria-checked={sharedNow} disabled={!canChange || busy || !cardRead} onClick={() => share(!sharedNow)}
+              className="flex w-full items-start gap-2.5 rounded-xl px-1.5 py-1 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60">
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Let the Team ask it</span>
+                <span className={sub}>The whole Team and their agents can ask it. It shows in their Team panel with Ask.</span></span>
+              <span aria-hidden="true" className={`mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
+                <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
+              </span>
+            </button>
+            {sharedNow && <SharedCard ask={card?.ask} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={redo}
+              continueOnline={continueOnline ? () => { setOpen(false); continueOnline() } : undefined} />}
+          </section>
+        </>}
       </>}
       {error && <p role="alert" className="px-2.5 pb-1 text-xs text-destructive">{error}</p>}
     </>}
@@ -288,13 +309,23 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     <button ref={trigger} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
       onClick={() => setOpen(value => !value)}
       className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 text-muted-foreground hover:border-primary hover:text-foreground ${open ? 'border-primary' : 'border-border'}`}>
-      {chipFaces.length > 0
-        ? <span className="flex items-center -space-x-1.5">{chipFaces.map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
-          <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
-          {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
-        </span>)}</span>
-        : mine && audience === 'only_me' ? <Lock aria-hidden="true" className="h-3.5 w-3.5" /> : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
-      <span className={mine && audience === 'only_me' ? '' : 'max-sm:hidden'}>{pillWord}</span>
+      {!mine ? <><Users aria-hidden="true" className="h-3.5 w-3.5" /><span className="max-sm:hidden">Shared with you</span></>
+        : isPrivate ? <><Lock aria-hidden="true" className="h-3.5 w-3.5" /><span>Private</span></>
+        : <>
+          {paired && <span data-chip="paired" className="inline-flex items-center gap-1">
+            {chipFaces.length > 0
+              ? <span className="flex items-center -space-x-1.5">{chipFaces.map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
+                <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
+                {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
+              </span>)}</span>
+              : audience === 'whole_team' ? <Users aria-hidden="true" className="h-3.5 w-3.5" /> : <ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5" />}
+            <span className="max-sm:hidden">Paired</span>
+          </span>}
+          {paired && sharedNow && <span aria-hidden="true" className="h-3 w-px bg-border max-sm:hidden" />}
+          {sharedNow && <span data-chip="shared" className="inline-flex items-center gap-1 text-success">
+            <Users aria-hidden="true" className="h-3.5 w-3.5" /><span className="max-sm:hidden">Team can ask</span>
+          </span>}
+        </>}
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>
     {open && createPortal(

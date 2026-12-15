@@ -52,12 +52,12 @@ describe('Calm left menu (#4797)', () => {
     expect(expanded[k2]).toBe(true)
   })
 
-  it('AgentRowLine keeps rows calm at rest and reveals schedule, CLI icon and age on hover; the shared icon stays (owner, 8–9 Dec; #8197)', async () => {
+  it('AgentRowLine keeps rows calm at rest and reveals schedule, CLI icon and age on hover; the share icon stays (owner, 8–9 Dec; #8197)', async () => {
     const recentIso = new Date(Date.now() - 5 * 60_000).toISOString()
     await act(async () => root.render(
       <AgentRowLine
         name="chat & coding agents"
-        inTeam={{ on: true, share: { inTeam: true } }}
+        inTeam={{ on: true, share: { inTeam: true, shared: true } }}
         setup={{ reach: 'team' as const, starts_on_own: true, automations: [{ tab: 'main', kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
         lastAt={recentIso}
         provider="claude-code"
@@ -68,8 +68,8 @@ describe('Calm left menu (#4797)', () => {
     const button = host.querySelector('button')!
     expect(button.className).toContain('group')
 
-    // A shared agent keeps its one people icon visible (sharing is pairing, #8197); setup.reach stays suppressed.
-    const teamMark = button.querySelector('[aria-label="Shared with the whole Team"]')!
+    // An agent the Team can ask keeps its team icon visible (#8197); setup.reach stays suppressed.
+    const teamMark = button.querySelector('[aria-label="The Team can ask it"]')!
     expect(teamMark.className).not.toContain('hidden')
     expect(button.querySelector('[aria-label*="Shared with team"]')).toBeNull()
 
@@ -128,15 +128,18 @@ describe('Calm left menu (#4797)', () => {
     expect(nestedRow.getAttribute('title')).toContain('Worker for Parent')
   })
 
-  it('one shared icon names the chosen people; Only me shows none (#8197, owner 09:28)', () => {
+  it('the pair icon and the share icon are separate; Private shows none (#8197, owner 15 Dec 10:03)', () => {
     act(() => root.render(<>
-      <AgentRowLine name="Shared helper" inTeam={{ on: true, share: { inTeam: true, audience: 'chosen', people: ['Ben', 'Priya'] } }} state={null} onClick={() => {}} />
+      <AgentRowLine name="Paired helper" inTeam={{ on: true, share: { inTeam: true, audience: 'chosen', people: ['Ben', 'Priya'] } }} state={null} onClick={() => {}} />
+      <AgentRowLine name="Both helper" inTeam={{ on: true, share: { inTeam: true, audience: 'whole_team', shared: true } }} state={null} onClick={() => {}} />
       <AgentRowLine name="Private helper" inTeam={{ on: false }} state={null} onClick={() => {}} />
     </>))
-    const [shared, solo] = [...host.querySelectorAll('button[role="listitem"]')]
-    expect(shared.querySelector('[aria-label="Shared with Ben, Priya"]')).not.toBeNull()
-    expect(shared.querySelectorAll('svg[class*="lucide-user"]')).toHaveLength(1)
-    expect(solo.querySelector('svg[class*="lucide-user"]')).toBeNull()
+    const [paired, both, solo] = [...host.querySelectorAll('button[role="listitem"]')]
+    expect(paired.querySelector('[aria-label="Paired with Ben, Priya"]')).not.toBeNull()
+    expect(paired.querySelector('svg[class*="lucide-users"]')).toBeNull()
+    expect(both.querySelector('[aria-label="Paired with the whole Team · The Team can ask it"]')).not.toBeNull()
+    expect(both.querySelector('svg[class*="lucide-users"]')).not.toBeNull()
+    expect(solo.querySelector('[role="img"][aria-label*="Paired"], [role="img"][aria-label*="Team can ask"]')).toBeNull()
   })
 
   it('AgentRowLine renders a crisp monochrome card pill for active and folded-ancestor rows (#6184)', async () => {

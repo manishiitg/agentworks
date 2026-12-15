@@ -513,7 +513,7 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	ownerChat, otherChat := chat("owner", "team:chat:lead"), chat("other", "team:chat:helper")
 	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
 	share := func(ctx context.Context, person, key, mode string) error {
-		return applyCrewTeamAgentRule(ctx, "team", person, crewTeamAgentRuleChange{Key: key, Share: &mode})
+		return applyCrewTeamAgentRule(ctx, "team", person, crewTeamAgentRuleChange{Key: key, Pair: &mode})
 	}
 	// #7878 (owner, 14 Dec): a project with a co-owner is a Team project. An older agent never registered stays its
 	// maker's only; an agent registered when it is made is Team. #8197: each agent then has its own choice.

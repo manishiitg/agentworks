@@ -110,7 +110,7 @@ it('shows coding icons and one-line icon actions, Join only when live',async()=>
  const person={user_id:'u2',name:'Colleague',you:false,active:true,can_remove:false}
  const rows:TeamPanelAgent[]=[
   {id:'old-idle',can_message:true,name:'Old idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'codex',last_message_at:'2026-12-14T10:00:00Z',address:'agent:peer/old',in_team:true,can_pair_write:true,can_fork:true},
-  {id:'run-1',can_message:true,name:'Running one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'running',cli:'Claude Code',last_message_at:'2026-12-14T11:00:00Z',address:'agent:peer/run',in_team:true,can_message:true,can_pair_write:true,pair_active:true,can_fork:true},
+  {id:'run-1',can_message:true,name:'Running one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'running',cli:'Claude Code',last_message_at:'2026-12-14T11:00:00Z',address:'agent:peer/run',in_team:true,can_pair_write:true,pair_active:true,can_fork:true},
   {id:'wait-1',can_message:true,name:'Waiting one',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',activity:'waiting',engine:'codex',last_message_at:'2026-12-14T09:00:00Z',address:'agent:peer/wait',in_team:true,can_pair_write:true},
   {id:'recent-idle',can_message:true,name:'Recent idle',person:'Colleague',person_id:'u2',mine:false,online:true,place:'mac',cli:'claude',last_message_at:'2026-12-14T12:00:00Z',address:'agent:peer/recent',in_team:true,can_pair_write:true,can_fork:true},
  ]

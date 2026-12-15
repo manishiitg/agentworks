@@ -707,7 +707,7 @@ func updateCrewTeam(project string, mutate func(*crewTeam) (bool, error)) (crewT
 		mu.Unlock()
 		return crewTeam{}, err
 	}
-	t = t.withSharingModel(crewTeamSavedShared(raw, t))
+	t = t.withSharingModel(crewTeamSavedPairs(raw, t))
 	if t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "" {
 		mu.Unlock()
 		return crewTeam{}, fmt.Errorf("team record is unavailable")
@@ -773,7 +773,7 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 	if raw, readErr := os.ReadFile(filepath.Join(dir, "team.json")); readErr == nil {
 		var latest crewTeam
 		if err = json.Unmarshal(raw, &latest); err == nil {
-			latest = latest.withSharingModel(crewTeamSavedShared(raw, latest))
+			latest = latest.withSharingModel(crewTeamSavedPairs(raw, latest))
 			if latest.RegistryVersion != 1 || latest.ProjectID != t.ProjectID || latest.OwnerID != t.OwnerID {
 				err = fmt.Errorf("Team setup needs to be reset for this release")
 			} else {

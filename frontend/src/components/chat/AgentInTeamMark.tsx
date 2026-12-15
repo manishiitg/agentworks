@@ -1,12 +1,15 @@
-import { Lock, Users } from 'lucide-react'
+import { ArrowLeftRight, Lock, Users } from 'lucide-react'
 
-/** Server-backed Team sharing state for one of the viewer's own agents (display only, never an access gate). */
+/** Server-backed Team state for one of the viewer's own agents (display only, never an access gate). */
 export interface AgentTeamShare {
+  /** Paired or shared: anything other than Private. */
   inTeam: boolean
-  /** The agent's one sharing choice (#8197): chosen or whole_team (only_me has no mark). */
+  /** Who works in this chat (#8197, Pair): chosen or whole_team; only_me has no pair mark. */
   audience?: string
   /** Chosen people's names, from the server's row (the same field as the header chip). */
   people?: string[]
+  /** Let the Team ask it (Share): the whole Team and their agents can ask this agent. */
+  shared?: boolean
 }
 
 export interface AgentShareDisplay {
@@ -15,6 +18,8 @@ export interface AgentShareDisplay {
   tooltip: string
   tone: 'team-visible' | 'only-me'
   hidden: boolean
+  paired: boolean
+  shared: boolean
 }
 
 export function agentTeamShareFromRow(row?: {
@@ -22,53 +27,62 @@ export function agentTeamShareFromRow(row?: {
   in_team?: boolean
   audience?: string
   people?: { name?: string }[]
+  shared?: boolean
 }): AgentTeamShare | undefined {
-  const audience = row?.audience || (row?.in_team ? 'whole_team' : 'only_me')
-  if (row?.mine !== true || audience === 'only_me') return undefined
-  return { inTeam: true, audience, people: (row.people || []).map(person => person.name || '').filter(Boolean) }
+  const audience = row?.audience || 'only_me'
+  const shared = Boolean(row?.shared)
+  if (row?.mine !== true || (audience === 'only_me' && !shared)) return undefined
+  return { inTeam: true, audience, shared, people: (row.people || []).map(person => person.name || '').filter(Boolean) }
 }
 
-/** Sharing is one switch, Team or Private (owner, 12 Dec, #7509): Team is listed and readable by teammates, so only
- *  shared agents show a mark or header pill. The readable state is Team (#8179, owner 14 Dec; Shared means people can
- *  also message it). */
+/** Two separate choices (owner, 15 Dec 10:03): Pair (who works in this chat) and Share (the Team can ask it). Private
+ *  agents show no mark; a paired agent says who it works with, a shared one that the Team can ask it. */
 export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | null {
   if (!share?.inTeam) return null
-  const chosen = share.audience === 'chosen'
+  const paired = share.audience === 'chosen' || share.audience === 'whole_team'
+  const shared = Boolean(share.shared)
+  if (!paired && !shared) return null
+  const pairLine = !paired ? '' : share.audience === 'whole_team' ? 'Paired with the whole Team'
+    : share.people?.length ? `Paired with ${share.people.join(', ')}` : 'Paired with the people you chose'
+  const label = paired ? 'Paired' : 'Team can ask'
   return {
-    headerLabel: chosen ? 'Shared' : 'Whole Team',
-    shortLabel: chosen ? 'Shared' : 'Whole Team',
-    tooltip: chosen ? (share.people?.length ? `Shared with ${share.people.join(', ')}` : 'Shared with the people you chose') : 'Shared with the whole Team',
+    headerLabel: label,
+    shortLabel: label,
+    tooltip: [pairLine, shared ? 'The Team can ask it' : ''].filter(Boolean).join(' · '),
     tone: 'team-visible',
     hidden: false,
+    paired,
+    shared,
   }
 }
 
-/** An own agent kept Private in a project whose Team is on: the header still shows its sharing button (owner,
- *  28 Nov: "show only me when its on team"); the left menu stays clean. */
+/** An own Private agent in a project whose Team is on: the header still shows its button; the left menu stays clean. */
 export const onlyMeShare: AgentShareDisplay = {
   headerLabel: 'Private',
   shortLabel: 'Private',
-  tooltip: 'Only you see it. Share it from here.',
+  tooltip: 'Only you see it. Pair or share it from here.',
   tone: 'only-me',
   hidden: true,
+  paired: false,
+  shared: false,
 }
 
-/** Team is one people icon; Private is a lock. */
+/** Private is a lock; a paired agent shows the pair icon, a shared one the team icon. */
 export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { info: AgentShareDisplay; className?: string }) {
   if (info.tone === 'only-me') return <Lock aria-hidden="true" className={className} />
+  if (info.paired) return <ArrowLeftRight aria-hidden="true" className={className} />
   return <Users aria-hidden="true" className={className} />
 }
 
-/** Only display the server's admitted own-row sharing state; this is not an access gate.
- * Only me stays clean; a shared agent (Chosen people or Whole Team) shows the one people icon in the left menu.
- * Sharing is pairing (#8197, owner 09:28), so this replaces the separate paired-chat icon.
- */
+/** Only display the server's own-row state; this is not an access gate. Private stays clean; the left menu shows the
+ * pair icon and/or the share (team) icon (owner, 15 Dec 10:03). */
 export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; connection?: string; className?: string }) {
-  const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined))
+  const info = describeAgentShare(share ?? (on ? { inTeam: true, shared: true } : undefined))
   if (!info) return null
   return (
-    <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center text-muted-foreground`}>
-      <Users aria-hidden="true" className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+    <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center gap-0.5 text-muted-foreground`}>
+      {info.paired && <ArrowLeftRight aria-hidden="true" className="h-3 w-3 shrink-0" strokeWidth={1.75} />}
+      {info.shared && <Users aria-hidden="true" className="h-3 w-3 shrink-0 text-success/80" strokeWidth={1.75} />}
     </span>
   )
 }

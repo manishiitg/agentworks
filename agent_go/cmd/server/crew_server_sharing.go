@@ -94,8 +94,8 @@ func crewServerCoOwnerRule(project, maker, chatKey string) (bool, crewTeamAgentR
 	return onlineAgentInTeam(project, maker, chatKey, inTeam, registered), rule
 }
 
-// crewServerCoOwnerAdmits says whether viewer (an active builder of project) may see/reach maker's agent chatKey: the
-// agent is shared with them (Whole Team or one of its chosen people, #8197) in a Team project.
+// crewServerCoOwnerAdmits says whether viewer (an active builder of project) works in maker's agent chatKey: they are
+// paired with it (Whole Team or one of its chosen people, #8197) in a Team project, so they read and type in it.
 func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crewTeamAgentRule) {
 	if viewer == "" || maker == "" || sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker) {
 		return false, crewTeamAgentRule{}
@@ -107,7 +107,7 @@ func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crew
 	if !ok || onlineProjectSpace(project) != onlineSpaceTeam {
 		return false, a.Rule
 	}
-	return a.sharedWith(viewer), a.Rule
+	return a.pairedWith(viewer), a.Rule
 }
 
 // crewServerProjectAgent is maker's saved agent chatKey on the server project's own record.
@@ -255,7 +255,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	}
 	// Users' Team chats open through Project agents, not the builders' Pair directory.
 	for _, reg := range t.Agents {
-		if !reg.InTeam && !reg.sharedWith(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
+		if !reg.askableBy(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
 			continue
 		}
 		binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey)
@@ -316,9 +316,9 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		}
 		row.Audience = apicontract.TeamAudienceOnlyMe
 		if registered && space == onlineSpaceTeam {
-			row.Audience = apicontract.TeamAudience(reg.audience())
+			row.Audience, row.Shared = apicontract.TeamAudience(reg.audience()), reg.Shared
 		}
-		if row.Audience == apicontract.TeamAudienceOnlyMe {
+		if row.Audience == apicontract.TeamAudienceOnlyMe && !row.Shared {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}
 		pairNow := time.Now().UTC()
@@ -350,10 +350,13 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			id = reg.ID
 		}
 		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
-		// Sharing is pairing (#8197): whoever the agent is shared with types in its chat.
+		// Pair and Share (#8197): paired people read and type in its chat; with "Let the Team ask it" on, everyone in
+		// the Team project may ask it without seeing the chat.
+		canon, _ := crewServerProjectAgent(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey)
+		askable := admitted || canon.Shared && onlineProjectSpace(t.ProjectID) == onlineSpaceTeam
 		paired := admitted && reg.Kind != "terminal"
 		invited := admitted
-		if !admitted {
+		if !askable {
 			continue
 		}
 		ownerName := crewPersonShortName(tab.OwnerID)
@@ -371,7 +374,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			WatchKey:         tab.Record.ConversationKey,
 			Name:             name,
 			Detail:           ownerName,
-			InTeam:           admitted,
+			InTeam:           askable,
 			OwnerID:          tab.OwnerID,
 			OwnerName:        ownerName,
 			Mine:             false,
@@ -379,7 +382,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Online:           true,
 			Tab:              crewAgentKeyTab(tab.Record.ConversationKey),
 			Audience:         apicontract.TeamAudience(reg.audience()),
-			CanMessage:       admitted,
+			Shared:           canon.Shared,
+			CanMessage:       askable,
 			Address:          address,
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    rule.WhenOthersAsk,

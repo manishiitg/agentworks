@@ -37,7 +37,17 @@ func crewTeamDefaultAgentWithKey(t crewTeam, person, key, main string) bool {
 	return main != "" && (key == main || key == macDefaultTab || key == t.ProjectID)
 }
 
-// agentInTeam uses the saved choice, then the person's join default for a new agent.
+// agentAskable: the whole Team may ask this person's agent (#8197): "Let the Team ask it" is on, or it is paired with
+// the whole Team. Chosen people are checked per viewer (askableBy).
+func (t crewTeam) agentAskable(person, key string) bool {
+	if a, ok := t.registeredAgent(person, key); ok && !crewFunctionTabKey(key) {
+		a = t.withProjectRecord(a)
+		return a.Shared || a.InTeam
+	}
+	return t.agentInTeam(person, key)
+}
+
+// agentInTeam (Pair with the whole Team) uses the saved choice, then the person's join default for a new agent.
 func (t crewTeam) agentInTeam(person, key string) bool {
 	if crewFunctionTabKey(key) {
 		return false
@@ -72,7 +82,7 @@ func (t crewTeam) seesAgent(viewer, person, key string) bool {
 	if !t.member(viewer) || !t.member(person) {
 		return false
 	}
-	if a, ok := t.registeredAgent(person, key); ok && a.sharedWith(viewer) {
+	if a, ok := t.registeredAgent(person, key); ok && a.pairedWith(viewer) {
 		return true
 	}
 	return t.agentInTeam(person, key)
@@ -291,8 +301,8 @@ func crewTeamOwnAgentMatch(project string, row crewTeamAgent, key string, main, 
 	return ""
 }
 
-// setCrewTeamAgentAudience saves who works in one of the person's own agents' chat (#8197): only_me, chosen (people)
-// or whole_team. Only the agent's own person chooses. An online agent's choice is saved on its project's own record
+// setCrewTeamAgentAudience saves the Pair of one of the person's own agents (#8197): who works in its chat with them,
+// only_me, chosen (people) or whole_team. Only the agent's own person chooses. An online agent's choice is saved on its project's own record
 // (crewTeamProjectRecordTarget); in a project with only its owner there is nobody to share it with.
 func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audience string, people []string) error {
 	if audience != crewTeamAudienceOnlyMe && audience != crewTeamAudienceChosen && audience != crewTeamAudienceWholeTeam {
@@ -341,5 +351,42 @@ func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audienc
 	}
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
 	log.Printf("[CREW_TEAM] project=%s event=agent_audience user=%s agent=%s from=%s audience=%s people=%d revision=%d", project, logUsernameForUserID(person), stored, was, audience, len(chosen), t.Revision)
+	return nil
+}
+
+// setCrewTeamAgentShare turns "Let the Team ask it" (Share) on or off for one of the person's own agents (#8197): on,
+// the whole Team and their agents may message it and get answers without seeing its chat. Only the agent's own
+// person chooses; an agent in someone's own online space has nobody to share it with.
+func setCrewTeamAgentShare(ctx context.Context, project, person, key string, on bool) error {
+	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return err
+	}
+	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
+		return err
+	}
+	unlock, err := wf.LockWorkspace(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
+	if err != nil {
+		return err
+	}
+	if on && onlineProjectSpace(project) == onlineSpaceMine {
+		log.Printf("[CREW_TEAM] event=agent_access project=%s agent=%s viewer=%s what=share shared=true outcome=refused reason=own_space", project, stored, logUsernameForUserID(person))
+		return errOnlineSpaceRule{space: onlineSpaceMine}
+	}
+	was := t.withProjectRecord(t.Agents[stored]).Shared
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Shared = on }); err != nil {
+		return err
+	}
+	if was != on {
+		defer noteCrewTeamAgentChanged(project, person, stored)
+	}
+	crewMacTeamTabsCache.Delete(project + "\x00" + person)
+	log.Printf("[CREW_TEAM] project=%s event=agent_share user=%s agent=%s from=%t shared=%t revision=%d", project, logUsernameForUserID(person), stored, was, on, t.Revision)
 	return nil
 }

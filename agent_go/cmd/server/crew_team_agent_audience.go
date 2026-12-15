@@ -8,24 +8,26 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Every agent has one sharing choice (#8197, owner 15 Dec): "Who works in this chat?" Only me, Chosen people or Whole
-// Team. Sharing is pairing: anyone it is shared with reads it, types in it, and their agents may message it. There is
-// no read-only Team level, no separate Shared level and no Pair request or approval.
+// Every agent has two separate choices (#8197, owner 15 Dec 10:03, "Pair vs Share"):
+//   - Pair, "Work together in this chat": only its person (default), chosen people or the Whole Team. They read the
+//     whole chat and type in it. Works on any chat, private ones too.
+//   - Share, "Let the Team ask it": off for new chats. On, the whole Team and their agents may message it and get
+//     answers; they don't see the chat.
 const (
 	crewTeamAudienceOnlyMe    = "only_me"
 	crewTeamAudienceWholeTeam = "whole_team"
 	crewTeamAudienceChosen    = "chosen"
 	crewTeamAudienceMaxPeople = 200
-	// crewTeamSharingModel marks a Team record already moved to the one audience (#8197).
+	// crewTeamSharingModel marks a Team record already moved to Pair and Share (#8197).
 	crewTeamSharingModel = 1
 )
 
 var errCrewTeamAudiencePerson = errors.New("choose people who are in this Team")
 
-// crewTeamAudiencePerson is one chosen person the agent is shared with.
+// crewTeamAudiencePerson is one chosen person the agent is paired with.
 type crewTeamAudiencePerson = apicontract.TeamAudiencePerson
 
-// audience is the agent's sharing choice: only_me, chosen or whole_team.
+// audience is the agent's Pair choice: only_me, chosen or whole_team.
 func (a crewTeamRegisteredAgent) audience() string {
 	switch {
 	case a.InTeam:
@@ -38,7 +40,7 @@ func (a crewTeamRegisteredAgent) audience() string {
 
 // sharedWith: the agent is shared with viewer (Whole Team, or viewer is one of its chosen people). Its own person is
 // not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
-func (a crewTeamRegisteredAgent) sharedWith(viewer string) bool {
+func (a crewTeamRegisteredAgent) pairedWith(viewer string) bool {
 	viewer = strings.TrimSpace(viewer)
 	if viewer == "" || viewer == a.OwnerID {
 		return false
@@ -46,7 +48,17 @@ func (a crewTeamRegisteredAgent) sharedWith(viewer string) bool {
 	return a.InTeam || slices.Contains(a.People, viewer)
 }
 
-// setAudience saves one choice; Whole Team and Chosen people never both hold.
+// askableBy: viewer (or their agent) may message this agent: it is Shared with the Team, or viewer is paired with it.
+// Team membership is checked by the callers (crewTeamReachRow, crewTeamMessageAdmits).
+func (a crewTeamRegisteredAgent) askableBy(viewer string) bool {
+	viewer = strings.TrimSpace(viewer)
+	if viewer == "" || viewer == a.OwnerID {
+		return false
+	}
+	return a.Shared || a.pairedWith(viewer)
+}
+
+// setAudience saves the Pair choice; Whole Team and Chosen people never both hold.
 func (a *crewTeamRegisteredAgent) setAudience(audience string, people []string) {
 	a.InTeam, a.People = audience == crewTeamAudienceWholeTeam, nil
 	if audience == crewTeamAudienceChosen && len(people) > 0 {
@@ -54,27 +66,39 @@ func (a *crewTeamRegisteredAgent) setAudience(audience string, people []string) 
 	}
 }
 
-// withSharingModel is the one-off move to the one audience (#8197, owner 15 Dec; delete once every server has moved):
-// an agent that was Shared becomes Whole Team, and every other agent (Team, Private, invited or paired) becomes Only
-// me. An online project's own agents (Always on) stay Whole Team. Applied on every read of an unmoved record; the
-// next save persists it with SharingModel set. Only with company_teams on: elsewhere Team stays Whole Team.
-func (t crewTeam) withSharingModel(raw map[string]bool) crewTeam {
+// withSharingModel is the one-off move to Pair and Share (#8197, owner 15 Dec 10:03; delete once every server has
+// moved): an agent Shared today stays Share on; an existing Pair session becomes its Pair (chosen people or Whole
+// Team); an online project's own agent (Always on) turns Share on; everything else is private (Pair only its person,
+// Share off). Applied on every read of an unmoved record; the next save persists it with SharingModel set. Only with
+// company_teams on.
+func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
 	if t.SharingModel >= crewTeamSharingModel || !agentSharingOn() {
 		return t
 	}
 	agents := make(map[string]crewTeamRegisteredAgent, len(t.Agents))
-	moved := 0
+	paired, shared := 0, 0
 	for id, a := range t.Agents {
 		_, onlineRow := crewTeamMemberProjectID(a.OwnerID)
-		keep := raw[id] || onlineRow || crewLivesOnServer(t.ProjectID) && a.Place != "mac"
-		if a.InTeam && !keep {
-			a.InTeam, moved = false, moved+1
+		alwaysOn := onlineRow || crewLivesOnServer(t.ProjectID) && a.Place != "mac"
+		a.Shared = a.Shared || alwaysOn
+		a.InTeam, a.People = false, nil
+		if p, ok := pairs[id]; ok {
+			if p.Scope == crewTeamAudienceWholeTeam {
+				a.InTeam = true
+			} else if len(p.People) > 0 {
+				a.People = slices.Clone(p.People)
+			}
 		}
-		a.People = nil
+		if a.audience() != crewTeamAudienceOnlyMe {
+			paired++
+		}
+		if a.Shared {
+			shared++
+		}
 		agents[id] = a
 	}
 	t.Agents, t.SharingModel = agents, crewTeamSharingModel
-	logOnChangeEvery("sharing_model:"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] event=sharing_model_moved project=%s agents=%d to_only_me=%d", t.ProjectID, len(agents), moved)
+	logOnChangeEvery("sharing_model:"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] event=sharing_model_moved project=%s agents=%d paired=%d shared=%d", t.ProjectID, len(agents), paired, shared)
 	return t
 }
 

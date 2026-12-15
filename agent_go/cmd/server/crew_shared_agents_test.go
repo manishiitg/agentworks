@@ -560,10 +560,11 @@ func TestTeamOfflineAskWaitsForTheCallersChoice(t *testing.T) {
 	}
 }
 
-// #8197 (owner, 15 Dec): one sharing choice per agent, and sharing is pairing. Whoever an agent is shared with (Whole
-// Team, or one of its chosen people) reads it, types in it (pairAllows) and finds and messages it (crewTeamReachRow,
-// crewTeamMessageAdmits); anyone else is refused, with reason not_chosen or only_me in the log. Its own person always
-// reaches it. The one-off move: an agent that was Shared becomes Whole Team, every other one Only me.
+// #8197 (owner, 15 Dec 10:03, "Pair vs Share"): two separate choices per agent. Pair (Whole Team or chosen people)
+// reads and types in its chat (pairAllows) and may message it; "Let the Team ask it" (Shared) lets every teammate find
+// and message it (crewTeamReachRow, crewTeamMessageAdmits) without reading the chat. Anyone else is refused with
+// reason=not_shared. Its own person always reaches it. The one-off move: Shared stays Share on, a live Pair session
+// becomes the Pair, everything else private.
 func TestAgentAudienceGatesAndMove(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	newExternalCrewCommandFixture(t)
@@ -578,28 +579,31 @@ func TestAgentAudienceGatesAndMove(t *testing.T) {
 	onlyMe := agent("only-me", func(a *crewTeamRegisteredAgent) { a.setAudience(crewTeamAudienceOnlyMe, nil) })
 	chosen := agent("chosen-people", func(a *crewTeamRegisteredAgent) { a.setAudience(crewTeamAudienceChosen, []string{"chosen"}) })
 	whole := agent("whole-team", func(a *crewTeamRegisteredAgent) { a.setAudience(crewTeamAudienceWholeTeam, nil) })
+	askOnly := agent("team-can-ask", func(a *crewTeamRegisteredAgent) { a.Shared = true })
 	if !crewTeamReachOpen(team, "chosen") || !crewTeamReachOpen(team, "other") {
 		t.Fatal("fixture must admit both teammates to the Team")
 	}
 	now := time.Now().UTC()
 	for _, c := range []struct {
-		name   string
-		a      crewTeamRegisteredAgent
-		viewer string
-		want   bool
-		reason string
+		name      string
+		a         crewTeamRegisteredAgent
+		viewer    string
+		readType  bool
+		askable   bool
+		logReason string
 	}{
-		{"chosen person works in it", chosen, "chosen", true, ""},
-		{"a teammate not chosen is refused", chosen, "other", false, "reason=not_chosen"},
-		{"whole team admits any current member", whole, "other", true, ""},
-		{"only me refuses others", onlyMe, "chosen", false, "reason=only_me"},
+		{"chosen person works in it", chosen, "chosen", true, true, ""},
+		{"a teammate not chosen is refused", chosen, "other", false, false, "reason=not_shared"},
+		{"whole team pair admits any current member", whole, "other", true, true, ""},
+		{"only me refuses others", onlyMe, "chosen", false, false, "reason=not_shared"},
+		{"team can ask it: asks, never reads", askOnly, "other", false, true, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := team.pairAllows(c.a.ID, c.viewer, now); got != c.want {
-				t.Fatalf("read/type (pairAllows) = %t, want %t", got, c.want)
+			if got := team.pairAllows(c.a.ID, c.viewer, now); got != c.readType {
+				t.Fatalf("read/type (pairAllows) = %t, want %t", got, c.readType)
 			}
-			if got := crewTeamReachRow(team, c.viewer, c.a); got != c.want {
-				t.Fatalf("find (crewTeamReachRow) = %t, want %t", got, c.want)
+			if got := crewTeamReachRow(team, c.viewer, c.a); got != c.askable {
+				t.Fatalf("find (crewTeamReachRow) = %t, want %t", got, c.askable)
 			}
 			t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 			var logs strings.Builder
@@ -607,8 +611,8 @@ func TestAgentAudienceGatesAndMove(t *testing.T) {
 			log.SetOutput(&logs)
 			err := crewTeamMessageAdmits(team, c.a, c.viewer, "test")
 			log.SetOutput(prev)
-			if (err == nil) != c.want || c.reason != "" && !strings.Contains(logs.String(), c.reason) {
-				t.Fatalf("message (crewTeamMessageAdmits) err=%v, want allowed=%t with %q in %q", err, c.want, c.reason, logs.String())
+			if (err == nil) != c.askable || c.logReason != "" && !strings.Contains(logs.String(), c.logReason) {
+				t.Fatalf("message (crewTeamMessageAdmits) err=%v, want allowed=%t with %q in %q", err, c.askable, c.logReason, logs.String())
 			}
 			if err := crewTeamMessageAdmits(team, c.a, "owner", "test"); err != nil {
 				t.Fatalf("its own person was refused: %v", err)
@@ -616,24 +620,34 @@ func TestAgentAudienceGatesAndMove(t *testing.T) {
 		})
 	}
 
-	// The one-off move (company_teams on): Shared -> Whole Team, In team without Shared -> Only me, chosen people cleared.
+	// The one-off move (company_teams on): Shared stays Share on (and stops being a Whole Team pair), In team alone
+	// becomes private, a live Pair session becomes the Pair.
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
-	raw := []byte(`{"agents":{"was-shared":{"in_team":true,"shared":true},"was-team":{"in_team":true},"was-picked":{"people":["chosen"]}}}`)
+	raw := []byte(`{"agents":{},"pairs":{"was-paired":{"scope":"chosen","people":["chosen"]},"was-paired-all":{"scope":"whole_team"}}}`)
 	old := crewTeam{ProjectID: "mac-only", OwnerID: "owner", On: true, Agents: map[string]crewTeamRegisteredAgent{
-		"was-shared": {ID: "was-shared", OwnerID: "owner", Place: "mac", InTeam: true},
-		"was-team":   {ID: "was-team", OwnerID: "owner", Place: "mac", InTeam: true},
-		"was-picked": {ID: "was-picked", OwnerID: "owner", Place: "mac", People: []string{"chosen"}},
+		"was-shared":     {ID: "was-shared", OwnerID: "owner", Place: "mac", InTeam: true, Shared: true},
+		"was-team":       {ID: "was-team", OwnerID: "owner", Place: "mac", InTeam: true},
+		"was-paired":     {ID: "was-paired", OwnerID: "owner", Place: "mac", InTeam: true},
+		"was-paired-all": {ID: "was-paired-all", OwnerID: "owner", Place: "mac"},
 	}}
-	moved := old.withSharingModel(crewTeamSavedShared(raw, old))
+	moved := old.withSharingModel(crewTeamSavedPairs(raw, old))
 	if moved.SharingModel != crewTeamSharingModel {
 		t.Fatalf("the moved record was not marked: %d", moved.SharingModel)
 	}
-	for id, want := range map[string]string{"was-shared": crewTeamAudienceWholeTeam, "was-team": crewTeamAudienceOnlyMe, "was-picked": crewTeamAudienceOnlyMe} {
-		if got := moved.Agents[id].audience(); got != want {
-			t.Fatalf("%s moved to %s, want %s", id, got, want)
+	for id, want := range map[string]struct {
+		pair   string
+		shared bool
+	}{
+		"was-shared":     {crewTeamAudienceOnlyMe, true},
+		"was-team":       {crewTeamAudienceOnlyMe, false},
+		"was-paired":     {crewTeamAudienceChosen, false},
+		"was-paired-all": {crewTeamAudienceWholeTeam, false},
+	} {
+		if got := moved.Agents[id]; got.audience() != want.pair || got.Shared != want.shared {
+			t.Fatalf("%s moved to pair=%s shared=%t, want %+v", id, got.audience(), got.Shared, want)
 		}
 	}
-	if again := moved.withSharingModel(map[string]bool{}); again.Agents["was-shared"].audience() != crewTeamAudienceWholeTeam {
+	if again := moved.withSharingModel(nil); again.Agents["was-paired-all"].audience() != crewTeamAudienceWholeTeam {
 		t.Fatal("a moved record was moved again")
 	}
 }

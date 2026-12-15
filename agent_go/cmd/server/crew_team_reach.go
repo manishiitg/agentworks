@@ -62,8 +62,8 @@ func crewTeamOwnerReach(t crewTeam, viewer string) bool {
 	return viewer != "" && viewer == t.OwnerID && ownerOfCrewProjectID(t.ProjectID) == t.OwnerID && crewTeamAccountActive(t.OwnerID)
 }
 
-// crewTeamRowAudience is who a registered agent row answers besides its own person: only_me while the Team is off,
-// otherwise its one sharing choice (#8197: only_me, chosen or whole_team).
+// crewTeamRowAudience is the row's Pair as shown (#8197: only_me, chosen or whole_team): only_me while the Team is
+// off. "Let the Team ask it" is shown apart (TeamTabAgent.Shared).
 func crewTeamRowAudience(t crewTeam, a crewTeamRegisteredAgent) string {
 	if !t.On {
 		return crewTeamAudienceOnlyMe
@@ -96,8 +96,8 @@ func crewTeamSourceRowAdmits(t crewTeam, viewer string, row crewTeamRegisteredAg
 }
 
 // crewTeamReachRow is the one per-row admission check (nonrecursive): the Team is open to the viewer, and the row is
-// someone else's, shared with the viewer (Whole Team or one of its chosen people, #8197), owned by a current active
-// member. Discovery and every send use it. A terminal row's
+// someone else's, askable by the viewer ("Let the Team ask it" on, or the viewer paired with it, #8197), owned by a
+// current active member. Discovery and every send use it. A terminal row's
 // transport check is applied separately: a changed binding refuses, while a valid disconnected stream is offline.
 func crewTeamReachRow(t crewTeam, viewer string, row crewTeamRegisteredAgent) bool {
 	if _, isProject := crewTeamMemberProjectID(row.OwnerID); isProject {
@@ -110,9 +110,9 @@ func crewTeamReachRow(t crewTeam, viewer string, row crewTeamRegisteredAgent) bo
 		}
 		// The project's own record decides (#4940, #6102): active Team membership (above) AND its rule.
 		row = t.withProjectRecord(row)
-		return row.sharedWith(viewer)
+		return row.askableBy(viewer)
 	}
-	return crewTeamReachOpen(t, viewer) && row.sharedWith(viewer) && row.OwnerID != "" && row.OwnerID != viewer && crewTeamMemberCurrent(t, row.OwnerID)
+	return crewTeamReachOpen(t, viewer) && row.askableBy(viewer) && row.OwnerID != "" && row.OwnerID != viewer && crewTeamMemberCurrent(t, row.OwnerID)
 }
 
 // crewTeamReachableIn is one Team's reachable agents for the viewer.
