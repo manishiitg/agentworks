@@ -11,7 +11,8 @@ import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AgentRowLine, agentRowThemeProps } from '../../components/workspace/SidebarAgentRowLine'
-import { linkedAgentProjects, teamRequest, teamFailure, type TeamTarget, type PairQueuedMessage } from './teamApi'
+import { workConversationKey } from '../../utils/workConversationKey'
+import { useTeamTab, linkedAgentProjects, teamRequest, teamFailure, type TeamTarget, type PairQueuedMessage } from './teamApi'
 import type { ProjectChatStatus } from './TerminalConversation'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
@@ -41,7 +42,7 @@ function sharedEvents(lines: Line[]): PollingEvent[] {
 }
 type Selection = { tab: string; title: string }
 type ReportRows = (connection: string | undefined, project: string, tabs: string[]) => void
-type Props = { reportRows?: ReportRows; project: string; connection?: string; label?: string; parentProject?: string }
+type Props = { pairedKeys?: ReadonlySet<string>; reportRows?: ReportRows; project: string; connection?: string; label?: string; parentProject?: string }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Could not open this agent. Try again.'
@@ -49,6 +50,12 @@ function errorText(error: unknown) {
 
 /** Use the linked server project, never the local Team ID, for list, read and send. */
 export function LinkedProjectAgents({ project, reportRows }: {project: string; reportRows?: ReportRows}) {
+  const team = useTeamTab(project, 'local').view
+  // The normal Team row owns pairing, presence and the open tab. The linked
+  // project can list that same chat, but not the similarly named Mac original.
+  const pairedKeys = useMemo(() => new Set((team?.agents || []).flatMap(row =>
+    !row.mine && row.chat_invited && row.online_project && row.watch_key ? [row.watch_key] : []
+  )), [team?.agents])
   const [targets, setTargets] = useState<Awaited<ReturnType<typeof linkedAgentProjects>>>([])
   useEffect(() => {
     let generation = 0
@@ -68,13 +75,13 @@ export function LinkedProjectAgents({ project, reportRows }: {project: string; r
     }
   }, [project])
   return <>{targets.map(({online, connection}) =>
-    <ProjectAgents reportRows={reportRows} key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} parentProject={project} />
+    <ProjectAgents pairedKeys={pairedKeys} reportRows={reportRows} key={connection + ':' + online.project_id} project={online.project_id} connection={connection} label={online.name} parentProject={project} />
   )}</>
 }
 
 // The project's Team agents (an online agent its owner or co-owner switched to Team): everyone in the project uses
 // it in its maker's own conversation (owner, 13 Dec, PLAT-746-2191). The server decides what is listed.
-export function ProjectAgents({ project, connection, label, reportRows, parentProject = project }: Props) {
+export function ProjectAgents({ project, connection, label, pairedKeys, reportRows, parentProject = project }: Props) {
   const [agents, setAgents] = useState<Record<string, string>>({})
   const [origins, setOrigins] = useState<Record<string, string>>({})
   const [mine, setMine] = useState<string[]>([])
@@ -116,17 +123,25 @@ export function ProjectAgents({ project, connection, label, reportRows, parentPr
       window.removeEventListener('focus', refresh)
     }
   }, [project, connection, local, label])
+  const tabs = useMemo(() => Object.keys(agents).filter(tab =>
+    mine.includes(tab) || !pairedKeys?.has(workConversationKey(project, tab))
+  ), [agents, mine, pairedKeys, project])
+  const merged = Object.keys(agents).length - tabs.length
+  useEffect(() => {
+    if (merged) console.info('[PROJECT_AGENT] event=paired_rows_merged', { project, count: merged })
+  }, [project, merged])
   useEffect(() => {
     if (!reportRows || local) return
-    reportRows(connection, project, Object.keys(agents))
+    reportRows(connection, project, tabs)
     return () => reportRows(connection, project, [])
-  }, [reportRows, local, connection, project, agents])
+  }, [reportRows, local, connection, project, tabs])
   // Your own Team agent is already in your agent list (it opens your normal chat with its controls); list only the
   // rest, as ordinary agent rows.
-  const others = Object.entries(agents).filter(([tab]) => !mine.includes(tab))
+  const others = tabs.filter(tab => !mine.includes(tab))
   if (local || !others.length) return null
   return <>
-    {others.map(([tab,title]) => {
+    {others.map(tab => {
+      const title = agents[tab]
       const active = shown?.kind === 'project' && shown.target.project === project && shown.target.connection === connection && shown.agent.id === tab
       return <div key={tab} {...agentRowThemeProps(null, active)} className="group relative rounded-md">
         <AgentRowLine agentId={tab} connection={connection} name={title} continuedFromMac={origins[tab]} place="server" placeLabel={label} inTeam={{on:true}} state={null} active={active} onClick={() => show(tab,title)} />

@@ -142,7 +142,9 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
     {/* Where it runs (owner, 15 Nov); external From Claude Code sessions keep an always-visible Claude mark (#8241). */}
-    <AgentPlaceMark place={place} label={placeLabel} space={space} />
+    {person && pairJoin && (place === 'server' || place === 'mac')
+      ? <span className="shrink-0 text-[10px] text-muted-foreground">{place === 'server' ? 'Online' : 'Mac'}</span>
+      : <AgentPlaceMark place={place} label={placeLabel} space={space} />}
     {isExternalClaudeCode && <CodingCliIcon provider="claude-code" label="From Claude Code (claude.ai)" className="inline-flex shrink-0 items-center" />}
     {app && <span role="img" aria-label={`Agent of the ${app} app`} title={`Agent of the ${app} app`} className="inline-flex shrink-0 text-muted-foreground/70"><LayoutGrid aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}

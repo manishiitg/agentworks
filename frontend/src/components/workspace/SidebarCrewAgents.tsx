@@ -338,7 +338,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         onOpen: () => { openTeammateAgent(projectId, targetKey, item.owner_id); closeDrawer() },
       }
     })
-  const pairedTeammates = [...teammates.filter(agent => Boolean(pairJoinFor(agent))), ...invitedSharedRows]
+  const pairedTeammates = [...teammates.filter(agent => Boolean(pairJoinFor(agent))), ...invitedSharedRows].map((agent): CrewAgentRow => {
+    const row = teamRowFor(agent)
+    if (row?.online_project) return { ...agent, place: 'server' }
+    return row?.place === 'mac' ? { ...agent, place: 'mac' } : agent
+  })
   const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForKey(agent.key)))
   const ungroupedPairTeammates = pairedTeammates.filter(agent => !groupOf(agent))
   const topDragKey = (agent: CrewAgentRow) => agent.actions?.orderKey || (agent.ownerId ? agent.key : undefined)
@@ -902,8 +906,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   </div>
 
   function closedRow(agent: CrewClosedAgent) {
+    const peer = agent.owner ? teamAgentFor(team?.agents, agent.key) : undefined
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine agentId={agent.key} projectId={projectId} connection={connectionId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} connection={connectionId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }
