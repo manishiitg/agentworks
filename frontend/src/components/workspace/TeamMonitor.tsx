@@ -119,10 +119,10 @@ export function openCrewTeam(connectionId: string, crewId: string) {
   openCrewAccess(crewId, '', 'team', 'agents')
 }
 
-// Open overview: opens the Company page's Teams tab (owner, 6 Dec: one shared Teams overview in Company).
+// Open overview: opens Organization › Teams on its Overview (owner, 6 Dec: one shared Teams overview; 15 Dec, #8127).
 export const openTeamsOverview=()=>{
   useAppStore.getState().setAdminPage(null)
-  useCompanyPageStore.getState().show('teams')
+  useCompanyPageStore.getState().show('teams','overview')
 }
 
 /** The header's Team (owner, 12 Nov, mockup "Monitor with Team" v4): the faces of teammates across every Crew, a
@@ -391,7 +391,7 @@ export function TeamMonitor() {
  // A live reload can keep a list fetched before company existed; skip it instead of crashing the app.
  const companySources=sources.filter(source=>source.company?.length)
  const hasCompany=sources.some(source=>source.hasCompany||source.company?.length)
- const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(hasCompany?[['company','Organization'] as ['company',string]]:[])]
+ const views:['team'|'person'|'company',string][]=[['team','By project'],['person','By person'],...(hasCompany?[['company','Organization'] as ['company',string]]:[])]
  const companyView=companySources.map(source=><div key={`company:${source.connectionId}`} className="min-w-0">
    {companySources.length>1&&source.network&&<h4 className={`${section} border-t border-border`}>{source.network}</h4>}
    {source.company.map(p=>{const key=`company:${source.connectionId}:${p.user_id}`,expanded=openPerson===key,projects=p.projects||[],agents=p.agents||[],more=projects.length+agents.length>0
