@@ -15,7 +15,7 @@ const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-tog
 const needsPurpose = (row: TeamPanelAgent) => row.mine && row.in_team !== false && !row.purpose?.trim()
 
 /** Top card (approved mockup, #8179): the teammates' agents you can message, until you dismiss it. Got it is remembered
- *  on this device; a new Shared agent brings the card back. One row per agent with the purpose it filled (owner, 15 Dec);
+ *  on this device; a new Shared agent brings the card back. One row per agent, "<agent> · <who shared it>", with its purpose underneath (owner, 15 Dec);
  *  clicking a row opens it. */
 function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; scope?: string; onAsk:(row:TeamPanelAgent)=>void }) {
  const rows=agents.filter(row=>!row.mine&&row.can_message&&!row.worker)
@@ -29,7 +29,7 @@ function MeetSharedAgents({ agents, scope, onAsk }: { agents: TeamPanelAgent[]; 
   <p className="mt-0.5 text-muted-foreground">Message any of them.</p>
   <ul className="mt-1 space-y-0.5">{rows.map(row=><li key={row.id}>
    <button type="button" onClick={()=>onAsk(row)} className="block w-full min-w-0 rounded-md px-1.5 py-1 text-left hover:bg-background/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    <span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate font-medium text-foreground">{row.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">{row.person}</span></span>
+    <span className="flex min-w-0 items-baseline gap-1"><span className="truncate font-medium text-foreground">{row.name}</span><span className="shrink-0 text-muted-foreground">· {row.person||'a teammate'}</span></span>
     {row.purpose?.trim()&&<span className="block truncate text-[11px] text-muted-foreground">{row.purpose.trim()}</span>}
    </button>
   </li>)}</ul>
