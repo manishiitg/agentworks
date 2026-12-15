@@ -409,7 +409,12 @@ it('lists a paired teammate chat once when the Team also lists it as shared', as
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
   expect(host.textContent?.split('native agents').length).toBe(2)
- } finally { f.extra = []; f.team = {}; f.teamAgentsByKey = {}; await act(async () => root.unmount()) }
+  // #8384: after switching projects the tab is closed, but the Pair is still live.
+  f.extra = []
+  f.closedExtra = [{ key: 'crew:team:m', owner: 'Maya', name: 'native agents', open: f.open }]
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
+  expect(host.textContent?.split('native agents').length).toBe(2)
+ } finally { f.closedExtra = []; f.extra = []; f.team = {}; f.teamAgentsByKey = {}; await act(async () => root.unmount()) }
 })
 
 // #3504: the person moves a fork out from under its agent from its menu or by dragging it out; a note offers putting it

@@ -55,11 +55,17 @@ function MeetSharedAgents({ agents, scope, storageKey, onAsk, faceOf, connection
  }
  return <div role="note" className="rounded-lg border border-primary/40 bg-primary/5 px-2.5 py-2">
   <p className="font-semibold text-foreground">Shared with you</p>
-  <p className="mt-0.5 text-muted-foreground">Open one to work in its chat, or ask it from yours.</p>
+
   {/* Pointing at a row opens its agent card at once, as in the People list (owner, 15 Dec 13:33). */}
   <ul className="mt-1 space-y-0.5">{rows.map(row=><li key={row.id}><AgentCardOnHover card={{name:row.name,owner:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context}}>
    <button type="button" onClick={()=>onAsk(row)} className="block w-full min-w-0 rounded-md px-1.5 py-1 text-left hover:bg-background/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate font-medium text-foreground">{row.name}</span><span title={row.person||'a teammate'} className="shrink-0"><Avatar {...faceOf(row.person_id)} name={row.person||'a teammate'} connection={connection} className="h-4 w-4 rounded-full text-[8px]"/></span></span>
+    <span className="block text-[11px] text-muted-foreground">
+      {row.online_project || row.place === 'server' ? 'Online · ' : ''}
+      {row.chat_invited || row.can_pair_write
+        ? row.audience === 'whole_team' ? 'Paired with whole Team' : 'Paired with you'
+        : 'Shared with Team'}
+    </span>
     {row.purpose?.trim()&&<span className="block truncate text-[11px] text-muted-foreground">{row.purpose.trim()}</span>}
    </button>
   </AgentCardOnHover></li>)}</ul>
