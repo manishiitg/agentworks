@@ -1018,6 +1018,15 @@ test('#8241 claude.ai link: a reply\'s next card mirrors as a plain question, no
   const card = 'Done.\n\n```next\n{"summary":"s","question":"What next?","options":["Check logs",{"goal":"g","label":"Restart"}]}\n```\n';
   assert.equal(reply(card), 'Done.\n\n**What next?**\n- Check logs\n- Restart');
   assert.equal(reply('Done.\n\n```next\nnot json\n```'), 'Done.');
+  // Live 15 Dec: a reply interrupted inside its card mirrored `{"summary":"Six ways…` as raw text.
+  assert.equal(reply('Done.\n\n```next\n{"summary":"Six ways to build'), 'Done.');
+});
+
+test('#8241 claude.ai link: teammate and agent messages mirror as sender + text, not prompt framing', () => {
+  const { sanitizeClaudeAIUserText } = require('./claude_sdk_bridge.cjs');
+  assert.equal(sanitizeClaudeAIUserText('[Teammate message from teammate1 in your shared chat — reply directly in this chat]\n\ntesting pairing\n\n⚙️ Chat settings: x'), '**teammate1:** testing pairing');
+  assert.equal(sanitizeClaudeAIUserText('[teammate@example.com is asking, not user.]\nlimits\n\n[You are an agent.]\n\n<<<BEGIN>>>\nConfirm the list\n<<<END>>>\n\n⚙️ Turn context: now'), '**teammate@example.com:** Confirm the list');
+  assert.equal(sanitizeClaudeAIUserText('[Agent message from onboarding. Reply address: inbox-1; message: msg-1. Reply with the messages tool (inbox above).]\n\nPR merged.'), '**Message from agent onboarding:** PR merged.');
 });
 
 test('#8241 claude.ai link: pre-spawn queue preserves system/init and state, and fills effort + permission_mode', async () => {
