@@ -13,7 +13,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-var dashboardActions = map[string]string{"publish_dashboard_online": "publish_online", "upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "list_dashboard_videos": "videos", "list_artifact_comments": "comments", "answer_artifact_comment": "answer_comment", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
+var dashboardActions = map[string]string{"link_dashboard_app": "link_app", "publish_dashboard_online": "publish_online", "upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "list_dashboard_videos": "videos", "list_artifact_comments": "comments", "answer_artifact_comment": "answer_comment", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
 
 func isDashboardTool(name string) bool { return dashboardActions[name] != "" }
 func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) {
@@ -137,6 +137,17 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		answerProps[key] = value
 	}
 	add("answer_artifact_comment", "Answer one comment on an Artifact after changing the page (update first). The answer shows under the comment on the page; people resolve comments, you don't.", true, false, answerProps, "dashboard_id", "comment_id", "text")
+	add("link_dashboard_app", "Connect an app to what it uses, so the left menu shows them together as the app's group: its workflows, agents, schedules, tables, files and functions. Pass IDs or names to add in workflows, linked_agents, timers, tables, assets and linked_functions, and IDs or names to remove in unlink; every other link stays. A workflow's own schedules come with it. Call with only dashboard_id to see what is linked and what can be. Local apps only.", true, false, map[string]any{
+		"crew_id":          externalString("Local project ID."),
+		"dashboard_id":     externalString("App ID from the dashboard list."),
+		"workflows":        map[string]any{"type": "array", "items": externalString("Workflow ID or name to link.")},
+		"linked_agents":    map[string]any{"type": "array", "items": externalString("Agent tab ID or name to link.")},
+		"timers":           map[string]any{"type": "array", "items": externalString("Schedule ID or name to link.")},
+		"tables":           map[string]any{"type": "array", "items": externalString("Project database table to link.")},
+		"assets":           map[string]any{"type": "array", "items": externalString("Referenced file to link.")},
+		"linked_functions": map[string]any{"type": "array", "items": externalString("Project function name to link.")},
+		"unlink":           map[string]any{"type": "array", "items": externalString("ID or name of a linked item to remove.")},
+	}, "dashboard_id")
 	add("publish_dashboard_online", "Publish a local app to its Team project or linked personal dev box. Review with selected tables to inspect first-publish rows locally. Pass the returned review_key only after reviewing those rows and audience. Use links locally for available IDs; save_links replaces all links with selected arrays and revision. Review first without online_project to list destinations, then with it for revisions, audience, tables, workflows, agents and schedules. Publish only the reviewed selections. Existing online data stays in place. Never infer permission to move unrelated data or jobs.", true, false, map[string]any{
 		"crew_id":            externalString("Local project ID."),
 		"dashboard_id":       externalString("App ID, or workflow:<workflow ID> to transfer one Python workflow without a dashboard. Review, then publish with reviewed revision and review_key and selected workflow timers only. A destination agent checks setup."),

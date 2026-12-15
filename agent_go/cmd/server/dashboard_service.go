@@ -126,7 +126,7 @@ func dashboardScopeAllowed(claims *UserClaims, action string) bool {
 	if claims == nil || userAccessForClaims(claims).Disabled {
 		return false
 	}
-	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || action == "publish_online" || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !userAccessForClaims(claims).CanEdit {
+	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || action == "publish_online" || action == "link_app" || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !userAccessForClaims(claims).CanEdit {
 		return false
 	}
 	if claims.AccessToken == nil {
@@ -135,7 +135,7 @@ func dashboardScopeAllowed(claims *UserClaims, action string) bool {
 	if !claims.AccessToken.Allows("dashboards:read") {
 		return false
 	}
-	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || action == "publish_online" || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !dashboardAuthoringAllowed(claims, nil) {
+	if (dashboardMutation(action) || action == "share" || action == dashboardTeamAction || action == "publish_online" || action == "link_app" || dashboardOwnersWrite(action) || dashboardExportAction(action)) && !dashboardAuthoringAllowed(claims, nil) {
 		return false
 	}
 	if (action == "preview" || dashboardExportAction(action)) && !claims.AccessToken.Allows("runs:execute") {
@@ -586,6 +586,10 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		if len(parts) > 2 {
 			args.Revision = parts[1]
 		}
+	}
+	if args.Action == "link_app" {
+		api.linkAppCall(w, r, claims, target, args.ID, args.appPublishOptions)
+		return
 	}
 	if args.Action == "publish_online" {
 		api.appPublishCall(w, r, claims, target, args.ID, args.Mode, args.Revision, args.Expected, args.appPublishOptions, false)

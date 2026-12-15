@@ -200,6 +200,7 @@ chat:
       - delete_dashboard
       - undelete_dashboard
       - share_dashboard_with_team
+      - link_dashboard_app
       - publish_dashboard_online
       - restore_dashboard
       - get_dashboard_link
@@ -354,6 +355,7 @@ chat:
       - delete_dashboard
       - undelete_dashboard
       - share_dashboard_with_team
+      - link_dashboard_app
       - publish_dashboard_online
       - restore_dashboard
       - get_dashboard_link
