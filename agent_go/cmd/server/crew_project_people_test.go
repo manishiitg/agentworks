@@ -200,6 +200,33 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	if got := worksOn("bob"); len(got) != 1 || got[0].ID != project || got[0].Name == "" || !got[0].CanOpen {
 		t.Fatalf("the Team's projects for a member = %+v, want the linked project, openable", got)
 	}
+	// Phase 3, "catch me up on Engineering" in chat: the digest covers only the Team's projects the caller works in,
+	// never another Team's project they aren't in; someone not in the Team gets a plain refusal, not a digest.
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "other-12345678", OwnerID: "owner", Shared: true, ProjectID: "other-proj"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeam(crewTeam{ProjectID: "other-proj", Name: "other-proj", OwnerID: "owner", On: true, People: []crewTeamPerson{}}); err != nil {
+		t.Fatal(err)
+	}
+	qa, refusal := api.companyTeamsDo(owner, "create", "", "QA", "")
+	if refusal != nil || qa.Team == nil {
+		t.Fatalf("create QA: %+v", refusal)
+	}
+	if code := companyTeamLink(t, api, "other-proj", qa.Team.ID, apicontract.CrewPeopleMoveTeamAdd); code != http.StatusOK {
+		t.Fatalf("team_add QA: %d", code)
+	}
+	catchUp := func(viewer string) (companyTeamCatchUpReply, *companyTeamsRefusal) {
+		t.Helper()
+		out, refusal := api.companyTeamsTool(context.Background(), &UserClaims{UserID: viewer, Username: viewer}, "company_team_catch_up", map[string]any{"team": "engineering", "period": "week"})
+		digest, _ := out.(companyTeamCatchUpReply)
+		return digest, refusal
+	}
+	if digest, refusal := catchUp("bob"); refusal != nil || digest.Team != "Engineering" || digest.Total != 1 || len(digest.Projects) != 1 || digest.Projects[0].Project != worksOn("bob")[0].Name {
+		t.Fatalf("a member's catch up on Engineering = %+v (refusal %+v), want only the Team's own project", digest, refusal)
+	}
+	if _, refusal := catchUp("ada"); refusal == nil || refusal.code != "not_in_team" {
+		t.Fatalf("catch up for someone not in the Team: %+v, want the not_in_team refusal", refusal)
+	}
 	for _, person := range []string{"bob", "cara"} {
 		if _, refusal := api.companyTeamsDo(owner, "remove_person", team, "", person); refusal != nil {
 			t.Fatalf("remove %s: %+v", person, refusal)
@@ -256,6 +283,9 @@ func TestCompanyTeamsRefusedWhileTheFlagIsOff(t *testing.T) {
 	}
 	if _, refusal := api.companyTeamsDo(owner, "create", "", "QA", ""); refusal == nil || refusal.code != "feature_off" {
 		t.Fatalf("create with the flag off: %+v", refusal)
+	}
+	if _, refusal := api.companyTeamsTool(context.Background(), owner, "company_team_catch_up", map[string]any{"team": "Engineering"}); refusal == nil || refusal.code != "feature_off" {
+		t.Fatalf("catch up with the flag off: %+v", refusal)
 	}
 	if code := companyTeamLink(t, api, project, created.Team.ID, apicontract.CrewPeopleMoveTeamRemove); code != http.StatusNotFound {
 		t.Fatalf("team_remove with the flag off: %d", code)
