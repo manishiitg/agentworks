@@ -5,8 +5,10 @@ machine (a second account on the same throwaway runner, installed by the app's o
 online (a company server on the runner, run from the same build). Most bugs in machine chats were actions only ever
 tried on a local chat; this runs the same list of checks on all three.
 
-Then sharing: Anna, who uses the app, shares each chat with the Team; Ben, a different person signed in to the website
-in Chrome, sees it, reads it, asks it and is refused, as the choice says. Ben also has his own app, with its own home
+Then sharing: Anna uses the app; Ben is a different person signed in to the website in Chrome. Test neither,
+Share only (ask without history), both, Pairing only (read and write), then removal of access and a chosen-person pair.
+Check that the recipient sees one row, that a linked chat keeps its position after a drag and reload, and that an
+archived online chat leaves the active roster but stays recoverable. Ben also has his own app, with its own home
 folder, where he accepts the invitation and forks Anna's chats. The people and their passwords are made up on the
 runner.
 

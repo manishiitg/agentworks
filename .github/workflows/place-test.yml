@@ -25,7 +25,8 @@ on:
       - '.github/workflows/place-test.yml'
 concurrency:
   group: place-test-${{ github.ref }}
-  cancel-in-progress: true
+  # Finish the current two-account run. During busy periods only the latest pending push needs a turn.
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:

@@ -317,6 +317,7 @@ if (ready) {
   const context = { page, places, shot, log, file: name => path.join(out, 'screenshots', name), projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben), page: ben, app: bensPage } }
   for (const [index, check] of [...checks, ...sharing].entries()) {
     for (const place of places) {
+      if (check.only && check.only !== place.id) continue
       const name = `${String(index + 1).padStart(2, '0')}-${place.id}`
       try {
         await check.run(context, place)
