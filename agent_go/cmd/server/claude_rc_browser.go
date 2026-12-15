@@ -410,7 +410,15 @@ func (s *rcBrowserSession) EnsureStarted(ctx context.Context) error {
 		_ = os.RemoveAll(dir)
 		return err
 	}
-	cmd := exec.Command(runtimeBin, scriptPath)
+	args := []string{scriptPath}
+	// The SDK's own debug trail for this claude.ai session goes to a private file beside the link state, not the
+	// server log: it can hold message text (#8241).
+	if state := claudeAILinkStatePath("rc-" + s.claudeSessionID); state != "" {
+		debugFile := strings.TrimSuffix(state, ".json") + ".debug.log"
+		args = append(args, "--debug-file="+debugFile)
+		log.Printf("[CREW_TEAM] event=rc_debug_log session=%s file=%s", s.claudeSessionID, filepath.Base(debugFile))
+	}
+	cmd := exec.Command(runtimeBin, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		_ = os.RemoveAll(dir)

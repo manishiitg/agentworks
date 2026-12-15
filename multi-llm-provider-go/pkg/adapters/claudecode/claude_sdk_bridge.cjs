@@ -678,7 +678,11 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = 
     }
     try {
       // Only what the helper needs: never the chat's secrets or other environment values.
-      child = spawnHelper(bunPath, [join(__dirname, 'claude_ai_link.mjs')], { stdio: ['pipe', 'pipe', 'ignore'],
+      // The SDK's own debug trail (every claude.ai control request and its answer, including ones it handles itself)
+      // goes to a private file beside the link state, not the server log: it can hold message text (#8241).
+      const debugFile = statePath ? statePath.replace(/\.json$/, '') + '.debug.log' : '';
+      if (debugFile) log('debug_log', { file: debugFile.split('/').pop() });
+      child = spawnHelper(bunPath, [join(__dirname, 'claude_ai_link.mjs'), ...(debugFile ? [`--debug-file=${debugFile}`] : [])], { stdio: ['pipe', 'pipe', 'ignore'],
         env: { PATH: env.PATH || '', HOME: env.HOME || '', TMPDIR: env.TMPDIR || '' } });
     } catch (error) { stopped = true; preStartQueue.length = 0; return void off('helper_spawn'); }
     child.on('error', () => { if (!stopped) { stopped = true; log('helper_exit', { reason: 'spawn_error' }); } });
