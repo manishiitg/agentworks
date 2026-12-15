@@ -76,8 +76,9 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 func crewTeamNewAgentInTeam(t crewTeam, person string, choice *bool) bool {
 	// Every new chat starts Only me (#8197, owner 15 Dec): app, Claude Code, Codex, on a Mac or online. Its person
 	// shares it with chosen people or the whole Team from its box or its chat.
+	// A Mac's own "new chats join the Team" default (older apps report it true) is not a choice here.
 	if agentSharingOn() {
-		return choice != nil && *choice
+		return false
 	}
 	online := func(project, maker string) bool {
 		if choice != nil && !*choice {

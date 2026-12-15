@@ -119,7 +119,10 @@ func personMacTabs(ctx context.Context, person, project string) []crewMacTeamTab
 	out := slices.Clone(tabs)
 	for i := range out {
 		out[i].OnlyMe = !team.agentInTeam(person, out[i].Tab) && !team.hasActivePairForOwnerTab(person, out[i].Tab, time.Now().UTC())
-		if _, known := team.registeredAgent(person, out[i].Tab); !known && out[i].InitialInTeam != nil {
+		// An agent the Team has not saved yet is Only me (#8197), whatever the Mac's join default says.
+		if _, known := team.registeredAgent(person, out[i].Tab); !known && agentSharingOn() {
+			out[i].OnlyMe = true
+		} else if !known && out[i].InitialInTeam != nil {
 			out[i].OnlyMe = !*out[i].InitialInTeam
 		}
 	}
