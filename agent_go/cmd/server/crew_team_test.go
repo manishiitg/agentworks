@@ -41,6 +41,9 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	crewTeamTestDocs(t, "team-test", "team-test") // the member's server copy lives in the Crew's folder
+	// Team addresses resolve through the product conversation registry, which is read over the workspace API (#4592).
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"member","username":"member","can_create":true,"products":["work"]},{"id":"teammate","username":"teammate","can_create":true,"products":["work"]},{"id":"outsider","username":"outsider","can_create":true,"products":["work"]}]}`)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "team-test", OwnerID: "owner", ProjectID: "team-test"}); err != nil {
 		t.Fatal(err)
@@ -75,11 +78,12 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 	if w.Code != 200 || crewTeamMember("team-test", "member") || call("member", "GET", base+"/files", "", "").Code != 403 {
 		t.Fatalf("a roster saved with Team off must not let its people in: %d %s", w.Code, w.Body.String())
 	}
-	// A plain refusal must not reveal the owner or whether this private Crew exists.
+	// A plain refusal must not reveal the owner. A project with no owner at all was deleted and says so (#6813), so a
+	// member's computer drops its Team.
 	former := call("member", "GET", base, "", "")
 	unknown := call("outsider", "GET", "/api/crew-teams/missing", "", "")
-	if former.Code != 403 || unknown.Code != 403 || former.Body.String() != unknown.Body.String() {
-		t.Fatal("lost-access refusal discloses a private Team's state")
+	if former.Code != 403 || strings.Contains(former.Body.String(), "owner\"") || unknown.Code != 404 || !strings.Contains(unknown.Body.String(), crewTeamProjectDeleted) {
+		t.Fatalf("lost-access refusal: former=%d %s unknown=%d %s", former.Code, former.Body.String(), unknown.Code, unknown.Body.String())
 	}
 	config := `{"name":"Example","on":true,"people":[{"user_id":"member"},{"user_id":"teammate"}],"folder":{"folders":[{"path":"team"}]}}`
 	w = call("owner", "PUT", base, config, "")
@@ -122,14 +126,11 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 		}
 		memberCtx := internalBotRequestContext(t.Context(), "member")
 		target := triggerTarget{Kind: triggerCallerCrew, CrewID: "team-test", CrewProfile: crewProfileID, CrewOwner: "owner", Path: crewProjectRootByID("team-test")}
-		resolvedTarget, targetErr := api.resolveAgentChatTarget(memberCtx, target, directory.People[0].Agents[0].ID)
-		if targetErr != nil || resolvedTarget.TeamAgentID != directory.People[0].Agents[0].ID || resolvedTarget.CrewOwner != "owner" {
-			t.Fatalf("Team directory ID did not resolve its actual owner: %+v %v", resolvedTarget, targetErr)
-		}
+		// Team IDs resolve through resolveTeamMessageEndpoint below, not the chat target (15097707cf).
 		if _, err := api.resolveAgentChatTarget(memberCtx, target, macSharedAgentChatKey("team-test", "team01")); err == nil {
 			t.Fatal("retired native Team address bypassed ID resolution")
 		}
-		endpoint := agentMessageEndpoint{ID: "team-test", UserID: "owner", TeamAgentID: directory.People[0].Agents[0].ID, ChatKey: "stale-key"}
+		endpoint := agentMessageEndpoint{ID: "team-test", UserID: "owner", TeamAgentID: directory.People[0].Agents[0].ID, ChatKey: macSharedAgentChatKey("team-test", "team01")}
 		endpoint.Kind, endpoint.Profile, endpoint.Session = triggerCallerCrew, crewProfileID, "old-session"
 		currentCaller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: "team-test", ProfileID: crewProfileID}, Chat: &codeChat{Key: macSharedAgentChatKey("team-test", "team01"), SessionID: "new-session"}}
 		if !messageEndpointMatches(endpoint, "owner", currentCaller) || messageEndpointMatches(endpoint, "member", currentCaller) {
@@ -138,6 +139,12 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 		resolved, route, err := resolveTeamMessageEndpoint(t.Context(), endpoint, "member")
 		if err != nil || route != "owner_mac" || resolved.ChatKey != macSharedAgentChatKey("team-test", "team01") {
 			t.Fatalf("shared ID did not resolve to its owner's Mac: %+v %s %v", resolved, route, err)
+		}
+		// A Team ID whose saved chat was rebound elsewhere is refused, not quietly redirected (15097707cf).
+		rebound := endpoint
+		rebound.ChatKey = "stale-key"
+		if _, _, err := resolveTeamMessageEndpoint(t.Context(), rebound, "member"); err == nil {
+			t.Fatal("a rebound Team binding resolved")
 		}
 		if _, _, err := resolveTeamMessageEndpoint(t.Context(), endpoint, "outsider"); err == nil {
 			t.Fatal("Team ID granted an outsider access")
@@ -231,9 +238,8 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 	if w = call("owner", "PUT", base, config, ""); w.Code != 200 {
 		t.Fatalf("owner reset folder selection: %d %s", w.Code, w.Body.String())
 	}
-	// Owner, 6 Nov: no "Share all my agents" ("*" names none of anyone's agents), and each person keeps at least one
-	// agent shared: turning off their last shared one (here the member's Main) is refused and nothing is saved.
-	// The guard applies to an actual discovered agent, not an invented Main alias.
+	// Owner, 6 Nov: no "Share all my agents" ("*" names none of anyone's agents). Since agents start Private (12 Dec)
+	// a person may make their last shared agent private too, and only their own agent changes.
 	workspaceServer, _ := newFakeWorkspaceServer(t)
 	t.Setenv("WORKSPACE_API_URL", workspaceServer.URL)
 	memberMain := crewOwnerDefaultChatKey("team-test", "member")
@@ -250,11 +256,14 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 	if w = call("member", "POST", base+"/agent-visibility", `{"agent_key":"*","in_team":false}`, ""); w.Code < 400 {
 		t.Fatalf("member's all-agents choice was accepted: %d %s", w.Code, w.Body.String())
 	}
-	if w = call("member", "POST", base+"/agent-visibility", `{"agent_key":"main","in_team":false}`, ""); w.Code != 400 || !strings.Contains(w.Body.String(), "at least one agent shared") {
-		t.Fatalf("member's last shared agent went Only me: %d %s", w.Code, w.Body.String())
+	if w = call("member", "POST", base+"/agent-visibility", `{"agent_key":"main","in_team":false}`, ""); w.Code != 200 {
+		t.Fatalf("member's own agent did not go private: %d %s", w.Code, w.Body.String())
 	}
-	if saved := mustReadCrewTeam(t, "team-test"); !saved.agentInTeam("owner", "team01") || !saved.agentInTeam("member", macDefaultTab) {
-		t.Fatalf("refused choices changed the record: %+v", saved.Agents)
+	if saved := mustReadCrewTeam(t, "team-test"); !saved.agentInTeam("owner", "team01") || saved.agentInTeam("member", macDefaultTab) {
+		t.Fatalf("a private choice changed another person's agent, or was not saved: %+v", saved.Agents)
+	}
+	if w = call("member", "POST", base+"/agent-visibility", `{"agent_key":"main","in_team":true}`, ""); w.Code != 200 {
+		t.Fatalf("member's own agent did not go back to the Team: %d %s", w.Code, w.Body.String())
 	}
 	if w = call("owner", "POST", base+"/leave", `{}`, ""); w.Code != 403 || !crewTeamMember("team-test", "owner") {
 		t.Fatalf("the owner left their own Team: %d", w.Code)
