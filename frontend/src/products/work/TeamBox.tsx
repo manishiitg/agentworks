@@ -6,6 +6,7 @@ import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
+import { AgentCardPreview } from './AgentCardPreview'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { openCrewAccess } from './MacSharedAgents'
 import { useChatPresence } from './useChatPresence'
@@ -45,7 +46,6 @@ function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
 }) {
   const questions = lines.questions.map(q => q.trim()).filter(Boolean)
   return <div className="text-xs">
-    {questions.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-4">{questions.map(question => <li key={question}>{question}</li>)}</ul>}
     {/* Only these questions (owner, 15 Dec 09:54): the server refuses others' free text when it is on. */}
     {(questions.length > 0 || questionsOnly) && <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy} onClick={() => rules({ questions_only: !questionsOnly })}
       className="mt-2 flex items-center gap-2 text-left disabled:opacity-50">
@@ -54,7 +54,6 @@ function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules }: {
       </span>
       <span>Only these questions</span>
     </button>}
-    <CardText label="When others ask" value={lines.when_others_ask} />
     {whenAsks.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
   </div>
 }
@@ -99,6 +98,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const [cardRead, setCardRead] = useState(false)
   // The card as last drafted or edited here; until then the server's saved one (#8197).
   const [lines, setLines] = useState<AgentCard>()
+  const [preview, setPreview] = useState(false)
   const [drafting, setDrafting] = useState(false)
   const [cardNote, setCardNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -144,7 +144,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
-  useEffect(() => { setLines(undefined); setCardNote('') }, [agentKey])
+  useEffect(() => { setLines(undefined); setCardNote(''); setPreview(false) }, [agentKey])
   useEffect(() => {
     setCardRead(false)
     if (!open || !target || !mine || !agentKey) return
@@ -157,6 +157,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     return () => { active = false }
   }, [open, target, mine, agentKey, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
+  useEffect(() => { if (open !== 'team') setPreview(false) }, [open])
   useEffect(() => { if (!open) { setPage('menu'); setError(''); setPicking(false) } }, [open])
 
   // The panel opens across the full width of the chat area (#8285), under the header row the chips sit in.
@@ -251,7 +252,9 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const share = async (on: boolean) => {
     if (busy) return
     const saved = await save({ share: on })
-    if (!saved || !on) return
+    if (!saved) return
+    setPreview(on)
+    if (!on) return
     if (saved.draft_card) void draft('shared')
     else void cardCall({ notice: 'shared' })
   }
@@ -343,26 +346,41 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       {answersFrom}
     </div>
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
-    {sharedNow && <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-3">
-      {shownLines.purpose.trim() && <span className="font-medium">{shownLines.purpose.trim()}</span>}
-      <button type="button" disabled={busy || drafting} onClick={() => void draft()} className="font-medium text-primary hover:underline disabled:opacity-60">
-        {drafting ? 'Updating…' : shownLines.purpose.trim() ? 'Update with AI' : 'Fill with AI'}
-      </button>
-      {cardNote && <p role="status" className="w-full text-muted-foreground">{cardNote}</p>}
+    {sharedNow && <div className="mt-3 rounded-lg border border-border bg-muted/20 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" aria-expanded={preview} onClick={() => setPreview(value => !value)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium hover:text-primary">
+          <ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${preview ? '' : '-rotate-90'}`} />
+          <span>{preview ? 'Agent card' : shownLines.purpose.trim() || 'Agent card'}</span>
+        </button>
+        {questionsOnly && <span className="text-muted-foreground">Only listed questions</span>}
+        <button type="button" disabled={busy || drafting} onClick={() => { setPreview(true); void draft() }}
+          className="font-medium text-primary hover:underline disabled:opacity-60">
+          {drafting ? 'Updating…' : shownLines.purpose.trim() ? 'Update with AI' : 'Fill with AI'}
+        </button>
+      </div>
+      {cardNote && <p role="status" className="mt-1 text-muted-foreground">{cardNote}</p>}
+      {preview && <div className="mt-2 border-t border-border pt-2">
+        {drafting && !shownLines.purpose.trim()
+          ? <p role="status" className="text-muted-foreground">Writing the agent card…</p>
+          : <AgentCardPreview teammate card={{
+            name: agent?.name || 'Agent', purpose: shownLines.purpose, examples: shownLines.questions,
+            limits: shownLines.when_others_ask, features: agent?.features,
+            responsibilities: agent?.responsibilities, workContext: agent?.work_context,
+          }} />}
+        <QuestionRules lines={shownLines} busy={busy || drafting} questionsOnly={questionsOnly}
+          whenAsks={agent?.when_asks || []} rules={body => void save(body)} />
+        {functions.length > 0 && <div>
+          <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
+          {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
+            <span className="truncate font-medium">{fn.name}</span>
+            {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
+          </div>)}
+        </div>}
+      </div>}
     </div>}
     <details className="mt-2">
-      <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
-        Details{sharedNow && questionsOnly && <span className="ml-2 font-medium text-foreground">Only listed questions</span>}
-      </summary>
-      {sharedNow && <QuestionRules lines={shownLines} busy={busy || drafting} questionsOnly={questionsOnly}
-        whenAsks={agent?.when_asks || []} rules={body => void save(body)} />}
-      {sharedNow && functions.length > 0 && <div>
-        <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
-        {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
-          <span className="truncate font-medium">{fn.name}</span>
-          {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
-        </div>)}
-      </div>}
+      <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">Details</summary>
       <p className="mt-2 text-muted-foreground">{online ? 'The server answers even when your Mac is off.'
         : 'This agent uses your logins while your Mac is on.'} {continueOnline && !online
           ? 'Review the chat, files and logins before moving online.' : 'Usage counts toward the person asking.'}</p>
