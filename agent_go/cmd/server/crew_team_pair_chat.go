@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -197,6 +198,9 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		reason := "only_me"
 		if shared.audience() == crewTeamAudienceChosen {
 			reason = "not_chosen"
+		} else if shared.Shared {
+			// Let the Team ask it: askers never type, Stop or approve in its chat (#8241, D4).
+			reason = "share_only"
 		}
 		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=refused reason=%s", project, a.ID, logUsernameForUserID(caller), shared.audience(), reason)
 		return crewPairAdmitted{}, http.StatusForbidden, "not_shared", a.Name + " isn't shared with you. Ask " + ownerName + " to add you."
@@ -285,18 +289,11 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments))
 
 	if admitted.agent.Place == "mac" {
-		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
-		if sock == nil {
-			externalError(w, http.StatusServiceUnavailable, "mac_offline", admitted.ownerName+"'s Mac is offline. You can read the saved copy or use Quick answer; messaging here resumes when "+admitted.ownerName+"'s Mac is back online.")
-			return
-		}
 		tab := admitted.agent.Tab
 		if tab == macDefaultTab {
 			tab = ""
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
-		defer cancel()
-		res, _, err := sock.command(ctx, project, crewChatCall{
+		call := crewChatCall{
 			ID:                  uuid.NewString(),
 			Operation:           "pair_send",
 			Tab:                 tab,
@@ -309,7 +306,27 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 			RequestedSkillID:    skillID,
 			WorkflowContextRefs: refs,
 			AgentContextRefs:    agentRefs,
-		})
+		}
+		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
+		if sock == nil {
+			// The Mac is off: the message waits on the server and goes in when it is back (#8241, D1).
+			if err := holdCrewPairSend(project, admitted, call); err != nil {
+				if errors.Is(err, errCrewMacHeldFull) {
+					externalError(w, http.StatusTooManyRequests, "too_many_waiting", "Too many of your messages are already waiting for "+admitted.ownerName+"'s Mac. Send more when it is back.")
+					return
+				}
+				externalError(w, http.StatusServiceUnavailable, "not_saved", "Your message could not be saved. Please try again.")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"queued": true, "submission_id": submissionID,
+				"notice": admitted.ownerName + "'s Mac is off. Your message goes in when it's back."})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+		defer cancel()
+		res, _, err := sock.command(ctx, project, call)
 		if err != nil {
 			externalError(w, http.StatusGatewayTimeout, "mac_timeout", admitted.ownerName+"'s Mac did not respond. Check the chat before sending again.")
 			return
@@ -558,7 +575,8 @@ func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.
 	if admitted.agent.Place == "mac" {
 		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
 		if sock == nil {
-			externalJSON(w, map[string]any{"messages": []crewPairQueuedRow{}})
+			// The Mac is off: the Pair messages waiting for it (#8241).
+			externalJSON(w, map[string]any{"messages": crewPairHeldRows(project, admitted.agent.ID, admitted.senderID)})
 			return
 		}
 		tab := admitted.agent.Tab
@@ -606,7 +624,13 @@ func (api *StreamingAPI) handleCrewTeamPairCancelQueued(w http.ResponseWriter, r
 	if admitted.agent.Place == "mac" {
 		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
 		if sock == nil {
-			externalError(w, http.StatusServiceUnavailable, "mac_offline", admitted.ownerName+"'s Mac is offline.")
+			// The Mac is off: cancel the caller's own message waiting for it (#8241).
+			codeStatus, err := cancelCrewPairHeld(project, admitted.agent.ID, admitted.senderID, messageID)
+			if err != nil {
+				externalError(w, codeStatus, "cancel_refused", err.Error())
+				return
+			}
+			externalJSON(w, map[string]any{"cancelled": true, "message_id": messageID})
 			return
 		}
 		tab := admitted.agent.Tab

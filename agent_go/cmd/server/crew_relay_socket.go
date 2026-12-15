@@ -796,6 +796,7 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 			meta.tabID = resolvedTabID
 		}
 		log.Printf("[CREW_RELAY] turn owner=%s project=%s conversation=%s state=%s", sanitizeUserIDForPath(owner), project, conversation, state)
+		logCrewRCStatus(owner, project, conversation, state)
 		go publishCrewPanelChanged(project)
 		go livefeed.Default.PublishProject(livefeed.Sessions, project)
 		go pushCrewTeamBusy(project)

@@ -457,7 +457,7 @@ func (api *StreamingAPI) macSharedAgentCall(w http.ResponseWriter, r *http.Reque
 	raw, _ := json.Marshal(withAgentRuleArgs(r.Context(), map[string]any{"sender_id": claims.UserID, "after": externalInt(args, "after", 0), "wait_seconds": externalInt(args, "wait_seconds", 0), "events": events, "sender_channel": channel},
 		manifest.ID, project.OwnerID, macSharedAgentChatKey(manifest.ID, agent.Tab)))
 	call := crewChatCall{Operation: operation, Tab: agent.Tab, Message: externalArg(args, "message"), Caller: crewOwnerDisplayName(sanitizeUserIDForPath(claims.UserID)), Args: raw,
-		SubmissionID: externalArg(args, "submission_id")}
+		SubmissionID: externalArg(args, "submission_id"), SenderName: crewPersonShortName(claims.UserID)}
 	if operation == "agent_ask" && call.SubmissionID == "" {
 		// Every ask carries an id the Mac runs once: a timed-out ask retried (or held and delivered later) with it is
 		// not run twice. The reply names it for such a retry.
@@ -952,7 +952,7 @@ func (api *StreamingAPI) deliverToMacSharedAgent(ctx context.Context, c agentCon
 	}
 	_, senderAgent, _ := agentMessageSender(ctx, source, source.UserID)
 	raw, _ := json.Marshal(withAgentRuleArgs(ctx, map[string]any{"sender_id": asker, "sender_agent": senderAgent, "sender_channel": "AgentBridge", "queued_request": m.QueuedRequest, "own_agent_message": crewOwnAgentMessage(dest, source)}, dest.ID, dest.UserID, macSharedAgentChatKey(dest.ID, tab)))
-	ask := crewChatCall{Operation: "agent_ask", Tab: tab, Message: m.Text, Caller: sender, Args: raw, SubmissionID: m.ID}
+	ask := crewChatCall{Operation: "agent_ask", Tab: tab, Message: m.Text, Caller: sender, SenderName: crewPersonShortName(asker), Args: raw, SubmissionID: m.ID}
 	from := 1 - m.From
 	// The Mac must be reachable before the message is handed over; the answer is then read by this message's id.
 	_, status := read(0, 0)
@@ -1138,6 +1138,8 @@ func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 	answer := ""
 	after := 0
 	lastWorking := false
+	toldApproval := false
+	deliveryState := ""
 	polls := 0
 	for time.Since(started) < macAgentReplyWindow {
 		polls++
@@ -1154,6 +1156,20 @@ func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 						answer = text
 					}
 				}
+			}
+		}
+		// The Mac's receipt for this ask (received, processing, processed), logged when it changes (#8241).
+		if state, _ := out["delivery_state"].(string); state != "" && state != deliveryState {
+			deliveryState = state
+			log.Printf("[CREW_SHARED_AGENT] event=ask_delivery inbox=%s submission=%s state=%s", inbox, submission, state)
+		}
+		// The chat stopped for a tool approval: only its person or a paired person may give it (D4), so the asker is
+		// told once per wait whom it is waiting for.
+		if waiting, _ := out["waiting_approval"].(bool); waiting != toldApproval {
+			toldApproval = waiting
+			if waiting {
+				log.Printf("[CREW_SHARED_AGENT] event=ask_waiting_approval inbox=%s submission=%s person=%s", inbox, submission, logUsernameForUserID(w.Mac))
+				api.appendMacAgentNotice(inbox, from, "in_progress", crewAskWaitingApprovalLine(w.Mac))
 			}
 		}
 		working, _ := out["working"].(bool)
@@ -1173,7 +1189,7 @@ func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 			}
 		}
 		lastWorking = working
-		if !toldWorking && time.Since(started) > 2*time.Minute {
+		if !toldWorking && !toldApproval && time.Since(started) > 2*time.Minute {
 			api.appendMacAgentNotice(inbox, from, "in_progress", "Still working; I'll reply when done.")
 			toldWorking = true
 		}
