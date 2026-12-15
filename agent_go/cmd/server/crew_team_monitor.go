@@ -41,8 +41,9 @@ type crewTeamMonitorReply struct {
 	Tokens int64 `json:"tokens"`
 	// Summary is the menu's top line: "3 people working now · 4 Teams active today · 2.4M tokens".
 	Summary string `json:"summary,omitempty"`
-	// Overview: the viewer may see the board (admins only where company Teams are on, #8127). False, the reply keeps only
-	// each Team's own signals (Pair invites, chat copies, Needs you) and the app shows no Team monitor button.
+	// Overview: the viewer may see the board (admins only where company Teams are on, #8127). False, the reply keeps the
+	// viewer's own Teams list (their cards, Pair invites, chat copies, Needs you) without the board, and the app shows no
+	// Team monitor button.
 	Overview bool `json:"overview"`
 }
 
@@ -128,18 +129,12 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		return
 	}
 	// The Teams overview (board=1) is for admins where company Teams are on (owner, 15 Dec, #8127); everyone else keeps
-	// the top bar's own signals below, without the board.
+	// their own Teams list below (the projects whose People include them), without the board.
 	board, overview := r.URL.Query().Get("board") == "1", companyTeamsOverviewAllowed(claims)
-	if !overview {
-		outcome := "signals_only"
-		if board {
-			outcome = "refused"
-		}
-		logOnChange(fmt.Sprintf("company_teams_overview|%s|%t", claims.UserID, board), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=monitor board=%t outcome=%s", logUsernameForUserID(claims.UserID), board, outcome)
-		if board {
-			externalError(w, http.StatusForbidden, "overview_admins_only", companyTeamsOverviewAdminsOnly)
-			return
-		}
+	if !overview && board {
+		logOnChange(fmt.Sprintf("company_teams_overview|%s|true", claims.UserID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=monitor board=true outcome=refused", logUsernameForUserID(claims.UserID))
+		externalError(w, http.StatusForbidden, "overview_admins_only", companyTeamsOverviewAdminsOnly)
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	// The Team menu reads today; the Teams overview page also reads the last 7 days (period=week).
@@ -233,11 +228,15 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 	slices.Sort(failed)
 	out.Notice = strings.Join(failed, " · ")
 	if !overview {
-		// Without the board: no overview lines, people or summary; each Team keeps its rows for its own signals.
+		// The person's own Teams list (owner, 15 Dec 09:19, #8127): the Teams above are already only the projects whose
+		// People include them, each card as an admin gets it (agents, Needs you, Pair, work line), so the phone home and
+		// the top bar's own signals keep working. The board stays out: no per-Team overview lines, people, summary or
+		// Organization rows.
 		for i := range teams {
 			teams[i].Overview = nil
 		}
 		out.People = []crewTeamOverviewPerson{}
+		logOnChange(fmt.Sprintf("company_teams_overview|%s|false", claims.UserID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=monitor board=false outcome=own_list projects=%d", logUsernameForUserID(claims.UserID), len(teams))
 		externalJSON(w, out)
 		return
 	}
