@@ -211,13 +211,11 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
         {!inline && sendButton}
       </div>
   </>
-  // One button (owner, 14 Dec 17:28: "we need to simplify"): no since, kind, destination line or Customize here.
+  // One button (owner, 14 Dec 17:28: "we need to simplify"; 15 Dec 20:47: drop the Shared / Use private chat line too).
   if (inline) return <div className="team-catch-inline min-w-0 space-y-1.5 text-xs text-muted-foreground">
       {!me && whoName && <p className="flex items-center gap-1 text-foreground">About {whoName}
         <button type="button" aria-label="Catch up for me instead" className="text-muted-foreground hover:text-foreground" onClick={() => { setWho(''); switchKind('me'); setSince('since_last') }}><X className="h-3 w-3" /></button></p>}
       {!target && to !== NEW_CHAT ? destination : sendButton}
-      {shared && <p className="text-center"><span className="text-warning">Shared{sharedWith ? ' with ' + sharedWith : ' chat'}</span>{' '}
-        <button type="button" className="text-primary hover:underline" onClick={() => setTo(NEW_CHAT)}>Use private chat</button></p>}
       {failure && <p role="alert" className="text-destructive">{failure}</p>}
   </div>
   const content = <>
