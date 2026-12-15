@@ -1028,10 +1028,8 @@ type CrewShareAsk struct {
 	NeedsSetup   bool                       `json:"needs_setup"`
 	ChangeAsk    string                     `json:"change_ask,omitempty"`
 	// People are the chosen people when Pair is chosen (#8197).
-	People []TeamAudiencePerson `json:"people,omitempty"`
-	// FillAsk is sent into a shared agent's own chat so it fills and saves its card itself (Redo; #8179).
-	FillAsk  string `json:"fill_ask,omitempty"`
-	CopyLine string `json:"copy_line,omitempty"`
+	People   []TeamAudiencePerson `json:"people,omitempty"`
+	CopyLine string               `json:"copy_line,omitempty"`
 }
 
 type CrewShareAgent struct {

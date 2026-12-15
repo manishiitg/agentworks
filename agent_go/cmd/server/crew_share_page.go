@@ -449,9 +449,6 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 		}
 		ask.Line = strings.Join(names, ", ") + " read " + a.Name + "'s chat and type in it with you."
 	}
-	if a.Shared && ask.CanEdit {
-		ask.FillAsk = crewTeamSharedFillAsk(a)
-	}
 	if !a.CanChange && a.Fixed != "" {
 		ask.Fixed = a.Fixed
 	}

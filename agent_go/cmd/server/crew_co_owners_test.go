@@ -809,7 +809,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	notice := crewTeamAgentSettingsSentence(teamRecord, "other", otherChat.ConversationKey, "Helper")
-	if strings.Contains(notice, "Only you and your agents") || !strings.Contains(notice, "Everyone in your team can read Helper") {
+	if strings.Contains(notice, "Only you and your agents") || !strings.Contains(notice, "Everyone in your team read Helper") {
 		t.Fatalf("server project sharing notice showed wrong summary when t.On is false: %q", notice)
 	}
 	ownerTab = crewTeamTabFor(ownerCtx, teamRecord, "owner")

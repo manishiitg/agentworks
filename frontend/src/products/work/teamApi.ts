@@ -813,6 +813,15 @@ export function teamFolders(target: TeamTarget, query: string): Promise<TeamFold
 
 /** The Share page (crew_share_page.go, owner 9 Nov mocks): generated from agent_go/pkg/apicontract/team.go. */
 export type CrewShareOptionKey = CrewShareOption['key']
+/** Your own agent's card (#8197, owner 15 Dec 10:18), on the backend that holds its chat: draft it in one side call
+ *  (no chat turn), save edited lines, and add the chat's grey line about sharing. A failed draft comes back with ok
+ *  false and a note, never a refusal. */
+export interface AgentCard { purpose: string; questions: string[]; when_others_ask: string; ok: boolean; note?: string }
+export async function agentCard(session: string, body: { draft?: boolean; notice?: 'shared' | 'paired'; names?: string[]; purpose?: string; questions?: string[]; when_others_ask?: string }): Promise<AgentCard> {
+  const response = await api.post(`/api/sessions/${encodeURIComponent(session)}/agent-card`, body)
+  return response.data as AgentCard
+}
+
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>(teamBaseTarget(target), '/share')
 }

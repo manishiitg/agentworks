@@ -5,12 +5,11 @@ import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
-import { sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { openCrewAccess } from './MacSharedAgents'
 import { useChatPresence } from './useChatPresence'
-import { crewSharePage, teamChanged, teamFailure, teamRequest, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
+import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
 
 const ProfileNudge = lazy(() => import('./ProfileNudge'))
 
@@ -27,10 +26,26 @@ function askTeammate(tabId: string, text = '#') {
   window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 30)
 }
 
-/** A Shared agent's card (approved mockup, #8179): the agent fills it from its own chat, so it is read only here; the
- * owner changes it by telling the agent, or Redo asks the agent again. */
-function SharedCard({ ask, onMac, busy, redo, continueOnline }: { ask?: CrewShareAgent['ask']; onMac: boolean; busy: boolean; redo: () => void; continueOnline?: () => void }) {
-  const field = 'mt-0.5 rounded-lg border border-border bg-background px-2 py-1.5 text-xs'
+/** One line of the card, edited in place: saved when it loses focus with a change (owner, 15 Dec 10:18: live at once,
+ *  no Save step). */
+function CardLine({ label, value, placeholder, onSave, busy }: { label: string; value: string; placeholder: string; onSave: (value: string) => void; busy: boolean }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
+  return <label className="mt-2 block">
+    <span className="text-muted-foreground">{label}</span>
+    <input value={text} disabled={busy} placeholder={placeholder} onChange={event => setText(event.target.value)}
+      onBlur={() => { if (text.trim() !== value.trim()) onSave(text.trim()) }}
+      onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
+      className="mt-0.5 w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+  </label>
+}
+
+/** The card of an agent the Team can ask (approved mockup "Sharing an agent", #8197): the server writes it from the
+ *  chat's work in one side call, it is live at once, and every line is edited in place. Redo drafts it again. */
+function SharedCard({ lines, drafting, note, onMac, busy, redo, edit, continueOnline }: {
+  lines: AgentCard; drafting: boolean; note: string; onMac: boolean; busy: boolean; redo: () => void
+  edit: (change: { purpose?: string; questions?: string[]; when_others_ask?: string }) => void; continueOnline?: () => void
+}) {
   // Where it answers from (owner, 15 Dec 00:12): This Mac is ready now; Online starts the existing Continue online move.
   // Agents already online (bots, Always-on) skip the question.
   const [where, setWhere] = useState<'mac' | 'online'>('mac')
@@ -39,16 +54,28 @@ function SharedCard({ ask, onMac, busy, redo, continueOnline }: { ask?: CrewShar
     <span aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 rounded-full ${where === value ? 'border-[5px] border-primary' : 'border-2 border-border'}`} />
     <span className="min-w-0"><span className="block text-sm font-semibold">{label}</span><span className={sub}>{line}</span></span>
   </button>
+  const questions = [...lines.questions, '', '', ''].slice(0, 3)
+  const saveQuestion = (index: number, value: string) => {
+    const next = [...questions]; next[index] = value
+    const kept = next.map(q => q.trim()).filter(Boolean)
+    if (kept.length) edit({ questions: kept })
+  }
   return <div className="mt-2 space-y-1.5 text-xs">
-    <div className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
-      <p className="font-medium text-foreground">✨ The agent filled this in from its chat</p>
-      <p className="mt-0.5 text-muted-foreground">Nothing to type. To change it, tell the agent, e.g. "don't let others open pull requests".</p>
-      <p className="mt-2 text-muted-foreground">What people can ask it</p>
-      <p className={field}>{ask?.purpose?.trim() || <span className="text-muted-foreground">Filling in…</span>}</p>
-      <p className="mt-2 text-muted-foreground">When others ask (goes with every message)</p>
-      <p className={field}>{ask?.limits?.trim() || <span className="text-muted-foreground">Filling in…</span>}</p>
-      <button type="button" disabled={busy || !ask?.fill_ask} onClick={redo} className="mt-2 rounded-md border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-50">Redo</button>
-    </div>
+    {drafting ? <p role="status" className="rounded-lg border border-dashed border-primary bg-primary/5 p-2.5 text-primary">✨ Writing its card from your work in this chat…</p>
+      : <div className="rounded-lg border border-border bg-background/60 p-2.5">
+        {note && <p className="text-muted-foreground">{note}</p>}
+        <CardLine label="People can ask it about" value={lines.purpose} placeholder="What it helps with" busy={busy} onSave={value => edit({ purpose: value })} />
+        <p className="mt-2 text-muted-foreground">Questions you can ask</p>
+        {questions.map((question, index) => <input key={`${index}:${question}`} aria-label={`Question ${index + 1}`} defaultValue={question} disabled={busy} placeholder={index === 0 ? 'A question a teammate could ask' : 'Another question (optional)'}
+          onBlur={event => { if (event.target.value.trim() !== question.trim()) saveQuestion(index, event.target.value) }}
+          onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
+          className="mt-0.5 w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />)}
+        <CardLine label="When others ask" value={lines.when_others_ask} placeholder="e.g. Read and draft only; no code changes" busy={busy} onSave={value => edit({ when_others_ask: value })} />
+        <div className="mt-2 flex items-center justify-between">
+          {!note && <span className="text-success">✓ Live now</span>}
+          <button type="button" disabled={busy} onClick={redo} className="ml-auto rounded-md border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-50">Redo</button>
+        </div>
+      </div>}
     <p className="px-1 text-muted-foreground">🔒 Always locked: secret values, your private chats, access and approvals.</p>
     {onMac && continueOnline ? <>
       <p className="px-1 pt-1 text-[11px] uppercase tracking-wide text-muted-foreground">Where should it answer from?</p>
@@ -87,7 +114,10 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const [sheet, setSheet] = useState<'fork' | null>(null)
   const [card, setCard] = useState<CrewShareAgent>()
   const [cardRead, setCardRead] = useState(false)
-  const [setupAsk, setSetupAsk] = useState('')
+  // The card as last drafted or edited here; until then the server's saved one (#8197).
+  const [lines, setLines] = useState<AgentCard>()
+  const [drafting, setDrafting] = useState(false)
+  const [cardNote, setCardNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
@@ -132,6 +162,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
+  useEffect(() => { setLines(undefined); setCardNote('') }, [agentKey])
   useEffect(() => {
     setCardRead(false)
     if (!open || !target || !mine || !agentKey) return
@@ -144,7 +175,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     return () => { active = false }
   }, [open, target, mine, agentKey, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
-  useEffect(() => { if (!open) { setPage('menu'); setSetupAsk(''); setError(''); setPicking(false) } }, [open])
+  useEffect(() => { if (!open) { setPage('menu'); setError(''); setPicking(false) } }, [open])
 
   useLayoutEffect(() => {
     const anchor = trigger.current
@@ -193,34 +224,55 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   // Pair (POST /agent-rule pair, people) and Share (POST /agent-rule share), the same calls as its Share card.
   const current = card?.ask?.pair || audience
   const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
+  // The chat's own backend writes the card and the chat's grey line (#8197, owner 15 Dec 10:18): nothing is posted in
+  // the chat and no turn starts.
+  const cardCall = async (body: Parameters<typeof agentCard>[1]) => {
+    if (!sessionId) return undefined
+    try { return await agentCard(sessionId, body) } catch (cause) { setError(teamFailure(cause).message); return undefined }
+  }
+  const draft = async (notice?: 'shared') => {
+    setDrafting(true); setCardNote('')
+    const drafted = await cardCall({ draft: true, ...(notice ? { notice } : {}) })
+    setDrafting(false)
+    if (drafted) { setLines(drafted); setCardNote(drafted.ok ? '' : drafted.note || '') }
+    else if (!sessionId) setCardNote('Open this agent\'s own chat to write its card.')
+    teamChanged()
+  }
   const save = async (body: Record<string, unknown>) => {
-    if (!target || !agent) return
+    if (!target || !agent) return undefined
     setBusy(true); setError('')
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      const saved = await teamRequest<{ fill_ask?: string }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
+      const saved = await teamRequest<{ draft_card?: boolean }>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
       setPicking(false)
-      // Let the Team ask it with no card yet: the agent fills it in this chat by itself (owner, 15 Dec: nothing to type).
-      if (saved?.fill_ask) sendAgentSetup(tabId, saved.fill_ask)
       teamChanged()
-    } catch (cause) { setError(teamFailure(cause).message) } finally { setBusy(false) }
+      return saved || {}
+    } catch (cause) { setError(teamFailure(cause).message); return undefined } finally { setBusy(false) }
   }
   const pair = async (value: string, people?: string[]) => {
     if (busy) return
     if (value === 'chosen' && !people) { setPicking(true); return }
     if (value === current && value !== 'chosen') return
-    const option = card?.ask?.share_options.find(choice => choice.value === value)
-    if (option?.setup_ask) { setSetupAsk(option.setup_ask); return }
-    await save({ pair: value, ...(people ? { people } : {}) })
+    const saved = await save({ pair: value, ...(people ? { people } : {}) })
+    if (saved && value !== 'only_me') {
+      const names = value === 'chosen' ? (people || []).map(id => teammates.find(person => person.user_id === id)?.name || '').filter(Boolean) : []
+      void cardCall({ notice: 'paired', names })
+    }
   }
-  const share = (on: boolean) => { if (!busy) void save({ share: on }) }
-  const redo = () => {
-    if (card?.ask?.fill_ask && sendAgentSetup(tabId, card.ask.fill_ask)) { setOpen(false); return }
-    useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to fill in its card.`, 'info')
+  const share = async (on: boolean) => {
+    if (busy) return
+    const saved = await save({ share: on })
+    if (!saved || !on) return
+    if (saved.draft_card) void draft('shared')
+    else void cardCall({ notice: 'shared' })
   }
-  const setUpInChat = () => {
-    if (sendAgentSetup(tabId, setupAsk)) { setOpen(false); return }
-    useChatStore.getState().addToast(`Open ${agent?.name || 'this agent'}'s own chat and ask it to set up its purpose and limits.`, 'info')
+  const shownLines: AgentCard = lines || { purpose: card?.ask?.purpose || agent?.purpose || '', questions: agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
+  const edit = async (change: { purpose?: string; questions?: string[]; when_others_ask?: string }) => {
+    setBusy(true)
+    const next = await cardCall(change)
+    setBusy(false)
+    if (next) { setLines(current => ({ ...(current || shownLines), ...next, when_others_ask: change.when_others_ask ?? next.when_others_ask ?? current?.when_others_ask ?? shownLines.when_others_ask })); setCardNote('') }
+    teamChanged()
   }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
@@ -263,14 +315,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     {/* Catch up and Ask a teammate live in the Team panel and the composer's #, not in every agent's box (owner, 09:06, 09:51). */}
     {mine && agent && <>
       <div className="mx-1 my-1.5 h-px bg-border" />
-      {setupAsk ? <div role="group" aria-label="Set up before sharing" className="mx-1 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-xs">
-        <p className="font-medium text-foreground">First, tell teammates what it's for</p>
-        <p className="mt-0.5 leading-snug text-muted-foreground">{agent.name} will suggest its purpose and example requests in this chat. Review them and set limits, then share.</p>
-        <div className="mt-2 flex items-center gap-2">
-          <button type="button" className="rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground" onClick={setUpInChat}>Set up in chat</button>
-          <button type="button" className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted" onClick={() => setSetupAsk('')}>Cancel</button>
-        </div>
-      </div> : <>
+      <>
         {fixedLine ? <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">{fixedLine}</p> : <>
           <section aria-label="Work together in this chat" className="px-1 pt-1">
             <p className="px-1.5 text-sm font-semibold">Work together in this chat</p>
@@ -288,7 +333,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           </section>
           <div className="mx-1 my-2 h-px bg-border" />
           <section aria-label="Let the Team ask it" className="px-1">
-            <button type="button" role="switch" aria-checked={sharedNow} disabled={!canChange || busy || !cardRead} onClick={() => share(!sharedNow)}
+            <button type="button" role="switch" aria-checked={sharedNow} disabled={!canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
               className="flex w-full items-start gap-2.5 rounded-xl px-1.5 py-1 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60">
               <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Let the Team ask it</span>
                 <span className={sub}>The whole Team and their agents can ask it. It shows in their Team panel with Ask.</span></span>
@@ -296,11 +341,11 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
                 <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
               </span>
             </button>
-            {sharedNow && <SharedCard ask={card?.ask} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={redo}
+            {(sharedNow || drafting) && <SharedCard lines={shownLines} drafting={drafting} note={cardNote} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={() => void draft()} edit={change => void edit(change)}
               continueOnline={continueOnline ? () => { setOpen(false); continueOnline() } : undefined} />}
           </section>
         </>}
-      </>}
+      </>
       {error && <p role="alert" className="px-2.5 pb-1 text-xs text-destructive">{error}</p>}
     </>}
   </>

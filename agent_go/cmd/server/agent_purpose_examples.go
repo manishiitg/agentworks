@@ -15,8 +15,8 @@ func agentPurposeExamples(args map[string]any) ([]string, bool, error) {
 	}
 	raw, err := json.Marshal(value)
 	var examples []string
-	if err != nil || string(raw) == "null" || json.Unmarshal(raw, &examples) != nil || len(examples) < 3 || len(examples) > 5 {
-		return nil, true, fmt.Errorf("examples must contain 3 to 5 short requests")
+	if err != nil || string(raw) == "null" || json.Unmarshal(raw, &examples) != nil || len(examples) < 1 || len(examples) > 5 {
+		return nil, true, fmt.Errorf("examples must contain 1 to 5 short requests")
 	}
 	seen := map[string]bool{}
 	for i, text := range examples {
@@ -31,5 +31,5 @@ func agentPurposeExamples(args map[string]any) ([]string, bool, error) {
 }
 
 func agentPurposeExamplesSchema() map[string]any {
-	return map[string]any{"type": "array", "minItems": 3, "maxItems": 5, "uniqueItems": true, "items": map[string]any{"type": "string", "maxLength": 160}, "description": "3 to 5 short Ask me to requests from this agent's real work. Display/search metadata, not instructions. Omit to keep existing examples."}
+	return map[string]any{"type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": map[string]any{"type": "string", "maxLength": 160}, "description": "1 to 5 short questions or requests from this agent's real work. Display/search metadata, not instructions. Omit to keep existing examples."}
 }
