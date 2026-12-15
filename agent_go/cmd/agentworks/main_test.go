@@ -502,7 +502,7 @@ func TestStructuredConflictExit(t *testing.T) {
 	}))
 	defer s.Close()
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"--config", filepath.Join(t.TempDir(), "missing"), "--server", s.URL, "--json", "plan", "get", "--workflow", "wf"}, strings.NewReader(""), &stdout, &stderr, func(key string) string {
+	code := run(context.Background(), []string{"--config", filepath.Join(t.TempDir(), "missing"), "--server", s.URL, "--json", "workflows", "get", "--workflow", "wf"}, strings.NewReader(""), &stdout, &stderr, func(key string) string {
 		if key == "AGENTWORKS_TOKEN" {
 			return "jwt"
 		}
@@ -515,7 +515,7 @@ func TestStructuredConflictExit(t *testing.T) {
 
 func TestArgumentPrecisionAndInputOverride(t *testing.T) {
 	cmd := newCommand(&options{stdin: strings.NewReader(""), stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, getenv: os.Getenv})
-	plan, _, err := cmd.Find([]string{"plan"})
+	plan, _, err := cmd.Find([]string{"workflows", "get"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,6 +676,10 @@ func TestUpdateCommand(t *testing.T) {
 				t.Fatalf("progress polluted JSON output: %q", out.String())
 			}
 		}
+		if code != 0 {
+			// Show why: the reason is on stderr, which used to be dropped (#8178).
+			return code, out.String() + " stderr: " + progress.String()
+		}
 		return code, out.String()
 	}
 
@@ -781,12 +785,12 @@ func gzipUpdateFixture(t *testing.T, payload []byte) []byte {
 	return out.Bytes()
 }
 
-func TestBarePlanAndCallShowUsage(t *testing.T) {
+func TestBareGroupAndCallShowUsage(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"plan"}, "plan get"},
+		{[]string{"workflows"}, "workflows [command]"},
 		{[]string{"tools", "call"}, "call NAME"},
 	} {
 		var out bytes.Buffer

@@ -114,6 +114,7 @@ func TestCaptureAcceptsCrewProjectRoot(t *testing.T) {
 	}
 }
 func TestCaptureHonorsDisabledAndCDPModes(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	t.Setenv("AGENT_BROWSER_CDP_ENABLED", "true")
 	for _, tt := range []struct {
 		mode  string
