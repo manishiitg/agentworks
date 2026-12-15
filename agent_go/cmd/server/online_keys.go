@@ -312,12 +312,24 @@ func carrySummary(items []onlineKeyItem, apps int) *continueOnlineCarry {
 	return out
 }
 
+// Both the optional GitHub action and the move use the public Vault action. Without
+// crew_id the same action targets the personal vault, so never send an empty project.
+func saveOnlineProjectKey(ctx context.Context, userID string, plan *continueOnlinePlan, name, value string) error {
+	if strings.TrimSpace(plan.ProjectID) == "" {
+		return fmt.Errorf("choose an online project before moving keys")
+	}
+	_, err := callServerTool(ctx, userID, plan.conn, "vault", map[string]any{
+		"action": "mine_set_secret", "crew_id": plan.ProjectID, "name": name, "value": value, "replace": true,
+	})
+	return err
+}
+
 // continueOnlineCarryKeys saves every item in the online project's Vault (set_secret, replacing an older value). It
 // returns how many were saved and the names that were not.
 func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID string, plan *continueOnlinePlan, items []onlineKeyItem) (int, []string) {
 	saved, failed := 0, []string{}
 	for _, item := range items {
-		_, err := callServerTool(ctx, userID, plan.conn, "manage_my_vaults", map[string]any{"operation": "set_secret", "crew_id": plan.ProjectID, "name": item.name, "value": item.value, "replace": true})
+		err := saveOnlineProjectKey(ctx, userID, plan, item.name, item.value)
 		outcome, reason := "ok", ""
 		if err != nil {
 			outcome, reason = "failed", laptopActionErrorText(err.Error())

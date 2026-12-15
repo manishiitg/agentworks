@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,37 @@ func TestOnlineKeysCarryAndRestoreWithoutLoggingValues(t *testing.T) {
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	// #8324: the public catalog refused the old direct tool. Resolve the actual
+	// request up to the Vault boundary without storing any credentials.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			Name      string
+			Arguments map[string]any
+		}
+		if json.NewDecoder(r.Body).Decode(&call) != nil {
+			t.Error("invalid Vault request")
+			return
+		}
+		tool, ok := externalCatalogTool(call.Name)
+		if !ok || tool.internalOnly {
+			t.Error("key transfer used a non-public tool")
+			return
+		}
+		member, args, err := externalResolveMerged(tool, call.Arguments)
+		if err != nil || member.validator.Validate(args) != nil {
+			t.Error("Vault contract rejected the request")
+			return
+		}
+		source, args := agentSourceCall(member, args)
+		if source.Name != "manage_my_vaults" || args["operation"] != "set_secret" || args["crew_id"] != "project" || args["value"] != token {
+			t.Error("key transfer lost its destination or value")
+		}
+	}))
+	defer server.Close()
+	planForKey := &continueOnlinePlan{ProjectID: "project", conn: desktopConnection{Server: server.URL}}
+	if err := saveOnlineProjectKey(t.Context(), "owner", planForKey, onlineKeyGitHub, token); err != nil {
+		t.Fatal(err)
+	}
 
 	// Carry: private keys and known_hosts leave ~/.ssh; public keys and other files stay.
 	mac := t.TempDir()

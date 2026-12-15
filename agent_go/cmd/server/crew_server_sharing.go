@@ -172,7 +172,7 @@ func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, na
 		ChatKey: chatKey,
 	}
 	err = assignCrewTeamAgentIDsWithDefault(t, []crewTeamAgentsPerson{{UserID: maker, Agents: []crewTeamAgent{agent}}}, crewOwnerDefaultAgentKey(project))
-	log.Printf("[ONLINE_SPACE] event=new_agent project=%s chat=%q maker=%s space=%s in_team=%t saved=%t reason=new_agent", project, chatKey, maker, onlineProjectSpace(project), crewServerNewAgentInTeam(project, maker), err == nil)
+	log.Printf("[ONLINE_SPACE] event=new_agent project=%s chat=%q maker=%s space=%s in_team=%t saved=%t reason=new_agent", project, chatKey, maker, onlineProjectSpace(project), crewTeamNewAgentInTeam(t, maker, nil), err == nil)
 }
 
 // crewServerEnsureOwnAgent ensures a server-project builder's agent is registered in the project's team.json

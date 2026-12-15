@@ -458,7 +458,7 @@ func (api *StreamingAPI) continueOnlineAddKey(ctx context.Context, userID string
 	if token == "" {
 		return fmt.Errorf("this Mac has no GITHUB_TOKEN to add; connect GitHub in Vault (Settings, Vault, GitHub) first")
 	}
-	if _, err := callServerTool(ctx, userID, plan.conn, "manage_my_vaults", map[string]any{"operation": "set_secret", "crew_id": plan.ProjectID, "name": "GITHUB_TOKEN", "value": token, "replace": true}); err != nil {
+	if err := saveOnlineProjectKey(ctx, userID, plan, "GITHUB_TOKEN", token); err != nil {
 		return fmt.Errorf("GITHUB_TOKEN could not be added: %v", err)
 	}
 	log.Printf("[CONTINUE_ONLINE] project=%s online_project=%s event=github_key_added", plan.macProject, plan.ProjectID)
