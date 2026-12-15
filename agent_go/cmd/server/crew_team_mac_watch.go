@@ -404,6 +404,7 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 		return nil, false
 	}
 	clearCrewMacTabsBackoff(person, project)
+	noteCrewRCLinks(person, project, result.Body)
 	var usageRows []crewMacTabUsage
 	_ = json.Unmarshal(result.Body, &usageRows)
 	usage := crewMacTeamUsage{tokens: map[string][2]int64{}}
@@ -880,7 +881,7 @@ func (api *StreamingAPI) deliverToMemberMacAgent(ctx context.Context, c agentCon
 	member := dest
 	member.UserID = person
 	raw, _ := json.Marshal(withAgentRuleArgs(ctx, map[string]any{"sender_id": asker, "sender_agent": senderAgent, "sender_channel": "AgentBridge", "queued_request": m.QueuedRequest, "own_agent_message": crewOwnAgentMessage(member, source)}, dest.ID, person, crewMacTabRow(dest.ID, agent).ConversationKey))
-	ask := crewChatCall{Operation: "agent_ask", Tab: agent.Tab, Message: m.Text, Caller: sender, Args: raw, SubmissionID: m.ID}
+	ask := crewChatCall{Operation: "agent_ask", Tab: agent.Tab, Message: m.Text, Caller: sender, SenderName: crewPersonShortName(asker), Args: raw, SubmissionID: m.ID}
 	from := 1 - m.From
 	_, status := read(0, 0)
 	if status == http.StatusOK {

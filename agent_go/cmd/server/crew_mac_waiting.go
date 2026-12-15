@@ -34,6 +34,11 @@ type crewMacWaitingMessage struct {
 	At           string          `json:"at"`
 	// Person is the Team member whose Mac holds the agent ("" for the Crew owner's Mac; crew_team_where.go).
 	Person string `json:"person,omitempty"`
+	// Operation is "pair_send" for a paired teammate's message held while the chat's Mac is off (#8241; Call is the
+	// whole relay call, AgentID the Team agent); "" is an agent ask.
+	Operation string          `json:"operation,omitempty"`
+	AgentID   string          `json:"agent_id,omitempty"`
+	Call      json.RawMessage `json:"call,omitempty"`
 }
 
 type crewMacWaitingState struct {
@@ -205,6 +210,9 @@ func (api *StreamingAPI) heldMacMessageAllowed(owner, project string, held crewM
 	if json.Unmarshal(held.Args, &args) != nil || args.SenderID == "" {
 		return false, false
 	}
+	if held.Operation == crewPairHeldOperation {
+		return heldPairSendAllowed(project, held, args.SenderID)
+	}
 	if held.Person != "" {
 		// A member's Mac agent: the sender must still be in the Team, the member still on their Mac, and the agent not
 		// Only me; an agent message must still be in its inbox and admitted.
@@ -340,8 +348,18 @@ func (api *StreamingAPI) deliverCrewMacWaiting(owner, project, pair string) {
 			}
 			return callCrewMacFor(context.Background(), owner, project, call, timeout)
 		}
-		result := send(crewChatCall{Operation: "agent_ask", Tab: held.Tab, Message: held.Message, Caller: held.Caller, Args: held.Args, SubmissionID: held.SubmissionID}, 60*time.Second)
-		log.Printf("[CREW_MAC_WAITING] project=%s tab=%s action=deliver_held inbox=%q status=%d", project, held.Tab, held.Inbox, result.Status)
+		call := crewChatCall{Operation: "agent_ask", Tab: held.Tab, Message: held.Message, Caller: held.Caller, Args: held.Args, SubmissionID: held.SubmissionID,
+			SenderName: crewPersonShortName(heldSender(held.Args))}
+		if held.Operation == crewPairHeldOperation {
+			if json.Unmarshal(held.Call, &call) != nil || call.Operation != crewPairHeldOperation {
+				log.Printf("[CREW_MAC_WAITING] project=%s tab=%s action=refused operation=%s reason=bad_call", project, held.Tab, held.Operation)
+				delivered[held.ID] = true
+				continue
+			}
+			call.ID = uuid.NewString()
+		}
+		result := send(call, 60*time.Second)
+		log.Printf("[CREW_MAC_WAITING] project=%s tab=%s action=deliver_held operation=%s inbox=%q status=%d", project, held.Tab, call.Operation, held.Inbox, result.Status)
 		if result.Status != http.StatusOK {
 			// Retried next pass with the same submission id, so a Mac that did take it (a lost reply) runs it once.
 			stopped[queue] = true
