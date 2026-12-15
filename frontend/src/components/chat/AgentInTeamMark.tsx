@@ -76,8 +76,8 @@ export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { i
 
 /** Only display the server's own-row state; this is not an access gate. Private stays clean; the left menu shows the
  * pair icon and/or the share (team) icon (owner, 15 Dec 10:03). */
-export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; connection?: string; className?: string }) {
-  const info = describeAgentShare(share ?? (on ? { inTeam: true, shared: true } : undefined))
+export function AgentInTeamMark({ share, className = 'inline-flex' }: { share?: AgentTeamShare; connection?: string; className?: string }) {
+  const info = describeAgentShare(share)
   if (!info) return null
   return (
     <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center gap-0.5 text-muted-foreground`}>

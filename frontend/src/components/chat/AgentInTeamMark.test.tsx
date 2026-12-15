@@ -29,10 +29,10 @@ describe('AgentInTeamMark and describeAgentShare', () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     try {
-      await act(async () => root.render(<AgentInTeamMark on={false} />))
+      await act(async () => root.render(<AgentInTeamMark />))
       expect(host.innerHTML).toBe('')
 
-      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, shared: true }} />))
+      await act(async () => root.render(<AgentInTeamMark share={{ inTeam: true, shared: true }} />))
       expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('The Team can ask it')
     } finally {
       await act(async () => root.unmount())
