@@ -310,7 +310,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // with their Pair/View icon so people can drag, reorder, or place them into any group (#6007).
   const existingSharedKeys = new Set<string>([
     ...teammates.map(agent => teammateKeys[agent.tabId] || agent.key || ''),
-    ...theirClosed.map(agent => agent.key),
+    // Only a grouped closed chat has its own rendered row. Otherwise keep the
+    // live invitation below, even when the chat has never been opened here.
+    ...theirClosed.filter(agent => groups[agent.key] && pairJoinForKey(agent.key)).map(agent => agent.key),
     ...agents.filter(agent => Boolean(agent.forkedFrom && agent.ownerId)).map(agent => agent.key || ''),
   ].filter(Boolean))
   // Match listed rows to Team agents the same way their Pair marks do: a teammate tab's key is the Team key under this

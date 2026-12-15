@@ -1124,6 +1124,8 @@ func (api *StreamingAPI) continueOnlineRemote(ctx context.Context, userID string
 }
 
 type continuationInput struct {
+	Purpose    string                    `json:"purpose,omitempty"`
+	Examples   []string                  `json:"examples,omitempty"`
 	space      string                    // resolved from the admitted destination, never from request JSON
 	AI         *destinationModel         `json:"ai,omitempty"`
 	ProjectID  string                    `json:"project_id"`
@@ -1279,6 +1281,38 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if in.ChatID == "" {
+		// A continuation is a new chat. Copy only missing display fields; never
+		// overwrite edits on follow-up turns or duplicate the source permissions.
+		identity := doc.Agents[productConversationRegistryEntryKey(crewProfileID, key)]
+		var purpose *string
+		if identity.Purpose == "" && strings.TrimSpace(in.Purpose) != "" {
+			purpose = &in.Purpose
+		}
+		var examples [][]string
+		if len(identity.Examples) == 0 && len(in.Examples) > 0 {
+			examples = append(examples, in.Examples)
+		}
+		if purpose != nil || len(examples) > 0 {
+			saved, saveErr := defaultProductConversationRegistryStore().setAgentIdentity(ctx, claims.UserID, crewProfileID, key, nil, purpose, "continued chat", examples...)
+			if saveErr == nil {
+				identity = saved
+				crewTeamWakeSoon()
+			} else {
+				log.Printf("[CONTINUE_ONLINE] event=card_copy_failed project=%s chat=%s reason=identity_save", project, chatID)
+			}
+		}
+		needsPurpose := strings.TrimSpace(identity.Purpose) == ""
+		needsExamples := len(identity.Examples) == 0
+		log.Printf("[CONTINUE_ONLINE] event=card_prepared project=%s chat=%s needs_purpose=%t needs_examples=%t", project, chatID, needsPurpose, needsExamples)
+		if needsPurpose || needsExamples {
+			fields := "purpose and 2–3 example questions in examples"
+			if !needsPurpose {
+				fields = "2–3 example questions in examples"
+			} else if !needsExamples {
+				fields = "purpose"
+			}
+			in.Message += "\nPrepare the missing public agent card fields from your work using sessions action=identity. Save only " + fields + ". Keep the name, access, pairing, sharing, limits and other fields unchanged. No private details. Still report setup as requested."
+		}
 		if len(in.History) > 0 {
 			if err := writeCopiedChatHistory(ctx, claims.UserID, record, in.History, nil); err != nil {
 				log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=history_failed reason=%q", team, project, chatID, err)

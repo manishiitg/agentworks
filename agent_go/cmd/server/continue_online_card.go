@@ -716,7 +716,12 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	if plan.Machine {
 		err = api.sendMachineHandoff(ctx, userID, plan.macProject, conn, plan.ProjectID, machineChatInput{Name: plan.Chat, Note: message, History: history}, &reply)
 	} else {
-		err = api.continueOnlineRemote(ctx, userID, conn, plan.team, continuationInput{ProjectID: plan.ProjectID, Name: plan.Chat, Source: plan.macName, SourceKey: plan.sourceKey, MacProject: plan.macProject, Branches: metaBranches, Message: message, History: history, AI: plan.model}, &reply)
+		// Carry public card text from the exact source, never its audience or rules.
+		var card ProductAgentIdentity
+		if doc, loadErr := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(userID)); loadErr == nil {
+			card = doc.Agents[productConversationRegistryEntryKey(crewProfileID, plan.sourceKey)]
+		}
+		err = api.continueOnlineRemote(ctx, userID, conn, plan.team, continuationInput{ProjectID: plan.ProjectID, Name: plan.Chat, Purpose: card.Purpose, Examples: card.Examples, Source: plan.macName, SourceKey: plan.sourceKey, MacProject: plan.macProject, Branches: metaBranches, Message: message, History: history, AI: plan.model}, &reply)
 	}
 	if err != nil {
 		errDetail := laptopActionErrorText(err.Error())
