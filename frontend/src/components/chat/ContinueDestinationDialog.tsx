@@ -43,7 +43,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
           return
         }
         setPlaces(usable)
-        choose(usable[0])
+        choose(usable.length === 1 ? usable[0] : undefined)
         if (!usable.length) setError(data.places?.find(row => row.problem)?.problem || 'No destination is available right now.')
       })
       .catch(e => { if (!request.signal.aborted) setError(teamFailure(e).message) })
@@ -84,17 +84,19 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
         return <button key={[row.kind, row.space, row.connection, row.project].join(':')} aria-pressed={choice === row} disabled={busy} onClick={() => {
             choose(row)
             setError('')
-            if (isPersonal(row)) void confirm(row)
+            if (row.kind === 'ssh' || isPersonal(row)) void confirm(row)
           }}
           className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted aria-pressed:bg-primary/10 disabled:opacity-60">
           <Icon size={18} className="shrink-0" />
           <span className="min-w-0 break-words"><span className="block font-medium">{row.name}</span>
             <span className="text-xs text-muted-foreground">{(row.kind === 'ssh' ? 'SSH · ' : 'Organization server · ') + row.project_name}</span>
           </span>
+          {row.kind === 'ssh' && <ArrowRight size={15} className="ml-auto shrink-0" />}
         </button>
       })}
     </div>}
-    {choice && !isPersonal(choice) && <>
+    {busy && choice?.kind === 'ssh' && places && places.length > 1 && <p role="status" className="mt-2 text-xs text-muted-foreground">Preparing the handoff…</p>}
+    {choice && !isPersonal(choice) && (choice.kind !== 'ssh' || places?.length === 1) && <>
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
         ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
@@ -104,6 +106,6 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       </button>
     </>}
     {error && <p role="alert" className="mt-2 text-xs text-destructive">{error} Nothing moved. This chat keeps working on your Mac.</p>}
-    {!choice && !!error && <button className="mt-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>}
+    {!places?.length && !!error && <button className="mt-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>}
   </dialog>
 }
