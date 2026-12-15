@@ -229,8 +229,8 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		if ownMain || !isSideChatConversationKey(record.ConversationKey) || !workspacePathsMatchForUser(userID, record.WorkspacePath, slot.binding.WorkspacePath) {
 			continue
 		}
-		// Another person's agent they keep to themselves (Team Only me) is theirs alone.
-		if tab.OwnerID != userID && !crewAgentInTeam(projectID, tab.OwnerID, record.ConversationKey) {
+		// Another person's agent is listed only when paired with this viewer (Whole Team or Chosen people, #8197).
+		if tab.OwnerID != userID && !crewChatReadAdmitted(r.Context(), projectID, tab.OwnerID, record.ConversationKey, userID) {
 			continue
 		}
 		id := strings.TrimPrefix(record.ConversationKey, projectID+codeChatSideMarker)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
@@ -86,16 +85,6 @@ func (t crewTeam) seesAgent(viewer, person, key string) bool {
 		return true
 	}
 	return t.agentInTeam(person, key)
-}
-
-// crewAgentInTeam is the same answer for a server agent by its chat key, from the Crew's Team record. A Crew with no
-// Team record shares nothing by choice, so nothing of anyone's is hidden by it.
-func crewAgentInTeam(project, person, chatKey string) bool {
-	t, err := readCrewTeam(project)
-	if err != nil {
-		return os.IsNotExist(err)
-	}
-	return t.agentInTeam(person, strings.TrimSpace(chatKey))
 }
 
 // crewTeamAgentOnMac: this person's agents in the Crew work on a Mac (the owner's Mac Crew, or a member who chose

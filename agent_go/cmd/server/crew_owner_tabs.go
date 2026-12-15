@@ -91,6 +91,23 @@ func crewOwnerChatPeopleForWithTeamSet(caller, workspace string, teamSet *crewCa
 	return people
 }
 
+// crewChatReadAdmitted reports whether viewer may read owner's Crew chat in project under #8197 (private by default;
+// readable only when registered and paired with Whole Team or Chosen people containing viewer, and viewer is in scope).
+func crewChatReadAdmitted(ctx context.Context, project, owner, chatKey, viewer string) bool {
+	if viewer == "" || owner == "" {
+		return false
+	}
+	if viewer == owner {
+		return true
+	}
+	if !IsLocalMode() && crewLivesOnServer(project) {
+		if admitted, _ := crewServerCoOwnerAdmits(project, owner, chatKey, viewer); admitted {
+			return true
+		}
+	}
+	return crewTeamPairAllowsFor(ctx, project, owner, chatKey, viewer)
+}
+
 func crewOwnerChatVisible(ctx context.Context, caller, person, project, workspace string, record ProductConversationRecord) bool {
 	if strings.TrimSpace(record.SessionID) == "" {
 		return false
@@ -103,15 +120,8 @@ func crewOwnerChatVisible(ctx context.Context, caller, person, project, workspac
 		return false
 	}
 	// Only me / Chosen people: another person who builds this Crew does not see the agent unless admitted or paired.
-	if person != caller {
-		if !IsLocalMode() && crewLivesOnServer(project) {
-			admitted, _ := crewServerCoOwnerAdmits(project, person, record.ConversationKey, caller)
-			if !admitted && !crewTeamPairAllowsFor(ctx, project, person, record.ConversationKey, caller) {
-				return false
-			}
-		} else if !crewAgentInTeam(project, person, record.ConversationKey) && !crewTeamPairAllowsFor(ctx, project, person, record.ConversationKey, caller) {
-			return false
-		}
+	if person != caller && !crewChatReadAdmitted(ctx, project, person, record.ConversationKey, caller) {
+		return false
 	}
 	return true
 }
@@ -294,7 +304,7 @@ func (api *StreamingAPI) crewSessionTabPeer(r *http.Request, session string) boo
 			return false
 		}
 		project := crewResourceProjectID(record.ConversationKey)
-		if !crewAgentInTeam(project, owner, record.ConversationKey) && !crewTeamPairAllowsFor(r.Context(), project, owner, record.ConversationKey, caller) {
+		if !crewChatReadAdmitted(r.Context(), project, owner, record.ConversationKey, caller) {
 			return false
 		}
 		if token := GetUserFromContext(r.Context()).AccessToken; token != nil && (!token.AllowsCrew(record.ResourceID) || !token.Allows("crews:read")) {
