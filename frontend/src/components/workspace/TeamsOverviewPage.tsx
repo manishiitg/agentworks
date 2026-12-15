@@ -133,7 +133,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
             type="button"
             aria-pressed={showInHeader}
             onClick={() => setShowInHeader(!showInHeader)}
-            title={showInHeader ? 'Remove Team monitor pill from the top header (stays in Organization › Teams)' : 'Pin Team monitor pill back to the top header'}
+            title={showInHeader ? 'Remove Team monitor pill from the top header (stays in Organization › Teams › Overview)' : 'Pin Team monitor pill back to the top header'}
             className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             {showInHeader ? 'Hide from top bar' : 'Show in top bar'}
@@ -149,7 +149,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
             return <div key={id}>
               {multi && <h2 className={section}>{group[0].source.network || 'This server'}</h2>}
               <div className={grid}>{group.filter(c => !isQuiet(c)).map(c => <TeamCard key={`${c.key}:${period}`} c={c} period={period} />)}</div>
-              <Quiet label={`${quiet.length} quiet ${quiet.length === 1 ? 'Team' : 'Teams'}`} names={quiet.map(c => ({ key: c.key, name: `${c.live.name || 'Team'}${c.live.work?.last_worked_label ? ` · ${c.live.work.last_worked_label.replace(/ ago$/, '')}` : ''}`, open: () => openCrewTeam(c.source.connectionId, c.crewId) }))} />
+              <Quiet label={`${quiet.length} quiet ${quiet.length === 1 ? 'project' : 'projects'}`} names={quiet.map(c => ({ key: c.key, name: `${c.live.name || 'Team'}${c.live.work?.last_worked_label ? ` · ${c.live.work.last_worked_label.replace(/ ago$/, '')}` : ''}`, open: () => openCrewTeam(c.source.connectionId, c.crewId) }))} />
             </div>
           }) : <>
             {busy.length > 0 && <><h2 className={section}>Working now</h2><div className={grid}>{busy.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} />)}</div></>}

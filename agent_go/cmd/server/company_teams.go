@@ -418,8 +418,10 @@ type companyTeamsView struct {
 	Changed   *bool             `json:"changed,omitempty"`
 	Note      string            `json:"note,omitempty"`
 	Team      *companyTeamView  `json:"team,omitempty"`
-	// UnassignedPeople (admins only) counts the people who can use projects here and are in no Team.
-	UnassignedPeople *int `json:"unassigned_people,omitempty"`
+	// UnassignedPeople and Unassigned (admins only): how many people can use projects here and are in no Team, and who
+	// they are, for the "Not in a Team" row.
+	UnassignedPeople *int                    `json:"unassigned_people,omitempty"`
+	Unassigned       []companyTeamPersonView `json:"unassigned,omitempty"`
 }
 
 type companyTeamsRefusal struct {
@@ -475,9 +477,10 @@ func companyTeamsListView(claims *UserClaims) companyTeamsView {
 	for _, t := range teams {
 		view.Teams = append(view.Teams, companyTeamViewFor(t, claims.UserID, admin, projects[t.ID]))
 	}
-	unassigned := "-" // only admins get the count
+	unassigned := "-" // only admins get the people in no Team
 	if admin {
-		n := companyTeamsUnassignedPeople(teams)
+		view.Unassigned = companyTeamsUnassignedPeople(teams, claims.UserID)
+		n := len(view.Unassigned)
 		view.UnassignedPeople, unassigned = &n, fmt.Sprint(n)
 	}
 	logOnChange("company_teams_list_view|"+claims.UserID, "[COMPANY_TEAMS] event=list_view viewer=%s teams=%d unassigned=%s", logUsernameForUserID(claims.UserID), len(teams), unassigned)
@@ -511,11 +514,13 @@ func companyTeamsProjects(viewer string) map[string][]companyTeamProjectView {
 	return out
 }
 
-// companyTeamsUnassignedPeople counts the people who can use projects here (active, not disabled) and are in no Team.
-func companyTeamsUnassignedPeople(teams []companyTeam) int {
+// companyTeamsUnassignedPeople are the people who can use projects here (active, not disabled) and are in no Team, by
+// name, as the Team rows show their people.
+func companyTeamsUnassignedPeople(teams []companyTeam, viewer string) []companyTeamPersonView {
+	out := []companyTeamPersonView{}
 	directory, err := loadUserDirectory()
 	if err != nil || directory == nil {
-		return 0
+		return out
 	}
 	inTeam := map[string]bool{}
 	for _, t := range teams {
@@ -523,13 +528,13 @@ func companyTeamsUnassignedPeople(teams []companyTeam) int {
 			inTeam[id] = true
 		}
 	}
-	n := 0
 	for _, rec := range directory.Users {
 		if rec.ID != "" && !rec.Disabled && !inTeam[rec.ID] && crewTeamAccountActive(rec.ID) {
-			n++
+			out = append(out, companyTeamPersonView{UserAvatarFields: avatarFieldsFor(rec.ID, ""), UserID: rec.ID, Name: crewPersonShortName(rec.ID), Email: rec.Email, You: rec.ID == viewer})
 		}
 	}
-	return n
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
 }
 
 // companyTeamsDo runs one Team operation for claims: list, create (name), rename (team, name), delete (team),
