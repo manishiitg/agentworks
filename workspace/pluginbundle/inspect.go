@@ -314,7 +314,7 @@ func pluginRoot(t tree, choice string) (tree, []string, string, error) {
 }
 
 // Runtime components are never installed as part of the skill adapter.
-// Only explicit optional declarations may be omitted. Dependencies always block.
+// Declared components must be explicitly optional. Dependencies always block.
 func components(fields map[string]any, t tree) ([]string, error) {
 	found := map[string]bool{}
 	var scan func(map[string]any)
@@ -332,6 +332,9 @@ func components(fields map[string]any, t tree) ([]string, error) {
 		}
 	}
 	scan(fields)
+	// A sibling hooks/ directory is not a manifest requirement. Keep it in
+	// the unavailable list and digest, never in the installed skill roots.
+	siblingHooks := fields != nil && !found["hooks"]
 	for file := range t {
 		switch {
 		case file == ".mcp.json":
@@ -354,6 +357,10 @@ func components(fields map[string]any, t tree) ([]string, error) {
 	}
 	sort.Strings(disabled)
 	for _, name := range disabled {
+		if name == "hooks" && siblingHooks {
+			log.Print("[PLUGINS] event=component_skipped component=hooks reason=undeclared_sibling")
+			continue
+		}
 		ok := false
 		for _, v := range optional {
 			if v == name {
@@ -361,6 +368,7 @@ func components(fields map[string]any, t tree) ([]string, error) {
 			}
 		}
 		if !ok || name == "dependencies" || name == "requiredPlugins" {
+			log.Printf("[PLUGINS] event=component_refused component=%s reason=required_unsupported", name)
 			return nil, fmt.Errorf("requires %s support; choose an individual skill folder instead", name)
 		}
 	}
@@ -483,6 +491,10 @@ func parse(t tree, choice, source string) (Bundle, error) {
 		}
 		if strings.HasSuffix(root, "/SKILL.md") {
 			root = path.Dir(root)
+		}
+		if root == "hooks" || strings.HasPrefix(root, "hooks/") {
+			log.Print("[PLUGINS] event=component_refused component=hooks reason=skill_root_overlap")
+			return b, errors.New("hooks cannot be installed as skills")
 		}
 		if t[root+"/SKILL.md"] != nil {
 			dirs[root] = true
