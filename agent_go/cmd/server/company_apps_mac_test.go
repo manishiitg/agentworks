@@ -5,8 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // On the Mac (#6340 follow-up) the company's apps come from the company server: a paired project asks with its server
@@ -102,5 +107,86 @@ func TestCompanyAppsListWithoutProjectAndByProjectID(t *testing.T) {
 	}
 	if rec := personalRoute(api, (*StreamingAPI).handleConnectCompanyApp, http.MethodPost, "/x", `{"name":"Linear"}`, "owner", nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("connect without a project = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A paired Mac project whose server project is gone (the server answers 404 unknown_project) gets the Mac's own list,
+// not a 502 on every panel open, and the refusal is logged once with the server's status and reason (team health
+// 15 Dec: 96 502s a day for two projects; the Mac logged only result=refused).
+func TestCompanyAppsPairedProjectNotOnServerFallsBackToMac(t *testing.T) {
+	desktopTestEnvironment(t)
+	docsDir := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docsDir)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	resetCompanyAppsCooldownForTest()
+	t.Cleanup(resetCompanyAppsCooldownForTest)
+
+	var listCalls atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/company-apps" {
+			listCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"that project was not found on this server"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer remote.Close()
+
+	const owner = "alice"
+	const projectID = "apps-gone-proj"
+	const connID = "conn-apps-gone"
+	if err := os.MkdirAll(filepath.Join(docsDir, "Crew", projectID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: projectID, ProjectID: projectID, OwnerID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{{ID: connID, Name: "Company", Server: remote.URL, Token: "tok"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync(projectID, crewroot.SyncBinding{
+		Mode: "relay", PairID: "pair-apps-gone", Side: "local", Editing: "local",
+		ConnectionID: connID, PeerProjectID: "deleted-server-proj", PeerServer: remote.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	folder := "Crew/" + projectID
+	if _, paired, err := pairedServerCrewFor(owner, folder); err != nil || !paired {
+		t.Fatalf("pairing fixture: paired=%v err=%v", paired, err)
+	}
+
+	logs := captureLogs(t)
+	api := &StreamingAPI{}
+	for i := 0; i < 3; i++ {
+		_, handled, result := api.pairedCompanyApps(context.Background(), owner, folder)
+		if handled || result != "not_on_server" {
+			t.Fatalf("open %d: handled=%t result=%q, want the Mac to answer (handled=false, not_on_server)", i, handled, result)
+		}
+	}
+	if listCalls.Load() != 3 {
+		t.Fatalf("server list calls = %d, want 3 (reads stay live, nothing cached)", listCalls.Load())
+	}
+	out := logs.String()
+	if n := strings.Count(out, "event=server_list_refused"); n != 1 || !strings.Contains(out, "crew=deleted-server-proj server=Company status=404 result=not_on_server reason=unknown_project") {
+		t.Fatalf("want one server_list_refused line with status and reason, got %d in:\n%s", n, out)
+	}
+	if n := strings.Count(out, "result=not_on_server fallback=mac_list"); n != 1 {
+		t.Fatalf("want one fallback line, got %d in:\n%s", n, out)
+	}
+	if strings.Contains(out, "result=refused") {
+		t.Fatalf("a missing server project must not be logged as refused:\n%s", out)
+	}
+
+	// Any other refusal still reports refused, with its status.
+	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer forbidden.Close()
+	src := companyAppsServer{conn: desktopConnection{ID: "conn-403", Name: "Company", Server: forbidden.URL, Token: "tok"}, crewID: "crew-x"}
+	if _, result := src.fetchList(context.Background(), owner); result != "refused" {
+		t.Fatalf("403 result = %q, want refused", result)
+	}
+	if !strings.Contains(logs.String(), "status=403 result=refused reason=server_status") {
+		t.Fatalf("403 refusal not logged with its status:\n%s", logs.String())
 	}
 }

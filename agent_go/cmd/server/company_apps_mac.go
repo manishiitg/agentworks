@@ -121,6 +121,12 @@ func (s companyAppsServer) do(ctx context.Context, person, method, route string,
 	return resp.StatusCode, body, err
 }
 
+// logListRefused records, once per change, why the server did not give a list: its HTTP status and the reason the
+// Mac took from it. The 15 Dec check could not tell a 404 from a 403 on the Mac side (it logged only result=refused).
+func (s companyAppsServer) logListRefused(person string, status int, result, reason string) {
+	logOnChange("company_apps_refused|"+person+"|"+s.conn.ID+"|"+s.crewID, "[COMPANY_APPS] event=server_list_refused person=%s crew=%s server=%s status=%d result=%s reason=%s", logUsernameForUserID(person), s.crewID, s.conn.Name, status, result, reason)
+}
+
 // companyAppsListRoute is the server's list route for this source.
 func (s companyAppsServer) listRoute() string {
 	if s.crewID == "" {
@@ -129,7 +135,11 @@ func (s companyAppsServer) listRoute() string {
 	return "/api/company-apps?crew_id=" + url.QueryEscape(s.crewID)
 }
 
-// fetchList reads the server's list. result is ok, unreachable, sign_in or refused.
+// fetchList reads the server's list. result is ok, unreachable, sign_in, not_on_server or refused.
+//
+// not_on_server: the server answered 404 for a paired project's id (reason=unknown_project, e.g. the server project
+// was deleted or the pairing points at another server). That project has no company apps on the server, so the Mac
+// answers with its own list instead of a 502 on every panel open (team health 15 Dec: 96 502s a day for two projects).
 func (s companyAppsServer) fetchList(ctx context.Context, person string) (personCompanyAppsView, string) {
 	var view personCompanyAppsView
 	status, body, err := s.do(ctx, person, http.MethodGet, s.listRoute(), nil)
@@ -137,11 +147,21 @@ func (s companyAppsServer) fetchList(ctx context.Context, person string) (person
 	case err != nil:
 		return view, "unreachable"
 	case status == http.StatusUnauthorized:
+		s.logListRefused(person, status, "sign_in", "unauthorized")
 		return view, "sign_in"
+	case status == http.StatusNotFound:
+		reason := "no_list_route"
+		if s.crewID != "" {
+			reason = "unknown_project"
+		}
+		s.logListRefused(person, status, "not_on_server", reason)
+		return view, "not_on_server"
 	case status != http.StatusOK:
+		s.logListRefused(person, status, "refused", "server_status")
 		return view, "refused"
 	}
 	if json.Unmarshal(body, &view) != nil {
+		s.logListRefused(person, status, "refused", "bad_json")
 		return view, "refused"
 	}
 	if view.Apps == nil {
@@ -173,7 +193,7 @@ func (s companyAppsServer) fetchListWithCooldown(ctx context.Context, person str
 }
 
 // pairedCompanyApps answers the list for a paired Mac project from its server. handled is false when the project is
-// not paired, so the caller answers from the Mac.
+// not paired, or when its server project is not on that server (not_on_server), so the caller answers from the Mac.
 func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspace string) (personCompanyAppsView, bool, string) {
 	src, ok, _ := companyAppsServerFor(person, workspace)
 	if !ok || src.crewID == "" {
@@ -185,6 +205,11 @@ func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspac
 	if skippedCooldown {
 		logOnChange("company_apps_cd|"+person+"|"+src.crewID, "[COMPANY_APPS] event=list_skipped source=paired_server person=%s crew=%s server=%s reason=cooldown ms=%d", logUsernameForUserID(person), src.crewID, src.conn.Name, elapsedMS)
 		return personCompanyAppsView{}, true, result
+	}
+	if result == "not_on_server" {
+		// The paired server project doesn't exist there: answer from the Mac (handled=false), not with a 502.
+		logOnChange("company_apps_paired|"+person+"|"+src.crewID, "[COMPANY_APPS] event=list source=paired_server person=%s crew=%s server=%s result=not_on_server fallback=mac_list", logUsernameForUserID(person), src.crewID, src.conn.Name)
+		return personCompanyAppsView{}, false, result
 	}
 	log.Printf("[COMPANY_APPS] event=list source=paired_server person=%s crew=%s server=%s result=%s count=%d ms=%d", logUsernameForUserID(person), src.crewID, src.conn.Name, result, len(view.Apps), elapsedMS)
 	if result != "ok" {
