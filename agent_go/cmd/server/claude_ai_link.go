@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
@@ -22,20 +24,49 @@ const claudeAILinkFlag = "claude_ai_link"
 
 var claudeAILinkUnsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
-// applyClaudeAILink turns on the claude.ai link for a Claude chat on the person's own claude.ai login on their Mac.
-// Every Claude chat goes through here, including scheduled and automated ones. Company and shared accounts stay as
-// they are.
-func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, account *storedProviderConnection) {
+// claudeAILinkChats tracks which chats a person has started or opened vs ones
+// that started unattended (scheduled/automated). Owner decision (2026-12-15
+// 11:19 IST, #8241): mirror by default only chats a person starts or opens;
+// scheduled/automated chats stay off (reason=unattended) until someone opens
+// them (reason=opened).
+var claudeAILinkChats = struct {
+	sync.Mutex
+	opened     map[string]bool
+	unattended map[string]bool
+	notified   map[string]bool
+}{
+	opened:     map[string]bool{},
+	unattended: map[string]bool{},
+	notified:   map[string]bool{},
+}
+
+// applyClaudeAILink turns on the claude.ai link for a Claude chat on the person's own claude.ai login on their Mac,
+// when a person started or opened the chat (owner, 2026-12-15 11:19 IST, #8241). Scheduled and automated starts stay
+// off (reason=unattended) until someone opens the chat (reason=opened). Company and shared accounts stay off.
+func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, account *storedProviderConnection, personStarted bool) {
 	if cfg == nil || !strings.EqualFold(strings.TrimSpace(string(cfg.Provider)), "claude-code") || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	enabled, reason := claudeAILinkDecision(featureflags.On(claudeAILinkFlag), IsLocalMode() && !IsMultiUserMode(), personUser, account)
-	path := ""
-	if enabled {
-		path = claudeAILinkStatePath(sessionID)
-		if path == "" {
-			enabled, reason = false, "no_state_dir"
-		}
+	path := claudeAILinkStatePath(sessionID)
+	stateExists := claudeAILinkStateExists(path)
+
+	claudeAILinkChats.Lock()
+	chatOpened := claudeAILinkChats.opened[sessionID]
+	wasUnattended := claudeAILinkChats.unattended[sessionID]
+	if personStarted {
+		claudeAILinkChats.opened[sessionID] = true
+		chatOpened = true
+	}
+	claudeAILinkChats.Unlock()
+
+	enabled, reason := claudeAILinkDecision(featureflags.On(claudeAILinkFlag), IsLocalMode() && !IsMultiUserMode(), personUser, account, personStarted, chatOpened, wasUnattended, stateExists)
+	if enabled && path == "" {
+		enabled, reason = false, "no_state_dir"
+	}
+	if !enabled && reason == "unattended" {
+		claudeAILinkChats.Lock()
+		claudeAILinkChats.unattended[sessionID] = true
+		claudeAILinkChats.Unlock()
 	}
 	event := "disabled"
 	if enabled {
@@ -50,12 +81,49 @@ func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, 
 		cfg.CodingAgentSecretEnvironment = map[string]string{}
 	}
 	cfg.CodingAgentSecretEnvironment[claudeAILinkEnv] = path
+
+	// Poke Needs-you once per person after a chat links so the one-time terminal
+	// Remote Control offer surfaces promptly without waiting for the next poll.
+	if user := strings.TrimSpace(personUser); user != "" {
+		claudeAILinkChats.Lock()
+		firstNotify := !claudeAILinkChats.notified[user]
+		claudeAILinkChats.notified[user] = true
+		claudeAILinkChats.Unlock()
+		if firstNotify {
+			livefeed.Default.PublishToUser(livefeed.NeedsYou, user, "")
+		}
+	}
 }
 
-// claudeAILinkDecision: on for a Mac app chat on the person's own claude.ai login. A company proxy is proxy, an
-// API-key account api_key, a company or someone else's account shared_org; a server chat waits for D4 (not_mac).
+// noteClaudeAILinkOpened records that the chat's owner opened the chat in the
+// UI. If the chat had started unattended (scheduled/automated), it now transitions
+// to enabled (reason=opened) so its next turn mirrors to claude.ai.
+func (api *StreamingAPI) noteClaudeAILinkOpened(ctx context.Context, sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+		return
+	}
+	claims := GetUserFromContext(ctx)
+	if claims == nil || claims.UserID == "" || claims.AccessToken != nil || claims.Scope != "" {
+		return
+	}
+	if active, exists := api.getActiveSession(sessionID); exists && active.UserID != "" && active.UserID != claims.UserID {
+		return
+	}
+	claudeAILinkChats.Lock()
+	claudeAILinkChats.opened[sessionID] = true
+	wasUnattended := claudeAILinkChats.unattended[sessionID]
+	claudeAILinkChats.Unlock()
+	if wasUnattended {
+		logOnChange("claude_ai_link|"+sessionID, "[CLAUDE_AI_LINK] event=enabled chat=%s person=%s reason=opened", sessionID, claims.UserID)
+	}
+}
+
+// claudeAILinkDecision: on for a Mac app chat on the person's own claude.ai login that a person started or opened.
+// A company proxy is proxy, an API-key account api_key, a company or someone else's account shared_org, a scheduled
+// or automated chat nobody has opened is unattended; a server chat waits for D4 (not_mac).
 // The account list's claudeAILinkEligibility (claude_ai_link_auth.go) makes the same call for the account views.
-func claudeAILinkDecision(flagOn, personalMac bool, personUser string, account *storedProviderConnection) (bool, string) {
+func claudeAILinkDecision(flagOn, personalMac bool, personUser string, account *storedProviderConnection, personStarted, chatOpened, wasUnattended, stateExists bool) (bool, string) {
 	if !flagOn {
 		return false, "flag_off"
 	}
@@ -68,11 +136,25 @@ func claudeAILinkDecision(flagOn, personalMac bool, personUser string, account *
 	if account != nil && account.AuthMethod == "api_key" {
 		return false, "api_key"
 	}
-	if own, why := claudeChatOnOwnLogin(personUser, account, personalMac); !own {
+	own, why := claudeChatOnOwnLogin(personUser, account, personalMac)
+	if !own {
 		return false, "shared_org"
-	} else {
-		return true, why
 	}
+	if !personStarted && !chatOpened && !stateExists {
+		return false, "unattended"
+	}
+	if wasUnattended || (!personStarted && chatOpened && !stateExists) {
+		return true, "opened"
+	}
+	return true, why
+}
+
+func claudeAILinkStateExists(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
 func claudeAILinkStatePath(sessionID string) string {
