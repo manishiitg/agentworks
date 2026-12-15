@@ -188,6 +188,7 @@ func TestCDPExclusiveFeatureAction(t *testing.T) {
 }
 
 func TestHandleAgentBrowserLoadsSkillsInCDPModeWithoutSelectedTab(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	t.Setenv("CDP_HOST", "localhost")
 	var got ShellExecuteRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +288,7 @@ func TestParseCDPPortAcceptsURLAndBarePort(t *testing.T) {
 }
 
 func TestAgentBrowserStatusResolvesAutoModeLive(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	var cdpReachable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

@@ -186,6 +186,7 @@ func TestAgentBrowserTabNewRegistersCleanupOwnership(t *testing.T) {
 }
 
 func TestAgentBrowserTabNewReusesExactURLWithoutCreatingOrOwningTab(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	resetCDPRegistryForTest(t)
 	t.Setenv("CDP_HOST", "localhost")
 	const port = 29226
@@ -227,6 +228,7 @@ func TestAgentBrowserTabNewReusesExactURLWithoutCreatingOrOwningTab(t *testing.T
 }
 
 func TestAgentBrowserTabNewRefusesCreationWhenReuseCheckIsInvalid(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	resetCDPRegistryForTest(t)
 	t.Setenv("CDP_HOST", "localhost")
 	const port = 29228
@@ -259,6 +261,7 @@ func TestAgentBrowserTabNewRefusesCreationWhenReuseCheckIsInvalid(t *testing.T) 
 }
 
 func TestAgentBrowserPreservesFocusWhenRealTabIsAlreadyActive(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	resetCDPRegistryForTest(t)
 	t.Setenv("CDP_HOST", "localhost")
 	const (
@@ -299,6 +302,7 @@ func TestAgentBrowserPreservesFocusWhenRealTabIsAlreadyActive(t *testing.T) {
 }
 
 func TestAgentBrowserBareTabIsNotForwardedAsPageActionArgument(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	resetCDPRegistryForTest(t)
 	t.Setenv("CDP_HOST", "localhost")
 	const (
@@ -347,6 +351,7 @@ func TestAgentBrowserBareTabIsNotForwardedAsPageActionArgument(t *testing.T) {
 }
 
 func TestAgentBrowserSelectsRealTabWhenAnotherTabIsActive(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local") // CDP is a local-installation browser
 	resetCDPRegistryForTest(t)
 	t.Setenv("CDP_HOST", "localhost")
 	const (
