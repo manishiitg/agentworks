@@ -432,8 +432,13 @@ func crewTeamAgentsVisible(t crewTeam, person string) bool {
 	return t.On && crewTeamMemberCurrent(t, person) && crewTeamAccountActive(t.OwnerID) && ownerOfCrewProjectID(t.ProjectID) == t.OwnerID
 }
 
+// A linked project's maker row and a direct row both identify the caller's own agents.
+func (t crewTeam) ownsAgentRow(caller, rowOwner string) bool {
+	return caller != "" && (caller == rowOwner || crewTeamProjectOwnedBy(t, rowOwner, caller))
+}
+
 // crewTeamAgentByID admits a Team message by actual agent ownership, never by
-// Crew editing rights. Only current shared agents of active members are targets.
+// Crew editing rights. Own agents need no sharing grant; other agents still require Ask access.
 func crewTeamAgentByID(ctx context.Context, project, caller, id string) (crewTeamAgent, string, error) {
 	t, err := readCrewTeam(project)
 	if err != nil || !crewTeamAgentsVisible(t, caller) {
@@ -442,12 +447,13 @@ func crewTeamAgentByID(ctx context.Context, project, caller, id string) (crewTea
 	compared := []string{}
 	for _, person := range teamAgentsByPerson(ctx, t, caller) {
 		for _, agent := range person.Agents {
-			// A target is an agent the caller may ask, or the caller's own agent that isn't Private.
-			askable := agent.canBeAsked(person.UserID, caller) || person.UserID == caller && !agent.private()
+			own := t.ownsAgentRow(caller, person.UserID)
+			askable := own || agent.canBeAsked(person.UserID, caller)
 			if askable {
 				compared = append(compared, agent.ID)
 			}
 			if agent.ID == id && askable {
+				logOnChange("agent_lookup|"+project+"|"+id+"|"+caller, "[CREW_TEAM] event=agent_lookup project=%s agent=%s caller=%s own=%t private=%t outcome=allowed", project, id, caller, own, agent.private())
 				return agent, person.UserID, nil
 			}
 		}

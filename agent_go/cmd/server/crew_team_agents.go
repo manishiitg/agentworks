@@ -388,7 +388,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		// The caller's own agents in an online project stay listed when not shared, as their others do (#6792).
 		// A teammate's list is only what the saved record lets the caller use (#8197): agents with "Let the Team ask
 		// it" on, or paired with the caller. Never a row's own flag, which an older Mac app may still report as Team.
-		if out[i].UserID != caller && !crewTeamProjectOwnedBy(t, out[i].UserID, caller) {
+		if !t.ownsAgentRow(caller, out[i].UserID) {
 			pairNow := now.UTC()
 			hidden := 0
 			out[i].Agents = slices.DeleteFunc(out[i].Agents, func(a crewTeamAgent) bool {

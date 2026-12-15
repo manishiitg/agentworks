@@ -315,6 +315,11 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if crewTeamSourceRowAdmits(team, "bob", row) {
 		t.Fatal("a maker outside the Team was admitted to their online agent through the Team")
 	}
+	// #8345: a private maker row was listed as yours, then refused at message lookup.
+	if !team.ownsAgentRow("ann", annMade) || !team.ownsAgentRow("ann", "ann") ||
+		team.ownsAgentRow("owner", annMade) || team.ownsAgentRow("bob", annMade) || team.ownsAgentRow("ann", member) {
+		t.Fatal("only the maker owns a private message target, not the Team or project owner")
+	}
 	// #5310: the maker's Mac learns that agent's network address from the directory, marked as theirs.
 	ownID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000002"
 	withOwn := team
@@ -353,6 +358,10 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := &codeChat{Key: "srv" + codeChatSideMarker + "t2"}
+	// #8345: use the same address as the directory, not the project's private registry ID.
+	if _, address := continueOnlineSiblings(t.Context(), "srv", "mac", "ann", chat.Key, "", ""); address != crewTeamAgentBridgeAddress(annMade, ownID) {
+		t.Fatalf("continued chat returned a different Team address: %q", address)
+	}
 	// #7449: handovers need the containing Team as well as the stable inbox identity.
 	if joined, agent, ok := messageCallerTeam("ann", "srv", chat.Key); !ok || joined.ProjectID != "mac" || agent.ID != ownID {
 		t.Fatalf("joined Team %q, agent %q, found %v", joined.ProjectID, agent.ID, ok)
