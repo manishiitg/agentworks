@@ -12,7 +12,8 @@ import { isProvisionalUserMessage } from './clientMessageIdentity'
 export type NextOption = { text: string; goal?: string; plan?: string }
 // priority: a card is 'high' unless the agent marks it 'low' (#8210); only a high card counts as needing you
 // (left-menu Pick, Mobile Needs you).
-export type NextSteps = { summary: string; question: string; options: NextOption[]; priority?: 'high' | 'low' }
+// for: the teammate this question was sent to (#8206); the server sends it to them, the card only says so.
+export type NextSteps = { summary: string; question: string; options: NextOption[]; priority?: 'high' | 'low'; for?: string }
 
 const str = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 

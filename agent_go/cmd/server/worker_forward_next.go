@@ -222,7 +222,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, pers
 		// Only start a worker-forward countdown if the just-finished turn itself emitted a card
 		// (not an earlier card preserved across a peer agent message) and it hasn't been dismissed.
 		if api.activeNextCard(sessionID) != nil && latestTurnNextCard(rows) != nil {
-			lowPriority = !nextCardIsHigh(parsed)
+			lowPriority = parsed.Priority != nextCardPriorityHigh // a worker never asks a teammate (next_card_ask_teammate.go)
 			options := make([]string, 0, len(parsed.Options))
 			for _, opt := range parsed.Options {
 				options = append(options, opt.Text)

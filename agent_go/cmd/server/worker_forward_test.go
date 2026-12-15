@@ -297,6 +297,14 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	if snap := api.collectRuntimeSnapshot(lowChat); snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityLow {
 		t.Fatalf("a card marked low stays in the chat without Pick: %+v", snap.NextCard)
 	}
+	// #8206: a card "for" a teammate waits on them (their Needs you list), so it shows here without raising Pick.
+	forChat := "chat-pick-for"
+	forEv := events.Event{ID: "reply-for", Type: "unified_completion", Timestamp: time.Now(), SessionID: forChat, Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", strings.Replace(reply, `{"summary"`, `{"for":"Teammate","summary"`, 1), "success", 0, 1))}
+	api.eventStore.AddEvent(forChat, forEv)
+	api.observeNextCardEvent(forChat, forEv)
+	if snap := api.collectRuntimeSnapshot(forChat); snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.For != "Teammate" {
+		t.Fatalf("a card for a teammate must show in the chat without raising Pick: waiting=%t card=%+v", snap.NextCardWaiting, snap.NextCard)
+	}
 	restart()
 	rebuilt := api.activeNextCard(chat)
 	if rebuilt == nil || rebuilt.EventID != "reply-1" || rebuilt.Question != "What next?" || len(rebuilt.Options) != 2 {

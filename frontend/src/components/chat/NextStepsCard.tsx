@@ -116,6 +116,7 @@ export function useNextSteps(session: string | null, available: boolean) {
         summary: backendCard.summary || '',
         question: backendCard.question,
         options: backendCard.options,
+        ...(backendCard.for ? { for: backendCard.for } : {}),
       }
     }
     return fallbackSteps
@@ -214,6 +215,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
       <div className="min-w-0 flex-1 space-y-2">
         {steps.summary && <p className="text-[13px] leading-5 text-muted-foreground" data-testid="next-steps-summary">{steps.summary}</p>}
         <p className="font-medium text-foreground">{steps.question}</p>
+        {steps.for && <p className="text-[12px] text-muted-foreground" data-testid="next-steps-for">Asked {steps.for}, waiting for their answer.</p>}
       </div>
       {onDismiss && <button type="button" onClick={onDismiss} aria-label="Dismiss" title="Dismiss"
         className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
