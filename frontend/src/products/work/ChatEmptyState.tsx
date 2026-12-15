@@ -12,6 +12,7 @@ import { AGENT_START_OPTION_EVENT, FOLDER_CHAT_IMPORTED_EVENT, type AgentStartOp
 import { useYourComputerSummary } from './YourComputerPanel'
 import { TID } from '../../testids'
 import { AgentPlaces } from './AgentPlaces'
+import { ContinueClaudeSessionSheet, useClaudeSessions } from './ContinueClaudeSession'
 
 /** Puts a starter's request in this chat's message box, ready to finish and send. */
 export function startInChat(tabId: string, text: string): boolean {
@@ -73,6 +74,9 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
     connection: place?.connection || undefined,
     onImported: chat => { window.dispatchEvent(new CustomEvent<ImportedFolderChat>(FOLDER_CHAT_IMPORTED_EVENT, { detail: { projectId, place, chat } })) },
   } : undefined)
+  // Continue a Claude Code session here too (owner, 15 Dec): on this Mac, into this project.
+  const claudeSessions = useClaudeSessions(starting && !place)
+  const [claudeOpen, setClaudeOpen] = useState(false)
   if (macOff) return <div data-theme-surface="empty" data-testid="mac-chat-offline-empty" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-muted-foreground">
     {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
     <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>
@@ -93,6 +97,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
     // Its own folder when it has chats or setup; else another folder the person picks.
     setup.hasOwn || (importsChat && (!place || placeImport?.chats)) ? { key: 'bring', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in this folder…', line: setup.own?.summary ? `Chats and ${setup.own.summary}` : 'Its Claude Code, Codex and Cursor chats and setup', run: setup.open }
       : setup.canPickOther && setup.pickOther && { key: 'bring', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in a folder…', line: 'Chats and setup from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
+    !place && claudeSessions.length > 0 && { key: 'claude', icon: Sparkles, label: 'Continue a Claude Code session…', line: `${claudeSessions.length} recent from Claude Code and the Claude app`, run: () => setClaudeOpen(true) },
   ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
@@ -101,6 +106,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   </div>
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
     {setup.sheet}
+    {claudeOpen && projectId && <ContinueClaudeSessionSheet sessions={claudeSessions} project={{ id: projectId, name: projectName || 'this project' }} onClose={() => setClaudeOpen(false)} />}
     <h2 className="text-center text-xl font-medium text-foreground">What should this agent do?</h2>
     {places}
     <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 text-left shadow-sm" aria-label="Other ways to start">
