@@ -124,12 +124,12 @@ func TestSessionVisibility(t *testing.T) {
 
 func TestUserDirectoryPickerListsEnabledUsersOnly(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"b2","username":"bob","email":"bob@x.io","can_create":true,"products":[]},{"id":"c3","username":"carol","can_create":false,"products":[]},{"id":"team-t1","username":"Team: Sales","products":["work"]}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"b2","username":"bob","email":"bob@x.io","can_create":true,"products":[]},{"id":"c3","username":"carol","can_create":false,"products":[]},{"id":"d4","username":"dave","disabled":true,"products":[]}]}`)
 	api := &StreamingAPI{}
-	// Directory picker lists enabled users only, never hashes or roles, and never a Team's own account (#3110).
+	// Directory picker lists enabled users only, never hashes or roles. (Team accounts were retired with the Team agent.)
 	rec := httptest.NewRecorder()
 	api.handleUserDirectory(rec, adminRequest(http.MethodGet, "/api/users/directory", "", &UserClaims{UserID: "c3"}, nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"username":"bob"`) || strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "can_create") || strings.Contains(rec.Body.String(), "team-t1") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"username":"bob"`) || strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "can_create") || strings.Contains(rec.Body.String(), "dave") {
 		t.Fatalf("directory: %d %s", rec.Code, rec.Body.String())
 	}
 }
