@@ -600,7 +600,7 @@ func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 				if a.savedInTeam != nil {
 					reason = "preserve_copy"
 				}
-				logOnChangeEvery("team_copy_saved|"+t.ProjectID+"|"+id, logOnChangeSteady, "[CREW_TEAM] event=team_copy_saved project=%s agent=%s online_project=%s chat=%q in_team=%t reason=%s", t.ProjectID, id, project, a.ChatKey, a.InTeam, reason)
+				logOnChangeEvery("team_copy_saved|"+t.ProjectID+"|"+id, logOnChangeSteady, "[CREW_TEAM] event=team_copy_saved project=%s agent=%s online_project=%s chat=%q in_team=%t reason=%s", t.ProjectID, id, project, a.ChatKey, a.pairedWithWholeTeam(), reason)
 			}
 		}
 	}

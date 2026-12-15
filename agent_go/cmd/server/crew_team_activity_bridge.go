@@ -35,7 +35,7 @@ func crewTeamActivityEndpoint(t crewTeam, e agentMessageEndpoint) (crewTeamRegis
 		return crewTeamRegisteredAgent{}, false
 	}
 	for _, row := range t.Agents {
-		if row.OwnerID != e.UserID || !row.InTeam || !t.member(row.OwnerID) || !crewTeamAccountActive(row.OwnerID) {
+		if row.OwnerID != e.UserID || row.private() || !t.member(row.OwnerID) || !crewTeamAccountActive(row.OwnerID) {
 			continue
 		}
 		if e.TeamAgentID != "" && row.ID != e.TeamAgentID {

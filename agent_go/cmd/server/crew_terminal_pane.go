@@ -260,7 +260,7 @@ func (api *StreamingAPI) teamPaneAppAgentChat(ctx context.Context, t crewTeam, v
 		}
 		for _, r := range api.reachableAgentRuntimeInfo(ctx, viewer) {
 			if r.Reach.ID == id && r.Reach.Team == t.ProjectID {
-				live := registered.InTeam // an admitted Team chat is readable (#7509)
+				live := registered.canRead(viewer) // a chat paired with the viewer is readable (#7509, #8197)
 				if post, ok := crewTeamActivityPostsFor(current, viewer).Doing[id]; ok {
 					out.Doing = crewTeamMessageLine(post.Line)
 				}

@@ -73,11 +73,11 @@ func (api *StreamingAPI) agentTeamOfCaller(ctx context.Context, userID string, c
 		log.Printf("[TEAM_REQUEST] event=sender outcome=refused reason=not_current_sender project=%s team=%s user=%s agent=%s", caller.Stamp.ID, t.ProjectID, userID, row.ID)
 		return t, row, agentMessageEndpoint{}, admissionRefused("Only an agent in a Team can ask its people. Join this agent to the Team first.")
 	}
-	log.Printf("[TEAM_REQUEST] event=sender outcome=resolved reason=registered_chat project=%s team=%s user=%s agent=%s shared=%t", caller.Stamp.ID, t.ProjectID, userID, row.ID, row.InTeam)
+	log.Printf("[TEAM_REQUEST] event=sender outcome=resolved reason=registered_chat project=%s team=%s user=%s agent=%s shared=%t", caller.Stamp.ID, t.ProjectID, userID, row.ID, !row.private())
 	e := callerMessageEndpoint(userID, caller)
 	// The Team row travels on the endpoint. A Crew chat's TeamAgentID is also its
 	// In-team identity for sending, so it is set only when In team.
-	if row.InTeam || e.External {
+	if !row.private() || e.External {
 		e.TeamAgentID = row.ID
 		e.TeamProjectID = t.ProjectID
 	}
@@ -109,7 +109,7 @@ func (api *StreamingAPI) sendResolvedTeamRequest(ctx context.Context, t crewTeam
 	}
 	// A question asked in the chat (#8206, submission card-<event>) reaches a teammate even from a chat that isn't
 	// shared with them: they see only the question and its choices.
-	if !row.InTeam && forID != userID && !strings.HasPrefix(submission, cardAskSubmissionPrefix) {
+	if row.private() && forID != userID && !strings.HasPrefix(submission, cardAskSubmissionPrefix) {
 		log.Printf("[TEAM_REQUEST] event=send outcome=refused reason=private_agent team=%s user=%s agent=%s", t.ProjectID, userID, row.ID)
 		return nil, admissionRefused("This agent isn't shared with the Team, so it can only ask its own person. Share it with the Team first.")
 	}

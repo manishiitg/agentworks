@@ -380,7 +380,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		p := seen[id]
 		activity := ""
 		for _, a := range p.Agents {
-			if !a.InTeam {
+			if !a.pairedWithWholeTeam() {
 				continue
 			}
 			if a.Activity == "running" {
@@ -424,7 +424,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 				if !crewTeamTabListsPaired(t, viewer, a.ID, rowsNow) {
 					continue
 				}
-				logOnChange("team_tab_paired_row|"+t.ProjectID+"|"+viewer+"|"+a.ID, "[CREW_TEAM] project=%s event=paired_row_shown viewer=%s owner=%s agent=%s in_team=%t", t.ProjectID, viewer, p.UserID, a.ID, a.InTeam)
+				logOnChange("team_tab_paired_row|"+t.ProjectID+"|"+viewer+"|"+a.ID, "[CREW_TEAM] project=%s event=paired_row_shown viewer=%s owner=%s agent=%s in_team=%t", t.ProjectID, viewer, p.UserID, a.ID, a.pairedWithWholeTeam())
 			}
 			detail := []string{}
 			if !mine {
@@ -462,7 +462,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			} else if mine {
 				row.CanChange = true
 			}
-			row.CanMessage = !mine && (shared.askableBy(viewer) || !agentSharingOn() && a.InTeam)
+			row.CanMessage = !mine && (shared.canBeAsked(viewer) || !agentSharingOn() && a.pairedWithWholeTeam())
 			row.Shared = shared.Shared
 			if hasReg && agentSharingOn() {
 				// in_team on a row means "not Private" (#8197, Pair/Share split): paired with someone or the Team can ask it.
@@ -520,7 +520,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 					if parent.Name != "" {
 						parentName = parent.Name
 					}
-					if parent.InTeam || parent.OwnerID == viewer {
+					if parent.canBeAsked(viewer) || parent.OwnerID == viewer {
 						row.ForkedFromAddress = crewTeamAgentAddress(t.ProjectID, parent.ID)
 					}
 				}

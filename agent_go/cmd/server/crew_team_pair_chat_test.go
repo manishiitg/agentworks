@@ -526,7 +526,7 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	if stale := read.Agents["team-agent-stale"]; stale.InTeam {
 		t.Fatal("the Team's copy of an Only me online chat was read as shared")
 	}
-	if got := read.Agents["team-agent-linked"]; got.audience() != crewTeamAudienceChosen || !got.pairedWith("priya") {
+	if got := read.Agents["team-agent-linked"]; got.audience() != crewTeamAudienceChosen || !got.canRead("priya") {
 		t.Fatalf("a chat shared with chosen people was read as %s", got.audience())
 	}
 	// The project's own record decides who works in the online chat, for every Team that uses the project.

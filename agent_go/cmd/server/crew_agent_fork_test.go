@@ -929,7 +929,7 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyRow, ok := after.Agents[offer.CopyAgentID]
-	if !ok || copyRow.audience() != crewTeamAudienceChosen || !copyRow.pairedWith("owner") || copyRow.OwnerID != "recipient" || copyRow.ForkedFromAgentID != source.ID || copyRow.ForkedFromOwnerID != "owner" {
+	if !ok || copyRow.audience() != crewTeamAudienceChosen || !copyRow.canRead("owner") || copyRow.OwnerID != "recipient" || copyRow.ForkedFromAgentID != source.ID || copyRow.ForkedFromOwnerID != "owner" {
 		t.Fatalf("completed copy row missing sharing/parent state: ok=%t row=%+v", ok, copyRow)
 	}
 	// The sender works in the copy; an uninvolved teammate does not.

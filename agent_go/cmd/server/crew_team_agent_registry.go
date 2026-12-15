@@ -175,7 +175,8 @@ func assignCrewTeamAgentIDsFastReadOnly(t crewTeam, filename string, people []cr
 				return false // persisted metadata changed -> write path
 			}
 			shown := t.withProjectRecord(record)
-			discovered.ID, discovered.InTeam, discovered.Purpose, discovered.Address = id, shown.InTeam, shown.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			discovered.ID, discovered.Purpose, discovered.Address = id, shown.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			discovered.withSharing(shown)
 			accepted = append(accepted, discovered)
 		}
 		acceptedByPerson[i] = accepted
@@ -284,7 +285,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 						changed = true
 						delete(bySource, source)
 						bySource[previous.OwnerID+"/"+physical] = id
-						log.Printf("[CREW_TEAM] project=%s event=agent_main_role_changed agent=%s main=false in_team=%v", t.ProjectID, id, previous.InTeam)
+						log.Printf("[CREW_TEAM] project=%s event=agent_main_role_changed agent=%s main=false in_team=%v", t.ProjectID, id, previous.pairedWithWholeTeam())
 						id = existing
 					}
 				}
@@ -304,7 +305,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 				bySource[source] = id
 			}
 			if record.Tab != tab && (record.Tab == macDefaultTab || tab == macDefaultTab) {
-				log.Printf("[CREW_TEAM] project=%s event=agent_default_role_changed agent=%s default=%v in_team=%v", t.ProjectID, id, tab == macDefaultTab, record.InTeam)
+				log.Printf("[CREW_TEAM] project=%s event=agent_default_role_changed agent=%s default=%v in_team=%v", t.ProjectID, id, tab == macDefaultTab, record.pairedWithWholeTeam())
 			}
 			delete(bySource, record.OwnerID+"/"+record.Tab)
 			if record.Tab != tab {
@@ -331,7 +332,8 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 			// tab, and without it the share card asks for setup again however often it is done.
 			// An online project's agent shows its sharing from the project's own record, not this Team's copy (#6792).
 			shown := current.withProjectRecord(record)
-			a.ID, a.InTeam, a.Purpose, a.Address = id, shown.InTeam, shown.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			a.ID, a.Purpose, a.Address = id, shown.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			a.withSharing(shown)
 			accepted = append(accepted, *a)
 		}
 		people[i].Agents = accepted
@@ -351,7 +353,7 @@ func assignCrewTeamAgentIDsWithDefaultCtx(ctx context.Context, t crewTeam, peopl
 	}
 	for _, a := range created {
 		share, reason := crewTeamAudienceWholeTeam, "new_chat_in_team"
-		if !a.InTeam {
+		if !a.pairedWithWholeTeam() {
 			share, reason = crewTeamAudienceOnlyMe, "private_choice"
 		}
 		log.Printf("[CREW_TEAM] event=share_default project=%s user=%s agent=%s share=%s reason=%s", current.ProjectID, logUsernameForUserID(a.OwnerID), a.ID, share, reason)
@@ -439,10 +441,12 @@ func crewTeamAgentByID(ctx context.Context, project, caller, id string) (crewTea
 	compared := []string{}
 	for _, person := range teamAgentsByPerson(ctx, t, caller) {
 		for _, agent := range person.Agents {
-			if agent.InTeam {
+			// A target is an agent the caller may ask, or the caller's own agent that isn't Private.
+			askable := agent.canBeAsked(person.UserID, caller) || person.UserID == caller && !agent.private()
+			if askable {
 				compared = append(compared, agent.ID)
 			}
-			if agent.ID == id && agent.InTeam {
+			if agent.ID == id && askable {
 				return agent, person.UserID, nil
 			}
 		}
@@ -493,7 +497,7 @@ func crewTeamSendingAgent(ctx context.Context, project, person, chatKey string) 
 		}
 		for _, a := range p.Agents {
 			macMatch := (strings.EqualFold(strings.TrimSpace(a.Place), "mac") || crewTeamAgentOnMac(t, person)) && a.Tab != "" && macSharedAgentChatKey(project, a.Tab) == chatKey
-			if a.InTeam && (a.ChatKey == chatKey || crewTeamNativeChatKey(project, person, a) == chatKey || macMatch || crewTeamDefaultAgentWithKey(t, person, chatKey, defaultKey) && crewTeamDefaultAgentWithKey(t, person, a.ChatKey, defaultKey)) {
+			if !a.private() && (a.ChatKey == chatKey || crewTeamNativeChatKey(project, person, a) == chatKey || macMatch || crewTeamDefaultAgentWithKey(t, person, chatKey, defaultKey) && crewTeamDefaultAgentWithKey(t, person, a.ChatKey, defaultKey)) {
 				return a, nil
 			}
 		}

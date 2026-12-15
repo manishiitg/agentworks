@@ -49,7 +49,7 @@ func (t crewTeam) sharedAgent(agentID string) (crewTeamRegisteredAgent, bool) {
 // types in it and their agents may message it. Its own person (or an online project's maker) uses their own box.
 func (t crewTeam) pairAllows(agentID, viewer string, now time.Time) bool {
 	a, ok := t.sharedAgent(agentID)
-	if !ok || viewer == crewTeamProjectMaker(a.OwnerID) || !a.pairedWith(viewer) {
+	if !ok || viewer == crewTeamProjectMaker(a.OwnerID) || !a.canRead(viewer) {
 		return false
 	}
 	return crewPairViewerInScope(t, viewer)
@@ -161,7 +161,7 @@ func (t crewTeam) pairViewForViewer(agentID, viewer string, now time.Time) *crew
 		Active: true,
 		Scope:  apicontract.TeamPairScope(scope),
 		People: people,
-		Joined: viewer != "" && a.pairedWith(viewer),
+		Joined: viewer != "" && a.canRead(viewer),
 	}
 }
 

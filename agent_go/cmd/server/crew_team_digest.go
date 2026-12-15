@@ -305,7 +305,7 @@ func crewTeamDigestPlacementOf(t crewTeam, people []crewTeamAgentsPerson, cfg cr
 				onlineName = id
 			}
 			for _, a := range p.Agents {
-				if a.Address != "" && a.InTeam {
+				if a.Address != "" && a.pairedWithWholeTeam() {
 					runnerAddr, runnerName = a.Address, a.Name
 					break
 				}
@@ -363,7 +363,7 @@ func crewTeamDigestPlacementOf(t crewTeam, people []crewTeamAgentsPerson, cfg cr
 func crewTeamDigestCountsOf(t crewTeam) crewTeamDigestAgentCounts {
 	var counts crewTeamDigestAgentCounts
 	for _, a := range t.Agents {
-		if !a.InTeam {
+		if !a.pairedWithWholeTeam() {
 			continue
 		}
 		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject {
@@ -696,7 +696,7 @@ func collectCrewTeamDigestInputs(
 
 		for _, a := range p.Agents {
 			reg, ok := t.Agents[a.ID]
-			if !ok || !reg.InTeam || !a.InTeam {
+			if !ok || !reg.pairedWithWholeTeam() || !a.pairedWithWholeTeam() {
 				skippedOnlyMe++
 				continue
 			}
@@ -1196,7 +1196,7 @@ func crewTeamWriterAgentsOf(t crewTeam, people []crewTeamAgentsPerson, viewer st
 			continue
 		}
 		for _, a := range p.Agents {
-			if a.Address == "" || !a.InTeam {
+			if a.Address == "" || !a.pairedWithWholeTeam() {
 				continue
 			}
 			online := a.Place == "server" || p.MacOn || (p.Owner && IsLocalMode())

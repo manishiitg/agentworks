@@ -30,7 +30,7 @@ type crewTeamAudiencePerson = apicontract.TeamAudiencePerson
 // audience is the agent's Pair choice: only_me, chosen or whole_team.
 func (a crewTeamRegisteredAgent) audience() string {
 	switch {
-	case a.InTeam:
+	case a.pairedWithWholeTeam():
 		return crewTeamAudienceWholeTeam
 	case len(a.People) > 0:
 		return crewTeamAudienceChosen
@@ -43,24 +43,29 @@ func (a crewTeamRegisteredAgent) private() bool {
 	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared
 }
 
-// sharedWith: the agent is shared with viewer (Whole Team, or viewer is one of its chosen people). Its own person is
-// not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
-func (a crewTeamRegisteredAgent) pairedWith(viewer string) bool {
-	viewer = strings.TrimSpace(viewer)
-	if viewer == "" || viewer == a.OwnerID {
-		return false
-	}
-	return a.InTeam || slices.Contains(a.People, viewer)
+// pairedWithWholeTeam: Pair is the Whole Team, so every Team member reads and types in its chat.
+func (a crewTeamRegisteredAgent) pairedWithWholeTeam() bool {
+	return a.InTeam
 }
 
-// askableBy: viewer (or their agent) may message this agent: it is Shared with the Team, or viewer is paired with it.
-// Team membership is checked by the callers (crewTeamReachRow, crewTeamMessageAdmits).
-func (a crewTeamRegisteredAgent) askableBy(viewer string) bool {
+// canRead: viewer reads and types in this chat (Pair: the Whole Team, or viewer is one of its chosen people). Its own
+// person is not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
+func (a crewTeamRegisteredAgent) canRead(viewer string) bool {
 	viewer = strings.TrimSpace(viewer)
 	if viewer == "" || viewer == a.OwnerID {
 		return false
 	}
-	return a.Shared || a.pairedWith(viewer)
+	return a.pairedWithWholeTeam() || slices.Contains(a.People, viewer)
+}
+
+// canBeAsked: viewer (or their agent) may message this agent: it is Shared with the Team, or viewer is paired with it.
+// Team membership is checked by the callers (crewTeamReachRow, crewTeamMessageAdmits).
+func (a crewTeamRegisteredAgent) canBeAsked(viewer string) bool {
+	viewer = strings.TrimSpace(viewer)
+	if viewer == "" || viewer == a.OwnerID {
+		return false
+	}
+	return a.Shared || a.canRead(viewer)
 }
 
 // setAudience saves the Pair choice; Whole Team and Chosen people never both hold.
@@ -145,4 +150,24 @@ func (t crewTeam) withoutChosenAudience() crewTeam {
 		}
 	}
 	return t
+}
+
+// The same four answers on a Team list row (crewTeamAgent), which carries its saved Pair and Share
+// (crewTeamAgent.withSharing). owner is the person whose agent it is.
+func (a crewTeamAgent) asRegistered(owner string) crewTeamRegisteredAgent {
+	return crewTeamRegisteredAgent{OwnerID: owner, InTeam: a.InTeam, People: a.people, Shared: a.shared}
+}
+
+func (a crewTeamAgent) private() bool             { return a.asRegistered("").private() }
+func (a crewTeamAgent) pairedWithWholeTeam() bool { return a.InTeam }
+func (a crewTeamAgent) canRead(owner, viewer string) bool {
+	return a.asRegistered(owner).canRead(viewer)
+}
+func (a crewTeamAgent) canBeAsked(owner, viewer string) bool {
+	return a.asRegistered(owner).canBeAsked(viewer)
+}
+
+// withSharing copies a saved agent's Pair and Share onto its list row.
+func (a *crewTeamAgent) withSharing(saved crewTeamRegisteredAgent) {
+	a.InTeam, a.people, a.shared = saved.InTeam, slices.Clone(saved.People), saved.Shared
 }

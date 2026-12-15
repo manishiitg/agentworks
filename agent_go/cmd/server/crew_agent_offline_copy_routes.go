@@ -338,7 +338,7 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if ack.Revision > 0 && ack.Offset > 0 {
-			if row, ok := t.Agents[agent]; ok && row.InTeam {
+			if row, ok := t.Agents[agent]; ok && row.pairedWithWholeTeam() {
 				warmTeam = t
 				rowCopy := row
 				warmAgent = &rowCopy

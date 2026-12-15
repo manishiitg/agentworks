@@ -324,7 +324,7 @@ func crewTeamMessageWaitStartsWithSnapshotCtx(ctx context.Context, project strin
 	allowed := map[string]bool{}
 	for _, person := range people {
 		for _, agent := range person.Agents {
-			if agent.InTeam {
+			if agent.pairedWithWholeTeam() {
 				allowed[agent.ChatKey] = true
 			}
 		}

@@ -64,12 +64,11 @@ func crewWorkDo(ctx context.Context, scope crewWorkScope, person string, actor c
 			agent, registered = team.Agents[actor.ID]
 			if !registered {
 				agent = actor
-				agent.InTeam = false
 			}
 			if agent.OwnerID != person || agent.ChatKey == "" {
 				return nil, fmt.Errorf("Use the Team from your own agent in this project")
 			}
-			if actor.InTeam && (!registered || !agent.InTeam) {
+			if !actor.private() && (!registered || agent.private()) {
 				return nil, fmt.Errorf("The agent is no longer shared with the team. Try again from its own chat")
 			}
 		}
@@ -151,7 +150,7 @@ func crewWorkVisible(team crewTeam, viewer string) func(private bool, agentID, o
 			enabled = crewTeamAccountActive(agent.OwnerID)
 			active[agent.OwnerID] = enabled
 		}
-		return team.On && ok && agent.InTeam && agent.OwnerID == ownerID && team.member(agent.OwnerID) && enabled
+		return team.On && ok && agent.pairedWithWholeTeam() && agent.OwnerID == ownerID && team.member(agent.OwnerID) && enabled
 	}
 }
 
@@ -192,7 +191,7 @@ func (api *StreamingAPI) handleCrewWorkLog(rw http.ResponseWriter, r *http.Reque
 	var err error
 	if body.AgentID == "" && (body.ChatKey == crewWorkPersonPrefix+claims.UserID || body.ChatKey == "" && body.Op == "work_answer") {
 		actor = crewWorkPersonActor(claims.UserID) // a person over MCP forwarded from their Mac, or a Needs-you button click
-	} else if actor, err = api.crewTeamActivityActorForRequest(r, team, claims.UserID, body.AgentID, body.ChatKey, body.Agent); err != nil || body.SharedAsk && !actor.InTeam {
+	} else if actor, err = api.crewTeamActivityActorForRequest(r, team, claims.UserID, body.AgentID, body.ChatKey, body.Agent); err != nil || body.SharedAsk && actor.private() {
 		externalError(w, 403, "work_forbidden", "Use the Team from your own agent in this project")
 		return
 	}

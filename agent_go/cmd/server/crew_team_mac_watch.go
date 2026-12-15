@@ -379,7 +379,7 @@ func buildCrewTeamTabPolicy(project, person string) *crewTeamTabPolicy {
 	}
 	inTeamSeen := map[string]bool{}
 	for _, agent := range t.Agents {
-		if agent.OwnerID != person || !agent.InTeam || agent.Tab == "" {
+		if agent.OwnerID != person || !agent.pairedWithWholeTeam() || agent.Tab == "" {
 			continue
 		}
 		if !inTeamSeen[agent.Tab] {

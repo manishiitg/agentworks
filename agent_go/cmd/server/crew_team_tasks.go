@@ -75,7 +75,7 @@ func crewTeamTasks(ctx context.Context, t crewTeam, viewer string, store agentMe
 			request := c.Messages[0]
 			asker, ok := agentTeamAskerRow(t, c.Endpoints[0])
 			dest := c.Endpoints[1]
-			if !ok || !visible(!asker.InTeam, asker.ID, asker.OwnerID) || (agentTeamEndpoint(dest) && dest.ID != t.ProjectID) {
+			if !ok || !visible(asker.private(), asker.ID, asker.OwnerID) || (agentTeamEndpoint(dest) && dest.ID != t.ProjectID) {
 				continue
 			}
 			task := crewTeamRequestTask(c, request, now)

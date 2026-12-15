@@ -42,7 +42,7 @@ func crewTeamDefaultAgentWithKey(t crewTeam, person, key, main string) bool {
 func (t crewTeam) agentAskable(person, key string) bool {
 	if a, ok := t.registeredAgent(person, key); ok && !crewFunctionTabKey(key) {
 		a = t.withProjectRecord(a)
-		return a.Shared || a.InTeam
+		return a.Shared || a.pairedWithWholeTeam()
 	}
 	return t.agentInTeam(person, key)
 }
@@ -53,7 +53,7 @@ func (t crewTeam) agentInTeam(person, key string) bool {
 		return false
 	}
 	if a, ok := t.registeredAgent(person, key); ok {
-		return a.InTeam
+		return a.pairedWithWholeTeam()
 	}
 	if strings.HasPrefix(key, crewTeamAgentIDPrefix) {
 		return false
@@ -82,7 +82,7 @@ func (t crewTeam) seesAgent(viewer, person, key string) bool {
 	if !t.member(viewer) || !t.member(person) {
 		return false
 	}
-	if a, ok := t.registeredAgent(person, key); ok && a.pairedWith(viewer) {
+	if a, ok := t.registeredAgent(person, key); ok && a.canRead(viewer) {
 		return true
 	}
 	return t.agentInTeam(person, key)

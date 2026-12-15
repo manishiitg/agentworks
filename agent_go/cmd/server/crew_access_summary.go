@@ -31,7 +31,7 @@ func crewAccessSummary(team *crewTeam, unknown ...bool) string {
 		}
 		n := 0
 		for _, agent := range team.Agents {
-			if agent.InTeam && team.member(agent.OwnerID) {
+			if !agent.private() && team.member(agent.OwnerID) {
 				n++
 			}
 		}

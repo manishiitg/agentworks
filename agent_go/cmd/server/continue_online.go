@@ -1165,7 +1165,7 @@ func registerContinuedAgent(ctx context.Context, project, maker, key, name, spac
 		crewServerRegisterNewAgent(ctx, project, maker, key, name)
 		agent, found = crewTeamProjectRecordAgent(project, maker, key)
 	}
-	return found && agent.ChatKey == key && agent.OwnerID == maker && agent.InTeam == (space == onlineSpaceTeam)
+	return found && agent.ChatKey == key && agent.OwnerID == maker && agent.pairedWithWholeTeam() == (space == onlineSpaceTeam)
 }
 
 // Admission is checked by each destination before opening a chat.

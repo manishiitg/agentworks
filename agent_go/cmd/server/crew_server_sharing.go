@@ -85,7 +85,7 @@ func crewServerProjectRule(project, maker, chatKey string) (inTeam bool, rule cr
 	if !found {
 		return false, crewTeamAgentRule{}, false
 	}
-	return a.InTeam, a.Rule, true
+	return a.pairedWithWholeTeam(), a.Rule, true
 }
 
 // crewServerCoOwnerRule returns an online agent's one Team value (onlineAgentInTeam) and its saved rule.
@@ -107,7 +107,7 @@ func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crew
 	if !ok || onlineProjectSpace(project) != onlineSpaceTeam {
 		return false, a.Rule
 	}
-	return a.pairedWith(viewer), a.Rule
+	return a.canRead(viewer), a.Rule
 }
 
 // crewServerProjectAgent is maker's saved agent chatKey on the server project's own record.
@@ -255,7 +255,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	}
 	// Users' Team chats open through Project agents, not the builders' Pair directory.
 	for _, reg := range t.Agents {
-		if !reg.askableBy(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
+		if !reg.canBeAsked(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
 			continue
 		}
 		binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey)

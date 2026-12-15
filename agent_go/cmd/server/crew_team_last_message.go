@@ -236,7 +236,7 @@ func (api *StreamingAPI) desktopCrewTeamTabMetadataWithPolicy(ctx context.Contex
 		}
 		allowed := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam {
+			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.pairedWithWholeTeam() {
 				allowed = true
 				break
 			}
@@ -327,7 +327,7 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 	cache := map[string]map[string]crewTeamMessagePreview{}
 	return func(person string, agent crewTeamAgent) crewTeamMessagePreview {
 		registered, ok := team.Agents[agent.ID]
-		if !team.On || !ok || !registered.InTeam || registered.OwnerID != person || registered.ChatKey != agent.ChatKey || !team.member(person) {
+		if !team.On || !ok || !registered.pairedWithWholeTeam() || registered.OwnerID != person || registered.ChatKey != agent.ChatKey || !team.member(person) {
 			return crewTeamMessagePreview{}
 		}
 		// Terminal native text/typing is never a shared preview, even with Live.
