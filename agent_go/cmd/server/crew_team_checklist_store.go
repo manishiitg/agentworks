@@ -87,15 +87,44 @@ type crewChecklistActor struct {
 	reader        bool
 }
 
+// crewChecklistRefusal is a refused Team setup call: the person-facing message and the reason the log records.
+type crewChecklistRefusal struct{ reason, message string }
+
+func (e crewChecklistRefusal) Error() string { return e.message }
+
+// crewChecklistTeam admits the Team's owner, its current members while it is on, and the co-owners and Users of an
+// online project whatever the Team's switch (they work in it, so its Team panel reads their setups too).
 func crewChecklistTeam(claims *UserClaims, project string, write bool) (crewTeam, error) {
 	if !crewTeamClaims(claims, project, write) {
-		return crewTeam{}, fmt.Errorf("Use your own account to open Team setups")
+		return crewTeam{}, crewChecklistRefusal{"token_scope", "Use your own account to open Team setups"}
+	}
+	join := func(reason string) error { return crewChecklistRefusal{reason, "Join this Team to open its setups"} }
+	if !crewTeamAccountActive(claims.UserID) {
+		return crewTeam{}, join("account_inactive")
 	}
 	team, err := readCrewTeam(project)
-	if err != nil || !crewTeamAccountActive(claims.UserID) || (!crewTeamReachOpen(team, claims.UserID) && !crewTeamOwnerReach(team, claims.UserID)) {
-		return crewTeam{}, fmt.Errorf("Join this Team to open its setups")
+	if err != nil {
+		return crewTeam{}, join("no_team")
 	}
-	return team, nil
+	if crewTeamReachOpen(team, claims.UserID) || crewTeamOwnerReach(team, claims.UserID) || crewChecklistProjectPerson(project, claims.UserID) {
+		return team, nil
+	}
+	switch {
+	case team.OwnerID == claims.UserID:
+		return crewTeam{}, join("owner_mismatch")
+	case !team.On:
+		return crewTeam{}, join("team_off")
+	}
+	return crewTeam{}, join("not_member")
+}
+
+// crewChecklistProjectPerson is a co-owner or User of an online project.
+func crewChecklistProjectPerson(project, person string) bool {
+	if !crewLivesOnServer(project) {
+		return false
+	}
+	root := crewProjectRootByID(project)
+	return root != "" && (crewIsCoOwner(root, person) || crewIsProjectUser(root, person))
 }
 
 func readCrewChecklists(project string) (crewChecklistStore, error) {
@@ -586,10 +615,15 @@ func sortedCrewChecklists(data crewChecklistStore) []crewChecklist {
 }
 
 func checklistOutcome(project, id, person, operation string, err error) {
-	outcome, reason := "done", ""
-	if err != nil {
-		outcome = "failed"
-		reason = "refused_or_unavailable"
+	if err == nil {
+		log.Printf("[TEAM_SETUP] project=%q setup=%q person=%q operation=%s outcome=done reason=", project, id, person, operation)
+		return
 	}
-	log.Printf("[TEAM_SETUP] project=%q setup=%q person=%q operation=%s outcome=%s reason=%s", project, id, person, operation, outcome, reason)
+	reason := "unavailable"
+	var refused crewChecklistRefusal
+	if errors.As(err, &refused) {
+		reason = refused.reason
+	}
+	// The Team panel polls setup_list, so a repeating refusal is logged once, not on every poll.
+	logOnChange("team_setup_failed|"+project+"|"+person+"|"+operation+"|"+id, "[TEAM_SETUP] project=%q setup=%q person=%q operation=%s outcome=failed reason=%s", project, id, person, operation, reason)
 }
