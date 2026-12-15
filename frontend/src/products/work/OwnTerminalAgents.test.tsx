@@ -9,7 +9,7 @@ const { open, rows, teamRequestMock, useLiveRefetchMock } = vi.hoisted(() => ({
   teamRequestMock: vi.fn(),
   useLiveRefetchMock: vi.fn(),
   rows: ['Working', 'Waiting for you', 'Idle', 'Offline'].map((activity, i) => ({
-    id: String(i), name: `Native ${i}`, activity, in_team: true,
+    id: String(i), name: `Native ${i}`, activity, audience: 'whole_team',
     provider: 'codex-cli', provider_name: 'Codex', address: `agent:native-${i}`,
     online: true, presence: 'online', // Must not override the server activity.
   })) as OwnTerminalAgent[],
@@ -61,7 +61,7 @@ it('shows server activity with the shared working and waiting marks, retaining t
     for (const [i, row] of buttons.entries()) {
       expect(row.getAttribute('title')).toContain(rows[i].activity)
       expect(row.textContent).toBe(rows[i].name)
-      expect(!!row.querySelector('[aria-label^="Team:"]')).toBe(i >= 2)
+      expect(!!row.querySelector('[aria-label^="Paired with the whole Team"]')).toBe(i >= 2)
     }
     expect(buttons[0].querySelector('[data-theme-agent-state="running"]')).toBeTruthy()
     expect(buttons[1].querySelector('[data-theme-agent-state="waiting"]')).toBeTruthy()

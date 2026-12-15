@@ -15,8 +15,11 @@ import (
 )
 
 type crewOwnTerminalAgent struct {
-	Activity     string `json:"activity"`
-	InTeam       bool   `json:"in_team"`
+	Activity string `json:"activity"`
+	// Pair (who works in this chat: only_me, chosen or whole_team) and Share (the Team can ask it), the server's own
+	// state for the left-menu icons (#8197); no other flag stands in for them.
+	Audience     string `json:"audience"`
+	Shared       bool   `json:"shared,omitempty"`
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Provider     string `json:"provider"`
@@ -63,7 +66,11 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 			providerName = "Codex"
 			provider = "codex-cli"
 		}
-		row := crewOwnTerminalAgent{InTeam: t.On && a.InTeam, ID: a.ID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Provider: provider, ProviderName: providerName, Address: "agent:" + named.Name}
+		row := crewOwnTerminalAgent{Audience: crewTeamAudienceOnlyMe, ID: a.ID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Provider: provider, ProviderName: providerName, Address: "agent:" + named.Name}
+		if t.On {
+			shown := t.withProjectRecord(a)
+			row.Audience, row.Shared = shown.audience(), shown.Shared
+		}
 		if named.Attachment != nil && named.Attachment.ClientApp == "desktop" {
 			row.App = "desktop"
 		}
