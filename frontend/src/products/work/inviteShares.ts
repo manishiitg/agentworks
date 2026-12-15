@@ -22,8 +22,9 @@ export async function applyInviteShares(target: TeamTarget, agents: TeamTabAgent
   let applied = 0, failure = ''
   for (const agent of agents) {
     const team = ticked(agent)
-    if (team === agent.in_team) continue
-    try { await teamRequest(target, '/agent-rule', 'POST', { agent_key: agent.key, share: team ? 'whole_team' : 'only_me' }); applied++ }
+    // A tick is Share, "Let the Team ask it" (#8197): a true/false choice, separate from Pair (who works in the chat).
+    if (team === Boolean(agent.shared)) continue
+    try { await teamRequest(target, '/agent-rule', 'POST', { agent_key: agent.key, share: team }); applied++ }
     catch (cause) { failure = failure || `${agent.name}: ${teamFailure(cause).message}` }
   }
   const unticked = agents.filter(agent => !ticked(agent)).length
