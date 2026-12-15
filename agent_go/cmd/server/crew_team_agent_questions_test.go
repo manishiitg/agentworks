@@ -19,3 +19,24 @@ func TestOnlyTheseQuestionsMatchesListedQuestionsOnly(t *testing.T) {
 		}
 	}
 }
+
+// #8389: the Team still had zero questions after only the examples changed on the Mac.
+func TestMacCardSyncWhenOnlyQuestionsChange(t *testing.T) {
+	rows := []macAgentRow{{Tab: "one", Name: "Helper", Purpose: "Release checks", Examples: []string{"What changed?"}}}
+	saved := []macSharedAgent{{Tab: "one", Name: "Helper", Purpose: "Release checks"}}
+	if !macSharedPurposesStale(rows, saved) {
+		t.Fatal("adding questions did not trigger sync")
+	}
+	saved[0].Examples = []string{"What changed?"}
+	if macSharedPurposesStale(rows, saved) {
+		t.Fatal("unchanged questions triggered another sync")
+	}
+	rows[0].Examples = []string{"Is it ready?"}
+	if !macSharedPurposesStale(rows, saved) {
+		t.Fatal("editing a question without changing the count did not trigger sync")
+	}
+	rows[0].Examples = nil
+	if !macSharedPurposesStale(rows, saved) {
+		t.Fatal("clearing questions did not trigger sync")
+	}
+}
