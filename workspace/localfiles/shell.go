@@ -276,6 +276,9 @@ func userTerminalCommand(ctx context.Context, workDir, command string) *exec.Cmd
 	if os.Getenv("TERM") == "" {
 		cmd.Env = append(cmd.Env, "TERM=dumb")
 	}
+	// macOS's interactive zsh otherwise saves and restores a Terminal session and prints "Restored session: …" into
+	// the command's output.
+	cmd.Env = append(cmd.Env, "SHELL_SESSIONS_DISABLE=1")
 	return cmd
 }
 
