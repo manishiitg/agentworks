@@ -992,15 +992,41 @@ type continueOnlineReply struct {
 // are not dependent on each other, but they can still talk to each other"). It returns the online agent's note line
 // naming its Mac chat and that chat's message address, and the online agent's own address for the Mac side. Never a
 // worker link: neither chat waits for or reports to the other.
-func continueOnlineSiblings(project, team, maker, onlineKey, sourceKey, sourceName string) (string, string) {
+func continueOnlineSiblings(ctx context.Context, project, team, maker, onlineKey, sourceKey, sourceName string) (string, string) {
 	macAddress, onlineAddress, macName := "", "", sourceName
-	if t, err := readCrewTeamReadOnly(team); err == nil && sourceKey != "" {
-		if a, ok := t.registeredAgent(maker, sourceKey); ok {
-			macAddress, macName = crewTeamAgentBridgeAddress(a.OwnerID, a.ID), firstNonEmptyTrimmed(a.Name, sourceName)
+	if t, err := readCrewTeamReadOnly(team); err == nil {
+		// Local and server project IDs differ. The physical Mac tab survives the move.
+		if sourceKey != "" {
+			a, found := t.registeredAgent(maker, sourceKey)
+			if !found {
+				if tab := crewAgentKeyTab(sourceKey); tab != "" {
+					a, found = t.registeredAgent(maker, tab)
+				}
+			}
+			if found {
+				macAddress, macName = crewTeamAgentBridgeAddress(a.OwnerID, a.ID), firstNonEmptyTrimmed(a.Name, sourceName)
+			}
 		}
-	}
-	if reg, ok := crewTeamProjectRecordAgent(project, maker, onlineKey); ok {
-		onlineAddress = crewTeamAgentAddress(project, reg.ID)
+		// Use the same maker row as list_agents. The project's own sharing
+		// record has a different ID and cannot route a Team message.
+		if crewTeamProjectMakerAllowed(t, project, maker) {
+			member := crewTeamProjectMakerID(project, maker)
+			if a, ok := t.registeredAgent(member, onlineKey); ok && a.ChatKey == onlineKey {
+				onlineAddress = crewTeamAgentBridgeAddress(member, a.ID)
+			} else {
+				// The first directory refresh may not have happened yet.
+				for _, a := range crewTeamProjectAgents(ctx, t, project, maker) {
+					if a.ChatKey != onlineKey {
+						continue
+					}
+					people := []crewTeamAgentsPerson{{UserID: member, Agents: []crewTeamAgent{a}}}
+					if err := assignCrewTeamAgentIDs(t, people); err == nil && len(people[0].Agents) == 1 {
+						onlineAddress = people[0].Agents[0].Address
+					}
+					break
+				}
+			}
+		}
 	}
 	outcome := "ok"
 	switch {
@@ -1087,7 +1113,13 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 // the conversation can be large and the server waits a little for the online agent's first answer.
 func (api *StreamingAPI) continueOnlineRemote(ctx context.Context, userID string, conn desktopConnection, team string, in, out any) error {
 	ctx = context.WithValue(ctx, crewTeamTransportKey{}, http.DefaultTransport)
-	return crewTeamRemoteJSON(ctx, userID, conn, http.MethodPost, "/api/crew-teams/"+url.PathEscape(team)+"/continue-from-mac", in, out)
+	if err := crewTeamRemoteJSON(ctx, userID, conn, http.MethodPost, "/api/crew-teams/"+url.PathEscape(team)+"/continue-from-mac", in, out); err != nil {
+		return err
+	}
+	if reply, ok := out.(*continueOnlineReply); ok && strings.HasPrefix(reply.Address, "agent:") {
+		reply.Address = "network:" + conn.ID + ":" + reply.Address
+	}
+	return nil
 }
 
 type continuationInput struct {
@@ -1262,7 +1294,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 		if team != "" {
 			var macLine string
-			macLine, onlineAddress = continueOnlineSiblings(project, team, claims.UserID, key, strings.TrimSpace(in.SourceKey), firstNonEmptyTrimmed(in.Source, "the Mac chat"))
+			macLine, onlineAddress = continueOnlineSiblings(ctx, project, team, claims.UserID, key, strings.TrimSpace(in.SourceKey), firstNonEmptyTrimmed(in.Source, "the Mac chat"))
 			note += macLine
 		}
 		// A continuation runs independently: a sibling of its Mac chat, never its worker. The return path keeps
