@@ -35,4 +35,15 @@ func TestSharedAgentsPromptListsOnlySharedAgentsButSelf(t *testing.T) {
 	if count != 17 || strings.Count(section, "\n- ") != sharedAgentsPromptMax || !strings.HasSuffix(section, "and 2 more: search by topic") {
 		t.Fatalf("count=%d section=%q", count, section)
 	}
+
+	// A change during a session is told once, as update lines; an unchanged list says nothing.
+	seen := []crewTeamSharedAgent{{ID: "a1", Name: "QA", Owner: "owner", Purpose: "Release checks"}, {ID: "a5", Name: "Docs", Owner: "owner"}}
+	now := []crewTeamSharedAgent{{ID: "a1", Name: "QA", Owner: "owner", Purpose: "Release checks"}, {ID: "a6", Name: "Notes", Owner: "owner", Purpose: "Release notes"}}
+	lines, added, removed := sharedAgentsUpdateLines(seen, now)
+	if added != 1 || removed != 1 || len(lines) != 2 {
+		t.Fatalf("added=%d removed=%d lines=%q", added, removed, lines)
+	}
+	if lines, _, _ := sharedAgentsUpdateLines(now, now); len(lines) != 0 {
+		t.Fatalf("unchanged list told again: %q", lines)
+	}
 }
