@@ -4,7 +4,9 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronRight, CirclePlay, Cloud, LayoutGrid, MessageSquare, Plus, Table2, Trash2 } from 'lucide-react'
+import { ChevronRight, CirclePlay, Clock, Cloud, LayoutGrid, MessageSquare, Plus, Table2, Trash2, Workflow } from 'lucide-react'
+import { describeCron } from '../scheduler/scheduleRuns/cron'
+import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage } from '../../products/work/projectDashboardOpen'
@@ -188,6 +190,14 @@ export function openAppAgent(projectId: string, agentId: string, connection?: st
   openProjectInPlace(connection || getRawActiveWorkspaceId(), { surface: 'work', id: projectId, agent: agentId }, 'left_menu_app_agent')
 }
 
+/** Open the project's Schedules panel on the right from a schedule under an app (owner, 15 Dec). */
+export function openAppSchedules(projectId: string, scheduleId: string, connection?: string) {
+  sidebarEvent('app_schedule=open', projectId, connection, sidebarCode(scheduleId))
+  useProjectDashboardPage.getState().close()
+  openProjectInPlace(connection || getRawActiveWorkspaceId(), { surface: 'work', id: projectId }, 'left_menu_app_schedule')
+  useProductSurfaceStore.getState().setPendingWorkView('schedules')
+}
+
 /** One app in the left menu as a group (#8041): its name opens the page; the arrow shows the agent, workflows and
  * tables it uses. Apps from a linked online project have no saved links here and show as a plain row. */
 function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, onOpenMacCopy, onRemoveMacCopy, projectId, connection, workflowRows }: {
@@ -202,7 +212,17 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
   const states = workflows.map(wf => statuses[wf.id]?.state)
   const mark = states.includes('failed') ? 'failed' : states.includes('running') ? 'running' : undefined
   const agent = group?.agents[0]
+  const schedules = group?.schedules ?? []
+  // What the app uses, in words, so the row says plainly that it is an app and what is linked to it (owner, 15 Dec).
+  const parts = group ? [
+    group.agents.length && (group.agents.length === 1 ? '1 agent' : `${group.agents.length} agents`),
+    workflows.length && (workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`),
+    schedules.length && (schedules.length === 1 ? '1 schedule' : `${schedules.length} schedules`),
+    group.tables && (group.tables === 1 ? '1 table' : `${group.tables} tables`),
+  ].filter(Boolean) as string[] : []
+  const linked = (group?.agents.length ?? 0) + workflows.length + schedules.length + (group?.tables ? 1 : 0)
   const rowClass = `${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground`
+  const kind = 'shrink-0 text-[10.5px] text-muted-foreground/80'
   return <div role="listitem" className={open ? 'my-0.5 rounded-md bg-card/50 pb-0.5 ring-1 ring-inset ring-border/60' : undefined}>
     <div className={`flex min-w-0 items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
       {group ? <button type="button" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} what ${row.title} uses`} onClick={onToggle}
@@ -212,8 +232,9 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
       <button type="button" title={row.title} onClick={onOpen} aria-current={selected ? 'page' : undefined}
         className={`${sidebarNestedAgentRowClass} !pl-1 gap-1.5 pr-2 hover:bg-muted hover:text-foreground`}>
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
-        {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
+        {row.motion ? <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" /> : <LayoutGrid aria-label="App" className="h-3 w-3 shrink-0" />}
         <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
+        {!open && linked > 0 && <span role="img" aria-label={`Uses ${parts.join(', ')}`} title={`Uses ${parts.join(', ')}`} className="shrink-0 rounded-full bg-muted px-1 text-[9.5px] leading-[14px] text-muted-foreground">{linked}</span>}
         {mark && <span role="img" aria-label={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} title={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
         {group?.online && <Cloud role="img" aria-label="Online" className="h-3 w-3 shrink-0 text-primary" />}
         {agent && <span title={`Agent: ${agent.name}`} className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-primary/15 text-[9px] font-semibold text-primary">{agent.name.slice(0, 1).toUpperCase()}</span>}
@@ -221,10 +242,11 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
       </button>
     </div>
     {open && group && <div role="list" aria-label={`${row.title} uses`} className="ml-[15px] border-l border-border pl-1.5">
+      <div className="px-2 pb-0.5 pt-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">Linked to this app</div>
       {group.agents.map(item => <button key={item.id} type="button" role="listitem" onClick={() => openAppAgent(projectId, item.id, connection)} className={`${rowClass} text-muted-foreground`}>
         <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left text-foreground">{item.name}</span>
-        <span className="shrink-0 text-[10.5px]">agent</span>
+        <span className={kind}>agent</span>
       </button>)}
       {group.agents.length === 0 && <button type="button" role="listitem" onClick={() => startSidebarDraft(projectId, 'app-agent', `Connect the "${row.title}" app to an agent in this project, so the agent looks after it.`, connection)} className={`${rowClass} text-muted-foreground/80`}>
         <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -233,15 +255,25 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
       {workflows.map(wf => {
         const info = statuses[wf.id]
         return <button key={wf.id} type="button" role="listitem" title={info?.subtitle ? `${wf.title} — ${info.subtitle}` : wf.title} onClick={() => openSidebarWorkflow(wf, projectId, info?.runFolder)} className={`${rowClass} text-muted-foreground`}>
-          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(info?.state)}`} />
+          <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-left text-foreground">{wf.title}</span>
-          {info?.state === 'failed' && <span className="shrink-0 text-[10.5px] text-destructive">failed</span>}
-          {info?.state === 'running' && <span className="shrink-0 text-[10.5px]">running</span>}
+          <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(info?.state)}`} />
+          {info?.state === 'failed' ? <span className="shrink-0 text-[10.5px] text-destructive">failed</span>
+            : info?.state === 'running' ? <span className={kind}>running</span> : <span className={kind}>workflow</span>}
+        </button>
+      })}
+      {schedules.map(item => {
+        const when = item.cron ? describeCron(item.cron) : ''
+        return <button key={item.id} type="button" role="listitem" title={`${item.name}${when ? ` — ${when}` : ''}${item.enabled ? '' : ' (off)'}. Opens Schedules.`} onClick={() => openAppSchedules(projectId, item.id, connection)} className={`${rowClass} text-muted-foreground`}>
+          <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
+          <span className={`min-w-0 flex-1 truncate text-left ${item.enabled ? 'text-foreground' : 'text-muted-foreground line-through'}`}>{item.name}</span>
+          <span className={kind}>{item.enabled ? 'schedule' : 'off'}</span>
         </button>
       })}
       {group.tables > 0 && <button type="button" role="listitem" onClick={onOpen} className={`${rowClass} text-muted-foreground`}>
         <Table2 aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left text-foreground">{group.tables === 1 ? '1 table' : `${group.tables} tables`}</span>
+        <span className={kind}>data</span>
       </button>}
       {group.online && onOpenMacCopy && <button type="button" role="listitem" onClick={onOpenMacCopy} className={`${rowClass} text-muted-foreground`}>
         <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />

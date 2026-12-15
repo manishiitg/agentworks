@@ -92,7 +92,7 @@ it('shows an app as a group with the agent and tables from its saved links', asy
     items: [{ id: 'orders', kind: 'dashboard', title: 'Orders board', path: 'orders', workspace: 'Crew/shop' }],
   }) as never)
   apiGet.mockImplementation(async (url: string) => ({ data: url === '/api/crew-app-uses'
-    ? { apps: { orders: { agents: [{ id: 'helper', name: 'Orders helper' }], workflows: [], tables: 2 } } }
+    ? { apps: { orders: { agents: [{ id: 'helper', name: 'Orders helper' }], workflows: [], tables: 2, schedules: [{ id: 'daily', name: 'Daily refresh', cron: '0 8 * * *', enabled: true }] } } }
     : {} }))
   try {
     await act(async () => root.render(<SidebarProjectDashboards projectId="shop" connection="machine" preferences={{ account: 'groups', connection: 'machine' }} />))
@@ -103,6 +103,7 @@ it('shows an app as a group with the agent and tables from its saved links', asy
     await act(async () => group.click())
     expect(host.textContent).toContain('Orders helper')
     expect(host.textContent).toContain('2 tables')
+    expect(host.textContent).toContain('Daily refresh')
   } finally {
     await act(async () => root.unmount())
     apiGet.mockImplementation(async () => ({ data: {} }))
