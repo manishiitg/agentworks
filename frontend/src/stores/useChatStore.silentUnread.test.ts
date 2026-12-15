@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reconcileSessionTabStreamingState, useChatStore, type ChatTab } from './useChatStore'
+import { reconcileSessionTabStreamingState, seenOnOpen, useChatStore, type ChatTab } from './useChatStore'
 import type { ActiveSessionInfo, RuntimeSnapshot } from '../services/api-types'
 import { registerRemoteSession } from '../utils/remoteSessions'
 
@@ -161,5 +161,21 @@ describe('a chat that runs elsewhere', () => {
     place({ phase: 'completed' })
     expect(tab().isStreaming).toBe(false)
     expect(tab().hasUnreadCompletion).toBe(true)
+  })
+})
+
+describe('left-menu dot after watching a reply', () => {
+  // Real bug: opening another chat by a path that only set activeTabId left the watched chat's
+  // last-opened time before its reply, so the next status poll showed a green unread dot.
+  it('does not mark a reply the person watched as unread once they open another chat', () => {
+    const watched = makeTab({ lastAccessedAt: Date.parse('2026-12-09T10:00:00Z') })
+    const tabs = seenOnOpen({ 'tab-y': watched, 'tab-x': makeTab({ tabId: 'tab-x', sessionId: 'sess-x' }) }, 'tab-y', 'tab-x', Date.parse('2026-12-09T10:07:00Z'))
+    const patch = reconcileSessionTabStreamingState(
+      { ...useChatStore.getState(), activeTabId: 'tab-x', chatTabs: { 'tab-y': { ...watched, ...tabs['tab-y'] } }, tabSessionStatus: {} },
+      [makeSession({ phase: 'completed', completed_at: '2026-12-09T10:06:00Z' })],
+      Date.parse('2026-12-09T10:07:05Z'),
+    )
+    expect(patch.chatTabs?.['tab-y']?.hasUnreadCompletion ?? false).toBe(false)
+    expect(tabs['tab-x'].hasUnreadCompletion).toBe(false)
   })
 })
