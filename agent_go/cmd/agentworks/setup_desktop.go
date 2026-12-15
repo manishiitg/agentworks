@@ -21,12 +21,14 @@ type desktopSetupApp struct {
 
 // The packaged Mac app uses the same setup implementation as Connect. Never
 // trust provider hooks, log in, or select a native session on the person's behalf.
+// Linux too (#8192): an SSH machine the Mac app connects runs this after each install or upgrade, so Claude Code and
+// Codex chats started there (from Claude Desktop, claude.ai or a terminal) join the Team like chats on the Mac.
 func setupDesktopCommand(o *options) *cobra.Command {
 	var disable bool
 	var only []string
 	cmd := &cobra.Command{Use: "desktop", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		o.setupBatch = true
-		if runtime.GOOS != "darwin" {
+		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 			return json.NewEncoder(o.stdout).Encode(map[string]any{"apps": []desktopSetupApp{}})
 		}
 		cleanups := map[string][]claudePluginCleanup{}

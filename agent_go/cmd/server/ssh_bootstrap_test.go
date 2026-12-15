@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
@@ -472,5 +473,72 @@ func TestSSHBootstrapInstallsStaticDirForDirectRemote(t *testing.T) {
 	}
 	if !strings.Contains(sshNormalConfigureAndStartScript, `STATIC_DIR=$BASE/static`) {
 		t.Fatalf("sshNormalConfigureAndStartScript must set STATIC_DIR=$BASE/static in env")
+	}
+}
+
+// #8192: connecting an SSH machine puts its bundled agentworks CLI on the person's PATH and sets up Claude Code /
+// Codex hooks in the background, logging each app's outcome; a person's own agentworks on PATH is never replaced.
+func TestSSHAgentPluginsSetupLinksCLIAndKeepsOwnCopy(t *testing.T) {
+	start := strings.Index(sshNormalConfigureAndStartScript, "agent_plugins() {")
+	end := strings.Index(sshNormalConfigureAndStartScript[start:], "\n}\n")
+	if start < 0 || end < 0 {
+		t.Fatal("agent_plugins function not found in the start script")
+	}
+	fn := sshNormalConfigureAndStartScript[start : start+end+3]
+	run := func(home string) string {
+		cmd := exec.Command("sh", "-c", `BASE="$HOME/.local/share/agentworks"`+"\n"+fn+"\nagent_plugins")
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("agent_plugins failed: %v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	home := t.TempDir()
+	base := filepath.Join(home, ".local", "share", "agentworks")
+	if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(base, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(home); got != "no_cli" {
+		t.Fatalf("without a bundled CLI: got %q, want no_cli", got)
+	}
+	cli := filepath.Join(base, "bin", "agentworks")
+	fake := "#!/bin/sh\necho '{\"apps\":[{\"provider\":\"claude\",\"outcome\":\"installed\"},{\"provider\":\"codex\",\"outcome\":\"not_installed\"}]}'\n"
+	if err := os.WriteFile(cli, []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(home); got != "started" {
+		t.Fatalf("got %q, want started", got)
+	}
+	link := filepath.Join(home, ".local", "bin", "agentworks")
+	if target, err := os.Readlink(link); err != nil || target != cli {
+		t.Fatalf("agentworks on PATH = %q, %v; want a link to %s", target, err, cli)
+	}
+	logPath := filepath.Join(base, "logs", "agent-plugins.log")
+	var logText string
+	for i := 0; i < 50 && !strings.Contains(logText, "provider=codex"); i++ {
+		time.Sleep(100 * time.Millisecond)
+		raw, _ := os.ReadFile(logPath)
+		logText = string(raw)
+	}
+	if !strings.Contains(logText, "[SSH_MACHINE] event=agent_plugins provider=claude outcome=installed") || !strings.Contains(logText, "provider=codex outcome=not_installed") {
+		t.Fatalf("per-app outcomes not logged: %q", logText)
+	}
+	// The person's own agentworks stays theirs.
+	own := t.TempDir()
+	ownBase := filepath.Join(own, ".local", "share", "agentworks")
+	_ = os.MkdirAll(filepath.Join(ownBase, "bin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(own, ".local", "bin"), 0o755)
+	_ = os.WriteFile(filepath.Join(ownBase, "bin", "agentworks"), []byte(fake), 0o755)
+	mine := filepath.Join(own, ".local", "bin", "agentworks")
+	_ = os.WriteFile(mine, []byte("#!/bin/sh\n"), 0o755)
+	if got := run(own); got != "own_cli" {
+		t.Fatalf("with the person's own agentworks: got %q, want own_cli", got)
+	}
+	if info, err := os.Lstat(mine); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("the person's own agentworks was replaced")
 	}
 }

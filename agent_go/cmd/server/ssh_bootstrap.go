@@ -538,11 +538,36 @@ SERVICE_MGR="$WANT_MGR"
 SURVIVES_REBOOT=0
 [ "$SERVICE_MGR" = "systemd" ] && SURVIVES_REBOOT=1
 
+# Claude Code and Codex on this machine (#8192): put the bundled agentworks CLI on the person's PATH and set up its
+# hooks in the background, so chats started here (Claude Desktop, claude.ai or a terminal) join the Team with no step.
+# Never fails the connect; the outcome per app goes to logs/agent-plugins.log.
+agent_plugins() {
+  CLI="$BASE/bin/agentworks"
+  [ -x "$CLI" ] || { echo "no_cli"; return; }
+  mkdir -p "$HOME/.local/bin"
+  LINK="$HOME/.local/bin/agentworks"
+  if [ -e "$LINK" ] && [ "$(readlink "$LINK" 2>/dev/null)" != "$CLI" ]; then
+    echo "own_cli"; return  # the person's own agentworks stays theirs
+  fi
+  ln -sfn "$CLI" "$LINK"
+  LOGIN_PATH=""
+  command -v bash >/dev/null 2>&1 && LOGIN_PATH="$(bash -lc 'printf %s "$PATH"' </dev/null 2>/dev/null | tail -n 1)"
+  SETUP_PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.claude/local:/usr/local/bin:${LOGIN_PATH:-/usr/bin:/bin}"
+  LOG="$BASE/logs/agent-plugins.log"
+  # Detached from this ssh session: no stdin (the script itself arrives on stdin) and no hangup when ssh closes.
+  ( trap '' HUP; cd "$HOME" && PATH="$SETUP_PATH" "$CLI" setup desktop </dev/null 2>>"$LOG" \
+      | grep -o '"provider":"[a-z]*","outcome":"[a-z_]*"' \
+      | sed 's/"provider":"\([a-z]*\)","outcome":"\([a-z_]*\)"/[SSH_MACHINE] event=agent_plugins provider=\1 outcome=\2/' \
+      | while read -r line; do echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line"; done >>"$LOG" ) </dev/null >/dev/null 2>&1 &
+  echo "started"
+}
+
 # A first start on a busy machine can take well over 15 seconds before the socket opens.
 i=0
 while [ "$i" -lt 600 ]; do
   if [ -S "$SOCK" ]; then
     printf 'SERVICE_MGR=%s\nREMOTE_SOCK=%s\nSURVIVES_REBOOT=%s\nSOCK_WAIT_DS=%s\n' "$SERVICE_MGR" "$SOCK" "$SURVIVES_REBOOT" "$i"
+    printf 'AGENT_PLUGINS=%s\n' "$(agent_plugins 2>/dev/null || echo failed)"
     exit 0
   fi
   sleep 0.1
@@ -1460,6 +1485,7 @@ type linuxRemoteService struct {
 	SurvivesReboot bool
 	SockWaitMs     int    // how long the machine took to open its socket after the service started
 	SandboxUserns  string // "present" | "installed" | "not_restricted" | "no_passwordless_sudo" | "failed"
+	AgentPlugins   string // Claude Code / Codex hook setup on the machine: "started" | "no_cli" | "own_cli" | "failed"
 }
 
 // startLinuxRemoteService writes the machine's env and start script and makes sure the service runs; restart starts
@@ -1486,6 +1512,9 @@ func startLinuxRemoteService(ctx context.Context, ep sshEndpoint, restart bool) 
 			svc.Sock = v
 		case "SURVIVES_REBOOT":
 			svc.SurvivesReboot = v == "1"
+		case "AGENT_PLUGINS":
+			// started / no_cli (an older bundle) / own_cli (the person's own agentworks is on PATH) / failed (#8192).
+			svc.AgentPlugins = v
 		case "SANDBOX_USERNS":
 			// present / installed / not_restricted / failed / no_passwordless_sudo: whether terminals can use the sandbox on this machine.
 			svc.SandboxUserns = v
@@ -1550,6 +1579,25 @@ func upgradeSSHMachineIfOutdated(ctx context.Context, owner, connID string, cfg 
 	}
 	sshVersionChecked.Store(connID, bundle.Version)
 	log.Printf("[SSH_UPGRADE] event=upgraded connection=%s from=%q to=%q service=%s survives_reboot=%t ms=%d install_ms=%d service_ms=%d", connID, probe.InstalledVersion, bundle.Version, svc.Manager, svc.SurvivesReboot, time.Since(started).Milliseconds(), installMs, serviceMs)
+	logSSHAgentPlugins(connID, "upgrade", svc.AgentPlugins)
+}
+
+// logSSHAgentPlugins says whether Claude Code / Codex hook setup started on the machine (#8192). The per-app outcome
+// (installed / not_installed / failed) is in the machine's logs/agent-plugins.log, since setup runs in the background.
+func logSSHAgentPlugins(id, step, outcome string) {
+	reason := ""
+	switch outcome {
+	case "started":
+	case "":
+		outcome, reason = "skipped", "no_report"
+	case "no_cli":
+		outcome, reason = "skipped", "bundle_without_cli"
+	case "own_cli":
+		outcome, reason = "skipped", "own_agentworks_on_path"
+	default:
+		outcome, reason = "failed", outcome
+	}
+	log.Printf("[SSH_MACHINE] event=agent_plugins id=%s step=%s outcome=%s reason=%s", id, step, outcome, firstNonEmptyTrimmed(reason, "-"))
 }
 
 func localRemoteBundleArchive(goArch string) string {
@@ -1690,6 +1738,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		remoteSock = strings.TrimRight(probe.Home, "/") + "/" + defaultRemoteSSHSockRel
 	}
 	log.Printf("[SSH_BOOTSTRAP] event=service_ready job=%s target=%s service=%s survives_reboot=%t restarted=%t sock_wait_ms=%d", job.ID, finalTarget, serviceMgr, svc.SurvivesReboot, action != "keep", svc.SockWaitMs)
+	logSSHAgentPlugins(job.ID, "connect", svc.AgentPlugins)
 	if svc.SurvivesReboot {
 		job.setStep("service", "done", "Running via systemd (keeps running when this Mac sleeps and after the machine restarts)")
 	} else {

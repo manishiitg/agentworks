@@ -88,6 +88,12 @@ echo "Building static Linux ($ARCH) remote bundle into $OUT ..."
   cd "$REPO_ROOT/agent_go"
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" -tags novoice -o "$BIN_DIR/agent-server" .
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" -o "$BIN_DIR/mcpbridge" github.com/manishiitg/mcpagent/cmd/mcpbridge
+  # The agentworks CLI: Claude Code and Codex hooks on the SSH machine call it to join the Team (#8192). Same version
+  # stamps as the Mac app's copy (scripts/build-desktop-helpers.sh).
+  CLI_VERSION="${AGENTWORKS_APP_VERSION:-$(node -p 'require(process.argv[1]).version' "$REPO_ROOT/desktop/package.json" 2>/dev/null || echo dev)}"
+  CLI_BUILD="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+  CLI_EPOCH="$(node -p 'require(process.argv[1]).compat_epoch' "$REPO_ROOT/deploy/cli-release.json" 2>/dev/null || echo 0)"
+  CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w -X main.cliVersion=$CLI_VERSION -X main.cliBuild=$CLI_BUILD -X main.cliCompatEpoch=$CLI_EPOCH" -o "$BIN_DIR/agentworks" ./cmd/agentworks
 )
 
 (
@@ -108,7 +114,7 @@ echo "Building static Linux ($ARCH) remote bundle into $OUT ..."
 # without requiring foreign dynamic loaders: a static CGO_ENABLED=0 binary has
 # neither a PT_INTERP nor a PT_DYNAMIC segment.
 if command -v readelf >/dev/null 2>&1; then
-  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault; do
+  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault agentworks; do
     hdr="$(readelf -h "$BIN_DIR/$bin" 2>&1)"
     if ! grep -Fq "$EXPECTED_ELF_MACHINE" <<<"$hdr"; then
       echo "ERROR: $bin ELF machine does not match $ARCH ($EXPECTED_ELF_MACHINE):" >&2
@@ -123,7 +129,7 @@ if command -v readelf >/dev/null 2>&1; then
     fi
   done
 elif command -v ldd >/dev/null 2>&1 && [[ "$(uname -s)" == "Linux" ]]; then
-  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault; do
+  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault agentworks; do
     out="$(ldd "$BIN_DIR/$bin" 2>&1 || true)"
     if ! grep -Eq 'not a dynamic executable|statically linked' <<<"$out"; then
       echo "ERROR: $bin is not statically linked:" >&2
@@ -144,7 +150,7 @@ sha256_file() {
   fi
 }
 
-(cd "$BIN_DIR" && sha256_file agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault > "$OUT/SHA256SUMS")
+(cd "$BIN_DIR" && sha256_file agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault agentworks > "$OUT/SHA256SUMS")
 
 if [[ "$INCLUDE_STATIC" == "yes" ]]; then
   rm -rf "$OUT/static"
@@ -159,7 +165,7 @@ if $CREATE_TAR; then
   rm -rf "$TAR_STAGE"
   mkdir -p "$TAR_STAGE"
   cp "$BIN_DIR/agent-server" "$BIN_DIR/workspace-server" "$BIN_DIR/mcpbridge" "$BIN_DIR/video-studio-landlock-runner" "$BIN_DIR/agentworks-vault" "$TAR_STAGE/"
-  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault configs)
+  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault agentworks configs)
   # The MCP server catalog (Slack, Google, GitHub, ... entries the sign-in and connect flows resolve against).
   # Without it an SSH machine starts with an empty catalog and every catalog sign-in fails.
   mkdir -p "$TAR_STAGE/configs"
