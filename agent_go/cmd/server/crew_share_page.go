@@ -235,7 +235,7 @@ func crewShareModeOptions(onMac bool) []crewShareChatOption {
 		whole += " It answers while your Mac is on."
 	}
 	return []crewShareChatOption{
-		{Value: crewTeamAudienceOnlyMe, Label: "Only me", Line: "Only you work in it. Default for every new chat."},
+		{Value: crewTeamAudienceOnlyMe, Label: "Off", Line: "No one else works in it. Default for every new chat."},
 		{Value: crewTeamAudienceChosen, Label: "Chosen people", Line: "The people you add read this chat and type in it with you."},
 		{Value: crewTeamAudienceWholeTeam, Label: "Whole Team", Line: whole},
 	}
