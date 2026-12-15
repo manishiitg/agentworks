@@ -20,15 +20,24 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 			continue
 		}
 		purposeSet, limitsSet := strings.TrimSpace(row.Purpose) != "", strings.TrimSpace(row.WhenOthersAsk) != ""
-		shown := fmt.Sprintf("in_team=%t needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s machine_kind=%s",
-			row.InTeam, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place, firstNonEmptyTrimmed(row.MachineKind, "none"))
+		// audience (Pair) and shared (Share) are what draw the left-menu and Team-tab icons (#8197).
+		shown := fmt.Sprintf("audience=%s shared=%t in_team=%t needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s machine_kind=%s",
+			firstNonEmptyTrimmed(string(row.Audience), "none"), row.Shared, row.InTeam, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place, firstNonEmptyTrimmed(row.MachineKind, "none"))
 		// space: the online project's Team / own space that decides the row's Team value (#7878); none for a Mac agent.
 		shown += " space=" + firstNonEmptyTrimmed(t.onlineSpaceOf(firstNonEmptyTrimmed(row.OnlineProject, t.ProjectID)), "none")
 		saved, mismatch := "saved=none", []string{}
 		if a, ok := t.Agents[row.ID]; ok {
 			savedPurpose := strings.TrimSpace(a.Purpose) != ""
-			saved = fmt.Sprintf("saved_in_team=%t saved_purpose_set=%t", a.InTeam, savedPurpose)
-			if a.InTeam != row.InTeam {
+			saved = fmt.Sprintf("saved_audience=%s saved_shared=%t saved_purpose_set=%t", a.audience(), a.Shared, savedPurpose)
+			if agentSharingOn() {
+				// in_team on a row means "not Private": paired with someone or the Team can ask it.
+				if (a.audience() != crewTeamAudienceOnlyMe || a.Shared) != row.InTeam {
+					mismatch = append(mismatch, "in_team")
+				}
+				if a.Shared != row.Shared {
+					mismatch = append(mismatch, "shared")
+				}
+			} else if a.InTeam != row.InTeam {
 				mismatch = append(mismatch, "in_team")
 			}
 			if savedPurpose != purposeSet {
