@@ -490,6 +490,12 @@ function attributeClaudeAIUserText(s) {
     const m = /<<<BEGIN>>>\n?([\s\S]*?)\n?<<<END>>>/.exec(text);
     return m ? m[1].trim() : text.trim();
   };
+  // AgentWorks' own "plan not done" nudge (agent_continue_plan.go) is not something the person typed: show it as
+  // AgentWorks' note with its open steps, without the instructions to the model.
+  if (s.startsWith('[AGENT_CONTINUE]')) {
+    const steps = s.replace(/^\[AGENT_CONTINUE\]\s*/, '').replace(/\n\nContinue with them\.[\s\S]*$/, '').trim();
+    return `AgentWorks: ${steps.charAt(0).toLowerCase()}${steps.slice(1)}`;
+  }
   let m = /^\[Teammate message from (.+?) in your shared chat[^\]\n]*\]\s*/.exec(s);
   if (m) return `${m[1]}: ${s.slice(m[0].length).trim()}`;
   m = /^\[(.+?) is asking, not [^\]\n]*\]/.exec(s);
