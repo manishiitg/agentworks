@@ -44,6 +44,8 @@ type options struct {
 	reconnectNote string
 	// teamJoinNote is what a chat that joined (or must choose) a Team on its own says once, at its start (#8077).
 	teamJoinNote string
+	// teamJoinContext is what the model gets with it: the note, plus saving its own purpose when it has none (#8192).
+	teamJoinContext string
 	// newAgentWhy is set when a bare attach created a new agent although the person may have expected an earlier one back.
 	newAgentWhy string
 	// reconnectAlt are the other free earlier agents, tried when a bare attach loses a race for the first.

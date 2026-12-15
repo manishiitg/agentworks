@@ -127,7 +127,7 @@ func autoConnectChat(ctx context.Context, root string, o *options, req agentwork
 		return activatePiSession(ctx, root, req.HostKey, req.SessionID, out.Attachment.ID)
 	}
 	if err == nil && out.Attached && !out.Offline && (req.Provider == "claude" || req.Provider == "codex") {
-		o.teamJoinNote = autoJoinTeamFolder(ctx, root, req, cfg.Server, cwd)
+		o.teamJoinNote, o.teamJoinContext = autoJoinTeamFolder(ctx, root, req, cfg.Server, cwd, strings.TrimSpace(out.Attachment.Purpose) != "")
 	}
 	return err
 }
@@ -135,8 +135,9 @@ func autoConnectChat(ctx context.Context, root string, o *options, req agentwork
 // autoJoinTeamFolder (#2820, #8077): a new Claude Code or Codex chat joins a Team on its own, as if the person had asked.
 // Started inside a Crew's folder on this Mac, it joins that Crew's Team. Anywhere else the server picks its person's
 // Team: their one Team, or a list to choose from when they are in several (the chat asks them once). Joined chats are
-// Team-visible by default (owner, 14 Dec); the returned line tells the person and how to make this one private.
-func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.LocalBridgeRequest, server, cwd string) string {
+// Team-visible by default (owner, 14 Dec; Team, not Shared, owner 15 Dec #8192). note is the one line the person sees;
+// modelLine goes to the model only: an agent with no purpose yet saves its own after its first real exchange (#8192).
+func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.LocalBridgeRequest, server, cwd string, hasPurpose bool) (note, modelLine string) {
 	project, _ := teamProjectForFolder(server, cwd)
 	join := agentworksclient.LocalBridgeRequest{Action: "crew_join", Provider: req.Provider, SessionID: req.SessionID, HostKey: req.HostKey, Arguments: map[string]any{"project": project, "automatic": true}}
 	out, err := agentworksclient.CallLocalBridge(ctx, root, join)
@@ -145,7 +146,7 @@ func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.L
 	}
 	if err != nil {
 		log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join_skipped provider=%s by=%s reason=%s", req.Provider, autoJoinBy(project), strings.Join(strings.Fields(err.Error()), " "))
-		return ""
+		return "", ""
 	}
 	var joined struct {
 		Outcome string   `json:"outcome"`
@@ -155,20 +156,31 @@ func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.L
 		Teams   []string `json:"teams"`
 	}
 	if json.Unmarshal(out.Result, &joined) != nil {
-		return ""
+		return "", ""
 	}
 	if joined.Outcome == "choose" && len(joined.Teams) > 1 {
 		log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join_choose provider=%s teams=%d", req.Provider, len(joined.Teams))
-		return "AgentWorks: this chat is not in a Team yet, and the person is in several: " + strings.Join(joined.Teams, ", ") + ". Ask them once which Team this chat should join (or none), then use the AgentWorks join tool with that name. Don't ask again in this chat."
+		line := "AgentWorks: this chat is not in a Team yet, and the person is in several: " + strings.Join(joined.Teams, ", ") + ". Ask them once which Team this chat should join (or none), then use the AgentWorks join tool with that name. Don't ask again in this chat."
+		return line, line
 	}
 	if joined.Outcome != "join" || joined.Project == "" {
-		return ""
+		return "", ""
 	}
-	log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join provider=%s by=%s project=%s in_team=%t", req.Provider, autoJoinBy(project), joined.Project, joined.InTeam)
+	log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join provider=%s by=%s project=%s in_team=%t has_purpose=%t name_purpose_ask=%t", req.Provider, autoJoinBy(project), joined.Project, joined.InTeam, hasPurpose, joined.InTeam && !hasPurpose)
 	if !joined.InTeam {
+		return "", ""
+	}
+	note = "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team: teammates can read it. Say \"make this agent Shared\" to let them ask it. /agentworks private keeps it to you."
+	return note, note + teamPurposeAsk(joined.Project, hasPurpose)
+}
+
+// teamPurposeAsk (#8192): a chat that joined its Team without a purpose saves its own after its first real exchange,
+// with the existing purpose save, so teammates see what it is for instead of its made-up address. Model context only.
+func teamPurposeAsk(project string, hasPurpose bool) string {
+	if hasPurpose {
 		return ""
 	}
-	return "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team, so teammates can see it and ask it for help. To keep this chat to yourself, type /agentworks private."
+	return "\nAfter your first real exchange in this chat, without asking, save a purpose for this agent: 3-5 plain words (40 characters max) saying what people can ask it, from the actual work. Use team_sync with team_action=agent_rule, project=" + project + " and only purpose (leave sharing as it is). Then tell the person in one short line what you saved and that they can ask you to change it. Do this once."
 }
 
 func autoJoinBy(folderProject string) string {

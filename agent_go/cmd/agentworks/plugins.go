@@ -352,7 +352,7 @@ func pluginCommand(o *options) *cobra.Command {
 		}
 		if input.Event == "SessionStart" && o.teamJoinNote != "" {
 			// The chat joined its person's Team on its own (#8077): say so once, to the person and the model.
-			return json.NewEncoder(o.stdout).Encode(map[string]any{"systemMessage": o.teamJoinNote, "hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": o.teamJoinNote}})
+			return json.NewEncoder(o.stdout).Encode(map[string]any{"systemMessage": o.teamJoinNote, "hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": firstNonEmpty(o.teamJoinContext, o.teamJoinNote)}})
 		}
 		if input.Event == "SessionStart" {
 			req.Action = "status"
@@ -394,7 +394,7 @@ func pluginCommand(o *options) *cobra.Command {
 			}
 		}
 		if out.Attached && req.WantNotice && o.teamJoinNote != "" {
-			out.Notice = strings.TrimSpace(out.Notice + "\n" + o.teamJoinNote) // joined on this prompt, not at start
+			out.Notice = strings.TrimSpace(out.Notice + "\n" + firstNonEmpty(o.teamJoinContext, o.teamJoinNote)) // joined on this prompt, not at start
 		}
 		if out.Attached && req.WantNotice {
 			// What the CLI did on its own (an update) or needs from the person, said on a prompt, at most once a day.

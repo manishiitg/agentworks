@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
@@ -41,5 +42,15 @@ func TestAutoJoinMapsFolderToItsOwnServerTeamOnly(t *testing.T) {
 		if got, _ := teamProjectForFolder(c.server, c.cwd); got != c.want {
 			t.Errorf("server=%s cwd=%s: got %q, want %q", c.server, c.cwd, got, c.want)
 		}
+	}
+}
+
+// #8192: a joined chat with no purpose saves its own once (for its own project); one that has a purpose is never asked.
+func TestTeamPurposeAskOnlyWithoutPurpose(t *testing.T) {
+	if got := teamPurposeAsk("p1", true); got != "" {
+		t.Fatalf("a chat with a purpose was asked again: %q", got)
+	}
+	if got := teamPurposeAsk("p1", false); !strings.Contains(got, "agent_rule") || !strings.Contains(got, "project=p1") {
+		t.Fatalf("missing purpose save for its own project: %q", got)
 	}
 }
