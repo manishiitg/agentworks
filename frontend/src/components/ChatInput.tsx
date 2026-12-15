@@ -75,7 +75,6 @@ import { CHAT_TOOL_COMMAND_EVENT, chatToolCommandFromEvent } from '../utils/chat
 import { loadAgentProfileCapabilityEnabled, loadAgentProfileProviderOptions, loadAgentProfileRuntime, type AgentProfileProviderOption, type AgentProfileRuntime } from '../utils/agentProfileCapabilities'
 import NewChatControl from './ui/NewChatControl'
 import { MicButton, type MicButtonHandle, type MicState, type VoiceDeliveryMode } from '../voice/MicButton'
-import { VoiceWordPrompt, useVoiceWordSuggestions } from '../voice/VoiceWordPrompt'
 import { markNextSubmissionVoice } from '../voice/voiceMessages'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
 import { hasActiveSessionWork } from '../utils/activitySessions'
@@ -742,9 +741,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const dictatedDraftRef = useRef(false)
   const pendingVoiceDeliveryRef = useRef<VoiceDeliveryMode | undefined>(undefined)
   const [micBannerHost, setMicBannerHost] = useState<HTMLDivElement | null>(null)
-  // The box's text right after the last dictation; a hand fix of a dictated
-  // word against it can be saved for next time (Voice Vocabulary, #7978).
-  const [voiceFixBase, setVoiceFixBase] = useState('')
   // While dictating, the mic keeps the send corner even if the box already has text.
   const showMicrophone = useChatDisplayStore(state => state.showMicrophone)
   const [micActive, setMicActive] = useState(false)
@@ -854,7 +850,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const shouldAutoSend = Boolean(text.trim()) && (
       autoSubmit || (autoSendPhone && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches)
     )
-    setVoiceFixBase(shouldAutoSend ? '' : joined)
     if (shouldAutoSend) {
       markNextSubmissionVoice()
       pendingVoiceDeliveryRef.current = deliveryMode === 'queue' && isTurnInFlight ? 'queue' : undefined
@@ -895,7 +890,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       composerIdentityRef.current = captureChatIdentity()
       dictatedDraftRef.current = false
       pendingVoiceDeliveryRef.current = undefined
-      setVoiceFixBase('')
       const draftChanged = latestInputTextRef.current !== storedInputText
       latestInputTextRef.current = storedInputText
       if (draftChanged) {
@@ -921,11 +915,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   useEffect(() => {
     if (!localInputText.trim()) {
       dictatedDraftRef.current = false
-      setVoiceFixBase('')
     }
   }, [localInputText])
-  const voiceFixWorkspace = agentProfileId === 'work' ? agentProfileWorkspace : undefined
-  const voiceFix = useVoiceWordSuggestions({ before: voiceFixBase, after: localInputText, workspace: voiceFixWorkspace, source: 'chip', active: Boolean(voiceFixBase) })
 
   // Cleanup timeout refs on unmount
   useEffect(() => {
@@ -3514,7 +3505,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     <MicButton
       ref={micRef}
       profileId={isProductProfile ? (agentProfileId ?? '') : ''}
-      vocabularyWorkspace={agentProfileId === 'work' ? agentProfileWorkspace : undefined}
       onText={handleVoiceText}
       onStateChange={handleMicStateChange}
       chatBusy={isTurnInFlight}
@@ -3707,7 +3697,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId} sessionId={tabSessionId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} footer={tabSessionId && <NextCardForwardLine forwardAt={sessionRuntimeState?.waiting_for_user ? undefined : sessionRuntimeState?.forward_at} parent={sessionRuntimeState?.forward_parent} awaitingFrom={sessionRuntimeState?.awaiting_from} onAction={action => agentApi.forwardWorkerQuestion(tabSessionId, 'next-card', action)} />} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
-          {voiceFix && voiceFixBase && <VoiceWordPrompt key={voiceFixBase} result={voiceFix} source="chip" projectId={agentProfileId === 'work' ? agentProfileProjectId : undefined} onClose={() => setVoiceFixBase('')} />}
           {!showCommandDialog && !isViewOnly && (shortcutError
             ? <button type="button" className="mx-3 text-xs" onClick={nativeSkillCatalog.refresh}>Could not check your commands. Try again</button>
             : checkingShortcut ? <span role="status" className="mx-3 text-xs">Checking available commands…</span>

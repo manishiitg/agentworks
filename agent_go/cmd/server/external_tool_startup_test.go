@@ -20,7 +20,7 @@ func TestExternalToolCatalogInitializes(t *testing.T) {
 	// PLAT-856-433: catalog initialization is cached. Each installation must
 	// start in a fresh process, just as the owner's local launcher does.
 	if os.Getenv("AGENTWORKS_TEST_CATALOG_CHILD") == "" {
-		// test-install: a test installation gets features at flag stage test, such as voice_vocabulary (#8043).
+		// test-install: a test installation gets features at flag stage test (#8043).
 		for _, mode := range []string{"local", "test-install", "server", "multi-user"} {
 			t.Run(mode, func(t *testing.T) {
 				deployment, multi, ring := "local", "false", ""
@@ -57,13 +57,6 @@ func TestExternalToolCatalogInitializes(t *testing.T) {
 	}
 	if len(catalog) == 0 {
 		t.Fatal("startup tool catalog is empty")
-	}
-	voiceWords := false
-	for _, tool := range catalog {
-		voiceWords = voiceWords || tool.Name == "voice_vocabulary"
-	}
-	if want := os.Getenv("AGENTWORKS_TEST_CATALOG_CHILD") == "test-install"; voiceWords != want {
-		t.Fatalf("voice_vocabulary offered=%t, want %t (feature flag, test installations only)", voiceWords, want)
 	}
 	visualSchema, err := chatvisuals.AuthorSchema()
 	if err != nil {

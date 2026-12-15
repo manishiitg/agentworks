@@ -382,10 +382,6 @@ func (c *HelperClient) ServeStream(upgrader *websocket.Upgrader, w http.Response
 	var wg sync.WaitGroup
 	wg.Add(2)
 
-	// Vocabulary filter (#7978): applied to helper text below; a client's
-	// vocab_keep frame changes it here and is never forwarded to the helper.
-	filter := textFilterFrom(r.Context())
-
 	// Client -> Helper (binary PCM16 audio frames and JSON control messages).
 	go func() {
 		defer wg.Done()
@@ -400,35 +396,17 @@ func (c *HelperClient) ServeStream(upgrader *websocket.Upgrader, w http.Response
 				_ = upstream.Close()
 				return
 			}
-			if msgType == websocket.TextMessage && handleVocabControl(filter, data) {
-				continue
-			}
 			if writeErr := upstream.WriteMessage(msgType, data); writeErr != nil {
 				return
 			}
 		}
 	}()
 
-	// Helper -> Client (JSON partial/final/error transcript frames). The Voice
-	// Vocabulary filter (#7978) rewrites text frames here, the same as the
-	// in-process engine does in ServeStream.
-	var stats vocabStats
-	defer func() { logVocabApplied(filter, stats) }()
+	// Helper -> Client (JSON partial/final/error transcript frames).
 	go func() {
 		defer wg.Done()
 		for {
 			msgType, data, readErr := upstream.ReadMessage()
-			if readErr == nil && filter != nil && msgType == websocket.TextMessage {
-				var msg StreamMessage
-				if json.Unmarshal(data, &msg) == nil {
-					applyTextFilter(filter, &msg, &stats)
-					if len(msg.Replacements) > 0 {
-						if out, err := json.Marshal(msg); err == nil {
-							data = out
-						}
-					}
-				}
-			}
 			if readErr != nil {
 				_ = client.WriteControl(
 					websocket.CloseMessage,
