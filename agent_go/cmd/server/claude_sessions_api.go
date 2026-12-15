@@ -142,6 +142,7 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 				if existingID, idErr := store.agentIdentity(r.Context(), userID, crewProfileID, newConvKey); idErr != nil || strings.TrimSpace(existingID.Name) == "" {
 					_, _ = store.setAgentIdentity(r.Context(), userID, crewProfileID, newConvKey, &title, nil, "rc discovery")
 				}
+				ensureRCTabClaudeModel(r.Context(), store, userID, newConvKey, accountID, &workProfile)
 				go api.refreshMacSharedPurposes(context.WithoutCancel(r.Context()), projectID)
 			} else {
 				log.Printf("[CLAUDE_SYNC] event=manual_place_create_failed user=%s session=%s project=%s reason=create_failed", userID, sessionID, projectID)
