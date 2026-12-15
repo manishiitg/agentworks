@@ -208,6 +208,7 @@ type SidebarAgent struct {
 	ConversationID  string               `json:"conversation_id,omitempty"`
 	SessionID       string               `json:"session_id"`
 	Name            string               `json:"name"`
+	Source          string               `json:"source,omitempty"`
 	AgentID         string               `json:"agent_id,omitempty"`
 	Provider        string               `json:"provider,omitempty"`
 	ModelID         string               `json:"model_id,omitempty"`

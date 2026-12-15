@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
+
+const rcSourceClaudeCode = "claude_code"
 
 // The Claude adapter supplies account-bound reads. No login, endpoint or
 // request headers in row data, the Team registry or the desktop relay.
@@ -27,7 +30,40 @@ type rcSession struct {
 	Status     string     `json:"status"`
 	Worker     string     `json:"worker_status"`
 	Connection string     `json:"connection_status"`
+	UpdatedAt  string     `json:"updated_at"`
 	Checkout   rcCheckout `json:"external_metadata"`
+}
+
+// RCReconciledRow is the server accessor view of one reconciled claude.ai
+// session for a person (#8241). Rows stay Private by default and preserve
+// archived entries so onboarding can apply the 14-day / 20-row window and
+// archived count without duplicating discovery.
+type RCReconciledRow struct {
+	SessionID        string     `json:"session_id"`
+	Title            string     `json:"title"`
+	Status           string     `json:"status"`
+	WorkerStatus     string     `json:"worker_status"`
+	ConnectionStatus string     `json:"connection_status"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	Checkout         rcCheckout `json:"checkout"`
+	TabKey           string     `json:"tab_key"`
+	MatchedBy        string     `json:"matched_by"`
+	ProjectID        string     `json:"project_id,omitempty"`
+	Source           string     `json:"source"`
+}
+
+func parseRCSessionTime(raw string) time.Time {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC()
+	}
+	return time.Time{}
 }
 
 func readRCInventory(ctx context.Context, read rcPageReader) ([]rcSession, error) {

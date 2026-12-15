@@ -282,6 +282,9 @@
         "session_id": {
           "type": "string"
         },
+        "source": {
+          "type": "string"
+        },
         "tab_owner_id": {
           "type": "string"
         },

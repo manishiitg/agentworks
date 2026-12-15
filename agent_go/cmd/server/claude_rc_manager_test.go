@@ -94,6 +94,7 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 		t.Fatal(err)
 	}
 
+	updatedStamp := "2026-12-15T11:30:00Z"
 	var mu sync.Mutex
 	inventory := []rcSession{
 		{
@@ -102,6 +103,7 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 			Status:     "active",
 			Worker:     "running",
 			Connection: "connected",
+			UpdatedAt:  updatedStamp,
 			Checkout:   rcCheckout{Dir: checkoutDir, Repo: "https://github.com/example/app.git", Branch: "feat/one"},
 		},
 		{
@@ -110,7 +112,26 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 			Status:     "active",
 			Worker:     "requires_action",
 			Connection: "connected",
+			UpdatedAt:  updatedStamp,
 			Checkout:   rcCheckout{Dir: subDir, Repo: "https://github.com/example/app.git", Branch: "feat/two"},
+		},
+		{
+			ID:         "session_unmatched",
+			Title:      "Cloud session",
+			Status:     "idle",
+			Worker:     "idle",
+			Connection: "connected",
+			UpdatedAt:  updatedStamp,
+			Checkout:   rcCheckout{Dir: "/tmp/other-workspace", Repo: "other/repo", Branch: "main"},
+		},
+		{
+			ID:         "session_arch",
+			Title:      "Old session",
+			Status:     "archived",
+			Worker:     "idle",
+			Connection: "disconnected",
+			UpdatedAt:  updatedStamp,
+			Checkout:   rcCheckout{Dir: checkoutDir, Repo: "https://github.com/example/app.git", Branch: "old"},
 		},
 	}
 
@@ -139,6 +160,27 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	}
 	if len(chats) != 2 {
 		t.Fatalf("expected 2 chats (part1 + 1 external rc row), got %d: %+v", len(chats), chats)
+	}
+
+	reconciledRows := api.RCReconciledRows("owner")
+	if len(reconciledRows) != 4 {
+		t.Fatalf("expected 4 reconciled rows (including unmatched + archived), got %d: %+v", len(reconciledRows), reconciledRows)
+	}
+	byID := map[string]RCReconciledRow{}
+	for _, r := range reconciledRows {
+		byID[r.SessionID] = r
+		if r.Source != rcSourceClaudeCode || r.UpdatedAt.IsZero() {
+			t.Fatalf("reconciled row missing source/updated_at: %+v", r)
+		}
+	}
+	if byID["session_ext1"].ProjectID != projectID || byID["session_ext1"].MatchedBy != "new" {
+		t.Fatalf("unexpected ext1 row: %+v", byID["session_ext1"])
+	}
+	if byID["session_unmatched"].ProjectID != claudeSessionsFromClaudeCode {
+		t.Fatalf("expected unmatched placed in %q, got %q", claudeSessionsFromClaudeCode, byID["session_unmatched"].ProjectID)
+	}
+	if byID["session_arch"].Status != "archived" || byID["session_arch"].ProjectID != projectID {
+		t.Fatalf("unexpected archived row: %+v", byID["session_arch"])
 	}
 
 	var extRecord ProductConversationRecord
