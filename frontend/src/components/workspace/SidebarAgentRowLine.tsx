@@ -11,7 +11,7 @@ import { sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarNestedAgent
 import { TID } from '../../testids'
 import { minutesUntil } from '../chat/WorkerForwardLine'
 
-/** Shared/paired mark for a teammate's chat in the left menu (#6037, #7540): the pair icon, in Pairing green while live,
+/** Shared/paired mark for a teammate's chat in the left menu (#6037, #7540): the pair icon in plain grey (owner, 15 Dec: no green),
  * or a calm eye icon for view-only shared chats. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
 function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'view'; active: boolean }) {
   if (pairJoin === 'view') {
@@ -21,8 +21,7 @@ function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: '
       <Eye aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} />
     </span>
   }
-  const live = pairJoin === 'live' || pairJoin === 'joined'
-  const tone = live ? 'text-success/60 group-hover:text-success/80' : active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
+  const tone = active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
   const label = pairJoin === 'offline' ? `${name}’s paired chat (offline)` : pairJoin ? `Paired with ${name}` : `${name}’s chat`
   return <span role="img" aria-label={label} title={label} className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center transition-colors ${tone}`}>
     <ArrowLeftRight aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} />

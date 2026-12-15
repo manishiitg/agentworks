@@ -82,7 +82,7 @@ export function AgentInTeamMark({ share, className = 'inline-flex' }: { share?: 
   return (
     <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center gap-0.5 text-muted-foreground`}>
       {info.paired && <ArrowLeftRight aria-hidden="true" className="h-3 w-3 shrink-0" strokeWidth={1.75} />}
-      {info.shared && <Users aria-hidden="true" className="h-3 w-3 shrink-0 text-success/80" strokeWidth={1.75} />}
+      {info.shared && <Users aria-hidden="true" className="h-3 w-3 shrink-0" strokeWidth={1.75} />}
     </span>
   )
 }
