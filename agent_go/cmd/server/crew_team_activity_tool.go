@@ -52,7 +52,7 @@ func (api *StreamingAPI) crewTeamActivityAgentForSession(ctx context.Context, ca
 				for _, agent := range person.Agents {
 					// On a machine, its tab is in the Team under the Mac project's name for it (crew_machine_chats.go).
 					if agent.Tab == tab || crewMachineTab(agent.Tab) && agent.Tab[len("ssh-00000000-"):] == tab {
-						actor.ID, actor.ChatKey, actor.Name, actor.InTeam, actor.People, actor.Shared = agent.ID, agent.ChatKey, agent.Name, agent.InTeam, agent.People, agent.Shared
+						actor.ID, actor.ChatKey, actor.Name, actor.InTeam, actor.People, actor.Shared = agent.ID, agent.ChatKey, agent.Name, agent.InTeam, agent.people, agent.shared
 					}
 				}
 			}
