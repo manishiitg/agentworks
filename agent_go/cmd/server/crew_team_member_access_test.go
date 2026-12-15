@@ -538,3 +538,71 @@ func TestCrewTeamMemberLocalCopyRecordsMacPlace(t *testing.T) {
 		t.Fatalf("expected no X-AgentWorks-Mac-Pair after remove-from-mac (Editing=server), got %q", got)
 	}
 }
+
+// Regression (#8229): Mac chats send macSharedAgentChatKey(team, tab) to agent-rule, while Mac members and
+// company-Team owners store mac-<person>- or root- ChatKeys; own Mac agents must match and foreign ones stay 403.
+func TestCrewTeamMacSharedAgentChatKeyMatchesOwnAgentRule(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"member","username":"member","products":["work"]}]}`)
+	if err := withProjectOwnerRegistry(t).Register(projectOwnerRecord{Product: "work", Folder: "mac-rule", ProjectID: "mac-rule", OwnerID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		ProjectID: "mac-rule",
+		OwnerID:   "owner",
+		Name:      "Example",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "member", Where: "mac", MacPair: "member-mac-1"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-owner-main":  {ID: "team-agent-owner-main", OwnerID: "owner", Tab: macDefaultTab, ChatKey: "mac-rule:chat:root-owner", Name: "Agent", Place: "mac", InTeam: true},
+			"team-agent-owner-side":  {ID: "team-agent-owner-side", OwnerID: "owner", Tab: "fork-owner", ChatKey: "mac-rule:chat:fork-owner", Name: "Owner Side", Place: "mac", InTeam: true},
+			"team-agent-member-main": {ID: "team-agent-member-main", OwnerID: "member", Tab: macDefaultTab, ChatKey: "mac-rule:chat:mac-member-mac-main", Name: "Agent", Place: "mac", InTeam: true},
+			"team-agent-member-side": {ID: "team-agent-member-side", OwnerID: "member", Tab: "fork-member", ChatKey: "mac-rule:chat:mac-member-fork-member", Name: "Member Side", Place: "mac", InTeam: true},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	router := mux.NewRouter()
+	(&StreamingAPI{}).registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+	post := func(user, agentKey, rule string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"agent_key": agentKey, "when_others_ask": rule, "from_chat": true})
+		r := httptest.NewRequest("POST", "/api/crew-teams/mac-rule/agent-rule", bytes.NewReader(body))
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+
+	if w := post("member", macSharedAgentChatKey("mac-rule", "fork-member"), "Draft only."); w.Code != 200 {
+		t.Fatalf("member Mac side tab rejected: %d %s", w.Code, w.Body.String())
+	}
+	if w := post("member", macSharedAgentChatKey("mac-rule", macDefaultTab), "Member main limit."); w.Code != 200 {
+		t.Fatalf("member Mac main tab rejected: %d %s", w.Code, w.Body.String())
+	}
+	if w := post("owner", macSharedAgentChatKey("mac-rule", macDefaultTab), "Owner main limit."); w.Code != 200 {
+		t.Fatalf("owner Mac main tab without relay sync rejected: %d %s", w.Code, w.Body.String())
+	}
+	if w := post("member", macSharedAgentChatKey("mac-rule", "fork-owner"), "Steal owner."); w.Code != 403 {
+		t.Fatalf("member changed owner Mac side tab: %d %s", w.Code, w.Body.String())
+	}
+
+	saved, err := readCrewTeam("mac-rule")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Agents["team-agent-member-side"].Rule.WhenOthersAsk != "Draft only." ||
+		saved.Agents["team-agent-member-main"].Rule.WhenOthersAsk != "Member main limit." ||
+		saved.Agents["team-agent-owner-main"].Rule.WhenOthersAsk != "Owner main limit." ||
+		saved.Agents["team-agent-owner-side"].Rule.WhenOthersAsk != "" {
+		t.Fatalf("unexpected saved rules: %+v", saved.Agents)
+	}
+	if got := crewTeamAgentKey(t.Context(), saved, "owner", macSharedAgentChatKey("mac-rule", macDefaultTab)); got != "team-agent-owner-main" {
+		t.Fatalf("crewTeamAgentKey(owner main) = %q, want team-agent-owner-main", got)
+	}
+	if got := crewTeamAgentKey(t.Context(), saved, "member", macSharedAgentChatKey("mac-rule", "fork-member")); got != "team-agent-member-side" {
+		t.Fatalf("crewTeamAgentKey(member side) = %q, want team-agent-member-side", got)
+	}
+}

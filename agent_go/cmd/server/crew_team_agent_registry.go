@@ -392,6 +392,8 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 	}
 	a, ok := t.Agents[id]
 	if !ok || a.OwnerID != person || !crewTeamSourceRowAdmits(t, person, a) || ownerOfCrewProjectID(project) != t.OwnerID || !crewTeamAccountActive(crewTeamRowRunsAs(person)) {
+		log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%s found=%t owner_match=%t project_owner_match=%t reason=%q",
+			project, logUsernameForUserID(person), id, ok, ok && a.OwnerID == person, ownerOfCrewProjectID(project) == t.OwnerID, "registry_update_refused")
 		return errCrewTeamAgentNotYours
 	}
 	before := a.InTeam
