@@ -8,6 +8,7 @@ type ClaudeAILinkStatus = {
   visible: boolean
   eligible: boolean
   enabled: boolean
+  connected?: boolean
   reason?: string
   claude_session_id?: string
   url?: string
@@ -19,7 +20,8 @@ const inlineChipClass =
   'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
 
 /** Inline composer chip ("Show on claude.ai", #8241) shown beside Model · Effort · Mode for eligible personal Mac
- * Claude chats. Off by default: one click turns it on; when on, opens a small menu to open on claude.ai or turn off. */
+ * Claude chats. Off by default: one click turns it on; when on, shows live connection status (green when attached,
+ * amber when waiting for next message) and opens a small menu to open on claude.ai or turn off. */
 export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; accountId?: string }) {
   const [status, setStatus] = useState<ClaudeAILinkStatus | null>(null)
   const [saving, setSaving] = useState(false)
@@ -41,6 +43,15 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
     void refresh(abort.signal)
     return () => abort.abort()
   }, [refresh])
+
+  // While opted in but not yet attached (e.g. just toggled on a running bridge), re-check briefly so the dot flips
+  // to green as soon as claude_ai_link.mjs finishes attaching (~1–2s).
+  useEffect(() => {
+    if (!status?.enabled || status.connected) return
+    const t1 = window.setTimeout(() => { void refresh() }, 1500)
+    const t2 = window.setTimeout(() => { void refresh() }, 4000)
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
+  }, [status?.enabled, status?.connected, refresh])
 
   if (!status?.visible || !status.eligible) return null
 
@@ -80,6 +91,8 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
     )
   }
 
+  const connected = status.connected === true
+
   return (
     <Menu.Root onOpenChange={open => { if (open) void refresh() }}>
       <Menu.Trigger asChild>
@@ -87,12 +100,13 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
           type="button"
           data-testid="chat-claude-ai-link-toggle"
           data-enabled="true"
+          data-connected={connected ? 'true' : 'false'}
           disabled={saving}
-          title={status.url ? 'Showing on claude.ai' : 'Will show on claude.ai on your next message'}
+          title={connected ? 'Live on claude.ai' : 'Enabled — links when this chat runs its next message'}
           className={`${inlineChipClass} text-foreground`}
         >
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span className="whitespace-nowrap">On claude.ai</span>
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" />
+          <span className="whitespace-nowrap">{connected ? 'On claude.ai' : 'claude.ai (next msg)'}</span>
         </button>
       </Menu.Trigger>
       <Menu.Portal>
@@ -101,10 +115,10 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
           align="start"
           sideOffset={6}
           collisionPadding={12}
-          className="z-[100] min-w-[190px] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+          className="z-[100] min-w-[200px] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
           data-theme-surface="menu"
         >
-          {status.url ? (
+          {connected && status.url ? (
             <Menu.Item
               data-testid="chat-claude-ai-link-open"
               className={menuRowClass}
@@ -114,7 +128,9 @@ export function ClaudeAILinkChip({ sessionId, accountId }: { sessionId: string; 
               <span className="min-w-0 flex-1 truncate">Open on claude.ai</span>
             </Menu.Item>
           ) : (
-            <p className="px-2.5 py-1 text-[11px] text-muted-foreground">Links on your next message.</p>
+            <p className="px-2.5 py-1 text-[11px] text-muted-foreground">
+              {connected ? 'Connecting to claude.ai…' : 'Not linked yet — links on your next message.'}
+            </p>
           )}
           <Menu.Item
             data-testid="chat-claude-ai-link-disable"

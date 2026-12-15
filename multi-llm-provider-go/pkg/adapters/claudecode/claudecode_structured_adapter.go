@@ -918,6 +918,9 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 			case "sdk_task_output":
 				emitClaudeTaskOutput(owner, ev.TaskOutput)
 			case "sdk_link":
+				if sess != nil {
+					sess.noteLinkEvent(ev.Link)
+				}
 				if c.logger != nil {
 					c.logger.Infof("%s", claudeAILinkLogLine(owner, ev.Link))
 				}
