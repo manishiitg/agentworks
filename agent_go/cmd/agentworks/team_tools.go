@@ -39,7 +39,7 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 			}
 			payload := map[string]any{"project": project}
 			if action == "team_sync" {
-				for _, key := range []string{"team_action", "need", "button", "helper", "in_team", "share", "when_others_ask", "purpose"} {
+				for _, key := range []string{"team_action", "need", "button", "helper", "share", "people", "when_others_ask", "purpose"} {
 					if value, ok := args[key]; ok {
 						payload[key] = value
 					}
@@ -77,9 +77,9 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 		}
 		agentworksclient.AddPluginAction(s, mcp.NewTool(operation, mcp.WithDescription(description), mcp.WithString("project", mcp.Description("The project's name as the person said it; empty for the project whose folder this chat runs in. Never a filesystem path."))), handler("crew_"+operation))
 	}
-	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions). agent_rule changes this chat's own sharing when the person asks (a chat with no purpose also saves its own purpose once, unasked): share (team, the default: teammates see and read it, or only_me: Private), purpose (teammates can ask it only with one) and when_others_ask (optional limits); agent_visibility (in_team) only shares or hides it. Only this chat, never another agent."),
-		mcp.WithString("project", mcp.Required()), mcp.WithString("team_action", mcp.Required(), mcp.Enum("work_brief", "work_answer", "agent_rule", "agent_visibility")), mcp.WithString("need"), mcp.WithString("button"), mcp.WithString("helper"),
-		mcp.WithBoolean("in_team"), mcp.WithString("share", mcp.Enum("only_me", "team", "shared")), mcp.WithString("purpose"), mcp.WithString("when_others_ask")), handler("team_sync"))
+	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions). agent_rule changes this chat's own sharing when the person asks (a chat with no purpose also saves its own purpose once, unasked): share (only_me, the default; chosen with people = user IDs; or whole_team: whoever it is shared with works in this chat and can message it), purpose (teammates can ask it only with one) and when_others_ask (optional limits). Only this chat, never another agent."),
+		mcp.WithString("project", mcp.Required()), mcp.WithString("team_action", mcp.Required(), mcp.Enum("work_brief", "work_answer", "agent_rule")), mcp.WithString("need"), mcp.WithString("button"), mcp.WithString("helper"),
+		mcp.WithString("share", mcp.Enum("only_me", "chosen", "whole_team")), mcp.WithArray("people", mcp.WithStringItems()), mcp.WithString("purpose"), mcp.WithString("when_others_ask")), handler("team_sync"))
 }
 
 func init() {

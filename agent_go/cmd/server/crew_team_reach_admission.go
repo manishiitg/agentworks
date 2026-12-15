@@ -242,9 +242,7 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 	rows = append(rows, own...)
 	teamCache := map[string]crewTeam{}
 	teamSeen := map[string]bool{}
-	shared := true
 	agentMetaFor := func(teamID, agentID string) (crewTeamAgentRule, string) {
-		shared = true
 		if loadTeam == nil || teamID == "" || agentID == "" {
 			return crewTeamAgentRule{}, ""
 		}
@@ -263,7 +261,6 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 			return crewTeamAgentRule{}, ""
 		}
 		projected := t.withProjectRecord(registered)
-		shared = !agentSharingOn() || crewTeamRowShared(projected)
 		return projected.Rule, strings.TrimSpace(registered.OwnerID)
 	}
 	for i, row := range rows {
@@ -271,7 +268,7 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 		if row.Online {
 			presence = "Online"
 		}
-		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "In-team agent", "shared": true, "place": row.Place, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
+		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "Shared agent", "shared": true, "place": row.Place, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
 		rule, teamOwnerID := agentMetaFor(row.Team, row.ID)
 		ownerID := firstNonEmptyTrimmed(row.PersonID, teamOwnerID)
 		if ownerID != "" {
@@ -307,9 +304,6 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 		}
 		if i >= len(rows)-len(own) {
 			item["yours"], item["type"] = true, "Your online agent"
-		} else if !shared {
-			// A Team agent is read only for others (#8179): read its chat, don't message it.
-			item["can_message"], item["type"], item["reach"] = false, "Team agent (read only)", "Read its chat with messages action=history. To message it, its person must make it Shared."
 		}
 		items = append(items, item)
 	}

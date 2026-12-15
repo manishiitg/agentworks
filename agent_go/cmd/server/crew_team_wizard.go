@@ -155,14 +155,14 @@ func (api *StreamingAPI) finishCrewTeamSetup(w http.ResponseWriter, r *http.Requ
 	}
 	for _, a := range agents {
 		if slices.Contains(in.Agents, a.Key) {
-			if err := setCrewTeamAgentChoice(r.Context(), project, t.OwnerID, a.Key, true); err != nil {
+			if err := setCrewTeamAgentAudience(r.Context(), project, t.OwnerID, a.Key, crewTeamAudienceWholeTeam, nil); err != nil {
 				left = append(left, a.Name+": "+err.Error())
 			}
 		}
 	}
 	for _, a := range agents {
 		if !slices.Contains(in.Agents, a.Key) {
-			if err := setCrewTeamAgentChoice(r.Context(), project, t.OwnerID, a.Key, false); err != nil {
+			if err := setCrewTeamAgentAudience(r.Context(), project, t.OwnerID, a.Key, crewTeamAudienceOnlyMe, nil); err != nil {
 				left = append(left, a.Name+": "+err.Error())
 			}
 		}

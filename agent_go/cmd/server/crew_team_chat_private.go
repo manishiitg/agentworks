@@ -9,26 +9,9 @@ import (
 	"time"
 )
 
-// Sharing is one switch per chat (owner, 12 Dec, #7509; replaces Whole chat / Summaries only of 1 Dec): Team or
-// Private. Team means listed in the Team panel and readable by teammates (Catch up, handoff context, fork, team_sync
-// search, read_agent_chat); Private means only its person. Live pair messaging is a separate start/stop session in
-// crew_team_pair_sessions.go.
-const (
-	crewShareOnlyMe = "only_me"
-	crewShareTeam   = "team"
-)
-
-// crewShareMode is who can see and ask the agent, from its saved In team and Shared (#8179: shared only with the
-// agent-sharing flag on).
-func crewShareMode(inTeam, shared bool) string {
-	switch {
-	case !inTeam:
-		return crewShareOnlyMe
-	case shared && agentSharingOn():
-		return crewShareShared
-	}
-	return crewShareTeam
-}
+// Sharing is one choice per agent (#8197, crew_team_agent_audience.go): Only me, Chosen people or Whole Team. Anyone it
+// is shared with reads it (Catch up, handoff context, fork, team_sync search, read_agent_chat), types in it and their
+// agents may message it; Only me means only its person.
 
 // crewAgentPersonName is the person an agent is shared by; an online project's agent by the person who made it.
 func crewAgentPersonName(owner string) string {

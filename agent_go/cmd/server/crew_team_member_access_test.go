@@ -88,7 +88,7 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 	if team.agentInTeam("member", fnTab) || team.seesAgent("teammate", "member", fnTab) || !team.seesAgent("member", "member", fnTab) {
 		t.Fatal("a function tab is shared with the Team, or hidden from its owner")
 	}
-	w := call("member", "agent-visibility", `{"agent_key":"`+key+`","in_team":false}`)
+	w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"only_me"}`)
 	if w.Code != 200 {
 		t.Fatalf("own visibility: %d %s", w.Code, w.Body.String())
 	}
@@ -96,18 +96,18 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 		t.Fatalf("own agent not private: %v", err)
 	}
 	for _, who := range []string{"owner", "outsider"} {
-		if w := call(who, "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 403 {
+		if w := call(who, "agent-rule", `{"agent_key":"`+key+`","share":"whole_team"}`); w.Code != 403 {
 			t.Fatalf("%s changed another agent: %d", who, w.Code)
 		}
 		if w := call(who, "leave", `{}`); w.Code != 403 {
 			t.Fatalf("%s left member Team: %d", who, w.Code)
 		}
 	}
-	if w := call("member", "agent-visibility", `{"agent_key":"member-access:chat:someone-else","in_team":true}`); w.Code != 403 {
+	if w := call("member", "agent-rule", `{"agent_key":"member-access:chat:someone-else","share":"whole_team"}`); w.Code != 403 {
 		t.Fatalf("member changed other agent: %d", w.Code)
 	}
 	for _, otherKey := range []string{"member-access:chat:owner", "member-access:chat:teammate"} {
-		if w := call("member", "agent-visibility", `{"agent_key":"`+otherKey+`","in_team":false}`); w.Code != 403 {
+		if w := call("member", "agent-rule", `{"agent_key":"`+otherKey+`","share":"only_me"}`); w.Code != 403 {
 			t.Fatalf("member changed registered other agent %s: %d", otherKey, w.Code)
 		}
 	}
@@ -122,7 +122,7 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 			if !agent.CanChange || agent.InTeam {
 				t.Fatalf("own agent row: %+v", agent)
 			}
-		} else if agent.OwnerID != "member" && (agent.CanChange || agent.Fixed == "" || agent.CanSetPurpose) {
+		} else if agent.OwnerID != "member" && (agent.CanChange || agent.CanSetPurpose) {
 			t.Fatalf("member can change another person's agent: %+v", agent)
 		}
 	}
@@ -136,17 +136,17 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 	}
 	// When others ask (owner, 5 Nov): only the agent's own person sets its rule; others see it, read-only.
 	// #7509 (owner, 12 Dec): back in team needs no purpose or limits; a purpose only gates live asks.
-	if w := call("member", "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 200 {
+	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"whole_team"}`); w.Code != 200 {
 		t.Fatalf("back in team without a purpose: %d %s", w.Code, w.Body.String())
 	}
-	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"team","purpose":"Builds the website","when_others_ask":"Answer questions; ask me before changes."}`); w.Code != 200 {
+	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"whole_team","purpose":"Builds the website","when_others_ask":"Answer questions; ask me before changes."}`); w.Code != 200 {
 		t.Fatalf("back in team with a purpose and limits: %d %s", w.Code, w.Body.String())
 	}
 	// A tool names an agent by the name the Team tab shows ("Main"), among the caller's own agents only.
-	if w := call("member", "agent-visibility", `{"agent_key":"Main","in_team":true}`); w.Code != 200 {
+	if w := call("member", "agent-rule", `{"agent_key":"Main","share":"whole_team"}`); w.Code != 200 {
 		t.Fatalf("own agent by name Main: %d %s", w.Code, w.Body.String())
 	}
-	if w := call("member", "agent-visibility", `{"agent_key":"`+crewOwnerDefaultChatKey("member-access", "owner")+`","in_team":true}`); w.Code != 403 {
+	if w := call("member", "agent-rule", `{"agent_key":"`+crewOwnerDefaultChatKey("member-access", "owner")+`","share":"whole_team"}`); w.Code != 403 {
 		t.Fatalf("another person's Main: %d %s", w.Code, w.Body.String())
 	}
 	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","when_others_ask":"Only answer about the website."}`); w.Code != 200 {

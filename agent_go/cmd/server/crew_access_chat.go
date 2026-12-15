@@ -80,15 +80,14 @@ func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, acti
 	if at := slices.IndexFunc(shared, func(agent macSharedAgent) bool { return agent.Tab == tab }); at >= 0 {
 		existing = shared[at]
 	}
-	// share / unshare is Team / Private (owner, 5 Nov): the owner's own choice in the Team record on the server. A share
+	// share / unshare is Whole Team / Only me (#8197): the owner's own choice in the Team record on the server. A share
 	// carries the agent's purpose and the person's limits in the same change (a purpose lets teammates ask it, #7509).
 	share := action == "share"
-	change := crewTeamAgentRuleChange{InTeam: &share, FromChat: true}
-	if share && agentSharingOn() {
-		// share here already meant "their agents can message it": that is Shared now (#8179).
-		mode := crewShareShared
-		change = crewTeamAgentRuleChange{Share: &mode, FromChat: true}
+	mode := crewTeamAudienceOnlyMe
+	if share {
+		mode = crewTeamAudienceWholeTeam
 	}
+	change := crewTeamAgentRuleChange{Share: &mode, FromChat: true}
 	if value, ok := args["when_others_ask"].(string); ok && share {
 		change.WhenOthersAsk = &value
 	}

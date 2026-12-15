@@ -29,6 +29,7 @@ func decodeCrewTeamRecord(path string, raw []byte) (crewTeam, error) {
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return t, err
 	}
+	t = t.withSharingModel(crewTeamSavedShared(raw, t))
 	crewTeamDecoded.Store(path, &crewTeamDecodedRecord{raw: raw, team: t})
 	return cloneCrewTeamRecord(t), nil
 }
@@ -127,4 +128,26 @@ func plainKind(k reflect.Kind) bool {
 		return true
 	}
 	return false
+}
+
+// crewTeamSavedShared reads the removed Shared bit of an unmoved record (#8197), for its one-off move.
+func crewTeamSavedShared(raw []byte, t crewTeam) map[string]bool {
+	if t.SharingModel >= crewTeamSharingModel {
+		return nil
+	}
+	var old struct {
+		Agents map[string]struct {
+			Shared bool `json:"shared"`
+		} `json:"agents"`
+	}
+	if json.Unmarshal(raw, &old) != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for id, a := range old.Agents {
+		if a.Shared {
+			out[id] = true
+		}
+	}
+	return out
 }

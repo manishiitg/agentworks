@@ -12,7 +12,6 @@ export type SidebarProjectLocation = "mac" | "server";
 export type SidebarProjectMode = "builder" | "run";
 export type TeamPairScope = "chosen" | "whole_team";
 export type TeamOverviewPeriod = "day" | "week";
-export type TeamPairRequestStatus = "pending" | "declined";
 export type DesktopInventoryStatus = "connected" | "sign_in" | "unavailable";
 export type SidebarMacStateValue = "idle" | "waiting" | "working";
 export type SidebarProfileID = "work";
@@ -154,7 +153,6 @@ export interface TeamLiveView {
   network?: string;
   network_id?: string;
   overview?: TeamOverview;
-  pair_requests?: TeamPairRequest[];
   people: TeamLivePerson[];
   project_id: string;
   recent?: TeamFeedItem;
@@ -329,17 +327,6 @@ export interface TeamOverviewTokens {
 export interface TeamOverviewAgentTokens {
   agent: string;
   tokens: number;
-}
-export interface TeamPairRequest {
-  agent_id: string;
-  agent_name?: string;
-  created_at?: string;
-  id: string;
-  note?: string;
-  owner_id: string;
-  requester_id: string;
-  requester_name?: string;
-  status: TeamPairRequestStatus;
 }
 export interface TeamLivePerson {
   avatar_color?: string;

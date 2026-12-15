@@ -31,7 +31,6 @@ type crewTeamLiveView struct {
 	Connection     string                      `json:"connection,omitempty"`
 	Name           string                      `json:"name"`
 	Needs          []*crewWorkNeed             `json:"needs,omitempty"`
-	PairRequests   []crewTeamPairRequestView   `json:"pair_requests,omitempty"`
 	ForkOffers     []apicontract.TeamForkOffer `json:"fork_offers,omitempty"`
 	Recent         *crewTeamFeedItem           `json:"recent,omitempty"`
 	Network        string                      `json:"network,omitempty"`
@@ -78,7 +77,6 @@ func (v crewTeamLiveView) toWire() *apicontract.TeamLiveView {
 		Connection:     v.Connection,
 		Name:           v.Name,
 		Needs:          v.Needs,
-		PairRequests:   v.PairRequests,
 		ForkOffers:     v.ForkOffers,
 		Recent:         v.Recent.toWire(),
 		Network:        v.Network,
@@ -125,7 +123,6 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 	out.Recent = activity.CollapsedItem
 	out.Needs = activity.Needs
 	pairNow := time.Now().UTC()
-	out.PairRequests = t.pendingPairRequestsForOwner(viewer, pairNow)
 	out.ForkOffers = crewTeamForkOffersFor(t, viewer, pairNow)
 	doing := posts.Doing
 	preview := crewTeamAgentMessagePreviews(ctx, t, posts)
@@ -199,7 +196,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 				post = doing[agent.ChatKey]
 			}
 			pairedForViewer := !ownRows && t.canWrite(agent.ID, viewer, pairNow)
-			if !ownRows && !t.chatInvite(agent.ID, viewer, pairNow) && (!agent.InTeam || !reach[agent.ID]) {
+			if !ownRows && !t.chatInvite(agent.ID, viewer, pairNow) && !reach[agent.ID] {
 				continue
 			}
 			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: ownRows, Device: face.Device, MacName: firstNonEmptyTrimmed(face.MacName, agent.MachineName), MachineKind: firstNonEmptyTrimmed(agent.MachineKind, face.MachineKind), CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, UserAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}

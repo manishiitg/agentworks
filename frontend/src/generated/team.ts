@@ -5,11 +5,11 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type TeamAudience = "only_me" | "chosen" | "whole_team";
 export type TeamActivityStatus = "running" | "waiting";
 export type TeamTabPersonNote = "owner" | "you" | "invited" | "co-owner" | "Team";
 export type TeamTabPresenceTone = "on" | "server" | "away";
 export type TeamPairScope = "chosen" | "whole_team";
-export type TeamPairRequestStatus = "pending" | "declined";
 export type SidebarProjectLocation = "mac" | "server";
 export type TeamTabPlaceTone = "ok" | "wait" | "server";
 export type TeamSetupReach = "" | "team";
@@ -21,6 +21,7 @@ export interface TeamSchema {
   admin_person: TeamAdminPerson;
   agent_use: TeamAgentUse;
   agent_when_offline: TeamAgentWhenOffline;
+  audience: TeamAudience;
   audience_person: TeamAudiencePerson;
   bridge_event: TeamBridgeEvent;
   chat_presence_payload: ChatPresencePayload;
@@ -61,7 +62,6 @@ export interface TeamSchema {
   overview_tokens: TeamOverviewTokens;
   pair_attachment: PairAttachment;
   pair_queued_message: PairQueuedMessage;
-  pair_request: TeamPairRequest;
   pair_state: TeamPairState;
   panel_reachable_agent: TeamPanelReachableAgent;
   panel_runtime: TeamPanelRuntime;
@@ -203,6 +203,7 @@ export interface CrewShareAsk {
   needs_setup: boolean;
   note?: string;
   on: boolean;
+  people?: TeamAudiencePerson[];
   purpose: string;
   rules_label: string;
   setup_ask?: string;
@@ -251,6 +252,7 @@ export interface TeamTabPresence {
 export interface TeamTabAgent {
   activity?: TeamActivityStatus;
   address?: string;
+  audience?: TeamAudience;
   avatar_color?: string;
   avatar_icon?: string;
   avatar_url?: string;
@@ -260,9 +262,6 @@ export interface TeamTabAgent {
   can_message?: boolean;
   can_pair_write?: boolean;
   can_set_purpose: boolean;
-  chat_access?: {
-    [k: string]: string;
-  };
   chat_invited?: boolean;
   chat_private_line?: string;
   chat_share: string;
@@ -298,7 +297,7 @@ export interface TeamTabAgent {
   owner_id: string;
   owner_name: string;
   pair?: TeamPairState;
-  pair_request?: TeamPairRequest;
+  people?: TeamAudiencePerson[];
   place: SidebarProjectLocation;
   place_label?: string;
   place_tone?: TeamTabPlaceTone;
@@ -307,7 +306,6 @@ export interface TeamTabAgent {
   reasoning_effort?: string;
   responsibilities?: string;
   setup?: TeamTabSetup;
-  shared?: boolean;
   status_label?: string;
   tab: string;
   title?: string;
@@ -344,17 +342,6 @@ export interface TeamPairState {
   people?: TeamAudiencePerson[];
   scope: TeamPairScope;
   started_at?: string;
-}
-export interface TeamPairRequest {
-  agent_id: string;
-  agent_name?: string;
-  created_at?: string;
-  id: string;
-  note?: string;
-  owner_id: string;
-  requester_id: string;
-  requester_name?: string;
-  status: TeamPairRequestStatus;
 }
 export interface TeamTabSetup {
   automations: TeamTabAutomation[];
@@ -544,7 +531,6 @@ export interface TeamLiveView {
   network?: string;
   network_id?: string;
   overview?: TeamOverview;
-  pair_requests?: TeamPairRequest[];
   people: TeamLivePerson[];
   project_id: string;
   recent?: TeamFeedItem;
@@ -829,7 +815,6 @@ export interface TeamTabView {
   live: TeamLiveView;
   new_team?: boolean;
   online_projects?: TeamOnlineProject[];
-  pair_requests?: TeamPairRequest[];
   panel_kind?: string;
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];

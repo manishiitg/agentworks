@@ -30,7 +30,7 @@ import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../../products/work/TeamActivity'
 import type { TaskFileContent } from '../../products/work/TaskAttachments'
-import { crewPairRequest, teamError, teamFailure, teamRequest, type TeamPairRequest, type TeamPairState, type TeamTarget } from '../../products/work/teamApi'
+import { teamError, teamFailure, teamRequest, type TeamPairState, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 import { NeedsYouTray, type TrayTeamNeedEntry } from '../NeedsYouTray'
 import { TID } from '../../testids'
@@ -41,7 +41,7 @@ type Face = AvatarFields & { connection?: string; key: string; name: string; net
 
 
 type Member=AvatarFields&{name:string;connection?:string;faceKey?:string}
-type MonitorTeam={members:Map<string,Member>;overview?:TeamOverview;work?:TeamMonitorWork;key:string;name:string;network:string;networkId:string;faces:Face[];rows:Row[];needs:TeamNeed[];pairRequests:TeamPairRequest[];forkOffers:TeamForkOffer[];localProjectId?:string;target:TeamTarget;open:()=>void}
+type MonitorTeam={members:Map<string,Member>;overview?:TeamOverview;work?:TeamMonitorWork;key:string;name:string;network:string;networkId:string;faces:Face[];rows:Row[];needs:TeamNeed[];forkOffers:TeamForkOffer[];localProjectId?:string;target:TeamTarget;open:()=>void}
 const workingRow=(row:Row)=>row.activity==='running'||row.activity==='waiting'
 const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||0
 
@@ -142,11 +142,9 @@ export function TeamMonitor() {
  // keeps their own pill, Needs you, Pair invites and chat copies.
  const showBoard=showInHeader&&overview
  const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
- const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
  // A copy of a chat sent to you pops up here wherever you are, like a Pair request (#8148).
  const [forkToast,setForkToast]=useState<{key:string;team:MonitorTeam;offer:TeamForkOffer}|null>(null),[openedForkKeys,setOpenedForkKeys]=useState<Set<string>>(()=>new Set())
  const seenForkKeysRef=useRef<Set<string>|null>(null)
- const [answeringPairReqKeys,setAnsweringPairReqKeys]=useState<Set<string>>(()=>new Set()),[answeredPairReqKeys,setAnsweredPairReqKeys]=useState<Set<string>>(()=>new Set())
  // Pairs you clicked Join on here, hidden from the top bar until the server's pair.joined arrives (display only).
  const [acceptedPairKeys,setAcceptedPairKeys]=useState<Set<string>>(()=>new Set())
  const readActiveTabSig=(state:{activeTabId?:string|null;chatTabs?:Record<string,{metadata?:{agentProfileTabCanWrite?:boolean;agentProfileTabOwnerID?:string;agentProfileProjectId?:string;agentProfileConversationKey?:string}}>}|undefined)=>{
@@ -163,7 +161,6 @@ export function TeamMonitor() {
  const ownBtnRef=useRef<HTMLButtonElement>(null),ownPanelRef=useRef<HTMLDivElement>(null)
  const pairBtnRef=useRef<HTMLButtonElement>(null),pairPanelRef=useRef<HTMLDivElement>(null)
  const seenPairKeysRef=useRef<Set<string>|null>(null)
- const seenPairReqKeysRef=useRef<Set<string>|null>(null)
  const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
  useEffect(()=>useChatStore.subscribe?.(state=>{const nextSig=readActiveTabSig(state);setActiveTabState(current=>current.sig===nextSig?current:{id:state.activeTabId||'',sig:nextSig})}),[])
@@ -188,7 +185,7 @@ export function TeamMonitor() {
    }
    const members=new Map<string,Member>()
    for(const p of live.people||[])if(!members.has(p.user_id))members.set(p.user_id,{...p,connection:source.connectionId,faceKey:p.you?undefined:personKey(p.user_id,p.device)})
-   found.set(key,{members,overview:live.overview,work:live.work,key,name:live.name||crew.name,network,networkId,faces:[...faces.values()],rows,needs:live.needs||[],pairRequests:(live.pair_requests||[]).filter(req=>req.status==='pending'),forkOffers:live.fork_offers||[],localProjectId:live.local_project_id,target:{project:live.project_id||crew.id,connection:live.connection||source.connectionId},open:()=>openCrewTeam(source.connectionId,crew.id)})
+   found.set(key,{members,overview:live.overview,work:live.work,key,name:live.name||crew.name,network,networkId,faces:[...faces.values()],rows,needs:live.needs||[],forkOffers:live.fork_offers||[],localProjectId:live.local_project_id,target:{project:live.project_id||crew.id,connection:live.connection||source.connectionId},open:()=>openCrewTeam(source.connectionId,crew.id)})
   }
   return [...found.values()].sort((a,b)=>Number((b.work?.working||0)>0)-Number((a.work?.working||0)>0)||newestTime(b)-newestTime(a)||a.name.localeCompare(b.name))
  },[sources,revision])
@@ -235,31 +232,15 @@ export function TeamMonitor() {
   if(isLocal)openSidebarProject('crew',targetProjectId)
   else openProjectInPlace(row.connectionId,{surface:'work',id:targetProjectId},'team_monitor')
  }
- const answerPairReq=async(entry:{key:string;team:MonitorTeam;req:TeamPairRequest},action:'approve'|'approve_everyone'|'decline')=>{
-  if(answeringPairReqKeys.has(entry.key))return
-  setAnsweringPairReqKeys(current=>new Set(current).add(entry.key))
-  try{
-   await crewPairRequest(entry.team.target,{request_id:entry.req.id,agent_id:entry.req.agent_id,requester_id:entry.req.requester_id,action})
-   setAnsweredPairReqKeys(current=>new Set(current).add(entry.key))
-   setPairReqToast(current=>current?.key===entry.key?null:current)
-   window.setTimeout(()=>window.dispatchEvent(new Event('agentworks:team-updated')),1500)
-  }catch(cause){
-   useChatStore.getState?.()?.addToast?.(teamError(cause),'error')
-  }finally{
-   setAnsweringPairReqKeys(current=>{const next=new Set(current);next.delete(entry.key);return next})
-  }
- }
  // People, not agents (owner, 27 Nov): someone running four agents is one person working.
  const workingPeople=new Set(workingRows.map(row=>row.personKey.slice(0,row.personKey.lastIndexOf(':')))).size
  const faces=[...new Map(teams.flatMap(team=>team.faces).map(face=>[face.key,face])).values()]
  const selected=faces.find(face=>face.key===only)
  const needs=useMemo(()=>teams.flatMap(team=>team.needs.map(need=>({team,need}))),[teams])
- const pairReqs=teams.flatMap(team=>team.pairRequests.map(req=>({key:`${team.key}:${req.id}`,team,req}))).filter(entry=>!answeredPairReqKeys.has(entry.key))
- const pairReqSig=pairReqs.map(entry=>entry.key).join('|')
  const forkOffers=teams.flatMap(team=>team.forkOffers.map(offer=>({key:`${team.key}:${offer.id}`,team,offer}))).filter(entry=>!openedForkKeys.has(entry.key))
  const forkSig=forkOffers.map(entry=>entry.key).join('|')
  const multi=new Set(teams.map(team=>team.networkId)).size>1
- const needsInput=needs.length+pairReqs.length
+ const needsInput=needs.length
  const hasOwn=mine.working>0||mine.needsInput>0
  const ownStuck=mine.stuck||0
  const ownTeamNeeds=useMemo<TrayTeamNeedEntry[]>(()=>needs.filter(({need})=>need.for_me).map(({team,need})=>({
@@ -276,7 +257,7 @@ export function TeamMonitor() {
  const needsTray=<NeedsYouTray teamNeeds={ownTeamNeeds} open={needsOpen} onToggle={toggleNeeds} onClose={closeNeeds}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
- useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setAcceptedPairKeys(new Set());setAnsweredPairReqKeys(new Set());seenForkKeysRef.current=null;setForkToast(null);setOpenedForkKeys(new Set())},[viewerId])
+ useEffect(()=>{seenPairKeysRef.current=null;setPairToast(null);setAcceptedPairKeys(new Set());seenForkKeysRef.current=null;setForkToast(null);setOpenedForkKeys(new Set())},[viewerId])
  useEffect(()=>{
   if(loading)return
   // Track seen sessions against all rawPairRows (keyed by started_at) so an active or already-joined session
@@ -286,13 +267,6 @@ export function TeamMonitor() {
   for(const row of rawPairRows)seenPairKeysRef.current.add(pairSessionKey(row))
   setPairToast(current=>fresh||(current&&pairRows.some(row=>pairSessionKey(row)===pairSessionKey(current))&&!isPairAccepted(current)?current:null))
  },[loading,rawPairSig,pairKeySig]) // eslint-disable-line react-hooks/exhaustive-deps
- useEffect(()=>{
-  if(loading)return
-  if(seenPairReqKeysRef.current===null){seenPairReqKeysRef.current=new Set(pairReqs.map(entry=>entry.key));return}
-  const fresh=pairReqs.find(entry=>!seenPairReqKeysRef.current!.has(entry.key))
-  for(const entry of pairReqs)seenPairReqKeysRef.current.add(entry.key)
-  setPairReqToast(current=>fresh||(current&&pairReqs.some(entry=>entry.key===current.key)?current:null))
- },[loading,pairReqSig]) // eslint-disable-line react-hooks/exhaustive-deps
  // Copies already waiting when the app starts pop up too: unlike a Pair, a copy waits for you (it's in Agent copies).
  useEffect(()=>{
   if(loading)return
@@ -475,19 +449,7 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
- const pairRequestToast=!pairToast&&pairReqToast&&createPortal(<div role="status" aria-label="Pair request" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-amber-500/40 bg-popover p-3 shadow-xl">
-  <div className="min-w-0 flex-1">
-   <p className="truncate text-xs font-semibold text-foreground">{pairReqToast.req.requester_name||'A teammate'} asked to pair</p>
-   <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{pairReqToast.req.agent_name||'Your chat'} · {pairReqToast.team.name}</p>
-   {pairReqToast.req.note&&<p className="mt-1 truncate text-[11px] text-foreground/90">“{pairReqToast.req.note}”</p>}
-   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-    <button type="button" disabled={answeringPairReqKeys.has(pairReqToast.key)} onClick={()=>void answerPairReq(pairReqToast,'approve')} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">Pair with {pairReqToast.req.requester_name||'them'}</button>
-    <button type="button" disabled={answeringPairReqKeys.has(pairReqToast.key)} onClick={()=>void answerPairReq(pairReqToast,'approve_everyone')} className="rounded-md border border-border bg-muted px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80 disabled:opacity-50">Everyone</button>
-    <button type="button" disabled={answeringPairReqKeys.has(pairReqToast.key)} onClick={()=>void answerPairReq(pairReqToast,'decline')} className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">Not now</button>
-   </div>
-  </div>
- </div>,document.body)
- const forkOfferToast=!pairToast&&!pairReqToast&&forkToast&&createPortal(<div role="status" aria-label="Chat copy" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-primary/40 bg-popover p-3 shadow-xl">
+ const forkOfferToast=!pairToast&&forkToast&&createPortal(<div role="status" aria-label="Chat copy" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-primary/40 bg-popover p-3 shadow-xl">
   <GitFork aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
   <div className="min-w-0 flex-1">
    <p className="truncate text-xs font-semibold text-foreground">{forkToast.offer.self_fork?`Your copy of ${forkToast.offer.agent_name} is ready`:`${forkToast.offer.sender_name||'A teammate'} sent you ${forkToast.offer.agent_name}`}</p>
@@ -500,24 +462,12 @@ export function TeamMonitor() {
  </div>,document.body)
  if(!notice&&!teams.length&&!hasCompany)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{pairRequestToast}{forkOfferToast}
+  {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{forkOfferToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. Users can also hide this pill and use Company › Teams (owner, 6 Dec). */}
   {showBoard&&<button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>}
   {showBoard&&open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
-    {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">
-     {pairReqs.map(entry=>{
-      const busy=answeringPairReqKeys.has(entry.key)
-      return <li key={entry.key} className="p-2.5 text-xs">
-       <p className="font-semibold text-foreground">{entry.req.requester_name||'A teammate'} asked to pair on {entry.req.agent_name||'your chat'}</p>
-       <p className="mt-0.5 text-[11px] text-muted-foreground">{entry.team.name}{entry.req.note?` · “${entry.req.note}”`:''}</p>
-       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <button type="button" disabled={busy} onClick={()=>void answerPairReq(entry,'approve')} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">Pair with {entry.req.requester_name||'them'}</button>
-        <button type="button" disabled={busy} onClick={()=>void answerPairReq(entry,'approve_everyone')} className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50">Everyone</button>
-        <button type="button" disabled={busy} onClick={()=>void answerPairReq(entry,'decline')} className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">Not now</button>
-       </div>
-      </li>
-     })}
+    {needs.length>0&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">
      {needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}
     </ol></section>}
     <section aria-label="Your Teams">

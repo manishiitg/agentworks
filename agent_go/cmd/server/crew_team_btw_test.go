@@ -65,7 +65,6 @@ func TestTeammateBtwToolGuardRefusesAllTools(t *testing.T) {
 //   - Whole-chat shared server agent succeeds, returning source="side_reply", answered_at, asked_by, owner_guidance.
 //   - Summaries-only shared agent is refused (no full-history fork; points to team_sync search).
 //   - Private and Only-me agents are refused.
-//   - UI View/Pair grant (ChatPeople) alone does NOT authorize teammate BTW.
 //   - Non-members are refused.
 //   - Access revoked/downgraded while the BTW runs withholds delivery.
 func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
@@ -82,11 +81,10 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	}
 
 	const (
-		idWhole    = "team-agent-11111111-1111-4111-8111-111111111111"
-		idSum      = "team-agent-22222222-2222-4222-8222-222222222222"
-		idPrivate  = "team-agent-33333333-3333-4333-8333-333333333333"
-		idOnlyMe   = "team-agent-44444444-4444-4444-8444-444444444444"
-		idViewPair = "team-agent-55555555-5555-4555-8555-555555555555"
+		idWhole   = "team-agent-11111111-1111-4111-8111-111111111111"
+		idSum     = "team-agent-22222222-2222-4222-8222-222222222222"
+		idPrivate = "team-agent-33333333-3333-4333-8333-333333333333"
+		idOnlyMe  = "team-agent-44444444-4444-4444-8444-444444444444"
 	)
 	team := crewTeam{
 		RegistryVersion: 1,
@@ -115,12 +113,6 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 				ID: idOnlyMe, OwnerID: "owner", Name: "OnlyMeAgent", Tab: "tab-onlyme",
 				ChatKey: project + codeChatSideMarker + "tab-onlyme", Place: "online", InTeam: false,
 				Rule: crewTeamAgentRule{},
-			},
-			idViewPair: {
-				ID: idViewPair, OwnerID: "owner", Name: "ViewPairOnly", Tab: "tab-vp",
-				ChatKey: project + codeChatSideMarker + "tab-vp", Place: "online", InTeam: false,
-				ChatPeople: []string{"u-priya"},
-				Rule:       crewTeamAgentRule{},
 			},
 		},
 	}
@@ -176,7 +168,7 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 3. Private, Only-me, and UI View/Pair-only: refused without running BTW.
-	for _, id := range []string{idPrivate, idOnlyMe, idViewPair} {
+	for _, id := range []string{idPrivate, idOnlyMe} {
 		addr := crewTeamAgentAddress(project, id)
 		if _, err := api.crewTeamBtw(priyaCtx, "u-priya", addr, map[string]any{"question": "Status?"}); err == nil || crewTeamBtwStatus(err) != http.StatusForbidden {
 			t.Fatalf("%s: expected 403 refusal, got %v", id, err)

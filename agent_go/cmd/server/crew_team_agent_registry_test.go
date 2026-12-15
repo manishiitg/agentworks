@@ -202,6 +202,7 @@ func writeCrewTeamAgentFixture(team crewTeam) error {
 		fixtures[a.ID] = a
 	}
 	saved.Agents = fixtures
+	saved.SharingModel = crewTeamSharingModel // fixtures state each agent's audience as meant (#8197)
 	dir, err := crewTeamDir(team.ProjectID)
 	if err != nil {
 		return err

@@ -235,7 +235,7 @@ func crewPresencePersonFor(t crewTeam, a crewTeamRegisteredAgent, viewer string)
 	switch {
 	case viewer == owner:
 		role = "owner"
-	case a.Kind != "terminal" && (t.teamWrites(a, viewer) || t.pairAllows(a.ID, viewer, time.Now().UTC())):
+	case a.Kind != "terminal" && t.pairAllows(a.ID, viewer, time.Now().UTC()):
 		role = "can_message"
 	}
 	av := avatarFieldsFor(viewer, t.ProjectID)

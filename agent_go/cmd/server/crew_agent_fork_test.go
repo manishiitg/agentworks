@@ -916,7 +916,7 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 		t.Fatalf("unexpected prepared copy: %+v", prepared)
 	}
 
-	// Completing the fork makes it Team-visible and opens a Pair session for the sender only.
+	// Completing the fork shares the copy with the sender only (#8197: Chosen people).
 	team, err = readCrewTeam("team")
 	if err != nil {
 		t.Fatal(err)
@@ -929,10 +929,10 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyRow, ok := after.Agents[offer.CopyAgentID]
-	if !ok || !copyRow.InTeam || copyRow.OwnerID != "recipient" || copyRow.ForkedFromAgentID != source.ID || copyRow.ForkedFromOwnerID != "owner" {
-		t.Fatalf("completed copy row missing Team/parent state: ok=%t row=%+v", ok, copyRow)
+	if !ok || copyRow.audience() != crewTeamAudienceChosen || !copyRow.sharedWith("owner") || copyRow.OwnerID != "recipient" || copyRow.ForkedFromAgentID != source.ID || copyRow.ForkedFromOwnerID != "owner" {
+		t.Fatalf("completed copy row missing sharing/parent state: ok=%t row=%+v", ok, copyRow)
 	}
-	// Sender stays paired (a Pair has no time limit); uninvolved teammate has no Pair.
+	// The sender works in the copy; an uninvolved teammate does not.
 	later := now.Add(5 * time.Hour)
 	if !after.pairAllows(copyRow.ID, "owner", later) {
 		t.Fatal("sender lost auto-pair on accepted teammate fork")
@@ -951,16 +951,15 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	if !strings.Contains(noteOnlyText, "starting fresh without the earlier chat history") || !strings.Contains(noteOnlyText, "Start from the token check above.") {
 		t.Fatalf("unexpected note-only fork first-turn note: %s", noteOnlyText)
 	}
-	// Recipient remains owner and can stop pairing at any time (sender cannot stop it for them).
-	if _, _, _, err := setCrewTeamPairSession(t.Context(), "team", "owner", copyRow.ID, "stop", "", nil); err == nil {
-		t.Fatal("sender stopped pairing on recipient's forked chat")
+	// Recipient remains owner and can make it Only me at any time (the sender cannot change it for them).
+	if err := setCrewTeamAgentAudience(t.Context(), "team", "owner", copyRow.ID, crewTeamAudienceOnlyMe, nil); err == nil {
+		t.Fatal("sender changed sharing on recipient's forked chat")
 	}
-	stopped, _, _, err := setCrewTeamPairSession(t.Context(), "team", "recipient", copyRow.ID, "stop", "", nil)
-	if err != nil {
-		t.Fatalf("recipient could not stop auto-pair: %v", err)
+	if err := setCrewTeamAgentAudience(t.Context(), "team", "recipient", copyRow.ID, crewTeamAudienceOnlyMe, nil); err != nil {
+		t.Fatalf("recipient could not stop sharing: %v", err)
 	}
-	if stopped.pairAllows(copyRow.ID, "owner", later) {
-		t.Fatal("sender retained pair access after recipient stopped pairing")
+	if stopped, err := readCrewTeam("team"); err != nil || stopped.pairAllows(copyRow.ID, "owner", later) {
+		t.Fatal("sender kept access after recipient made the copy Only me", err)
 	}
 	_ = f
 }

@@ -161,7 +161,7 @@ func TestCrewTeamChatPrivateRefusesTeammatesNotItsPerson(t *testing.T) {
 	}
 
 	// Team again: listed and readable, the card kept.
-	if w := choose("owner", macDefaultTab, `"share":"team"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"share":"team"`) {
+	if w := choose("owner", macDefaultTab, `"share":"whole_team"`); w.Code != 200 || !strings.Contains(w.Body.String(), `"share":"whole_team"`) {
 		t.Fatalf("back to Team: %d %s", w.Code, w.Body.String())
 	}
 	saved, _ = readCrewTeam("team")

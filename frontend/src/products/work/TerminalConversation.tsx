@@ -8,7 +8,6 @@ import { rankOwnAskAgents, SharedChatHeader } from './TeammateChatIdentity'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { openTeammateAgent } from './openTeammateAgent'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
-import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { LoadingIndicator } from '../../components/ui/LoadingIndicator'
@@ -216,8 +215,6 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   useEffect(() => { if (sharedKey) openTeammateAgent(selection.projectId, sharedKey, sharedOwner) }, [selection.projectId, sharedKey, sharedOwner])
   const showAbout = hidden && (teammate || purpose || examples.length > 0 || workContext || statusDetail)
   const fork = teammate && agent?.can_fork ? <ForkTeammateAgent target={selection.target} agent={selection.agent.id} name={name} label="Fork" size="xs" /> : undefined
-  const pair = teammate && selection.kind === 'app' && agent?.in_team && !agent?.can_pair_write
-    ? <AskToPairButton compact target={selection.target} agentId={selection.agent.id} ownerName={person} request={agent?.pair_request} /> : undefined
   return <section aria-label={`${selection.agent.name} conversation`} className="flex min-h-0 flex-1 flex-col">
     {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} working={state === 'Working'} />}
     {showAbout && (
@@ -248,7 +245,7 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
       </div></div>
     )}
     <TeammateAsk target={selection.target} address={address} name={name} person={owner && person} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
-      actions={fork} beforeSend={pair} share={hidden && teammate ? 'private' : undefined}
+      actions={fork} share={hidden && teammate ? 'private' : undefined}
       note={hidden ? (teammate ? undefined : privateLine) : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }

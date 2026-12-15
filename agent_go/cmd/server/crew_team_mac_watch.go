@@ -124,7 +124,7 @@ func personMacTabs(ctx context.Context, person, project string) []crewMacTeamTab
 	}
 	out := slices.Clone(tabs)
 	for i := range out {
-		out[i].OnlyMe = !team.agentInTeam(person, out[i].Tab)
+		out[i].OnlyMe = !team.agentInTeam(person, out[i].Tab) && !team.hasActivePairForOwnerTab(person, out[i].Tab, time.Now().UTC())
 		if _, known := team.registeredAgent(person, out[i].Tab); !known && out[i].InitialInTeam != nil {
 			out[i].OnlyMe = !*out[i].InitialInTeam
 		}
@@ -840,7 +840,7 @@ func crewMemberMacAgentFor(ctx context.Context, project, key, caller string, own
 		return "", crewMacTeamTab{}, false
 	}
 	t, err := readCrewTeam(project)
-	if err != nil || !crewTeamMemberCurrent(t, caller) || !t.agentInTeam(person, tab) {
+	if err != nil || !crewTeamMemberCurrent(t, caller) || !t.agentInTeam(person, tab) && (caller == person || !t.pairAllowsByOwnerTab(person, tab, caller, time.Now().UTC())) {
 		return "", crewMacTeamTab{}, false
 	}
 	for _, t := range crewMacTabsFor(ctx, person, project, caller) {
