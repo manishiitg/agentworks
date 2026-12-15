@@ -52,9 +52,11 @@ func claudeAILinkValue(value string) string {
 // handles it on the chat's own paths: a message is a message typed in the chat.
 type ClaudeAILinkInbound struct {
 	Owner  string
-	Kind   string
+	Kind   string // message, set_model or rename
 	Text   string
 	Images int
+	Model  string // set_model: the model picked on claude.ai ("" is Claude's default)
+	Title  string // rename: the new chat name
 }
 
 var claudeAILinkInboundListener atomic.Pointer[func(ClaudeAILinkInbound)]
@@ -75,6 +77,8 @@ func emitClaudeAILinkInbound(owner string, link map[string]any) {
 	in := ClaudeAILinkInbound{Owner: owner}
 	in.Kind, _ = link["kind"].(string)
 	in.Text, _ = link["text"].(string)
+	in.Model, _ = link["model"].(string)
+	in.Title, _ = link["title"].(string)
 	if images, ok := link["images"].(float64); ok {
 		in.Images = int(images)
 	}
