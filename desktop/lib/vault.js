@@ -156,6 +156,8 @@ function vaultEnv({ inherited, port, agentPort, stateDir, tokenFile, docsDir }) 
   };
 }
 
+const ADDR_IN_USE_RE = /address already in use|EADDRINUSE|Only one usage of each socket address/i;
+
 // startVault launches agentworks-vault directly and waits until /healthz answers
 // 200 (so SQLite, the Platform group, and the listener are ready before the
 // agent starts) without a separate GATEWAY_BOOTSTRAP_ONLY pre-run.
@@ -165,10 +167,20 @@ function startVault({ bin, env, log, onExit, readyUrl, readyTimeoutMs = 30000, p
     : (env && env.GATEWAY_PORT ? `http://127.0.0.1:${env.GATEWAY_PORT}/healthz` : '');
   return new Promise((resolve, reject) => {
     const child = spawn(bin, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stdout.on('data', (d) => log.write(d));
-    child.stderr.on('data', (d) => log.write(d));
+    let addrInUse = false;
+    let tail = '';
+    const recordOutput = (d) => {
+      log.write(d);
+      if (!addrInUse) {
+        tail = (tail + d.toString('utf8')).slice(-2048);
+        if (ADDR_IN_USE_RE.test(tail)) addrInUse = true;
+      }
+    };
+    child.stdout.on('data', recordOutput);
+    child.stderr.on('data', recordOutput);
     let settled = false;
     let ready = false;
+    let exited = false;
     let exitReason = '';
     const finish = (err) => {
       if (settled) return;
@@ -181,13 +193,24 @@ function startVault({ bin, env, log, onExit, readyUrl, readyTimeoutMs = 30000, p
       finish(err);
     });
     child.on('exit', (code, signal) => {
-      log.write(`\n=== vault exited code=${code} signal=${signal} ===\n`);
+      exited = true;
       exitReason = `Vault stopped before startup completed (exit ${code}, signal ${signal || 'none'}). Check vault.log for the cause.`;
-      if (!settled) {
-        finish(new Error(exitReason));
-        return;
+      if (ready && onExit) {
+        log.write(`\n=== vault exited code=${code} signal=${signal} ===\n`);
+        onExit(code, signal);
       }
-      if (ready && onExit) onExit(code, signal);
+    });
+    // Finalize pre-ready failures on 'close' so stdio drains before checking addrInUse.
+    child.on('close', (code, signal) => {
+      if (!ready) {
+        log.write(`\n=== vault exited code=${code} signal=${signal} ===\n`);
+      }
+      if (!settled) {
+        exitReason = `Vault stopped before startup completed (exit ${code}, signal ${signal || 'none'}). Check vault.log for the cause.`;
+        const err = new Error(exitReason);
+        if (addrInUse) err.code = 'EADDRINUSE';
+        finish(err);
+      }
     });
     child.once('spawn', () => {
       if (!healthUrl) {
@@ -208,14 +231,58 @@ function startVault({ bin, env, log, onExit, readyUrl, readyTimeoutMs = 30000, p
           finish(null);
         },
         (err) => {
-          if (!exitReason) {
+          if (!exited) {
             try { child.kill('SIGTERM'); } catch (_) {}
+            finish(err);
           }
-          finish(err);
         },
       );
     });
   });
 }
 
-module.exports = { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs, windowsSystemTool, protectWindowsPath, AGENT_PORT, WORKSPACE_PORT, VAULT_PORT };
+// startVaultWithRetry retries on another free loopback port when another socket grabs
+// the probed port in the window between freePort() and Vault's listen() (#8182).
+async function startVaultWithRetry({
+  bin,
+  port,
+  takenPorts = [],
+  maxAttempts = 5,
+  buildEnv,
+  log,
+  onExit,
+  onPortRetry,
+  readyUrl,
+  readyTimeoutMs,
+  pollMs,
+  findPort = freePort,
+  launch = startVault,
+}) {
+  let currentPort = port;
+  const tried = [...takenPorts];
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const child = await launch({
+        bin,
+        env: buildEnv(currentPort),
+        log,
+        onExit,
+        readyUrl,
+        readyTimeoutMs,
+        pollMs,
+      });
+      return { child, port: currentPort, retried: attempt > 1 };
+    } catch (err) {
+      if (err && err.code === 'EADDRINUSE' && attempt < maxAttempts) {
+        tried.push(currentPort);
+        const nextPort = await findPort(currentPort + 1, tried);
+        if (onPortRetry) onPortRetry({ from: currentPort, to: nextPort, attempt });
+        currentPort = nextPort;
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+module.exports = { localPorts, freePort, vaultState, vaultEnv, startVault, startVaultWithRetry, parseWindowsUserSID, windowsIcaclsArgs, windowsSystemTool, protectWindowsPath, AGENT_PORT, WORKSPACE_PORT, VAULT_PORT };

@@ -7,7 +7,18 @@ const http = require('http');
 
 function fetchHealth(url, timeoutMs = 5000) {
   return new Promise((resolve) => {
-    const req = http.get(url, (res) => { res.resume(); resolve(res.statusCode === 200); });
+    const req = http.get(url, { agent: false }, (res) => { res.resume(); resolve(res.statusCode === 200); });
+    // On Linux, polling a port inside the ephemeral range before the child binds can
+    // TCP self-connect (local == remote) and hold the port open until timeoutMs.
+    req.on('socket', (socket) => {
+      socket.once('connect', () => {
+        if (socket.localPort && socket.remotePort &&
+            socket.localPort === socket.remotePort &&
+            socket.localAddress === socket.remoteAddress) {
+          socket.destroy();
+        }
+      });
+    });
     req.on('error', () => resolve(false));
     req.setTimeout(timeoutMs, () => { req.destroy(); resolve(false); });
   });
