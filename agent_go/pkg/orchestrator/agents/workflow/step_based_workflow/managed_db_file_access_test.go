@@ -21,7 +21,14 @@ func TestManagedStepDBFileAccessP0(t *testing.T) {
 	}
 	for _, kind := range []string{"agent", "orchestrator"} {
 		t.Run(kind, func(t *testing.T) {
-			root := t.TempDir()
+			// Not under /tmp: a Linux sandbox with a private /tmp grants all of /tmp,
+			// which would hide the per-file rule this test checks. Real workflow
+			// folders never live there.
+			root, err := os.MkdirTemp(os.Getenv("HOME"), "managed-db-p0-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			workflow := filepath.Join(root, "Workflow", "test")
 			hcpo := newAgentClosingTestOrchestrator(t)
 			hcpo.BaseOrchestrator.SetWorkspacePath(workflow)

@@ -116,6 +116,9 @@ func TestAgentResumedHistoryDoesNotReclaimOldRuntime(t *testing.T) {
 // Exercise the production cleanup path: it must not revoke the replacement's
 // cwd, guard, environment, or managed DB capability.
 func TestAgentOldRuntimeCleanupPreservesReplacement(t *testing.T) {
+	// The step folders resolve through real docs and state folders.
+	t.Setenv("WORKSPACE_DOCS_PATH", existingDocsRoot(t))
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	hcpo := newAgentFactoryTestOrchestrator(t)
 	hcpo.SetWorkspacePath("Workflow/testing")
 	hcpo.selectedRunFolder = "iteration-0/default"

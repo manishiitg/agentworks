@@ -61,7 +61,7 @@ func TestBoundWorkflowStepOutputFeedsNextStep(t *testing.T) {
 	}
 	write(filepath.Join(state, "ownership/projects.json"), `{"projects":{"work/example":{"product":"work","folder":"example","project_id":"crew","owner_id":"owner"}}}`)
 	key := fmt.Sprintf("%x.json", sha256.Sum256([]byte("Workflow/demo")))
-	write(filepath.Join(state, "ownership/crew-executables", key), `{"id":"demo","crew_id":"crew","crew_root":"Crew/example","workspace_path":"Workflow/demo","kind":"workflow"}`)
+	write(filepath.Join(state, "ownership/crew-executables", key), `{"id":"demo","crew_id":"crew","crew_root":"Crew/example","workspace_path":"Workflow/demo","kind":"workflow","runtime_root":"workflows/demo"}`)
 	if err := os.MkdirAll(filepath.Join(docs, "Crew/example"), 0700); err != nil {
 		t.Fatal(err)
 	}
