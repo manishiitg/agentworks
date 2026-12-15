@@ -71,6 +71,21 @@ func claudeAILinkOptedIn(sessionID string) bool {
 	return claudeAILinkOptedInAt(claudeAILinkPrefPath(), sessionID)
 }
 
+func claudeAILinkHasAnyOptIn() bool {
+	path := claudeAILinkPrefPath()
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	claudeAILinkPrefMu.Lock()
+	defer claudeAILinkPrefMu.Unlock()
+	for _, on := range readClaudeAILinkPrefsFrom(path).Chats {
+		if on {
+			return true
+		}
+	}
+	return false
+}
+
 func setClaudeAILinkOptInAt(path, sessionID string, enabled bool) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || strings.TrimSpace(path) == "" {

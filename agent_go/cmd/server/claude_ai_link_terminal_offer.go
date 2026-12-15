@@ -79,10 +79,7 @@ func claudeAITerminalHasInstallOrLink(userID, settingsPath string) bool {
 			return true
 		}
 	}
-	claudeAILinkChats.Lock()
-	linked := claudeAILinkChats.notified[userID]
-	claudeAILinkChats.Unlock()
-	if linked {
+	if claudeAILinkHasAnyOptIn() {
 		return true
 	}
 	base, err := os.UserConfigDir()
