@@ -579,6 +579,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		}
 	}
 	lap("previews")
+	watches := make(crewTeamCardWatches)
 	for i := range out.Agents {
 		row := &out.Agents[i]
 		p, found := seen[row.OwnerID]
@@ -603,7 +604,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.Overlaps = live.Overlaps
 		}
 		// A shared agent's card says which public Slack channels it watches (#8433); its Mac's watches are not here.
-		row.Watching = crewTeamRowWatching(t, *row)
+		row.Watching = watches.forRow(ctx, t, *row)
 	}
 	missingRuntime := liveDetail.labels == nil
 	if !missingRuntime {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"testing"
@@ -14,11 +15,9 @@ import (
 // removed, thread-only or ended watch, a private channel or a DM never shows, nor does an agent that is not shared.
 func TestCrewTeamCardWatchingShowsOnlyActivePublicChannels(t *testing.T) {
 	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
-	reset := func(m *sync.Map) { m.Range(func(k, _ any) bool { m.Delete(k); return true }) }
-	for _, m := range []*sync.Map{&crewTeamCardWatchSets, &crewTeamWatchChannels} {
-		reset(m)
-		t.Cleanup(func() { reset(m) })
-	}
+	ctx := context.Background()
+	crewTeamWatchChannels.Clear()
+	t.Cleanup(crewTeamWatchChannels.Clear)
 	watch := func(id, project, channel, thread string, on, ongoing bool) productScheduleJob {
 		wait := &conditiontrigger.ReplyWait{Source: conditiontrigger.ReplySourceSlack, ChatKey: project + ":chat:t1", ConnectionID: "slack-me",
 			TargetID: channel, ThreadID: thread, Ongoing: ongoing, ReplyMode: conditiontrigger.ReplyModeDraft}
@@ -41,12 +40,12 @@ func TestCrewTeamCardWatchingShowsOnlyActivePublicChannels(t *testing.T) {
 		t.Fatalf("active channel watches kept = %v", kept)
 	}
 
-	var mu sync.Mutex
+	reads := 0
 	watches := crewTeamCardWatchesIn("p", jobs)
 	var lookedUp sync.Map
 	prevLoad, prevInfo := crewTeamWatchLoad, crewTeamWatchChannelInfo
 	t.Cleanup(func() { crewTeamWatchLoad, crewTeamWatchChannelInfo = prevLoad, prevInfo })
-	crewTeamWatchLoad = func(project, maker string) []crewTeamCardWatch { mu.Lock(); defer mu.Unlock(); return watches }
+	crewTeamWatchLoad = func(context.Context, string, string) []crewTeamCardWatch { reads++; return watches }
 	crewTeamWatchChannelInfo = func(maker, conn, channel string) crewTeamWatchChannel {
 		lookedUp.Store(channel, true)
 		if channel == "C1" {
@@ -61,7 +60,7 @@ func TestCrewTeamCardWatchingShowsOnlyActivePublicChannels(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for {
-			got := crewTeamRowWatching(team, shared)
+			got := crewTeamCardWatches{}.forRow(ctx, team, shared)
 			if slices.Equal(got, want) {
 				return
 			}
@@ -77,18 +76,24 @@ func TestCrewTeamCardWatchingShowsOnlyActivePublicChannels(t *testing.T) {
 	}
 	notShared := shared
 	notShared.InTeam = false
-	if got := crewTeamRowWatching(team, notShared); got != nil {
+	if got := (crewTeamCardWatches{}).forRow(ctx, team, notShared); got != nil {
 		t.Fatalf("an agent that is not shared showed %q", got)
 	}
 	onMac := shared
 	onMac.Place = "mac"
-	if got := crewTeamRowWatching(team, onMac); got != nil {
+	if got := (crewTeamCardWatches{}).forRow(ctx, team, onMac); got != nil {
 		t.Fatalf("an agent on a Mac showed %q", got)
 	}
 	// Paused or removed: the next read of the maker's watches no longer has it, and the line goes.
-	mu.Lock()
+	reads = 0
+	response := make(crewTeamCardWatches)
+	response.forRow(ctx, team, shared)
+	response.forRow(ctx, team, shared)
+	if reads != 1 {
+		t.Fatalf("same maker/project loaded %d times in one response", reads)
+	}
 	watches = nil
-	mu.Unlock()
-	crewTeamCardWatchSets.Store("p|maker", crewTeamCardWatchSet{at: time.Now().Add(-2 * crewTeamWatchTTL), watches: crewTeamCardWatchesIn("p", jobs)})
-	eventually("after the watch was paused or removed", nil)
+	if got := (crewTeamCardWatches{}).forRow(ctx, team, shared); len(got) != 0 {
+		t.Fatalf("next Team response still showed paused watch: %q", got)
+	}
 }
