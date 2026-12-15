@@ -71,6 +71,8 @@ type MCPExecuteResponse struct {
 	Result  string             `json:"result,omitempty"`
 	Error   string             `json:"error,omitempty"`
 	Images  []mcp.ImageContent `json:"images,omitempty"`
+	// Files are binary files the tool returned as embedded resources (a PDF, say); the CLI bridge saves them.
+	Files []MCPResultFile `json:"files,omitempty"`
 }
 
 // CustomExecuteRequest represents a request to execute a custom tool
@@ -643,6 +645,7 @@ func (h *ExecutorHandlers) HandleMCPExecute(w http.ResponseWriter, r *http.Reque
 		Success: true,
 		Result:  resultStr,
 		Images:  mcpResultImages(result),
+		Files:   mcpResultFiles(result),
 	})
 }
 

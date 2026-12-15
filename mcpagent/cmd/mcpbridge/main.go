@@ -408,6 +408,7 @@ func main() {
 				Result  string             `json:"result"`
 				Error   string             `json:"error"`
 				Images  []mcp.ImageContent `json:"images"`
+				Files   []bridgeFile       `json:"files"`
 			}
 			if err := json.Unmarshal(body, &result); err != nil {
 				// If response isn't our expected format, return raw body
@@ -436,7 +437,7 @@ func main() {
 				}
 				return mcp.NewToolResultText(fmt.Sprintf("ERROR: %s", truncateBridgeErrorText(errorMsg))), nil
 			}
-			return bridgeResultWithImages(result.Result, result.Images, toolOutputDir), nil
+			return appendBridgeFiles(bridgeResultWithImages(result.Result, result.Images, toolOutputDir), result.Files, toolOutputDir), nil
 		})
 	}
 
