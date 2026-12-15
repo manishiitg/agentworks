@@ -13,17 +13,46 @@ import { TID } from '../../testids'
 const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-together' : 'full-chat'
 const needsPurpose = (row: TeamPanelAgent) => row.mine && !!row.shared && !row.purpose?.trim()
 
-/** Top card (approved mockup, #8197): the teammates' agents the Team can ask, until you dismiss it. Got it is remembered
- *  on this device; a newly shared agent brings the card back. One row per agent with its purpose underneath; who shared
- *  it is their photo, with their name on hover (owner, 15 Dec 12:28). Clicking a row opens it, or drafts an ask in your
- *  own agent when its chat is private to you. */
-function MeetSharedAgents({ agents, scope, onAsk, faceOf, connection }: { agents: TeamPanelAgent[]; scope?: string; onAsk:(row:TeamPanelAgent)=>void; faceOf:(id?:string)=>AvatarFields|undefined; connection?:string }) {
- const rows=agents.filter(row=>!row.mine&&row.shared&&row.can_message&&!row.worker)
- const key='team-meet-shared:'+(scope||'')
- const seen=rows.map(row=>row.name).join('\n')
- const [dismissed,setDismissed]=useState(()=>{try{return localStorage.getItem(key)||''}catch{return ''}})
- if(!rows.length||dismissed===seen)return null
- const done=()=>{setDismissed(seen);try{localStorage.setItem(key,seen)}catch{/* per-device convenience only */}}
+// #8316: one introduction per agent. The server grants can_message for both Team and individual access.
+function MeetSharedAgents({ agents, scope, storageKey, onAsk, faceOf, connection }: { agents: TeamPanelAgent[]; scope: string; storageKey:string; onAsk:(row:TeamPanelAgent)=>void; faceOf:(id?:string)=>AvatarFields|undefined; connection?:string }) {
+ const eligible = [...new Map(agents.filter(row => row.id && !row.mine && !row.worker && row.can_message).map(row => [row.id,row])).values()]
+ const [seen,setSeen] = useState<Set<string>>(() => {
+  try { return new Set(JSON.parse(localStorage.getItem(storageKey) || '[]')) } catch { return new Set<string>() }
+ })
+ // Convert the old name list once, only for unique matches that could have appeared on the old card.
+ const oldKey = 'team-meet-shared:' + scope
+ const [previous,setPrevious] = useState(() => {
+  try { return localStorage.getItem(oldKey) } catch { return null }
+ })
+ const names = previous ? new Set(previous.split('\n')) : null
+ const migrated = names ? eligible.filter(row => row.shared && names.has(row.name) &&
+  eligible.filter(other => other.shared && other.name === row.name).length === 1) : []
+ const remember = (rows: TeamPanelAgent[]) => {
+  const next = new Set(seen)
+  try {
+   for (const id of JSON.parse(localStorage.getItem(storageKey) || '[]')) next.add(id)
+  } catch { /* Storage may be unavailable. */ }
+  for (const row of rows) next.add(row.id)
+  setSeen(next)
+  setPrevious(null)
+  try {
+   localStorage.setItem(storageKey,JSON.stringify([...next]))
+   if (previous) localStorage.removeItem(oldKey)
+  } catch { /* Keep dismissal in memory if storage is unavailable. */ }
+ }
+ useEffect(() => {
+  if (previous && eligible.some(row => row.shared)) remember(migrated)
+ })
+ const rows = eligible.filter(row => !seen.has(row.id) && !migrated.includes(row))
+ const visible = rows.map(row => row.id).sort().join(',')
+ useEffect(() => {
+  if (visible) console.info('[CREW_TEAM] event=shared_intro_shown', {agents:visible})
+ },[visible])
+ if (!rows.length) return null
+ const done = () => {
+  remember(rows)
+  console.info('[CREW_TEAM] event=shared_intro_dismissed', {agents:rows.map(row => row.id)})
+ }
  return <div role="note" className="rounded-lg border border-primary/40 bg-primary/5 px-2.5 py-2">
   <p className="font-semibold text-foreground">Shared with you</p>
   <p className="mt-0.5 text-muted-foreground">Open one to work in its chat, or ask it from yours.</p>
@@ -78,7 +107,7 @@ const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.pl
  * them (via_teams), as in the approved mockup, and the Teams in the project are in the Add box instead of rows. */
 export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; teams: CrewPeopleTeam[]; teamMenu: (team: CrewPeopleTeam) => ReactNode; footer: ReactNode; companyTeams?: boolean }
 
-export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
+export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -89,6 +118,7 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
  onOpenProject?:(id:string)=>void
  /** Opens Person / Multi-person / Entire-team Catch me up (#5110). */
  onCatchUp?:(userIds?:string[])=>void
+ viewerScope?:string
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  /** The shared folder's sync row (TeamFilesRow), at the end of the list. */
  files?:ReactNode
@@ -227,8 +257,9 @@ export function TeamPanel({scope,overlaps=[],connection,target,agents,onAsk,peop
     </div>}
    </div>
   }
+ const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  <MeetSharedAgents key={scope} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
+  <MeetSharedAgents key={introKey} storageKey={introKey} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
    <span>People</span><span>{active.length} of {everyone.length} active today</span>
   </div>
