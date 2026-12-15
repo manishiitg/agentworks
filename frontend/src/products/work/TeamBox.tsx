@@ -310,7 +310,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const chipFaces = chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
   const pairLabel = audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? (chosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
   const teamLabel = sharedNow ? 'Can ask' + (online ? ' · Online' : '') : 'Can\'t ask'
-  const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full border px-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
+  const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-6 min-w-0 shrink items-center gap-1 rounded-full border px-2 text-[11px] leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
   const option = (selected: boolean) => `flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60 ${selected ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`
@@ -425,25 +425,25 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     {!mine
       ? <button ref={pairChip} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open === 'pair'} aria-label="Shared with you" title="Shared with you"
         onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(false, 'pair', 'pair')}>
-        <Users aria-hidden="true" className="h-3.5 w-3.5" /><span className="max-sm:hidden">Shared with you</span><ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
+        <Users aria-hidden="true" className="h-3 w-3" /><span className="max-sm:hidden">Shared with you</span><ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
       </button>
       : <>
         <button ref={pairChip} type="button" data-testid="team-box" data-chip="pairing" aria-haspopup="dialog" aria-expanded={open === 'pair'} aria-label={`Pairing · ${pairLabel}`} title={`Pairing · ${pairLabel}`}
           onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(paired, 'pair', 'pair')}>
-          <span className="font-semibold max-sm:hidden">Pairing</span><span aria-hidden="true" className="max-sm:hidden">·</span>
+          <span className="font-medium max-sm:hidden">Pairing</span><span aria-hidden="true" className="max-sm:hidden">·</span>
           {audience === 'chosen' && chipFaces.length > 0
             ? <span className="flex shrink-0 items-center -space-x-1.5">{chipFaces.map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
-              <Avatar {...person} connection={target?.connection} className="h-4 w-4 text-[8px]" />
+              <Avatar {...person} connection={target?.connection} className="h-3.5 w-3.5 text-[7px]" />
               {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
             </span>)}</span>
-            : audience === 'whole_team' ? <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : null}
+            : audience === 'whole_team' ? <Users aria-hidden="true" className="h-3 w-3 shrink-0" /> : null}
           <span className="min-w-0 max-w-40 truncate">{pairLabel}</span>
           <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
         </button>
         <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'} aria-label={`Team · ${teamLabel}`} title={`Team · ${teamLabel}`}
           onClick={() => setOpen(open === 'team' ? null : 'team')} className={chip(sharedNow, 'team', 'team')}>
-          <span className="font-semibold max-sm:hidden">Team</span><span aria-hidden="true" className="max-sm:hidden">·</span>
-          {sharedNow && <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+          <span className="font-medium max-sm:hidden">Team</span><span aria-hidden="true" className="max-sm:hidden">·</span>
+          {sharedNow && <Users aria-hidden="true" className="h-3 w-3 shrink-0" />}
           <span className="min-w-0 truncate">{teamLabel}</span>
           <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
         </button>
