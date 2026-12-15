@@ -536,9 +536,9 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
     ask(requestId, toolName, input, toolUseId) { pendingAsks.add(requestId); write({ type: 'permission', request_id: requestId, tool_name: toolName, input, tool_use_id: toolUseId }); },
     // The ask was answered in AgentWorks (or dropped): claude.ai's prompt goes away.
     cancel(requestId, by) { if (pendingAsks.delete(requestId)) { write({ type: 'permission_cancel', request_id: requestId }); if (by) log('approval_answered', { by }); } },
-    close() {
+    close(reason = 'closed') {
       if (!child || stopped) return Promise.resolve();
-      write({ type: 'close' });
+      write({ type: 'close', reason });
       return new Promise(done => { const timer = setTimeout(done, 3000); child.once('exit', () => { clearTimeout(timer); done(); }); });
     },
   };
@@ -613,7 +613,7 @@ async function main() {
       default: throw new Error(`Unsupported SDK launch flag ${flag}`);
     }
   }
-  let run, wake, ended = false, keepWarm = false;
+  let run, wake, ended = false, keepWarm = false, linkCloseReason = 'closed';
   const link = createClaudeAILink({ statePath: process.env.AGENTWORKS_CLAUDE_AI_LINK, sdkEntry, env: options.env, cwd: options.cwd,
     emitLog: record => emit({ type: 'sdk_link', link: record }) });
   const askInputs = new Map();
@@ -884,6 +884,9 @@ async function main() {
           if (run && ownRunning().includes(request.task_id)) run.stopTask(request.task_id).catch(() => {});
         }
         else if (request.type === 'stop_background') {
+          if (request.reason === 'idle' || request.reason === 'cap' || request.reason === 'idle_compaction' || request.reason === 'tasks_finished') {
+            linkCloseReason = 'chat_idle';
+          }
           // Stop Claude's own background tasks; between turns this also closes the session.
           Promise.allSettled(ownRunning().map(id => run ? run.stopTask(id) : undefined)).then(() => {
             if (!turnActive) finishInput();
@@ -1068,9 +1071,12 @@ async function main() {
       emit(event);
       // One host turn can consume several steers. Close only after their native
       // results, then drain transcript writes before the next host resumes.
-      if (event.type === 'result' && !event.sdk_continues && !park) finishInput();
+      if (event.type === 'result' && !event.sdk_continues && !park) {
+        if (linkCloseReason === 'closed') linkCloseReason = 'chat_idle';
+        finishInput();
+      }
     }
-  } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(); }
+  } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(linkCloseReason); }
 }
 module.exports = { claudeAIMessageText, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
 if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {

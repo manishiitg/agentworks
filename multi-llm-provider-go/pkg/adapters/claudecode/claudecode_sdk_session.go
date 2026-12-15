@@ -949,7 +949,7 @@ func (s *claudeSDKSession) closeIfParked(closed, verb, reason string) bool {
 	if warm {
 		s.logf("[CLAUDE_WARM] session=%s native=%s pid=%d action=%s reason=%s", s.owner, nativeID, s.cmd.Process.Pid, closed, reason)
 	}
-	s.shutdown()
+	s.shutdown(reason)
 	if paused {
 		go func() {
 			for line := range s.reader.lines {
@@ -963,8 +963,8 @@ func (s *claudeSDKSession) closeIfParked(closed, verb, reason string) bool {
 
 const claudeSDKCloseGrace = 15 * time.Second
 
-func (s *claudeSDKSession) shutdown() {
-	_ = s.input.write(map[string]any{"type": "stop_background", "id": randomHex(12)})
+func (s *claudeSDKSession) shutdown(reason string) {
+	_ = s.input.write(map[string]any{"type": "stop_background", "id": randomHex(12), "reason": reason})
 	go func() {
 		select {
 		case <-s.exited:

@@ -235,7 +235,7 @@ async function main() {
         for (const resolve of tokenWaiters.splice(0)) resolve(token);
       } else if (request.type === 'close') {
         if (handle) { try { await handle.flush(); } catch {} }
-        stop('closed');
+        stop(typeof request.reason === 'string' && request.reason ? request.reason : 'closed');
       } else if (start) deliver(request);
     } catch (error) {
       log('helper_error', { kind: request?.type || '', error: error?.name || 'Error' });

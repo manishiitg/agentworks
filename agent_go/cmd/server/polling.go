@@ -250,6 +250,7 @@ func (api *StreamingAPI) handleGetSessionEvents(w http.ResponseWriter, r *http.R
 	authDone = time.Now()
 	if !cursorOnly {
 		api.rcNoteSessionViewed(r.Context(), sessionID)
+		api.noteClaudeAILinkOpened(r.Context(), sessionID)
 	}
 	// Build options for GetEvents
 	opts := events.GetEventsOptions{

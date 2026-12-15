@@ -966,3 +966,25 @@ test('#8241 claude.ai link: a message typed on claude.ai reaches the host once a
   const writes = sent.filter(message => message.type === 'write').map(message => message.message.message.content);
   assert.deepEqual(writes, ['typed in AgentWorks']);
 });
+
+test('#8241 claude.ai link: closing an idle warm chat passes chat_idle and logs closed reason=chat_idle', async () => {
+  const { createClaudeAILink } = require('./claude_sdk_bridge.cjs');
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const sent = [], logs = [];
+  const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+  helper.stdin.on('data', chunk => String(chunk).split('\n').filter(Boolean).forEach(line => {
+    const msg = JSON.parse(line);
+    sent.push(msg);
+    if (msg.type === 'close') {
+      helper.stdout.write(JSON.stringify({ type: 'stopped', reason: msg.reason || 'closed' }) + '\n');
+      setImmediate(() => helper.emit('exit', 0));
+    }
+  }));
+  const link = createClaudeAILink({ statePath: '/state.json', sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: record => logs.push(record),
+    deps: { bun: '/bun', spawn: () => helper, readToken: async () => 'login-token' } });
+  await link.start({ title: 'Idle test' });
+  await link.close('chat_idle');
+  assert.deepEqual(sent.find(message => message.type === 'close'), { type: 'close', reason: 'chat_idle' });
+  assert.deepEqual(logs.find(record => record.event === 'closed'), { event: 'closed', reason: 'chat_idle' });
+});
