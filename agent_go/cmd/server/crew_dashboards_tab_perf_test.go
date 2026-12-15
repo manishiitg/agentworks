@@ -119,12 +119,16 @@ func TestCrewDashboardsTabMotionAndSidebarSkipSharedArtifacts(t *testing.T) {
 	// 4. Verify [CREW_DASHBOARDS] event=tab_read logged read_shared=false for motion/sidebar and true for all.
 	logText := logs.String()
 	for _, want := range []string{
-		"[CREW_DASHBOARDS] project=team event=tab_read kind=motion read_shared=false",
-		"[CREW_DASHBOARDS] project=team event=tab_read kind=sidebar read_shared=false",
-		"[CREW_DASHBOARDS] project=team event=tab_read kind=all read_shared=true",
+		"kind=motion read_shared=false",
+		"kind=sidebar read_shared=false",
+		"kind=all read_shared=true",
 	} {
-		if !strings.Contains(logText, want) {
-			t.Fatalf("expected log line containing %q, got:\n%s", want, logText)
+		found := false
+		for _, line := range strings.Split(logText, "\n") {
+			found = found || (strings.Contains(line, "[CREW_DASHBOARDS] project=team event=tab_read ") && strings.Contains(line, want))
+		}
+		if !found {
+			t.Fatalf("expected a tab_read log line with %q, got:\n%s", want, logText)
 		}
 	}
 }
