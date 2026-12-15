@@ -1069,7 +1069,7 @@ func TestAgentTeamSettingsSentenceAndNextTurnNotice(t *testing.T) {
 		t    crewTeam
 		want []string
 	}{
-		{"whole team live", team(crewTeamAgentRule{}, true), []string{"Your owner changed your Team settings", "Everyone in your team can read Ada's chat, type in it and ask it", "helps them as it helps you"}},
+		{"whole team live", team(crewTeamAgentRule{}, true), []string{"Your owner changed your Team settings", "Everyone in your team read Ada's chat and type in it with you", "helps them as it helps you"}},
 		{"with the owner's rule", team(crewTeamAgentRule{WhenOthersAsk: "No budget talk."}, true), []string{"follows your limits", "No budget talk."}},
 		{"only me", team(crewTeamAgentRule{}, false), []string{"Only you and your agents can reach Ada"}},
 	} {

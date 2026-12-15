@@ -256,13 +256,13 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"*","pair":"only_me"}`, ""); w.Code < 400 {
 		t.Fatalf("member's all-agents choice was accepted: %d %s", w.Code, w.Body.String())
 	}
-	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"main","share":"only_me"}`, ""); w.Code != 200 {
+	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"main","pair":"only_me"}`, ""); w.Code != 200 {
 		t.Fatalf("member's own agent did not go private: %d %s", w.Code, w.Body.String())
 	}
 	if saved := mustReadCrewTeam(t, "team-test"); !saved.agentInTeam("owner", "team01") || saved.agentInTeam("member", macDefaultTab) {
 		t.Fatalf("a private choice changed another person's agent, or was not saved: %+v", saved.Agents)
 	}
-	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"main","share":"whole_team"}`, ""); w.Code != 200 {
+	if w = call("member", "POST", base+"/agent-rule", `{"agent_key":"main","pair":"whole_team"}`, ""); w.Code != 200 {
 		t.Fatalf("member's own agent did not go back to the Team: %d %s", w.Code, w.Body.String())
 	}
 	if w = call("owner", "POST", base+"/leave", `{}`, ""); w.Code != 403 || !crewTeamMember("team-test", "owner") {

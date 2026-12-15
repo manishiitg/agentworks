@@ -121,7 +121,7 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 // tool or the agent's own chat (POST /crew-teams/{project}/agent-rule). Nil leaves that part as it is. Pair is who
 // works in its chat (#8197): only_me, chosen (with People) or whole_team (setCrewTeamAgentAudience); Share turns "Let
 // the Team ask it" on or off (setCrewTeamAgentShare); purpose is the agent's current purpose, sent by its own chat. FromChat marks a change from the agent's own chat,
-// which fills its own card in that turn, so the reply carries no fill ask.
+// which fills its own card in that turn, so the reply asks for no card draft.
 type crewTeamAgentRuleChange struct {
 	Key              string   `json:"agent_key"`
 	People           []string `json:"people,omitempty"`
@@ -241,13 +241,13 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	rule := reg.Rule
 	pair := reg.audience()
 	out := map[string]any{"pair": pair, "people": t.pairViewFor(stored, time.Now().UTC()), "share": reg.Shared, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab}
-	// Share turned on with no card yet: the screen sends fill_ask into the agent's own chat at once, so the agent fills
-	// in what people can ask it and its limits itself (owner, 15 Dec: no typing). A change from that chat fills it in
-	// that turn.
-	if reg.Shared && in.Share != nil && *in.Share && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "") {
-		out["fill_ask"] = crewTeamSharedFillAsk(crewTeamTabAgent{Purpose: reg.Purpose, WhenOthersAsk: rule.WhenOthersAsk})
+	// Let the Team ask it turned on with no card yet: the screen asks the chat's own backend to draft the card in one
+	// side call (POST /sessions/{id}/agent-card, #8197), with no turn in the chat.
+	draft := reg.Shared && in.Share != nil && *in.Share && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "")
+	if draft {
+		out["draft_card"] = true
 	}
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s pair=%s people=%d shared=%t has_purpose=%t has_rule=%t fill_ask=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, pair, len(reg.People), reg.Shared, strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", out["fill_ask"] != nil, in.FromChat)
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s pair=%s people=%d shared=%t has_purpose=%t has_rule=%t draft_card=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, pair, len(reg.People), reg.Shared, strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", draft, in.FromChat)
 	externalJSON(w, out)
 }
 

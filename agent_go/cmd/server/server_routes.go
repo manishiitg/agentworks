@@ -604,6 +604,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/sessions/{session_id}/helper-events", api.handleGetSessionHelperEvents).Methods("GET")
 	apiRouter.HandleFunc("/sessions/{session_id}/linked-helpers", api.handleGetSessionLinkedHelpers).Methods("GET")
 	apiRouter.HandleFunc("/sessions/{session_id}/ui-control", api.handleUIControl).Methods("POST")
+	apiRouter.HandleFunc("/sessions/{session_id}/agent-card", api.handleAgentCard).Methods("POST") // your own agent's Team card: draft, edit, grey line (#8197)
 	apiRouter.HandleFunc("/sessions/{session_id}/events/stream", api.handleSSEStream).Methods("GET")
 	// Header + right-pane live stream (change notices only; chat keeps its own streams).
 	apiRouter.HandleFunc("/live", api.handleLiveFeed).Methods("GET")

@@ -309,9 +309,6 @@
         "copy_line": {
           "type": "string"
         },
-        "fill_ask": {
-          "type": "string"
-        },
         "fixed": {
           "type": "string"
         },

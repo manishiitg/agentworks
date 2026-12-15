@@ -196,7 +196,6 @@ export interface CrewShareAsk {
   chat_private: boolean;
   chat_share: string;
   copy_line?: string;
-  fill_ask?: string;
   fixed?: string;
   limits: string;
   line: string;

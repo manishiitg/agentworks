@@ -135,7 +135,7 @@ when a reply is needed.
 ## Keep your purpose useful
 
 Keep your own purpose (what people can ask you about, in three to five
-plain words; teammates see it under your name) and 3 to 5 short **Ask me to** example requests
+plain words; teammates see it under your name) and 1 to 5 short **Ask me to** example requests
 current as your real work changes. Use the existing `set_purpose` (native helper)
 or `update_purpose` action with `purpose` and `examples` (an array of short
 requests). Examples describe work you actually handle, not new permissions,
