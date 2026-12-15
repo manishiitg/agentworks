@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Cloud, Loader2, X } from 'lucide-react'
+import { Check, ChevronDown, Cloud, Loader2, Minus, X } from 'lucide-react'
 import { openOwnOnlineAgent } from '../../products/work/openOwnOnlineAgent'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { forgetOnlineProjects, teamChanged, teamFailure, teamRequest } from '../../products/work/teamApi'
@@ -63,6 +63,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     window.addEventListener('agentworks:continue-preparing', prepare)
     return () => window.removeEventListener('agentworks:continue-preparing', prepare)
   }, [tabId])
+  const [minimizedPlan, setMinimizedPlan] = useState<string>()
   const [editing, setEditing] = useState(false)
   const [send, setSend] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState('')
@@ -150,6 +151,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const moving = plan.status === 'moving'
   const destination = plan.machine ? `${plan.server} · ${plan.project_name}` : plan.project_name
   const title = onlineChat ? 'This chat is now online.' : moving && !plan.machine ? 'Moving to the server…' : plan.status === 'moved' ? `Chat started in ${destination}` : moving ? `Sending to ${destination}…` : plan.status === 'failed' ? `Transfer to ${destination} stopped` : `Continue in ${destination}${plan.new_project ? ' (new)' : ''}`
+  const minimized = !!plan.id && minimizedPlan === plan.id
   const showPlan = plan.status === 'proposed' || plan.status === 'failed'
   const setupKept = plan.setup.filter(line => !line.dropped).length
   const movedFiles = [
@@ -159,11 +161,17 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const stayedChanges = plan.repos.reduce((n, r) => n + r.files.filter(f => f.dropped).length, 0)
   return <section className="mb-2 w-full px-3" data-testid="continue-online-card" aria-live="polite">
     <div className="flex max-h-[45vh] flex-col overflow-hidden rounded-xl border border-border bg-card text-xs text-card-foreground shadow-sm">
-      <div className="flex shrink-0 items-center gap-2 px-3 pt-3 text-sm font-semibold">
+      <div className={`flex shrink-0 items-center gap-2 px-3 text-sm font-semibold ${minimized ? 'py-2' : 'pt-3'}`}>
         <Cloud aria-hidden className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{title}</span>
+        {plan.id && <button type="button" aria-expanded={!minimized}
+          aria-label={minimized ? 'Expand transfer' : 'Minimize transfer'} title={minimized ? 'Expand' : 'Minimize'}
+          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={() => setMinimizedPlan(minimized ? undefined : plan.id)}>
+          {minimized ? <ChevronDown aria-hidden className="h-4 w-4" /> : <Minus aria-hidden className="h-4 w-4" />}
+        </button>}
         {plan.status === 'moved' && <button type="button" aria-label="Close" className="rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => void act('cancel')}><X className="h-3.5 w-3.5" /></button>}
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 [overflow-wrap:anywhere]">
+      <div hidden={minimized} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 [overflow-wrap:anywhere]">
         {showPlan && <>
           <details className="mt-1 text-muted-foreground">
             <summary className="w-fit cursor-pointer hover:text-foreground">{count(plan.messages, 'message')} · Handoff note</summary>
@@ -248,8 +256,8 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
           {plan.done.follow_up && startedHere.current !== plan.id && <>{' '}<button type="button" className="text-primary underline" onClick={() => { followed.current = plan.id || ''; sendToTab(tabId, plan.done!.follow_up!) }}>Ask this chat's agent to answer its question</button></>}
         </p>}
       </div>
-      {error && <p role="alert" className="max-h-16 shrink-0 overflow-auto px-3 pb-2 text-destructive">{error}</p>}
-      {showPlan && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2">
+      {!minimized && error && <p role="alert" className="max-h-16 shrink-0 overflow-auto px-3 pb-2 text-destructive">{error}</p>}
+      {!minimized && showPlan && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2">
         <button type="button" disabled={!!busy} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void act('move')}>{busy === 'move' ? 'Starting…' : plan.status === 'failed' ? 'Try again' : plan.machine ? 'Send to dev box' : 'Move online'}</button>
         {plan.machine && <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => setEditing(value => !value)}>{editing ? 'Done editing' : 'Edit'}</button>}
         <button type="button" disabled={!!busy} className="rounded-md px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('cancel')}>Cancel</button>
