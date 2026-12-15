@@ -567,7 +567,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   const ownChat = surface === 'work' && !nativeHeader && openTab && canControl(openTab) && isAgentTab(openTab) ? openTab : undefined
   const { chatTeam, ownTeamRow, showTeam } = useHeaderTeam(teamState, placeProject, ownChat, ownChat?.tabId === canonicalTabId)
   const chatAccess = ownChat && placeProject && showTeam
-    ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined}
+    ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} identity={listedFor(ownChat)} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined}
       continueOnline={macProject && (ownChat.metadata?.agentProfileConversationKey || ownChat.tabId === canonicalTabId)
         ? () => setDestination({ tabId: ownChat.tabId, project: macProject, chatKey: ownChat.metadata?.agentProfileConversationKey || macProject }) : undefined} />
     : null

@@ -2855,7 +2855,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     ) : null}
                     <ChatFilePaths.Provider value={chatFileScope}>
                     <ConversationImageRoot.Provider value={paneProject?.filesPath || paneProject?.workspacePath || selected.filesPath || selected.workspacePath}>
-                    {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    {!chatPrivateLine && <div data-work-chat-column data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                     {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
                       tabId={tabId}
                       compact
