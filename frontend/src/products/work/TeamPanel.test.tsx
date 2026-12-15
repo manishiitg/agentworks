@@ -148,3 +148,21 @@ it('only links reachable peers with evidence from the open agent, once per peer 
  await draw(agents.filter(a=>a.id!=='peer'))
  expect(related()).toBeUndefined()
 })
+
+// #8435: don't bury online teammates in a long list or hide an open row on refresh.
+it('keeps recent online people visible and expands the rest without losing the selected person',async()=>{
+ const people=Array.from({length:8},(_,i)=>({user_id:String(i),name:'Member '+i,you:false,active:true,can_remove:false,
+  today_at:'2026-01-01T10:0'+i+':00Z',presence:{online:i===1||i===3,line:'',tone:'on' as const}}))
+ const draw=(selectedPerson?:string)=>act(async()=>root.render(<TeamPanel scope="large" agents={[]} people={people} selectedPerson={selectedPerson} onAsk={ask}/>))
+ const ids=()=>[...host.querySelectorAll('[data-testid="'+TID.TEAM_MEMBER+'"]')].map(r=>r.getAttribute('data-id'))
+ await draw()
+ expect(ids()).toEqual(['3','1','7'])
+ await click('+5 more')
+ expect(ids()).toHaveLength(8)
+ await draw('0')
+ await click('Show less')
+ expect(ids()).toEqual(['3','1','0'])
+ const input=host.querySelector<HTMLInputElement>('input[type=search]')!
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Member 5');input.dispatchEvent(new Event('input',{bubbles:true}))})
+ expect(ids()).toEqual(['5'])
+})
