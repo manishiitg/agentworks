@@ -172,13 +172,13 @@ func stagedTimerMatches(req CreateScheduleRequest, got ScheduledJobResponse) boo
 	return got.ScheduleType == "calendar" && slices.EqualFunc(req.CalendarItems, got.CalendarItems, func(a, b CalendarScheduleItem) bool { return a.Date == b.Date && a.Time == b.Time })
 }
 
-func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, project, chat, id string) (string, error) {
+func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, project, chat, id string, expected *continueOnlinePlan) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("choose one schedule from destination_check")
 	}
 	continueOnlineCards.Lock()
 	plan := continueOnlineCards.plans[continueOnlineCardKey(user, session)]
-	if plan == nil || plan.Status != "moved" || plan.Done == nil || plan.macProject != project || plan.sourceKey != chat || plan.Done.ChatID == "" || plan.Done.Project != plan.ProjectID {
+	if plan == nil || (expected != nil && expected != plan) || plan.Status != "moved" || plan.Done == nil || plan.macProject != project || plan.sourceKey != chat || plan.Done.ChatID == "" || plan.Done.Project != plan.ProjectID {
 		continueOnlineCards.Unlock()
 		return "", fmt.Errorf("continue this chat online first, then move its schedule from this same chat")
 	}

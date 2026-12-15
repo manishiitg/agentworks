@@ -1334,7 +1334,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 		note := continueOnlineFirstTurnNote(name, firstNonEmptyTrimmed(in.Source, "the Mac project"))
 		if team == "" {
-			note = "Continued from your own Mac chat. Only the recent conversation text came with it. Use this machine’s project and selected accounts. Files, scheduled jobs and Watchers stayed where they were."
+			note = "Continued from your own Mac chat. Check the recent conversation, reviewed files and setup in this project. Use this machine’s AI account. Selected schedules only move after setup is confirmed. Watchers stay on the Mac."
 		}
 		if team != "" {
 			var macLine string

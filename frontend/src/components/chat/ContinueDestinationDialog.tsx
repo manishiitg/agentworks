@@ -57,7 +57,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
       const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place }, false, signal)
       if (signal?.aborted || !dialog.current?.open) return
       const task = place.kind === 'ssh'
-        ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. The machine uses its own accounts. Never send credentials. Tell me what to review on the card.'
+        ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. Keep the dev box AI account. Only the review card can transfer selected setup. Never put credentials in messages or files. Tell me what to review, including optional schedules.'
         : CONTINUE_ONLINE_ASK
       const prompt = task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
       if (sendToTab(tabId, prompt)) {
@@ -99,7 +99,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
     {choice && !isPersonal(choice) && (choice.kind !== 'ssh' || places?.length === 1) && <>
       <div className="break-words font-medium">{choice.project_name}</div>
       <p className="my-3 text-xs leading-5 text-muted-foreground">{choice.kind === 'ssh'
-        ? 'Starts a separate chat with recent conversation text and a note. Review files, setup and Git branches before sending. The box uses its own accounts. Schedules stay on your Mac.'
+        ? 'Review files, branches, apps, keys and optional schedules. The new chat uses the dev box’s AI account.'
         : 'Continue in the shared online project. Team members will be able to see the conversation.'}</p>
       <button disabled={busy} onClick={() => void confirm(choice)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60">
         <span className="truncate">{busy ? 'Getting ready to move…' : choice.kind === 'ssh' ? 'Continue on ' + choice.name : 'Continue · ' + choice.name}</span><ArrowRight size={15} />

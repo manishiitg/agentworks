@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 // Moving a chat online carries what it used on the Mac (owner, 14 Dec, #8025): the Mac project's selected Vault keys,
 // the person's GitHub login and their SSH keys go into the online project's Vault, and every online turn sets them up
-// again in the agent's own home. The move card says so in one plain line; nothing asks. Values travel only through the
+// again in the agent's own home. The person selects what to carry on the review card. Values travel only through the
 // Vault's set_secret over the signed-in Mac connection and are never logged, shown or returned: logs carry names.
 
 const (
@@ -54,9 +55,10 @@ type continueOnlineCarry struct {
 // onlineAppItem is one app (MCP tools) the Mac chat used: the request that adds it to the online project's vault. A
 // key app carries its key in memory for that one call; a sign-in app carries no token (#8053).
 type onlineAppItem struct {
-	name    string
-	in      vaultMoveRequest
-	vaultID string // the app's connection in the Mac's Vault
+	name          string
+	in            vaultMoveRequest
+	homeConnector string // existing personal server app, not another copy
+	vaultID       string // the app's connection in the Mac's Vault
 }
 
 // continueOnlineMoveSignIn moves one of the person's own signed-in Mac apps to their Vault on the server the chat moves
@@ -129,10 +131,15 @@ func (api *StreamingAPI) continueOnlineKeyItems(ctx context.Context, userID stri
 	if token := api.macGitHubToken(ctx, userID, plan.macRoot); token != "" {
 		add(onlineKeyItem{kind: "github", name: onlineKeyGitHub, value: token})
 	}
-	if inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot); err == nil && len(inv.Shared) > 0 {
-		names := append([]string(nil), inv.Shared...)
-		for _, secret := range api.mergeGlobalSecretsFor(ctx, userID, &names) {
-			add(onlineKeyItem{kind: "secret", name: secret.Name, value: secret.Value})
+	if inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot); err == nil {
+		_, own, _ := ownVaultItems(ctx, userID)
+		for _, name := range inv.Shared {
+			if !own[name] {
+				continue
+			}
+			if value, ok := managedGlobalValue(name); ok {
+				add(onlineKeyItem{kind: "secret", name: vaultSecretShortName(name), value: value})
+			}
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && !plan.Machine {
@@ -151,9 +158,12 @@ func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string
 			return token
 		}
 	}
-	for _, secret := range api.mergeGlobalSecretsFor(ctx, userID, &[]string{onlineKeyGitHub}) {
-		if secret.Name == onlineKeyGitHub && secret.Value != "" {
-			return secret.Value
+	_, own, _ := ownVaultItems(ctx, userID)
+	for name := range own {
+		if vaultSecretShortName(name) == onlineKeyGitHub {
+			if value, ok := managedGlobalValue(name); ok && value != "" {
+				return value
+			}
 		}
 	}
 	if githubCLIAvailable(userID) {
@@ -175,12 +185,22 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 		return nil
 	}
 	out, seen := []onlineAppItem{}, map[string]bool{}
+	own, _, _ := ownVaultItems(ctx, userID)
 	for _, group := range inv.Vaults {
 		for _, item := range group.Items {
-			if item.Kind != "mcp" || !item.Selected || seen[item.ID] || !vaultConnectionID.MatchString(item.ID) {
+			if item.Kind != "mcp" || !item.Selected || seen[item.ID] || (withKeys && !plan.wants("app", item.ID)) {
 				continue
 			}
 			seen[item.ID] = true
+			if item.Everywhere && item.Location == "server" {
+				if _, id, ok := parseServerVaultName(item.ID); ok {
+					out = append(out, onlineAppItem{name: firstNonEmptyTrimmed(item.Name, item.Provider), vaultID: item.ID, homeConnector: id})
+				}
+				continue
+			}
+			if !own[item.ID] || !vaultConnectionID.MatchString(item.ID) {
+				continue
+			}
 			conn, err := vaultSavedConnection(ctx, item.ID)
 			if err != nil || strings.TrimSpace(conn.UpstreamURL) == "" {
 				continue
@@ -217,6 +237,22 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem) (int, []string, []string) {
 	saved, failed, signIn := 0, []string{}, []string{}
 	for _, app := range apps {
+		if app.homeConnector != "" {
+			home, ok := homeVaultServer(ctx, userID)
+			ok = ok && home.User.ID != "" && serverVaultName(home.ID, app.homeConnector) == app.vaultID
+			if plan.Machine {
+				ok = ok && plan.install(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, Connector: app.homeConnector})
+			} else {
+				ok = ok && home.ID == plan.conn.ID && home.User.ID == plan.conn.User.ID
+			}
+			if ok {
+				saved++
+			} else {
+				failed = append(failed, app.name)
+			}
+			log.Printf("[AGENT_DESTINATION] event=personal_app project=%s verified=%t", plan.ProjectID, ok)
+			continue
+		}
 		if plan.Machine {
 			ok := api.machineApp(ctx, userID, plan, app)
 			if ok {
@@ -329,16 +365,25 @@ func saveOnlineProjectKey(ctx context.Context, userID string, plan *continueOnli
 		return fmt.Errorf("choose an online project before moving keys")
 	}
 	_, err := callServerTool(ctx, userID, plan.conn, "vault", map[string]any{
-		"action": "mine_set_secret", "crew_id": plan.ProjectID, "name": name, "value": value, "replace": true,
+		"action": "mine_set_secret", "crew_id": plan.ProjectID, "name": name, "value": value, "replace": false,
 	})
 	return err
 }
 
-// continueOnlineCarryKeys saves every item in the online project's Vault (set_secret, replacing an older value). It
+// continueOnlineCarryKeys keeps existing destination keys and never overwrites a conflicting login. It
 // returns how many were saved and the names that were not.
 func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID string, plan *continueOnlinePlan, items []onlineKeyItem) (int, []string) {
 	saved, failed := 0, []string{}
+	var available *destinationResources
+	if !plan.Machine && len(items) > 0 {
+		available = remoteDestinationResources(ctx, userID, plan.conn, plan.ProjectID)
+	}
 	for _, item := range items {
+		if available != nil && available.VaultKnown && slices.Contains(available.Keys, item.name) {
+			log.Printf("[AGENT_DESTINATION] event=key_kept project=%s name=%s reason=existing", plan.ProjectID, item.name)
+			saved++
+			continue
+		}
 		var err error
 		if plan.Machine {
 			if !plan.install(ctx, userID, transferInstall{Key: item.name, Value: item.value}) {

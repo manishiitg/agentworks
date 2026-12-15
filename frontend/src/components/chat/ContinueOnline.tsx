@@ -6,12 +6,14 @@ import { forgetOnlineProjects, teamChanged, teamFailure, teamRequest } from '../
 import { useChatStore } from '../../stores/useChatStore'
 
 type Line = { path: string; to?: string; status?: string; dropped?: boolean; reason?: string; by?: string }
+type Choice = { id: string; group: string; label: string; detail: string; selected: boolean; unavailable?: boolean }
 type Repo = { name: string; remote: string; branch: string; checkout: string; changed: number; unpushed: number; files: Line[]; dropped?: boolean; reason?: string; fetch: 'ok' | 'needs_key' | 'unknown' | '' }
 
 /** What the Mac says would move (continue_online.go continueOnlinePlan); the card only shows it. */
 type ContinueOnlinePlan = {
   machine?: boolean; server: string; project_name: string; new_project: boolean; chat: string; messages: number
   repos: Repo[]; files: Line[]; setup: Line[]; skipped: string[]; problem?: string; ready: boolean
+  review?: Choice[]; notices?: string[]; check_team?: boolean
   can_add_key?: boolean; owner_name?: string
   /** What moves besides files (#8025): the server's one plain line. */
   carry?: { github: boolean; ssh_keys: number; keys: number; line: string }
@@ -67,7 +69,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     return () => window.removeEventListener('agentworks:continue-preparing', prepare)
   }, [tabId, plan?.id])
   const [minimizedPlan, setMinimizedPlan] = useState<string>()
-  const [editing, setEditing] = useState(false)
+  const [choices, setChoices] = useState<Record<string, boolean>>({})
   const [send, setSend] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -106,7 +108,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     const timer = window.setTimeout(() => setPreparing(false), 10000)
     return () => window.clearTimeout(timer)
   }, [preparing, streaming])
-  useEffect(() => { setEditing(false); setSend({}) }, [plan?.id])
+  useEffect(() => { setChoices({}); setSend({}); setOpen({}) }, [plan?.id])
   // A re-mounted card can finish dispatching a move started in another view.
   // The Mac owns the single claim. Never infer readiness from a successful upload.
   useEffect(() => {
@@ -144,11 +146,21 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     <span className="flex items-center gap-2 font-semibold"><Loader2 aria-hidden className="h-4 w-4 animate-spin" />Getting ready to move…</span>
     <p className="mt-1 text-xs text-muted-foreground">{streaming ? 'Your agent is reviewing this chat.' : 'Waiting for the move plan…'}</p>
   </section> : null
+  const chosen = (row: Choice) => choices[row.id] ?? row.selected
+  const review = plan.review || []
+  const schedules = review.filter(row => row.group === 'Schedules')
+  const selectedSchedules = schedules.filter(chosen).length
+  const groups = [...new Set(review.filter(row => row.group !== 'Schedules').map(row => row.group))]
+  const option = (row: Choice) => <label key={row.id} className="flex items-start gap-2 rounded px-1 py-1 hover:bg-muted/60">
+    <input type="checkbox" className="mt-0.5 shrink-0" disabled={!!busy || row.unavailable}
+      checked={chosen(row)} onChange={e => { const value = e.currentTarget.checked; setChoices(old => ({ ...old, [row.id]: value })) }} />
+    <span className="min-w-0">{row.label}<span className="block text-[11px] text-muted-foreground">{row.detail}</span></span>
+  </label>
   const act = async (action: 'move' | 'stop' | 'cancel' | 'add_key') => {
     setBusy(action); setError('')
     try {
       if (action === 'move') startedHere.current = plan.id || ''
-      const result = await teamRequest<ContinueOnlinePlan>({ project }, '/continue-online/card', 'POST', { key: chatKey, id: plan.id, action, send })
+      const result = await teamRequest<ContinueOnlinePlan>({ project }, '/continue-online/card', 'POST', { key: chatKey, id: plan.id, action, send, choices: Object.fromEntries(review.map(row => [row.id, chosen(row)])) })
       if (result?.status === 'moving' && result.id) startedHere.current = result.id
       setPlan(result?.status ? result : null)
     } catch (cause) { setError(failure(cause)) } finally { setBusy('') }
@@ -158,9 +170,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const lineRow = (key: string, label: ReactNode, line: Line) => {
     const on = ticked(key, line)
     return <li key={key} className="flex items-start gap-2 py-0.5">
-      {editing
-        ? <input type="checkbox" className="mt-0.5" checked={on} onChange={() => tick(key, line)} aria-label={`Send ${key}`} />
-        : <span aria-hidden className={`w-3 shrink-0 ${on ? 'text-emerald-600' : 'text-muted-foreground'}`}>{on ? (line.by === 'agent' && !line.status ? '+' : '✓') : '–'}</span>}
+      <input type="checkbox" disabled={!!busy} className="mt-0.5" checked={on} onChange={() => tick(key, line)} aria-label={`Send ${key}`} />
       <span className="min-w-0 flex-1">
         <span className={`break-all font-mono text-[11px] ${on ? '' : 'text-muted-foreground line-through'}`}>{label}</span>
         {line.reason && (line.by || !on) && <span className={`block text-[11px] ${line.by === 'agent' ? 'text-primary' : 'text-muted-foreground'}`}>{line.by === 'agent' ? 'Agent: ' : ''}{line.reason}</span>}
@@ -174,7 +184,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const title = onlineChat ? 'This chat is now online.' : moving && !plan.machine ? 'Moving to the server…' : plan.status === 'moved' ? `Chat started in ${destination}` : moving ? `Sending to ${destination}…` : plan.status === 'failed' ? `Transfer to ${destination} stopped` : `Continue in ${destination}${plan.new_project ? ' (new)' : ''}`
   const minimized = !!plan.id && minimizedPlan === plan.id
   const showPlan = plan.status === 'proposed' || plan.status === 'failed'
-  const setupKept = plan.setup.filter(line => !line.dropped).length
+  const filesKept = [...plan.files, ...plan.setup].filter(line => ticked(line.path, line)).length
   const movedFiles = [
     ...plan.repos.filter(r => !r.dropped).flatMap(r => r.files.filter(f => !f.dropped).map(f => f.path)),
     ...plan.files.filter(f => !f.dropped).map(f => f.path),
@@ -194,15 +204,13 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
       </div>
       <div hidden={minimized} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 [overflow-wrap:anywhere]">
         {showPlan && <>
-          <details className="mt-1 text-muted-foreground">
-            <summary className="w-fit cursor-pointer hover:text-foreground">{count(plan.messages, 'message')} · Handoff note</summary>
+          {plan.check_team && <p className="mt-2 text-muted-foreground">Connect to this project’s Team · Sharing and pairing stay unchanged</p>}
+          <details className="border-b border-border py-2">
+            <summary className="cursor-pointer font-medium hover:text-primary">Chat &amp; files <span className="float-right font-normal text-muted-foreground">{count(plan.messages, 'message')} · {count(filesKept, 'file')}</span></summary>
             <p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-foreground">{plan.note}</p>
-          </details>
-          {/* Only a dev box needs a manual branch and setup review. */}
-          {plan.machine && <>
             {plan.repos.length > 0 && <p className={section}>Code</p>}
             {plan.repos.map(repo => {
-              const shown = open[repo.name] || editing ? repo.files : repo.files.filter(line => !line.dropped || line.by)
+              const shown = open[repo.name] ? repo.files : repo.files.filter(line => !line.dropped || line.by)
               const hidden = repo.files.length - shown.length
               return <div key={repo.name} className="mt-1">
                 <p><span className="font-mono">{repo.name}</span> → branch <span className="font-mono">{repo.branch}</span> <span className="text-muted-foreground">· {repoSummary(repo)} · checked out online at <span className="font-mono">{repo.checkout}</span></span></p>
@@ -214,13 +222,20 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
             {(plan.files.length > 0 || plan.setup.length > 0) && <p className={section}>Files</p>}
             <ul className="pl-1">
               {plan.files.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
-              {editing ? plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line)) : setupKept > 0 && <li className="flex gap-2 py-0.5"><span aria-hidden className="w-3 text-emerald-600">✓</span>Instructions, memory and {count(setupKept, 'setup file')} → from-mac/setup/</li>}
+              {plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
             </ul>
             {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
-          </>}
-          {plan.carry?.line && <><p className={section}>Logins and keys</p><p className="pl-1">{plan.carry.line}</p></>}
-          {plan.also && plan.also.length > 0 && <div data-testid="continue-online-also">
-            <p className={section}>Save to the project Vault</p>
+          </details>
+          {groups.map(group => {
+            const items = review.filter(row => row.group === group)
+            return <details key={group} className="border-b border-border py-2">
+              <summary className="cursor-pointer font-medium hover:text-primary">{group}<span className="float-right font-normal text-muted-foreground">{items.filter(chosen).length} of {items.length}</span></summary>
+              <div className="pt-1">{items.map(option)}</div>
+            </details>
+          })}
+          {!review.length && plan.carry?.line && <><p className={section}>Logins and keys</p><p className="pl-1">{plan.carry.line}</p></>}
+          {plan.also && plan.also.length > 0 && <details className="border-b border-border py-2" data-testid="continue-online-also">
+            <summary className="cursor-pointer font-medium hover:text-primary">Other logins &amp; files <span className="float-right font-normal text-muted-foreground">{plan.also.filter(row => !row.problem && ticked('also:' + row.id, row)).length} of {plan.also.length}</span></summary>
             <ul className="pl-1">
               {plan.also.map(row => {
                 const key = `also:${row.id}`
@@ -238,7 +253,17 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
               })}
             </ul>
             <p className="pl-1 text-[11px] text-muted-foreground">Anyone working in this project can use the selected credentials.</p>
-          </div>}
+          </details>}
+          {plan.notices?.map((notice, i) => <p key={i} className="mt-1 text-muted-foreground">{notice}</p>)}
+          {schedules.length > 0 && <fieldset className="mt-3 min-w-0">
+            <legend className="mb-1 font-semibold">Move {schedules.length === 1 ? 'this schedule' : 'these schedules'} too?</legend>
+            {schedules.map(option)}
+            <p role="status" className="mt-1 text-[11px] text-muted-foreground">
+              {selectedSchedules === 0 ? (schedules.length === 1 ? 'Stays on this Mac.' : 'All stay on this Mac.') :
+                selectedSchedules === schedules.length ? 'Moves after setup is verified. Paused schedules stay paused.' :
+                  `${selectedSchedules} move after setup is verified. The rest stay on this Mac.`}
+            </p>
+          </fieldset>}
           {plan.repos.filter(repo => !repo.dropped && (repo.fetch === 'needs_key' || repo.fetch === 'unknown')).map(repo =>
             <div key={repo.name} className="mt-2">
               <span className="font-medium">{repo.name}</span>
@@ -283,9 +308,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
       {!minimized && error && <p role="alert" className="max-h-16 shrink-0 overflow-auto px-3 pb-2 text-destructive">{error}</p>}
       {!minimized && showPlan && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2">
         <button type="button" disabled={!!busy} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void act('move')}>{busy === 'move' ? 'Starting…' : plan.status === 'failed' ? 'Try again' : plan.machine ? 'Send to dev box' : 'Move online'}</button>
-        {plan.machine && <button type="button" disabled={!!busy} className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => setEditing(value => !value)}>{editing ? 'Done editing' : 'Edit'}</button>}
         <button type="button" disabled={!!busy} className="rounded-md px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => void act('cancel')}>Cancel</button>
-        {plan.machine && editing && <span className="self-center text-[11px] text-muted-foreground">Untick what stays here. To add a file, tell the agent.</span>}
       </div>}
     </div>
   </section>
