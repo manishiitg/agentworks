@@ -285,17 +285,17 @@ func TestWorkerForwardNextCard(t *testing.T) {
 	api.eventStore.AddEvent(chat, completionEv)
 	api.observeNextCardEvent(chat, completionEv)
 	snap := api.collectRuntimeSnapshot(chat)
-	// Owner 14 Dec: a card without "priority":"high" is low: it shows in the chat but never raises Pick/Needs you.
-	if snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityLow || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
+	// #8210: a card without a priority is high and raises Pick/Needs you (agents never opted real choices in as high).
+	if !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityHigh || snap.NextCard.EventID != "reply-1" || snap.NextCard.Question != "What next?" || len(snap.NextCard.Options) != 2 || snap.NextCard.Options[1].Goal != "tests pass" {
 		t.Fatalf("runtime snapshot missing structured next_card after completion: %+v", snap.NextCard)
 	}
-	highChat := "chat-pick-high"
-	highReply := strings.Replace(reply, `{"summary"`, `{"priority":"HIGH","summary"`, 1)
-	highEv := events.Event{ID: "reply-high", Type: "unified_completion", Timestamp: time.Now(), SessionID: highChat, Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", highReply, "success", 0, 1))}
-	api.eventStore.AddEvent(highChat, highEv)
-	api.observeNextCardEvent(highChat, highEv)
-	if snap := api.collectRuntimeSnapshot(highChat); !snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityHigh {
-		t.Fatalf("a high-priority card must set next_card_waiting: %+v", snap.NextCard)
+	lowChat := "chat-pick-low"
+	lowReply := strings.Replace(reply, `{"summary"`, `{"priority":"LOW","summary"`, 1)
+	lowEv := events.Event{ID: "reply-low", Type: "unified_completion", Timestamp: time.Now(), SessionID: lowChat, Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent("coding_agent", "retained", "", lowReply, "success", 0, 1))}
+	api.eventStore.AddEvent(lowChat, lowEv)
+	api.observeNextCardEvent(lowChat, lowEv)
+	if snap := api.collectRuntimeSnapshot(lowChat); snap.NextCardWaiting || snap.NextCard == nil || snap.NextCard.Priority != nextCardPriorityLow {
+		t.Fatalf("a card marked low stays in the chat without Pick: %+v", snap.NextCard)
 	}
 	restart()
 	rebuilt := api.activeNextCard(chat)
