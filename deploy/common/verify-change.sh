@@ -34,7 +34,7 @@
 # verify-batch-protocol: 1
 # Not run here: golangci-lint (new issues only) and Verify-Browser; use scripts/verify-remote.sh (GitHub) when those matter.
 # Tests run as an unprivileged account (VERIFY_AS, default nobody): as root, permission tests would pass or fail for the wrong reason.
-# Go, npm and node_modules caches live in <builds-dir>/.verify-cache (kept between runs; only verification uses them).
+# Go, npm and node_modules caches live in <builds-dir>/.cache/verify (kept between runs; only verification uses them).
 set -euo pipefail
 umask 022
 
@@ -435,7 +435,7 @@ if [[ "$INNER" == 0 ]]; then
     id -u "$USER_AS" >/dev/null 2>&1 || { echo "Account $USER_AS does not exist; set VERIFY_AS" >&2; exit 1; }
   fi
   WORK="$BUILDS/.work/verify-${SHA:0:8}-$(date -u +%Y%m%d%H%M%S)-$$"
-  CACHE="$BUILDS/.verify-cache"
+  CACHE="$BUILDS/.cache/verify"
   mkdir -p "$WORK"
   # Full logs of failing steps stay for two days (the scratch folder is deleted with the run).
   install -d -m 1777 "$BUILDS/.verify-logs"

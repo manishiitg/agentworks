@@ -388,7 +388,7 @@ class VerifyChangeTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("Acquired verify slot 4", res.stdout)
             self.assertIn("VERIFY: PASSED", res.stdout)
-            self.assertTrue((self.builds / ".verify-cache/go-build-4").is_dir())
+            self.assertTrue((self.builds / ".cache/verify/go-build-4").is_dir())
 
             # Hold slot 4 too -> 5th Go verify must wait and time out.
             held.append(hold_lock(self.builds / ".verify.lock.4"))
@@ -440,7 +440,7 @@ class VerifyChangeTest(unittest.TestCase):
             self.assertIn("VERIFY: PASSED", res.stdout)
             # No Go cache dir should be created for a frontend-only run.
             for n in (1, 2, 3, 4):
-                self.assertFalse((self.builds / f".verify-cache/go-build-{n}").exists())
+                self.assertFalse((self.builds / f".cache/verify/go-build-{n}").exists())
 
             # During an active deploy, frontend-only shares the deploy-time Go slots (.verify.lock.1..2).
             (self.builds / ".deploys/example-server").mkdir(parents=True)
@@ -499,7 +499,7 @@ class VerifyChangeTest(unittest.TestCase):
         npm_log_1 = (self.logs / "npm.log").read_text()
         self.assertEqual(npm_log_1.count("npm ci "), 1)
         # Ensure tsc -b wrote .tmp inside $WORK, NOT inside the shared cache!
-        cached_nm = self.builds / ".verify-cache/node_modules" / hash_v1 / "node_modules"
+        cached_nm = self.builds / ".cache/verify/node_modules" / hash_v1 / "node_modules"
         self.assertTrue((cached_nm / "fake-pkg/index.js").is_file())
         self.assertFalse((cached_nm / ".tmp").exists())
 
@@ -512,7 +512,7 @@ class VerifyChangeTest(unittest.TestCase):
         self.assertEqual(npm_log_2.count("npm ci "), 0)
 
         # Seed two older cached hashes: one very old (should be pruned) and one recent (protected by min_prune_age).
-        nm_root = self.builds / ".verify-cache/node_modules"
+        nm_root = self.builds / ".cache/verify/node_modules"
         old_hash = "a" * 64
         recent_hash = "b" * 64
         for h, age in ((old_hash, 7200), (recent_hash, 10)):

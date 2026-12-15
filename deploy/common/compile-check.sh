@@ -73,7 +73,7 @@ fi
 # Warm shared caches (Go's GOCACHE uses atomic writes and is safe for concurrent builds).
 export GOCACHE="$BUILDS/.cache/go-build"
 export GOMODCACHE="$BUILDS/.cache/gomod"
-export npm_config_cache="$BUILDS/.verify-cache/npm"
+export npm_config_cache="$BUILDS/.cache/npm"
 mkdir -p "$GOCACHE" "$GOMODCACHE" "$npm_config_cache"
 
 run_go_check() {
@@ -129,7 +129,7 @@ PY
 prepare_node_modules() {
   local frontend_dir="$1"
   local lockfile="$frontend_dir/package-lock.json"
-  local nm_root="$BUILDS/.verify-cache/node_modules"
+  local nm_root="$BUILDS/.cache/node_modules"
   mkdir -p "$nm_root"
   local lock_hash node_ver entry_dir ready_file cached_nm
   lock_hash="$(sha256_file "$lockfile")"
