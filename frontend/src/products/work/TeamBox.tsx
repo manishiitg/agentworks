@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, GitFork, Plus, Users } from 'lucide-react'
+import { ChevronDown, GitFork, Lock, Plus, Users } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
@@ -220,9 +220,9 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const options = card?.ask?.share_options || []
 
   // The pill: your agent shows who it is shared with (nothing for Only me); someone else's says it is shared with you.
-  // The chip shows only the truth (owner, 09:14): Only me is a plain Share button, Chosen people shows those people's
-  // faces and Shared, Whole Team a team icon. Never faces of people it isn't shared with.
-  const pillWord = !mine ? 'Shared with you' : audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? 'Shared' : 'Share'
+  // The chip shows only the truth (owner, 09:14, 09:16): Only me is a lock and Private, Chosen people shows those
+  // people's faces and Shared, Whole Team a team icon. Never faces of people it isn't shared with.
+  const pillWord = !mine ? 'Shared with you' : audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? 'Shared' : 'Private'
   const chipFaces = mine && audience === 'chosen'
     ? chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
     : []
@@ -293,7 +293,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           <Avatar {...person} connection={target?.connection} className="h-5 w-5 text-[9px]" />
           {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
         </span>)}</span>
-        : mine && audience === 'only_me' ? null : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
+        : mine && audience === 'only_me' ? <Lock aria-hidden="true" className="h-3.5 w-3.5" /> : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
       <span className={mine && audience === 'only_me' ? '' : 'max-sm:hidden'}>{pillWord}</span>
       <ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
     </button>

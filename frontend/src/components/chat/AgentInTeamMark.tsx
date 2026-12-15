@@ -43,8 +43,8 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
 /** An own agent kept Private in a project whose Team is on: the header still shows its sharing button (owner,
  *  28 Nov: "show only me when its on team"); the left menu stays clean. */
 export const onlyMeShare: AgentShareDisplay = {
-  headerLabel: 'Share',
-  shortLabel: 'Only me',
+  headerLabel: 'Private',
+  shortLabel: 'Private',
   tooltip: 'Only you see it. Share it from here.',
   tone: 'only-me',
   hidden: true,
