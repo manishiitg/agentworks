@@ -135,7 +135,7 @@ func (api *StreamingAPI) continueOnlineKeyItems(ctx context.Context, userID stri
 			add(onlineKeyItem{kind: "secret", name: secret.Name, value: secret.Value})
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := os.UserHomeDir(); err == nil && !plan.Machine {
 		for _, item := range macSSHKeys(home) {
 			add(item)
 		}
@@ -217,6 +217,16 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem) (int, []string, []string) {
 	saved, failed, signIn := 0, []string{}, []string{}
 	for _, app := range apps {
+		if plan.Machine {
+			ok := api.machineApp(ctx, userID, plan, app)
+			if ok {
+				saved++
+			} else {
+				failed = append(failed, app.name)
+			}
+			log.Printf("[AGENT_DESTINATION] event=machine_app project=%s connected=%t", plan.ProjectID, ok)
+			continue
+		}
 		app.in.CrewID = plan.ProjectID
 		outcome, reason := "ok", ""
 		if app.in.OAuthServer != "" && app.vaultID != "" {
@@ -329,7 +339,14 @@ func saveOnlineProjectKey(ctx context.Context, userID string, plan *continueOnli
 func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID string, plan *continueOnlinePlan, items []onlineKeyItem) (int, []string) {
 	saved, failed := 0, []string{}
 	for _, item := range items {
-		err := saveOnlineProjectKey(ctx, userID, plan, item.name, item.value)
+		var err error
+		if plan.Machine {
+			if !plan.install(ctx, userID, transferInstall{Key: item.name, Value: item.value}) {
+				err = fmt.Errorf("machine Vault unavailable or key conflict")
+			}
+		} else {
+			err = saveOnlineProjectKey(ctx, userID, plan, item.name, item.value)
+		}
 		outcome, reason := "ok", ""
 		if err != nil {
 			outcome, reason = "failed", laptopActionErrorText(err.Error())

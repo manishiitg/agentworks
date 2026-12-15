@@ -65,6 +65,8 @@ func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
 		return out
 	}
 	out := map[string]any{"space": plan.Space, "goes_to": plan.ProjectName, "new_project": plan.NewProject, "server": plan.Server, "messages": plan.Messages, "repositories": repos, "files": lines(plan.Files), "setup": lines(plan.Setup), "stays_on_mac": plan.Skipped}
+	out["review"] = plan.Review
+	out["notices"] = plan.Notices
 	if len(plan.Also) > 0 {
 		also := []string{}
 		for _, row := range plan.Also {
@@ -102,7 +104,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 	}
 	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
 	if plan.Machine {
-		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The machine uses its own accounts. Never include secret values."
+		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The dev box uses its own AI account. The person reviews setup and optional schedules on the card. Never include secret values."
 	}
 	return out, nil
 }
@@ -214,7 +216,7 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	out["card"] = "shown above the message box"
 	out["next"] = "The plan card is waiting for the person because you changed the plan, it includes accounts, keys or tools, a GitHub key is missing, or it lists what else this chat used (all ticked). Tell them in one line what to check and to click Move online. Never ask them to untick anything and never untick an also line yourself: only the person decides what stays. Do not move anything yourself; if they ask for a change, propose again."
 	if plan.Machine {
-		out["next"] = "Review files, setup and branches on the card before sending to the dev box. The machine uses its own accounts."
+		out["next"] = "Review the selected setup, files and schedules, then click Send to dev box. The dev box uses its own AI account. The person reviews setup and optional schedules on the card."
 	}
 	return out, nil
 }
@@ -306,10 +308,11 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		return
 	}
 	var in struct {
-		Key    string          `json:"key"`
-		ID     string          `json:"id"`
-		Action string          `json:"action"`
-		Send   map[string]bool `json:"send"`
+		Key     string          `json:"key"`
+		ID      string          `json:"id"`
+		Action  string          `json:"action"`
+		Send    map[string]bool `json:"send"`
+		Choices map[string]bool `json:"choices"`
 	}
 	if r.Method == http.MethodGet {
 		in.Key = r.URL.Query().Get("key")
@@ -398,6 +401,12 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 			continueOnlineCards.Unlock()
 			log.Printf("[CONTINUE_ONLINE] event=move_refused project=%s status=%s reason=not_ready", project, status)
 			externalError(w, 409, "not_ready", "This plan is not waiting to move.")
+			return
+		}
+		if !plan.chooseReview(in.Choices) {
+			continueOnlineCards.Unlock()
+			log.Printf("[CONTINUE_ONLINE] event=move_refused project=%s reason=review_changed", project)
+			externalError(w, 409, "review_changed", "Review the current setup before continuing. Reload the card and try again.")
 			return
 		}
 		for path, send := range in.Send {
@@ -548,8 +557,21 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			fail(n, "machine_unavailable", "linked project unavailable", err.Error())
 			return
 		}
+		if current.MachineID != conn.MachineID || current.User.ID != conn.User.ID || current.RelayDeviceID != conn.RelayDeviceID {
+			fail(n, "machine_changed", "", "Reconnect the selected dev box and start a new review.")
+			return
+		}
 		conn = current
-		finish(n, "Machine project checked")
+		plan.conn = current
+		if !plan.checkLinkedTeam(ctx, userID) {
+			fail(n, "team_unverified", "", "Could not verify the same Team. Reconnect the linked project and sign in on the dev box.")
+			return
+		}
+		if plan.CheckTeam {
+			finish(n, "Dev box and Team verified")
+		} else {
+			finish(n, "Machine project checked")
+		}
 	}
 	if plan.NewProject && plan.ProjectID == "" {
 		// A proposal can sit open while the Team is switched off or linked
@@ -598,40 +620,94 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		})
 		finish(n, "Made "+plan.ProjectName)
 	}
-	// Everything the chat used moves with it (owner, 14 Dec, #8025): GitHub login, SSH keys and the project's keys.
-	if !plan.Machine && plan.ProjectID != "" {
-		// And what else it used that the person kept ticked (#8089).
+	if plan.ProjectID != "" {
+		ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: userID, Username: userID})
+		incomplete := false
+		if !plan.Machine {
+			if _, err := plan.checkOnlineProject(ctx, userID); err != nil {
+				n := step("Checking the online project")
+				fail(n, "project_changed", "", "Reopen Continue online to check your project access.")
+				return
+			}
+		}
+		if stopped() {
+			return
+		}
+		keys := api.continueOnlineKeyItems(ctx, userID, plan)
 		also, alsoProblems := alsoKeyItems(ctx, plan, userID)
-		items := mergeOnlineKeyItems(api.continueOnlineKeyItems(ctx, userID, plan), also)
+		items := plan.reviewedKeys(keys, also)
+		for _, row := range plan.Review {
+			if row.Selected && row.kind == "key" && !slices.ContainsFunc(items, func(k onlineKeyItem) bool { return k.name == row.ref }) {
+				alsoProblems = append(alsoProblems, row.Label)
+			}
+		}
 		if len(items) > 0 || len(alsoProblems) > 0 {
-			n := step("Moving " + continueOnlineCount(len(items), "key"))
+			n := step("Checking selected keys")
 			saved, failed := api.continueOnlineCarryKeys(ctx, userID, plan, items)
 			failed = append(failed, alsoProblems...)
-			text := "Moved " + continueOnlineCount(saved, "key")
+			line := "Set up " + continueOnlineCount(saved, "key")
 			if len(failed) > 0 {
-				text += "; not moved: " + strings.Join(failed, ", ")
+				incomplete = true
+				line += "; check in Vault: " + strings.Join(failed, ", ")
 			}
-			finish(n, text)
+			finish(n, line)
 		}
-		// The apps (MCP tools) it used move too (#8053): a key app with its key, a sign-in app with its sign-in when it renews
-		// on that server (owner, 15 Dec), else for one sign-in online.
-		if apps := api.continueOnlineAppItems(ctx, userID, plan, true); len(apps) > 0 {
-			n := step("Moving " + continueOnlineCount(len(apps), "tool"))
-			saved, failed, signIn := api.continueOnlineCarryApps(ctx, userID, plan, apps)
-			text := "Moved " + continueOnlineCount(saved, "tool")
-			if len(signIn) > 0 {
-				text += "; sign in once online: " + strings.Join(signIn, ", ")
+		if stopped() {
+			return
+		}
+		apps := api.continueOnlineAppItems(ctx, userID, plan, true)
+		var selected []onlineAppItem
+		var missing []string
+		for _, row := range plan.Review {
+			if !row.Selected || row.kind != "app" {
+				continue
+			}
+			i := slices.IndexFunc(apps, func(a onlineAppItem) bool { return a.vaultID == row.ref })
+			if i < 0 {
+				missing = append(missing, row.Label)
+			} else {
+				selected = append(selected, apps[i])
+			}
+		}
+		if len(selected)+len(missing) > 0 {
+			n := step("Connecting apps")
+			saved, failed, signin := api.continueOnlineCarryApps(ctx, userID, plan, selected)
+			failed = append(failed, missing...)
+			line := continueOnlineCount(saved-len(signin), "tool") + " connected"
+			if len(signin) > 0 {
+				line += "; sign in once: " + strings.Join(signin, ", ")
 			}
 			if len(failed) > 0 {
-				text += "; not moved: " + strings.Join(failed, ", ")
+				line += "; check in Vault: " + strings.Join(failed, ", ")
 			}
-			finish(n, text)
+			incomplete = incomplete || len(failed)+len(signin) > 0
+			finish(n, line)
 		}
-		// And the person's Google account, so it works online with no new sign-in (#8188).
-		if svc, account, ok := continueOnlineGoogleAccount(userID, plan.macRoot); ok {
-			n := step("Moving your Google account")
-			finish(n, api.continueOnlineCarryGoogle(ctx, userID, plan, svc, account))
+		for _, row := range plan.Review {
+			if row.Selected && row.kind == "google" {
+				n := step("Checking Google Apps")
+				line := googleCarryNotMoved
+				if svc, account, ok := continueOnlineGoogleAccount(userID, plan.macRoot); ok && row.ref == account.ID {
+					line = api.continueOnlineCarryGoogle(ctx, userID, plan, svc, account)
+				}
+				incomplete = incomplete || line != googleCarryWorks
+				finish(n, line)
+			}
 		}
+		if stopped() {
+			return
+		}
+		if slices.ContainsFunc(plan.Review, func(r *transferChoice) bool { return r.Group == transferPlugins && r.Selected }) {
+			n := step("Checking skills and plugins")
+			missing := api.transferExtensions(ctx, userID, plan)
+			if len(missing) > 0 {
+				incomplete = true
+				finish(n, "Check at destination: "+strings.Join(missing, ", "))
+			} else {
+				finish(n, "Skills and plugins installed")
+			}
+		}
+		plan.setupIncomplete = incomplete
 	}
 	// Do not let a destination ignore an explicit account choice.
 	if plan.model != nil {
@@ -736,6 +812,10 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		markContinuedOnlineSibling(ctx, userID, plan.sourceKey, reply)
 	}
 	text := "Online agent started"
+	if plan.Machine {
+		text = "Dev box agent started"
+	}
+	plan.setupIncomplete = plan.setupIncomplete || len(problems) > 0
 	if !reply.StillWorking && !strings.Contains(strings.ToLower(reply.Reply), "ready, working online") {
 		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 	}
@@ -793,6 +873,9 @@ func recordContinueSetup(userID, sessionID, macProject, project, chatID, state s
 	if plan == nil || plan.macProject != macProject || plan.Status != "moved" || plan.Done == nil || plan.ProjectID != project || chatID == "" || plan.Done.ChatID != chatID || plan.Done.SetupState != "checking" || (state != "ready" && state != "missing") {
 		log.Printf("[CONTINUE_ONLINE] event=setup_refused project=%s reason=invalid_handoff_or_state", macProject)
 		return fmt.Errorf("report ready or missing only for the current setup check")
+	}
+	if state == "ready" && plan.setupIncomplete {
+		state = "missing"
 	}
 	plan.Done.SetupState = state
 	log.Printf("[CONTINUE_ONLINE] event=setup_check project=%s chat=%s state=%s", macProject, chatID, state)

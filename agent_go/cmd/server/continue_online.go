@@ -115,20 +115,26 @@ type continueOnlinePlan struct {
 	Steps  []continueOnlineStep `json:"steps,omitempty"`
 	Done   *continueOnlineDone  `json:"done,omitempty"`
 
-	timers       map[string]bool // protected by continueOnlineCards; at most one transfer per selected ID
-	requirements agentRequirements
-	model        *destinationModel
-	history      []llmtypes.MessageContent
-	conn         desktopConnection
-	team         string
-	macProject   string
-	macName      string
-	macRoot      string // the Mac project's virtual root: its GitHub connection
-	files        string // the Mac project's files folder
-	sourceKey    string // the Mac chat's key: the online agent hangs under it in the Mac's left menu
-	agentChanged bool   // true when the Mac agent dropped, kept or added a line in continue_online_propose
-	agentUntick  int    // also lines the agent tried to untick: ignored, only the person unticks (#8089)
-	cancel       context.CancelFunc
+	Review          []*transferChoice `json:"review,omitempty"`
+	Notices         []string          `json:"notices,omitempty"`
+	CheckTeam       bool              `json:"check_team,omitempty"`
+	linkedTeam      linkedMachineTeam
+	linkError       error
+	setupIncomplete bool
+	timers          map[string]bool // protected by continueOnlineCards; at most one transfer per selected ID
+	requirements    agentRequirements
+	model           *destinationModel
+	history         []llmtypes.MessageContent
+	conn            desktopConnection
+	team            string
+	macProject      string
+	macName         string
+	macRoot         string // the Mac project's virtual root: its GitHub connection
+	files           string // the Mac project's files folder
+	sourceKey       string // the Mac chat's key: the online agent hangs under it in the Mac's left menu
+	agentChanged    bool   // true when the Mac agent dropped, kept or added a line in continue_online_propose
+	agentUntick     int    // also lines the agent tried to untick: ignored, only the person unticks (#8089)
+	cancel          context.CancelFunc
 }
 
 func (plan *continueOnlinePlan) needsKey() bool {
@@ -145,7 +151,7 @@ func (plan *continueOnlinePlan) needsKey() bool {
 func (plan *continueOnlinePlan) shouldAutoStart() bool {
 	// The private destination can go straight to preparation. Keep the Move
 	// card when the plan includes accounts, keys or tools (#8089).
-	if plan.Carry != nil {
+	if plan.Carry != nil || len(plan.Review) > 0 || len(plan.Notices) > 0 {
 		return false
 	}
 	// The old machine action only carried text. Show the actual payload before
@@ -252,6 +258,9 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	if !plan.Machine {
 		continueOnlineFindAlso(plan, roots)
 	}
+	if plan.Problem == "" {
+		api.reviewContinuation(ctx, userID, plan)
+	}
 	if plan.Machine {
 		for i := range plan.Repos {
 			plan.Repos[i].Fetch = "unknown"
@@ -259,7 +268,7 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	} else {
 		api.continueOnlineFetchCheck(ctx, userID, plan)
 		// The GitHub login moves with the chat, so the online agent can fetch a private repository (#8025).
-		if plan.Carry = carrySummary(api.continueOnlineKeyItems(ctx, userID, plan), len(api.continueOnlineAppItems(ctx, userID, plan, false))); plan.Carry != nil && plan.Carry.GitHub {
+		if plan.Carry != nil && plan.Carry.GitHub {
 			for i := range plan.Repos {
 				if plan.Repos[i].Fetch == "needs_key" || plan.Repos[i].Fetch == "unknown" {
 					plan.Repos[i].Fetch = "ok"
@@ -1437,7 +1446,7 @@ func (api *StreamingAPI) continueOnlineTurn(ctx context.Context, userID, key, te
 }
 
 func continueOnlineFirstTurnNote(agentName, source string) string {
-	return fmt.Sprintf("[This chat is %q, which continues the person's own chat from their Mac project %q. The conversation above is theirs: those replies were written by the agent on the Mac, and you now carry on its work here on the server, where it keeps running with the Mac closed. You do not share files with the Mac: work on the copies and branches the handoff names. Their GitHub login, SSH keys and the project's keys came along in this project's Vault and are set up for git and gh at every turn; save any new key or login you get here to this project's Vault so it is kept after a restart.]", agentName, source)
+	return fmt.Sprintf("[This chat is %q, which continues the person's own chat from their Mac project %q. The conversation above is theirs: those replies were written by the agent on the Mac, and you now carry on its work here on the server, where it keeps running with the Mac closed. You do not share files with the Mac: work on the copies and branches the handoff names. Check which tools and selected keys are available before using them. Never assume credentials transferred; save any new key or login you get here to this project's Vault so it is kept after a restart.]", agentName, source)
 }
 
 // continueOnlineCount says "1 file" or "7 files".

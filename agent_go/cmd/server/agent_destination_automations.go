@@ -178,9 +178,13 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 	}
 	continueOnlineCards.Lock()
 	plan := continueOnlineCards.plans[continueOnlineCardKey(user, session)]
-	if plan == nil || plan.Machine || plan.Status != "moved" || plan.Done == nil || plan.macProject != project || plan.sourceKey != chat || plan.Done.ChatID == "" || plan.Done.Project != plan.ProjectID {
+	if plan == nil || plan.Status != "moved" || plan.Done == nil || plan.macProject != project || plan.sourceKey != chat || plan.Done.ChatID == "" || plan.Done.Project != plan.ProjectID {
 		continueOnlineCards.Unlock()
 		return "", fmt.Errorf("continue this chat online first, then move its schedule from this same chat")
+	}
+	if plan.Done.SetupState != "ready" || (plan.Machine && !plan.wants("timer", id)) {
+		continueOnlineCards.Unlock()
+		return "", fmt.Errorf("finish the setup check first and choose the dev box schedule on its transfer card")
 	}
 	if plan.timers[id] {
 		continueOnlineCards.Unlock()
@@ -200,26 +204,51 @@ func (api *StreamingAPI) moveChatTimer(ctx context.Context, user, session, proje
 			continueOnlineCards.Unlock()
 		}
 	}()
+	if plan.Machine {
+		current, err := handoffMachine(ctx, user, project, conn.ID, dest)
+		if err != nil || current.MachineID != conn.MachineID || current.User.ID != conn.User.ID || current.RelayDeviceID != conn.RelayDeviceID {
+			return "", fmt.Errorf("dev box connection changed; schedule stays on this Mac")
+		}
+		conn = current
+	} else if _, err := plan.checkOnlineProject(ctx, user); err != nil {
+		return "", fmt.Errorf("project access changed; schedule stays on this Mac")
+	}
 	jobs, err := api.destinationChatJobs(ctx, user, project, chat)
 	if err != nil {
 		return "", fmt.Errorf("could not check your schedules")
 	}
 	for _, job := range jobs {
-		s := job.Schedule
+		s := job.Effective()
 		if s.ID != id {
 			continue
 		}
-		if portablePRWatch(s) {
+		if !plan.Machine && portablePRWatch(s) {
 			staged = true
 			return stagePRWatch(ctx, user, conn, dest, tab, s, func() bool {
 				return api.pausePRWatch(ctx, user, project, s)
 			})
 		}
-		if !portableTimer(s) {
+		req, ok := destinationTimerRequest(s, time.Now())
+		if !ok {
 			continue
+		}
+		if err := plan.checkTimer(id, req, s.Enabled); err != nil {
+			return "", err
 		}
 		staged = true
 		return stageChatTimer(ctx, user, conn, dest, tab, s, func() bool {
+			// The source may have changed while the destination was staging.
+			current, readErr := api.destinationChatJobs(ctx, user, project, chat)
+			if readErr != nil || !slices.ContainsFunc(current, func(j productScheduleJob) bool {
+				if j.ID() != job.ID() {
+					return false
+				}
+				now := j.Effective()
+				checked, ok := destinationTimerRequest(now, time.Now())
+				return ok && now.Enabled && timerSignature(checked, true) == timerSignature(req, true)
+			}) {
+				return false
+			}
 			paused, err := api.projectActions.SetEnabled(ctx, user, job.ID(), false)
 			return err == nil && !paused.Schedule.Enabled
 		})

@@ -100,10 +100,19 @@ func (api *StreamingAPI) continueOnlineCarryGoogle(ctx context.Context, userID s
 		logLine("failed", "export_failed")
 		return googleCarryNotMoved
 	}
-	status, answer := postOnlineGoogleImport(ctx, userID, plan.conn, googleImportRequest{
+	in := googleImportRequest{
 		Email: conn.Email, ClientID: strings.TrimSpace(clientID), RefreshToken: token,
 		AllowReadAccess: conn.AllowReadAccess, AllowAgentWriteAccess: conn.AllowAgentWriteAccess, Services: conn.Services,
-	})
+	}
+	var status int
+	var answer googleImportAnswer
+	if plan.Machine {
+		if crewTeamRemoteJSON(ctx, userID, plan.conn, http.MethodPost, "/api/agent-destinations/"+plan.ProjectID+"/setup/google", in, &answer) == nil && answer.ID != "" {
+			status = http.StatusOK
+		}
+	} else {
+		status, answer = postOnlineGoogleImport(ctx, userID, plan.conn, in)
+	}
 	outcome, reason, text := onlineGoogleOutcome(status, answer)
 	logLine(outcome, reason)
 	return text
@@ -165,6 +174,10 @@ func (api *StreamingAPI) handleVaultMeGoogleImport(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
+	api.importPersonalGoogle(w, r, person, "")
+}
+
+func (api *StreamingAPI) importPersonalGoogle(w http.ResponseWriter, r *http.Request, person, root string) {
 	who := logUsernameForUserID(person)
 	refuse := func(status int, reason, line string, signIn bool) {
 		log.Printf("[GOOGLE_ACCOUNTS] event=import_refused reason=%s person=%s", reason, who)
@@ -196,6 +209,12 @@ func (api *StreamingAPI) handleVaultMeGoogleImport(w http.ResponseWriter, r *htt
 	if err != nil || svc == nil {
 		refuse(http.StatusServiceUnavailable, "no_google_service", "Google accounts aren't available on this server right now; sign in to Google once online.", true)
 		return
+	}
+	if root != "" {
+		if current, _, ok := svc.ResolvePersonalProjectAccount(sanitizeUserIDForPath(person), personalConnectionItemRoot(sanitizeUserIDForPath(person), root)); ok && !strings.EqualFold(current.Email, email) {
+			refuse(http.StatusConflict, "different_account", "Choose your Google account on the dev box.", true)
+			return
+		}
 	}
 	// This account already works here: nothing changes.
 	before := svc.ListConnections()
