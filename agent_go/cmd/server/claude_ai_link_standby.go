@@ -31,8 +31,9 @@ func (api *StreamingAPI) claudeAILinkStandbyPass(ctx context.Context) {
 	}
 	owner := GetDefaultUserID()
 	for _, sessionID := range claudeAILinkOptedInChats() {
-		// Never linked yet: it links on its next turn. Its own process or a standby already holds it: nothing to do.
-		if claudeAILinkSavedSessionID(sessionID) == "" || claudecode.ClaudeSDKSessionActive(sessionID) || claudecode.ClaudeAILinkStandbyRunning(sessionID) {
+		// Never linked yet: it links on its next turn. Its own process (running, or warm with the link) or a standby
+		// already holds it: nothing to do.
+		if claudeAILinkSavedSessionID(sessionID) == "" || claudecode.ClaudeSDKSessionActive(sessionID) || claudecode.ClaudeAILinkHeldByChat(sessionID) || claudecode.ClaudeAILinkStandbyRunning(sessionID) {
 			continue
 		}
 		reason, detail := api.claudeAILinkStandbySkip(ctx, owner, sessionID), ""
