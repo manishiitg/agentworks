@@ -709,9 +709,17 @@ func (m *rcDiscoveryManager) applyMatch(
 	} else if exists && !isPart1 && strings.HasPrefix(tab, "rc-") && workspacePath != "" && m.api.agentProfiles != nil {
 		// Backfill earlier rc-* tabs that were created before claude-code was saved on the tab (never overwrites a chosen model).
 		store := defaultProductConversationRegistryStore()
-		if existingID, idErr := store.agentIdentity(ctx, userID, crewProfileID, convKey); idErr == nil && strings.TrimSpace(existingID.Engine) == "" {
+		existingID, idErr := store.agentIdentity(ctx, userID, crewProfileID, convKey)
+		if idErr == nil && strings.TrimSpace(existingID.Engine) == "" {
 			if workProfile, err := m.api.agentProfiles.Resolve(crewProfileID, 0, userID); err == nil {
 				ensureRCTabClaudeModel(ctx, store, userID, convKey, accountID, &workProfile)
+			}
+		}
+		// A rename on claude.ai or in the Claude app follows here, unless the name was chosen in AgentWorks.
+		if idErr == nil && existingID.UpdatedBy == "rc discovery" && s.Title != "" && strings.TrimSpace(existingID.Name) != title {
+			if _, err := store.setAgentIdentity(ctx, userID, crewProfileID, convKey, &title, nil, "rc discovery"); err == nil {
+				log.Printf("[CREW_TEAM] event=rc_title_synced project=%s agent=%s session=%s chars=%d", projectID, tab, s.ID, len([]rune(title)))
+				publishCrewPanelChanged(projectID)
 			}
 		}
 	}
