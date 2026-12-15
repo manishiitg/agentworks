@@ -213,7 +213,10 @@ export function TeamPanel({inline=false,scope,overlaps=[],connection,target,agen
        <Avatar {...face} name={face.name} connection={avatarConnection} className="h-7 w-7 rounded-full text-[10px]"/>
        {item?.presence?.online&&<span aria-label="Mac online" role="img" className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>}
       </span>:globeBadge}
-      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>{tagged&&person?.via_teams?.map(name=><span key={name} className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{name}</span>)}</span>
+      <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1"><span className="truncate font-medium">{label}</span>
+       {/* Their agent is running a turn right now: the server decides (#8127), the row only draws it. */}
+       {item?.running&&<span role="img" aria-label="Running now" title="Running now" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"/>}
+       {tagged&&person?.via_teams?.map(name=><span key={name} className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{name}</span>)}</span>
        {sub&&<span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
       </span>
       {time&&<span className="shrink-0 text-[10.5px] text-muted-foreground">{time}</span>}

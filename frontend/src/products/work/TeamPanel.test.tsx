@@ -49,8 +49,8 @@ it('keeps agents behind the person row and excludes helpers from the count',asyn
  await click('Review');expect(ask).toHaveBeenCalledWith(agents[1])
 })
 
-// #8127: where the server has company Teams on, everyone is a row and a Team-added person carries that Team's tag;
-// with the flag off the Team stays one row with its people inside (#8102).
+// #8127: where the server has company Teams on, everyone is a row and a Team-added person carries that Team's tag, and
+// the server's running mark draws a green dot; with the flag off the Team stays one row with its people inside (#8102).
 it('tags people with their Teams where company Teams are on, and keeps Team rows with the flag off',async()=>{
  const people=[
   {user_id:'person-1',name:'Colleague',role:'member' as const,via_team:'team-1',via_teams:['Engineering']},
@@ -58,9 +58,12 @@ it('tags people with their Teams where company Teams are on, and keeps Team rows
  ]
  const teams=[{team_id:'team-1',name:'Engineering',owner:'',people:1,company:true}]
  const draw=(companyTeams:boolean)=>act(async()=>root.render(<TeamPanel inline scope="person" agents={[]} onNavigate={navigate} onAsk={ask}
+  people={[{user_id:'person-1',name:'Colleague',active:true,can_remove:false,you:false,running:true}]}
   list={{people,teams,menu:()=>null,teamMenu:()=>null,footer:null,companyTeams}}/>))
  await draw(true)
  const row=(id:string)=>host.querySelector(`[aria-label="Team people"] [data-id="${id}"]`)
+ expect(row('person-1')?.querySelector('[aria-label="Running now"]')).not.toBeNull()
+ expect(row('person-2')?.querySelector('[aria-label="Running now"]')).toBeNull()
  expect(row('person-1')?.textContent).toContain('Engineering')
  expect(row('person-2')?.textContent).not.toContain('Engineering')
  expect(host.textContent).not.toContain('Engineering Team')

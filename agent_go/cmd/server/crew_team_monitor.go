@@ -41,6 +41,9 @@ type crewTeamMonitorReply struct {
 	Tokens int64 `json:"tokens"`
 	// Summary is the menu's top line: "3 people working now · 4 Teams active today · 2.4M tokens".
 	Summary string `json:"summary,omitempty"`
+	// Overview: the viewer may see the board (admins only where company Teams are on, #8127). False, the reply keeps only
+	// each Team's own signals (Pair invites, chat copies, Needs you) and the app shows no Team monitor button.
+	Overview bool `json:"overview"`
 }
 
 // Team membership, not the own-project sidebar, is the monitor's inventory.
@@ -124,25 +127,40 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		externalError(w, 403, "team_forbidden", "Open your Teams from your own AgentWorks account.")
 		return
 	}
+	// The Teams overview (board=1) is for admins where company Teams are on (owner, 15 Dec, #8127); everyone else keeps
+	// the top bar's own signals below, without the board.
+	board, overview := r.URL.Query().Get("board") == "1", companyTeamsOverviewAllowed(claims)
+	if !overview {
+		outcome := "signals_only"
+		if board {
+			outcome = "refused"
+		}
+		logOnChange(fmt.Sprintf("company_teams_overview|%s|%t", claims.UserID, board), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=monitor board=%t outcome=%s", logUsernameForUserID(claims.UserID), board, outcome)
+		if board {
+			externalError(w, http.StatusForbidden, "overview_admins_only", companyTeamsOverviewAdminsOnly)
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	// The Team menu reads today; the Teams overview page also reads the last 7 days (period=week).
 	// Callers that do not show the Company view pass company=0 so we skip the Company usage read (#7003).
 	period, _, _ := crewTeamOverviewWindow(r.URL.Query().Get("period"))
-	includeCompany := r.URL.Query().Get("company") != "0"
+	includeCompany := r.URL.Query().Get("company") != "0" && overview
 	teams, err := crewTeamMonitorFor(r.Context(), claims.UserID, period)
 	if err != nil {
 		externalError(w, 503, "team_unavailable", "Your Teams could not be loaded. Try again.")
 		return
 	}
 	local := crewTeamMonitorConnection{Connection: "local", Teams: teams}
-	// Everyone sees the Company tab (owner, 2 Dec: "yes make it for everyone"); a token limited to some projects does not.
-	if !IsLocalMode() && (claims.AccessToken == nil || claims.AccessToken.AllCrews) {
+	// Everyone who sees the board sees the Company tab (owner, 2 Dec: "yes make it for everyone"); a token limited to some
+	// projects does not.
+	if overview && !IsLocalMode() && (claims.AccessToken == nil || claims.AccessToken.AllCrews) {
 		local.HasCompany = true
 		if includeCompany {
 			local.Company = crewTeamCompanyPeople(r.Context(), claims)
 		}
 	}
-	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}}
+	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}, Overview: overview}
 	failed := []string{}
 	if IsLocalMode() {
 		out.Connections[0].Network = "This Mac"
@@ -214,6 +232,15 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 	// Name each server and its real reason; a count alone is not actionable.
 	slices.Sort(failed)
 	out.Notice = strings.Join(failed, " · ")
+	if !overview {
+		// Without the board: no overview lines, people or summary; each Team keeps its rows for its own signals.
+		for i := range teams {
+			teams[i].Overview = nil
+		}
+		out.People = []crewTeamOverviewPerson{}
+		externalJSON(w, out)
+		return
+	}
 	out.People, out.Tokens = crewTeamMonitorPeople(out.Connections)
 	out.Summary = crewTeamMonitorSummary(out.Connections, out.Tokens, period)
 	externalJSON(w, out)

@@ -30,6 +30,7 @@ afterEach(async () => {
 it('shows people count, waiting-on-a-person badge, Open action, and hides standalone header when embedded', async () => {
   vi.mocked(useTeamCrews).mockReturnValue({
     loading: false,
+    overview: true,
     notice: '',
     summary: '2 working now · 1 Team active',
     people: [],
@@ -78,6 +79,8 @@ it('shows people count, waiting-on-a-person badge, Open action, and hides standa
   expect(openBtn).toBeTruthy()
   await act(async () => openBtn.click())
   expect(openCrewTeam).toHaveBeenCalledWith('srv-1', 'team-proj')
+  // The board asks as the board (board=1), which the server refuses to people it doesn't show the overview to (#8127).
+  expect(useTeamCrews).toHaveBeenCalledWith('day', false, { board: true })
 
   const toggleBtn = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('top bar'))!
   expect(toggleBtn().textContent?.trim()).toBe('Hide from top bar')

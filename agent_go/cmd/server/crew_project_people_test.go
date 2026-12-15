@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/spf13/cobra"
 )
@@ -261,6 +262,42 @@ func TestCompanyTeamsRefusedWhileTheFlagIsOff(t *testing.T) {
 	}
 	if crewIsCoOwner(root, "bob") {
 		t.Fatal("a company Team granted a project with the flag off")
+	}
+}
+
+// #8127 (owner, 15 Dec): where company Teams are on, the Teams overview is for admins. Someone who isn't an admin is
+// refused the board and its Team details, and the top bar's read keeps its own signals without the board; an admin gets
+// it; with the flag off everyone does, as before.
+func TestCompanyTeamsOverviewIsForAdmins(t *testing.T) {
+	api, project, _ := companyTeamsTestProject(t, "test")
+	read := func(handler http.HandlerFunc, user, path string) (int, crewTeamMonitorReply) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		handler(w, mux.SetURLVars(r, map[string]string{"project": project}))
+		var out crewTeamMonitorReply
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	board := "/api/crew-team-monitor?board=1&company=0"
+	if code, _ := read(api.handleCrewTeamMonitor, "bob", board); code != http.StatusForbidden {
+		t.Fatalf("board for someone who isn't an admin: %d, want 403", code)
+	}
+	if code, _ := read(api.handleCrewTeamOverview, "bob", "/api/crew-teams/"+project+"/overview"); code != http.StatusForbidden {
+		t.Fatalf("Team details for someone who isn't an admin: %d, want 403", code)
+	}
+	if code, out := read(api.handleCrewTeamMonitor, "bob", "/api/crew-team-monitor?company=0"); code != http.StatusOK || out.Overview {
+		t.Fatalf("top bar for someone who isn't an admin: %d overview=%t, want 200 without the board", code, out.Overview)
+	}
+	if companyTeamsListView(&UserClaims{UserID: "bob", Username: "bob"}).Overview || !companyTeamsListView(&UserClaims{UserID: "ada", Username: "ada"}).Overview {
+		t.Fatal("the Teams view should offer the Overview tab to admins only")
+	}
+	if code, out := read(api.handleCrewTeamMonitor, "ada", board); code != http.StatusOK || !out.Overview {
+		t.Fatalf("board for an admin: %d overview=%t", code, out.Overview)
+	}
+	t.Setenv("AGENTWORKS_INSTALL_RING", "")
+	if code, out := read(api.handleCrewTeamMonitor, "bob", board); code != http.StatusOK || !out.Overview {
+		t.Fatalf("board with the flag off: %d overview=%t, want it for everyone", code, out.Overview)
 	}
 }
 

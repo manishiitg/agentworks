@@ -42,6 +42,11 @@ func TestTeamPanelTodayLineIsNewestWorkFromThePastDay(t *testing.T) {
 	if got := out.People[1]; got.Today != "Working in a private chat" {
 		t.Fatalf("a private chat today should count without its title, got %q", got.Today)
 	}
+	// #8127: a person whose agent runs a turn now (a private chat too) is marked running, for the row's green dot.
+	people[0].Agents[0].Activity = "running"
+	if n, _ := crewTeamMarkRunning(&out, people); n != 1 || !out.People[1].Running || out.People[0].Running {
+		t.Fatalf("running = %d, people = %+v; want only the person with a running turn", n, out.People)
+	}
 	out.People[1].Today, out.People[1].TodayAt = "", ""
 	crewTeamFillToday(&out, nil, now)
 	if got := out.People[1]; got.Today != "" || got.TodayAt != "" {

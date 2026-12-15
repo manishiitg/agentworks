@@ -580,6 +580,9 @@ type TeamMonitorResponse struct {
 	People      []TeamOverviewPerson    `json:"people"`
 	Tokens      int64                   `json:"tokens"`
 	Summary     string                  `json:"summary,omitempty"`
+	// Overview: the viewer may see the board (admins only where company Teams are on, #8127). False, the reply keeps
+	// only each Team's own signals and no overview, people or summary.
+	Overview bool `json:"overview"`
 }
 
 // TeamSharedPath identifies one shared folder or file entry inside a Team's folder list.
@@ -727,6 +730,9 @@ type TeamTabPerson struct {
 	// Today and TodayAt: what this person's agents last did in the past day and when (#8102); empty is "Quiet today".
 	Today   string `json:"today,omitempty"`
 	TodayAt string `json:"today_at,omitempty"`
+	// Running: one of this person's agents is running a turn right now, any chat of theirs (a private one too, without
+	// its title). Set only where company Teams are on (#8127); the panel draws a green dot on their row.
+	Running bool `json:"running,omitempty"`
 }
 
 // TeamAgentUse is one app or secret (by name) that an agent uses.
@@ -918,6 +924,9 @@ type TeamPanelView struct {
 	// Header is the panel's title where company Teams are on on the server that hosts the Team (#8127): the project's
 	// name, shown with the online count ("ai-work · 2 online"). Empty elsewhere, where the title stays "Team · <name>".
 	Header string `json:"header,omitempty"`
+	// CompanyTeams: company Teams are on on the server that hosts the Team (#8127). The People list is then the one
+	// place for members: the panel has no separate Live board.
+	CompanyTeams bool `json:"company_teams,omitempty"`
 }
 
 // TeamPanelMenuItem is one row of the Team panel's ⚙ menu; each opens as a sheet with ‹ Back (#8102).

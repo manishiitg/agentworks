@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { LayoutGrid, Bot, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
+import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
@@ -57,6 +58,16 @@ export default function CompanyPage() {
   ]
   const current = tabs.some(item => item.id === tab) ? tab : tabs[0].id
   useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])
+  // The server says whether this person may see the Teams overview (admins only where company Teams are on, #8127);
+  // without it the Teams tab is only the Teams list, with no Teams/Overview switch.
+  const [overview, setOverview] = useState(false)
+  useEffect(() => {
+    if (current !== 'teams') return
+    let active = true
+    api.get<{ overview?: boolean }>('/api/company-teams', { skipSessionContext: true }).then(r => { if (active) setOverview(r.data?.overview === true) }).catch(() => undefined)
+    return () => { active = false }
+  }, [current])
+  const shownTeamsView = overview ? teamsView : 'teams'
   const tabClass = (on: boolean) => `inline-flex h-9 items-center gap-1.5 border-b-2 px-3 text-xs font-medium ${on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`
   const openScreen = (surface: 'knowledgebase' | 'mcp-gateway') => { close(false); openProductWorkspace(surface) }
   const tabButton = (item: (typeof tabs)[number]) => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />
@@ -84,12 +95,12 @@ export default function CompanyPage() {
         <CompanyKeysPanel />
       </div>}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col">
-        <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-3 sm:px-6">
+        {overview && <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-3 sm:px-6">
           <span role="radiogroup" aria-label="Teams view" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
             {([['teams', 'Teams'], ['overview', 'Overview']] as const).map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={teamsView === id} onClick={() => setTeamsView(id)} className={`rounded px-2.5 py-1 ${teamsView === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>{label}</button>)}
           </span>
-        </div>
-        {teamsView === 'teams'
+        </div>}
+        {shownTeamsView === 'teams'
           ? <div className="min-h-0 flex-1 overflow-y-auto"><CompanyTeamsSection /></div>
           : <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
       </div>}

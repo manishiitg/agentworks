@@ -24,12 +24,12 @@ vi.mock('./SidebarServerGroup',()=>({openSidebarProject:f.openProject}))
 vi.mock('../../utils/openProjectInPlace',()=>({openProjectInPlace:f.openInPlace}))
 vi.mock('../../products/work/openTeammateAgent',()=>({findTeammateAgentTab:()=>undefined,openTeammateAgent:f.openTeammate,queueTeammateAgent:f.queueTeammate}))
 vi.mock('../../products/work/MacSharedAgents',()=>({openCrewAccess:f.openTeam}))
-vi.mock('../../products/work/teamApi',()=>({teamRequest:f.request,crewPairManage:f.pairManage,crewPairRequest:f.pairRequest,teamError:(e:unknown)=>String(e)}))
+vi.mock('../../products/work/teamApi',()=>({teamRequest:f.request,crewPairManage:f.pairManage,crewPairRequest:f.pairRequest,teamError:(e:unknown)=>String(e),teamFailure:(e:unknown)=>({code:'',message:String(e)})}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
 it('groups server-admitted working agents by Team, pins personal needs, and expands one person without repeating identity',async()=>{
  const person={user_id:'peer',name:'Colleague',online:true,line:'Last seen just now'}
  const busy={id:'a',owner_id:'peer',tab:'a',chat_key:'crew:chat:a',name:'Builder (fork)',purpose:'Review shared changes',examples:['Check a patch','Explain a failure'],person:'Colleague',activity:'running',cli:'codex',last_message:'Peer live text'}
- f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Example',work:{working:1,label:'1 working'},overview:{period:'day',label:'last 24 hours',now:[{agent:'Builder (fork)',person:'Colleague',user_id:'peer',title:'Review pass'}],counts:{chats:2,decisions:0,tokens:0},done:'2 chats',people:[]},people:[{...person,user_id:'remote-viewer',name:'My own face',you:true},person],agents:[busy],idle:[{...busy,id:'own',owner_id:'remote-viewer',person:'My own face',you:true,activity:'idle'},{...busy,id:'b',name:'Main',activity:''}],needs:[{id:'need',line:'Review request',for:'You',for_me:true,buttons:['Approve'],agent:'Helper',person:'Colleague',at:'2026-11-16T10:00:00Z'}],recent:{id:'event',kind:'decision',title:'Peer',verb:'decided',line:'External event',at:'2026-11-16T10:00:00Z'}}]}]}})
+ f.list.mockResolvedValue({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Example',work:{working:1,label:'1 working'},overview:{period:'day',label:'last 24 hours',now:[{agent:'Builder (fork)',person:'Colleague',user_id:'peer',title:'Review pass'}],counts:{chats:2,decisions:0,tokens:0},done:'2 chats',people:[]},people:[{...person,user_id:'remote-viewer',name:'My own face',you:true},person],agents:[busy],idle:[{...busy,id:'own',owner_id:'remote-viewer',person:'My own face',you:true,activity:'idle'},{...busy,id:'b',name:'Main',activity:''}],needs:[{id:'need',line:'Review request',for:'You',for_me:true,buttons:['Approve'],agent:'Helper',person:'Colleague',at:'2026-11-16T10:00:00Z'}],recent:{id:'event',kind:'decision',title:'Peer',verb:'decided',line:'External event',at:'2026-11-16T10:00:00Z'}}]}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  const button=(text:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes(text))!
  try{
@@ -74,7 +74,7 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
 // navigation. #3900: Teams the server marks quiet fold into one line that still names them.
 it('lists active Teams under their server and folds the quiet ones into one line',async()=>{
  const teams=Array.from({length:6},(_,i)=>({work:{working:0,last_worked_at:`2026-11-17T0${i}:00:00Z`,last_worked_label:`${6-i}h ago`},overview:i<3?{period:'day',label:'last 24 hours',now:[],counts:{chats:1,decisions:0,tokens:0},done:'1 chat',people:[]}:{period:'day',label:'last 24 hours',now:[],counts:{chats:0,decisions:0,tokens:0},quiet:true,people:[]},project_id:`team-${i}`,name:`Team ${i}`,people:[],agents:[],idle:[],needs:[]}))
- f.list.mockResolvedValue({data:{notice:'2 servers unreachable',connections:[{connection:'saved-a',network:'Example North',network_id:'https://north.example.com',teams:teams.slice(0,3),company:[{user_id:'teammate',person:'Teammate',last:'2026-11-17T05:00:00Z',done:'2 chats',projects:[{name:'Invoice tool',done:'2 chats',last:'2026-11-17T05:00:00Z'}],agents:[{name:'Claude Code (Mac app)',done:'340K tokens · 20m',last:'2026-11-17T05:00:00Z'}],apps:['Windows app','Website'],online:true,open_app:'Windows app'},{user_id:'quiet-one',person:'Quiet One',quiet:true}]},{connection:'saved-b',network:'Example South',network_id:'https://south.example.com',teams:teams.slice(3)},{connection:'offline-a',teams:[],error:'Teams could not be loaded. Try again.'},{connection:'offline-b',teams:[],error:'Teams could not be loaded. Try again.'}]}})
+ f.list.mockResolvedValue({data:{overview:true,notice:'2 servers unreachable',connections:[{connection:'saved-a',network:'Example North',network_id:'https://north.example.com',teams:teams.slice(0,3),company:[{user_id:'teammate',person:'Teammate',last:'2026-11-17T05:00:00Z',done:'2 chats',projects:[{name:'Invoice tool',done:'2 chats',last:'2026-11-17T05:00:00Z'}],agents:[{name:'Claude Code (Mac app)',done:'340K tokens · 20m',last:'2026-11-17T05:00:00Z'}],apps:['Windows app','Website'],online:true,open_app:'Windows app'},{user_id:'quiet-one',person:'Quiet One',quiet:true}]},{connection:'saved-b',network:'Example South',network_id:'https://south.example.com',teams:teams.slice(3)},{connection:'offline-a',teams:[],error:'Teams could not be loaded. Try again.'},{connection:'offline-b',teams:[],error:'Teams could not be loaded. Try again.'}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
@@ -110,7 +110,7 @@ it('lists active Teams under their server and folds the quiet ones into one line
 
 it('shows a separate compact active work pill next to Team when own sessions are running, waiting, or stuck (#4861, #4895)',async()=>{
  f.ownSummary={working:4,needsInput:1,stuck:1,totalCount:5}
- f.list.mockResolvedValue({data:{connections:[]}})
+ f.list.mockResolvedValue({data:{overview:true,connections:[]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
@@ -136,7 +136,7 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
  const pair2={id:'pair-2',owner_id:'peer',tab:'pair-2',chat_key:'crew:chat:pair-2',watch_key:'crew:chat:pair-2',name:'QA bug triage',person:'Alex',activity:'running',can_pair_write:true,online:true,pair:{active:true,scope:'chosen'}}
  // A Team agent any teammate can message without a Pair (#7998) is not a Pairing invite: it must not count in the pill.
  const teamAgent={id:'team-1',owner_id:'peer',tab:'team-1',chat_key:'crew:chat:team-1',watch_key:'crew:chat:team-1',name:'Release helper',person:'Alex',activity:'idle',can_pair_write:true,online:true}
- f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[pair1,teamAgent],needs:[]}]}]}})
+ f.list.mockResolvedValueOnce({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[pair1,teamAgent],needs:[]}]}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
@@ -147,7 +147,7 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
   expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
 
   // A second live session starts while the user is in the app: pill switches to multi-session popover and one-time toast appears.
-  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[pair2],idle:[pair1],needs:[]}]}]}})
+  f.list.mockResolvedValueOnce({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[pair2],idle:[pair1],needs:[]}]}]}})
   await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
   const multiPill=host.querySelector<HTMLButtonElement>('[aria-label="Open live Pairing sessions"]')!
   expect(multiPill).toBeTruthy()
@@ -180,9 +180,9 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
   expect(f.pairManage).not.toHaveBeenCalled()
 
   // Transient offline flicker + reconnect must NOT re-show the "started pairing" toast for already-accepted sessions (#6031).
-  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[],needs:[]}]}]}})
+  f.list.mockResolvedValueOnce({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[],needs:[]}]}]}})
   await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
-  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[pair2],idle:[pair1],needs:[]}]}]}})
+  f.list.mockResolvedValueOnce({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[pair2],idle:[pair1],needs:[]}]}]}})
   await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
   expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
   expect(host.querySelector('[aria-label="Join Alex\'s Checkout refactor"]')).toBeNull()
@@ -193,7 +193,7 @@ it('omits the owner Pairing top-bar pill and approves incoming pair requests (#4
  f.pairRequest.mockResolvedValueOnce({ok:true})
  const ownPairWaiting={id:'team-agent-own',you:true,owner_id:'viewer',tab:'pair-tab',chat_key:'crew:chat:pair-tab',watch_key:'crew:chat:pair-tab',name:'Multiplayer Test',person:'You',activity:'idle',can_pair_write:true,online:true,presence_count:0}
  const pairReq={id:'pair-req-1',agent_id:'team-agent-other',agent_name:'Checkout helper',owner_id:'viewer',requester_id:'priya',requester_name:'Priya',note:'debug cart',status:'pending'}
- f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPairWaiting],needs:[],pair_requests:[pairReq]}]}]}})
+ f.list.mockResolvedValueOnce({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPairWaiting],needs:[],pair_requests:[pairReq]}]}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
@@ -215,7 +215,7 @@ it('omits the owner Pairing top-bar pill and approves incoming pair requests (#4
 
 it('uses 15s minIntervalMs while closed, switches to 5s when open, and deduplicates in-flight monitor requests without caching (#7142)',async()=>{
  f.list.mockClear();f.liveRefetch.mockClear()
- let resolveFirst!: (v:{data:{connections:unknown[]}})=>void
+ let resolveFirst!: (v:{data:{overview:true,connections:unknown[]}})=>void
  f.list.mockImplementationOnce(()=>new Promise(r=>{resolveFirst=r}))
  const Dual=()=>{
   const a=useTeamCrews('day',false,{minIntervalMs:15000})
@@ -228,17 +228,17 @@ it('uses 15s minIntervalMs while closed, switches to 5s when open, and deduplica
   // Two simultaneous callers for the exact same URL share one in-flight request.
   expect(f.list).toHaveBeenCalledTimes(1)
   expect(f.list).toHaveBeenCalledWith('/api/crew-team-monitor?company=0')
-  await act(async()=>{resolveFirst({data:{connections:[]}});await Promise.resolve()})
+  await act(async()=>{resolveFirst({data:{overview:true,connections:[]}});await Promise.resolve()})
   expect(host.textContent).toBe('ready')
   // Once settled, no result is cached: a subsequent team-updated event issues a fresh request (still deduped across both callers).
-  f.list.mockResolvedValueOnce({data:{connections:[]}})
+  f.list.mockResolvedValueOnce({data:{overview:true,connections:[]}})
   await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
   expect(f.list).toHaveBeenCalledTimes(2)
  }finally{await act(async()=>root.unmount());host.remove()}
 
  // TeamMonitor uses 15s while closed and 5s when opened.
  f.list.mockClear();f.liveRefetch.mockClear()
- f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Example',people:[],agents:[],idle:[],needs:[]}]}]}})
+ f.list.mockResolvedValue({data:{overview:true,connections:[{connection:'local',teams:[{project_id:'crew',name:'Example',people:[],agents:[],idle:[],needs:[]}]}]}})
  const host2=document.createElement('div'),root2=createRoot(host2);document.body.append(host2)
  try{
   await act(async()=>{root2.render(<TeamMonitor/>);await Promise.resolve()})
@@ -257,6 +257,9 @@ it('pops up a received chat copy anywhere and opens it on this Mac',async()=>{
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
+  // Without the board (overview false: not an admin where company Teams are on, #8127) there is no Team button, and
+  // the person's own signals still pop up.
+  expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
   const toast=document.querySelector('[aria-label="Chat copy"]')!
   expect(toast.textContent).toContain('Priya sent you Cart fix')
   await act(async()=>{[...toast.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Open it')!.click();await Promise.resolve()})

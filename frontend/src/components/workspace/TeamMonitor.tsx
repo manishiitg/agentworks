@@ -30,7 +30,7 @@ import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../../products/work/TeamActivity'
 import type { TaskFileContent } from '../../products/work/TaskAttachments'
-import { crewPairRequest, teamError, teamRequest, type TeamPairRequest, type TeamPairState, type TeamTarget } from '../../products/work/teamApi'
+import { crewPairRequest, teamError, teamFailure, teamRequest, type TeamPairRequest, type TeamPairState, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 import { NeedsYouTray, type TrayTeamNeedEntry } from '../NeedsYouTray'
 import { TID } from '../../testids'
@@ -69,19 +69,22 @@ function fetchTeamMonitorInFlight(key: string, url: string): Promise<TeamMonitor
 
 // period=week is the Teams overview page's "This week"; the menu always reads today.
 // includeCompany is false while the Company view is closed so the server skips reading 7-day Company usage (#7003).
+// board: the Teams overview page's read, which the server refuses to people who may not see it (#8127). overview is the
+// server's answer to whether this person may see the board; without it the top bar keeps only its own signals.
 export function useTeamCrews(
  period:'day'|'week'='day',
  includeCompany=false,
- options?:{minIntervalMs?:number;open?:boolean}
-):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
+ options?:{minIntervalMs?:number;open?:boolean;board?:boolean}
+):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean;loading:boolean} {
  const user=useAuthStore(state=>state.user?.id||'')
  const active=getRawActiveWorkspaceId()
  const allowed=(useAuthStore(state=>state.user?.allowed_products)||['work']).includes('work')
- const [loaded,setLoaded]=useState<{identity:number;period:string;sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string}>()
+ const [loaded,setLoaded]=useState<{identity:number;period:string;sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean}>()
  const [refresh,setRefresh]=useState(0)
  const lastFetchAtRef=useRef(0)
  const prevOpenRef=useRef(Boolean(options?.open))
  const minIntervalMs=options?.minIntervalMs??5000
+ const board=Boolean(options?.board)
  useLiveRefetch(()=>setRefresh(v=>v+1),{kinds:['sessions','crew_panel'],fallbackMs:60000,safetyMs:60000,minIntervalMs,enabled:allowed&&!!user})
  useEffect(()=>{
   const isOpen=Boolean(options?.open)
@@ -98,17 +101,18 @@ export function useTeamCrews(
   const params=new URLSearchParams()
   if(period==='week')params.set('period','week')
   if(!includeCompany)params.set('company','0')
+  if(board)params.set('board','1')
   const qs=params.toString()
   const url=`/api/crew-team-monitor${qs?`?${qs}`:''}`
   const requestKey=`${user}|${active}|${url}`
   lastFetchAtRef.current=Date.now()
   void fetchTeamMonitorInFlight(requestKey,url).then(data=>{
    if(disposed||!isChatIdentityCurrent(identity))return
-   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error}))})
-  }).catch(()=>{if(!disposed&&isChatIdentityCurrent(identity))setLoaded({identity,period,sources:[],people:[],summary:'',notice:'Teams temporarily unavailable. Try again.'})})
+   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',overview:data.overview===true,sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error}))})
+  }).catch(cause=>{if(!disposed&&isChatIdentityCurrent(identity)){const failure=teamFailure(cause);setLoaded({identity,period,sources:[],people:[],summary:'',overview:false,notice:failure.code==='overview_admins_only'?failure.message:'Teams temporarily unavailable. Try again.'})}})
   return()=>{disposed=true}
- },[active,user,allowed,refresh,period,includeCompany])
- return loaded&&isChatIdentityCurrent(loaded.identity)&&loaded.period===period?{...loaded,loading:false}:{sources:[],notice:'',people:[],summary:'',loading:true}
+ },[active,user,allowed,refresh,period,includeCompany,board])
+ return loaded&&isChatIdentityCurrent(loaded.identity)&&loaded.period===period?{...loaded,loading:false}:{sources:[],notice:'',people:[],summary:'',overview:false,loading:true}
 }
 
 export function openCrewTeam(connectionId: string, crewId: string) {
@@ -133,7 +137,10 @@ export function TeamMonitor() {
  const [showInHeader,setShowInHeader]=useTeamMonitorInHeader()
  const [view,setView]=useState<'team'|'person'|'company'>('team'),[openPerson,setOpenPerson]=useState('')
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
- const {sources,notice,people,summary,loading}=useTeamCrews('day',open&&view==='company',{minIntervalMs:open?5000:15000,open})
+ const {sources,notice,people,summary,overview,loading}=useTeamCrews('day',open&&view==='company',{minIntervalMs:open?5000:15000,open})
+ // The board (the Team button and its panel) only for people the server lets see the Teams overview (#8127); everyone
+ // keeps their own pill, Needs you, Pair invites and chat copies.
+ const showBoard=showInHeader&&overview
  const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
  // A copy of a chat sent to you pops up here wherever you are, like a Pair request (#8148).
@@ -495,8 +502,8 @@ export function TeamMonitor() {
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
   {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{pairRequestToast}{forkOfferToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. Users can also hide this pill and use Company › Teams (owner, 6 Dec). */}
-  {showInHeader&&<button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>}
-  {showInHeader&&open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
+  {showBoard&&<button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>}
+  {showBoard&&open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">
      {pairReqs.map(entry=>{

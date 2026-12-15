@@ -1459,6 +1459,9 @@
         "notice": {
           "type": "string"
         },
+        "overview": {
+          "type": "boolean"
+        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamOverviewPerson"
@@ -1475,7 +1478,8 @@
       "required": [
         "connections",
         "people",
-        "tokens"
+        "tokens",
+        "overview"
       ],
       "type": "object"
     },
@@ -2263,6 +2267,9 @@
     "TeamPanelView": {
       "additionalProperties": false,
       "properties": {
+        "company_teams": {
+          "type": "boolean"
+        },
         "header": {
           "type": "string"
         },
@@ -2905,6 +2912,9 @@
         },
         "presence": {
           "$ref": "#/$defs/TeamTabPresence"
+        },
+        "running": {
+          "type": "boolean"
         },
         "today": {
           "type": "string"

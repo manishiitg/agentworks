@@ -68,6 +68,10 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	// Where company Teams are on (#8127) the panel is titled with the project, not "Team · <name>". This server hosts the
 	// Team, so a Mac project's panel follows this server's switch, not the Mac's.
 	if companyTeamsOn() {
+		// The People list is the one place for members (#8127): each teammate whose agent runs a turn now gets a green dot.
+		panel.CompanyTeams = true
+		running, names := crewTeamMarkRunning(out, people)
+		logOnChange("company_teams_panel_running|"+t.ProjectID+"|"+viewer, "[COMPANY_TEAMS] event=panel_view project=%s viewer=%s kind=%s running=%d running_people=%s", t.ProjectID, logUsernameForUserID(viewer), out.PanelKind, running, strings.Join(names, ","))
 		panel.Header = crewTeamProjectName(t.ProjectID)
 		if panel.Header == "Project" && strings.TrimSpace(t.Name) != "" {
 			panel.Header = strings.TrimSpace(t.Name) // a Mac project's name, as its Team was named after it
@@ -135,6 +139,29 @@ func crewTeamFillToday(out *crewTeamTabReply, people []crewTeamAgentsPerson, now
 		}
 	}
 	return counts
+}
+
+// crewTeamMarkRunning marks each person with an agent running a turn right now, from the agents this request already
+// read: any of their chats, a private one too (only the dot shows, never its title). It returns how many teammates (not
+// the viewer, who isn't listed) are running, and their IDs for the log.
+func crewTeamMarkRunning(out *crewTeamTabReply, people []crewTeamAgentsPerson) (int, []string) {
+	running := map[string]bool{}
+	for _, p := range people {
+		for _, a := range p.Agents {
+			if a.Activity == "running" {
+				running[p.UserID] = true
+				break
+			}
+		}
+	}
+	ids := []string{}
+	for i := range out.People {
+		out.People[i].Running = running[out.People[i].UserID]
+		if out.People[i].Running && !out.People[i].You {
+			ids = append(ids, out.People[i].UserID)
+		}
+	}
+	return len(ids), ids
 }
 
 // The owner's "Not now" on "Set up onboarding for new teammates" hides it for good (#8102); it stays reachable from
