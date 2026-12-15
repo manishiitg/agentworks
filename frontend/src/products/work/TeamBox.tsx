@@ -372,6 +372,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       : continueOnline ? 'Answers while your Mac is on, with your logins. Online 24/7 moves its chat, files and logins to the server; you review what goes first.'
       : 'Answers while your Mac is on, with your logins. Cost is recorded to whoever asks.'}</p>
   </div>
+  const askable = sharedNow || drafting
   const teamPanel = <section aria-label="Let the Team ask it">
     <div className="flex items-start gap-3">
       <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Let the Team ask it</p>
@@ -384,17 +385,21 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
       </button>
     </div>
     {fixedLine && <p className="mt-2 text-xs text-muted-foreground">{fixedLine}</p>}
-    <div className={`mt-3 grid gap-4 md:grid-cols-[1.2fr_1fr] ${sharedNow || drafting ? '' : 'pointer-events-none opacity-45'}`} aria-disabled={!(sharedNow || drafting)}>
-      <SharedCard lines={shownLines} drafting={drafting} note={cardNote} busy={busy || !sharedNow} redo={() => void draft()} edit={change => void edit(change)}
-        questionsOnly={Boolean(agent?.questions_only)} whenAsks={agent?.when_asks || []} people={teammates.map(person => ({ user_id: person.user_id, name: person.name }))} rules={body => void save(body)} />
+    {/* Only the ask fields wait for Let the Team ask it; Answers from stays active, since moving a private chat online
+        needs no Share (#8285, rule 0: no new gates). */}
+    <div className="mt-3 grid gap-4 md:grid-cols-[1.2fr_1fr]">
+      <div className={askable ? '' : 'pointer-events-none opacity-45'} aria-disabled={!askable}>
+        <SharedCard lines={shownLines} drafting={drafting} note={cardNote} busy={busy || !sharedNow} redo={() => void draft()} edit={change => void edit(change)}
+          questionsOnly={Boolean(agent?.questions_only)} whenAsks={agent?.when_asks || []} people={teammates.map(person => ({ user_id: person.user_id, name: person.name }))} rules={body => void save(body)} />
+      </div>
       <div className="text-xs">
-        {functions.length > 0 && <>
+        {functions.length > 0 && <div className={askable ? '' : 'pointer-events-none opacity-45'} aria-disabled={!askable}>
           <p className="mb-1 mt-2 text-muted-foreground">Functions others can call</p>
           {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
             <span className="truncate font-medium">{fn.name}</span>
             {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
           </div>)}
-        </>}
+        </div>}
         {answersFrom}
         <p className="mt-3 text-muted-foreground">🔒 Always locked: secret values, your private chats, access and approvals.</p>
       </div>
