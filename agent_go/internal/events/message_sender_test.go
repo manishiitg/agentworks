@@ -82,6 +82,11 @@ func TestAgentReplyRequiresExactDeliveredTurnAndClearsForHumanSteer(t *testing.T
 		if fields.Field(i).Kind() == reflect.String {
 			fields.Field(i).SetString("present")
 		}
+		// Optional text fields (reply_remainder) are *string and omitted when nil.
+		if f := fields.Field(i); f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.String {
+			present := "present"
+			f.Set(reflect.ValueOf(&present))
+		}
 	}
 	wireEvent.Sequence = 1
 	encoded, err := json.Marshal(wireEvent)
