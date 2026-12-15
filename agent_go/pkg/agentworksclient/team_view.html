@@ -214,13 +214,16 @@
   }
 
   function statusHTML() {
-    const shared = !!pane.in_team, share = pane.share || (shared ? 'whole_team' : 'only_me');
-    const shareLabel = share === 'chosen' ? 'Chosen people' : shared ? 'Whole Team' : 'Only me';
+    // Two choices (#8197): who works in this chat (pair) and whether the Team can ask it (shared).
+    const shared = !!pane.in_team, share = pane.pair || 'only_me', askable = !!pane.shared;
+    const shareLabel = share === 'chosen' ? 'Chosen people' : share === 'whole_team' ? 'Whole Team' : 'Only me';
     const people = (pane.people || []).length + 1;
     let h = `<div class="status"><div class="kv"><span class="k">Team</span><span><b>${esc(pane.crew_name)}</b> <span class="dim">· ${people} ${people === 1 ? 'person' : 'people'}</span></span></div>`;
-    h += `<div class="kv"><span class="k">Shared</span><span><span class="pill">${shareLabel}</span> <span class="dim">${shared ? 'They work in this chat with you' : 'Only you see this chat'}</span> <button class="link" data-menu="1" ${shareBusy ? 'disabled' : ''}>${shareBusy ? 'Saving…' : 'Change'}</button></span></div>`;
+    h += `<div class="kv"><span class="k">Works here</span><span><span class="pill">${shareLabel}</span> <span class="dim">${share === 'only_me' ? 'Only you see this chat' : 'They read and type in this chat with you'}</span> <button class="link" data-menu="1" ${shareBusy ? 'disabled' : ''}>${shareBusy ? 'Saving…' : 'Change'}</button></span></div>`;
+    h += `<div class="kv"><span class="k">Team can ask</span><span><span class="pill">${askable ? 'On' : 'Off'}</span> <span class="dim">${askable ? 'Teammates and their agents can ask it; they don’t see this chat' : 'Teammates can’t ask it'}</span></span></div>`;
     if (menu) {
-      h += `<div class="menu"><div class="sub">Who works in this chat</div><button class="${shared ? '' : 'sel'}" data-share="only_me">Only me</button><button class="${share === 'whole_team' ? 'sel' : ''}" data-share="whole_team">Whole Team</button><div class="dim small">To pick people, ask your agent: “share this chat with …”.</div>`;
+      h += `<div class="menu"><div class="sub">Who works in this chat</div><button class="${share === 'only_me' ? 'sel' : ''}" data-share="only_me">Only me</button><button class="${share === 'whole_team' ? 'sel' : ''}" data-share="whole_team">Whole Team</button><div class="dim small">To pick people, ask your agent: “pair this chat with …”.</div>`;
+      h += `<div class="sub">Let the Team ask it</div><button class="${askable ? 'sel' : ''}" data-ask="on">On</button><button class="${askable ? '' : 'sel'}" data-ask="off">Off</button>`;
       h += '</div>';
     }
     if (shareNote) h += `<div class="warn small">${esc(shareNote)}</div><div class="btns" style="margin:4px 0"><button class="btn" data-sharehelp="1">Ask my agent</button></div>`;
@@ -328,7 +331,8 @@
     const d = t.dataset;
     try {
       if (d.refresh) return refresh();
-      if (d.share) return setShare({ share: d.share });
+      if (d.share) return setShare({ pair: d.share });
+      if (d.ask) return setShare({ shared: d.ask === 'on' });
       if (d.full) { const r = await askMode(full ? 'inline' : 'fullscreen'); full = (r && r.mode) ? r.mode === 'fullscreen' : !full; }
       else if (d.menu) { menu = !menu; shareNote = ''; }
       else if (d.sharehelp) { await say('Help me share this chat with the Team. AgentWorks said: “' + shareNote + '”'); shareNote = ''; }

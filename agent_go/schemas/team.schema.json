@@ -330,6 +330,9 @@
         "on": {
           "type": "boolean"
         },
+        "pair": {
+          "type": "string"
+        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamAudiencePerson"
@@ -345,14 +348,14 @@
         "setup_ask": {
           "type": "string"
         },
-        "share": {
-          "type": "string"
-        },
         "share_options": {
           "items": {
             "$ref": "#/$defs/CrewShareChatOption"
           },
           "type": "array"
+        },
+        "shared": {
+          "type": "boolean"
         },
         "summary": {
           "type": "string"
@@ -369,7 +372,8 @@
         "summary",
         "can_edit",
         "chat_share",
-        "share",
+        "pair",
+        "shared",
         "share_options",
         "chat_level",
         "chat_private",
@@ -2717,6 +2721,9 @@
         },
         "setup": {
           "$ref": "#/$defs/TeamTabSetup"
+        },
+        "shared": {
+          "type": "boolean"
         },
         "status_label": {
           "type": "string"

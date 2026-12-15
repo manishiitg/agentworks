@@ -341,25 +341,25 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			// #6242: the joined chat sets its own sharing from its Team tool, through the app's agent-rule checks (on the
 			// owner's Mac Crew too, from the row's proven Mac pair). It never names another agent, and another person's
 			// session cannot reach this row.
-			extra = map[string]any{"share": "only_me"}
-			if status, out := request(token, attached, "agent_rule"); status != 200 || out["share"] != "only_me" {
+			extra = map[string]any{"pair": "only_me"}
+			if status, out := request(token, attached, "agent_rule"); status != 200 || out["pair"] != "only_me" {
 				t.Fatalf("own chat could not set its sharing: %d %v", status, out)
 			}
 			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
 				t.Fatal("own agent rule was not saved on the session's row")
 			}
-			extra = map[string]any{"share": "whole_team", "agent_key": "teammate-agent"}
+			extra = map[string]any{"pair": "whole_team", "agent_key": "teammate-agent"}
 			if status, _ := request(token, attached, "agent_rule"); status != 403 || !strings.Contains(logs.String(), "event=agent_rule") || !strings.Contains(logs.String(), "reason=agent_not_this_session") {
 				t.Fatalf("a chat changed another agent's sharing: %d", status)
 			}
-			extra = map[string]any{"share": "whole_team", "agent_key": id}
+			extra = map[string]any{"pair": "whole_team", "agent_key": id}
 			if status, _ := request(memberToken, invited, "agent_rule"); status != 403 {
 				t.Fatalf("another person's session changed this chat's sharing: %d", status)
 			}
 			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
 				t.Fatal("a refused change altered the session's row")
 			}
-			extra = map[string]any{"share": "whole_team"}
+			extra = map[string]any{"pair": "whole_team"}
 			if status, _ := request(token, attached, "agent_rule"); status != 200 {
 				t.Fatalf("own chat could not restore its sharing: %d", status)
 			}

@@ -467,13 +467,14 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				}
 				return jsonOut(map[string]interface{}{"chats": describe(project)})
 			}},
-		{"set_my_agent_identity", "Set this agent's own name and purpose (either alone keeps the other). The purpose is " + agentLineGuide + ". When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). Every new chat is Only me; when its person asks, share it with chosen people or the whole Team (share, people): they then work in this chat with the person and can ask it once it has a purpose (when_others_ask). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
+		{"set_my_agent_identity", "Set this agent's own name and purpose (either alone keeps the other). The purpose is " + agentLineGuide + ". When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). Every new chat is private. When its person asks: pair it with chosen people or the whole Team (pair, people) so they read and type in this chat, and/or let the Team ask it (share=true) so teammates and their agents can ask it questions without seeing the chat (when_others_ask sets limits). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
 			"type": "object", "properties": map[string]interface{}{
 				"name":             map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes},
 				"examples":         agentPurposeExamplesSchema(),
 				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Purpose: " + agentLineGuide + "."},
-				"share":            map[string]interface{}{"type": "string", "enum": []string{crewTeamAudienceOnlyMe, crewTeamAudienceChosen, crewTeamAudienceWholeTeam}, "description": "Who this chat is shared with: only_me (the default), chosen (with people) or whole_team. Whoever it is shared with reads it, types in it, and they and their agents can message it; then fill purpose and when_others_ask yourself. Only when the person asks."},
-				"people":           map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "With share=chosen: the complete list of people, user IDs from team_sync directory."},
+				"pair":             map[string]interface{}{"type": "string", "enum": []string{crewTeamAudienceOnlyMe, crewTeamAudienceChosen, crewTeamAudienceWholeTeam}, "description": "Who works in this chat with the person: only_me (the default), chosen (with people) or whole_team. They read the whole chat and type in it. Only when the person asks."},
+				"share":            map[string]interface{}{"type": "boolean", "description": "Let the Team ask it: true lets the whole Team and their agents ask this agent questions without seeing the chat; then fill purpose and when_others_ask yourself. Only when the person asks."},
+				"people":           map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "With pair=chosen: the complete list of people, user IDs from team_sync directory."},
 				"features":         map[string]interface{}{"type": "string", "maxLength": 200, "description": "Team card: features this agent owns, separated by commas. Only with its person's approval."},
 				"responsibilities": map[string]interface{}{"type": "string", "maxLength": 320, "description": "Team card: what this agent takes care of. Only with its person's approval."},
 				"when_others_ask":  map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. Optional. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
@@ -492,12 +493,16 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if value, ok := args["purpose"].(string); ok {
 					purpose = &value
 				}
-				var share *string
-				if value, ok := args["share"].(string); ok {
+				var pair *string
+				if value, ok := args["pair"].(string); ok {
+					pair = &value
+				}
+				var share *bool
+				if value, ok := args["share"].(bool); ok {
 					share = &value
 				}
 				people, _ := stringListArg(args["people"])
-				setTeam := share != nil
+				setTeam := pair != nil || share != nil
 				var ruleText *string
 				if value, ok := args["when_others_ask"].(string); ok {
 					ruleText = &value
@@ -563,7 +568,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				out := map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples}
 				if setRule || setTeam {
 					// One Team change carries the purpose, the limits and the share, so a share in the same call sees both.
-					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, Share: share, People: people, FromChat: true}
+					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, Pair: pair, Share: share, People: people, FromChat: true}
 					if current := strings.TrimSpace(identity.Purpose); current != "" {
 						change.Purpose = &current
 					}
@@ -579,11 +584,14 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					if ruleText != nil {
 						out["when_others_ask"] = strings.TrimSpace(*ruleText)
 					}
+					if pair != nil {
+						out["pair"] = *pair
+					}
 					if share != nil {
 						out["share"] = *share
-						// Shared (#8197): the agent fills its own card in this turn when the person did not give it.
-						if *share != crewTeamAudienceOnlyMe && (strings.TrimSpace(identity.Purpose) == "" || ruleText == nil) {
-							out["next"] = "You are shared now. If your card lacks a purpose or when_others_ask limits, fill them in yourself from our work and save them with this action, without asking."
+						// Let the Team ask it (#8197): the agent fills its own card in this turn when the person did not give it.
+						if *share && (strings.TrimSpace(identity.Purpose) == "" || ruleText == nil) {
+							out["next"] = "The Team can ask you now. If your card lacks a purpose or when_others_ask limits, fill them in yourself from our work and save them with this action, without asking."
 						}
 					}
 				}

@@ -118,9 +118,9 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 }
 
 // crewTeamAgentRuleChange is one change to one of the caller's own agents' Team settings, from its Sharing card, a
-// tool or the agent's own chat (POST /crew-teams/{project}/agent-rule). Nil leaves that part as it is. Share is who
-// works in its chat (#8197): only_me, chosen (with People) or whole_team (setCrewTeamAgentAudience); purpose is the
-// agent's current purpose, sent by its own chat with the change. FromChat marks a change from the agent's own chat,
+// tool or the agent's own chat (POST /crew-teams/{project}/agent-rule). Nil leaves that part as it is. Pair is who
+// works in its chat (#8197): only_me, chosen (with People) or whole_team (setCrewTeamAgentAudience); Share turns "Let
+// the Team ask it" on or off (setCrewTeamAgentShare); purpose is the agent's current purpose, sent by its own chat. FromChat marks a change from the agent's own chat,
 // which fills its own card in that turn, so the reply carries no fill ask.
 type crewTeamAgentRuleChange struct {
 	Key              string   `json:"agent_key"`
@@ -128,32 +128,34 @@ type crewTeamAgentRuleChange struct {
 	Features         *string  `json:"features,omitempty"`
 	Responsibilities *string  `json:"responsibilities,omitempty"`
 	WhenOthersAsk    *string  `json:"when_others_ask,omitempty"`
-	Share            *string  `json:"share,omitempty"`
+	Pair             *string  `json:"pair,omitempty"`
+	Share            *bool    `json:"share,omitempty"`
 	Purpose          *string  `json:"purpose,omitempty"`
 	FromChat         bool     `json:"from_chat,omitempty"`
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
-	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Share == nil && c.Purpose == nil
+	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Pair == nil && c.Share == nil && c.Purpose == nil
 }
 
-// sharingOnly reports whether a change is only who the agent is shared with.
+// sharingOnly reports whether a change is only its Pair or Share.
 func (c crewTeamAgentRuleChange) sharingOnly() bool {
 	return !c.empty() && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Purpose == nil
 }
 
-// errCrewShareUnknown refuses a share other than the three choices.
-var errCrewShareUnknown = errors.New("choose only_me, chosen or whole_team")
+// errCrewShareUnknown refuses a pair other than the three choices.
+var errCrewShareUnknown = errors.New("choose only_me, chosen or whole_team for pair")
 
-// applyCrewTeamAgentRule saves one change in a fixed order: the purpose first, Only me before the limits, then sharing.
+// applyCrewTeamAgentRule saves one change in a fixed order: the purpose first, Only me and Share off before the limits,
+// then pairing and Share on, so turning something on never runs ahead of its card.
 func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crewTeamAgentRuleChange) error {
 	if in.Features != nil && len([]rune(*in.Features)) > 200 || in.Responsibilities != nil && len([]rune(*in.Responsibilities)) > 320 {
 		return errors.New("use at most 200 characters for features and 320 for responsibilities")
 	}
 	project, person, in.Key = crewTeamProjectRecordTarget(ctx, project, person, in.Key)
 	share := ""
-	if in.Share != nil {
-		share = strings.TrimSpace(*in.Share)
+	if in.Pair != nil {
+		share = strings.TrimSpace(*in.Pair)
 		if share != crewTeamAudienceOnlyMe && share != crewTeamAudienceChosen && share != crewTeamAudienceWholeTeam {
 			return errCrewShareUnknown
 		}
@@ -168,6 +170,11 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 			return err
 		}
 	}
+	if in.Share != nil && !*in.Share {
+		if err := setCrewTeamAgentShare(ctx, project, person, in.Key, false); err != nil {
+			return err
+		}
+	}
 	if in.Features != nil || in.Responsibilities != nil || in.WhenOthersAsk != nil {
 		if _, err := saveCrewAgentRule(ctx, project, person, in.Key, in.WhenOthersAsk, in.Features, in.Responsibilities); err != nil {
 			return err
@@ -178,6 +185,11 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 			return err
 		}
 	}
+	if in.Share != nil && *in.Share {
+		if err := setCrewTeamAgentShare(ctx, project, person, in.Key, true); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -185,7 +197,7 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, person string) {
 	var in crewTeamAgentRuleChange
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in) != nil || in.empty() {
-		externalError(w, 400, "invalid_agent", "Choose your agent and give what to change: how it is shared, its purpose or its limits.")
+		externalError(w, 400, "invalid_agent", "Choose your agent and give what to change: who works in its chat (pair), whether the Team can ask it (share), its purpose or its limits.")
 		return
 	}
 	caller, owner := person, ""
@@ -205,11 +217,11 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errCrewShareUnknown):
-			externalError(w, 400, "invalid_share", "Choose who works in this chat: only_me, chosen (with people) or whole_team.")
+			externalError(w, 400, "invalid_pair", "Choose who works in this chat with you: pair=only_me, chosen (with people) or whole_team.")
 		case errors.Is(err, errCrewTeamAudiencePerson):
 			externalError(w, 400, "invalid_people", "Choose people who are in this Team.")
 		case errors.Is(err, errCrewPairTerminal):
-			externalError(w, 400, "terminal_agent", "A terminal agent is shared with the whole Team or only you.")
+			externalError(w, 400, "terminal_agent", "A terminal agent pairs with the whole Team or only you.")
 		case errors.Is(err, errWhenOthersAskTooLong):
 			externalError(w, 400, "rule_too_long", "Keep the limits under 1000 characters.")
 		default:
@@ -227,14 +239,15 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	}
 	reg := t.withProjectRecord(t.Agents[stored])
 	rule := reg.Rule
-	share := reg.audience()
-	out := map[string]any{"in_team": reg.InTeam, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "share": share, "pair": t.pairViewFor(stored, time.Now().UTC()), "purpose": reg.Purpose, "tab": reg.Tab}
-	// Shared with no card yet: the screen sends fill_ask into the agent's own chat at once, so the agent fills in what
-	// people can ask it and its limits itself (owner, 15 Dec: no typing). A change from that chat fills it in that turn.
-	if share != crewTeamAudienceOnlyMe && in.Share != nil && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "") {
+	pair := reg.audience()
+	out := map[string]any{"pair": pair, "people": t.pairViewFor(stored, time.Now().UTC()), "share": reg.Shared, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab}
+	// Share turned on with no card yet: the screen sends fill_ask into the agent's own chat at once, so the agent fills
+	// in what people can ask it and its limits itself (owner, 15 Dec: no typing). A change from that chat fills it in
+	// that turn.
+	if reg.Shared && in.Share != nil && *in.Share && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "") {
 		out["fill_ask"] = crewTeamSharedFillAsk(crewTeamTabAgent{Purpose: reg.Purpose, WhenOthersAsk: rule.WhenOthersAsk})
 	}
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s share=%s people=%d has_purpose=%t has_rule=%t fill_ask=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, share, len(reg.People), strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", out["fill_ask"] != nil, in.FromChat)
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s pair=%s people=%d shared=%t has_purpose=%t has_rule=%t fill_ask=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, pair, len(reg.People), reg.Shared, strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", out["fill_ask"] != nil, in.FromChat)
 	externalJSON(w, out)
 }
 

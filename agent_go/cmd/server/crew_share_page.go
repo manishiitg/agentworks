@@ -228,14 +228,15 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 }
 
 // crewShareModeOptions is the one sharing choice (#8197, words as in the approved mockup): who works in this chat.
+// crewShareModeOptions are the Pair choices, "Work together in this chat" (#8197): they read and type in it.
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
-	whole := "Everyone in the Team works in it with you, and their agents can message it."
+	whole := "Everyone in the Team reads this chat and types in it with you."
 	if onMac {
 		whole += " It answers while your Mac is on."
 	}
 	return []crewShareChatOption{
-		{Value: crewTeamAudienceOnlyMe, Label: "Only me", Line: "Only you see it. Default for every new chat."},
-		{Value: crewTeamAudienceChosen, Label: "Chosen people", Line: "The people you pick work in it with you, and their agents can message it."},
+		{Value: crewTeamAudienceOnlyMe, Label: "Only me", Line: "Only you work in it. Default for every new chat."},
+		{Value: crewTeamAudienceChosen, Label: "Chosen people", Line: "The people you add read this chat and type in it with you."},
 		{Value: crewTeamAudienceWholeTeam, Label: "Whole Team", Line: whole},
 	}
 }
@@ -350,14 +351,21 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 
 // One plain description of the existing server choices; never an admission rule.
 func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
-	if !teamOn || a.Audience == "" || a.Audience == apicontract.TeamAudienceOnlyMe {
+	paired := a.Audience == apicontract.TeamAudienceWholeTeam || a.Audience == apicontract.TeamAudienceChosen
+	if !teamOn || !paired && !a.Shared {
 		return "Only you and your agents can reach " + a.Name + "."
 	}
-	who := "Everyone in your team"
-	if a.Audience == apicontract.TeamAudienceChosen {
-		who = "The people you chose"
+	line := ""
+	if paired {
+		who := "Everyone in your team"
+		if a.Audience == apicontract.TeamAudienceChosen {
+			who = "The people you chose"
+		}
+		line = who + " read " + a.Name + "'s chat and type in it with you. "
 	}
-	line := who + " can read " + a.Name + "'s chat, type in it and ask it. "
+	if a.Shared {
+		line += "Everyone in your team and their agents can ask it questions without seeing the chat. "
+	}
 	// No default limits (owner, 22 Nov): it helps them as it helps you; the owner's written rule is the only layer.
 	if strings.TrimSpace(a.WhenOthersAsk) != "" {
 		line += "It follows your limits when they ask."
@@ -418,9 +426,10 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	if share == "" {
 		share = crewTeamAudienceOnlyMe
 	}
-	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe, CanChange: a.CanChange, CanEdit: a.CanEditRule,
-		Title: "Who works in this chat?", Line: "Only you see " + a.Name + ".",
-		Share: share, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
+	// Two parts (#8197): Work together in this chat (Pair) and Let the Team ask it (Shared).
+	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe || a.Shared, CanChange: a.CanChange, CanEdit: a.CanEditRule,
+		Title: "Work together in this chat", Line: "Only you work in " + a.Name + ".",
+		Pair: share, Shared: a.Shared, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
@@ -432,15 +441,15 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	}
 	switch share {
 	case crewTeamAudienceWholeTeam:
-		ask.Line = "Everyone in the Team works in " + a.Name + "'s chat with you."
+		ask.Line = "Everyone in the Team reads " + a.Name + "'s chat and types in it with you."
 	case crewTeamAudienceChosen:
 		names := make([]string, 0, len(a.People))
 		for _, p := range a.People {
 			names = append(names, p.Name)
 		}
-		ask.Line = strings.Join(names, ", ") + " work in " + a.Name + "'s chat with you."
+		ask.Line = strings.Join(names, ", ") + " read " + a.Name + "'s chat and type in it with you."
 	}
-	if share != crewTeamAudienceOnlyMe && ask.CanEdit {
+	if a.Shared && ask.CanEdit {
 		ask.FillAsk = crewTeamSharedFillAsk(a)
 	}
 	if !a.CanChange && a.Fixed != "" {

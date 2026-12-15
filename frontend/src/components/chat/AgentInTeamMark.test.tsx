@@ -14,21 +14,17 @@ vi.mock('../../products/work/ShareCrew', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 describe('AgentInTeamMark and describeAgentShare', () => {
-  // #8197: Only me shows nothing; Chosen people and Whole Team say who it is shared with.
-  it('marks only agents that are actually shared', async () => {
+  // #8197 (owner, 15 Dec 10:03): Private shows nothing; Pair and Share are separate marks.
+  it('marks only agents that are paired or that the Team can ask', async () => {
     expect(describeAgentShare(undefined)).toBeNull()
     expect(describeAgentShare({ inTeam: false })).toBeNull()
     expect(agentTeamShareFromRow({ mine: true, in_team: false })).toBeUndefined()
     expect(agentTeamShareFromRow({ mine: true, audience: 'only_me' })).toBeUndefined()
-    expect(agentTeamShareFromRow({ mine: true, audience: 'chosen', people: [{ name: 'Ben' }] })).toEqual({ inTeam: true, audience: 'chosen', people: ['Ben'] })
-    expect(describeAgentShare({ inTeam: true, audience: 'chosen' })?.headerLabel).toBe('Shared')
-    expect(describeAgentShare({ inTeam: true, audience: 'whole_team' })).toEqual({
-      headerLabel: 'Whole Team',
-      shortLabel: 'Whole Team',
-      tooltip: 'Shared with the whole Team',
-      tone: 'team-visible',
-      hidden: false,
-    })
+    expect(agentTeamShareFromRow({ mine: true, audience: 'only_me', shared: true })).toEqual({ inTeam: true, audience: 'only_me', shared: true, people: [] })
+    expect(agentTeamShareFromRow({ mine: true, audience: 'chosen', people: [{ name: 'Ben' }] })).toEqual({ inTeam: true, audience: 'chosen', shared: false, people: ['Ben'] })
+    expect(describeAgentShare({ inTeam: true, audience: 'chosen' })?.headerLabel).toBe('Paired')
+    expect(describeAgentShare({ inTeam: true, audience: 'only_me', shared: true })?.headerLabel).toBe('Team can ask')
+    expect(describeAgentShare({ inTeam: true, audience: 'whole_team', shared: true })?.tooltip).toBe('Paired with the whole Team · The Team can ask it')
 
     const host = document.createElement('div')
     const root = createRoot(host)
@@ -36,8 +32,8 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       await act(async () => root.render(<AgentInTeamMark on={false} />))
       expect(host.innerHTML).toBe('')
 
-      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Shared with the whole Team')
+      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, shared: true }} />))
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('The Team can ask it')
     } finally {
       await act(async () => root.unmount())
     }
