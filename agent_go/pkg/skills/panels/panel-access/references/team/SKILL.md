@@ -106,9 +106,8 @@ and ask before creating one. Do not create it as a side effect of listing.
 
 Pick the right surface so you don't spam or duplicate Needs-you cards:
 
-- **Person is right here in live chat:** just reply in this chat (with a `next` choice card if their *Summary and next steps* setting is on). Never create an async Needs-you card for a live back-and-forth.
+- **Your own person (the one whose chat this is), on any turn:** ask in this chat. When you cannot continue without them, end your reply with one ```next card with `"priority":"high"`, the question in plain words and 2-3 answers. They get an alert, and their pick comes back as their next message. This works on scheduled and agent-message turns too, and even with their card setting off. Never pin a Needs-you card for them (`person:owner` / `person:me` from an app chat is refused).
 - **Tracked project blocker (due date, checklist, sign-in/OTP, recurring work) in a project with Tasks:** use `task_update {waiting, choices}` (see `panel-automations` `references/project-tasks/SKILL.md`). It appears in the project's sidebar and rolls up into the top-bar **Needs you** tray under **Tasks**.
-- **Background, scheduled, or ad-hoc ask for the project owner on this machine (solo or Team project):** send `messages action=send target="person:owner"` (or `person:me`) with 1–3 `buttons`. It pins a private card under **Blocked right now** in the top-bar **Needs you** tray.
 - **Teammate in the Team:** send `messages action=send target="person:<name>"` (as shown in the Team panel; first name is enough unless two people share it) with 1–3 `buttons`. It pins a Needs-you card in their **Needs you** tray and Team panel with its links, files, and note box. Their click, note, or both come back to you in that request's inbox.
 - **Withdrawing your own open card:** if the question becomes moot or you resolved it another way, send `messages action=send inbox_id="<that inbox>" status="done"` with a short note to remove your own card (only the asking agent can withdraw it).
 

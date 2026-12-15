@@ -158,16 +158,28 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 	if scope := chatRulesOnlyPersonTurnsLine(askOn, cardOn); scope != "" {
 		out += scope
 	}
-	return out
+	return out + chatAskPersonPrompt(cardOn)
+}
+
+// chatAskPersonPrompt (#8206, approved 15 Dec): an agent asks the person whose chat it is here, never on a separate
+// Needs-you card. One high-priority card is allowed on any turn, and even with the card setting off, because it is
+// the question itself; the turn's end alerts the person (notifyAskPerson). With the card off the prompt has no card
+// format, so this line carries it.
+func chatAskPersonPrompt(cardOn bool) string {
+	how := "the ```next card above"
+	if !cardOn {
+		how = "a block: a line ```next, one line of JSON {\"summary\":\"1 sentence\",\"question\":\"...\",\"options\":[\"...\",\"...\"],\"priority\":\"high\"}, then a line ```,"
+	}
+	return "\n\nAsking your person: when you cannot continue without the person whose chat this is (an approval, a choice between real options, a blocker), ask here on any turn: end the reply with " + how + " naming the question in plain words with 2-3 answers and \"priority\":\"high\". At most one per turn; they get an alert. Never pin a Needs-you card (messages target=person:owner or me) for them."
 }
 
 // chatRulesOnlyPersonTurnsLine limits whichever of the card and/or unrelated-work question is enabled to the person's own messages.
 func chatRulesOnlyPersonTurnsLine(askOn, cardOn bool) string {
 	switch {
 	case askOn && cardOn:
-		return " Applies to the card and unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+		return " Applies to the card and unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event (except asking your person, below)."
 	case cardOn:
-		return " Applies to the card only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+		return " Applies to the card only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event (except asking your person, below)."
 	case askOn:
 		return " Applies to the unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
 	default:
@@ -192,7 +204,7 @@ func chatRulesTurnNote(identity ProductAgentIdentity, attended, reminderDue, wor
 		return chatRepliesMarker + " This message is not from the person in the app: no unrelated-work question. If you end waiting on a choice or a go-ahead, end with the ```next card; it goes to your parent when nobody picks."
 	}
 	if !attended {
-		return chatRepliesMarker + " This message is not from the person in the app: no next card and no unrelated-work question."
+		return chatRepliesMarker + " This message is not from the person in the app: no unrelated-work question and no next card, except one high-priority card if you cannot continue without your person."
 	}
 	if planTurn {
 		if card {

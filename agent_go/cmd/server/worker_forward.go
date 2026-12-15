@@ -17,7 +17,7 @@ import (
 // Worker forward (#6139, owner 7 Dec): a worker's question that waits on the person (a turn the person, a schedule or
 // another agent started) goes to the worker's parent after the worker's wait, at most 15 minutes, when nobody
 // answered. The card shows the countdown; the person can answer, send it now or keep it. The parent answers within its
-// own authority; owner-only decisions go to the person as a Needs-you card with the parent's recommendation. It goes
+// own authority; owner-only decisions go to the person in the parent's own chat with its recommendation. It goes
 // one level up only: a turn a forwarded question started never forwards again. Command approvals never go.
 
 const (
@@ -275,7 +275,7 @@ var workerForwardsOut sync.Map
 // workerForwardRules: what the parent may decide, and what stays the person's.
 const workerForwardRules = "Answer it yourself only when the decision is yours to make: from your brief, your chat, the repo and the decisions log. " +
 	"Reply with messages action=ask target=%s; your message starts its next turn. " +
-	"If it is the person's to decide (money, access, sharing or Team membership, logins or secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide), don't decide: send the person a Needs-you card (messages, target=person:<name>, with buttons) that includes your recommendation, and tell the worker you asked them. " +
+	"If it is the person's to decide (money, access, sharing or Team membership, logins or secrets, deleting or migrating data, client-server deploys, anything outward-facing, or what they said they decide), don't decide: ask the person in your own chat (end your reply with a high-priority ```next card) with your recommendation, and tell the worker you asked them. " +
 	"Don't pass it further up."
 
 func workerForwardText(workerName, address string, minutes int, via string, questions []unifiedevents.CodingAgentQuestionPrompt) string {

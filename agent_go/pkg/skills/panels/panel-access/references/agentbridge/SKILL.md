@@ -100,12 +100,12 @@ A request can also go to a person with one to three `buttons` (for example
 Approve, Changes needed, Ask my agent) — **reserve these for critical, blocking
 decisions only** (never routine FYIs or summaries), because they pin into the
 top header's **Needs you** tray:
-- **Project owner (any project, solo or Team):** `target=person:owner` (or
-  `person:me`) pins a local Needs-you card under **Blocked right now** in the
-  top-bar **Needs you** tray. Use this only for critical background/scheduled/ad-hoc
-  asks that need an immediate owner decision (when the person is right here in live
-  chat, just reply in chat; for tracked ongoing project blockers with due dates
-  or checklists, use Tasks `waiting`/`choices` instead).
+- **Project owner (any project, solo or Team):** an AgentWorks app chat asks
+  its own person in the chat (a high-priority ```next card), never with a card.
+  An AgentBridge agent outside the app (or a Watcher) may use
+  `target=person:owner` (or `person:me`), which pins a Needs-you card under
+  **Blocked right now** in the top-bar **Needs you** tray, for critical
+  decisions only.
 - **Teammate in a Team:** `target=person:<name>` pins a Needs-you card for that
   person in their **Needs you** tray and Team panel, showing links, attached
   files (a PR, a plan `.md`).

@@ -45,8 +45,10 @@ func TestChatRulesLiveInThePromptNotTheMessage(t *testing.T) {
 	if line := chatReplyStylePrompt(ProductAgentIdentity{ReplyStyle: "Learning"}); !strings.Contains(line, "Teach as you go") {
 		t.Fatalf("the style is a prompt line, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "here", TrackStepsOff: true}); line != "" {
-		t.Fatalf("Default style with card, unrelated-ask and Track steps off adds nothing to the prompt, got %q", line)
+	// #8206: with every setting off, only "Asking your person" remains, and it carries the card format itself,
+	// because asking the person in the chat replaced the Needs-you card.
+	if line := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "here", TrackStepsOff: true}); !strings.HasPrefix(line, "\n\nAsking your person") || !strings.Contains(line, "```next") || !strings.Contains(line, `"priority":"high"`) {
+		t.Fatalf("with the card off the prompt still says how to ask the person, got %q", line)
 	}
 	if line := chatReplyStylePrompt(ProductAgentIdentity{}); !strings.Contains(line, "```next") || !strings.Contains(line, "Plan first") || !strings.Contains(line, "ask whether to open a new tab") || !strings.Contains(line, "Track steps") {
 		t.Fatalf("new chats default to Ask me, Summary and next steps, Suggest Goal or Plan first and Track steps, got %q", line)
