@@ -463,17 +463,7 @@ func (api *StreamingAPI) continueOnlineAddKey(ctx context.Context, userID string
 	if plan.ProjectID == "" {
 		return fmt.Errorf("the online project is made by the move; add GITHUB_TOKEN to its vault after it")
 	}
-	token := ""
-	if rec, _ := projectGitHubConnection(ctx, userID, plan.macRoot); rec != nil {
-		token = githubTokenValue(rec)
-	}
-	if token == "" {
-		for _, secret := range api.mergeGlobalSecretsFor(ctx, userID, &[]string{"GITHUB_TOKEN"}) {
-			if secret.Name == "GITHUB_TOKEN" && secret.Value != "" {
-				token = secret.Value
-			}
-		}
-	}
+	token := api.macGitHubToken(ctx, userID, plan.macRoot)
 	if token == "" {
 		return fmt.Errorf("this Mac has no GITHUB_TOKEN to add; connect GitHub in Vault (Settings, Vault, GitHub) first")
 	}
@@ -639,6 +629,25 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		for _, row := range plan.Review {
 			if row.Selected && row.kind == "key" && !slices.ContainsFunc(items, func(k onlineKeyItem) bool { return k.name == row.ref }) {
 				alsoProblems = append(alsoProblems, row.Label)
+			}
+		}
+		for _, row := range plan.Review {
+			if !row.Selected || row.kind != "home_key" {
+				continue
+			}
+			n := step("Checking " + row.Label)
+			home, ok := homeVaultServer(ctx, userID)
+			inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot)
+			stillSelected := err == nil && slices.ContainsFunc(inv.Vaults, func(g projectVaultGroup) bool {
+				return slices.ContainsFunc(g.Items, func(i projectVaultItem) bool {
+					return i.Kind == "shared_secret" && i.Selected && i.Everywhere && i.Location == "server" && i.Name == row.ref
+				})
+			})
+			if plan.Machine && ok && stillSelected && plan.install(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, ExistingKey: row.ref}) {
+				finish(n, "Using existing "+row.Label)
+			} else {
+				incomplete = true
+				finish(n, "Check "+row.Label+" in the dev box Vault")
 			}
 		}
 		if len(items) > 0 || len(alsoProblems) > 0 {

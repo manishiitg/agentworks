@@ -94,10 +94,40 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 	p.Carry = carrySummary(keys, len(apps))
 	for _, app := range apps {
 		detail := audience
-		if app.in.OAuthServer != "" {
+		if app.homeConnector != "" {
+			detail = "Personal · Use existing sign-in"
+		} else if app.in.OAuthServer != "" {
 			detail = "Personal · May need a sign-in"
 		}
 		p.option(transferApps, "app", app.vaultID, app.name, detail)
+	}
+	// A key already on all my computers stays personal. Match it through
+	// the box's own home Vault, never via an export to a shared project.
+	inv, invErr := api.projectVaultInventory(ctx, user, p.macRoot)
+	if invErr != nil || inv.Incomplete {
+		p.Notices = append(p.Notices, "Some Vault items could not be checked. Unlisted items stay here.")
+	}
+	for _, g := range inv.Vaults {
+		for _, item := range g.Items {
+			if !item.Selected {
+				continue
+			}
+			switch item.Kind {
+			case "shared_secret":
+				if p.wants("key", item.Name) {
+					continue
+				}
+				if p.Machine && item.Everywhere && item.Location == "server" {
+					p.option(transferSecrets, "home_key", item.Name, item.Name, "Personal · Use existing key")
+				} else {
+					p.Notices = append(p.Notices, item.Name+" stays in its original Vault. Check access at the destination.")
+				}
+			case "mcp":
+				if !p.wants("app", item.ID) {
+					p.Notices = append(p.Notices, item.Name+" needs its own connection at the destination.")
+				}
+			}
+		}
 	}
 	if _, account, ok := continueOnlineGoogleAccount(user, p.macRoot); ok {
 		p.option(transferApps, "google", account.ID, "Google Apps", "Personal · Current permissions")
@@ -127,6 +157,7 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 		p.Notices = append(p.Notices, "Could not check installed plugins.")
 	}
 	if api.projectActions == nil {
+		p.Notices = append(p.Notices, "Schedules could not be checked and stay on this Mac.")
 		return
 	}
 	jobs, err := api.destinationChatJobs(ctx, user, p.macProject, p.sourceKey)
@@ -198,11 +229,13 @@ func (p *continueOnlinePlan) checkLinkedTeam(ctx context.Context, user string) b
 	if team.ID == "" {
 		return true
 	}
+	if !p.install(ctx, user, transferInstall{Team: &team, Probe: true}) {
+		return false
+	}
 	if err := linkMachineBack(ctx, user, p.conn, p.macProject, p.macRoot, p.ProjectID); err != nil {
 		return false
 	}
-	var out struct{ Verified bool }
-	return crewTeamRemoteJSON(ctx, user, p.conn, http.MethodPost, "/api/agent-destinations/"+url.PathEscape(p.ProjectID)+"/setup", transferInstall{Team: &team}, &out) == nil && out.Verified
+	return p.install(ctx, user, transferInstall{Team: &team})
 }
 
 func (p *continueOnlinePlan) install(ctx context.Context, user string, in transferInstall) bool {
@@ -303,9 +336,9 @@ func (api *StreamingAPI) finishContinuationReview(ctx context.Context, user, ses
 		if row.kind != "timer" || !row.Selected {
 			continue
 		}
-		line, step := row.Label+" stays on this Mac until setup is ready.", "failed"
+		line, step := row.Label+" stayed on this Mac. Check setup before moving it.", "failed"
 		if state == "ready" {
-			_, err := api.moveChatTimer(ctx, user, session, source, chat, row.ref)
+			_, err := api.moveChatTimer(ctx, user, session, source, chat, row.ref, p)
 			if err != nil {
 				line = row.Label + ": " + err.Error()
 			} else {

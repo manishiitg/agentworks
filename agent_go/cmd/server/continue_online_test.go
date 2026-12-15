@@ -347,3 +347,34 @@ func TestHandoffAnswerBoundToDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// PLAT-746-2473: a new or unchecked key must not sneak in via a second
+// source, and a timer requires its own current, explicit approval.
+func TestContinueReviewKeepsExclusionsAndRequiresTimerOptIn(t *testing.T) {
+	p := &continueOnlinePlan{}
+	timer := p.option(transferSchedules, "timer", "job", "Morning", "")
+	if timer.Selected || p.shouldAutoStart() {
+		t.Fatal("schedule must wait for review and start unchecked")
+	}
+	req := CreateScheduleRequest{Name: "Morning", CronExpression: "30 10 * * *", Timezone: "Asia/Kolkata"}
+	timer.signature = timerSignature(req, true)
+	keep := p.option(transferSecrets, "key", "KEEP", "KEEP", "")
+	drop := p.option(transferSecrets, "key", "DROP", "DROP", "")
+	if p.chooseReview(map[string]bool{timer.ID: true, keep.ID: true, "old": false}) || timer.Selected {
+		t.Fatal("accepted stale choices")
+	}
+	if !p.chooseReview(map[string]bool{timer.ID: true, keep.ID: true, drop.ID: false}) || !p.wants("timer", "job") {
+		t.Fatal("reviewed choices were lost")
+	}
+	got := p.reviewedKeys([]onlineKeyItem{{name: "KEEP"}, {name: "DROP"}, {name: "NEW"}}, []onlineKeyItem{{name: "DROP", value: "fixture"}})
+	if len(got) != 1 || got[0].name != "KEEP" {
+		t.Fatal("unreviewed key would move")
+	}
+	if p.checkTimer("job", req, true) != nil || p.checkTimer("job", req, false) == nil {
+		t.Fatal("missed paused state change")
+	}
+	req.Timezone = "UTC"
+	if p.checkTimer("job", req, true) == nil {
+		t.Fatal("missed schedule time change")
+	}
+}

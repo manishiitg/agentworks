@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gorilla/mux"
@@ -15,15 +16,17 @@ import (
 // Online Vault imports use their existing endpoints. A dev box is a personal
 // installation: only its signed-in owner can add to its own Vault.
 type transferInstall struct {
-	Team      *linkedMachineTeam `json:"team,omitempty"`
-	Pin       *portablePluginPin `json:"plugin,omitempty"`
-	Scope     string             `json:"scope,omitempty"`
-	Key       string             `json:"key,omitempty"`
-	Value     string             `json:"value,omitempty"`
-	App       *vaultMoveRequest  `json:"app,omitempty"`
-	Home      string             `json:"home,omitempty"`
-	Person    string             `json:"person,omitempty"`
-	Connector string             `json:"connector,omitempty"`
+	Probe       bool               `json:"probe,omitempty"`
+	Team        *linkedMachineTeam `json:"team,omitempty"`
+	Pin         *portablePluginPin `json:"plugin,omitempty"`
+	Scope       string             `json:"scope,omitempty"`
+	Key         string             `json:"key,omitempty"`
+	Value       string             `json:"value,omitempty"`
+	App         *vaultMoveRequest  `json:"app,omitempty"`
+	Home        string             `json:"home,omitempty"`
+	Person      string             `json:"person,omitempty"`
+	ExistingKey string             `json:"existing_key,omitempty"`
+	Connector   string             `json:"connector,omitempty"`
 }
 
 func (api *StreamingAPI) handleTransferInstall(w http.ResponseWriter, r *http.Request) {
@@ -82,10 +85,21 @@ func (api *StreamingAPI) handleTransferInstall(w http.ResponseWriter, r *http.Re
 		return
 	case in.Team != nil:
 		kind = "team"
+		if in.Probe {
+			links, err := readSavedLinkedMachineProjects(ctx, root)
+			ok = err == nil && in.Team.ID != "" && in.Team.Server != ""
+			for _, link := range links {
+				if link.Side == linkedMachineSideDevice && link.Team != nil && link.Team.ID != "" && (link.Team.ID != in.Team.ID || !strings.EqualFold(strings.TrimRight(link.Team.Server, "/"), strings.TrimRight(in.Team.Server, "/"))) {
+					ok = false
+				}
+			}
+			break
+		}
 		id, conn, err := machineProjectTeam(ctx, user, project, root)
 		if err == nil && id != "" && id == in.Team.ID && strings.EqualFold(strings.TrimRight(conn.Server, "/"), strings.TrimRight(in.Team.Server, "/")) {
-			_, err = fetchDesktopTeamStatusRemote(ctx, user, conn, id)
-			ok = err == nil
+			var t crewTeam
+			err = crewTeamRemoteJSON(ctx, user, conn, http.MethodGet, "/api/crew-teams/"+url.PathEscape(id), nil, &t)
+			ok = err == nil && t.ProjectID == id && t.member(conn.User.ID)
 		}
 	case in.Key != "":
 		kind = "key"
@@ -94,7 +108,10 @@ func (api *StreamingAPI) handleTransferInstall(w http.ResponseWriter, r *http.Re
 		kind = "personal_app"
 		home, found := homeVaultServer(ctx, user)
 		ok = found && in.Person != "" && home.User.ID == in.Person && strings.EqualFold(strings.TrimRight(home.Server, "/"), strings.TrimRight(in.Home, "/"))
-		if ok && in.Connector != "" {
+		if ok && in.ExistingKey != "" {
+			forgetMyComputersVault(user)
+			ok = api.useHomeKey(ctx, user, root, in.ExistingKey)
+		} else if ok && in.Connector != "" {
 			forgetMyComputersVault(user)
 			ok = vaultConnectionID.MatchString(in.Connector) && api.selectVaultServer(ctx, user, root, serverVaultName(home.ID, in.Connector), true) == nil
 		}
@@ -192,4 +209,20 @@ func (api *StreamingAPI) machineApp(ctx context.Context, user string, p *continu
 	_, answer := api.moveVaultAppToServer(ctx, user, home, app.vaultID)
 	in.Connector, _ = answer["server_id"].(string)
 	return answer["moved"] == true && in.Connector != "" && p.install(ctx, user, in)
+}
+
+func (api *StreamingAPI) useHomeKey(ctx context.Context, user, root, name string) bool {
+	inv, err := api.projectVaultInventory(ctx, user, root)
+	if err != nil {
+		return false
+	}
+	for _, g := range inv.Vaults {
+		for _, item := range g.Items {
+			if item.Kind == "shared_secret" && item.Location == "server" && item.Everywhere && item.Name == name {
+				_, err := api.selectProjectVaultItem(ctx, user, root, item.Kind, item.ID, true)
+				return err == nil
+			}
+		}
+	}
+	return false
 }
