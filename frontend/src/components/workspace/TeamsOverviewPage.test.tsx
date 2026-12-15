@@ -71,6 +71,8 @@ it('shows people count, waiting-on-a-person badge, Open action, and hides standa
   expect(host.textContent).toContain('2 people')
   expect(host.textContent).toContain('2 working')
   expect(host.textContent).toContain('2 waiting on a person')
+  // A view of the team, not an agentic page (owner, #8127): no Catch up on the board.
+  expect(host.textContent).not.toContain('Catch')
 
   const openBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Open')!
   expect(openBtn).toBeTruthy()

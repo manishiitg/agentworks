@@ -31,6 +31,8 @@ const TeamsOverviewPage = lazy(() => import('../../../components/workspace/Teams
 export default function CompanyPage() {
   const tab = useCompanyPageStore(state => state.tab)
   const show = useCompanyPageStore(state => state.show)
+  const teamsView = useCompanyPageStore(state => state.teamsView)
+  const setTeamsView = useCompanyPageStore(state => state.setTeamsView)
   const close = useCompanyPageStore(state => state.setOpen)
   const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowed = useAuthStore(state => state.user?.allowed_products)
@@ -81,7 +83,16 @@ export default function CompanyPage() {
         </div>
         <CompanyKeysPanel />
       </div>}
-      {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col overflow-y-auto"><CompanyTeamsSection /><Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense></div>}
+      {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col">
+        <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-3 sm:px-6">
+          <span role="radiogroup" aria-label="Teams view" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
+            {([['teams', 'Teams'], ['overview', 'Overview']] as const).map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={teamsView === id} onClick={() => setTeamsView(id)} className={`rounded px-2.5 py-1 ${teamsView === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>{label}</button>)}
+          </span>
+        </div>
+        {teamsView === 'teams'
+          ? <div className="min-h-0 flex-1 overflow-y-auto"><CompanyTeamsSection /></div>
+          : <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
+      </div>}
       {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
       {current === 'signin' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CompanyAppsPanel /></div>}
       {current === 'costs' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CostsOverview /></div></Suspense>}

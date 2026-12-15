@@ -1,7 +1,5 @@
-import { ownWritableTabs } from '../../utils/agentPurposeDraft'
-import { CatchUpSheet } from '../../products/work/CatchUpSheet'
 import { useState } from 'react'
-import { Sparkles, Users } from 'lucide-react'
+import { Users } from 'lucide-react'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { CodingCliIcon, UsedAppChips } from '../chat/CodingCliIcon'
@@ -14,7 +12,8 @@ import { WorkContextChip } from '../../products/work/WorkContextChip'
 import { OverlapChip } from '../../products/work/OverlapChip'
 
 // The Teams overview (owner, 25 Nov, mockup "Teams overview page"): every Team and person on every connected server
-// on one page, opened from the Team menu's "Open overview". The server words every line, count and status.
+// on one page, opened from the Team menu's "Open overview". The server words every line, count and status. It is a view
+// of the team, not an agentic page (owner, 15 Dec, #8127): no Catch up here.
 type Card = { key: string; source: MonitorSource; crewId: string; live: TeamLiveView; networkId: string }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -46,7 +45,7 @@ function Quiet({ label, names }: { label: string; names: { key: string; name: st
   </details>
 }
 
-function TeamCard({ c, period, onCatchUp }: { c: Card; period: 'day' | 'week'; onCatchUp: (teamName: string) => void }) {
+function TeamCard({ c, period }: { c: Card; period: 'day' | 'week' }) {
   const [open, setOpen] = useState(false)
   const o = c.live.overview, work = c.live.work
   const target = { project: c.live.project_id || c.crewId, connection: c.live.connection || c.source.connectionId }
@@ -64,18 +63,15 @@ function TeamCard({ c, period, onCatchUp }: { c: Card; period: 'day' | 'week'; o
     {o && !o.now.length && o.last && <p className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs"><Face name={o.last.person} /><span className="shrink-0 font-medium">{o.last.person}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{o.last.line}</span><span className="shrink-0 text-[11px] text-muted-foreground">{short(o.last.at)}</span></p>}
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
       <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="text-xs text-emerald-700 dark:text-emerald-400">{o?.now_more ? `+${o.now_more} more working · ` : ''}{open ? 'Hide details' : 'Details ›'}</button>
-      <div className="flex items-center gap-1.5">
-        <button type="button" onClick={() => onCatchUp(c.live.name || 'Team')} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary" /><span>Catch me up</span></button>
-        <button type="button" onClick={() => openCrewTeam(c.source.connectionId, c.crewId)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted">Open</button>
-      </div>
+      <button type="button" onClick={() => openCrewTeam(c.source.connectionId, c.crewId)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted">Open</button>
     </div>
     {open && <TeamOverviewDetails target={target} period={period} />}
   </div>
 }
 
-function PersonCard({ p, multi, onCatchUp }: { p: TeamOverviewPerson; multi: boolean; onCatchUp?: () => void }) {
+function PersonCard({ p, multi }: { p: TeamOverviewPerson; multi: boolean }) {
   return <div className={card}>
-    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.working > 0} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}{multi && p.network ? <span className="font-normal text-muted-foreground"> · {p.network}</span> : null}</span><Status working={p.working ? 'working' : undefined} quiet={p.last ? timeAgo(p.last.at) : undefined} />{onCatchUp && <button type="button" onClick={onCatchUp} title={`Catch me up on ${p.person}'s work`} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-2.5 w-2.5 text-primary" /><span>Catch up</span></button>}</div>
+    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.working > 0} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}{multi && p.network ? <span className="font-normal text-muted-foreground"> · {p.network}</span> : null}</span><Status working={p.working ? 'working' : undefined} quiet={p.last ? timeAgo(p.last.at) : undefined} /></div>
     {(p.done || p.teams.length > 0) && <p className={`ml-6 ${sub}`}>{[p.done, p.teams.join(', ')].filter(Boolean).join(' · ')}</p>}
     {p.now.map((n, i) => <p key={i} className={`ml-6 mt-0.5 flex min-w-0 items-center gap-1.5 ${sub}`}><span className="min-w-0 truncate">{`${n.agent}${n.title ? ` — “${n.title}”` : ''}${n.team ? ` · ${n.team}` : ''}`}</span>{n.work_context && <WorkContextChip workContext={n.work_context} compact />}{!!n.overlaps?.length && <OverlapChip overlaps={n.overlaps} compact />}</p>)}
   </div>
@@ -103,8 +99,6 @@ function CompanyCard({ p, connection }: { p: AdminPerson; connection: string }) 
 export default function TeamsOverviewPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [period, setPeriod] = useState<'day' | 'week'>('day')
   const [view, setView] = useState<'team' | 'person' | 'company'>('team')
-  // Catch up asks a few things, then sends to the person's own agent (#7405): from a Team card, a person or all Teams.
-  const [catchUp, setCatchUp] = useState<{ teams?: string[]; users?: string[] } | null>(null)
   const { sources, notice, people, summary, loading } = useTeamCrews(period, view === 'company')
   const [showInHeader, setShowInHeader] = useTeamMonitorInHeader()
   const seen = new Set<string>()
@@ -127,27 +121,14 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
   const company = sources.filter(s => s.company?.length)
   const hasCompany = sources.some(s => s.hasCompany || s.company?.length)
   const [lead, ...rest] = summary.split(' · ')
-  // The Team project Catch up delivers into (#7405 live check): the card it opened from, else the newest Team project where
-  // the person has their own agents, so the agent list is that project's and "a new private chat" is offered.
-  const catchUpCard = (team?: string) => cards.find(c => (!team || c.live.name === team) && ownWritableTabs(c.crewId).length > 0)
-  const catchUpTeams = [...new Map(cards.map(c => [c.live.name || 'Team', { name: c.live.name || 'Team', people: c.live.people || [] }])).values()]
-  const catchUpForPerson = (p: TeamOverviewPerson): (() => void) | undefined => {
-    const match = cards.find(c =>
-      (c.live.people || []).some(member => member.user_id === p.user_id) ||
-      p.teams.includes(c.live.name || '')
-    )
-    if (!match) return undefined
-    return () => setCatchUp({ teams: [match.live.name || 'Team'], users: [p.user_id] })
-  }
   return <section aria-label="Teams overview" className="flex h-full min-h-0 flex-col bg-background">
     {!embedded && <WorkspacePageHeader page="teams" title="Teams overview" icon={Users} showBack />}
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary ? <>{lead.includes('working') ? <b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b> : lead}{rest.map(part => ` · ${part}`).join('')}</> : loading ? 'Loading Teams…' : 'Nothing happening in your Teams.'}</p>
-          {cards.length > 0 && <button type="button" onClick={() => setCatchUp({})} title="Ask your agent to catch you up across your Teams" className="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted">Catch up</button>}
           <Segmented label="Period" value={period} onChange={setPeriod} options={[['day', 'Today'], ['week', 'This week']]} />
-          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(hasCompany ? [['company', 'Organization'] as ['company', string]] : [])]} />
+          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By project'], ['person', 'By person'], ...(hasCompany ? [['company', 'Organization'] as ['company', string]] : [])]} />
           <button
             type="button"
             aria-pressed={showInHeader}
@@ -167,17 +148,16 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
             const group = cards.filter(c => c.networkId === id), quiet = group.filter(isQuiet)
             return <div key={id}>
               {multi && <h2 className={section}>{group[0].source.network || 'This server'}</h2>}
-              <div className={grid}>{group.filter(c => !isQuiet(c)).map(c => <TeamCard key={`${c.key}:${period}`} c={c} period={period} onCatchUp={teamName => setCatchUp({ teams: [teamName] })} />)}</div>
+              <div className={grid}>{group.filter(c => !isQuiet(c)).map(c => <TeamCard key={`${c.key}:${period}`} c={c} period={period} />)}</div>
               <Quiet label={`${quiet.length} quiet ${quiet.length === 1 ? 'Team' : 'Teams'}`} names={quiet.map(c => ({ key: c.key, name: `${c.live.name || 'Team'}${c.live.work?.last_worked_label ? ` · ${c.live.work.last_worked_label.replace(/ ago$/, '')}` : ''}`, open: () => openCrewTeam(c.source.connectionId, c.crewId) }))} />
             </div>
           }) : <>
-            {busy.length > 0 && <><h2 className={section}>Working now</h2><div className={grid}>{busy.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} onCatchUp={catchUpForPerson(p)} />)}</div></>}
-            {earlier.length > 0 && <><h2 className={section}>Earlier</h2><div className={grid}>{earlier.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} onCatchUp={catchUpForPerson(p)} />)}</div></>}
+            {busy.length > 0 && <><h2 className={section}>Working now</h2><div className={grid}>{busy.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} />)}</div></>}
+            {earlier.length > 0 && <><h2 className={section}>Earlier</h2><div className={grid}>{earlier.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} />)}</div></>}
             <Quiet label={`${quietPeople.length} ${quietPeople.length === 1 ? 'person' : 'people'} quiet ${period === 'week' ? 'this week' : 'today'}`} names={quietPeople.map(p => ({ key: `${p.network || ''}:${p.user_id}`, name: p.person }))} />
           </>}
         </div>
       </div>
     </div>
-    {catchUp && <CatchUpSheet teams={catchUpTeams} projectId={catchUpCard(catchUp.teams?.[0])?.crewId} initialKind={catchUp.teams || catchUp.users ? 'others' : 'me'} initialTeams={catchUp.users ? undefined : catchUp.teams} initialPeople={catchUp.users} onClose={() => setCatchUp(null)} />}
   </section>
 }

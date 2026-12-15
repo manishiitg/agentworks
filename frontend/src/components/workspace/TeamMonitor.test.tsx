@@ -52,8 +52,8 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
   expect(f.openTeam).toHaveBeenLastCalledWith('crew','','team','agents')
   await act(async()=>host.querySelector('button')!.click())
   await act(async()=>button('Open overview').click())
-  // Open overview routes directly into Company › Teams (owner, 6 Dec).
-  expect(f.companyShow).toHaveBeenLastCalledWith('teams')
+  // Open overview routes directly into Organization › Teams, on its Overview (owner, 6 Dec; #8127).
+  expect(f.companyShow).toHaveBeenLastCalledWith('teams', 'overview')
   await act(async()=>host.querySelector('button')!.click())
   await act(async()=>panel().querySelector<HTMLButtonElement>('[aria-label="Show Colleague\'s agents"]')!.click())
   expect(panel().querySelectorAll('[role="menuitem"]')).toHaveLength(2)

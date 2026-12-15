@@ -37,16 +37,14 @@ export function Word({ id, open, setOpen, label, options, value, onPick, footer 
 /** Catch up (owner, 12 Dec, #7405): two kinds, For me and What others did, asked as one sentence with tappable words.
  * It sends one request to the person's own agent, once or on a schedule the agent sets up, and the agent answers in
  * its chat. The person's own shortcuts (a name and the prompt for what they want back) are saved on the server. */
-export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, here, initialKind = 'me', initialTeams, initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
+export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, here, initialKind = 'me', initialPeople, projectId, isShared, sharedWith, onTeamSent, onClose }: {
   inline?: boolean
   currentTeam?: ActivityTeam
   teamPicker?: (selected: ActivityTeam[], change: (rows: ActivityTeam[]) => void) => ReactNode
   teams: CatchUpTeam[]
-  /** The Team Catch up opened from; without one (Teams overview), For me starts on all Teams. */
+  /** The Team Catch up opened from; without one, For me starts on all Teams. */
   here?: string
   initialKind?: CatchUpKind
-  /** What others did: a Team picked at first. */
-  initialTeams?: string[]
   /** What others did: a person (user ID) picked at first. */
   initialPeople?: string[]
   /** The project whose agents can receive it; without one, the person's own agents anywhere. */
@@ -68,7 +66,7 @@ export function CatchUpSheet({ inline = false, currentTeam, teamPicker, teams, h
   const [button, setButton] = useState(kept[initialKind].button || '')
   const [scope, setScope] = useState(here || ALL) // For me: a Team name or all
   // What others did: one person ("p:<id>") or one Team ("t:<name>").
-  const [who, setWho] = useState(initialPeople?.[0] ? `p:${initialPeople[0]}` : initialTeams?.[0] ? `t:${initialTeams[0]}` : inline && here ? `t:${here}` : '')
+  const [who, setWho] = useState(initialPeople?.[0] ? `p:${initialPeople[0]}` : inline && here ? `t:${here}` : '')
   const [selectedTeams, setSelectedTeams] = useState<ActivityTeam[]>(currentTeam ? [currentTeam] : [])
   const [extra, setExtra] = useState('')
   const [repeat, setRepeat] = useState<string | null>(null) // null: once now; text: when, in the person's words
