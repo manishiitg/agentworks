@@ -1081,6 +1081,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (conversation.conversation_key !== key || !conversation.session_id || conversation.can_write === false) {
         throw new Error('Could not start a new thread in this project.')
       }
+      // The model picked on New: the new chat starts on it, before its first message.
+      const picked = fresh ? request?.runsOn : undefined
+      if (picked) await agentApi.setAgentProfileChatModel(profileId, projectId, { conversation_key: key, engine: picked.provider, model_id: picked.modelId, reasoning_effort: picked.reasoningEffort, connection_id: picked.connectionId }, remoteProjectConnection(projectId))
       const createdChat = { conversation_key: key, conversation_id: conversation.conversation_id, session_id: conversation.session_id, name, can_write: true, pinned: true }
       if (profileId === 'work') publishProjectChatCreated({
         identity, projectId, connectionId: projectSession.connectionId || remoteProjectConnection(projectId) || getRawActiveWorkspaceId(), chat: createdChat,
@@ -1545,7 +1548,7 @@ function WorkTopBarControl({
 }
 
 /** What a project's start page asked its tabs to do. */
-type ProjectStartRequest = { projectId: string; destination?: string; firstMessage?: string; kind: 'start' | 'importChat' | 'importMcp' | 'skills' }
+type ProjectStartRequest = { projectId: string; destination?: string; firstMessage?: string; kind: 'start' | 'importChat' | 'importMcp' | 'skills'; /** The model picked on New for this new chat (owner, 15 Dec). */ runsOn?: RunsOnSelection }
 
 function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const { sessions, selected, select, create, remove, updateNativeAgentTools, updateDeveloperTools, updateSelections, updateIdentity, refresh, loading: sessionsLoading, remoteLoading, error: sessionsError } = useWorkSessions(product)
@@ -2717,9 +2720,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               <div className="min-h-0 flex-1">
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers} projects={startProjects}
-                  onThread={(text, project) => {
+                  onThread={(text, project, runsOn) => {
                     setCreateError(null)
-                    setProjectRequest({ projectId: project.id, kind: 'start', firstMessage: text, destination: project.connection || getRawActiveWorkspaceId() })
+                    setProjectRequest({ projectId: project.id, kind: 'start', firstMessage: text, destination: project.connection || getRawActiveWorkspaceId(), runsOn })
                     setCreateOpen(false)
                     openProjectInPlace(project.connection || getRawActiveWorkspaceId(), { surface: 'work', id: project.id }, 'new_thread')
                   }}
