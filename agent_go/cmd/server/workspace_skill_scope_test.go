@@ -52,12 +52,14 @@ func TestWorkspaceSkillRouteRequiresAnAuthorizedScope(t *testing.T) {
 			t.Fatalf("scope %q: %d %s", tc.scope, rec.Code, rec.Body.String())
 		}
 	}
-	req := httptest.NewRequest("DELETE", "/api/skills/demo?workspace_path=Chats/Code/projects/mine", nil)
+	// Every account is a member who owns their own projects (two account roles);
+	// what stays refused is changing someone else's project's skills.
+	req := httptest.NewRequest("DELETE", "/api/skills/demo?workspace_path="+url.QueryEscape("_users/bob/Chats/Code/projects/mine"), nil)
 	req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "viewer", Username: "viewer"}))
 	rec := httptest.NewRecorder()
-	workspaceSkillRoute(true, func(http.ResponseWriter, *http.Request) { t.Fatal("viewer reached mutation handler") })(rec, req)
+	workspaceSkillRoute(true, func(http.ResponseWriter, *http.Request) { t.Fatal("another person reached the mutation handler") })(rec, req)
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer mutation: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("cross-person mutation: %d %s", rec.Code, rec.Body.String())
 	}
 
 }

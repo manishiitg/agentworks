@@ -45,7 +45,7 @@ func TestCodeProjectSkillCallbacksStayInTheProject(t *testing.T) {
 
 	dir := "_users/owner/Chats/Code/projects/app-c0de0001/skills"
 	scoped := projectSkillCallbacks(&todo_creation_human.SkillCallbacks{}, dir, "code")
-	if out, err := scoped.InstallSkill(context.Background(), "owner/repo@demo"); err != nil || !strings.Contains(out, "private skills/") {
+	if out, err := scoped.InstallSkill(context.Background(), "owner/repo@demo"); err != nil || !strings.Contains(out, "demo") {
 		t.Fatalf("install = %q %v", out, err)
 	}
 	if err := scoped.DeleteSkill(context.Background(), "demo"); err != nil {

@@ -199,8 +199,13 @@ func TestExternalCrewMemorySkillsAndCommandsFollowRoles(t *testing.T) {
 			"action": "write", "crew_id": "team", "path": path, "content": content, "request_id": path,
 		}})
 		requireRemoteSuccess(t, result, "write "+path)
-		if got := f.read(t, externalCommandCrewRoot+"/"+path); got != content {
-			t.Fatalf("%s = %q, want %q", path, got, content)
+		want := content
+		if strings.HasSuffix(path, "SKILL.md") {
+			// A new skill is saved as not user-invocable until someone asks for a command.
+			want = "---\nuser-invocable: false\n" + strings.TrimPrefix(content, "---\n")
+		}
+		if got := f.read(t, externalCommandCrewRoot+"/"+path); got != want {
+			t.Fatalf("%s = %q, want %q", path, got, want)
 		}
 	}
 	// Token consent never grants ownership or overrides a live account role.
