@@ -228,6 +228,8 @@ export interface ProviderAccountView {
   availability_editable?: boolean;
   base_url?: string;
   can_manage: boolean;
+  claude_ai_link_eligible?: boolean;
+  claude_ai_link_reason?: string;
   configured?: boolean;
   default_allowed_models?: string[];
   display_name: string;

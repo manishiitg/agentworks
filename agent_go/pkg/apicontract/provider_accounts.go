@@ -292,6 +292,8 @@ type ProviderAccountView struct {
 	LastWorkedAt         *time.Time                 `json:"last_worked_at,omitempty"`
 	AccentColorDefault   bool                       `json:"accent_color_default,omitempty"`
 	DuplicateOf          string                     `json:"duplicate_of,omitempty"`
+	ClaudeAILinkEligible bool                       `json:"claude_ai_link_eligible,omitempty"`
+	ClaudeAILinkReason   string                     `json:"claude_ai_link_reason,omitempty"`
 }
 
 // ProviderAccountStatus is the response of GET /api/provider-connections/{id}/status.
