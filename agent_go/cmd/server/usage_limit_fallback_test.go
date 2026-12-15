@@ -239,6 +239,17 @@ func TestUsageLimitFallbackFilteringAndSwitchAndContinue(t *testing.T) {
 	if err != nil || updated.ConnectionID != readySame.ID {
 		t.Fatalf("expected chat account updated to %s, got %+v err=%v", readySame.ID, updated, err)
 	}
+	gotEvents := f.api.eventStore.GetEvents(chat.SessionID, storeevents.GetEventsOptions{})
+	sawModelChanged := false
+	for _, ev := range gotEvents.Events {
+		if ev.Type == "chat_model_changed" {
+			sawModelChanged = true
+			break
+		}
+	}
+	if !sawModelChanged {
+		t.Fatalf("expected chat_model_changed event emitted on switch_and_continue, got %+v", gotEvents.Events)
+	}
 	turns, err := f.api.readConversationTurnQueue(ctx, "owner")
 	if err != nil {
 		t.Fatal(err)

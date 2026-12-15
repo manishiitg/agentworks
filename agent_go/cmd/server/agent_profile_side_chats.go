@@ -590,6 +590,7 @@ func (api *StreamingAPI) handleAgentProfileChatModels(w http.ResponseWriter, r *
 	store := defaultProductConversationRegistryStore()
 	var changedKey string
 	var beforeIdentity ProductAgentIdentity
+	beforeProjectConfig := slot.binding.ProjectLLMConfig
 	if r.Method == http.MethodPost {
 		key := strings.TrimSpace(input.ConversationKey)
 		if key != projectID && !strings.HasPrefix(key, projectID+codeChatSideMarker) {
@@ -683,10 +684,17 @@ func (api *StreamingAPI) handleAgentProfileChatModels(w http.ResponseWriter, r *
 		}
 		row.DisplayLabel = chatModelDisplayLabel(slot.profile.Runtime, row.Engine, row.ModelID)
 		if changedKey == chat.ConversationKey && tab.OwnerID == userID && api.eventStore != nil {
-			before, beforeErr := effectiveProfileChatModel(slot.profile, slot.binding, chat, beforeIdentity)
-			if beforeErr == nil && (before.Provider != row.Provider || before.ModelID != row.ModelID || before.ReasoningEffort != row.ReasoningEffort) {
+			beforeBinding := slot.binding
+			beforeBinding.ProjectLLMConfig = beforeProjectConfig
+			before, beforeErr := effectiveProfileChatModel(slot.profile, beforeBinding, chat, beforeIdentity)
+			beforeConn := canonicalProviderConnectionID(before.Provider, before.ConnectionID)
+			afterConn := canonicalProviderConnectionID(row.Provider, row.ConnectionID)
+			if beforeErr == nil && (before.Provider != row.Provider || before.ModelID != row.ModelID || before.ReasoningEffort != row.ReasoningEffort || beforeConn != afterConn) {
 				previousLabel := chatModelDisplayLabel(slot.profile.Runtime, before.Engine, before.ModelID)
 				fields := map[string]interface{}{"previous_model": previousLabel, "model": row.DisplayLabel, "previous_effort": before.ReasoningEffort, "effort": row.ReasoningEffort}
+				if beforeConn != afterConn {
+					fields["account_changed"] = true
+				}
 				now := time.Now()
 				event := unifiedevents.NewAgentEvent(storeevents.NewGenericEventData("chat_model_changed", fields))
 				event.SessionID = chat.SessionID

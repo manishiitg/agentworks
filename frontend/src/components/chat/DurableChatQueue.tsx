@@ -1,13 +1,14 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
-import { useChatStore } from '../../stores/useChatStore'
+import { chatModelChangedEvent, useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { clientMessageEventId, isProvisionalUserMessage, pendingQueuedProvisionals, userMessageMetadata } from '../../utils/clientMessageIdentity'
-import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
+import { useQueuedMessageControlsStore, type SwitchAndContinueOptions } from '../../stores/useQueuedMessageControlsStore'
 import { chatContextChangedEvent, chatSendMessageEvent } from '../../products/work/ChatContextItems'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
 import { composerTextFromSentMessage } from '../../utils/chatMessageContent'
+import type { AgentProfileEffectiveChatModel } from '../../services/api-types'
 import type { PendingQueuedMessage, UsageLimitFallbackAccount } from '../../../shared/session/types'
 
 export interface DurableChatQueueHandle { recallLatest: () => boolean }
@@ -67,6 +68,16 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
     },
     refetchOnWindowFocus: true,
   })
+  // Refresh the server queue when a running turn ends so a newly armed usage-limit
+  // continuation appears immediately instead of staying on the pre-failure poll (#8272).
+  const prevBusyRef = useRef(busy)
+  useEffect(() => {
+    const wasBusy = prevBusyRef.current
+    prevBusyRef.current = busy
+    if (wasBusy && !busy && owns()) {
+      void client.invalidateQueries({ queryKey: key })
+    }
+  }, [busy, owns, client, key])
   useEffect(() => {
     if (!query.data || !owns()) return
     // Server deliveries have no sending browser to create their pending card.
@@ -163,31 +174,82 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
       loadFallbacks: async () => {
         if (!owns()) return undefined
         const next = await agentApi.getChatQueueState(sessionId, { fallbacks: true })
-        return owns() ? next.usage_limit_recovery : undefined
+        if (!owns()) return undefined
+        // Seed the shared queue cache with the fresh response so a newly armed
+        // scheduled recovery updates controls.recovery and resumes polling (#8272).
+        client.setQueryData(key, next)
+        return next.usage_limit_recovery
       },
       loadCapacityChoices: async () => (await agentApi.getChatQueueState(sessionId, { fallbacks: true, reason: 'model_capacity' })).usage_limit_recovery ?? { state: 'unavailable', can_cancel: false },
-      switchAndContinue: async (account: UsageLimitFallbackAccount, reason?: 'model_capacity') => {
+      switchAndContinue: async (account: UsageLimitFallbackAccount, reasonOrOptions?: 'model_capacity' | SwitchAndContinueOptions) => {
         if (switchingRecoveryRef.current || !owns()) return
         switchingRecoveryRef.current = true
         try {
+          const opts: SwitchAndContinueOptions = typeof reasonOrOptions === 'string'
+            ? { reason: reasonOrOptions }
+            : (reasonOrOptions ?? {})
           const meta = useChatStore.getState().getTab(tabId)?.metadata
           const profileId = meta?.agentProfileId || ''
-          const projectId = meta?.agentProfileProjectId || ''
+          const projectId = meta?.agentProfileOnlineProject?.id || meta?.agentProfileProjectId || ''
+          const conversationKey = meta?.agentProfileConversationKey || (meta?.agentProfileIsDefaultAgent ? projectId : '')
+          const chosenModelId = opts.modelId || account.model_id || ''
+          const chosenEffort = opts.reasoningEffort !== undefined
+            ? opts.reasoningEffort
+            : (account.same_provider ? (meta?.agentProfileReasoningEffort || '') : '')
+          const switchLabel = opts.modelLabel && !account.display_name.includes(opts.modelLabel)
+            ? `${account.display_name} · ${opts.modelLabel}`
+            : account.display_name
           const result = await agentApi.setChatContext({
             session_id: sessionId,
             action: 'switch_and_continue',
             switch: {
               project_id: projectId,
               engine: account.engine,
-              model_id: account.model_id,
+              model_id: chosenModelId,
+              ...(chosenEffort ? { reasoning_effort: chosenEffort } : {}),
               connection_id: account.connection_id,
-              label: account.display_name,
-              ...(reason ? { reason } : {}),
+              label: switchLabel,
+              ...(opts.reason ? { reason: opts.reason } : {}),
             },
           })
           window.dispatchEvent(new CustomEvent(chatContextChangedEvent, { detail: result.context }))
           if (result.message) useChatStore.getState().addToast(result.message, 'success')
           if (profileId && projectId) {
+            if (conversationKey) {
+              client.setQueriesData<{ effective_chat_models?: AgentProfileEffectiveChatModel[] }>(
+                { queryKey: workChatModelsQueryKey(profileId, projectId) },
+                prev => {
+                  if (!prev || !Array.isArray(prev.effective_chat_models)) return prev
+                  return {
+                    ...prev,
+                    effective_chat_models: prev.effective_chat_models.map(item =>
+                      item.conversation_key !== conversationKey ? item : {
+                        ...item,
+                        engine: account.engine,
+                        provider: account.provider,
+                        model_id: chosenModelId || item.model_id,
+                        reasoning_effort: chosenEffort,
+                        connection_id: account.connection_id,
+                        display_label: opts.modelLabel || item.display_label,
+                        own_model: true,
+                        error: undefined,
+                      },
+                    ),
+                  }
+                },
+              )
+            }
+            useChatStore.getState().setTabMetadata(tabId, {
+              agentProfileEngine: account.engine,
+              ...(chosenModelId ? { agentProfileModelID: chosenModelId } : {}),
+              agentProfileReasoningEffort: chosenEffort || undefined,
+              agentProfileConnectionID: account.connection_id,
+              ...(opts.modelLabel ? { agentProfileChatModelLabel: opts.modelLabel } : {}),
+              agentProfileChatModelOverride: true,
+              agentProfileModelUnavailable: undefined,
+              agentProfileRuntimeDirty: Boolean(sessionId),
+            })
+            window.dispatchEvent(new CustomEvent(chatModelChangedEvent, { detail: { sessionId } }))
             await client.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
           }
           if (owns()) await client.invalidateQueries({ queryKey: key })

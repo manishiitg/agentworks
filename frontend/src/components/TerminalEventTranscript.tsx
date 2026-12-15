@@ -483,11 +483,13 @@ const TranscriptEvent: React.FC<{
   hideTimestamp?: boolean
   /** The person's latest message: its row shows the message's count against the limit for each message. */
   latestUser?: boolean
+  /** True when this failure is the latest unresolved turn failure (so recovery/fallback controls apply). */
+  latestFailure?: boolean
   /** Owning user message event ID for this assistant turn, enabling Fork from here on replies. */
   turnUserEventId?: string
   /** Owning user message save key for this assistant turn, enabling Save point on replies. */
   turnSavedKey?: string
-}> = ({ event, itemKey, setupMode, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, turnUserEventId, turnSavedKey }) => {
+}> = ({ event, itemKey, setupMode, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, latestFailure = true, turnUserEventId, turnSavedKey }) => {
   if (event.type === 'product_interaction') {
     const interaction = parseProductInteraction(event)
     return interaction && renderInteraction ? <>{renderInteraction(interaction, event)}</> : null
@@ -520,7 +522,7 @@ const TranscriptEvent: React.FC<{
   if (isCancelledTurnFailure(event)) return null
   const failureText = turnFailureText(event)
   if (failureText) {
-    return <TurnFailureMessage sessionId={event.session_id || ''} eventId={event.id} failure={normalizeProductChatFailure(failureText, failureHints(payload))} timestamp={timestamp} onRetry={onRetryLastMessage} />
+    return <TurnFailureMessage sessionId={event.session_id || ''} eventId={event.id} failure={normalizeProductChatFailure(failureText, failureHints(payload))} timestamp={timestamp} onRetry={onRetryLastMessage} latestFailure={latestFailure} />
   }
 
   const presentation = presentationActivity(event)
@@ -1156,7 +1158,7 @@ const AssistantTranscriptMessage: React.FC<{ event: PollingEvent; content: strin
 }
 
 
-const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure: ReturnType<typeof normalizeProductChatFailure>; timestamp: string; onRetry?: () => void | Promise<void> }> = ({ failure, timestamp, onRetry, sessionId, eventId }) => {
+const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure: ReturnType<typeof normalizeProductChatFailure>; timestamp: string; onRetry?: () => void | Promise<void>; latestFailure?: boolean }> = ({ failure, timestamp, onRetry, sessionId, eventId, latestFailure = true }) => {
   const [open, setOpen] = useState(false)
   const [retrying, setRetrying] = useState(false)
   // A cancel is something the person did, not a fault: one quiet line, not a full error card.
@@ -1196,8 +1198,8 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
             {failure.message && <span className="text-muted-foreground">{failure.message}</span>}
             {timestamp && <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">{timestamp}</span>}
           </div>
-          {failure.code === 'quota_exhausted' && <UsageLimitRecoveryNotice sessionId={sessionId} eventId={eventId} />}
-          {failure.code === 'model_capacity' && <CapacityHandoffNotice sessionId={sessionId} eventId={eventId} />}
+          {latestFailure && failure.code === 'quota_exhausted' && <UsageLimitRecoveryNotice sessionId={sessionId} eventId={eventId} />}
+          {latestFailure && failure.code === 'model_capacity' && <CapacityHandoffNotice sessionId={sessionId} eventId={eventId} />}
           {(failure.actionUrl || canRetry || failure.technicalDetails) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {canRetry && onRetry && (
@@ -2594,6 +2596,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             onResendMessage={onResendMessage}
             onFixVisual={onFixVisual}
             onRetryLastMessage={item === retryItem ? onRetryLastMessage : undefined}
+            latestFailure={item === retryItem}
             compactUserBottom={listData[index + 1]?.kind === 'tools' || listData[index + 1]?.kind === 'working'}
             inTurn={Boolean(slot?.agent)}
             renderInteraction={renderInteraction}

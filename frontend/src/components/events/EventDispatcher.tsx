@@ -466,8 +466,13 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
     const previous = typeof data.previous_model === 'string' ? data.previous_model : ''
     const effort = typeof data.effort === 'string' && data.effort ? ` · ${data.effort}` : ''
     const oldEffort = typeof data.previous_effort === 'string' && data.previous_effort ? ` · ${data.previous_effort}` : ''
+    const accountChanged = data.account_changed === true
     if (!model) return null
-    return <div role="status" data-testid={TID.MODEL_SWITCH_DIVIDER} data-from={previous} data-to={model} className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="flex-1 border-t border-border" /><span>Next reply: {previous && `${previous}${oldEffort} → `}{model}{effort}</span><span className="flex-1 border-t border-border" /></div>
+    const sameModelAndEffort = Boolean(previous && previous === model && oldEffort === effort)
+    const label = sameModelAndEffort && accountChanged
+      ? `Next reply: ${model}${effort} (account switched)`
+      : `Next reply: ${previous ? `${previous}${oldEffort} → ` : ''}${model}${effort}`
+    return <div role="status" data-testid={TID.MODEL_SWITCH_DIVIDER} data-from={previous} data-to={model} className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="flex-1 border-t border-border" /><span>{label}</span><span className="flex-1 border-t border-border" /></div>
   }
   if (event.type === 'context_compaction') {
     return <ContextCompactionEventDisplay event={event} />

@@ -304,6 +304,51 @@ it('offers one-click fallback account switching on limit hit and respects can_sw
       await act(async () => root3.unmount())
       useQueuedMessageControlsStore.getState().set('quota-poll', undefined)
     }
+
+    // #8272: when loadFallbacks returns a fresh 'scheduled' status while controls.recovery is still
+    // the stale pre-failure 'not_scheduled', show the countdown immediately instead of "No automatic
+    // continuation is scheduled.", and ask which model before switching to a different CLI.
+    const root4 = createRoot(host)
+    const crossCliCalls: Array<{ connectionId: string; modelId?: string; modelLabel?: string }> = []
+    try {
+      const loadFallbacks = async () => ({
+        state: 'scheduled' as const,
+        event_id: 'ev-4',
+        retry_at: new Date(Date.now() + 10 * 60000).toISOString(),
+        can_cancel: true,
+        can_switch: true,
+        fallback_accounts: [
+          { engine: 'agy-cli', provider: 'agy-cli', connection_id: 'agy-personal', model_id: 'gemini-4-neon-high', display_name: 'Antigravity CLI · personal', same_provider: false, quota_summary: '5h 2%' },
+        ],
+      })
+      await act(async () => {
+        useQueuedMessageControlsStore.getState().set('quota-cross-cli', {
+          ...base,
+          loadFallbacks,
+          switchAndContinue: async (account, opts) => {
+            const detail = typeof opts === 'object' ? opts : undefined
+            crossCliCalls.push({ connectionId: account.connection_id, modelId: detail?.modelId, modelLabel: detail?.modelLabel })
+          },
+          recovery: { state: 'not_scheduled', can_cancel: false },
+        })
+        root4.render(<UsageLimitRecoveryNotice sessionId="quota-cross-cli" eventId="ev-4" />)
+      })
+      expect(host.textContent).toContain('Continues automatically')
+      expect(host.textContent).not.toContain('No automatic continuation')
+      const continueBtn = host.querySelector<HTMLButtonElement>('[data-testid="limit-recovery-continue"]')
+      expect(continueBtn?.textContent).toContain('Continue on Antigravity CLI · personal')
+      await act(async () => continueBtn!.click())
+      // Cross-CLI switch asks for a model first instead of switching immediately.
+      expect(crossCliCalls).toEqual([])
+      expect(host.querySelector('[data-testid="limit-recovery-model-picker"]')).not.toBeNull()
+      const confirmBtn = host.querySelector<HTMLButtonElement>('[data-testid="limit-recovery-confirm"]')
+      await act(async () => confirmBtn!.click())
+      expect(crossCliCalls).toEqual([{ connectionId: 'agy-personal', modelId: 'gemini-4-neon-high', modelLabel: 'gemini-4-neon-high' }])
+      expect(host.textContent).toContain('Switched to Antigravity CLI · personal · gemini-4-neon-high')
+    } finally {
+      await act(async () => root4.unmount())
+      useQueuedMessageControlsStore.getState().set('quota-cross-cli', undefined)
+    }
   } finally {
     useQueuedMessageControlsStore.getState().set('quota-switch', undefined)
   }
