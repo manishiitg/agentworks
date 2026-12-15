@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -61,6 +62,10 @@ func (api *StreamingAPI) appDestination(ctx context.Context, user, source, pick,
 		e = view.resolve(source, pick, crewTeamNetworkName(conn), out, e)
 		if e == nil && pick != "" {
 			return conn, team, pick, nil
+		}
+		if e == nil && pick == "" {
+			// No pick yet: the picker shows the projects found, plus a new online project (#8041).
+			return zero, "", "", nil
 		}
 	} else if placement == "team" {
 		b, err := crewroot.ReadSync(source)
@@ -159,6 +164,12 @@ func (v appTeamDestinations) resolve(source, pick, network string, out *appPubli
 			label += " · " + p.ProjectID
 		}
 		out.Projects = append(out.Projects, appChoice{p.ProjectID, label})
+	}
+	out.Unavailable = v.Unavailable
+	if len(seen) == 0 && pick == "" && featureflags.On("app_groups") {
+		// Move online always offers a new online project, so no usable Team project is not a dead end (#8041).
+		log.Printf("[APP_GROUPS] event=destinations project=%q choices=0 unavailable=%d offer=new_project", source, v.Unavailable)
+		return nil
 	}
 	if len(seen) == 0 && v.Unavailable > 0 {
 		return &appDestinationFailure{reason: "no_eligible_destination", message: "No linked project is available for sharing. Ask the project owner to check the Team link and sharing settings."}

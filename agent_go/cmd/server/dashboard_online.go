@@ -38,6 +38,8 @@ type appPublishOptions struct {
 	Team    string            `json:"publish_team,omitempty"`
 	Agent   string            `json:"online_agent,omitempty"`
 	Release *appRelease       `json:"release,omitempty"`
+	// NewProject names the online project that mode new_project makes for this app (#8041).
+	NewProject string `json:"new_project_name,omitempty"`
 }
 type appRelease struct {
 	Roles map[string]string
@@ -89,6 +91,8 @@ type appPublishResult struct {
 	Saved     bool      `json:"saved,omitempty"`
 	// OneStep: the app_groups flag (#8041) is on, so the dialog shows one summary with everything already chosen.
 	OneStep bool `json:"one_step,omitempty"`
+	// Unavailable counts Team projects left out of the picker because this person cannot add apps there.
+	Unavailable int `json:"unavailable,omitempty"`
 
 	Links       appLinks          `json:"links"`
 	LocalAgents []appChoice       `json:"local_agents,omitempty"`
@@ -122,6 +126,19 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	}
 	if claims.UserID != GetDefaultUserID() || claims.Scope != "" || t.Kind != "crew" || !dashboardAuthoringAllowed(claims, &t) || !crewTeamClaims(claims, t.ID, true) || dashboardFileGuard(claims) != nil {
 		return out, fmt.Errorf("Open the app as its builder in the local project")
+	}
+	if mode == "new_project" {
+		out.stage = "new_project"
+		if !out.OneStep {
+			featureFlagRefused("app_groups", "app_new_project")
+			return out, fmt.Errorf("Choose a connected Team project")
+		}
+		made, err := api.newAppProject(ctx, claims.UserID, t.ID, in.NewProject)
+		if err != nil {
+			return out, err
+		}
+		out.Projects = []appChoice{made}
+		return out, nil
 	}
 	out.stage = "source_snapshot"
 	var page dashboards.Snapshot

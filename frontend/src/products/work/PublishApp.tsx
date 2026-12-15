@@ -31,10 +31,12 @@ type Review = {
   url?: string
   moved?: Record<string, string>
   one_step?: boolean
+  unavailable?: number
 }
 type Selection = Record<'linked_agents' | 'linked_functions' | 'tables' | 'workflows' | 'timers' | 'assets', string[]>
 const empty: Selection = { linked_agents: [], linked_functions: [], tables: [], workflows: [], timers: [], assets: [] }
 const field = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm'
+const NEW_PROJECT = '__new_online_project__'
 
 /** Move online in one step (#8041, owner-approved mockup 14 Dec): everything the app's saved links name is chosen,
  * each linked agent gets a new agent online for this app, and a message schedule moves only when it has someone to
@@ -77,11 +79,15 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
   const [showRows, setShowRows] = useState(false)
   const [removed, setRemoved] = useState(false)
   const [moving, setMoving] = useState(false)
+  // Set while "New online project…" is chosen in the picker: the name the new project gets.
+  const [newName, setNewName] = useState<string | null>(null)
   const group = useSidebarAppGroups(state => page.appId ? state.apps[sidebarGroupKey(page.projectId, page.connection)]?.[page.appId] : undefined)
   if (!canPublishLocalApp(page)) return null
+  // No Team, no Move online (owner, 15 Dec): the server reports whether this project can move apps online.
+  if (share && group && group.can_move === false) return null
   const oneStep = share && !!review.one_step
 
-  async function request(target: string, publish = false, edit = false) {
+  async function request(target: string, publish = false, edit = false, projects?: Choice[]) {
     if (busy) return
     setEditing(edit)
     setBusy(true)
@@ -90,7 +96,8 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
     if (!publish) {
       setApproved(false)
       setProject(target)
-      setReview(target ? { projects: review.projects } : {})
+      setReview(target ? { projects: projects ?? review.projects } : {})
+      setNewName(null)
       setSelected(empty)
       setRoutes({})
       setRoles({})
@@ -118,7 +125,7 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           data = { ...(await load(first)).data, projects: data.projects }
         }
       } else if (target) {
-        data.projects = review.projects
+        data.projects = projects ?? review.projects
       }
       initialKey.current = data.review_key
       setReview(data)
@@ -128,6 +135,8 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
       setRequired((data.links?.required_functions || []).join(', '))
       setRoutes(data.agent_routes || {})
       if (edit) return
+      // No online project takes apps from this person yet: the picker starts on a new one (owner, 15 Dec).
+      if (!publish && data.one_step && !data.saved && !data.projects?.length) setNewName(page.title)
       if (!publish && data.one_step && data.review_key) {
         const defaults = oneStepDefaults(data, links, page.title)
         setRoutes(defaults.routes)
@@ -137,7 +146,7 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
           timers: defaults.selected.timers.length, timers_left: links.timers.length - defaults.selected.timers.length, tables: defaults.selected.tables.length })
         if (defaults.selected.tables.length) await inspectRows(data, defaults.selected.tables, chosen)
       }
-      if (!data.saved && !data.projects?.length) setError('Connect an online Team project to share this app.')
+      if (!data.saved && !data.projects?.length && !data.one_step) setError('Connect an online Team project to share this app.')
     } catch (cause) {
       const response = (cause as { response?: { data?: { message?: string; error?: string | { message?: string } } } }).response?.data
       const detail = typeof response?.error === 'string' ? response.error : response?.error?.message
@@ -155,6 +164,27 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
       setReview({...data, projects: base.projects, blocked: base.blocked})
     } catch { setError('Could not read the selected rows. Refresh the review before sending.') }
     finally { setBusy(false) }
+  }
+
+  async function createProject() {
+    if (busy || newName === null || !newName.trim()) return
+    setBusy(true)
+    setError('')
+    let made: Choice | undefined
+    try {
+      const { data } = await api.post<Review>('/api/dashboards', { action: 'publish_online', mode: 'new_project', workspace: page.workspace,
+        dashboard_id: page.path!.split('/')[3], new_project_name: newName.trim() }, { timeout: 120000 })
+      made = data.projects?.[0]
+      if (!made) throw new Error()
+      console.info('[APP_PUBLISH] event=new_project', { project: page.projectId, target: made.id })
+    } catch (cause) {
+      const response = (cause as { response?: { data?: { message?: string; error?: string | { message?: string } } } }).response?.data
+      setError(response?.message || (typeof response?.error === 'string' ? response.error : response?.error?.message) || 'Could not make the online project. Try again.')
+    } finally { setBusy(false) }
+    if (made) {
+      const projects = [...(review.projects ?? []).filter(item => item.id !== made!.id), made]
+      await request(made.id, false, false, projects)
+    }
   }
 
   async function removeMacCopy() {
@@ -273,12 +303,25 @@ export function PublishApp({ page, share = false }: { page: ProjectDashboardPage
         {!!Object.keys(review.moved || {}).length && <p>Schedules moved · {Object.keys(review.moved || {}).length}</p>}
         {review.url && <a href={review.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">Open online app</a>}
       </div> : <div className="space-y-4">
-        {!editing && (review.projects?.length ?? 0) > 1 && <label className="block">Online Team project
-          <select className={field} value={project} disabled={busy} onChange={event => void request(event.target.value)}>
-            <option value="">Choose an online project</option>
+        {!editing && !review.saved && ((review.projects?.length ?? 0) > 1 || oneStep) && <label className="block">{oneStep ? 'Move to' : 'Online Team project'}
+          <select className={field} value={newName !== null ? NEW_PROJECT : project} disabled={busy} onChange={event => {
+            if (event.target.value !== NEW_PROJECT) { void request(event.target.value); return }
+            setProject('')
+            setReview({ projects: review.projects, one_step: review.one_step, unavailable: review.unavailable })
+            setNewName(page.title)
+          }}>
+            {(!oneStep || (!project && newName === null)) && <option value="">Choose an online project</option>}
             {review.projects?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {oneStep && <option value={NEW_PROJECT}>New online project…</option>}
           </select>
         </label>}
+        {oneStep && newName !== null && <div className="flex items-end gap-2">
+          <label className="block min-w-0 flex-1">Name of the new online project
+            <input className={field} value={newName} maxLength={80} disabled={busy} onChange={event => setNewName(event.target.value)} />
+          </label>
+          <button type="button" className="h-9 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50" disabled={busy || !newName.trim()} onClick={() => void createProject()}>Create</button>
+        </div>}
+        {oneStep && !!review.unavailable && <p className="text-xs text-muted-foreground">{review.unavailable === 1 ? '1 online project is' : `${review.unavailable} online projects are`} not listed because you can't add apps there yet. Ask its owner to make you a co-owner, or use a new online project.</p>}
         {review.revision && (editing || review.review_key) && oneStep && !detail && moveSummary()}
         {review.revision && (editing || review.review_key) && !(oneStep && !detail) && <>
           <p className="rounded-md bg-muted p-3 text-xs">{editing ? 'Choose what this app uses. Nothing is sent when you save these links. Leave everything clear for a standalone app.' : 'Who can use it: ' + review.audience + '. Saved links are selected. Uncheck anything to leave it here. Existing online workflows are reused and online data stays in place.'}</p>
