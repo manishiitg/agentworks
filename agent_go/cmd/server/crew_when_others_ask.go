@@ -125,12 +125,12 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 type crewTeamAgentRuleChange struct {
 	Key              string   `json:"agent_key"`
 	People           []string `json:"people,omitempty"`
-	Features         *string `json:"features,omitempty"`
-	Responsibilities *string `json:"responsibilities,omitempty"`
-	WhenOthersAsk    *string `json:"when_others_ask,omitempty"`
-	Share            *string `json:"share,omitempty"`
-	Purpose          *string `json:"purpose,omitempty"`
-	FromChat         bool    `json:"from_chat,omitempty"`
+	Features         *string  `json:"features,omitempty"`
+	Responsibilities *string  `json:"responsibilities,omitempty"`
+	WhenOthersAsk    *string  `json:"when_others_ask,omitempty"`
+	Share            *string  `json:"share,omitempty"`
+	Purpose          *string  `json:"purpose,omitempty"`
+	FromChat         bool     `json:"from_chat,omitempty"`
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
@@ -188,14 +188,16 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		externalError(w, 400, "invalid_agent", "Choose your agent and give what to change: how it is shared, its purpose or its limits.")
 		return
 	}
+	caller, owner := person, ""
 	if t, err := readCrewTeam(project); err == nil {
-		person = crewTeamRuleActor(t, person, in.Key)
+		person, owner = crewTeamRuleActor(t, person, in.Key), t.OwnerID
 	}
 	// An online project's agent changed from a Team that includes the project is saved on the project's own record
 	// (#4940, #6102); the reply reads it back from there.
 	targetProject, person, key := crewTeamProjectRecordTarget(r.Context(), project, person, in.Key)
 	in.Key = key
 	refuse := func(err error) {
+		log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused agent=%q caller=%s resolved_person=%s owner=%s from_chat=%t reason=%q", targetProject, in.Key, logUsernameForUserID(caller), logUsernameForUserID(person), logUsernameForUserID(owner), in.FromChat, err.Error())
 		var spaceRule errOnlineSpaceRule
 		switch {
 		case errors.As(err, &spaceRule):
