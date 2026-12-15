@@ -73,8 +73,8 @@ function ShareTag({ row }: { row: TeamPanelAgent }) {
  const base='shrink-0 rounded-full border px-1.5 text-[10px] leading-4'
  const accent=base+' border-primary text-primary'
  const ask=row.shared&&<span className={base+' border-border text-muted-foreground'} title="The whole Team and their agents can ask it">Team can ask</span>
- // A teammate's agent shows only Team can ask; being paired already shows in your left menu (owner, 15 Dec 12:29).
- if(!row.mine)return <>{ask}</>
+ // The Ask action already conveys access on teammate rows.
+ if(!row.mine)return null
  const names=(row.people||[]).map(person=>person.name)
  const pair=row.audience==='whole_team'?<span className={accent} title="Everyone in the Team works in this chat">Whole Team</span>
   :row.audience==='chosen'?<span className={accent} title={`Paired with ${names.join(', ')}`}>{names.length===1?names[0]:`${names.length||1} people`}</span>:null
