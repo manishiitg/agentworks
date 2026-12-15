@@ -40,6 +40,7 @@ type pendingCodingAgentClarification struct {
 	recovered      bool   // ordinary question restored as new-message input, never a native approval
 	requestKind    string // trusted provider/tool request type, not inferred from its prose
 	nativeAsync    bool   // transcript question; answer continues the admitted chat instead of a waiting tool
+	rcPrompt       bool   // remote session permission/question handled via onSettled without local /api/query follow-up
 	closureMessage string // Optional server explanation shown when a card closes.
 	// forwardedTo is the parent chat a worker's question was sent to (worker_chats.go): the card stays answerable,
 	// but the chat waits on the parent, so it is not "Needs you" and alerts no one.
@@ -598,6 +599,8 @@ func (api *StreamingAPI) submitCodingAgentClarificationOutcome(sessionID, provid
 	if p.recovered {
 		ended = true
 		message = recoveredQuestionReply(p.questions, answers)
+	} else if p.rcPrompt {
+		ended = false
 	} else if p.nativeAsync && codingAgentAsksWithoutWaiting(p.provider) {
 		ended = true // The question tool already returned; nothing is waiting for this answer.
 		message = clarificationFollowUpMessage(p.questions, answers) + "\n\n" + nativeAsyncQuestionContinue
@@ -717,7 +720,7 @@ func (api *StreamingAPI) codingAgentClarificationLocked(sessionID, promptID stri
 	if p := api.codingAgentClarifications[sessionID]; p != nil && p.sessionID == sessionID && p.promptID == promptID {
 		return p
 	}
-	if p := api.codingAgentClarifications[promptID]; p != nil && (p.nativeAsync || p.recovered) && p.sessionID == sessionID {
+	if p := api.codingAgentClarifications[promptID]; p != nil && (p.nativeAsync || p.recovered || p.rcPrompt) && p.sessionID == sessionID {
 		return p
 	}
 	return nil
@@ -733,7 +736,7 @@ func (api *StreamingAPI) settleCodingAgentClarificationLocked(p *pendingCodingAg
 	if err := api.emitCodingAgentClarification(p, "settled", "answered", answers); err != nil {
 		return err
 	}
-	if p.nativeAsync || p.recovered {
+	if p.nativeAsync || p.recovered || p.rcPrompt {
 		delete(api.codingAgentClarifications, p.promptID)
 	} else {
 		delete(api.codingAgentClarifications, p.sessionID)
