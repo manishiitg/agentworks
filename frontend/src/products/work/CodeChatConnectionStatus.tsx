@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { Laptop } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import api from '../../services/api'
@@ -15,7 +15,7 @@ import { onChatIdentityInvalidate } from '../../utils/chatIdentity'
 const downloadsAsked = new Set<string>()
 onChatIdentityInvalidate(() => { downloadsAsked.clear() })
 
-export function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
+export const CodeChatConnectionStatus = memo(function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
   const { project, profile } = useChatStore(useShallow(state => {
     const tab = Object.values(state.chatTabs).find(item => item.sessionId === sessionId)
     return {
@@ -79,4 +79,4 @@ export function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
   const title = short.length > 1 ? `Using ${short.join(', ')} on ${where}` : label
   return <button type="button" title={`${title}. Open the laptop settings.`} onClick={() => window.dispatchEvent(new CustomEvent('agentworks:open-chat-laptop', { detail: { projectId: project } }))}
     className="inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded px-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"><Laptop className="h-3.5 w-3.5 shrink-0" /><span className="truncate max-md:sr-only">{label}</span></button>
-}
+})

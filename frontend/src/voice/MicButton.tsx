@@ -1,5 +1,5 @@
 import { LoadingIndicator } from '../components/ui/LoadingIndicator'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, Check, Clock, Download, Lock, Mic, Square, X } from 'lucide-react'
 import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
@@ -110,7 +110,7 @@ function isCompactTouchDevice(): boolean {
  *
  * Only mounted where the stream can work — see the call site in ChatInput.
  */
-export const MicButton = forwardRef(function MicButton({
+export const MicButton = memo(forwardRef(function MicButton({
   profileId,
   onText,
   onStateChange,
@@ -1066,7 +1066,7 @@ export const MicButton = forwardRef(function MicButton({
       )}
     </span>
   )
-})
+}))
 
 function friendlyError(message: string): string {
   if (/not reachable|failed to connect/i.test(message)) return 'Voice isn’t available right now — the server didn’t answer.'

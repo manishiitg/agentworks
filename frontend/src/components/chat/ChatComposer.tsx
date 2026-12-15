@@ -77,6 +77,30 @@ export function ChatComposerControls({ className, ...props }: HTMLAttributes<HTM
   return <div data-theme-composer-controls="" className={cn('flex min-w-0 max-md:flex-nowrap md:flex-wrap justify-between items-center gap-x-1 gap-y-1 max-md:gap-x-1.5 max-md:pt-0.5 md:[&_button]:min-h-7 md:[&_button]:min-w-7 md:[&_button>svg]:!h-3 md:[&_button>svg]:!w-3 max-md:[&_button]:min-h-10 max-md:[&_button]:min-w-10 max-md:[&_button>svg]:!h-5 max-md:[&_button>svg]:!w-5', className)} {...props} />
 }
 
+/** Conservative fast-path check for single-line typing: when the textarea is
+ * already at its 1-line floor, the text is single-line ASCII, and the character
+ * count stays safely under the line capacity at the cached width, skip reading
+ * scrollHeight/clientHeight (which otherwise forces a synchronous layout reflow
+ * on every keystroke). Falls back to full measurement whenever cachedWidth <= 0
+ * (before initial layout or in non-layout test environments). */
+export function canSkipSingleLineResize(
+  textarea: HTMLTextAreaElement,
+  text: string,
+  product = false,
+  cachedWidth = 0,
+): boolean {
+  if (cachedWidth <= 0) return false
+  if (text.includes('\n') || text.includes('\r')) return false
+  // Non-ASCII characters (CJK, emoji) can exceed the conservative Latin width bound; measure normally.
+  if (/[^\x20-\x7e]/.test(text)) return false
+  const floor = product ? 32 : 36
+  const currentPx = Number.parseFloat(textarea.style.height) || 0
+  if (currentPx !== floor) return false
+  // Reserve 24px for horizontal padding + caret slack and 13px/char upper bound (even wide glyphs like 'W' at 14px).
+  const safeSingleLineChars = Math.max(0, Math.floor((cachedWidth - 24) / 13))
+  return text.length <= safeSingleLineChars
+}
+
 /** Auto-size the composer textarea between its 1-line floor and 100px cap without
  * triggering a per-keystroke height='auto' flex reflow on the transcript above (#7023). */
 export function resizeChatComposerTextarea(

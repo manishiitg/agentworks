@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Cog, Gauge, ListChecks, Sparkles, X } from 'lucide-react'
@@ -139,7 +139,7 @@ export function SendWithLimitMenu({ open, onOpenChange, stepsOnly, onPick, onClo
   </Menu.Root>
 }
 
-export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onReviewWith }: {
+export const ChatModeMenu = memo(function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onReviewWith }: {
   sessionId?: string
   // The Crew project this chat belongs to: its side panel opens Folders on this Mac.
   projectId?: string
@@ -599,4 +599,4 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
       </Menu.Content>
     </Menu.Portal>
   </Menu.Root>{planExit}</span>
-}
+})
