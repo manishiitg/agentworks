@@ -262,7 +262,10 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				if err := recordContinueSetup(userID, sessionID, roots.ID, stringToolArg(args, "project"), stringToolArg(args, "chat_id"), state); err != nil {
 					return "", err
 				}
-				return out(api.finishContinuationReview(ctx, userID, sessionID, roots.ID, stringToolArg(args, "project"), stringToolArg(args, "chat_id")))
+				dest, tab := stringToolArg(args, "project"), stringToolArg(args, "chat_id")
+				result := api.finishContinuationReview(ctx, userID, sessionID, roots.ID, dest, tab)
+				api.afterWatchTransfer(ctx, userID, sessionID, roots.ID, dest, tab, result)
+				return out(result)
 			}
 			if action == "continue_online_answer" {
 				result, err := api.continueOnlineAnswer(ctx, userID, sessionID, roots.ID, stringToolArg(args, "project"), stringToolArg(args, "chat_id"), stringToolArg(args, "message"))

@@ -16,17 +16,18 @@ import (
 // Online Vault imports use their existing endpoints. A dev box is a personal
 // installation: only its signed-in owner can add to its own Vault.
 type transferInstall struct {
-	Probe       bool               `json:"probe,omitempty"`
-	Team        *linkedMachineTeam `json:"team,omitempty"`
-	Pin         *portablePluginPin `json:"plugin,omitempty"`
-	Scope       string             `json:"scope,omitempty"`
-	Key         string             `json:"key,omitempty"`
-	Value       string             `json:"value,omitempty"`
-	App         *vaultMoveRequest  `json:"app,omitempty"`
-	Home        string             `json:"home,omitempty"`
-	Person      string             `json:"person,omitempty"`
-	ExistingKey string             `json:"existing_key,omitempty"`
-	Connector   string             `json:"connector,omitempty"`
+	WatchOfferChat string             `json:"watch_offer_chat,omitempty"`
+	Probe          bool               `json:"probe,omitempty"`
+	Team           *linkedMachineTeam `json:"team,omitempty"`
+	Pin            *portablePluginPin `json:"plugin,omitempty"`
+	Scope          string             `json:"scope,omitempty"`
+	Key            string             `json:"key,omitempty"`
+	Value          string             `json:"value,omitempty"`
+	App            *vaultMoveRequest  `json:"app,omitempty"`
+	Home           string             `json:"home,omitempty"`
+	Person         string             `json:"person,omitempty"`
+	ExistingKey    string             `json:"existing_key,omitempty"`
+	Connector      string             `json:"connector,omitempty"`
 }
 
 func (api *StreamingAPI) handleTransferInstall(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +78,9 @@ func (api *StreamingAPI) handleTransferInstall(w http.ResponseWriter, r *http.Re
 	}
 	ok, kind := false, "unknown"
 	switch {
+	case in.WatchOfferChat != "":
+		kind = "watch_discovery"
+		ok = api.startWatchDiscovery(ctx, user, project, in.WatchOfferChat)
 	case in.Pin != nil:
 		kind = "plugin"
 		ok = api.installTransferPlugin(ctx, root, in.Scope, *in.Pin)

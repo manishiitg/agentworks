@@ -1331,7 +1331,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 		note := continueOnlineFirstTurnNote(name, firstNonEmptyTrimmed(in.Source, "the Mac project"))
 		if team == "" {
-			note = "Continued from your own Mac chat. Check the recent conversation, reviewed files and setup in this project. Use this machine’s AI account. Selected schedules only move after setup is confirmed. Watchers stay on the Mac."
+			note = "Continued from your own Mac chat. Check the recent conversation, reviewed files and setup in this project. Use this machine’s AI account. Selected schedules and Slack watches move only after setup is confirmed."
 		}
 		if team != "" {
 			var macLine string
@@ -1340,7 +1340,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		}
 		// A continuation runs independently: a sibling of its Mac chat, never its worker. The return path keeps
 		// SourceKey in its own metadata.
-		change := chatContextChange{ForkNote: &note, ContinuedFromMac: team != ""}
+		change := chatContextChange{ForkNote: &note, ContinuedFromMac: team != "", WatchOfferPending: true}
 		if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, change, claims.UserID); err != nil {
 			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed reason=%q", team, project, chatID, err)
 		}
