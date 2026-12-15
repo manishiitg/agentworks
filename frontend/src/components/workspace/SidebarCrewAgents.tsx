@@ -144,7 +144,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
   const teamState = useTeamTab(projectId, connectionId)
   const team = teamState?.view
-  const roster = teamRoster(team)
+  const teamIndex = teamRoster(team)
   // Active Slack/Gmail/Google/GitHub watches & pending held reply drafts per chat tab (#5723, #7102): one project-level read each.
   const activeWatches = useProjectActiveWatches(local ? projectId : '')
   const pendingDraftsBySession = useProjectPendingDrafts(local ? projectId : '')
@@ -294,7 +294,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const row = teamAgentFor(team?.agents, key)
     if (!row || !pairedPeer(row)) return undefined
     if (row.can_pair_write) {
-      const reach = row.id ? roster.reachable.get(row.id) : undefined
+      const reach = row.id ? teamIndex.reachable.get(row.id) : undefined
       if (reach?.online === false) return 'offline'
       if (row.pair?.joined) return 'joined'
       return 'live'
@@ -318,7 +318,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // Match listed rows to Team agents the same way their Pair marks do: a teammate tab's key is the Team key under this
   // project (`<project>:team:<key>`), so an exact key check listed the same paired chat twice (#7839).
   const listedTeamAgents = new Set([...existingSharedKeys].map(key => teamAgentFor(team?.agents, key)?.id).filter(Boolean))
-  const invitedSharedRows: CrewAgentRow[] = roster.paired
+  const invitedSharedRows: CrewAgentRow[] = teamIndex.paired
     .filter(item => {
       const targetKey = item.watch_key || item.key
       return !(item.id && listedTeamAgents.has(item.id)) && !existingSharedKeys.has(targetKey) && !existingSharedKeys.has(item.key)
@@ -460,7 +460,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (!agent.ownerId) return undefined
     const row = teamRowFor(agent)
     if (!row) return undefined
-    const reach = row.id ? roster.reachable.get(row.id) : undefined
+    const reach = row.id ? teamIndex.reachable.get(row.id) : undefined
     return reach?.cli || reach?.engine || row.cli || row.engine || undefined
   }
   const moveMenu = (agent: CrewAgentRow) => {
