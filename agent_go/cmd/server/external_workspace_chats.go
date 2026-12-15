@@ -51,7 +51,7 @@ func (api *StreamingAPI) externalWorkspaceConversation(w http.ResponseWriter, r 
 	// Only the project's own people chat with it (#7844): someone a bot admits calls the bot's functions instead.
 	if !project.OwnedByCaller {
 		log.Printf("[CREW_ACCESS] event=chat_refused project=%s user=%s action=%s reason=not_project_member", manifest.ID, logUsernameForUserID(claims.UserID), action)
-		externalError(w, 403, "not_project_member", "Only people who work in this project can chat with it. Call one of its bot's functions with bots action=call, or ask its owner to add you.")
+		externalError(w, 403, "not_project_member", "Only people who work in this project can chat with it. Ask its owner to add you to its Team.")
 		return
 	}
 

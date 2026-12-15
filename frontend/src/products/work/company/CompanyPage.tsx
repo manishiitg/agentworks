@@ -1,16 +1,14 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { LayoutGrid, Bot, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
+import { LayoutGrid, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
-import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
 import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from '../../productSurfaceConfig'
 import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
 import { ConnectedBrains } from './ConnectedBrains'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
-import { BotsDirectory, useBots } from '../bots/BotsPage'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
@@ -22,7 +20,7 @@ const TeamsOverviewPage = lazy(() => import('../../../components/workspace/Teams
 
 /**
  * Company (owner, 6 Dec 2026): the left menu's one entry for what the whole company shares, in tabs, replacing the
- * Bots row. Bots, Vault's Company keys, Apps and Costs show here; Brain is a full screen with its own chat, so its
+ * Bots row. Vault's Company keys, Apps and Costs show here; Brain is a full screen with its own chat, so its
  * tab opens it. Vault's tab is the Company keys everyone can read (the server decides who changes them); Manage Vault
  * opens the full Vault screen for the people it admits (admins and Vault readers). Costs is for admins (and project
  * reviewers), the same people the server already shows it to. Connections is for admins: the company's apps every project
@@ -40,15 +38,11 @@ export default function CompanyPage() {
   const canSeeCosts = useCanReviewCode()
   const canManageVault = useAuthStore(state => state.user?.is_admin === true || state.user?.is_vault_reader === true)
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
-  // Bots live on the servers (#4545): a Mac shows them only while it is signed in to one.
   const local = isLocalDeployment()
-  const hasBots = useConnectedWorkStore(state => !local || connectedLocations(state).some(connection => connection.id !== 'local' && state.inventory[connection.id]?.status === 'connected'))
   const products = navigationProductSurfaceIDs(allowed, serverBrain)
   const hasBrain = products.includes('knowledgebase')
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
-  const bots = useBots()
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
-    ...(hasBots ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" />, count: bots.bots?.length }] : []),
     ...(!local ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
@@ -79,13 +73,11 @@ export default function CompanyPage() {
       <button type="button" aria-label="Close Organization" onClick={() => close(false)} className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-4 w-4" /></button>
     </header>
     <nav aria-label="Organization" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
-      {tabs.filter(item => item.id === 'bots').map(tabButton)}
       {local && <ConnectedBrains className={tabClass(false)} />}
       {hasBrain && <button type="button" className={tabClass(false)} title="Opens the Brain" onClick={() => openScreen('knowledgebase')}><BrainMark className="h-3.5 w-3.5" />Brain<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
-      {tabs.filter(item => item.id !== 'bots').map(tabButton)}
+      {tabs.map(tabButton)}
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
-      {current === 'bots' && <BotsDirectory {...bots} />}
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
         <div className="mb-4 flex flex-wrap items-center gap-2">

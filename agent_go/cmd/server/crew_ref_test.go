@@ -51,7 +51,7 @@ func TestCrewAccessFor(t *testing.T) {
 	if feed := newLiveFeedAccess(bob); !feed.visible(t.Context(), ref.Root, livefeed.Report) || feed.visible(t.Context(), ref.Root, livefeed.Plan) {
 		t.Fatal("dashboard audience: want dashboard notices only")
 	}
-	shareCrewBotForTest(t, "Crew/sde", "bob", "carol")
+	shareCrewUsersForTest(t, "Crew/sde", "bob", "carol")
 	for user, want := range map[string]crewAccessLevel{"alice": crewAccessOwner, "bob": crewAccessReader, "carol": crewAccessNone} {
 		if got := crewAccessFor(&UserClaims{UserID: user, Username: user}, ref); got != want {
 			t.Fatalf("%s: %v, want %v", user, got, want)

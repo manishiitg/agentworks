@@ -91,7 +91,7 @@ func checkSharedCrewScriptHTTP(t *testing.T, googleScope string) {
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"runner","username":"runner","role":"member"}]}`)
 	registerTestCrew(t, "script-http", "owner", true)
 	// #4545: a Run person opens a project through its owner's bot, not its share flag.
-	shareCrewBotForTest(t, "Crew/script-http", "runner")
+	shareCrewUsersForTest(t, "Crew/script-http", "runner")
 	sourceRoot := filepath.Join(docs, "Crew/script-http/.agentworks/code/saved")
 
 	gin.SetMode(gin.TestMode)

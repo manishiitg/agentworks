@@ -272,7 +272,7 @@ func TestExternalCrewAuthoringAccess(t *testing.T) {
 	}
 	// Another person's Crew cannot be changed through authoring; gamma is shared for use through a bot, so it is
 	// visible and the change is forbidden rather than not found.
-	shareCrewBotForTest(t, linkGammaPath, "owner")
+	shareCrewUsersForTest(t, linkGammaPath, "owner")
 	if code, _ := externalCrewRequest(t, env, crewWriter("owner"), "update_crew", map[string]any{"crew_id": "gamma", "name": "x"}); code != 403 {
 		t.Fatalf("another owner's Crew must be refused, got %d", code)
 	}
@@ -302,7 +302,7 @@ func TestExternalCrewAuthoringAccess(t *testing.T) {
 func TestWriteCrewFileOwnerAnywhereOthersOnlyTheirSharedFolder(t *testing.T) {
 	fixture, _ := newExternalCrewCommandFixture(t)
 	env := triggerLinkEnv{api: fixture.api}
-	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	owner := crewWriter("owner")
 	other := &UserClaims{UserID: "other", Username: "other", AccessToken: &accesstokens.Token{Name: "laptop", Scopes: []string{"crews:read", "crews:run"}, AllCrews: true}}
 

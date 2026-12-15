@@ -505,10 +505,6 @@ type crewFunctionCall struct {
 	TargetChatSession string `json:"target_chat_session,omitempty"`
 	// TabName is the Crew function tab this call runs in; empty for a fresh chat per call.
 	TabName string `json:"tab_name,omitempty"`
-	// BotAgent is the bot a call was made through (#4545). An agent function then runs as that bot's agent, in a fresh
-	// chat per call that takes its setup (adoptCrewBotIdentity); a workflow function's caller reads the result through
-	// the bot while it still admits them (crewBotWorkflowCallReadable).
-	BotAgent string `json:"bot_agent,omitempty"`
 
 	// argsKey identifies the exact arguments, for joining identical calls.
 	argsKey       string
@@ -931,19 +927,18 @@ func crewFunctionPlaceText(call *crewFunctionCall) string {
 
 // startCrewFunctionCall validates, records and dispatches one call and
 // starts its supervisor.
-// startCrewFunctionCall is every function call's one entry (agent tool, MCP, dashboard, bot): it logs one line for
+// startCrewFunctionCall is every function call's one entry (agent tool, MCP, dashboard): it logs one line for
 // each call admitted or refused, with reason=, so a "my call failed" report is answerable from the log (#5024).
 func (api *StreamingAPI) startCrewFunctionCall(ctx context.Context, userID string, caller triggerLinkCaller, target triggerTarget, fn crewFunction, args map[string]interface{}, timeout time.Duration, submissionIDs ...string) (*crewFunctionCall, error) {
 	call, err := api.startCrewFunctionCallChecked(ctx, userID, caller, target, fn, args, timeout, submissionIDs...)
-	bot, _ := ctx.Value(crewBotCallKey{}).(string)
 	if err != nil {
-		log.Printf("[CREW_FUNCTION] event=call_refused function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s bot=%s reason=%s",
-			fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), bot, crewFunctionRefusalReason(err))
+		log.Printf("[CREW_FUNCTION] event=call_refused function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s reason=%s",
+			fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), crewFunctionRefusalReason(err))
 		return call, err
 	}
 	if call != nil {
-		log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s bot=%s run_mode=%t",
-			call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), bot, call.RunMode)
+		log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s run_mode=%t",
+			call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), call.RunMode)
 	}
 	return call, nil
 }
@@ -1079,11 +1074,6 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 	}
 	if target.Kind == triggerCallerCrew {
 		call.TabName = fn.tabName()
-	}
-	// Called through a bot: an agent function is done by the bot's agent, in a fresh chat for each call; a workflow
-	// function runs the workflow, and its caller reads the result through the bot (owner, 28 Nov).
-	if bot, ok := ctx.Value(crewBotCallKey{}).(string); ok && bot != "" {
-		call.BotAgent, call.TabName = bot, ""
 	}
 	call.ExecutionScope, _ = ctx.Value(structuredFunctionExecutionScopeKey{}).(string)
 	call.Publication = fn.publication

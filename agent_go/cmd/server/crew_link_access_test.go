@@ -82,7 +82,7 @@ func TestDeclaredCrewEntryAndLinksRecheckCurrentAccess(t *testing.T) {
 			// Adding the person to the dashboard opens its pages only (#4545); a bot opens the project.
 			setAudience([]string{"owner"})
 			denied("dashboard people")
-			shareCrewBotForTest(t, linkGammaPath, "owner")
+			shareCrewUsersForTest(t, linkGammaPath, "owner")
 			out, err := invoke()
 			if err != nil {
 				t.Fatalf("shared %s refused: %v", surface, err)
@@ -101,7 +101,7 @@ func TestDeclaredCrewEntryAndLinksRecheckCurrentAccess(t *testing.T) {
 			} else if out != linkGammaPath {
 				t.Fatalf("allowed # ref returned %q, want %q", out, linkGammaPath)
 			}
-			stopCrewBotForTest(t, linkGammaPath)
+			stopCrewUsersForTest(t, linkGammaPath)
 			denied("revoked")
 		})
 	}
@@ -230,14 +230,14 @@ func TestLinkedPrivateCrewFileReadChecksLiveAccess(t *testing.T) {
 	read(false, "initial")
 	list(false, "initial")
 	mcpRead(false, "initial")
-	shareCrewBotForTest(t, linkGammaPath, "owner")
+	shareCrewUsersForTest(t, linkGammaPath, "owner")
 	if err := attach(); err != nil {
 		t.Fatalf("shared link refused: %v", err)
 	}
 	read(true, "shared")
 	list(true, "shared")
 	mcpRead(true, "shared")
-	stopCrewBotForTest(t, linkGammaPath)
+	stopCrewUsersForTest(t, linkGammaPath)
 	read(false, "revoked same client/session")
 	list(false, "revoked same client/session")
 	mcpRead(false, "revoked")

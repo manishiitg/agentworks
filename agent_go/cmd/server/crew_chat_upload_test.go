@@ -30,7 +30,7 @@ func TestCrewChatUploadUsesCallerFolder(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]},{"id":"runner","role":"member","products":["work"]}]}`)
-	shareCrewBotForTest(t, externalCommandCrewRoot, "other", "runner")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other", "runner")
 	image, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOS8AAAAASUVORK5CYII=")
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestCrewChatUploadUsesCallerFolder(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("upload changed outside files: %v", err)
 	}
-	stopCrewBotForTest(t, externalCommandCrewRoot)
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	if w := upload(&UserClaims{UserID: "other"}, image, "revoked.png"); w.Code != 404 {
 		t.Fatalf("revoked sharing upload = %d %s", w.Code, w.Body.String())
 	}
@@ -271,7 +271,7 @@ func TestCrewUploadIsReachableFromTheTurnAndTheChat(t *testing.T) {
 func TestCrewChunkedUploadUsesTheSameChecksAndWriter(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
-	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	data := make([]byte, 12<<20) // over the 10 MiB form and 11 MiB content limits
 	if _, err := rand.Read(data); err != nil {
 		t.Fatal(err)
@@ -365,7 +365,7 @@ func TestCrewChunkedUploadUsesTheSameChecksAndWriter(t *testing.T) {
 	if w := call(view, http.MethodPost, "plan", plan, "application/json"); w.Code != http.StatusForbidden {
 		t.Fatalf("view token plan: %d %s", w.Code, w.Body.String())
 	}
-	stopCrewBotForTest(t, externalCommandCrewRoot)
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	if w := call(runner, http.MethodPost, "plan", plan, "application/json"); w.Code != http.StatusNotFound {
 		t.Fatalf("revoked plan: %d %s", w.Code, w.Body.String())
 	}
@@ -379,7 +379,7 @@ func TestCrewChatUploadMacRelayed(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
-	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 
 	const project = "team"
 	const pair = "pair-mac-upload-test"

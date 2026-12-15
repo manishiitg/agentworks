@@ -22,7 +22,7 @@ func validateMineSpaces(records map[string]projectOwnerRecord) error {
 		switch {
 		case rec.Product != crewProfileID || rec.OwnerID == "" || rec.ProjectID == "" || !validDirectRemoteProjectID(rec.MineFor):
 			reason = "invalid_binding"
-		case !rec.Private || len(rec.CoOwners)+len(rec.Users)+len(rec.RunPeople)+len(rec.SharedAgents)+len(rec.Bots) > 0:
+		case !rec.Private || len(rec.CoOwners)+len(rec.Users)+len(rec.RunPeople)+len(rec.SharedAgents) > 0:
 			reason = "mine_only"
 		case seen[key]:
 			reason = "duplicate_binding"

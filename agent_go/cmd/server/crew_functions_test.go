@@ -391,7 +391,7 @@ func TestCrewFunctionGuards(t *testing.T) {
 func TestCrewFunctionsHTTPOwnerChangesTeamMemberOnlyReads(t *testing.T) {
 	env := newCrewFunctionEnv(t)
 	crewOwnerTabsFixture(t, env.triggerLinkEnv)
-	shareCrewBotForTest(t, "Crew/owner-tabs", "other")
+	shareCrewUsersForTest(t, "Crew/owner-tabs", "other")
 	ownerCtx := internalBotRequestContext(context.Background(), "owner")
 	target := triggerTarget{Kind: triggerCallerCrew, Path: "Crew/owner-tabs", CrewID: "beta", CrewProfile: "work", CrewOwner: "owner"}
 	savedFunctionForTest(t, ownerCtx, target, crewFunction{Name: "run_login_flow", Description: "Log in", Instructions: "Log in."})

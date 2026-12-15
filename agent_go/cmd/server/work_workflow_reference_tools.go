@@ -99,12 +99,11 @@ func listCrewProjectsForOwnerWithTeamSet(ctx context.Context, userID, ownerID, q
 		if !projectDiscoveryRootIsCurrent(projectRoot) {
 			continue
 		}
-		// Another owner's Crew is listed for its People and for people one of its bots admits (Run mode, #4545); its
-		// dashboard's audience opens only the pages.
+		// Another owner's Crew is listed for its People; its dashboard's audience opens only the pages.
 		coOwner := false
 		if access != "owner" {
 			coOwner = crewSharedWithTeamSet(projectRoot, userID, teamSet)
-			if !coOwner && !crewBotAdmitsAny(projectRoot, sanitizeUserIDForPath(userID)) {
+			if !coOwner {
 				continue
 			}
 		}

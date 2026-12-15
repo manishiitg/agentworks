@@ -149,7 +149,7 @@ func TestSavedLinkedProjectsOneWayAgentsOnlyAndLiveAccess(t *testing.T) {
 	}
 
 	// Share Gamma with UserA via bot, link Beta->Gamma, verify reach, then revoke sharing and verify reach is immediately dropped.
-	shareCrewBotForTest(t, gamma, fixtureUserA)
+	shareCrewUsersForTest(t, gamma, fixtureUserA)
 	if _, err := builderTools.tools["link_project"].exec(ctxA, map[string]interface{}{"workspace_path": gamma}); err != nil {
 		t.Fatalf("link shared Gamma failed: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestSavedLinkedProjectsOneWayAgentsOnlyAndLiveAccess(t *testing.T) {
 	if !reachWithGamma.crew(gamma, "gamma-crew") {
 		t.Fatal("linked shared Gamma was not in Beta's reach")
 	}
-	stopCrewBotForTest(t, gamma)
+	stopCrewUsersForTest(t, gamma)
 	reachRevoked, err := crewReachFrom(ctxA, beta)
 	if err != nil {
 		t.Fatalf("crewReachFrom after Gamma revoke: %v", err)
@@ -215,7 +215,7 @@ func TestCrewLinkedProjectsHTTPRoutes(t *testing.T) {
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "beta-folder", OwnerID: fixtureUserA, ProjectID: "beta-crew", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
-	shareCrewBotForTest(t, beta, fixtureUserB)
+	shareCrewUsersForTest(t, beta, fixtureUserB)
 
 	router := mux.NewRouter()
 	router.HandleFunc("/api/crews/{project}/linked-projects", f.API.handleCrewLinkedProjects).Methods("GET", "POST", "DELETE", "OPTIONS")
@@ -403,7 +403,7 @@ func TestCrewLinkedProjectsAlwaysTwoWay(t *testing.T) {
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "delta-folder", OwnerID: fixtureUserB, ProjectID: "delta-crew", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
-	shareCrewBotForTest(t, delta, fixtureUserA)
+	shareCrewUsersForTest(t, delta, fixtureUserA)
 
 	router := mux.NewRouter()
 	router.HandleFunc("/api/crews/{project}/linked-projects", f.API.handleCrewLinkedProjects).Methods("GET", "POST", "DELETE")

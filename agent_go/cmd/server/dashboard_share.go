@@ -29,7 +29,7 @@ import (
 // audience as it is, and choosing any other access turns that page's public copy off. Nothing becomes visible to more
 // people unless its owner shares it.
 
-const runShareAccessDescription = "Share has four choices, one at a time (access): team (only the people who work in the project: its owner, co-owners, Users and Teams; for a Goal or Flow its owners), people (the Team plus people picked from the company), company (anyone at the company with the link, signed in) or public (anyone with the link opens a frozen copy of one page without signing in; a project on the server, its main owner only). People given a project's dashboard open its published pages and the data on them, nothing else: not the project, its chats, agents or files, and no Ask or function buttons; to let others ask or use a project without joining, share an agent as a bot. For a Goal or Flow, people added also run it and ask it in Run mode."
+const runShareAccessDescription = "Share has four choices, one at a time (access): team (only the people who work in the project: its owner, co-owners, Users and Teams; for a Goal or Flow its owners), people (the Team plus people picked from the company), company (anyone at the company with the link, signed in) or public (anyone with the link opens a frozen copy of one page without signing in; a project on the server, its main owner only). People given a project's dashboard open its published pages and the data on them, nothing else: not the project, its chats, agents or files, and no Ask or function buttons; to let others ask a project's agent, add them to its Team and turn on \"Let the Team ask it\" on the agent. For a Goal or Flow, people added also run it and ask it in Run mode."
 
 const (
 	runShareEveryone = "everyone"

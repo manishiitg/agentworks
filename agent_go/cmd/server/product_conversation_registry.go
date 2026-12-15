@@ -341,7 +341,7 @@ func (store productConversationRegistryStore) setAgentInstructions(ctx context.C
 }
 
 // adoptAgentIdentity gives a chat another agent's setup: its name, purpose, examples, own instructions, reply style and
-// model (a call made through a bot, adoptCrewBotIdentity). Order, terminal and access choices stay the chat's own.
+// model. Order, terminal and access choices stay the chat's own.
 func (store productConversationRegistryStore) adoptAgentIdentity(ctx context.Context, userID, profileID, conversationKey string, from ProductAgentIdentity, actor string) error {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)

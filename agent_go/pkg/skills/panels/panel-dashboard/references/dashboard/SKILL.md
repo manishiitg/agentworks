@@ -33,7 +33,7 @@ If preview cannot connect, use an available browser to open the saved link and i
 
 To inspect an earlier version, open the exact revision from get's history; dashboard action=restore goes back to it. A save reaches pages people already have open by itself within seconds, so don't ask anyone to refresh (a frozen public copy is the exception). Preview must finish with visible content: a loading result, missing screenshot or remaining visible Loading text is not a successful check.
 
-Apps and Artifacts have no chat: no Ask button, chat panel or "ask about this" menu, and a page cannot send messages into a chat. People ask in the project's own chat (or the owner shares an agent as a bot). For an action started from the page, use a function button.
+Apps and Artifacts have no chat: no Ask button, chat panel or "ask about this" menu, and a page cannot send messages into a chat. People ask in the project's own chat, or ask one of its agents through its Team. For an action started from the page, use a function button.
 
 When playback, a motion dashboard or a video export is requested, read [the detailed procedure](references/motion-guide.md). A page that uses report.motion.create or MotionControls is a motion dashboard automatically (no label to set); it is listed only in the left menu (with a play icon) and opens full width, where the header has Export video (people who build the project) and Videos (everyone who can open it). Use the shared MotionControls toolbar by default (a bare `<MotionControls/>` controls the page's clock), floating within the authored playback area; its placement, appearance and controls stay customizable. MP4 export is optional.
 

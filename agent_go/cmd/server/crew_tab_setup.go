@@ -144,7 +144,6 @@ type crewTabSetupSource struct {
 	ctx         context.Context
 	defaultKey  string // validated once by the request builder
 	automations []crewTabAutomation
-	bots        map[string]crewBot // the project's bots by agent key; only a project on the server has them
 }
 
 // crewTabSetupSourceFor never waits (owner, 6 Nov: the agent card got slower). The Team tab is read again on every
@@ -170,15 +169,7 @@ func crewTabSetupSourceFor(ctx context.Context, t crewTeam, twin bool) crewTabSe
 		return crewTabSetupSource{ctx: ctx}
 	}
 	actions := runningServerAPI.projectActions
-	var bots map[string]crewBot
-	if records, err := defaultProjectOwners().All(); err == nil && crewLivesOnServer(t.ProjectID) {
-		for _, rec := range records {
-			if rec.Product == crewProfileID && rec.ProjectID == t.ProjectID {
-				bots = rec.Bots
-			}
-		}
-	}
-	return crewTabSetupSource{ctx: ctx, bots: bots, automations: crewTabAutomationsCached(ctx, t.ProjectID, true, func(ctx context.Context) ([]crewTabAutomation, bool) {
+	return crewTabSetupSource{ctx: ctx, automations: crewTabAutomationsCached(ctx, t.ProjectID, true, func(ctx context.Context) ([]crewTabAutomation, bool) {
 		return actions.crewAutomationsByTab(ctx, t.OwnerID, t.ProjectID), true
 	})}
 }
@@ -195,9 +186,6 @@ func (src crewTabSetupSource) setup(t crewTeam, a crewTeamAgent, person, viewer 
 	}
 	if t.On && inTeam && person == viewer {
 		out.Reach = "team"
-	}
-	if bot, ok := src.bots[a.ChatKey]; ok && a.ChatKey != "" {
-		out.Bot = crewTabBotFor(a.ChatKey, bot, viewer)
 	}
 	var next *time.Time
 	if person == t.OwnerID {

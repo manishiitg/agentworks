@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// #7125: Header-first reads across listCrewTeams, crewTeamsOn/crewBotAdmits,
+// #7125: Header-first reads across listCrewTeams, crewTeamsOn,
 // crewTeamsOnServer, crewTeamAuthorize, crewTeamPeople, terminalCrewMemberships,
 // and request-scoped /tab decode counting (zero caches; instant revocation and
 // corrupt-file fail-closed preserved).
@@ -148,33 +148,6 @@ func TestCrewTeamListPathsHeaderFirstAndRequestScopedCounter(t *testing.T) {
 		t.Fatalf("crewTeamAuthorize + crewTeamPeople full decodes = %d, want 0", got)
 	}
 
-	// 3. crewBotAdmits & crewBotTeamChoices: 0 full decodes, 0 I/O when bot.Teams empty.
-	fullBefore = crewTeamRecordFullDecodes.Load()
-	hdrBefore = crewTeamRecordHeaderOnly.Load()
-	rec := projectOwnerRecord{
-		ProjectID: "list-other-1",
-		OwnerID:   "other",
-		Bots: map[string]crewBot{
-			"no-teams":   {Teams: nil},
-			"with-teams": {Teams: []string{"list-member"}},
-		},
-	}
-	if crewBotAdmits(rec, "no-teams", "member") {
-		t.Fatal("expected bot with no teams to deny non-owner")
-	}
-	if got := crewTeamRecordHeaderOnly.Load() - hdrBefore; got != 0 {
-		t.Fatalf("crewBotAdmits with empty Teams read %d headers, want 0", got)
-	}
-	if !crewBotAdmits(rec, "with-teams", "member") {
-		t.Fatal("expected bot with list-member to admit member")
-	}
-	if choices := crewBotTeamChoices("member"); len(choices) != 1 || choices[0]["team_id"] != "list-member" {
-		t.Fatalf("crewBotTeamChoices(member) = %+v, want [list-member]", choices)
-	}
-	if got := crewTeamRecordFullDecodes.Load() - fullBefore; got != 0 {
-		t.Fatalf("crewBotAdmits + crewBotTeamChoices full decodes = %d, want 0", got)
-	}
-
 	// 4. crewTeamsOnServer: 0 full decodes.
 	fullBefore = crewTeamRecordFullDecodes.Load()
 	serverTeams := crewTeamsOnServer()
@@ -248,9 +221,6 @@ func TestCrewTeamListPathsHeaderFirstAndRequestScopedCounter(t *testing.T) {
 	}
 	if _, err := crewTeamAuthorize(memberClaims, "list-member", "team/doc.md", false, true); err == nil {
 		t.Fatal("removed member was still authorized by crewTeamAuthorize")
-	}
-	if crewBotAdmits(rec, "with-teams", "member") {
-		t.Fatal("removed member was still admitted by crewBotAdmits")
 	}
 
 	// 8. Corrupt team.json fails closed in terminalCrewMemberships.

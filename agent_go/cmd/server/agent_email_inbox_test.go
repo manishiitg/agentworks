@@ -31,7 +31,7 @@ func agentEmailCrewFixture(t *testing.T) (triggerLinkEnv, context.Context, strin
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "mail-checks", ProjectID: "mail-checks", OwnerID: "owner", Shared: true, Private: true, AudienceConfigured: true}); err != nil {
 		t.Fatal(err)
 	}
-	shareCrewBotForTest(t, root, "other")
+	shareCrewUsersForTest(t, root, "other")
 	stubCrewLookups(t, map[string]string{root: "owner"}, nil)
 	return env, internalBotRequestContext(context.Background(), "owner"), root
 }
