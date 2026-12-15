@@ -15,7 +15,11 @@ func configureShellProcess(cmd *exec.Cmd) func() {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Setpgid = true
+	// A new session, not just a new process group: a CLI started from a terminal passes its controlling terminal on, and
+	// macOS stops an interactive zsh in a background group of that terminal (SIGTTIN/SIGTTOU) before it runs anything, so
+	// every command hung until its timeout. A session leader has no controlling terminal, and its group ID is its PID, so
+	// kill(-pid) below still ends the whole tree.
+	cmd.SysProcAttr.Setsid = true
 	kill := func() {
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
