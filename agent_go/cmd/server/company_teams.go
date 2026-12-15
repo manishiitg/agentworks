@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -900,7 +901,10 @@ func (api *StreamingAPI) handleCompanyTeams(w http.ResponseWriter, r *http.Reque
 }
 
 // companyTeamsTool is the company Team actions of the team_sync chat tool and the crew_team_sync MCP tool.
-func (api *StreamingAPI) companyTeamsTool(claims *UserClaims, action string, args map[string]any) (any, *companyTeamsRefusal) {
+func (api *StreamingAPI) companyTeamsTool(ctx context.Context, claims *UserClaims, action string, args map[string]any) (any, *companyTeamsRefusal) {
+	if action == "company_team_catch_up" {
+		return api.companyTeamCatchUp(ctx, claims, firstNonEmptyTrimmed(externalArg(args, "team"), externalArg(args, "team_id")), externalArg(args, "period"), externalInt(args, "offset", 0))
+	}
 	ops := map[string]string{"company_teams_list": "list", "company_team_create": "create", "company_team_rename": "rename", "company_team_delete": "delete",
 		"company_team_add_person": "add_person", "company_team_remove_person": "remove_person"}
 	view, refusal := api.companyTeamsDo(claims, ops[action], externalArg(args, "team_id"), externalArg(args, "name"), externalArg(args, "person"))
@@ -916,14 +920,14 @@ func companyTeamsToolActions() []string {
 	if !companyTeamsOn() {
 		return nil
 	}
-	return []string{"company_teams_list", "company_team_create", "company_team_rename", "company_team_delete", "company_team_add_person", "company_team_remove_person"}
+	return []string{"company_teams_list", "company_team_create", "company_team_rename", "company_team_delete", "company_team_add_person", "company_team_remove_person", "company_team_catch_up"}
 }
 
 func companyTeamsToolHelp() string {
 	if !companyTeamsOn() {
 		return ""
 	}
-	return " Company Teams (groups of people, like Engineering, that work on many projects): company_teams_list; company_team_create (name); company_team_rename and company_team_delete (team_id; its maker or an admin); company_team_add_person and company_team_remove_person (team_id, person = user_id from directory). people with level team_add / team_remove and a company Team's team_id adds or removes the whole Team in this online project: everyone in it is a Member."
+	return " Company Teams (groups of people, like Engineering, that work on many projects): company_teams_list; company_team_create (name); company_team_rename and company_team_delete (team_id; its maker or an admin); company_team_add_person and company_team_remove_person (team_id, person = user_id from directory); company_team_catch_up (team = the Team's name, period day or week, offset = next_offset) for \"catch me up on <Team>\": a short digest across that Team's projects the caller works in (who did what, what needs them, what waits on whom, what is stuck). people with level team_add / team_remove and a company Team's team_id adds or removes the whole Team in this online project: everyone in it is a Member."
 }
 
 // --- A company Team in an online project's People (team_add / team_remove on the one People list).
@@ -1021,6 +1025,7 @@ func withCompanyTeamsChatProps(props map[string]any) map[string]any {
 		return props
 	}
 	props["team_id"] = externalString("people with level team_add / team_remove, and the company_team actions: the company Team's team_id (from company_teams_list, or people's team_choices).")
+	withCompanyTeamCatchUpProps(props)
 	if level, ok := props["level"].(map[string]any); ok {
 		if enum, ok := level["enum"].([]string); ok {
 			level["enum"] = append(slices.Clone(enum), "team_add", "team_remove")

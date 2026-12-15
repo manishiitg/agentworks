@@ -45,7 +45,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"date":              map[string]any{"type": "string", "description": "digest: optional YYYY-MM-DD date to read an earlier team summary."},
 		"pair_action":       map[string]any{"type": "string", "enum": []string{"view", "participate", "revoke", "stop_chat", "start", "stop", "add", "remove"}, "description": "pair: view (full history), participate (send until removed), or revoke for audience chosen with one chosen_people user ID, or explicit whole_team. stop_chat ends all conversation access. Does not change agent sharing. start/stop/add/remove manage live participation."},
 		"fork_id":           map[string]any{"type": "string", "description": "Pending copy ID from forks."},
-		"period":            map[string]any{"type": "string", "enum": []string{"day", "week"}, "description": "overview: day (default) or week."},
+		"period":            map[string]any{"type": "string", "enum": []string{"day", "week"}, "description": "overview and company_team_catch_up: day (today, the default) or week."},
 		"line":              map[string]any{"type": "string", "maxLength": 320, "description": "finding: one short line."},
 		"need":              map[string]any{"type": "string", "description": "work_answer: the request's id (from work_brief waiting_on_your_person)."},
 		"button":            map[string]any{"type": "string", "description": "work_answer: the button your person chose."},
@@ -77,7 +77,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"schedule":          map[string]any{"type": "string", "description": "online_schedules: the schedule's id, from the list."},
 		"schedule_op":       map[string]any{"type": "string", "enum": []string{"list", "run", "change"}, "description": "online_schedules: list (default), run once now, or change."},
 		"cron":              map[string]any{"type": "string", "description": "online_schedules change: when it runs, as a 5-field cron line (with timezone)."},
-		"path":              map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "offset": map[string]any{"type": "integer", "description": "files and recent: where the page starts (next_offset from the previous reply)."}, "left": map[string]any{"type": "integer"}, "right": map[string]any{"type": "integer"}, "winning_revision": map[string]any{"type": "integer"}, "clash_id": map[string]any{"type": "string", "description": "resolve: the clash's id from clashes."},
+		"path":              map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "offset": map[string]any{"type": "integer", "description": "files, recent and company_team_catch_up: where the page starts (next_offset from the previous reply)."}, "left": map[string]any{"type": "integer"}, "right": map[string]any{"type": "integer"}, "winning_revision": map[string]any{"type": "integer"}, "clash_id": map[string]any{"type": "string", "description": "resolve: the clash's id from clashes."},
 		"folders": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"folder":  map[string]any{"type": "string", "description": "configure: one folder, the same complete selection as folders=[folder]. accept on this Mac: the absolute folder where the Team lives (one of your projects links it)."}, "people": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"user_id": map[string]any{"type": "string"}}, "required": []string{"user_id"}}},
 		"keep": map[string]any{"type": "string", "description": "resolve: current, other or revision:N."}, "content": map[string]any{"type": "string", "description": "save_file: the file's text. resolve: the merged text to save instead of keep. online_schedules change: what it does."}, "base": map[string]any{"type": "string", "description": "Last hash from files; empty for a new file."},
@@ -97,10 +97,14 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			return catchUpButtonsTool(ctx, caller.UserID, args)
 		}
 		if strings.HasPrefix(action, "company_team") {
-			if (sharedSender != "" || sourceKey != "" || readOnly) && action != "company_teams_list" {
+			// A catch up reads the caller's own projects: only from their own chat, never for someone who asked a shared agent.
+			if action == "company_team_catch_up" && (sharedSender != "" || sourceKey != "") {
+				return "", fmt.Errorf("Catch up on a Team from your own chat")
+			}
+			if (sharedSender != "" || sourceKey != "" || readOnly) && action != "company_teams_list" && action != "company_team_catch_up" {
 				return "", fmt.Errorf("Change company Teams from your own chat")
 			}
-			out, refusal := api.companyTeamsTool(caller, action, args)
+			out, refusal := api.companyTeamsTool(ctx, caller, action, args)
 			if refusal != nil {
 				return "", fmt.Errorf("%s", refusal.message)
 			}
