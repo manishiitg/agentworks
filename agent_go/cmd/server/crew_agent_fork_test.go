@@ -963,3 +963,36 @@ func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	}
 	_ = f
 }
+
+// #8182: a private SSH tab isn't in the Mac registry. Even identical tab
+// suffixes on two linked machines must never select the other history.
+func TestMachineForkReadsOnlySelectedSession(t *testing.T) {
+	other := crewMachineProject{ConnectionID: "other", ProjectID: "p", Chats: []crewMachineChat{{Tab: "abc", SessionID: "other"}}}
+	selected := crewMachineProject{ConnectionID: "box", ProjectID: "p", Chats: []crewMachineChat{{Tab: "abc", SessionID: "mine", ConversationID: "conversation-selected"}}}
+	machines := []crewMachineProject{other, selected}
+	tab := selected.prefix() + "abc"
+	count := 0
+	session := "mine"
+	read := func(m crewMachineProject, c crewMachineChat) crewChatResult {
+		count++
+		if m.ConnectionID != "box" || c.Tab != "abc" {
+			t.Fatal("read unrelated chat")
+		}
+		raw, err := json.Marshal(map[string]any{"session_id": session, "conversation_history": []llmtypes.MessageContent{llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "selected")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return crewChatResult{Status: http.StatusOK, Body: raw}
+	}
+	got, err := machineForkSnapshot(machines, tab, read)
+	if err != nil || count != 1 || got.Conversation.ConversationID != "conversation-selected" || len(got.Conversation.History) != 1 {
+		t.Fatalf("snapshot reads=%d err=%v", count, err)
+	}
+	session = "other"
+	if _, err = machineForkSnapshot(machines, tab, read); err == nil {
+		t.Fatal("accepted replacement session")
+	}
+	if _, err = machineForkSnapshot(machines[:1], tab, read); err == nil || count != 2 {
+		t.Fatal("fell back to unrelated chat")
+	}
+}
