@@ -229,6 +229,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (!from || !target.key || from.key === target.key) return { ok: false }
     if (from.ownerId || target.ownerId) return { ok: false }
     if (from.isDefault || !from.actions?.forkParent) return { ok: false }
+    if (from.actions.canParentUnder?.(target.key) === false) return { ok: false }
     if (nestedParent(from.key)?.key === target.key) return { ok: false }
     if (below(from).some(descendant => descendant.key === target.key)) return { ok: false, reason: 'Own sub-chat' }
     return { ok: true }
@@ -344,9 +345,13 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   })
   const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForKey(agent.key)))
   const ungroupedPairTeammates = pairedTeammates.filter(agent => !groupOf(agent))
-  const topDragKey = (agent: CrewAgentRow) => agent.actions?.orderKey || (agent.ownerId ? agent.key : undefined)
+  // Linked chats and local chats have separate tab orders. Even without a group,
+  // their combined list needs the sidebar order, not a cross-project tab move (#8418).
+  const linked = (agent: CrewAgentRow) => local && (agent.place === 'server' || agent.place === 'ssh' || agent.place === 'laptop')
+  const hasLinked = roots.some(linked)
+  const topDragKey = (agent: CrewAgentRow) => agent.actions?.orderKey || (agent.ownerId || linked(agent) ? agent.key : undefined)
   const grouped = new Set(Object.keys(groups))
-  const mixed = names.length > 0 || ungroupedPairTeammates.length > 0
+  const mixed = hasLinked || names.length > 0 || ungroupedPairTeammates.length > 0
   const rootId = (agent: CrewAgentRow) => agent.key ? sidebarAgentId(agent.key) : `tab:${agent.tabId}`
   const topAgents = [...roots.filter(agent => !groupOf(agent)), ...ungroupedPairTeammates]
   const top = sidebarRowsInOrder<string | CrewAgentRow>([
@@ -363,7 +368,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const draggedTopInList = draggedTopId && topIds.includes(draggedTopId) ? draggedTopId : null
   const promotingToTop = Boolean(dragging && (draggedNestedParent || (draggedAgent && groupOf(draggedAgent))))
   const reorderTop = (id: string, before: string | null, visible = topIds) => {
-    if (!saveOrder(moveSidebarRow(order, visible, id, before))) setFailed('Couldn’t save this sidebar order. Try again.')
+    const saved = saveOrder(moveSidebarRow(order, visible, id, before))
+    console.info('[CREW_PLACE] event=sidebar_reorder', { project: projectId, linked: hasLinked, saved, ...(!saved && { reason: 'order_not_saved' }) })
+    if (!saved) setFailed('Couldn’t save this sidebar order. Try again.')
     else setFailed('')
   }
   const moveTop = (id: string, direction: -1 | 1) => {
@@ -436,7 +443,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       const currentGroup = groupOf(source)
       const leavingLastGroupMember = Boolean(
         currentGroup &&
-        names.length === 1 &&
+        !hasLinked && names.length === 1 &&
         ungroupedPairTeammates.length === 0 &&
         roots.filter(agent => groupOf(agent) === currentGroup).length + pairedTeammates.filter(agent => groupOf(agent) === currentGroup).length <= 1,
       )
@@ -479,6 +486,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const id = rootId(agent)
     const position = mixed && topDragKey(agent) ? topIds.indexOf(id) : -1
     const moves = position < 0 ? {} : {
+      orderKey: topDragKey(agent),
       moveUp: position > 0 ? () => moveTop(id, -1) : undefined,
       moveDown: position + 1 < top.length ? () => moveTop(id, 1) : undefined,
     }

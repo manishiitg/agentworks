@@ -286,7 +286,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		termLookup = &crewTeamTerminalLookup{}
 	}
 	terminalCount := 0
-	deletedOnline := pruneDeletedCrewProjectAgents(ctx, t)
+	inactiveOnline := inactiveCrewProjectAgents(ctx, t)
 	// The registry owns identity and admission. A cold/offline Mac discovery
 	// read may omit runtime metadata, but must not remove a registered teammate.
 	missingByPerson := make([][]crewTeamRegisteredAgent, len(out))
@@ -299,7 +299,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		var missing []crewTeamRegisteredAgent
 		for _, a := range t.Agents {
-			if a.OwnerID == out[i].UserID && !seen[a.ID] && (!a.private() || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !deletedOnline[a.ID] {
+			if a.OwnerID == out[i].UserID && !seen[a.ID] && (!a.private() || a.OwnerID == caller || t.chatInvite(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) && !inactiveOnline[a.ID] {
 				missing = append(missing, a)
 				if !useSharedLookup && a.Kind == "terminal" {
 					preloadTerminals = append(preloadTerminals, a)

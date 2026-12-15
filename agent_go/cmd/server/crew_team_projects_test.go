@@ -209,26 +209,35 @@ func TestCrewTeamDeletedOnlineProjectAgentLeavesTheTeam(t *testing.T) {
 		return crewTeamRegisteredAgent{ID: id, OwnerID: crewTeamProjectMakerID("srv", maker), Tab: tab, ChatKey: "srv" + codeChatSideMarker + tab, Name: "New chat", Place: "server", InTeam: true}
 	}
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, Projects: []crewTeamProject{{ProjectID: "srv"}}, Agents: map[string]crewTeamRegisteredAgent{
-		"kept": row("kept", "maker", "t1"), "deleted": row("deleted", "maker", "t2"), "unread": row("unread", "other", "t3"),
+		"archived": row("archived", "maker", "t4"), "kept": row("kept", "maker", "t1"), "deleted": row("deleted", "maker", "t2"), "unread": row("unread", "other", "t3"),
 	}}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
-	key := "srv" + codeChatSideMarker + "t1"
-	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("maker"), productConversationRegistryDocument{
+	// #8418: two chats can share a title. One is archived and must not
+	// reappear as an offline agent or be pruned like the deleted one.
+	doc := productConversationRegistryDocument{
 		Version: productConversationRegistryVersion,
-		Entries: map[string]ProductConversationRecord{productConversationRegistryEntryKey(crewProfileID, key): {ConversationID: "c1", ConversationKey: key, ProfileID: crewProfileID, SessionID: "s1", ResourceID: "srv"}},
-	}); err != nil {
+		Entries: map[string]ProductConversationRecord{},
+		Agents:  map[string]ProductAgentIdentity{},
+	}
+	for _, id := range []string{"kept", "archived"} {
+		agent := team.Agents[id]
+		key := productConversationRegistryEntryKey(crewProfileID, agent.ChatKey)
+		doc.Entries[key] = ProductConversationRecord{ConversationID: "c" + id, ConversationKey: agent.ChatKey, ProfileID: crewProfileID, SessionID: "s" + id, ResourceID: "srv"}
+		doc.Agents[key] = ProductAgentIdentity{Name: agent.Name, Unpinned: id == "archived"}
+	}
+	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("maker"), doc); err != nil {
 		t.Fatal(err)
 	}
-	if gone := pruneDeletedCrewProjectAgents(t.Context(), team); !gone["deleted"] || len(gone) != 1 {
-		t.Fatalf("removed %v, want only the deleted chat", gone)
+	if gone := inactiveCrewProjectAgents(t.Context(), team); !gone["deleted"] || !gone["archived"] || len(gone) != 2 {
+		t.Fatalf("excluded %v, want archived and deleted only", gone)
 	}
 	read, err := readCrewTeam("team")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, still := read.Agents["deleted"]; still || len(read.Agents) != 2 {
+	if _, still := read.Agents["deleted"]; still || len(read.Agents) != 3 || read.Agents["archived"].ID != "archived" {
 		t.Fatalf("the Team record still has %d agents, want the deleted chat gone and the others kept", len(read.Agents))
 	}
 }

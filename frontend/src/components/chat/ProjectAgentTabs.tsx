@@ -428,6 +428,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
     const key = !canControl(tab) ? undefined : sideChatKey(tab)
     const ownedSideChat = key && ownedListed.some(chat => chat.conversation_key === key)
     const peers = peersOf(key)
+    const canParentUnder = (target: string) => peers.some(row => row.conversation_key === target)
     const position = peers.findIndex(chat => chat.conversation_key === key)
     const before = position > 0 ? peers[position - 1].conversation_key : undefined
     const after = position >= 0 ? peers[position + 1]?.conversation_key : undefined
@@ -441,14 +442,14 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
       moveToTeam: surface === 'work' && serverChat && key && sourceProjectId && (!macProject || elsewhere) && isAgentTab(tab)
         ? () => setMove({ project: sourceProjectId, connection, chat: key }) : undefined,
       terminal: surface === 'work' && serverChat && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId, connection) : undefined,
-      orderKey: key,
+      orderKey: key, canParentUnder,
       renameDraft: key ? sideChatName(tab) : undefined,
       rename: key ? name => renameSideChat(tab, name) : undefined,
       moveUp: key && before ? () => { void moveSideChat(key, before) } : undefined,
       moveDown: key && after ? () => { void moveSideChat(key, after) } : undefined,
       dropHere: key ? (from, placement = 'before') => { void moveSideChat(from, key, undefined, placement) } : undefined,
       forkParent: key && ownedSideChat && onForkParent ? (parentKey, makeWorker) => {
-        if (parentKey && !peers.some(row => row.conversation_key === parentKey)) {
+        if (parentKey && !canParentUnder(parentKey)) {
           console.info('[CREW_PLACE] event=parent_refused', { project: sourceProjectId, reason: 'different_project' })
           return Promise.reject(new Error('Choose a parent in the same project.'))
         }

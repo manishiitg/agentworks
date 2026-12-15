@@ -27,6 +27,35 @@ vi.mock('../chat/agentMenuState', () => ({ useAgentMenuState: (_tab: string, act
 vi.mock('./agentGroups', async importOriginal => ({ ...await importOriginal<typeof import('./agentGroups')>(), useAgentGroups: () => f.groups, useAgentGroupsStore: { getState: () => ({ edit: (_project: string, change: unknown) => f.edit(change), moveGroupUnder: (project: string, group: string, target: string, makeWorker?: boolean) => f.moveGroupUnder(project, group, target, makeWorker) }) } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
+const drag = (type: string, target: Element) => {
+ const event = new Event(type, { bubbles: true, cancelable: true })
+ Object.defineProperty(event, 'dataTransfer', { value: { setData: () => {}, effectAllowed: '', dropEffect: '' } })
+ target.dispatchEvent(event)
+}
+
+// #8418: the old path attempted to reorder tabs across projects and refused the drop.
+it('drags a linked agent before a local one without groups and keeps that order on reopening', async () => {
+ const host = document.createElement('div'), root = createRoot(host)
+ const moveTab = vi.fn()
+ f.extra = [
+  { key: 'crew:chat:a', tabId: 'local', name: 'Local task', actions: { orderKey: 'crew:chat:a', dropHere: moveTab } },
+  { key: 'other:chat:b', tabId: 'remote', name: 'Linked task', place: 'server' },
+ ]
+ const render = () => root.render(<SidebarCrewAgents projectId="crew" />)
+ try {
+  await act(async () => render())
+  const row = host.querySelector('[data-sidebar-agent-row="other:chat:b"][draggable="true"]')!
+  await act(async () => drag('dragstart', row))
+  const gap = host.querySelector('[data-sidebar-drop-before="agent:crew:chat:a"]')!
+  await act(async () => drag('drop', gap))
+  await act(async () => root.render(null))
+  await act(async () => render())
+  const rows = Array.from(host.querySelectorAll('[data-sidebar-agent-row]'), r => r.getAttribute('data-sidebar-agent-row'))
+  expect(rows.filter(key => key?.includes(':chat:'))).toEqual(['other:chat:b', 'crew:chat:a'])
+  expect(moveTab).not.toHaveBeenCalled()
+ } finally { f.extra = []; localStorage.clear(); await act(async () => root.unmount()) }
+})
+
 it('lets a person put an agent above a group and move the whole group back', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  f.groups = { member: 'CLI agents' }
@@ -34,11 +63,6 @@ it('lets a person put an agent above a group and move the whole group back', asy
   { tabId: 'member', key: 'member', name: 'Tools', actions: { orderKey: 'member' } },
   { tabId: 'lead', key: 'lead', name: 'Lead', actions: { orderKey: 'lead' } },
  ]
- const drag = (type: string, target: Element) => {
-  const event = new Event(type, { bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'dataTransfer', { value: { setData: () => {}, effectAllowed: '', dropEffect: '' } })
-  target.dispatchEvent(event)
- }
  const live = () => root.render(<SidebarCrewAgents projectId="crew" />)
  const group = () => host.querySelector('[aria-label="Group CLI agents"]')!
  try {
