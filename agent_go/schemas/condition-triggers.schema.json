@@ -595,6 +595,9 @@
     "ReplyWaitConfig": {
       "additionalProperties": false,
       "properties": {
+        "agent_tag": {
+          "type": "boolean"
+        },
         "auto_reply": {
           "type": "boolean"
         },
@@ -609,6 +612,9 @@
         },
         "expires_at": {
           "type": "integer"
+        },
+        "filter_rule": {
+          "type": "string"
         },
         "label": {
           "type": "string"
