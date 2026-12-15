@@ -459,7 +459,7 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 	}
 	if strings.TrimSpace(w.FilterRule) != "" {
 		var filterErr error
-		msgs, filterErr = c.applySmartSlackFilter(ctx, job, w, owner, state, msgs)
+		msgs, filterErr = c.applySmartSlackFilter(ctx, job, w, conn, owner, state, msgs)
 		if filterErr != nil {
 			return fail("smart_filter_failed", filterErr)
 		}
@@ -711,7 +711,6 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		return
 	}
 	noteSlackChatSent(sentTS, time.Now())
-	noteSlackChatThread(channel, threadTS, time.Now())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	person := api.mcpSessionPerson(session)
@@ -726,6 +725,13 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		skip("not_owner_project_chat") // only a project owner's own chat waits (codeChatsFor resolves for owners only)
 		return
 	}
+	_, connID, _ := api.slackWaitToken(ctx, person, server)
+	noteSlackChatThread(smartSlackThreadScope{
+		UserID:       person,
+		SessionID:    chats.Self.SessionID,
+		ConnectionID: firstNonEmptyTrimmed(connID, server),
+		Channel:      channel,
+	}, threadTS, time.Now())
 	if name == "" || isRawSlackID(name) {
 		name = api.slackChannelLabelName(ctx, person, session, server, channel)
 	}
