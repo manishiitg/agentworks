@@ -1,15 +1,13 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, GitFork, Hash, Plus, Sun, Users } from 'lucide-react'
+import { ChevronDown, GitFork, Plus, Users } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
-import { CatchUpSheet } from './CatchUpSheet'
 import { ChatAccess } from './ChatAccess'
-import { teamCanReadChat } from './catchUpDraft'
 import { openCrewAccess } from './MacSharedAgents'
 import { useChatPresence } from './useChatPresence'
 import { crewSharePage, teamChanged, teamFailure, teamRequest, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -86,7 +84,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const { view, target } = state
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<'menu' | 'nudge'>('menu')
-  const [sheet, setSheet] = useState<'catchup' | 'fork' | null>(null)
+  const [sheet, setSheet] = useState<'fork' | null>(null)
   const [card, setCard] = useState<CrewShareAgent>()
   const [cardRead, setCardRead] = useState(false)
   const [setupAsk, setSetupAsk] = useState('')
@@ -204,7 +202,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   }, [open])
 
   const close = () => { setOpen(false); trigger.current?.focus() }
-  const openSheet = (which: 'catchup' | 'fork') => { setOpen(false); setSheet(which) }
+  const openSheet = (which: 'fork') => { setOpen(false); setSheet(which) }
 
   // Team, Private or Shared is the agent's Share (POST /agent-rule share), the same call as its Share card.
   const current = card?.ask?.share || (!inTeam ? 'only_me' : sharedAgent ? 'shared' : 'team')
@@ -247,7 +245,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
     <p className="px-2.5 pb-1.5 pt-1 text-xs text-muted-foreground">{teamName} · only you so far</p>
     <button type="button" className={item} onClick={() => { setOpen(false); openCrewAccess(projectId, '', 'team', 'people') }}>
       <Plus aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <span>Invite someone<span className={sub}>Forking chats, Catch up and # names work once a teammate joins</span></span>
+      <span>Invite someone<span className={sub}>Hand off and # names work once a teammate joins</span></span>
     </button>
   </> : <>
     <div className="flex items-center gap-2 px-2.5 pb-1.5 pt-1 text-xs text-muted-foreground">
@@ -268,14 +266,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
         <span>Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}<span className={sub}>Ask that chat's agent</span></span>
       </button>
       : <p className="flex items-start gap-2 px-2.5 py-1.5 text-xs text-muted-foreground"><GitFork aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}</p>)}
-    <button type="button" className={item} onClick={() => openSheet('catchup')}>
-      <Sun aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <span>Catch up<span className={sub}>What needs you, what others did</span></span>
-    </button>
-    <button type="button" className={item} onClick={() => { setOpen(false); askTeammate(tabId) }}>
-      <Hash aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <span>Ask a teammate<span className={sub}>Type # and their name in your message; their agent answers here</span></span>
-    </button>
+    {/* Catch up and Ask a teammate live in the Team panel and the composer's #, not in every agent's box (owner, 09:06, 09:51). */}
     {mine && agent && <>
       <div className="mx-1 my-1.5 h-px bg-border" />
       {setupAsk ? <div role="group" aria-label="Set up before sharing" className="mx-1 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-xs">
@@ -340,8 +331,5 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
           : menu}
       </div>, document.body)}
     {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} tab={agent.tab} name={agent.name} close={() => setSheet(null)} />}
-    {sheet === 'catchup' && <CatchUpSheet projectId={projectId} here={teamName} initialKind="me" onClose={() => setSheet(null)}
-      teams={[{ name: teamName, people: (view?.people || []).filter(person => person.note !== 'invited') }]}
-      isShared={tab => teamCanReadChat(state, tab)} sharedWith={view?.team?.name} />}
   </>
 }
