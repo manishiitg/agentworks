@@ -14,6 +14,7 @@ import { PLACE_BROWSER, PlaceCards, type PlaceCard } from './PlaceCards'
 import { WhoWorksHereChip, whoWorksHereEmpty, type WhoWorksHere } from './WhoWorksHereChip'
 import { desktopRequest, setSSHConnectionKey } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { openAppProduct } from '../../utils/appNavigation'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -41,7 +42,7 @@ export type StartServer = {
 
 export function StartPage({ projects, onThread, mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onBringInSetup, onChatImported, setupResults }: {
   projects?: FolderProject[]
-  onThread?: (text: string, project: FolderProject) => void
+  onThread?: (text: string, project: FolderProject, runsOn?: RunsOnSelection) => void
   mode: 'new' | 'project'
   /** Where it runs, as the server says: This Mac, or the server's name. */
   place: string
@@ -138,7 +139,11 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   const supportsFolderAndImport = mode === 'new' && canChooseFolder && (!liveServer || isSSH)
   const scan = useFolderSetupScan(onBringInSetup && supportsFolderAndImport && folder ? { folder } : null, isSSH ? liveServer?.id : undefined)
   // A project with no chats: its own folder's setup, or another folder the person picks (#6205).
-  const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : undefined, projectFolder || 'this folder', onChatImported ? { onImported: onChatImported } : undefined)
+  // An existing project on this Mac picked in New: bring in its folder's chats and setup too (owner, 15 Dec).
+  const localTarget = mode === 'new' && target && !target.connection ? target : undefined
+  const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : localTarget?.id, mode === 'project' ? projectFolder || 'this folder' : localTarget?.name || 'this folder',
+    mode === 'project' ? (onChatImported ? { onImported: onChatImported } : undefined)
+      : localTarget ? { onImported: chat => openAppProduct({ surface: 'work', id: localTarget.id, agent: chat.conversation_key.split(':chat:')[1] }) } : undefined)
   // Mode new: the chosen folder's chats, or those in another Claude folder, in the same sheet (#7241).
   const claude = useClaudeFolderChoice(isSSH && liveServer ? { id: liveServer.id, name: liveServer.name } : undefined)
   // A new project on an SSH machine also gets the Mac's Claude schedules that map to its folder (#7280).
@@ -155,7 +160,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   const send = () => {
     if (text.trim() && !submitting && !placeOffline) {
       if (target) {
-        if (targetAvailable) onThread?.(text.trim(), target)
+        if (targetAvailable) onThread?.(text.trim(), target, localTarget ? runsOn : undefined)
         return
       }
       const makeNewFolder = supportsFolderAndImport && choice === 'new'
@@ -203,6 +208,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   const imports = (liveServer && !isSSH) ? [] : [
     // One step for a folder's chats and setup (#7241, #7267, #7293).
     mode === 'new' && folder && onBringInSetup && supportsFolderAndImport && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${folderName(folder)}${isSSH && liveServer ? ` on ${liveServer.name}` : ''}: its chats${scan?.summary ? `, ${scan.summary}` : ' and setup'}`, run: () => setSheet(true) },
+    localTarget && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${localTarget.name}: its chats${project.own?.summary ? `, ${project.own.summary}` : ' and setup'}`, run: project.open },
     mode === 'project' && onBringInSetup && { key: 'bring', icon: Sparkles, label: 'Bring in this folder', line: `${setupFolder || 'This folder'}: its chats${project.own?.summary ? `, ${project.own.summary}` : ' and setup'}`, run: project.open },
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
@@ -229,7 +235,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
           className="max-h-60 min-h-11 w-full resize-none bg-transparent text-[15px] text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60" />
         <div className="mt-1.5 flex items-center justify-end gap-2">
           <div className="min-w-0">
-            {supportsFolderAndImport && !target ? <NewProjectModelChip key={liveServer?.id ?? 'local'} fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} />
+            {(supportsFolderAndImport && !target) || localTarget ? <NewProjectModelChip key={liveServer?.id ?? 'local'} fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} />
               : model?.display_label && <span className={pill} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
           </div>
           <ChatComposerSendButton type="submit" data-testid={TID.NEW_PROJECT_SEND} aria-label="Send" disabled={!text.trim() || submitting || placeOffline || !targetAvailable}
