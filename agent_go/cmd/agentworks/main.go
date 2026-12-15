@@ -464,7 +464,9 @@ func skillsCommand(o *options) *cobra.Command {
 	}}
 	install.Flags().StringVar(&dir, "dir", "", "Client skill directory (default .agents/skills)")
 	install.Flags().BoolVar(&force, "force", false, "Overwrite an existing installed copy")
-	cmd.AddCommand(install)
+	cmd.AddCommand(install,
+		&cobra.Command{Use: "list", Short: "List current Team and company guides for this chat", Args: cobra.NoArgs, RunE: sharedSkillsCommand(o)},
+		&cobra.Command{Use: "read ID [file]", Short: "Read a shared skill or one of its supporting documents", Args: cobra.RangeArgs(1, 2), RunE: sharedSkillsCommand(o)})
 	return cmd
 }
 

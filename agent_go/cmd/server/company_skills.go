@@ -107,7 +107,10 @@ func companySkillsStore() (*companyskills.Store, error) {
 		}
 	}
 	companySkillsCachedRoot = root
-	store.OnTeamShare = recordTeamPluginShare
+	store.OnTeamShare = func(before, after companyskills.SkillSummary) {
+		signalSharedGuidance()
+		recordTeamPluginShare(before, after)
+	}
 	companySkillsCachedStore = store
 	return store, nil
 }

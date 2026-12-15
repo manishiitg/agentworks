@@ -393,6 +393,9 @@ func pluginCommand(o *options) *cobra.Command {
 				out = again
 			}
 		}
+		if out.Attached && req.WantNotice && out.SkillsRevision != "" {
+			out.Notice = strings.TrimSpace(out.Notice + "\nShared skills (" + out.SkillsRevision + "): use agentworks skills list to discover and agentworks skills read ID [file] to load current guidance. Re-read on use, not from chat history.")
+		}
 		if out.Attached && req.WantNotice && o.teamJoinNote != "" {
 			out.Notice = strings.TrimSpace(out.Notice + "\n" + firstNonEmpty(o.teamJoinContext, o.teamJoinNote)) // joined on this prompt, not at start
 		}

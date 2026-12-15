@@ -33,6 +33,7 @@ type AgentAttachment struct {
 }
 
 type AgentLiveMessage struct {
+	SkillsRevision   string `json:"skills_revision,omitempty"`
 	QueueReady       bool   `json:"queue_ready,omitempty"`
 	TeamInstructions string `json:"team_instructions,omitempty"` // current server-owned rule, never sender text
 	AgentID          string `json:"agent_id,omitempty"`
@@ -125,6 +126,8 @@ func (c *Client) streamAgentMessages(ctx context.Context, attachment AgentAttach
 	q := url.Values{"agent_name": {attachment.AgentName}, "attachment_id": {attachment.ID}}
 	if account {
 		q = url.Values{}
+	} else if attachment.Provider == "claude" || attachment.Provider == "codex" {
+		q.Set("skills", "1")
 	}
 	// The server sends a frame at least every 10 s (heartbeats included). A connection that goes quiet for streamIdleLimit is
 	// half open (sleep, a network change): drop it so the caller reconnects instead of waiting forever.
@@ -181,6 +184,15 @@ func (c *Client) streamAgentMessages(ctx context.Context, attachment AgentAttach
 		}
 		if frame.Type == "closed" {
 			return &APIError{Status: 403, Code: "agent_attachment_closed", Message: "The attachment or its connection is no longer authorized."}
+		}
+		if frame.Type == "skills_changed" && !account {
+			if frame.AttachmentID != attachment.ID || len(frame.SkillsRevision) != 20 || strings.Trim(frame.SkillsRevision, "0123456789abcdef") != "" {
+				continue
+			}
+			if err = receive(AgentLiveMessage{AttachmentID: frame.AttachmentID, SkillsRevision: frame.SkillsRevision}); err != nil {
+				return err
+			}
+			continue
 		}
 		if frame.Type == "inbox_changed" {
 			if account {

@@ -42,6 +42,7 @@ type Flag struct {
 
 // flags is every feature flag. Add new features at StageTest.
 var flags = []Flag{
+	{Name: "live_shared_skills", Description: "Use the current shared skills and plugin guides without installing a copy.", Issue: "#8200", Stage: StageTest},
 	{Name: "app_groups", Description: "Apps in the left menu as one group each: page, agent and linked workflows together.", Issue: "#8041", Stage: StageTest},
 	{Name: "native_team_join", Description: "A new Claude Code chat joins its person's Team by itself (Codex later), Team-visible by default; /agentworks private opts it out.", Issue: "#8077", Stage: StageTest},
 	{Name: "update_nudge", Description: "Mac app update nudge: the ready card comes back daily, a banner after 7 days or 3 releases behind, and a server's minimum app version.", Issue: "#8071", Stage: StageTest},

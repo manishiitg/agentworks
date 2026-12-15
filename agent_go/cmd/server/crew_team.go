@@ -716,6 +716,7 @@ func updateCrewTeam(project string, mutate func(*crewTeam) (bool, error)) (crewT
 		return crewTeam{}, fmt.Errorf("team record is unavailable")
 	}
 	prevRev := t.Revision
+	previousOn, previousPeople := t.On, slices.Clone(t.People)
 	changed, err := mutate(&t)
 	if err != nil || !changed {
 		mu.Unlock()
@@ -745,6 +746,9 @@ func updateCrewTeam(project string, mutate func(*crewTeam) (bool, error)) (crewT
 	err = writeCrewTeamFileAtomic(dir, t)
 	mu.Unlock()
 	if err == nil {
+		if previousOn != t.On || !sameSharedSkillRoster(previousPeople, t.People) {
+			signalSharedGuidance()
+		}
 		notifyCrewTeamSaved(t)
 	}
 	return t, err
@@ -775,8 +779,8 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 	t.SharedAgents = nil
 	mu := crewTeamRecordMutex(dir)
 	mu.Lock()
+	var latest crewTeam
 	if raw, readErr := os.ReadFile(filepath.Join(dir, "team.json")); readErr == nil {
-		var latest crewTeam
 		if err = json.Unmarshal(raw, &latest); err == nil {
 			latest = latest.withSharingModel(crewTeamSavedPairs(raw, latest))
 			if latest.RegistryVersion != 1 || latest.ProjectID != t.ProjectID || latest.OwnerID != t.OwnerID {
@@ -810,9 +814,15 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 	}
 	mu.Unlock()
 	if err == nil {
+		if latest.On != t.On || !sameSharedSkillRoster(latest.People, t.People) {
+			signalSharedGuidance()
+		}
 		notifyCrewTeamSaved(t)
 	}
 	return err
+}
+func sameSharedSkillRoster(a, b []crewTeamPerson) bool {
+	return slices.EqualFunc(a, b, func(x, y crewTeamPerson) bool { return x.UserID == y.UserID && x.Invited == y.Invited })
 }
 func (t crewTeam) member(user string) bool {
 	if user == "" || user == t.OwnerID {
