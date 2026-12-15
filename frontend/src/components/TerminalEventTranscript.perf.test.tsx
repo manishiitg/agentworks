@@ -3,7 +3,7 @@ import React, { Profiler, act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PollingEvent } from '../services/api-types'
-import { TerminalEventTranscript } from './TerminalEventTranscript'
+import { TerminalEventTranscript, reuseTranscriptRenderItems } from './TerminalEventTranscript'
 import { WorkingStatus } from './chat/WorkingStatus'
 import { ChatDiagram } from './ui/ChatDiagram'
 import { NativeBackgroundTaskLine } from './events/NativeBackgroundTaskLine'
@@ -14,6 +14,8 @@ import * as describeToolStepMod from '../utils/describeToolStep'
 const loadingIndicatorRenderSpy = vi.fn()
 const virtuosoContextRefs: unknown[] = []
 const virtuosoItemContentRefs: unknown[] = []
+const virtuosoDataSnapshots: { key: string }[][] = []
+let latestAtBottomStateChange: ((atBottom: boolean) => void) | undefined
 
 vi.mock('react-virtuoso', () => ({
   Virtuoso: ({
@@ -22,6 +24,7 @@ vi.mock('react-virtuoso', () => ({
     components,
     itemContent,
     computeItemKey,
+    atBottomStateChange,
     firstItemIndex = 0,
   }: {
     data: { key: string }[]
@@ -30,9 +33,12 @@ vi.mock('react-virtuoso', () => ({
     firstItemIndex?: number
     itemContent: (index: number, item: { key: string }) => React.ReactNode
     computeItemKey: (index: number, item: { key: string }) => string
+    atBottomStateChange?: (atBottom: boolean) => void
   }) => {
     virtuosoContextRefs.push(context)
     virtuosoItemContentRefs.push(itemContent)
+    virtuosoDataSnapshots.push(data)
+    latestAtBottomStateChange = atBottomStateChange
     const Footer = components?.Footer
     return (
       <div data-testid="mock-virtuoso" data-first-item-index={String(firstItemIndex)}>
@@ -105,6 +111,8 @@ describe('message_list timer and nested-update regressions (#7593)', () => {
     loadingIndicatorRenderSpy.mockClear()
     virtuosoContextRefs.length = 0
     virtuosoItemContentRefs.length = 0
+    virtuosoDataSnapshots.length = 0
+    latestAtBottomStateChange = undefined
     vi.mocked(describeToolStepMod.describeToolStep).mockClear()
     useChatDisplayStore.setState({ showThinking: false, showTools: false })
   })
@@ -459,6 +467,115 @@ describe('message_list timer and nested-update regressions (#7593)', () => {
       )
     } finally {
       store.clearStreamingText(sid)
+    }
+  })
+
+  it('preserves prefix row identity, skips re-rendering historical tool rows on tail append, and logs [MESSAGE_LIST_PERF] event=row_sharing (#8293)', async () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const host = document.createElement('div')
+    const root = createRoot(host)
+
+    const u1 = makeEvent('u1', 'user_message', { content: 'First turn' }, 1, '2026-12-15T10:00:00.000Z')
+    const tcStart = makeEvent('tc1-start', 'tool_call_start', { tool_call_id: 'tc1', tool_name: 'read_file', tool_params: { arguments: '{"path":"README.md"}' } }, 2, '2026-12-15T10:00:01.000Z')
+    const tcEnd = makeEvent('tc1-end', 'tool_call_end', { tool_call_id: 'tc1', tool_name: 'read_file', result: 'ok' }, 3, '2026-12-15T10:00:02.000Z')
+    const a1 = makeEvent('a1', 'unified_completion', { final_result: 'Read README.' }, 4, '2026-12-15T10:00:03.000Z')
+    const u2 = makeEvent('u2', 'user_message', { content: 'Second turn' }, 5, '2026-12-15T10:00:10.000Z')
+
+    // Direct helper check: unchanged prefix rows keep exact object identity.
+    const rowA = { kind: 'event' as const, key: 'u1', event: u1 }
+    const rowB = { kind: 'tools' as const, key: 'tc1', events: [tcStart, tcEnd], toolCount: 1 }
+    const shared = reuseTranscriptRenderItems(
+      [rowA, rowB],
+      [
+        { kind: 'event', key: 'u1', event: u1 },
+        { kind: 'tools', key: 'tc1', events: [tcStart, tcEnd], toolCount: 1 },
+        { kind: 'event', key: 'a1', event: a1 },
+      ],
+    )
+    expect(shared.items[0]).toBe(rowA)
+    expect(shared.items[1]).toBe(rowB)
+    expect(shared.reused).toBe(2)
+    expect(shared.rebuilt).toBe(1)
+
+    try {
+      const initialEvents = [u1, tcStart, tcEnd, a1]
+      await act(async () => {
+        root.render(
+          <TerminalEventTranscript
+            terminal={{ session_id: 'perf-chat' } as never}
+            events={initialEvents}
+            runtimeActivity={{ state: 'running', label: 'running' }}
+            scrollKey="perf-row-sharing"
+          />,
+        )
+      })
+      const initialSnapshot = virtuosoDataSnapshots.at(-1)!
+      expect(initialSnapshot.length).toBeGreaterThanOrEqual(3)
+      vi.mocked(describeToolStepMod.describeToolStep).mockClear()
+
+      // Append a new tail event: all unchanged prefix rows must retain exact object identity
+      // and the memoized historical ToolBatch must not re-run describeToolStep.
+      const nextEvents = [...initialEvents, u2]
+      await act(async () => {
+        root.render(
+          <TerminalEventTranscript
+            terminal={{ session_id: 'perf-chat' } as never}
+            events={nextEvents}
+            runtimeActivity={{ state: 'ready', label: 'ready' }}
+            scrollKey="perf-row-sharing"
+          />,
+        )
+      })
+      const nextSnapshot = virtuosoDataSnapshots.at(-1)!
+      expect(nextSnapshot.length).toBe(initialSnapshot.length + 1)
+      for (let i = 0; i < initialSnapshot.length; i++) {
+        expect(nextSnapshot[i]).toBe(initialSnapshot[i])
+      }
+      expect(describeToolStepMod.describeToolStep).not.toHaveBeenCalled()
+
+      const perfLogs = infoSpy.mock.calls
+        .map(args => String(args[0] ?? ''))
+        .filter(line => line.includes('[MESSAGE_LIST_PERF] event=row_sharing'))
+      expect(perfLogs.some(line => /reused=[2-9]\d* rebuilt=1/.test(line))).toBe(true)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('coalesces Virtuoso atBottomStateChange via requestAnimationFrame without nested-updates (#8293)', async () => {
+    vi.useFakeTimers()
+    const phases: string[] = []
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const events: PollingEvent[] = [
+      makeEvent('u1', 'user_message', { content: 'Stream test' }, 1, '2026-12-15T10:00:00.000Z'),
+    ]
+
+    try {
+      await act(async () => {
+        root.render(
+          <Profiler id="message_list" onRender={(_id, phase) => phases.push(phase)}>
+            <TerminalEventTranscript
+              terminal={{ session_id: 'perf-chat' } as never}
+              events={events}
+              scrollKey="perf-at-bottom-raf"
+            />
+          </Profiler>,
+        )
+      })
+      expect(latestAtBottomStateChange).toBeTypeOf('function')
+      phases.length = 0
+
+      // Rapid false -> true bounce within one layout frame coalesces to no state change on rAF.
+      await act(async () => {
+        latestAtBottomStateChange!(false)
+        latestAtBottomStateChange!(true)
+        vi.advanceTimersByTime(20)
+      })
+      expect(phases).toEqual([])
+      expect(phases).not.toContain('nested-update')
+    } finally {
+      await act(async () => root.unmount())
     }
   })
 })

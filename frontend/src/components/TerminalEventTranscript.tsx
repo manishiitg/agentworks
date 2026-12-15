@@ -137,6 +137,98 @@ type TranscriptRenderItem = TranscriptItem | CompactMessageGroup | BackgroundShe
   steps: WorkingStep[]
 }
 
+function samePollingEventList(a: PollingEvent[], b: PollingEvent[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function sameTranscriptItem(a: TranscriptItem, b: TranscriptItem): boolean {
+  if (a === b) return true
+  if (a.kind !== b.kind || a.key !== b.key) return false
+  switch (a.kind) {
+    case 'event':
+      return b.kind === 'event' && a.event === b.event
+    case 'tools':
+      return b.kind === 'tools' && a.toolCount === b.toolCount && samePollingEventList(a.events, b.events)
+    case 'thinking':
+      return (
+        b.kind === 'thinking' &&
+        a.text === b.text &&
+        a.assistantUpdate === b.assistantUpdate &&
+        samePollingEventList(a.events, b.events)
+      )
+  }
+}
+
+function sameTranscriptRenderItem(a: TranscriptRenderItem, b: TranscriptRenderItem): boolean {
+  if (a === b) return true
+  if (a.kind !== b.kind || a.key !== b.key) return false
+  switch (a.kind) {
+    case 'event':
+      return b.kind === 'event' && sameTranscriptItem(a, b)
+    case 'tools':
+      return b.kind === 'tools' && sameTranscriptItem(a, b)
+    case 'thinking':
+      return b.kind === 'thinking' && sameTranscriptItem(a, b)
+    case 'live':
+      return b.kind === 'live' && a.text === b.text && a.status === b.status && a.sessionId === b.sessionId
+    case 'working':
+      return (
+        b.kind === 'working' &&
+        a.steps.length === b.steps.length &&
+        samePollingEventList(a.events, b.events) &&
+        a.steps.every((step, idx) => sameTranscriptItem(step, b.steps[idx]))
+      )
+    case 'message_group':
+      return (
+        b.kind === 'message_group' &&
+        a.category === b.category &&
+        a.label === b.label &&
+        samePollingEventList(a.events, b.events)
+      )
+    case 'shell_group':
+      return (
+        b.kind === 'shell_group' &&
+        a.count === b.count &&
+        a.rows.length === b.rows.length &&
+        samePollingEventList(a.events, b.events) &&
+        a.rows.every((row, idx) => sameTranscriptItem(row, b.rows[idx]))
+      )
+  }
+}
+
+/** Structural row sharing: preserve unchanged row object identities across event appends
+ * so memoized row components and Virtuoso skip re-rendering historical turns (#8293). */
+export function reuseTranscriptRenderItems(
+  prev: TranscriptRenderItem[],
+  next: TranscriptRenderItem[],
+): { items: TranscriptRenderItem[]; reused: number; rebuilt: number } {
+  if (prev.length === 0 || next.length === 0) {
+    return { items: next, reused: 0, rebuilt: next.length }
+  }
+  const prevByKey = new Map<string, TranscriptRenderItem>()
+  for (const item of prev) prevByKey.set(item.key, item)
+  let reused = 0
+  let rebuilt = 0
+  let identicalArray = prev.length === next.length
+  const out = next.map((item, idx) => {
+    const candidate = prevByKey.get(item.key)
+    if (candidate && sameTranscriptRenderItem(candidate, item)) {
+      reused += 1
+      if (identicalArray && prev[idx] !== candidate) identicalArray = false
+      return candidate
+    }
+    rebuilt += 1
+    identicalArray = false
+    return item
+  })
+  return { items: identicalArray ? prev : out, reused, rebuilt }
+}
+
 function isWorkingStep(item: TranscriptItem): item is WorkingStep {
   return item.kind === 'tools' || (item.kind === 'thinking' && !item.assistantUpdate)
 }
@@ -464,7 +556,7 @@ interface UserMessageTurnActions {
 
 const UserMessageTurnActionsContext = createContext<UserMessageTurnActions | null>(null)
 
-const TranscriptEvent: React.FC<{
+const TranscriptEvent = memo(function TranscriptEvent({ event, itemKey, setupMode, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, latestFailure = true, turnUserEventId, turnSavedKey }: {
   event: PollingEvent
   itemKey?: string
   setupMode?: "share" | "edit"
@@ -489,7 +581,7 @@ const TranscriptEvent: React.FC<{
   turnUserEventId?: string
   /** Owning user message save key for this assistant turn, enabling Save point on replies. */
   turnSavedKey?: string
-}> = ({ event, itemKey, setupMode, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, latestFailure = true, turnUserEventId, turnSavedKey }) => {
+}) {
   if (event.type === 'product_interaction') {
     const interaction = parseProductInteraction(event)
     return interaction && renderInteraction ? <>{renderInteraction(interaction, event)}</> : null
@@ -588,7 +680,7 @@ const TranscriptEvent: React.FC<{
   // chat) shows who sent it, with that agent's icon, on the agent side.
 
   return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} itemKey={itemKey} limitTag={latestUser} />
-}
+})
 
 
 
@@ -934,20 +1026,38 @@ function useDisclosure(key: string, initial = false) {
 }
 
 // Each original message keeps its own expansion and admitted queue controls.
-function CompactMessages({ item, renderEvent }: { item: CompactMessageGroup; renderEvent: (event: PollingEvent) => React.ReactNode }) {
+const CompactMessages = memo(function CompactMessages({
+  item,
+  setupMode,
+  onSendMessage,
+  onResendMessage,
+  onFixVisual,
+  renderInteraction,
+  assistantLabel,
+  assistantIcon,
+}: {
+  item: CompactMessageGroup
+  setupMode?: 'share' | 'edit'
+  onSendMessage?: (msg: string) => void
+  onResendMessage?: (msg: string) => void
+  onFixVisual?: FixChatVisual
+  renderInteraction?: (interaction: ProductInteraction, event: PollingEvent) => React.ReactNode
+  assistantLabel?: string
+  assistantIcon?: React.ReactNode
+}) {
   const [open, toggle] = useDisclosure(`messages:${item.key}`)
   return <section className="my-2 text-xs text-muted-foreground" data-testid="compact-message-group">
     <button type="button" aria-expanded={open} onClick={toggle} className="flex items-center gap-1 py-1 text-left hover:text-foreground">
       {open ? <ChevronDown className="h-3 w-3" aria-hidden /> : <ChevronRight className="h-3 w-3" aria-hidden />}
       {item.category === 'interrupted' ? `Interrupted ×${item.events.length}` : <><AgentMessageIdentity inboxID={agentInboxMessage(transcriptEventPayload(item.events[0]).metadata as Record<string, unknown> | undefined)?.inboxID} messageID={agentInboxMessage(transcriptEventPayload(item.events[0]).metadata as Record<string, unknown> | undefined)?.messageID} sessionID={item.events[0].session_id} fallback={agentInboxMessage(transcriptEventPayload(item.events[0]).metadata as Record<string, unknown> | undefined)?.sender} /><span>· {item.events.length} messages</span></>}
     </button>
-    {open && <div className="border-l border-border pl-3">{item.events.map(event => <div key={event.id} data-transcript-key={event.id}>{renderEvent(event)}</div>)}</div>}
+    {open && <div className="border-l border-border pl-3">{item.events.map(event => <div key={event.id} data-transcript-key={event.id}><TranscriptEvent event={event} setupMode={setupMode} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} /></div>)}</div>}
   </section>
-}
+})
 
 // Shell summaries keep their real command records and linked tool inspection,
 // without nesting a separate "1 step" disclosure around every ended shell.
-function CompactShells({ item }: { item: BackgroundShellGroup }) {
+const CompactShells = memo(function CompactShells({ item }: { item: BackgroundShellGroup }) {
   const [open, toggle] = useDisclosure(`shells:${item.key}`)
   const showTools = useChatDisplayStore(state => state.showTools)
   const single = item.count === 1 ? item.events.map(endedBackgroundShell).find(Boolean) : undefined
@@ -961,12 +1071,56 @@ function CompactShells({ item }: { item: BackgroundShellGroup }) {
       ? <div key={row.key} data-transcript-key={row.key}><NativeBackgroundTaskLine record={endedBackgroundShell(row.event)!} /></div>
       : row.kind === 'tools' && showTools ? <div key={row.key} data-transcript-key={row.key}>{pairToolCalls(row.events).map(pair => <ToolCallCard key={pair.key} pair={pair} row />)}</div> : null)}</div>}
   </section>
-}
+})
 
 // Where an item sits in its agent turn. A turn is everything between two user
 // messages: tool batches, thoughts, replies, presentation and activity rows.
 type TurnDone = { key: string; durationNs: number; at: string }
 type TurnSlot = { widgetScope?: string; agent: boolean; first: boolean; last: boolean; header?: PollingEvent; showTime: boolean; done?: TurnDone; turnUserEventId?: string; turnSavedKey?: string }
+
+function sameTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.key === b.key && a.durationNs === b.durationNs && a.at === b.at
+}
+
+function sameTurnSlot(a: TurnSlot, b: TurnSlot): boolean {
+  if (a === b) return true
+  return (
+    a.widgetScope === b.widgetScope &&
+    a.agent === b.agent &&
+    a.first === b.first &&
+    a.last === b.last &&
+    a.header === b.header &&
+    a.showTime === b.showTime &&
+    a.turnUserEventId === b.turnUserEventId &&
+    a.turnSavedKey === b.turnSavedKey &&
+    sameTurnDone(a.done, b.done)
+  )
+}
+
+function reuseTurnSlots(
+  prev: { keys: string[]; slots: TurnSlot[] },
+  nextKeys: string[],
+  nextSlots: TurnSlot[],
+): TurnSlot[] {
+  if (prev.slots.length === 0 || nextSlots.length === 0) return nextSlots
+  const prevByKey = new Map<string, TurnSlot>()
+  for (let i = 0; i < prev.keys.length && i < prev.slots.length; i++) {
+    prevByKey.set(prev.keys[i], prev.slots[i])
+  }
+  let identicalArray = prev.slots.length === nextSlots.length
+  const out = nextSlots.map((slot, i) => {
+    const candidate = prevByKey.get(nextKeys[i])
+    if (candidate && sameTurnSlot(candidate, slot)) {
+      if (identicalArray && prev.slots[i] !== candidate) identicalArray = false
+      return candidate
+    }
+    identicalArray = false
+    return slot
+  })
+  return identicalArray ? prev.slots : out
+}
 
 // Agent turns share one clock: the first turn, and any turn more than this
 // long after the previous labelled one. User rows always carry their own
@@ -1607,7 +1761,7 @@ const ToolCallField: React.FC<{ label: string; value: string }> = ({ label, valu
 // Bold-headed provider summaries use the existing thinking disclosure. Other
 // supplied thinking keeps its current Show thinking presentation.
 // Execution inspectors retain their recorded-event disclosure.
-const ThinkingBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'thinking' }>; live: boolean; showText?: boolean }> = ({ item, live, showText = false }) => {
+const ThinkingBatch = memo(function ThinkingBatch({ item, live, showText = false }: { item: Extract<TranscriptItem, { kind: 'thinking' }>; live: boolean; showText?: boolean }) {
   const [expanded, toggle] = useDisclosure(`thinking:${item.key}`, false)
   const summary = item.assistantUpdate ? null : thinkingSummary(item.text)
   const hasText = Boolean((summary ? summary.body : item.text).trim())
@@ -1656,7 +1810,7 @@ const ThinkingBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'thinking'
       )}
     </div>
   )
-}
+})
 
 function workingDuration(steps: WorkingStep[]): string {
   const times = steps.flatMap(step => step.events).map(event => Date.parse(event.timestamp || '')).filter(Number.isFinite)
@@ -1667,7 +1821,7 @@ function workingDuration(steps: WorkingStep[]): string {
 }
 
 // One closed row for all the steps between two replies; opening it lists every step in order.
-const WorkingGroup: React.FC<{ item: Extract<TranscriptRenderItem, { kind: 'working' }>; live: boolean; phase?: TurnPhase; toolLayout?: 'grouped' | 'rows' }> = ({ item, live, phase, toolLayout }) => {
+const WorkingGroup = memo(function WorkingGroup({ item, live, phase, toolLayout }: { item: Extract<TranscriptRenderItem, { kind: 'working' }>; live: boolean; phase?: TurnPhase; toolLayout?: 'grouped' | 'rows' }) {
   const [expanded, toggle] = useDisclosure(item.key, false)
   const tools = item.steps.reduce((sum, step) => sum + (step.kind === 'tools' ? step.toolCount : 0), 0)
   const duration = workingDuration(item.steps)
@@ -1699,7 +1853,7 @@ const WorkingGroup: React.FC<{ item: Extract<TranscriptRenderItem, { kind: 'work
       )}
     </div>
   )
-}
+})
 
 // A web search is something the reader wants to see (what was looked up, what
 // came back), so it gets its own collapsed card instead of hiding inside the
@@ -1781,7 +1935,7 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
 // turnWorking: the turn is still working. A step that has not ended stays live then even when thinking or reply text
 // came after it: Antigravity hands a long command to the background after ten seconds and keeps thinking and writing
 // while it runs, which left the running step without its "running" line and timer (#3919).
-const ToolBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'tools' }>; toolLayout?: 'grouped' | 'rows'; live?: boolean; turnWorking?: boolean }> = ({ item, toolLayout, live: lastLive = false, turnWorking = false }) => {
+const ToolBatch = memo(function ToolBatch({ item, toolLayout, live: lastLive = false, turnWorking = false }: { item: Extract<TranscriptItem, { kind: 'tools' }>; toolLayout?: 'grouped' | 'rows'; live?: boolean; turnWorking?: boolean }) {
   const showTools = useChatDisplayStore(state => state.showTools)
   const pairs = useMemo(() => pairToolCalls(item.events), [item.events])
   const live = lastLive || (turnWorking && pairs.some(pair => pair.status === 'running'))
@@ -1800,7 +1954,7 @@ const ToolBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'tools' }>; to
           : showTools ? <ToolCallGroup key={segment.key} pairs={segment.pairs} toolCount={segment.pairs.length} live={live} /> : <WorkSummary key={segment.key} pairs={segment.pairs} toolCount={segment.pairs.length} live={live} />)}
     </>
   )
-}
+})
 
 // Enabling Tool calls permits inspection; it never expands the transcript.
 // Unmounted when disabled so turning it back on starts closed again.
@@ -2065,7 +2219,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     },
     [scoped, questions, searchable, showThinking, readingState.anchor?.key],
   )
-  const items = useMemo(() => {
+  const prevSharedItemsRef = useRef<TranscriptRenderItem[]>([])
+  const rowSharingPerfRef = useRef({ reused: 0, rebuilt: 0 })
+  const itemsResult = useMemo(() => {
     const completed = new Map<string, string>()
     for (const item of rawItems) {
       if (item.kind === 'event' && item.event.generation_id && typeof item.event.reply_remainder !== 'string' && isAgentResponseEvent(item.event)
@@ -2074,24 +2230,38 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     const keyed = rawItems.map(item => item.kind === 'event' && item.event.generation_id && completed.get(item.event.generation_id) === item.key
       ? { ...item, key: `generation:${item.event.generation_id}` } : item)
     const deduped = hasPinnedBackgroundTask ? omitRunningBackgroundWaitTools(keyed) : keyed
-    if (!isCaptureMode()) return deduped
-    // In screenshot capture mode (?capture=1), hide retry/error lines older than the last assistant reply.
-    let lastReplyIdx = -1
-    for (let i = deduped.length - 1; i >= 0; i--) {
-      const entry = deduped[i]
-      if (entry.kind === 'event' && isAgentResponseEvent(entry.event)) {
-        lastReplyIdx = i
-        break
+    let nextItems = deduped
+    if (isCaptureMode()) {
+      // In screenshot capture mode (?capture=1), hide retry/error lines older than the last assistant reply.
+      let lastReplyIdx = -1
+      for (let i = deduped.length - 1; i >= 0; i--) {
+        const entry = deduped[i]
+        if (entry.kind === 'event' && isAgentResponseEvent(entry.event)) {
+          lastReplyIdx = i
+          break
+        }
+      }
+      if (lastReplyIdx > 0) {
+        nextItems = deduped.filter((entry, idx) => {
+          if (idx >= lastReplyIdx || entry.kind !== 'event') return true
+          const type = entry.event.type || ''
+          if (type === 'llm_generation_with_retry' || type === 'agent_error' || type === 'error') return false
+          return !turnFailureText(entry.event)
+        })
       }
     }
-    if (lastReplyIdx <= 0) return deduped
-    return deduped.filter((entry, idx) => {
-      if (idx >= lastReplyIdx || entry.kind !== 'event') return true
-      const type = entry.event.type || ''
-      if (type === 'llm_generation_with_retry' || type === 'agent_error' || type === 'error') return false
-      return !turnFailureText(entry.event)
-    })
+    const hadPrev = prevSharedItemsRef.current.length > 0
+    const shared = reuseTranscriptRenderItems(prevSharedItemsRef.current, nextItems)
+    return { ...shared, hadPrev }
   }, [rawItems, hasPinnedBackgroundTask])
+  const items = itemsResult.items
+  useLayoutEffect(() => {
+    prevSharedItemsRef.current = itemsResult.items
+    if (itemsResult.hadPrev) {
+      rowSharingPerfRef.current.reused += itemsResult.reused
+      rowSharingPerfRef.current.rebuilt += itemsResult.rebuilt
+    }
+  }, [itemsResult])
   const replyAliases = useMemo(() => {
     const aliases = new Map<string, string[]>()
     const nativeRows = new Map<string, string>()
@@ -2127,6 +2297,22 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     item.kind === 'event' && (item.event.type === 'user_message' || isAgentResponseEvent(item.event) || turnFailureText(item.event)),
   ), [items])
   const [isAtTranscriptEnd, setIsAtTranscriptEnd] = useState(true)
+  const atBottomPendingRef = useRef<boolean | null>(null)
+  const atBottomFrameRef = useRef<number | null>(null)
+  const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
+    atBottomPendingRef.current = atBottom
+    if (atBottomFrameRef.current !== null) return
+    atBottomFrameRef.current = window.requestAnimationFrame(() => {
+      atBottomFrameRef.current = null
+      const next = atBottomPendingRef.current
+      if (next !== null) {
+        setIsAtTranscriptEnd(prev => (prev === next ? prev : next))
+      }
+    })
+  }, [])
+  useEffect(() => () => {
+    if (atBottomFrameRef.current !== null) window.cancelAnimationFrame(atBottomFrameRef.current)
+  }, [])
   const hasLiveText = liveStreamSessionId ? Boolean(hasStreamingText) : Boolean(streamingText.trim())
   const hasLiveStatus = liveStreamSessionId ? Boolean(hasStreamingStatus) : Boolean(streamingStatus)
   const hideBackgroundActivity = Boolean(
@@ -2214,6 +2400,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     : item.kind === 'shell_group' ? item.rows.map(transcriptSearchText).join('\n')
     : item.kind === 'message_group' ? item.events.map(event => transcriptSearchText({ kind: 'event', key: event.id, event })).join('\n')
     : item.kind === 'live' ? (item.sessionId ? (useChatStore.getState().streamingText[item.sessionId] || '') : item.text) : transcriptSearchText(item) })), [listData])
+  const prevTurnSlotsRef = useRef<{ keys: string[]; slots: TurnSlot[] }>({ keys: [], slots: [] })
   const turnSlots = useMemo(() => {
     const slots = buildTurnSlots(listData)
     const completions = new Map(scoped.filter(event => event.reply_blocks_complete && event.generation_id).map(event => [event.generation_id, event]))
@@ -2232,8 +2419,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         slot.done = { key:end.id, at:end.timestamp || slot.done.at, durationNs: typeof payload.duration === 'number' ? payload.duration : slot.done.durationNs }
       }
     }
-    return slots
+    return reuseTurnSlots(prevTurnSlotsRef.current, listData.map(item => item.key), slots)
   }, [listData, scoped])
+  useLayoutEffect(() => {
+    prevTurnSlotsRef.current = { keys: listData.map(item => item.key), slots: turnSlots }
+  }, [listData, turnSlots])
   const workingNow = runtimeActivity !== undefined && runtimeActivity.state !== 'ready'
 
   const keysRef = useRef<string[]>([])
@@ -2555,8 +2745,24 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       perf.footerUpdates = 0
       perf.contextChanges = 0
     }
+    if (perf.wasWorking && !workingNow) {
+      const sharing = rowSharingPerfRef.current
+      if (sharing.reused + sharing.rebuilt > 0) {
+        console.info(`[MESSAGE_LIST_PERF] event=row_sharing reused=${sharing.reused} rebuilt=${sharing.rebuilt}`)
+        sharing.reused = 0
+        sharing.rebuilt = 0
+      }
+    }
     perf.wasWorking = workingNow
   }, [workingNow])
+  useEffect(() => () => {
+    const sharing = rowSharingPerfRef.current
+    if (sharing.reused + sharing.rebuilt > 0) {
+      console.info(`[MESSAGE_LIST_PERF] event=row_sharing reused=${sharing.reused} rebuilt=${sharing.rebuilt}`)
+      sharing.reused = 0
+      sharing.rebuilt = 0
+    }
+  }, [])
 
   const hasRuntimeActivity = Boolean(runtimeActivity)
   const itemsCount = items.length
@@ -2579,11 +2785,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       : item.kind === 'live'
       ? <LiveAssistantTranscript nativeBlock={streamingNativeBlock} chatUIStreamMode={streamingChatUIMode} sessionId={item.sessionId} text={item.text} status={item.status} showWriting={!hasRuntimeActivity} />
       : item.kind === 'message_group'
-      ? <CompactMessages item={item} renderEvent={event => <TranscriptEvent event={event} setupMode={index > latestUserIndex ? setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />} />
+      ? <CompactMessages item={item} setupMode={index > latestUserIndex ? setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />
       : item.kind === 'shell_group'
       ? <CompactShells item={item} />
       : item.kind === 'working'
-      ? <WorkingGroup item={item} live={workingNow && index === itemsCount - 1 && !hasLiveText} phase={turnPhase} toolLayout={toolLayout} />
+      ? <WorkingGroup item={item} live={workingNow && index === itemsCount - 1 && !hasLiveText} phase={workingNow && index === itemsCount - 1 && !hasLiveText ? turnPhase : undefined} toolLayout={toolLayout} />
       : item.kind === 'tools'
       ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === itemsCount - 1 && !hasLiveText} turnWorking={workingNow && index > latestUserIndex} />
       : item.kind === 'thinking'
@@ -2850,7 +3056,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         style={scroll.positioned ? undefined : VIRTUOSO_HIDDEN_STYLE}
         scrollerRef={handleScrollerRef}
         rangeChanged={showTurnRail ? handleRangeChanged : undefined}
-        atBottomStateChange={setIsAtTranscriptEnd}
+        atBottomStateChange={handleAtBottomStateChange}
         atBottomThreshold={24}
         firstItemIndex={firstItemIndex}
         followOutput={false}
