@@ -347,6 +347,20 @@ cli_epoch="$(python3 -c 'import json, re, sys
 e = json.load(open(sys.argv[1])).get("compat_epoch", "")
 if not isinstance(e, str) or not re.fullmatch(r"[A-Za-z0-9._-]{0,63}", e): sys.exit("deploy/cli-release.json: compat_epoch must be letters, digits, . _ - and under 64 characters")
 print(e)' "$REPO_ROOT/deploy/cli-release.json")"
+local cli_key="" cli_cached=""
+if [[ -n "$cli_build" ]]; then
+  cli_key="$(printf '%s\n%s\n%s\n%s\n' "$cli_build" "$cli_epoch" "$(go env GOVERSION)" "${GH_BUILDS_REPO:-manishiitg/agentworks-builds}" | sha256sum | cut -c1-32)"
+  cli_cached="$CACHE/cli-downloads/$cli_key"
+fi
+if [[ "${BUILD_CLI_CACHE:-1}" != 0 && -n "$cli_cached" && -f "$cli_cached/.published" && -d "$cli_cached/downloads" ]]; then
+  step "Reusing CLI downloads built from the same CLI sources ($cli_build)"
+  mkdir -p "$OUT/downloads"
+  cp -R "$cli_cached/downloads/." "$OUT/downloads/"
+  touch "$cli_cached/.published"
+  touch "$WORK/cli-downloads-reused"
+  step "CLI downloads ready (cached)"
+  return 0
+fi
 cli_built_at="$(date +%s)"
 mkdir -p "$OUT/downloads"; printf '%s' "$cli_build" > "$OUT/downloads/cli-build.txt"; printf '%s' "$cli_built_at" > "$OUT/downloads/cli-built-at.txt"
 for target in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64 windows-arm64; do
@@ -368,6 +382,9 @@ install -m 0644 "$REPO_ROOT/scripts/install-agentworks-cli.ps1" "$OUT/downloads/
 # The CLI compatibility epoch (deploy/cli-release.json); the deploy turns it into version.json.
 install -m 0644 "$REPO_ROOT/deploy/cli-release.json" "$OUT/downloads/cli-release.json"
 bash -n "$OUT/downloads/install-agentworks.sh"
+if [[ -n "$cli_cached" ]]; then
+  printf '%s' "$cli_cached" > "$WORK/cli-downloads-cache-dir"
+fi
 step "CLI downloads built"
 
 }
@@ -388,7 +405,44 @@ if [[ "${BUILD_FRONTEND_CACHE:-1}" != 0 && -n "$key" && -f "$cached/.complete" ]
   touch "$cached/.complete"
 else
 step "Building frontend"
-(cd "$REPO_ROOT/frontend" && npm ci)
+local lock_hash="" node_ver="" nm_root="$CACHE/node_modules" nm_entry="" nm_ready="" nm_cached=""
+if [[ "${BUILD_FRONTEND_CACHE:-1}" != 0 && -f "$REPO_ROOT/frontend/package-lock.json" ]]; then
+  mkdir -p "$nm_root"
+  lock_hash="$(sha256sum "$REPO_ROOT/frontend/package-lock.json" | awk '{print $1}')"
+  node_ver="$(node -v)"
+  nm_entry="$nm_root/$lock_hash"
+  nm_ready="$nm_entry/.verify-ready"
+  nm_cached="$nm_entry/node_modules"
+  if [[ ! -f "$nm_ready" || ! -d "$nm_cached" || "$(cat "$nm_ready" 2>/dev/null || true)" != "$node_ver" ]]; then
+    (
+      flock -w 300 7 || exit 1
+      if [[ ! -f "$nm_ready" || ! -d "$nm_cached" || "$(cat "$nm_ready" 2>/dev/null || true)" != "$node_ver" ]]; then
+        step "node_modules cache miss (${lock_hash:0:12}), populating"
+        stage="$nm_root/.stage-${lock_hash:0:12}-$$"
+        rm -rf "$stage" && mkdir -p "$stage"
+        cp "$REPO_ROOT/frontend/package.json" "$REPO_ROOT/frontend/package-lock.json" "$stage/"
+        (cd "$stage" && npm ci --no-audit --no-fund)
+        printf '%s\n' "$node_ver" > "$stage/.verify-ready"
+        rm -rf "$nm_entry" && mv "$stage" "$nm_entry"
+      fi
+    ) 7>"$nm_root/.lock"
+  else
+    step "Reusing cached node_modules (${lock_hash:0:12})"
+  fi
+  rm -rf "$REPO_ROOT/frontend/node_modules"
+  mkdir -p "$REPO_ROOT/frontend/node_modules"
+  python3 - "$nm_cached" "$REPO_ROOT/frontend/node_modules" <<'NM_LINK'
+import os, sys
+src, dst = sys.argv[1], sys.argv[2]
+skip = {".tmp", ".vite", ".vite-temp", ".cache", ".verify-ready"}
+with os.scandir(src) as it:
+    for entry in it:
+        if entry.name not in skip:
+            os.symlink(entry.path, os.path.join(dst, entry.name))
+NM_LINK
+else
+  (cd "$REPO_ROOT/frontend" && npm ci)
+fi
 (cd "$REPO_ROOT/frontend" && VITE_API_BASE_URL='' VITE_WORKSPACE_API_URL=/api/wp npm run build)
 cp -R "$REPO_ROOT/frontend/dist/." "$OUT/frontend/"
 # The frontend build writes report-preview.js here, into the checkout, never into dist; the agent serves it from ./static/.
@@ -439,11 +493,23 @@ prune_builds
 trap 'rm -rf "$WORK"' EXIT
 # Upload the build to the public builds repository so servers can download it (publish-build.sh; PLAT-426). Best effort: without a
 # token it only prints a message, and a failure here never fails the build (BUILD_PUBLISH=0 turns it off).
-if [[ "${BUILD_PUBLISH:-1}" != 0 && -f "$REPO_ROOT/deploy/common/publish-build.sh" ]]; then
+if [[ -f "$WORK/cli-downloads-reused" ]]; then
+  step "Skipping CLI GitHub publish (reused already-published CLI downloads)"
+elif [[ "${BUILD_PUBLISH:-1}" != 0 && -f "$REPO_ROOT/deploy/common/publish-build.sh" ]]; then
   # Only the CLI downloads (~50 MB), which the live site links to; the ~500 MB server bundle is published by the deploy of a
   # server that downloads it (build-once.sh publish_build_remote). That upload was ~45 s of every deploy to the build host.
   step "Publishing the CLI downloads to GitHub"
-  bash "$REPO_ROOT/deploy/common/publish-build.sh" --cli-only "$BUILDS/$NAME" || echo "Publishing the CLI downloads to GitHub failed (the build itself is fine)" >&2
+  if bash "$REPO_ROOT/deploy/common/publish-build.sh" --cli-only "$BUILDS/$NAME"; then
+    if [[ -f "$WORK/cli-downloads-cache-dir" ]]; then
+      cli_cached_dir="$(cat "$WORK/cli-downloads-cache-dir")"
+      mkdir -p "$CACHE/cli-downloads"
+      rm -rf "$cli_cached_dir.partial" && mkdir -p "$cli_cached_dir.partial"
+      cp -R "$BUILDS/$NAME/downloads" "$cli_cached_dir.partial/" && touch "$cli_cached_dir.partial/.published" && rm -rf "$cli_cached_dir" && mv "$cli_cached_dir.partial" "$cli_cached_dir"
+      ls -1dt "$CACHE/cli-downloads"/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
+    fi
+  else
+    echo "Publishing the CLI downloads to GitHub failed (the build itself is fine)" >&2
+  fi
 fi
 step "Build complete"
 echo "BUILD_NAME=$NAME"

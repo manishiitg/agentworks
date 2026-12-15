@@ -60,10 +60,16 @@ SLOT_CPU_QUOTA="${SLOT_CPU_QUOTA:-200%}"
 SLOT_MEMORY_MAX="${SLOT_MEMORY_MAX:-8G}"
 SLOT_TASKS_MAX="${SLOT_TASKS_MAX:-2048}"
 [[ "$SLOT_CPU_QUOTA" =~ ^[0-9]+%$ && "$SLOT_MEMORY_MAX" =~ ^[0-9]+[KMGT]?$ && "$SLOT_TASKS_MAX" =~ ^[0-9]+$ ]] || { echo "Bad slot limits." >&2; exit 2; }
+SLOT_LIMITS_CHANGED=0
 if [[ -n "$SLOT_LIMITS_GIVEN" && $EUID -eq 0 ]]; then
   install -d -m 0755 "$ETC"
-  printf 'SLOT_CPU_QUOTA=%s\nSLOT_MEMORY_MAX=%s\nSLOT_TASKS_MAX=%s\n' "$SLOT_CPU_QUOTA" "$SLOT_MEMORY_MAX" "$SLOT_TASKS_MAX" > "$SLOT_LIMITS_FILE"
-  chmod 0644 "$SLOT_LIMITS_FILE"
+  new_limits="$(printf 'SLOT_CPU_QUOTA=%s\nSLOT_MEMORY_MAX=%s\nSLOT_TASKS_MAX=%s\n' "$SLOT_CPU_QUOTA" "$SLOT_MEMORY_MAX" "$SLOT_TASKS_MAX")"
+  old_limits="$(cat "$SLOT_LIMITS_FILE" 2>/dev/null || true)"
+  if [[ "$new_limits" != "$old_limits" ]]; then
+    SLOT_LIMITS_CHANGED=1
+    printf '%s\n' "$new_limits" > "$SLOT_LIMITS_FILE"
+    chmod 0644 "$SLOT_LIMITS_FILE"
+  fi
 fi
 TABLE="$ETC/slots.json"
 SLOTCTL_CONFIG="$LIBEXEC/slotctl.json"
@@ -794,27 +800,55 @@ PY_STALE
   done
 }
 
+slots_already_initialized() {
+  [[ "${SLOT_FULL_SYNC:-0}" != 1 && "$SLOT_LIMITS_CHANGED" == 0 ]] || return 1
+  [[ -f "$TABLE" && -x "$LIBEXEC/slotctl" && -f "$SLOTCTL_CONFIG" && -f "$SUDOERS" ]] || return 1
+  local first last
+  first="$(slot_name 1)"
+  last="$(slot_name "$SLOT_COUNT")"
+  id "$first" >/dev/null 2>&1 && id "$last" >/dev/null 2>&1 || return 1
+  id -nG "$PRODUCT" | tr ' ' '\n' | grep -qx "$last" || return 1
+  getent group "${SLOT_PREFIX}shared" >/dev/null 2>&1 || return 1
+  return 0
+}
+
 cmd_ensure() {
-  # init is idempotent and is what installs the sudo rule and the launcher config: run it every time, so a run that stopped half-way
-  # (the table and accounts exist, the sudo rule does not) is finished by the next one.
-  cmd_init
+  local fast=0
+  if slots_already_initialized; then
+    fast=1
+  else
+    # init is idempotent and is what installs the sudo rule and the launcher config: run it whenever anything is missing
+    # (fresh host, higher SLOT_COUNT, changed limits, or SLOT_FULL_SYNC=1).
+    cmd_init
+  fi
   local ids user_id users_file
   users_file="$(mktemp -d)/users.json"
   user_directory_json "$users_file"
-  ids="$(python3 - "$users_file" <<'PY'
+  ids="$(python3 - "$users_file" "$TABLE" "$fast" <<'PY'
 import json, sys
+users_path, table_path, fast = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 try:
-    users = json.load(open(sys.argv[1])).get("users", [])
+    users = json.load(open(users_path)).get("users", [])
 except FileNotFoundError:
     users = []
+assigned = set()
+if fast:
+    try:
+        assigned = set(json.load(open(table_path)).get("slots", {}).values())
+    except (OSError, ValueError):
+        assigned = set()
 for user in users:
-    if user.get("id") and not user.get("disabled"):
-        print(user["id"])
+    uid = user.get("id")
+    if uid and not user.get("disabled") and uid not in assigned:
+        print(uid)
 PY
 )"
   rm -rf "$(dirname "$users_file")"
   release_stale_slots
   for user_id in $ids; do cmd_assign "$user_id"; done
+  if [[ "$fast" == 1 && -z "$ids" ]]; then
+    echo "[TEAM_SLOT] product=$PRODUCT mode=fast assigned=0 (existing slots unchanged)"
+  fi
   # A systemd user manager gives its services the groups it had when it started: a service restart alone never picks up
   # slot groups added by usermod (PLAT-650). Restart the manager once when it lacks them; its enabled services come back.
   local uid manager_pid gid
