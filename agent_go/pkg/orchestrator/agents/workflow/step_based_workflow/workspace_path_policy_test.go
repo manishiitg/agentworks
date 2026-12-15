@@ -26,7 +26,7 @@ func TestEveryWorkflowGuardMaterializesFreshWorkspacePaths(t *testing.T) {
 				os.MkdirAll(runtime, 0700)
 				raw, _ := json.Marshal(map[string]any{"projects": map[string]any{"work/example": map[string]string{"product": "work", "folder": "example", "project_id": "crew", "owner_id": "owner"}}})
 				os.WriteFile(filepath.Join(state, "ownership/projects.json"), raw, 0600)
-				raw, _ = json.Marshal(map[string]string{"id": "sequence", "crew_id": "crew", "crew_root": "Crew/example", "workspace_path": "Workflow/fresh-product", "kind": "workflow"})
+				raw, _ = json.Marshal(map[string]string{"id": "sequence", "crew_id": "crew", "crew_root": "Crew/example", "workspace_path": "Workflow/fresh-product", "kind": "workflow", "runtime_root": "workflows/sequence"})
 				key := fmt.Sprintf("%x.json", sha256.Sum256([]byte("Workflow/fresh-product")))
 				os.WriteFile(filepath.Join(state, "ownership/crew-executables", key), raw, 0600)
 			}

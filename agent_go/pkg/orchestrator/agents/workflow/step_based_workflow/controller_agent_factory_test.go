@@ -1357,7 +1357,7 @@ func TestWorkflowReadGrantsListEntriesAndOmitTheRawDatabase(t *testing.T) {
 				os.MkdirAll(filepath.Join(docs, "Crew/example"), 0700)
 				os.MkdirAll(filepath.Join(docs, "_system/crew-data/crew"), 0700)
 				os.WriteFile(filepath.Join(state, "ownership/projects.json"), []byte(`{"projects":{"work/example":{"product":"work","folder":"example","project_id":"crew","owner_id":"owner"}}}`), 0600)
-				raw := []byte(`{"id":"demo","crew_id":"crew","crew_root":"Crew/example","workspace_path":"Workflow/demo","kind":"workflow"}`)
+				raw := []byte(`{"id":"demo","crew_id":"crew","crew_root":"Crew/example","workspace_path":"Workflow/demo","kind":"workflow","runtime_root":"workflows/demo"}`)
 				key := fmt.Sprintf("%x.json", sha256.Sum256([]byte("Workflow/demo")))
 				os.WriteFile(filepath.Join(state, "ownership/crew-executables", key), raw, 0600)
 			}
@@ -1418,14 +1418,15 @@ func TestWorkflowReadGrantsListEntriesAndOmitTheRawDatabase(t *testing.T) {
 
 // The prompt shows a short relative summary of the folder guard, not the sandbox's per-entry list.
 func TestFolderGuardPromptTextIsShortAndRelative(t *testing.T) {
-	t.Setenv("WORKSPACE_DOCS_PATH", "/docs")
+	docs := existingDocsRoot(t)
+	t.Setenv("WORKSPACE_DOCS_PATH", docs)
 	reads := []string{"Workflow/demo/runs", "Workflow/demo/planning", "Workflow/demo/after_click.png", "Workflow/demo/db/README.md", "Workflow/demo/learnings", "Workflow/demo/learnings/_global", "Workflow/demo/Downloads", "skills/x"}
 	read := folderGuardPromptText("Workflow/demo", reads, false)
-	if !strings.Contains(read, "everything in this workflow folder except the raw database files") || !strings.Contains(read, "/docs/skills/x") || strings.Contains(read, "after_click") || strings.Contains(read, "/docs/Workflow") {
+	if !strings.Contains(read, "everything in this workflow folder except the raw database files") || !strings.Contains(read, filepath.Join(docs, "skills/x")) || strings.Contains(read, "after_click") || strings.Contains(read, docs+"/Workflow") {
 		t.Fatalf("read summary wrong: %s", read)
 	}
 	write := folderGuardPromptText("Workflow/demo", []string{"Workflow/demo/runs/iteration-0/default", "Workflow/demo/runs/iteration-0/default/execution/s1", "Workflow/demo/reports", "Workflow/demo/db/assets"}, true)
-	if strings.Contains(write, "/docs/") || !strings.Contains(write, "runs/iteration-0/default/") || strings.Contains(write, "execution/s1") || !strings.Contains(write, "code/ (Builder only)") {
+	if strings.Contains(write, docs+"/") || !strings.Contains(write, "runs/iteration-0/default/") || strings.Contains(write, "execution/s1") || !strings.Contains(write, "code/ (Builder only)") {
 		t.Fatalf("write summary wrong: %s", write)
 	}
 }

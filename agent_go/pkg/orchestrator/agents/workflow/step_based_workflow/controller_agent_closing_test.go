@@ -2,7 +2,6 @@ package step_based_workflow
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,49 +9,6 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 )
-
-// Validates sequence-unification Stage 3: a todo_task's `messages` (old
-// OrchestratorMessage JSON shape) deserializes, back-compat, into the unified
-// []AgentItem — no plan migration needed.
-func TestOrchestratorMessagesDeserializeToUnifiedItem(t *testing.T) {
-	planJSON := `{"steps":[{
-		"type":"agent","id":"orch","title":"o","description":"d",
-		"predefined_routes":[{"route_id":"w","route_name":"W","condition":"c",
-			"sub_agent_step":{"type":"scripted","id":"w","title":"w","description":"d"}}],
-		"messages":[
-			{"id":"m1","type":"message","message":"hello","max_corrections":2},
-			{"id":"m2","type":"foreach","source_sql":"SELECT id FROM t","max_iterations":5,"message":"row {{.id}}"},
-			{"id":"m3","type":"prevalidation","validation_schema":{"files":[]}}
-		]
-	}]}`
-	var pr PlanningResponse
-	if err := json.Unmarshal([]byte(planJSON), &pr); err != nil {
-		t.Fatalf("unmarshal plan: %v", err)
-	}
-	var todo *AgentPlanStep
-	for _, s := range pr.Steps {
-		if tt, ok := s.(*AgentPlanStep); ok {
-			todo = tt
-		}
-	}
-	if todo == nil {
-		t.Fatal("todo_task step not found after unmarshal")
-	}
-	// Compile-time + runtime proof the field is the unified type.
-	var msgs []AgentItem = todo.Items
-	if len(msgs) != 3 {
-		t.Fatalf("want 3 messages, got %d", len(msgs))
-	}
-	if msgs[0].Type != "user_message" || msgs[0].Message != "hello" || msgs[0].MaxCorrections != 2 {
-		t.Errorf("message[0] back-compat fields lost: %+v", msgs[0])
-	}
-	if msgs[1].Type != "foreach" || msgs[1].SourceSQL != "SELECT id FROM t" || msgs[1].MaxIterations != 5 {
-		t.Errorf("foreach[1] back-compat fields lost: %+v", msgs[1])
-	}
-	if msgs[2].Type != "prevalidation" || msgs[2].ValidationSchema == nil {
-		t.Errorf("prevalidation[2] back-compat fields lost: %+v", msgs[2])
-	}
-}
 
 // A legacy objective must not reintroduce the removed hidden reflection turn.
 func TestAgentClosingItems(t *testing.T) {

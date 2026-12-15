@@ -235,7 +235,9 @@ func TestJSONPathHasMultipleMatchesDistinguishesDefiniteFromWildcardPaths(t *tes
 }
 
 func TestValidateFilePath(t *testing.T) {
-	t.Setenv("WORKSPACE_DOCS_PATH", "/app/workspace-docs")
+	// Paths resolve through the real docs folder, so it must exist.
+	docs := existingDocsRoot(t)
+	t.Setenv("WORKSPACE_DOCS_PATH", docs)
 	stepExecutionPath := "Workflow/linkedin/runs/iteration-0/default/execution/step-global-research"
 
 	testCases := []struct {
@@ -261,12 +263,12 @@ func TestValidateFilePath(t *testing.T) {
 		},
 		{
 			name:     "absolute path inside current workflow",
-			fileName: "/app/workspace-docs/Workflow/linkedin/knowledgebase/research/global_trends.json",
+			fileName: docs + "/Workflow/linkedin/knowledgebase/research/global_trends.json",
 			want:     "Workflow/linkedin/knowledgebase/research/global_trends.json",
 		},
 		{
 			name:      "absolute path outside current workflow",
-			fileName:  "/app/workspace-docs/Workflow/social-media/knowledgebase/research/global_trends.json",
+			fileName:  docs + "/Workflow/social-media/knowledgebase/research/global_trends.json",
 			wantError: true,
 		},
 		{

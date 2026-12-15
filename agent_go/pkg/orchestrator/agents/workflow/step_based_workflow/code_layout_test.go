@@ -19,12 +19,11 @@ func TestDirectExecutionLoadsCodeLayoutWithoutBuilder(t *testing.T) {
 	for _, version := range []int{0, 1, 99} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			base := newFakeWorkspaceAPIWithContent(t, map[string]string{
-				"Workflow/instagram/workflow.json":      fmt.Sprintf(`{"code_layout_version":%d}`, version),
-				"Workflow/instagram/planning/plan.json": `{"steps":[]}`,
+				"Workflow/instagram/workflow.json": fmt.Sprintf(`{"code_layout_version":%d}`, version),
 			})
 			c := &StepBasedWorkflowOrchestrator{BaseOrchestrator: base, variableManager: NewVariableManager(base)}
-			// Exercise the real entry point; deliberately stop at an empty plan,
-			// before agents are created. No Builder/ReadCurrentPlan warm-up.
+			// Exercise the real entry point; it loads the code layout, then stops
+			// because this workflow has no saved Python script (step plans are retired).
 			_, err := c.CreateTodoList(context.Background(), "test", "Workflow/instagram")
 			if version == 99 {
 				if err == nil || !strings.Contains(err.Error(), "unsupported code_layout_version") {
@@ -32,8 +31,8 @@ func TestDirectExecutionLoadsCodeLayoutWithoutBuilder(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "no steps") {
-				t.Fatalf("did not reach plan validation: %v", err)
+			if err == nil || !strings.Contains(err.Error(), "needs a saved Python script") {
+				t.Fatalf("did not stop at the saved-script check: %v", err)
 			}
 			want := "learnings/auth"
 			if version == 1 {

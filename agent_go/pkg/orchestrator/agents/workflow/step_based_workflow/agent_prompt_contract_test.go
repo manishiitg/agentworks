@@ -192,7 +192,7 @@ func TestDescriptionFirstExecutionAndRepair(t *testing.T) {
 					ctx := virtualtools.WithBackgroundAgentID(t.Context(), "registered-route-call")
 					ctx = context.WithValue(ctx, orchEvents.ParentExecutionIDKey, "registered-route-call")
 					_, _, err := c.executeRoutedSubAgentStep(ctx, &routed, "Check the evidence without repeating the action.", 0, "proof", nil, nil, nil, nil)
-					if err == nil || !strings.Contains(err.Error(), "main chat") || len(notifier.starts) != 0 || effects != 1 {
+					if err == nil || !strings.Contains(err.Error(), "convert its agent helpers") || len(notifier.starts) != 0 || effects != 1 {
 						t.Fatalf("retired LLM helper ran or lost conversion guidance: err=%v starts=%d effects=%d", err, len(notifier.starts), effects)
 					}
 				}
