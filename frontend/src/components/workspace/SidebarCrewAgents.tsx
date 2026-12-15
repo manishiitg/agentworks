@@ -300,11 +300,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     return row.chat_invited ? 'view' : undefined
   }
-  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'joined' | 'offline' | 'hosting' | 'view' | undefined => {
-    if (!agent.ownerId) {
-      const ownRow = teamState ? teamAgentForTab(teamState, agent.key || '', agent.isDefault, true) : undefined
-      return ownRow?.pair?.active ? 'hosting' : undefined
-    }
+  // Your own agents show their one shared icon from the server's audience (#8197), not a separate pairing mark.
+  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'joined' | 'offline' | 'view' | undefined => {
+    if (!agent.ownerId) return undefined
     return pairJoinForKey(teammateKeys[agent.tabId] || agent.key)
   }
   // Explicitly shared teammate chats (Pair and View, #6037 / #7540) live directly in the normal reorderable left menu
