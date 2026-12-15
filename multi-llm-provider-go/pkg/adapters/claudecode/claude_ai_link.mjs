@@ -211,11 +211,23 @@ async function main() {
     scheduleRefresh(creds.expires_in);
     persist();
     if (start.metadata) handle.reportMetadata(start.metadata);
-    // A resumed session keeps the title it was created with: send the chat's current name (#8241).
-    if (why !== 'new' && start.title) {
-      handle.write({ type: 'system', subtype: 'session_title_changed', title: String(start.title).slice(0, 80), uuid: crypto.randomUUID(), session_id: '' });
-    }
+    // A resumed session keeps the title it was created with: set the chat's current name (#8241).
+    if (why !== 'new' && start.title) void retitle(start.title);
     while (outbox.length) deliver(outbox.shift());
+  };
+
+  // Renames the claude.ai session through the sessions API, as the person's own login (#8241).
+  const retitle = async name => {
+    const title = String(name || '').trim().slice(0, 80);
+    if (!title || !state.session_id) return;
+    try {
+      const res = await fetch(`${start.base_url}/v1/sessions/${state.session_id}`, { method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01', 'anthropic-beta': 'ccr-byoc-2025-07-29' },
+        body: JSON.stringify({ title }) });
+      log('title_set', { session: state.session_id, chars: title.length, status: res.status });
+    } catch (error) {
+      log('title_set', { session: state.session_id, chars: title.length, error: error?.name || 'Error' });
+    }
   };
 
   const deliver = request => {
@@ -225,6 +237,7 @@ async function main() {
       case 'state': handle.reportState(request.state); break;
       case 'result': handle.sendResult(); persist(); break;
       case 'metadata': handle.reportMetadata(request.metadata || {}); break;
+      case 'title': void retitle(request.title); break;
       case 'permission':
         pending.add(request.request_id);
         handle.sendControlRequest({ type: 'control_request', request_id: request.request_id,

@@ -640,10 +640,6 @@ async function claudeAIStandby({ sdkEntry, statePath, cwd, title }) {
   link.state('idle');
   await done;
 }
-function claudeAITitleMessage(title) {
-  return { type: 'system', subtype: 'session_title_changed', title, uuid: randomUUID(), session_id: '' };
-}
-
 function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = false, deps = {} }) {
   const spawnHelper = deps.spawn || spawn, readToken = deps.readToken || (() => readClaudeAILoginToken(env)), bunPath = deps.bun ?? findBun(sdkEntry, env);
   const log = (event, fields = {}) => emitLog({ event, ...fields });
@@ -736,8 +732,7 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = 
     title(name) {
       const clean = String(name || '').trim().slice(0, 80);
       if (!clean || !started) return;
-      write({ type: 'write', message: claudeAITitleMessage(clean) });
-      log('title_sent', { chars: clean.length });
+      write({ type: 'title', title: clean });
     },
     state(state) { if (state !== lastState) { lastState = state; write({ type: 'state', state }); } },
     result() { write({ type: 'result' }); },
