@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, GitFork, Lock, Plus, Users, X } from 'lucide-react'
+import { ChevronDown, GitFork, Plus, Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
@@ -305,10 +305,10 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
   const online = Boolean(agent?.online_project) || agent?.place === 'server'
   const functions = useAgentFunctions(projectId, agent?.name, agent?.tab === 'main', open === 'team' && mine)
 
-  // The chips show only the truth: Pairing · Only me / the chosen people / Whole Team; Team · Can ask (and Online) or
+  // The chips show only the truth: Pairing · Off (owner, 15 Dec 13:31: "pairing off by default, not only me") / the chosen people / Whole Team; Team · Can ask (and Online) or
   // Can't ask.
   const chipFaces = chosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
-  const pairLabel = audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? (chosen.map(person => person.name).join(', ') || 'Chosen people') : 'Only me'
+  const pairLabel = audience === 'whole_team' ? 'Whole Team' : audience === 'chosen' ? (chosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
   const teamLabel = sharedNow ? 'Can ask' + (online ? ' · Online' : '') : 'Can\'t ask'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full border px-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
@@ -436,7 +436,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
               <Avatar {...person} connection={target?.connection} className="h-4 w-4 text-[8px]" />
               {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
             </span>)}</span>
-            : audience === 'whole_team' ? <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+            : audience === 'whole_team' ? <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : null}
           <span className="min-w-0 max-w-40 truncate">{pairLabel}</span>
           <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
         </button>
