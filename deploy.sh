@@ -465,8 +465,10 @@ echo "==> [$PRODUCT] Activating prebuilt release $PREBUILT_NAME on $PRODUCT@$HOS
 if [[ "${SLOTS_ENABLED:-false}" == true && -n "${HOST_SETUP_USER:-}" ]]; then
   echo "==> [$PRODUCT] Installing the active native session helper"
   ssh "${SSH_OPTS[@]}" "$HOST_SETUP_USER@$HOST_IP" "sudo -n env PRODUCT=$PRODUCT SLOT_PREFIX=${SLOT_PREFIX:-slot} bash -s -- native-session" < "$LOCAL_SCRIPT_DIR/../common/provision-slots.sh"
-  echo "==> [$PRODUCT] Slot Docker starts on first use; idle engines are stopped"
-  ssh "${SSH_OPTS[@]}" "$HOST_SETUP_USER@$HOST_IP" "sudo -n env PRODUCT=$PRODUCT SLOT_PREFIX=${SLOT_PREFIX:-slot} bash -s -- docker-on-demand" < "$LOCAL_SCRIPT_DIR/../common/provision-slots.sh" || echo "WARN docker-on-demand did not run; slot Docker stays as it was" >&2
+  if [[ "${SLOT_FULL_SYNC:-0}" == 1 ]]; then
+    echo "==> [$PRODUCT] Slot Docker starts on first use; idle engines are stopped"
+    ssh "${SSH_OPTS[@]}" "$HOST_SETUP_USER@$HOST_IP" "sudo -n env PRODUCT=$PRODUCT SLOT_PREFIX=${SLOT_PREFIX:-slot} bash -s -- docker-on-demand" < "$LOCAL_SCRIPT_DIR/../common/provision-slots.sh" || echo "WARN docker-on-demand did not run; slot Docker stays as it was" >&2
+  fi
 elif [[ "${SLOTS_ENABLED:-false}" == true ]] && "${SSH[@]}" "sudo -n -l /usr/local/libexec/agentworks/install-native-session >/dev/null 2>&1"; then
   # The host allows exactly this root step (deploy/common/install-native-session.sh, installed by root with one sudoers line).
   echo "==> [$PRODUCT] Installing the active native session helper (checked against the build manifest)"
