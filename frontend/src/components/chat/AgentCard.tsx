@@ -85,6 +85,7 @@ export interface CrewAgentActions {
   terminal?: () => void | Promise<void>
   /** The saved order's key, for dragging rows. */
   orderKey?: string
+  canParentUnder?: (key: string) => boolean
   renameDraft?: string
   rename?: (name: string) => Promise<unknown>
   moveUp?: () => void
