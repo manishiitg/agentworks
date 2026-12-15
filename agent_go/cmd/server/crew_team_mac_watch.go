@@ -116,9 +116,16 @@ func personMacTabs(ctx context.Context, person, project string) []crewMacTeamTab
 	if !ok {
 		return nil
 	}
+	return markCrewMacOnlyMe(team, person, tabs)
+}
+
+// markCrewMacOnlyMe marks the person's Only me tabs from the Team's saved record. The Mac's list never carries it, so
+// every reader that filters by it marks first (#8444: the Team list's reader did not, and kept every tab).
+func markCrewMacOnlyMe(team crewTeam, person string, tabs []crewMacTeamTab) []crewMacTeamTab {
 	out := slices.Clone(tabs)
+	now := time.Now().UTC()
 	for i := range out {
-		out[i].OnlyMe = !team.agentInTeam(person, out[i].Tab) && !team.hasActivePairForOwnerTab(person, out[i].Tab, time.Now().UTC())
+		out[i].OnlyMe = !team.agentInTeam(person, out[i].Tab) && !team.hasActivePairForOwnerTab(person, out[i].Tab, now)
 		// An agent the Team has not saved yet is Only me (#8197), whatever the Mac's join default says.
 		if _, known := team.registeredAgent(person, out[i].Tab); !known {
 			out[i].OnlyMe = true
@@ -532,17 +539,21 @@ func crewMacTabsForTeam(ctx context.Context, person string, team crewTeam, viewe
 	if viewer == person {
 		return tabs
 	}
-	return filterCrewMacTabsForTeam(tabs, person, viewer, team, true)
+	return filterCrewMacTabsForTeam(markCrewMacOnlyMe(team, person, tabs), person, viewer, team, true)
 }
 
+// filterCrewMacTabsForTeam keeps the person's tabs the viewer may use: Pair with the whole Team or Share ("Let the Team
+// ask it"), or a Pair that names the viewer. A Pair with chosen people is theirs alone, not every teammate's (#8444).
+// A tab the Team has not saved yet follows its Only me mark. An empty viewer (relay routing) keeps any tab someone
+// may use.
 func filterCrewMacTabsForTeam(tabs []crewMacTeamTab, person, viewer string, team crewTeam, hasTeam bool) []crewMacTeamTab {
 	now := time.Now().UTC()
 	return slices.DeleteFunc(slices.Clone(tabs), func(tab crewMacTeamTab) bool {
-		if !tab.OnlyMe {
-			return false
-		}
 		if !hasTeam {
-			return true
+			return tab.OnlyMe
+		}
+		if _, saved := team.registeredAgent(person, tab.Tab); !saved {
+			return tab.OnlyMe
 		}
 		if team.agentAskable(person, tab.Tab) {
 			return false
