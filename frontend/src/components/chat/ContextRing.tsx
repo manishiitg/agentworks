@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { ChatMessageLimitView } from '../../services/api-types'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { openChatContextPanelEvent } from '../workspace/ChatContextSection'
@@ -9,7 +10,7 @@ import { TID } from '../../testids'
  * How full the chat's context is, as a small ring beside the model (like Claude Code's status line). Neutral, amber
  * past 75%, red past 90%, the same thresholds as ContextMeter. Click opens the Context section in the side pane.
  */
-export function ContextRing({ sessionId, busy = false }: { sessionId: string; busy?: boolean }) {
+export const ContextRing = memo(function ContextRing({ sessionId, busy = false }: { sessionId: string; busy?: boolean }) {
   const view = useChatContextView(sessionId, busy)
   const phone = useMobileViewport()
   const limitChip = <MessageLimitChip sessionId={sessionId} limit={view?.message_limit} />
@@ -33,7 +34,7 @@ export function ContextRing({ sessionId, busy = false }: { sessionId: string; bu
       </svg>
     </button>
   </>)
-}
+})
 
 /**
  * Limit for each message (#4897): nothing until the message reaches 80% of its limit, then "$4.35 of $5.00 this

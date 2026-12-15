@@ -4,7 +4,7 @@ import { ComposerActionItems, ComposerAttachButton, type ComposerActions } from 
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { formatTokens } from '../../utils/formatTokens'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Laptop, LogIn, Plus, RefreshCw, Server, Settings2, Terminal, X } from 'lucide-react'
@@ -324,7 +324,7 @@ export function useOpenFromStatusBar(sessionId: string | undefined, open: () => 
  * offers; the server saves them for this chat and checks them. Only shown when the server lets this person open
  * Models (the project's owner); otherwise `fallback` (the plain label).
  */
-export default function ComposerModelChips({ tabId, workspacePath, label, fallback, actions, busy = false }: {
+const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePath, label, fallback, actions, busy = false }: {
   tabId: string
   workspacePath: string
   label: string
@@ -1229,7 +1229,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       onChanged={refreshMachineSources}
     />
   )}</>
-}
+})
+
+export default ComposerModelChips
 
 /** "Gemini 4 Neon (High)" and "Gemini 4 Neon (Low)" go in one "Gemini 4 Neon" group, so a long account list
  * (Antigravity, Cursor) reads by model. Each option keeps its full name: a closed select shows only the chosen

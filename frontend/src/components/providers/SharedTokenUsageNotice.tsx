@@ -1,6 +1,6 @@
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { desktopMachineRequest } from '../../services/desktopConnections'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { authApi, type SharedAccountTokenUsage } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { resetLabel, shownTokenFigures, type TokenFigures } from '../../utils/tokenLimits'
@@ -98,7 +98,7 @@ const stateColor = (state: string | undefined) => state === 'over' ? 'text-red-5
  * the figures; a click opens this chat's model menu. accountProvider is the shared account the chat runs on
  * (null: the person's own account, which shows nothing; undefined: unknown, the overall figures).
  */
-export function SharedTokenUsageChip({ accountProvider, sessionId }: { accountProvider?: string | null; sessionId?: string }) {
+export const SharedTokenUsageChip = memo(function SharedTokenUsageChip({ accountProvider, sessionId }: { accountProvider?: string | null; sessionId?: string }) {
   const limits = chatTokenLimits(useSharedTokenUsage(undefined, accountProvider !== null), accountProvider)
   const phone = useMobileViewport()
   if (!limits || (phone && limits.tighter < 80)) return null
@@ -113,7 +113,7 @@ export function SharedTokenUsageChip({ accountProvider, sessionId }: { accountPr
       </svg>
     </button>
   )
-}
+})
 
 /** The same limits as rows in a chat's model menu: "Today 3M of 50M" and "This week 13M of 200M"; resets in the tooltip. */
 export function SharedTokenUsageItems({ accountProvider, serverConnection, hostConnection }: { accountProvider?: string | null; serverConnection?: string; hostConnection?: string }) {

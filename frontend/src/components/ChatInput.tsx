@@ -50,7 +50,7 @@ import { BackgroundWorkPill } from './BackgroundWorkPill'
 import { useMobileViewport } from '../hooks/useMobileViewport'
 import { useHeldTurnInFlight } from '../hooks/useHeldTurnInFlight'
 import { useTabTurnActive } from '../hooks/useTabTurnActive'
-import { ChatComposerArea, ChatComposerAttachButton, ChatComposerBand, ChatComposerForm, ChatComposerControls, ChatComposerTextarea, resizeChatComposerTextarea } from './chat/ChatComposer'
+import { ChatComposerArea, ChatComposerAttachButton, ChatComposerBand, ChatComposerForm, ChatComposerControls, ChatComposerTextarea, canSkipSingleLineResize, resizeChatComposerTextarea } from './chat/ChatComposer'
 import FileContextDisplay from './FileContextDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 import FileSelectionDialog from './FileSelectionDialog'
@@ -99,6 +99,16 @@ import { getComposerTrigger, replaceComposerTrigger, formatFileReference, remove
 const getHttpErrorStatus = (err: unknown): number | undefined => {
   return (err as { response?: { status?: number } } | undefined)?.response?.status
 }
+
+const sameBottomPosition = (
+  prev: { bottom: number; left: number },
+  next: { bottom: number; left: number },
+) => (prev.bottom === next.bottom && prev.left === next.left ? prev : next)
+
+const sameTopPosition = (
+  prev: { top: number; left: number },
+  next: { top: number; left: number },
+) => (prev.top === next.top && prev.left === next.left ? prev : next)
 
 const isLiveCodingSessionGoneStatus = (status: number | undefined) => {
   return status === 404 || status === 409 || status === 410
@@ -837,7 +847,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [activeTabId])
 
   const handleVoiceText = useCallback((text: string, autoSubmit = false, deliveryMode?: VoiceDeliveryMode) => {
-    const base = localInputText
+    const base = latestInputTextRef.current
     const joined = base && !base.endsWith(' ') && !base.endsWith('\n') ? `${base} ${text}` : `${base}${text}`
     writeComposerText(joined)
     if (text.trim()) {
@@ -869,7 +879,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // So Enter immediately sends — without this the composer stays unfocused
     // after dictation and Enter does nothing.
     textareaRef.current?.focus()
-  }, [activeTabId, localInputText, writeComposerText, isTurnInFlight])
+  }, [activeTabId, writeComposerText, isTurnInFlight])
 
   // Sync local state FROM store when store changes externally (preset sync, etc.)
   useLayoutEffect(() => {
@@ -1792,6 +1802,19 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Auto-resize textarea based on content
   const lastResizedRef = useRef<{ text: string; product: boolean } | null>(null)
+  const textareaWidthRef = useRef(0)
+  const typingResizePerfRef = useRef({ skipped: 0, measured: 0 })
+  const flushTypingResizePerfLog = useCallback(() => {
+    const { skipped, measured } = typingResizePerfRef.current
+    if (skipped + measured < 10) return
+    typingResizePerfRef.current = { skipped: 0, measured: 0 }
+    console.info(`[CHAT_INPUT_PERF] event=typing_resize_summary skipped=${skipped} measured=${measured}`)
+  }, [])
+  useEffect(() => {
+    return () => {
+      flushTypingResizePerfLog()
+    }
+  }, [activeTabId, flushTypingResizePerfLog])
   const adjustTextareaHeight = useCallback((options?: { allowShrink?: boolean }) => {
     if (textareaRef.current) resizeChatComposerTextarea(textareaRef.current, isProductSurface, options)
   }, [isProductSurface])
@@ -1847,14 +1870,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const textarea = textareaRef.current
     if (!textarea || typeof ResizeObserver === 'undefined') return
     let width = textarea.clientWidth
-    const observer = new ResizeObserver(() => {
-      if (textarea.clientWidth === width) return
-      width = textarea.clientWidth
+    textareaWidthRef.current = width
+    const observer = new ResizeObserver((entries) => {
+      const entryWidth = entries[0]?.contentRect?.width
+      const nextWidth = typeof entryWidth === 'number' && entryWidth > 0 ? Math.round(entryWidth) : textarea.clientWidth
+      if (nextWidth === width) return
+      width = nextWidth
+      textareaWidthRef.current = nextWidth
       if (width > 0 && textarea.value.trim()) adjustTextareaHeight()
     })
     observer.observe(textarea)
     return () => observer.disconnect()
-  }, [adjustTextareaHeight])
+  }, [adjustTextareaHeight, isViewOnly])
 
   // Fetch Chats/ on demand when @ dialog opens (these may not be in the
   // workspace tree when it's scoped to a workflow folder).
@@ -2085,6 +2112,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   anyPickerActiveRef.current = Boolean(
     showFileDialog ||
     showCommandDialog ||
+    skillsOnly ||
     showCrewReferences ||
     showSkillPopup ||
     showServerPopup ||
@@ -2141,30 +2169,52 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (isProductProfile && (trigger?.kind === '!' || (trigger?.kind === '$' && !workDollar) || (trigger?.kind === '/' && !productCommandsAvailable))) trigger = null
     if (trigger && isDismissedComposerTrigger(trigger, dismissedTriggerRef.current)) trigger = null
     else dismissedTriggerRef.current = null
+    if (!trigger) {
+      if (!anyPickerActiveRef.current) return
+      composerTriggerRef.current = null
+      setSkillsOnly(false)
+      setShowCommandDialog(false)
+      setShowFileDialog(false)
+      setShowCrewReferences(false)
+      setShowSkillPopup(false)
+      setShowServerPopup(false)
+      setActiveComposerOption(undefined)
+      return
+    }
     composerTriggerRef.current = trigger
-    const dollarPicker = workDollar && trigger?.kind === '$'
+    const dollarPicker = workDollar && trigger.kind === '$'
     setSkillsOnly(dollarPicker)
-    setShowCommandDialog(trigger?.kind === '/' || dollarPicker)
-    setShowFileDialog(trigger?.kind === '@')
-    setShowCrewReferences(trigger?.kind === '#')
-    setShowSkillPopup(trigger?.kind === '!')
-    setShowServerPopup(trigger?.kind === '$' && !dollarPicker)
-    if (!trigger) { setActiveComposerOption(undefined); return }
+    setShowCommandDialog(trigger.kind === '/' || dollarPicker)
+    setShowFileDialog(trigger.kind === '@')
+    setShowCrewReferences(trigger.kind === '#')
+    setShowSkillPopup(trigger.kind === '!')
+    setShowServerPopup(trigger.kind === '$' && !dollarPicker)
     const rect = textarea.getBoundingClientRect()
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - Math.min(420, window.innerWidth - 16) - 8))
     const position = { bottom: Math.max(8, Math.min(window.innerHeight - rect.top + 8, window.innerHeight - 80)), left }
     switch (dollarPicker ? '/' : trigger.kind) {
       case '/':
-        setCommandSearchQuery(trigger.query); setCommandDialogPosition(position); break
+        setCommandSearchQuery(trigger.query)
+        setCommandDialogPosition(prev => sameBottomPosition(prev, position))
+        break
       case '@':
         setFileSearchQuery(trigger.query)
-        setFileDialogPosition({ top: Math.max(8, Math.min(rect.top - 330, window.innerHeight - 328)), left }); break
+        setFileDialogPosition(prev => sameTopPosition(prev, { top: Math.max(8, Math.min(rect.top - 330, window.innerHeight - 328)), left }))
+        break
       case '#':
-        setCrewReferenceSearch(trigger.query); setCrewReferencesPosition(position); break
+        setCrewReferenceSearch(trigger.query)
+        setCrewReferencesPosition(prev => sameBottomPosition(prev, position))
+        break
       case '!':
-        setExclamationPosition(trigger.start); setSkillPopupSearchQuery(trigger.query); setSkillPopupPosition(position); break
+        setExclamationPosition(trigger.start)
+        setSkillPopupSearchQuery(trigger.query)
+        setSkillPopupPosition(prev => sameBottomPosition(prev, position))
+        break
       case '$':
-        setDollarPosition(trigger.start); setServerPopupSearchQuery(trigger.query); setServerPopupPosition(position); break
+        setDollarPosition(trigger.start)
+        setServerPopupSearchQuery(trigger.query)
+        setServerPopupPosition(prev => sameBottomPosition(prev, position))
+        break
     }
   }, [agentProfileId, isProductProfile, isWorkflowPhaseChat, productCommandsAvailable, slashCommands, inlineSkillName])
 
@@ -2203,9 +2253,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       }, 300)
     }
 
-    // Auto-resize textarea without forcing a shrink probe when typing forward
+    // Auto-resize textarea without forcing a shrink probe when typing forward,
+    // and skip the synchronous scrollHeight layout probe completely when short
+    // single-line ASCII text fits safely within the cached textarea width.
     lastResizedRef.current = { text: newValue, product: isProductSurface }
-    adjustTextareaHeight({ allowShrink: newValue.length < previousValue.length })
+    const textareaEl = textareaRef.current
+    if (textareaEl && canSkipSingleLineResize(textareaEl, newValue, isProductSurface, textareaWidthRef.current)) {
+      typingResizePerfRef.current.skipped += 1
+    } else {
+      typingResizePerfRef.current.measured += 1
+      adjustTextareaHeight({ allowShrink: newValue.length < previousValue.length })
+    }
 
     updateComposerPicker(e.target)
   }, [inlineSkillName, chatFileContext, activeTabId, adjustTextareaHeight, isProductSurface, tabConfig?.workflowContext, updateComposerPicker, writeComposerText])
@@ -2791,6 +2849,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault()
+    flushTypingResizePerfLog()
 
     const deliveryOverride = pendingVoiceDeliveryRef.current
     pendingVoiceDeliveryRef.current = undefined
@@ -2802,16 +2861,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
 
     void routeSubmit(queryToSubmit, deliveryOverride, undefined, dictatedDraftRef.current ? 'voice' : 'form')
-  }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit])
+  }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit, flushTypingResizePerfLog])
 
   const handleSendButtonClick = useCallback(() => {
+    flushTypingResizePerfLog()
     const trimmedQuery = queryToSubmit?.trim() || ''
     if (executeSlashCommandFromQuery(trimmedQuery)) {
       return
     }
 
     void routeSubmit(queryToSubmit, undefined, undefined, 'send')
-  }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit])
+  }, [queryToSubmit, executeSlashCommandFromQuery, routeSubmit, flushTypingResizePerfLog])
 
   // The toolbar opens the palette without inserting a slash or changing the draft.
   const openCommandMenu = useCallback(() => {
@@ -2821,7 +2881,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     closeComposerPickers()
     dismissedTriggerRef.current = null
-    commandPaletteRef.current = { text: inputText, start: textareaRef.current?.selectionStart ?? 0, end: textareaRef.current?.selectionEnd ?? 0 }
+    commandPaletteRef.current = { text: latestInputTextRef.current, start: textareaRef.current?.selectionStart ?? 0, end: textareaRef.current?.selectionEnd ?? 0 }
     setCommandSearchQuery('')
     setSkillsOnly(false)
     setShowCommandDialog(true)
@@ -2829,10 +2889,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     setShowCrewReferences(false)
     const rect = textareaRef.current?.getBoundingClientRect()
     if (rect) {
-      setCommandDialogPosition({ bottom: window.innerHeight - rect.top + 8, left: rect.left + window.scrollX })
+      setCommandDialogPosition(prev => sameBottomPosition(prev, { bottom: window.innerHeight - rect.top + 8, left: rect.left + window.scrollX }))
     }
     textareaRef.current?.focus()
-  }, [inputText, showCommandDialog, closeComposerPickers])
+  }, [showCommandDialog, closeComposerPickers])
 
   // Command selection handler - executes commands directly
   const handleCommandSelect = useCallback((command: string) => {
@@ -3438,6 +3498,107 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return 'Ask anything…'
   }, [isProductSurface, activeTab?.metadata?.agentProfileId, isViewOnly, viewOnlyWriter, isWorkflowPhaseChat, placeholderOverride, pendingNativeChoice, typedAnswer, planOn, planReady, goalOn])
 
+  // Stable composer-chrome callbacks & memoized props declared before early returns
+  // so typing keystrokes never re-render non-typing chrome (model chip, mode menu, mic, etc.).
+  const openAttachmentPicker = useCallback(() => {
+    closeComposerPickers()
+    const inputEl = fileUploadInputRef.current
+    if (!inputEl) {
+      addToast('Upload input not ready. Please retry.', 'error')
+      return
+    }
+    inputEl.click()
+  }, [closeComposerPickers, addToast])
+
+  const openImagePicker = useCallback(() => {
+    closeComposerPickers()
+    const inputEl = imageUploadInputRef.current
+    if (!inputEl) {
+      addToast('Photo picker not ready. Please retry.', 'error')
+      return
+    }
+    inputEl.click()
+  }, [closeComposerPickers, addToast])
+
+  const canHoldSpaceForVoice = useCallback(
+    () => document.activeElement === textareaRef.current && !latestInputTextRef.current.trim(),
+    [],
+  )
+
+  const handleCommandSelectRef = useRef(handleCommandSelect)
+  handleCommandSelectRef.current = handleCommandSelect
+  const stableHandleCommandSelect = useCallback((command: string) => {
+    handleCommandSelectRef.current(command)
+  }, [])
+
+  const commandCatalog = useMemo<ComposerCatalogOptions>(() => ({
+    modeCategory: commandModeCategory,
+    workshopMode: commandModeCategory === 'workflow' ? getEffectiveWorkflowModes().workshopMode : undefined,
+    canWriteWorkflow: canWriteCommandWorkflow,
+    agentProfileId: activeTab?.metadata?.agentProfileId,
+    nativeGoalSupported,
+    nativePlanSupported,
+    commands: slashCommands,
+  }), [commandModeCategory, getEffectiveWorkflowModes, canWriteCommandWorkflow, activeTab?.metadata?.agentProfileId, nativeGoalSupported, nativePlanSupported, slashCommands])
+
+  const nativeSkillsEntry = useMemo(
+    () => nativeSkillCommands.find(command => command.command === '__skills__'),
+    [nativeSkillCommands],
+  )
+
+  const commandPreview = useMemo(() => (productCommandsAvailable ? {
+    catalog: commandCatalog,
+    skillsEntry: nativeSkillsEntry,
+    onSelectCommand: stableHandleCommandSelect,
+    onOpenCommands: openCommandMenu,
+  } : undefined), [productCommandsAvailable, commandCatalog, nativeSkillsEntry, stableHandleCommandSelect, openCommandMenu])
+
+  const composerModelActions = useMemo(() => (phone ? undefined : {
+    uploading: isUploadingFiles,
+    onAttach: openAttachmentPicker,
+    commands: commandPreview,
+    // New chat in the Context section starts over; no second Clear chat here.
+    sendOptions: { busy: isStreaming || transcriptTurnActive },
+  }), [phone, isUploadingFiles, openAttachmentPicker, commandPreview, isStreaming, transcriptTurnActive])
+
+  const crewModelTitle = activeTab?.metadata?.agentProfileChatModelLabel
+  const crewModelFallback = useMemo(
+    () => (crewModelLabel ? <span className="max-w-40 truncate px-1 text-[11px] text-muted-foreground" title={crewModelTitle}>{crewModelLabel}</span> : null),
+    [crewModelLabel, crewModelTitle],
+  )
+
+  const chatModePlan = useMemo(
+    () => (nativePlanSupported ? { on: planOn } : undefined),
+    [nativePlanSupported, planOn],
+  )
+
+  const chatGoalActive = chatGoal?.goal?.status === 'active'
+  const chatGoalObjective = chatGoalActive ? (chatGoal?.goal?.objective ?? '') : ''
+  const chatGoalStopOnly = chatGoal?.provider === 'agy-cli'
+  const chatModeGoal = useMemo(
+    () => (nativeGoalSupported && !isViewOnly ? {
+      on: goalOn,
+      running: chatGoalActive ? { objective: chatGoalObjective, stopOnly: chatGoalStopOnly } : undefined,
+    } : undefined),
+    [nativeGoalSupported, isViewOnly, goalOn, chatGoalActive, chatGoalObjective, chatGoalStopOnly],
+  )
+
+  const canReviewWith = Boolean(
+    !reviewRemoved &&
+    agentProfileId === 'work' &&
+    activeTabId &&
+    tabSessionId &&
+    !isViewOnly &&
+    activeTab?.metadata?.agentProfileTabCanWrite !== false &&
+    activeTab?.metadata?.agentProfileConversationKey &&
+    !activeTab.metadata.isScheduledRun &&
+    !activeTab.metadata.isBotRun,
+  )
+  const handleReviewWith = useMemo(
+    () => (canReviewWith && activeTabId ? () => openReviewPicker(activeTabId, { target: 'reply' }) : undefined),
+    [canReviewWith, activeTabId],
+  )
+
   // Product chats use the roomier project layout; workflow mode keeps the
   // existing toolbar alignment.
   const inputPadX = isProductSurface ? 'px-3' : isMultiAgentMode ? 'px-3' : 'px-4'
@@ -3473,34 +3634,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const compactComposerActions = agentProfileId === 'work' || isWorkflowPhaseChat
   const unifiedComposerMenu = agentProfileId === 'work' && Boolean(agentProfileProjectId && activeTabId && crewModelLabel && activeTab?.metadata?.isViewOnly !== true && activeTab?.metadata?.agentProfileCanOpenModels && activeTab?.metadata?.agentProfileChatModelLabel && !activeTab?.metadata?.agentProfileConversationKey?.startsWith(`${agentProfileProjectId}:chat:agent-`))
 
-  const openAttachmentPicker = () => {
-    closeComposerPickers()
-    const inputEl = fileUploadInputRef.current
-    if (!inputEl) {
-      addToast('Upload input not ready. Please retry.', 'error')
-      return
-    }
-    inputEl.click()
-  }
-  const openImagePicker = () => {
-    closeComposerPickers()
-    const inputEl = imageUploadInputRef.current
-    if (!inputEl) {
-      addToast('Photo picker not ready. Please retry.', 'error')
-      return
-    }
-    inputEl.click()
-  }
   // Shared controls are defined once and placed in the appropriate composer
   // group. The mic always stays with the right-hand send actions.
   const micMounted = voiceCapabilityEnabled && (showMicrophone || micActive)
   // The compact mic owns the send slot when empty or recording. During a turn
   // it also stays available beside Steer so a draft can be extended by voice.
   const micInSendSlot = compactComposerActions && micMounted && (!hasValidQuery || micActive)
-  const canHoldSpaceForVoice = useCallback(
-    () => document.activeElement === textareaRef.current && !latestInputTextRef.current.trim(),
-    [],
-  )
   const micEl = micMounted && (
     <MicButton
       ref={micRef}
@@ -3518,22 +3657,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     <ChatComposerAttachButton busy={isUploadingFiles} onClick={openAttachmentPicker}
       tip={isUploadingFiles ? 'Uploading files...' : isProductProfile ? 'Attach files to this chat' : `Upload file(s) to ${uploadTargetFolder}`} />
   )
-
-  const commandCatalog: ComposerCatalogOptions = {
-    modeCategory: commandModeCategory,
-    workshopMode: commandModeCategory === 'workflow' ? getEffectiveWorkflowModes().workshopMode : undefined,
-    canWriteWorkflow: canWriteCommandWorkflow,
-    agentProfileId: activeTab?.metadata?.agentProfileId,
-    nativeGoalSupported,
-    nativePlanSupported,
-    commands: slashCommands,
-  }
-  const commandPreview = productCommandsAvailable ? {
-    catalog: commandCatalog,
-    skillsEntry: nativeSkillCommands.find(command => command.command === '__skills__'),
-    onSelectCommand: handleCommandSelect,
-    onOpenCommands: openCommandMenu,
-  } : undefined
 
   return (
     <TooltipProvider>
@@ -3785,6 +3908,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               onFocus={() => { void ensureMultiAgentTabReady() }}
               onBlur={() => {
                 flushPendingDraftToStore()
+                flushTypingResizePerfLog()
                 if (composerTriggerRef.current?.kind === '#') closeComposerPickers()
               }}
               onKeyDown={handleKeyDown}
@@ -4186,19 +4310,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     : label
                 })()}
 
-                {(agentProfileId === 'work') && agentProfileProjectId && activeTabId && crewModelLabel && activeTab?.metadata?.isViewOnly !== true && activeTab?.metadata?.agentProfileChatModelLabel && !activeTab.metadata.agentProfileConversationKey?.startsWith(`${agentProfileProjectId}:chat:agent-`) && (() => {
-                  const label = <span className="max-w-40 truncate px-1 text-[11px] text-muted-foreground" title={activeTab.metadata.agentProfileChatModelLabel}>{crewModelLabel}</span>
+                {(agentProfileId === 'work') && agentProfileProjectId && activeTabId && crewModelLabel && activeTab?.metadata?.isViewOnly !== true && activeTab?.metadata?.agentProfileChatModelLabel && !activeTab.metadata.agentProfileConversationKey?.startsWith(`${agentProfileProjectId}:chat:agent-`) && (
                   // Owners pick the model and reasoning here; everyone else sees the label.
-                  return activeTab.metadata.agentProfileCanOpenModels
-                    ? <Suspense fallback={label}><ComposerModelChips tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} label={crewModelLabel} fallback={label}
+                  activeTab.metadata.agentProfileCanOpenModels
+                    ? <Suspense fallback={crewModelFallback}><ComposerModelChips tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} label={crewModelLabel} fallback={crewModelFallback}
                       busy={isTurnInFlight}
-                      actions={phone ? undefined : { uploading: isUploadingFiles, onAttach: openAttachmentPicker,
-                        commands: commandPreview,
-                        // New chat in the Context section starts over; no second Clear chat here.
-                        sendOptions: { busy: isStreaming || transcriptTurnActive },
-                      }} /></Suspense>
-                    : label
-                })()}
+                      actions={composerModelActions} /></Suspense>
+                    : crewModelFallback
+                )}
                 {/* The connected laptop is named after the model, so the line reads: model, then where commands run. */}
                 {/* Like Claude Code's status line: model · effort, then the mode (Auto / Plan; Shift+Tab switches) and how full the context is (#3711). */}
                 {/* The mode menu (#3885): Auto / Auto-review / Plan, and what the chat can reach with Change. */}
@@ -4211,12 +4330,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     if (!executeSlashCommandFromQuery(query.trim())) await routeSubmit(query, isTurnInFlight ? 'queue' : undefined, undefined, 'limit')
                   })() }} />}
                 {developerMode && (nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
-                  plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
-                  goal={nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
+                  plan={chatModePlan} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
+                  goal={chatModeGoal}
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}
-                  onReviewWith={!reviewRemoved && agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
-                    ? () => openReviewPicker(activeTabId, { target: 'reply' })
-                    : undefined} />}
+                  onReviewWith={handleReviewWith} />}
                 {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
                 {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
                 {agentProfileId === 'work' && chatGoogleAccount && <span data-testid="chat-google-chip" className="inline-flex max-w-48 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatGoogleAccount} Google account instead of the project's. Change it in the project's Google apps settings.`}><span className="truncate">Google: {chatGoogleAccount}</span></span>}

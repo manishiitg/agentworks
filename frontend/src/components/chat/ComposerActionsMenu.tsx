@@ -1,6 +1,6 @@
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ChevronLeft, ChevronRight, Cloud, Image as ImageIcon, LogIn, Paperclip, Plus, RotateCcw, Search, Square, Wand2, X } from 'lucide-react'
@@ -225,6 +225,6 @@ export function ComposerAttachButton({ uploading, onAttach }: Pick<ComposerActio
 }
 
 /** Account setup is a separate, admitted sign-in flow, not the chat Terminal view. */
-export function ComposerAccountButton() {
+export const ComposerAccountButton = memo(function ComposerAccountButton() {
  return <button type="button" title="Sign in or reconnect your coding program" onClick={()=>openWorkspaceSettings('providers')} className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">AI accounts / Sign in</button>
-}
+})
