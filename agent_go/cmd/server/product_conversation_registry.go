@@ -195,6 +195,8 @@ type ProductAgentIdentity struct {
 	// its parent and the agent list says where it came from. Forks made before it was kept have none.
 	ForkedFrom       string `json:"forked_from,omitempty"`
 	ContinuedFromMac bool   `json:"continued_from_mac,omitempty"`
+	// Only a new handoff may offer a watch. Consumed after setup and selected transfers.
+	WatchOfferPending bool `json:"watch_offer_pending,omitempty"`
 	// ContinuedOnlineAs is the online agent this Mac chat continued as (#8053): its sibling, never its worker.
 	ContinuedOnlineAs string `json:"continued_online_as,omitempty"`
 	// ForkNote is the one-time line that tells a new fork it is a fork and not its parent. It is shown to the fork's
@@ -423,12 +425,13 @@ func (store productConversationRegistryStore) setAgentModel(ctx context.Context,
 // setChatContextOptions saves a chat's own switches (the Claude terminal) and logs the change with its actor.
 // chatContextChange is the switches a chat's context options change; nil keeps one.
 type chatContextChange struct {
-	AccessMode       *string
-	ReplyStyle       *string
-	NextSteps        *string
-	UnrelatedTask    *string
-	ForkedFrom       *string
-	ContinuedFromMac bool
+	AccessMode        *string
+	ReplyStyle        *string
+	NextSteps         *string
+	UnrelatedTask     *string
+	ForkedFrom        *string
+	ContinuedFromMac  bool
+	WatchOfferPending bool
 	// ContinuedOnlineAs records the online sibling on the Mac chat it came from (#8053).
 	ContinuedOnlineAs *string
 	ForkNote          *string
@@ -472,6 +475,9 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.UnrelatedTask != nil {
 		identity.UnrelatedTask = strings.TrimSpace(*change.UnrelatedTask)
+	}
+	if change.WatchOfferPending {
+		identity.WatchOfferPending = true
 	}
 	if change.ContinuedFromMac {
 		identity.ContinuedFromMac = true
