@@ -578,8 +578,10 @@ func evictCrewTeamParsed(path string) {
 // writeCrewTeamFileAtomic persists dir/team.json atomically and evicts any
 // cached parsed copy for that file. Callers hold crewTeamRecordMutex(dir).
 func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
-	// A new record has nothing to move (#8197): stamp it so the one-off sharing move never runs on it later.
-	if t.SharingModel == 0 && len(t.Agents) == 0 {
+	// Existing records migrate on read. A first save can already contain the first online chat;
+	// without the stamp the next read treats it as a legacy always-on agent and enables Share (#8467).
+	firstSave := t.SharingModel == 0
+	if firstSave {
 		t.SharingModel = crewTeamSharingModel
 	}
 	if t.Projects == nil {
@@ -591,6 +593,9 @@ func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
 	}
 	err := fsutil.WriteJSONAtomic(path, t, 0600)
 	evictCrewTeamParsed(path)
+	if firstSave && len(t.Agents) > 0 {
+		log.Printf("[CREW_TEAM] event=sharing_model_initialized project=%s model=%d agents=%d saved=%t", t.ProjectID, t.SharingModel, len(t.Agents), err == nil)
+	}
 	// #8018: a linked copy may differ from the project. Report what actually
 	// reached disk, independently of what the reader projects onto that copy.
 	if err == nil && len(t.Projects) > 0 {
