@@ -111,6 +111,42 @@ build_release_remote() {
   printf '%s\n' "$name"
 }
 
+# Fast compile-only check on the build host (deploy/common/compile-check.sh): changed Go packages (go build + go vet) and
+# frontend tsc --noEmit only, using warm shared caches with no shared queue (target: 30-60s).
+compile_check_remote() { # [ref]
+  local ref="${1:-HEAD}" sha url branch="" pushed=0 rc=0
+  sha="$(git -C "$REPO_ROOT" rev-parse --verify "${ref}^{commit}" 2>/dev/null || true)"
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    git -C "$REPO_ROOT" fetch -q origin "$ref" >/dev/null 2>&1 || true
+    sha="$(git -C "$REPO_ROOT" rev-parse --verify "FETCH_HEAD^{commit}" 2>/dev/null || git -C "$REPO_ROOT" rev-parse --verify "${ref}^{commit}" 2>/dev/null || true)"
+  fi
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Cannot resolve commit ref: $ref" >&2; return 2; }
+  url="$(to_https_url "$(git -C "$REPO_ROOT" remote get-url origin)")" || return 1
+  if ! git -C "$REPO_ROOT" merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
+    branch="hetzner-check/${sha:0:10}-$$"
+    git -C "$REPO_ROOT" push -q -f origin "$sha:refs/heads/$branch" || { echo "Could not push $branch" >&2; return 1; }
+    pushed=1
+  fi
+  echo "==> Compile-checking ${sha:0:10} on ${BUILD_HOST:-the build host}" >&2
+  build_ssh "install -d -m 0755 '$BUILDS_DIR' && t=\$(mktemp '$BUILDS_DIR/.compile-check.XXXXXX') && cat > \"\$t\" && chmod 0755 \"\$t\" && mv -f \"\$t\" '$BUILDS_DIR/.compile-check.sh'" < "$REPO_ROOT/deploy/common/compile-check.sh" \
+    || { [[ "$pushed" != 1 ]] || git -C "$REPO_ROOT" push -q origin --delete "$branch" >/dev/null 2>&1 || true; echo "Cannot reach the build host" >&2; return 1; }
+  build_ssh "systemd-run --quiet --wait --pipe --collect --setenv=HOME=/root --setenv=BUILDS_DIR='$BUILDS_DIR' -p CPUQuota=${CHECK_CPU_QUOTA:-400%} -p MemoryMax=${CHECK_MEMORY_MAX:-6G} -p Nice=15 bash '$BUILDS_DIR/.compile-check.sh' --url '$url' --sha '$sha' --builds-dir '$BUILDS_DIR'" || rc=$?
+  [[ "$pushed" != 1 ]] || git -C "$REPO_ROOT" push -q origin --delete "$branch" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+# Runs compile_check_remote on a PR's head commit and merges with `gh pr merge --rebase` only if it compiles cleanly.
+merge_pr_remote() { # <pr-number> [extra gh pr merge flags...]
+  local pr="${1:-}"
+  [[ -n "$pr" ]] || { echo "Usage: ./deploy.sh merge <pr-number> [gh pr merge flags...]" >&2; return 2; }
+  shift
+  local sha
+  sha="$(gh pr view "$pr" --json headRefOid -q .headRefOid)" || { echo "Could not read PR #$pr head SHA" >&2; return 1; }
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Unexpected head SHA for PR #$pr: $sha" >&2; return 1; }
+  compile_check_remote "$sha" || { echo "Merge blocked: PR #$pr (${sha:0:10}) failed compile-check." >&2; return 1; }
+  gh pr merge "$pr" --rebase "$@"
+}
+
 # Verifies HEAD on the build host (deploy/common/verify-change.sh): the same build, vet and Verify-* tests as GitHub, faster.
 # The commit must be pushed for the host to fetch it, so it goes to a throwaway branch hetzner-verify/<name> (not verify/*, which
 # would also start the GitHub workflow) that is deleted afterwards.
@@ -337,6 +373,10 @@ deploy_lock_who() {
 # superseded as soon as a newer one is queued. A newer request also cancels a build that is still compiling (phase file
 # "building", never once activation started), and a request whose commit was the last one deployed exits as superseded.
 deploy_requested_sha() {
+  if [[ -n "${DEPLOY_SHA_MCP_AGENT_BUILDER_GO:-}" ]]; then
+    printf '%s\n' "$DEPLOY_SHA_MCP_AGENT_BUILDER_GO"
+    return 0
+  fi
   git -C "$REPO_ROOT" ls-remote origin "refs/heads/${DEPLOY_BRANCH:-main}" 2>/dev/null | awk '{print $1; exit}'
 }
 
