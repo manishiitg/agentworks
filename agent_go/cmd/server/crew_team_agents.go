@@ -401,11 +401,45 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				hidden++
 				return true
 			})
-			logOnChange("teammate_rows|"+t.ProjectID+"|"+caller+"|"+out[i].UserID, "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d hidden=%d reason=not_shared",
-				t.ProjectID, logUsernameForUserID(caller), logUsernameForUserID(out[i].UserID), len(out[i].Agents), hidden)
+			// A row the caller may only ask (Share, no Pair with them) keeps its public card: name, line, examples and
+			// the Team issue it works on. Its chat preview, changed files and other work details stay with the people
+			// its Pair lets read the chat (#8444).
+			askOnly := crewTeamKeepAskOnlyCards(t, caller, out[i].Agents, pairNow)
+			logOnChange("teammate_rows|"+t.ProjectID+"|"+caller+"|"+out[i].UserID, "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d ask_only=%d hidden=%d reason=not_shared",
+				t.ProjectID, logUsernameForUserID(caller), logUsernameForUserID(out[i].UserID), len(out[i].Agents), askOnly, hidden)
 		}
 	}
 	return out
+}
+
+// crewTeamKeepAskOnlyCards reduces each teammate row the caller may ask but not read to its public card; it returns
+// how many it reduced.
+func crewTeamKeepAskOnlyCards(t crewTeam, caller string, rows []crewTeamAgent, now time.Time) int {
+	n := 0
+	for i := range rows {
+		if t.chatInvite(rows[i].ID, caller, now) {
+			continue
+		}
+		if saved, ok := t.sharedAgent(rows[i].ID); ok && saved.canRead(caller) {
+			continue
+		}
+		rows[i].keepPublicCardOnly()
+		n++
+	}
+	return n
+}
+
+// keepPublicCardOnly drops what only the agent's chat readers may see: its last message, the files it changed and work
+// details beyond the Team issue it is on.
+func (a *crewTeamAgent) keepPublicCardOnly() {
+	a.lastMessage, a.workFiles = crewTeamMessagePreview{}, nil
+	if a.WorkContext != nil {
+		if a.WorkContext.TeamIssue && a.WorkContext.IssueRef != "" {
+			a.WorkContext = &crewTeamWorkContext{IssueRef: a.WorkContext.IssueRef, IssueURL: a.WorkContext.IssueURL, TeamIssue: true}
+		} else {
+			a.WorkContext = nil
+		}
+	}
 }
 
 // memberTeamAgents are one person's own tabs in this Crew's server copy that the caller may see.
