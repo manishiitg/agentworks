@@ -1,7 +1,7 @@
 import { requestTeamCard } from '../../utils/agentPurposeDraft'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, GitFork, Plus, Users, X } from 'lucide-react'
+import { ChevronDown, CircleHelp, GitFork, Plus, Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
@@ -38,6 +38,20 @@ function CardText({ label, value }: { label: string; value: string }) {
   </div>
 }
 
+// A sibling of the control, never nested inside a switch or label.
+function SettingHelp({ label, children }: { label: string; children: string }) {
+  const id = useId()
+  const [shown, setShown] = useState(false)
+  return <>
+    <button type="button" aria-label={`About ${label}`} aria-expanded={shown} aria-controls={id}
+      onClick={() => setShown(value => !value)}
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+      <CircleHelp aria-hidden="true" className="size-3.5" />
+    </button>
+    <span hidden={!shown} id={id} className="order-last basis-full text-xs font-normal leading-relaxed text-muted-foreground">{children}</span>
+  </>
+}
+
 function PersonInstructions({ people, lines, busy, save, prepare }: {
   prepare: (person: string) => void
   people: { user_id: string; name: string }[]
@@ -45,17 +59,20 @@ function PersonInstructions({ people, lines, busy, save, prepare }: {
   busy: boolean
   save: (body: { when_asks: Record<string, string> }) => Promise<unknown>
 }) {
+  const personId = useId()
   const [person, setPerson] = useState('')
   if (!people.length) return null
   const previous = lines.find(item => item.user_id === person)?.line || ''
   return <div className="mt-3 space-y-1.5 border-t border-border pt-2 text-xs">
-    <label className="block font-medium">Instructions by person
-      <select className="mt-1 block w-full rounded border border-border bg-background p-1.5" value={person} disabled={busy}
-        onChange={e => setPerson(e.target.value)}>
-        <option value="">Choose a teammate</option>
-        {people.map(item => <option key={item.user_id} value={item.user_id}>{item.name}</option>)}
-      </select>
-    </label>
+    <div className="flex flex-wrap items-center gap-1">
+      <label htmlFor={personId} className="font-medium">Instructions by person</label>
+      <SettingHelp label="instructions by person">Give the agent guidance for one teammate’s requests. This doesn’t change who can open the chat or which questions they can ask.</SettingHelp>
+    </div>
+    <select id={personId} className="block w-full rounded border border-border bg-background p-1.5" value={person} disabled={busy}
+      onChange={e => setPerson(e.target.value)}>
+      <option value="">Choose a teammate</option>
+      {people.map(item => <option key={item.user_id} value={item.user_id}>{item.name}</option>)}
+    </select>
     {person && <>
       <div className="flex gap-3">
         <button type="button" className="font-medium text-primary" disabled={busy} onClick={() => prepare(person)}>
@@ -77,13 +94,16 @@ function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules, generate }
   const questions = lines.questions.map(q => q.trim()).filter(Boolean)
   return <div className="text-xs">
     {/* Only these questions (owner, 15 Dec 09:54): the server refuses others' free text when it is on. */}
-    <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy || (!questions.length && !questionsOnly)} onClick={() => rules({ questions_only: !questionsOnly })}
-      className="mt-2 flex items-center gap-2 text-left disabled:opacity-50">
-      <span aria-hidden="true" className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${questionsOnly ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
-        <span className={`h-3 w-3 rounded-full bg-background shadow transition-transform ${questionsOnly ? 'translate-x-3' : ''}`} />
-      </span>
-      <span>Only these questions</span>
-    </button>
+    <div className="mt-2 flex flex-wrap items-center gap-1">
+      <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy || (!questions.length && !questionsOnly)} onClick={() => rules({ questions_only: !questionsOnly })}
+        className="flex items-center gap-2 text-left disabled:opacity-50">
+        <span aria-hidden="true" className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${questionsOnly ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
+          <span className={`h-3 w-3 rounded-full bg-background shadow transition-transform ${questionsOnly ? 'translate-x-3' : ''}`} />
+        </span>
+        <span>Only these questions</span>
+      </button>
+      <SettingHelp label="only these questions">Unpaired teammates and their agents can send only the listed questions. If they ask something else, they get the list. You and anyone paired with you can still type freely.</SettingHelp>
+    </div>
     {!questions.length && <button type="button" className="mt-1 font-medium text-primary" disabled={busy}
       onClick={generate}>Generate questions</button>}
     {whenAsks.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
@@ -337,8 +357,9 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
 
   // Pairing: work together in this chat.
   const pairPanel = <section aria-label="Pairing: work together in this chat">
-    <p className="text-sm font-semibold">Pairing: work together in this chat</p>
-    <p className="mb-3 text-xs text-muted-foreground">Who reads this chat and types in it with you. Works on Private chats too.</p>
+    <div className="mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold">Pairing: work together in this chat
+      <SettingHelp label="pairing">People you pair with can read the conversation and type here with you, even when Team sharing is off.</SettingHelp>
+    </div>
     {fixedLine ? <p className="text-xs text-muted-foreground">{fixedLine}</p> : <>
       <div role="radiogroup" aria-label="Pairing" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
         {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
@@ -377,27 +398,30 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   </div>
   const questionsOnly = Boolean(agent?.questions_only)
   const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <button type="button" role="switch" aria-checked={sharedNow} aria-label="Share with Team" disabled={Boolean(fixedLine) || !canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
-          className="inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60">
-          <span aria-hidden="true" className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-success' : 'bg-muted-foreground/30'}`}>
-            <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
-          </span>
-          <span className="text-xs font-medium">{sharing ? 'Sharing…' : 'Share with Team'}</span>
-        </button>
-      </div>
-      {answersFrom}
+    <div className="flex flex-wrap items-center gap-1">
+      <button type="button" role="switch" aria-checked={sharedNow} aria-label="Share with Team" disabled={Boolean(fixedLine) || !canChange || busy || !cardRead} onClick={() => void share(!sharedNow)}
+        className="inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60">
+        <span aria-hidden="true" className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${sharedNow ? 'bg-success' : 'bg-muted-foreground/30'}`}>
+          <span className={`h-4 w-4 rounded-full bg-background shadow transition-transform ${sharedNow ? 'translate-x-4' : ''}`} />
+        </span>
+        <span className="text-xs font-medium">{sharing ? 'Sharing…' : 'Share with Team'}</span>
+      </button>
+      <SettingHelp label="Share with Team">Teammates and their agents can ask this agent questions. Sharing alone doesn’t give them access to this chat. Use Pairing to work here together.</SettingHelp>
+      {answersFrom && <>
+        <span className="ml-auto inline-flex">{answersFrom}</span>
+        <SettingHelp label="where the agent runs">This Mac answers while it’s online. Online 24/7 starts a separate chat on the server that can keep working when your Mac is closed.</SettingHelp>
+      </>}
     </div>
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
     {sharedNow && <div className="mt-2 border-t border-border pt-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center gap-1">
         <button type="button" aria-expanded={preview} onClick={() => setPreview(value => !value)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium hover:text-primary">
+          className="flex min-w-0 items-center gap-1.5 text-left font-medium hover:text-primary">
           <ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${preview ? '' : '-rotate-90'}`} />
           <span>{preview ? 'Agent card' : shownLines.purpose.trim() || 'Agent card'}</span>
         </button>
-        {questionsOnly && <span className="text-muted-foreground">Only listed questions</span>}
+        <SettingHelp label="agent card">This shows teammates what the agent does, what they can ask and any limits. Update in chat asks the agent to refresh its purpose and examples.</SettingHelp>
+        <span className="ml-auto text-[11px] text-muted-foreground">{questionsOnly ? 'Only listed questions' : ''}</span>
         <button type="button" disabled={busy} onClick={() => prepareCard()}
           className="font-medium text-primary hover:underline disabled:opacity-60">
           {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
