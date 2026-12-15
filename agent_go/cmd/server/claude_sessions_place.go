@@ -98,6 +98,10 @@ func placeClaudeSession(user string, row claudeSessionRow, projects []claudePlac
 			}
 		}
 	}
+	// Archived sessions sit behind "Show archived": placing them is quiet (a first boot logged ~400 lines).
+	if row.Status == "archived" {
+		return place
+	}
 	logOnChange("claude_sync_place|"+user+"|"+row.SessionID, "[CLAUDE_SYNC] event=place user=%s session=%s project=%s reason=%s projects=%d", user, row.SessionID, place, reason, len(projects))
 	return place
 }
