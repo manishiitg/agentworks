@@ -48,7 +48,7 @@ func slackWaitFakeSlack(t *testing.T) slackWaitReader {
 			if r.FormValue("cursor") == "" {
 				fmt.Fprint(w, `{"ok":true,"messages":[`+
 					`{"type":"message","user":"U0OWNER01","text":"Can you check the report?","ts":"1796284443.679519","thread_ts":"1796284443.679519"},`+
-					`{"type":"message","user":"U0TEAM001","text":"Looks good to me","ts":"1796284800.000100","thread_ts":"1796284443.679519","files":[{"id":"F1","name":"image.png"}]}`+
+					`{"type":"message","user":"U0TEAM001","text":"Looks good to me","ts":"1796284800.000100","thread_ts":"1796284443.679519","files":[{"id":"F1","name":"image.png","mimetype":"image/png"}]}`+
 					`],"has_more":true,"response_metadata":{"next_cursor":"page2"}}`)
 				return
 			}
@@ -112,7 +112,7 @@ func TestSlackWaitReadsSlackJSON(t *testing.T) {
 	if len(msgs) != 4 {
 		t.Fatalf("messages = %d, want 4 (both pages, no join notice): %+v", len(msgs), msgs)
 	}
-	if msgs[1].Name != "Teammate One" || msgs[1].UID != "U0TEAM001" || msgs[1].TS != "1796284800.000100" || msgs[1].Text != "Looks good to me\n[file: image.png]" || msgs[1].Time != "2026-12-03T08:00:00Z" {
+	if msgs[1].Name != "Teammate One" || msgs[1].UID != "U0TEAM001" || msgs[1].TS != "1796284800.000100" || msgs[1].Text != "[file: image.png, image/png, file_id F1]\nLooks good to me" || msgs[1].Time != "2026-12-03T08:00:00Z" {
 		t.Fatalf("reply = %+v", msgs[1])
 	}
 	if !msgs[3].Bot() || msgs[3].Name != "Deploy Bot" || msgs[3].UID != "B0DEPLOY1" || msgs[1].Bot() || msgs[0].Bot() {

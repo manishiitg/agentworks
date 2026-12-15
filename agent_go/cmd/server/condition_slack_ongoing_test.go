@@ -373,7 +373,7 @@ func TestSlackWaitRecentHistoryOverFakeSlackHTTP(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].TS != "1796618997.000002" || msgs[0].Name != "Display U0REPLY01" {
 		t.Fatalf("delivered msgs = %+v", msgs)
 	}
-	if msgs[0].ThreadTS != "1796471530.000001" || !strings.Contains(msgs[0].ParentText, "[file: screenshot.png]") {
+	if msgs[0].ThreadTS != "1796471530.000001" || !strings.Contains(msgs[0].ParentText, "[file: screenshot.png, file_id F1]") {
 		t.Fatalf("missing parent thread context: %+v", msgs[0])
 	}
 

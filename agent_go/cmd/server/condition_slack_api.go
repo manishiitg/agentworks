@@ -256,13 +256,37 @@ func slackThreadStub(m slack.Message) slackMsg {
 		LatestReply: m.LatestReply,
 		Text:        m.Text,
 	}
-	for _, f := range m.Files {
-		if msg.Text != "" {
-			msg.Text += "\n"
-		}
-		msg.Text += "[file: " + firstNonEmptyTrimmed(f.Name, f.Title, f.ID) + "]"
-	}
+	msg.Text = withSlackFiles(msg.Text, m.Files)
 	return msg
+}
+
+// withSlackFiles puts a line per shared file before the message text: a watch event cuts long text, and the file
+// line must survive the cut.
+func withSlackFiles(text string, files []slack.File) string {
+	if len(files) == 0 {
+		return text
+	}
+	lines := make([]string, 0, len(files)+1)
+	for _, f := range files {
+		lines = append(lines, slackFileMarker(f))
+	}
+	if text != "" {
+		lines = append(lines, text)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// slackFileMarker names a shared file with its type and Slack file ID, so the agent can open it with its Slack
+// file-reading tool in one call. The name alone left an agent unable to open a teammate's screenshot.
+func slackFileMarker(f slack.File) string {
+	parts := []string{firstNonEmptyTrimmed(f.Name, f.Title, f.ID)}
+	if t := strings.TrimSpace(f.Mimetype); t != "" {
+		parts = append(parts, t)
+	}
+	if id := strings.TrimSpace(f.ID); id != "" {
+		parts = append(parts, "file_id "+id)
+	}
+	return "[file: " + strings.Join(parts, ", ") + "]"
 }
 
 // DirectChannel is the direct-message conversation with a user id (a message sent to "U…" lands there).
@@ -385,12 +409,7 @@ func (r slackWaitReader) convert(ctx context.Context, msgs []slack.Message) []sl
 		default:
 			msg.Name, msg.UID = firstNonEmptyTrimmed(m.Username, "a Slack app"), m.BotID
 		}
-		for _, f := range m.Files {
-			if msg.Text != "" {
-				msg.Text += "\n"
-			}
-			msg.Text += "[file: " + firstNonEmptyTrimmed(f.Name, f.Title, f.ID) + "]"
-		}
+		msg.Text = withSlackFiles(msg.Text, m.Files)
 		out = append(out, msg)
 	}
 	return out
