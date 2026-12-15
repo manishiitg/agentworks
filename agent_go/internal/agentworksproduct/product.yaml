@@ -370,7 +370,6 @@ chat:
       - browser_connections
       - appearance
       - profile_picture
-      - voice_vocabulary # defined only while the voice_vocabulary feature flag is on (#7978, #8043)
       - manage_laptop_access
       - manage_my_vaults
       - execute_local_shell_command

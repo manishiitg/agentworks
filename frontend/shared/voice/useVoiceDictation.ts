@@ -10,26 +10,11 @@ export type VoiceStopOptions = {
   tailMs?: number
 }
 
-/** One Voice Vocabulary change (#7978) the server made to a transcript.
- *  Offsets are UTF-16 indexes (JavaScript string positions). */
-export type VoiceMark = {
-  from: string
-  to: string
-  start: number
-  end: number
-  kind: 'listed' | 'sounds_like'
-}
-
 type VoiceStreamMessage = {
   type: 'partial' | 'final' | 'error'
   text?: string
   end_of_utterance?: boolean
   error?: string
-  replacements?: VoiceMark[]
-}
-
-function shiftMarks(marks: VoiceMark[] | undefined, by: number): VoiceMark[] {
-  return (marks || []).map((m) => ({ ...m, start: m.start + by, end: m.end + by }))
 }
 
 export type VoiceDictationOptions = {
@@ -86,9 +71,6 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
   reactiveLevelRef.current = reactiveLevel
   const [liveText, setLiveText] = useState('')
   const [transcript, setTranscript] = useState('')
-  // Where the server changed words in `transcript` (committed + live partial).
-  const [marks, setMarks] = useState<VoiceMark[]>([])
-  const committedMarksRef = useRef<VoiceMark[]>([])
   const wsRef = useRef<WebSocket | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const analyserSourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
@@ -186,9 +168,7 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     setError(null)
     setLiveText('')
     setTranscript('')
-    setMarks([])
     committedRef.current = ''
-    committedMarksRef.current = []
     try {
       // Everything that can start now, starts now, in parallel: reuse the warm
       // AudioContext when still open (else create synchronously inside the
@@ -228,14 +208,10 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
           return
         }
         const text = msg.text ?? ''
-        // joinPhrases puts one space between phrases.
-        const offset = committedRef.current && text ? committedRef.current.length + 1 : 0
         if (msg.type === 'final') {
           committedRef.current = joinPhrases(committedRef.current, text)
-          committedMarksRef.current = [...committedMarksRef.current, ...shiftMarks(msg.replacements, offset)]
           setLiveText('')
           setTranscript(committedRef.current)
-          setMarks(committedMarksRef.current)
           if (text) onText?.(text, true)
           if (finishWaiterRef.current) {
             const resolve = finishWaiterRef.current
@@ -247,7 +223,6 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
         if (!text) return
         setLiveText(text)
         setTranscript(joinPhrases(committedRef.current, text))
-        setMarks([...committedMarksRef.current, ...shiftMarks(msg.replacements, offset)])
         onText?.(text, false)
       }
       ws.onclose = () => {
@@ -419,37 +394,12 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     waiter?.('')
   }, [stopCapture, closeSocket, clearTailTimer, setStateBoth])
 
-  /** Keep (#7978): puts the heard words back for one underlined change and
-   *  tells the server to leave that phrase alone for the rest of this
-   *  recording. `never` is only reported here; the caller saves it. */
-  const keepMark = useCallback((mark: VoiceMark, never = false) => {
-    const committed = committedRef.current
-    const same = (m: VoiceMark) => m.start === mark.start && m.end === mark.end
-    if (mark.end <= committed.length && committed.slice(mark.start, mark.end) === mark.to) {
-      const next = committed.slice(0, mark.start) + mark.from + committed.slice(mark.end)
-      const delta = mark.from.length - mark.to.length
-      committedRef.current = next
-      committedMarksRef.current = committedMarksRef.current
-        .filter(m => !same(m))
-        .map(m => (m.start >= mark.end ? { ...m, start: m.start + delta, end: m.end + delta } : m))
-      setTranscript(prev => (prev.startsWith(committed) ? next + prev.slice(committed.length) : next))
-      setMarks(committedMarksRef.current)
-    } else {
-      // In the live phrase: the server's next update already leaves it alone.
-      setMarks(prev => prev.filter(m => !same(m)))
-    }
-    const ws = wsRef.current
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ action: 'vocab_keep', text: mark.from, kind: mark.kind, never }))
-    }
-  }, [])
-
   const clearError = useCallback(() => {
     setError(null)
     if (stateRef.current === 'error') setStateBoth('idle')
   }, [setStateBoth])
 
-  return { state, error, level, liveText, transcript, marks, keepMark, start, stop, cancel, clearError }
+  return { state, error, level, liveText, transcript, start, stop, cancel, clearError }
 }
 
 function joinPhrases(base: string, text: string): string {

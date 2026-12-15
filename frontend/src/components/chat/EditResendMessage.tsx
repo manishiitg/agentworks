@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { PollingEvent } from '../../services/api-types'
 import { changedFileNames, fileChangesAfter, type RewindPreview } from '../../utils/editResend'
-import { VoiceWordPrompt, useActiveVoiceProject, useVoiceWordSuggestions } from '../../voice/VoiceWordPrompt'
 
 // Edit and resend (#3134, approved mockup "Edit and resend a message"): Edit
 // on a message the person sent opens it in place; Resend takes the chat back
@@ -44,14 +43,9 @@ export function EditMessageButton({ onEdit }: { onEdit: () => void }) {
   </>
 }
 
-export function EditResendEditor({ eventId, sequence, text, onClose, dictated = false }: { eventId: string; sequence: number; text: string; onClose: () => void; dictated?: boolean }) {
+export function EditResendEditor({ eventId, sequence, text, onClose }: { eventId: string; sequence: number; text: string; onClose: () => void }) {
   const actions = useContext(MessageEditContext)
   const [draft, setDraft] = useState(text)
-  // A dictated message (#7978): a spelling fixed here can be saved for next
-  // time, whether or not the person then resends.
-  const voiceProject = useActiveVoiceProject()
-  const [voiceFixClosed, setVoiceFixClosed] = useState(false)
-  const voiceFix = useVoiceWordSuggestions({ before: text, after: draft, workspace: voiceProject.workspace, source: 'sent_edit', active: dictated && !voiceFixClosed })
   const [revertFiles, setRevertFiles] = useState(false)
   const [preview, setPreview] = useState<RewindPreview | null>(null)
   const [refusal, setRefusal] = useState('')
@@ -106,7 +100,6 @@ export function EditResendEditor({ eventId, sequence, text, onClose, dictated = 
       onChange={event => setDraft(event.target.value)}
       onKeyDown={event => { if (event.key === 'Escape') onClose(); if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void send() }}
       className="min-h-[72px] w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-[length:calc(14px*var(--chat-scale,1))] text-foreground focus:border-foreground/40 focus:outline-none" />
-    {voiceFix && !voiceFixClosed && <div className="mt-2"><VoiceWordPrompt result={voiceFix} source="sent_edit" projectId={voiceProject.projectId} onClose={() => setVoiceFixClosed(true)} /></div>}
     {replies > 0 && <label className="mt-2 flex items-start gap-2 text-xs text-foreground">
       <input type="checkbox" checked={revertFiles} disabled={state === 'going'} onChange={event => setRevertFiles(event.target.checked)} className="mt-0.5" />
       <span>Also revert the file changes made after this message

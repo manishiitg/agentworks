@@ -5,9 +5,6 @@ export type VoiceStreamUrlOptions = {
   profileId?: string
   language?: string
   mode?: VoiceTranscriptMode
-  /** The open project ("Crew/<project>") whose Voice Vocabulary applies; the
-   *  server ignores it while the Voice Vocabulary alpha is off (#7978). */
-  workspace?: string
 }
 
 /** Builds the authenticated `/api/voice/stream` WebSocket URL with the user's
@@ -20,7 +17,6 @@ export function buildVoiceStreamUrl(options: VoiceStreamUrlOptions = {}): string
   if (options.profileId) params.set('profile_id', options.profileId)
   if (language && language !== 'auto') params.set('language', language)
   if (mode === 'clean' || mode === 'verbatim') params.set('mode', mode)
-  if (options.workspace) params.set('workspace', options.workspace)
   const token = getAuthToken()
   if (token) params.set('token', token)
   const httpBase = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '')

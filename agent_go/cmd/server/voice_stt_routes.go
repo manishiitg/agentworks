@@ -148,10 +148,6 @@ func (api *StreamingAPI) handleVoiceStream(w http.ResponseWriter, r *http.Reques
 	if !svc.Available() {
 		log.Printf("[VOICE] stream refused: this runtime has no native speech engine or helper")
 	}
-	// Voice Vocabulary (#7978): the person's and the open project's words.
-	if filter := voiceVocabFilterFor(r.Context(), currentUserID, r.URL.Query().Get("workspace")); filter != nil {
-		r = r.WithContext(voicestt.WithTextFilter(r.Context(), filter))
-	}
 	svc.ServeStream(api.voiceUpgraderFor(), w, r)
 }
 

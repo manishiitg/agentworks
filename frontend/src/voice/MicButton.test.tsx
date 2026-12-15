@@ -11,8 +11,6 @@ const fixture = vi.hoisted(() => ({
   fetch: vi.fn(),
   dictationState: 'idle' as 'idle' | 'starting' | 'listening' | 'finishing' | 'error',
   transcript: '',
-  marks: [] as Array<{ from: string; to: string; start: number; end: number; kind: 'listed' | 'sounds_like' }>,
-  keepMark: vi.fn(),
   start: vi.fn(async () => {}),
   stop: vi.fn(async () => 'spoken text'),
   cancel: vi.fn(),
@@ -31,8 +29,6 @@ vi.mock('../../shared/voice/useVoiceDictation', () => ({
     level: 0,
     liveText: fixture.transcript,
     transcript: fixture.transcript,
-    marks: fixture.marks,
-    keepMark: fixture.keepMark,
     start: fixture.start,
     stop: fixture.stop,
     cancel: fixture.cancel,
@@ -74,7 +70,6 @@ beforeEach(() => {
   localStorage.clear()
   fixture.dictationState = 'idle'
   fixture.transcript = ''
-  fixture.marks = []
   useChatDisplayStore.setState({
     showMicrophone: true,
     voiceShortcutTipDismissed: false,
@@ -103,7 +98,6 @@ afterEach(() => {
   fixture.stop.mockClear()
   fixture.cancel.mockClear()
   fixture.clearError.mockClear()
-  fixture.keepMark.mockClear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -627,29 +621,4 @@ it('keeps Hold ⌥ and Hold Space recording in hands-free mode when another wind
   expect(fixture.stop).not.toHaveBeenCalled()
   expect(onText).not.toHaveBeenCalled()
   expect(bannerHost.textContent).toContain('Enter or ⌥ to finish')
-})
-
-it('lets the person keep what they said for an underlined word, or never change it (#7978)', async () => {
-  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
-  useChatDisplayStore.setState({ voiceShortcutTipDismissed: true })
-  fixture.dictationState = 'listening'
-  fixture.transcript = 'ask Sorabh today'
-  fixture.marks = [{ from: 'sorab', to: 'Sorabh', start: 4, end: 10, kind: 'listed' }]
-  fixture.fetch.mockResolvedValue({ ok: true, json: async () => ({ keep: ['sorab'] }) })
-
-  await act(async () => {
-    root.render(<MicButton profileId="work" onText={() => {}} bannerHost={bannerHost} />)
-  })
-  const mark = bannerHost.querySelector('[data-testid="voice-vocab-mark"]') as HTMLButtonElement
-  expect(mark.textContent).toBe('Sorabh')
-  await act(async () => { mark.click() })
-  const actions = bannerHost.querySelector('[data-testid="voice-vocab-mark-actions"]')
-  expect(actions?.textContent).toContain('Heard “sorab”')
-  const never = Array.from(actions!.querySelectorAll('button')).find(b => b.textContent === 'Never change this')!
-  await act(async () => { never.click() })
-
-  expect(fixture.keepMark).toHaveBeenCalledWith(fixture.marks[0], true)
-  const save = fixture.fetch.mock.calls.find(([url, init]) => String(url).endsWith('/api/voice/vocabulary') && (init as RequestInit)?.method === 'POST')
-  expect(JSON.parse(String((save?.[1] as RequestInit).body))).toMatchObject({ op: 'keep', phrase: 'sorab' })
-  expect(bannerHost.querySelector('[data-testid="voice-vocab-mark-actions"]')).toBeNull()
 })

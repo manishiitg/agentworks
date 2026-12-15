@@ -664,9 +664,6 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/voice/unload", api.handleVoiceUnload).Methods("POST", "OPTIONS")
 	// Update nudge for the Mac app (#8071, behind the update_nudge feature flag).
 	apiRouter.HandleFunc("/update-nudge", api.handleUpdateNudge).Methods("GET", "OPTIONS")
-	// Voice Vocabulary (#7978, behind the voice_vocabulary feature flag, #8043).
-	apiRouter.HandleFunc("/voice/vocabulary", api.handleVoiceVocabulary).Methods("GET", "PUT", "POST", "OPTIONS")
-	apiRouter.HandleFunc("/voice/vocabulary/suggest", api.handleVoiceVocabularySuggest).Methods("POST", "OPTIONS")
 	// Load the engine at server startup, not on the first mic click: loading
 	// takes ~1-2s, and a user clicking before it finished used to sit looking
 	// at a silent button. Only when the model is already on disk, though — a
