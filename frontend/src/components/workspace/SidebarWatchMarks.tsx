@@ -1,6 +1,7 @@
 import { GitPullRequest, Hash } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { conditionTriggersApi, CONDITION_TRIGGERS_CHANGED_EVENT, type HeldReplyDraft } from '../../api/conditionTriggers'
+import { useProjectRefusalStop } from '../../hooks/useProjectRefusalStop'
 import { liveFeedForProject } from '../../services/liveFeed'
 import { activeWatchSourceLabel, indexActiveWatches, type ActiveWatchSource, type SessionActiveWatches } from '../../utils/slackWaits'
 
@@ -100,9 +101,17 @@ const EMPTY_INDEX = {
   byChatId: new Map<string, SessionActiveWatches>(),
 }
 
-/** One lightweight project-level read of active watches for the left menu, refreshed every minute while visible. */
+/**
+ * One lightweight project-level read of active watches for the left menu, refreshed every minute while visible.
+ * A project the server refuses (403: the person can no longer open it) is not asked again until its access or Team
+ * changes (useProjectRefusalStop); it was re-asked every minute per project before.
+ */
 export function useProjectActiveWatches(projectId: string) {
   const [index, setIndex] = useState(EMPTY_INDEX)
+  const loadRef = useRef(() => {})
+  const { stopped, noteRefusal } = useProjectRefusalStop(projectId, () => loadRef.current(), 'active_watches')
+  const noteRef = useRef(noteRefusal)
+  noteRef.current = noteRefusal
   useEffect(() => {
     setIndex(EMPTY_INDEX)
     if (!projectId) return
@@ -110,22 +119,25 @@ export function useProjectActiveWatches(projectId: string) {
     const load = () => {
       void conditionTriggersApi.list(projectId, 'work')
         .then(res => { if (live) setIndex(indexActiveWatches(res.triggers || [])) })
-        .catch(() => undefined)
+        .catch(err => { noteRef.current(err) })
     }
+    loadRef.current = load
+    const poll = () => { if (document.visibilityState !== 'hidden' && !stopped.current) load() }
     load()
-    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') load() }, 60_000)
+    const timer = window.setInterval(poll, 60_000)
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
       if (!detail?.projectId || detail.projectId === projectId) load()
     }
-    window.addEventListener('focus', load)
+    window.addEventListener('focus', poll)
     window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     return () => {
       live = false
+      loadRef.current = () => {}
       window.clearInterval(timer)
-      window.removeEventListener('focus', load)
+      window.removeEventListener('focus', poll)
       window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
     }
-  }, [projectId])
+  }, [projectId, stopped])
   return index
 }

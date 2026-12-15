@@ -9,6 +9,7 @@ vi.mock('../../services/api', async importOriginal => ({ ...(await importOrigina
 vi.mock('../../stores/useWorkflowManifestStore', () => ({ useWorkflowManifestStore: { getState: () => ({ refreshWorkflows: async () => undefined }) } }))
 vi.mock('../../utils/workspacePaneChat', () => ({ openWorkspacePaneChatWithDraft: draft }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => undefined }))
+vi.mock('../../hooks/useProjectRefusalStop', () => ({ useProjectRefusalStop: () => ({ stopped: { current: false }, noteRefusal: () => false }) }))
 // The opened workflow's own screen is covered by its own tests: here it only has to appear.
 vi.mock('./CrewExecutableEditor', () => ({ CrewExecutableEditor: ({ item }: { item: { id: string } }) => <div data-testid="editor">{item.id}</div> }))
 

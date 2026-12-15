@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
+import { useProjectRefusalStop } from '../../hooks/useProjectRefusalStop'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { teamRequest, type TeamTarget } from './teamApi'
 import type { TeamSetupList } from './TeamSetups'
@@ -14,6 +15,11 @@ export function useTeamSetupsList(target:TeamTarget|undefined,projectId:string,e
  const scope=JSON.stringify([captureChatIdentity(),projectId,target?.project,target?.connection,target?.sshConnection,target?.localProject,target?.folderId])
  const [state,setState]=useState<{scope:string;data?:TeamSetupList;version:number;error:string}>()
  const refresh=useRef(()=>{})
+ // A 403 (the person can't read this project's Team kit) stops the timer reads until the project's Team or access
+ // changes; it was re-asked every 12-15 s before (team health 15 Dec).
+ const {stopped,noteRefusal}=useProjectRefusalStop(projectId,()=>refresh.current(),'team_setups')
+ const noteRef=useRef(noteRefusal)
+ noteRef.current=noteRefusal
  useEffect(()=>{
   if(!target||!enabled)return
   const group = listeners.get(scope) ?? new Map<(result: Result) => void, () => void>()
@@ -27,7 +33,8 @@ export function useTeamSetupsList(target:TeamTarget|undefined,projectId:string,e
    let result: Result
    try {
     result = { data: await teamRequest<TeamSetupList>(target, '/checklists'), error: '' }
-   } catch {
+   } catch (e) {
+    noteRef.current(e)
     result = { error: 'Could not load the Team kit. Try again.' }
    } finally { reading = false }
    if (group.has(receive) && isChatIdentityCurrent(identity)) group.forEach((_, notify) => notify(result))
@@ -45,6 +52,6 @@ export function useTeamSetupsList(target:TeamTarget|undefined,projectId:string,e
    else if (first) group.values().next().value?.()
   }
  },[scope,enabled,target?.project,target?.connection])
- useLiveRefetch(()=>refresh.current(),{kinds:['crew_panel'],project:projectId,scopeKey:scope,enabled:enabled&&!!target,fallbackMs:15000,safetyMs:60000,minIntervalMs:3000})
+ useLiveRefetch(()=>{ if(!stopped.current) refresh.current() },{kinds:['crew_panel'],project:projectId,scopeKey:scope,enabled:enabled&&!!target,fallbackMs:15000,safetyMs:60000,minIntervalMs:3000})
  return state?.scope===scope&&enabled?state:{data:undefined,version:0,error:''}
 }
