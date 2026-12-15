@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
-import { AgentInTeamMark, agentTeamShareFromRow, describeAgentShare } from './AgentInTeamMark'
+import { AgentInTeamMark, agentTeamShareFromRow } from './AgentInTeamMark'
 import { AgentHeaderLine, type CrewAgentRow } from './AgentCard'
 
 vi.mock('../../products/work/ShareCrew', () => ({
@@ -13,18 +13,14 @@ vi.mock('../../products/work/ShareCrew', () => ({
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-describe('AgentInTeamMark and describeAgentShare', () => {
+describe('AgentInTeamMark', () => {
   // #8197 (owner, 15 Dec 10:03): Private shows nothing; Pair and Share are separate marks.
   it('marks only agents that are paired or that the Team can ask', async () => {
-    expect(describeAgentShare(undefined)).toBeNull()
-    expect(describeAgentShare({ inTeam: false })).toBeNull()
-    expect(agentTeamShareFromRow({ mine: true, in_team: false })).toBeUndefined()
-    expect(agentTeamShareFromRow({ mine: true, audience: 'only_me' })).toBeUndefined()
-    expect(agentTeamShareFromRow({ mine: true, audience: 'only_me', shared: true })).toEqual({ inTeam: true, audience: 'only_me', shared: true, people: [] })
-    expect(agentTeamShareFromRow({ mine: true, audience: 'chosen', people: [{ name: 'Ben' }] })).toEqual({ inTeam: true, audience: 'chosen', shared: false, people: ['Ben'] })
-    expect(describeAgentShare({ inTeam: true, audience: 'chosen' })?.headerLabel).toBe('Paired')
-    expect(describeAgentShare({ inTeam: true, audience: 'only_me', shared: true })?.headerLabel).toBe('Team can ask')
-    expect(describeAgentShare({ inTeam: true, audience: 'whole_team', shared: true })?.tooltip).toBe('Paired with the whole Team · The Team can ask it')
+    const privateRow = { mine: true, in_team: true, audience: 'only_me' }
+    expect(agentTeamShareFromRow(privateRow)).toBeUndefined()
+    expect(agentTeamShareFromRow({ mine: false, audience: 'whole_team', shared: true })).toBeUndefined()
+    const askOnly = agentTeamShareFromRow({ mine: true, audience: 'only_me', shared: true })
+    expect(askOnly).toMatchObject({ paired: false, shared: true })
 
     const host = document.createElement('div')
     const root = createRoot(host)
@@ -32,7 +28,7 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       await act(async () => root.render(<AgentInTeamMark />))
       expect(host.innerHTML).toBe('')
 
-      await act(async () => root.render(<AgentInTeamMark share={{ inTeam: true, shared: true }} />))
+      await act(async () => root.render(<AgentInTeamMark share={askOnly} />))
       expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('The Team can ask it')
     } finally {
       await act(async () => root.unmount())
@@ -55,17 +51,17 @@ describe('AgentHeaderLine agent access', () => {
     const rename = vi.fn(async () => {})
     const setSidebarHidden = vi.fn()
     const onRemove = vi.fn()
+    const askOnly = agentTeamShareFromRow({ mine: true, shared: true })
     const sharedRow: CrewAgentRow = {
       tabId: 't2',
       name: 'Design',
       isDefault: false,
-      inTeam: true,
-      teamShare: { inTeam: true },
+      teamShare: askOnly,
       actions: { forkTo, fork, rename, setSidebarHidden },
       info: {
         name: 'Design',
         sharing: { projectId: 'crew', agentKey: 'design' },
-        teamShare: { inTeam: true },
+        teamShare: askOnly,
         onRemove,
       },
     }

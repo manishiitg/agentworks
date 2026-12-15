@@ -151,8 +151,8 @@ it('selects no app agent row while a native chat is shown, and an app row click 
 it('shows sharing marks only on shared agents and leaves private agents clean', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  f.extra = Array.from({ length: 5 }, (_, index) => ({
-  tabId: `shared-${index}`, name: `Shared agent ${index}`, inTeam: true,
-  teamShare: { inTeam: true },
+  tabId: `shared-${index}`, name: `Shared agent ${index}`,
+  teamShare: { paired: false, shared: true, tooltip: 'The Team can ask it' },
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))

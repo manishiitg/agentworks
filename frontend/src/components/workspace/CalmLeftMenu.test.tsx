@@ -2,6 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
 import { AgentRowLine } from './SidebarAgentRowLine'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { sidebarExpansionKey, useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
@@ -57,7 +58,7 @@ describe('Calm left menu (#4797)', () => {
     await act(async () => root.render(
       <AgentRowLine
         name="chat & coding agents"
-        inTeam={{ on: true, share: { inTeam: true, shared: true } }}
+        teamShare={agentTeamShareFromRow({ mine: true, shared: true })}
         setup={{ reach: 'team' as const, starts_on_own: true, automations: [{ tab: 'main', kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
         lastAt={recentIso}
         provider="claude-code"
@@ -128,11 +129,11 @@ describe('Calm left menu (#4797)', () => {
     expect(nestedRow.getAttribute('title')).toContain('Worker for Parent')
   })
 
-  it('the pair icon and the share icon are separate; Private shows none even with the old in-team flag (#8197, owner 15 Dec 10:03)', () => {
+  it('the pair icon and the share icon are separate; Private shows none (#8197, owner 15 Dec 10:03)', () => {
     act(() => root.render(<>
-      <AgentRowLine name="Paired helper" inTeam={{ on: true, share: { inTeam: true, audience: 'chosen', people: ['Ben', 'Priya'] } }} state={null} onClick={() => {}} />
-      <AgentRowLine name="Both helper" inTeam={{ on: true, share: { inTeam: true, audience: 'whole_team', shared: true } }} state={null} onClick={() => {}} />
-      <AgentRowLine name="Private helper" inTeam={{ on: true }} state={null} onClick={() => {}} />
+      <AgentRowLine name="Paired helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'chosen', people: ['Ben', 'Priya'] })} state={null} onClick={() => {}} />
+      <AgentRowLine name="Both helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'whole_team', shared: true })} state={null} onClick={() => {}} />
+      <AgentRowLine name="Private helper" state={null} onClick={() => {}} />
     </>))
     const [paired, both, solo] = [...host.querySelectorAll('button[role="listitem"]')]
     expect(paired.querySelector('[aria-label="Paired with Ben, Priya"]')).not.toBeNull()

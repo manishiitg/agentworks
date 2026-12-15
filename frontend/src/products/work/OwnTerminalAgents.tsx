@@ -1,5 +1,5 @@
 import { AgentMark } from '../../components/chat/AgentIcon'
-import { AgentInTeamMark, agentTeamShareFromRow, describeAgentShare } from '../../components/chat/AgentInTeamMark'
+import { AgentInTeamMark, agentTeamShareFromRow } from '../../components/chat/AgentInTeamMark'
 import { useEffect, useRef, useState } from 'react'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { crewTerminalTarget, isSteadyTeamRefusal, teamRequest, teamUpdateMatchesProject, type TeamTarget } from './teamApi'
@@ -97,16 +97,17 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   // needs-you mark, or the people icon when shared. App, place, state and sharing are in the row's hover text.
   const renderAgent = (item: OwnTerminalAgent) => {
     const mark = item.activity === 'Working' ? 'running' : item.activity === 'Waiting for you' ? 'waiting' : null
+    const teamShare = agentTeamShareFromRow({ mine: true, audience: item.audience, shared: item.shared })
     const title = [
       `${item.name} · ${item.provider_name}${item.app === 'desktop' ? ' desktop app' : ''} chat on this Mac`,
       item.activity || 'Status unavailable',
       item.presence === 'Terminal closed' ? 'Terminal closed' : '',
-      describeAgentShare(agentTeamShareFromRow({ mine: true, audience: item.audience, shared: item.shared }))?.tooltip || '',
+      teamShare?.tooltip || '',
     ].filter(Boolean).join(' · ')
     return <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={mark || 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={title} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group relative ${sidebarAgentRowClass} gap-2 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
       <CodingCliIcon provider={item.provider} label={item.app === 'desktop' ? `${item.provider_name} desktop app` : item.provider_name} />
       <span className="min-w-0 flex-1 truncate">{item.name}</span>
-      {mark ? <AgentMark state={mark} dot /> : <AgentInTeamMark share={agentTeamShareFromRow({ mine: true, audience: item.audience, shared: item.shared })} connection={connection} />}
+      {mark ? <AgentMark state={mark} dot /> : <AgentInTeamMark share={teamShare} />}
     </button>
   }
   return <div className={nested ? '' : sidebarAgentListClass} role="group" aria-label="Your terminal agents">

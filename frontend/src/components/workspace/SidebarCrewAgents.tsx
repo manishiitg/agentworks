@@ -69,12 +69,10 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   // A shared server agent is a normal agent (owner, 13 Dec): your own stays in your list with the Team mark; a
   // teammate's read-only row gives way to its shared row, which lets you chat with it.
   // Its icons still come only from the server's own Pair/Share state (teamShare), never from being listed here (#8197).
-  const markShared = <T extends { key?: string; inTeam?: boolean }>(agent: T): T =>
-    agent.key && sharedKeys?.has(agent.key) ? { ...agent, inTeam: true } : agent
   const rawAgents = (loaded ? loaded.agents : (crew.projectId === projectId ? crew.agents : []))
-    .filter(agent => !agent.ownerId || !agent.key || !sharedKeys?.has(agent.key)).map(markShared)
+    .filter(agent => !agent.ownerId || !agent.key || !sharedKeys?.has(agent.key))
   const closedSource = (loaded ? loaded.closed : (crew.projectId === projectId ? (crew.closed || []) : []))
-    .filter(agent => !agent.owner || !sharedKeys?.has(agent.key)).map(markShared)
+    .filter(agent => !agent.owner || !sharedKeys?.has(agent.key))
   const activeTab = useChatStore(useShallow(state => {
     if (!isSelectedProject || !state.activeTabId) {
       return { tabId: null as string | null, projectId: undefined as string | undefined, key: undefined as string | undefined, sessionId: undefined as string | undefined }
@@ -179,10 +177,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const setup = teamState ? agentSetupForTab(teamState, agent.key || '', agent.isDefault, !agent.ownerId) : undefined
     const teamActivity = teamRow?.activity === 'running' || teamRow?.activity === 'waiting' ? teamRow.activity : undefined
     const activity = agent.activity ?? teamActivity
-    const inTeam = agent.inTeam !== undefined || agent.teamShare !== undefined ? agent.inTeam : (share ? true : undefined)
     const teamShare = agent.teamShare ?? share
     const info = agent.info ?? (setup ? { name: agent.name, setup } : undefined)
-    return { ...agent, activity, inTeam, teamShare, info }
+    return { ...agent, activity, teamShare, info }
   })
   const ownAgents = agents.filter(agent => !agent.ownerId)
   // A teammate's agent with no tab open here still shows in its group, as in a project that is not open:
@@ -583,7 +580,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         }
       }
     }
-    return <AgentRow key={agent.tabId} projectId={projectId} connection={connectionId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} pendingDrafts={pendingDraftsFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
+    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} pendingDrafts={pendingDraftsFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
       dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn(''); setTopDrop(null) }}
       draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={clearDrag}
       topDropSlot={topDropSlot}
@@ -915,7 +912,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   function closedRow(agent: CrewClosedAgent) {
     const peer = agent.owner ? teamAgentFor(team?.agents, agent.key) : undefined
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} connection={connectionId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} teamShare={agent.owner ? undefined : agent.teamShare} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }
