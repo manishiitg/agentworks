@@ -158,7 +158,7 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 		item := map[string]any{}
 		// No nested chat inventories, tools, transcripts or runtime metadata. A
 		// focused status request supplies details without repeating the inventory.
-		for _, field := range []string{"id", "target", "agent_id", "agent_name", "kind", "name", "label", "owner", "owner_id", "team_name", "team_project_id", "crew_name", "group", "parent", "worker", "presence", "delivery_mode", "online", "hidden", "activity", "activity_source", "activity_reason", "last_active_label", "current_task", "yours", "published", "can_read_chat"} {
+		for _, field := range []string{"id", "target", "agent_id", "agent_name", "kind", "name", "label", "owner", "owner_id", "team_name", "team_project_id", "crew_name", "group", "parent", "worker", "presence", "delivery_mode", "online", "hidden", "activity", "activity_source", "activity_reason", "last_active_label", "current_task", "yours", "published", "can_read_chat", "can_message"} {
 			if value, ok := row[field]; ok {
 				switch v := value.(type) {
 				case string:

@@ -381,3 +381,31 @@ func TestMentionPickerFooterAndSearchMissHints(t *testing.T) {
 		t.Fatalf("expected non-owner search_hint for delta-crew with can_link=false and empty workspace_path, got %+v", searchRespB.MentionPicker.SearchHint)
 	}
 }
+
+// # lists only agents the viewer can message (#8179): a teammate's Team agent is
+// read only and stays out, a Shared agent stays in, and each person row names
+// every Team that person shares with the viewer.
+func TestMentionPickerListsOnlySharedAgentsAndPersonTeams(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	claims := &UserClaims{UserID: fixtureUserA}
+	dir := map[string]interface{}{
+		"agents": []map[string]interface{}{
+			{"id": "agent:b/shared", "target": "agent:b/shared", "name": "shared-helper", "kind": "team_agent", "crew_id": fixtureCrewID, "owner_id": fixtureUserB},
+			{"id": "agent:b/teamonly", "target": "agent:b/teamonly", "name": "team-only", "kind": "team_agent", "crew_id": fixtureCrewID, "owner_id": fixtureUserB, "can_message": false},
+		},
+		"team_people": []map[string]interface{}{
+			{"user_id": fixtureUserB, "name": "Bea", "team_project_id": fixtureCrewID, "team_name": "Storefront Team"},
+			{"user_id": fixtureUserB, "name": "Bea", "team_project_id": "other-crew", "team_name": "Backend Team"},
+		},
+	}
+	mp := buildMentionPickerPayload(f.Ctx(fixtureUserA), claims, f.API, fixtureCrewID, "", "", "", dir)
+	if len(mp.TeamAgents) != 1 || mp.TeamAgents[0].Name != "shared-helper" {
+		t.Fatalf("expected only the Shared agent in # team agents, got %+v", mp.TeamAgents)
+	}
+	if len(mp.TeamMembers) != 1 || mp.TeamMembers[0].SharedAgents != 1 {
+		t.Fatalf("expected Bea with 1 shared agent, got %+v", mp.TeamMembers)
+	}
+	if got := mp.TeamMembers[0].Teams; len(got) != 2 || got[0] != "Storefront Team" || got[1] != "Backend Team" {
+		t.Fatalf("expected Bea's shared Teams, got %v", got)
+	}
+}
