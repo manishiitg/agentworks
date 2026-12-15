@@ -467,7 +467,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				}
 				return jsonOut(map[string]interface{}{"chats": describe(project)})
 			}},
-		{"set_my_agent_identity", "Set this agent's own name and purpose (either alone keeps the other). The purpose is " + agentLineGuide + ". When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). Every new chat is private. When its person asks: pair it with chosen people or the whole Team (pair, people) so they read and type in this chat, and/or let the Team ask it (share=true) so teammates and their agents can ask it questions without seeing the chat (when_others_ask sets limits). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
+		{"set_my_agent_identity", "Set this agent's own name and purpose (either alone keeps the other). The purpose is " + agentLineGuide + ". When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). Every new chat is private. When its person asks: pair it with chosen people or the whole Team (pair, people) so they read and type in this chat, and/or let the Team ask it (share=true) so teammates and their agents can ask it questions without seeing the chat (when_others_ask sets limits, when_asks per-person lines, questions_only limits others to the questions on its card). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
 			"type": "object", "properties": map[string]interface{}{
 				"name":             map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes},
 				"examples":         agentPurposeExamplesSchema(),
@@ -478,6 +478,8 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"features":         map[string]interface{}{"type": "string", "maxLength": 200, "description": "Team card: features this agent owns, separated by commas. Only with its person's approval."},
 				"responsibilities": map[string]interface{}{"type": "string", "maxLength": 320, "description": "Team card: what this agent takes care of. Only with its person's approval."},
 				"when_others_ask":  map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. Optional. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
+				"when_asks":        map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes}, "description": "Per-person lines (\"When <person> asks\"): {\"<name>\": \"what this agent may do when they ask\"}, added to that person's asks only; \"\" removes one. Only when the person asks."},
+				"questions_only":   map[string]interface{}{"type": "boolean", "description": "Only these questions: true lets other people and their agents send this agent only a question from its card (examples). Its own person and pairs are unaffected. Only when the person asks."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "This agent's own standing instructions (several lines; \"\" clears them). Added to this agent's prompt only, after the platform, project and Team rules. Save the person's words; only when this agent's own person asks, from their own chat."},
 			}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -514,7 +516,19 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if v, ok := args["responsibilities"].(string); ok {
 					responsibilities = &v
 				}
-				setRule := ruleText != nil || features != nil || responsibilities != nil
+				var whenAsks map[string]string
+				if raw, ok := args["when_asks"].(map[string]interface{}); ok {
+					whenAsks = map[string]string{}
+					for who, line := range raw {
+						text, _ := line.(string)
+						whenAsks[who] = text
+					}
+				}
+				var questionsOnly *bool
+				if value, ok := args["questions_only"].(bool); ok {
+					questionsOnly = &value
+				}
+				setRule := ruleText != nil || features != nil || responsibilities != nil || whenAsks != nil || questionsOnly != nil
 				instructions, setInstructions := args["instructions"].(string)
 				if name == nil && purpose == nil && !examplesPresent && !setTeam && !setRule && !setInstructions {
 					return "", fmt.Errorf("pass a name, a purpose, instructions, share or when_others_ask")
@@ -568,7 +582,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				out := map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples}
 				if setRule || setTeam {
 					// One Team change carries the purpose, the limits and the share, so a share in the same call sees both.
-					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, Pair: pair, Share: share, People: people, FromChat: true}
+					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, WhenAsks: whenAsks, QuestionsOnly: questionsOnly, Pair: pair, Share: share, People: people, FromChat: true}
 					if current := strings.TrimSpace(identity.Purpose); current != "" {
 						change.Purpose = &current
 					}
@@ -586,6 +600,12 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 					if pair != nil {
 						out["pair"] = *pair
+					}
+					if questionsOnly != nil {
+						out["questions_only"] = *questionsOnly
+					}
+					if whenAsks != nil {
+						out["when_asks_saved"] = len(whenAsks)
 					}
 					if share != nil {
 						out["share"] = *share

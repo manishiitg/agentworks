@@ -42,10 +42,16 @@ function CardLine({ label, value, placeholder, onSave, busy }: { label: string; 
 
 /** The card of an agent the Team can ask (approved mockup "Sharing an agent", #8197): the server writes it from the
  *  chat's work in one side call, it is live at once, and every line is edited in place. Redo drafts it again. */
-function SharedCard({ lines, drafting, note, onMac, busy, redo, edit, continueOnline }: {
+function SharedCard({ lines, drafting, note, onMac, busy, redo, edit, continueOnline, questionsOnly, whenAsks, people, rules }: {
   lines: AgentCard; drafting: boolean; note: string; onMac: boolean; busy: boolean; redo: () => void
   edit: (change: { purpose?: string; questions?: string[]; when_others_ask?: string }) => void; continueOnline?: () => void
+  questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]; people: { user_id: string; name: string }[]
+  rules: (body: { questions_only?: boolean; when_asks?: Record<string, string> }) => void
 }) {
+  // Per-person lines and Only these questions (owner, 15 Dec 09:53–09:54): saved on the agent's Team record; the server
+  // adds a person's line to their asks and refuses others' free text when Only these questions is on.
+  const [adding, setAdding] = useState('')
+  const unlisted = people.filter(person => !whenAsks.some(line => line.user_id === person.user_id))
   // Where it answers from (owner, 15 Dec 00:12): This Mac is ready now; Online starts the existing Continue online move.
   // Agents already online (bots, Always-on) skip the question.
   const [where, setWhere] = useState<'mac' | 'online'>('mac')
@@ -70,7 +76,24 @@ function SharedCard({ lines, drafting, note, onMac, busy, redo, edit, continueOn
           onBlur={event => { if (event.target.value.trim() !== question.trim()) saveQuestion(index, event.target.value) }}
           onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur() }}
           className="mt-0.5 w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />)}
+        <button type="button" role="switch" aria-checked={questionsOnly} aria-label="Only these questions" disabled={busy} onClick={() => rules({ questions_only: !questionsOnly })}
+          className="mt-1.5 flex w-full items-center gap-2 text-left disabled:opacity-50">
+          <span aria-hidden="true" className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${questionsOnly ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
+            <span className={`h-3 w-3 rounded-full bg-background shadow transition-transform ${questionsOnly ? 'translate-x-3' : ''}`} />
+          </span>
+          <span><span className="font-medium text-foreground">Only these questions</span> <span className="text-muted-foreground">· others can send only these. Use ___ for a value they fill in.</span></span>
+        </button>
         <CardLine label="When others ask" value={lines.when_others_ask} placeholder="e.g. Read and draft only; no code changes" busy={busy} onSave={value => edit({ when_others_ask: value })} />
+        {whenAsks.map(line => <CardLine key={line.user_id} label={`When ${line.name} asks`} value={line.line} placeholder="Empty removes this line" busy={busy} onSave={value => rules({ when_asks: { [line.user_id]: value } })} />)}
+        {adding ? <CardLine label={`When ${people.find(person => person.user_id === adding)?.name || 'they'} ask${people.find(person => person.user_id === adding) ? 's' : ''}`} value="" placeholder="What it may do when they ask" busy={busy}
+          onSave={value => { if (value) rules({ when_asks: { [adding]: value } }); setAdding('') }} />
+          : unlisted.length > 0 && <label className="mt-1.5 flex items-center gap-1.5 text-muted-foreground">
+            <span>+ A line for one person</span>
+            <select aria-label="Add a line for one person" value="" disabled={busy} onChange={event => setAdding(event.target.value)} className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs text-foreground">
+              <option value="">Choose…</option>
+              {unlisted.map(person => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
+            </select>
+          </label>}
         <div className="mt-2 flex items-center justify-between">
           {!note && <span className="text-success">✓ Live now</span>}
           <button type="button" disabled={busy} onClick={redo} className="ml-auto rounded-md border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-50">Redo</button>
@@ -342,6 +365,7 @@ export function TeamBox({ state, agent, projectId, tabId, sessionId, continueOnl
               </span>
             </button>
             {(sharedNow || drafting) && <SharedCard lines={shownLines} drafting={drafting} note={cardNote} onMac={agent.place === 'mac' && !agent.online_project} busy={busy} redo={() => void draft()} edit={change => void edit(change)}
+              questionsOnly={Boolean(agent.questions_only)} whenAsks={agent.when_asks || []} people={teammates.map(person => ({ user_id: person.user_id, name: person.name }))} rules={body => void save(body)}
               continueOnline={continueOnline ? () => { setOpen(false); continueOnline() } : undefined} />}
           </section>
         </>}

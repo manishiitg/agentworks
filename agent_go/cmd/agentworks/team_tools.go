@@ -39,7 +39,7 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 			}
 			payload := map[string]any{"project": project}
 			if action == "team_sync" {
-				for _, key := range []string{"team_action", "need", "button", "helper", "pair", "share", "people", "when_others_ask", "purpose"} {
+				for _, key := range []string{"team_action", "need", "button", "helper", "pair", "share", "people", "when_others_ask", "purpose", "when_asks", "questions_only"} {
 					if value, ok := args[key]; ok {
 						payload[key] = value
 					}
@@ -77,9 +77,9 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 		}
 		agentworksclient.AddPluginAction(s, mcp.NewTool(operation, mcp.WithDescription(description), mcp.WithString("project", mcp.Description("The project's name as the person said it; empty for the project whose folder this chat runs in. Never a filesystem path."))), handler("crew_"+operation))
 	}
-	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions). agent_rule changes this chat's own Team settings when the person asks (a chat with no purpose also saves its own purpose once, unasked): pair = who works in this chat with the person (only_me, the default; chosen with people = user IDs; or whole_team; they read and type in it), share = true lets the whole Team and their agents ask it questions without seeing the chat (off by default), purpose (shown on its card) and when_others_ask (optional limits). Only this chat, never another agent."),
+	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions). agent_rule changes this chat's own Team settings when the person asks (a chat with no purpose also saves its own purpose once, unasked): pair = who works in this chat with the person (only_me, the default; chosen with people = user IDs; or whole_team; they read and type in it), share = true lets the whole Team and their agents ask it questions without seeing the chat (off by default), purpose (shown on its card), when_others_ask (optional limits), when_asks (optional per-person lines) and questions_only (others may send only a question from its card). Only this chat, never another agent."),
 		mcp.WithString("project", mcp.Required()), mcp.WithString("team_action", mcp.Required(), mcp.Enum("work_brief", "work_answer", "agent_rule")), mcp.WithString("need"), mcp.WithString("button"), mcp.WithString("helper"),
-		mcp.WithString("pair", mcp.Enum("only_me", "chosen", "whole_team")), mcp.WithBoolean("share"), mcp.WithArray("people", mcp.WithStringItems()), mcp.WithString("purpose"), mcp.WithString("when_others_ask")), handler("team_sync"))
+		mcp.WithString("pair", mcp.Enum("only_me", "chosen", "whole_team")), mcp.WithBoolean("share"), mcp.WithArray("people", mcp.WithStringItems()), mcp.WithString("purpose"), mcp.WithString("when_others_ask"), mcp.WithObject("when_asks", mcp.Description("Per-person lines: {\"<name>\": \"what this agent may do when they ask\"}; \"\" removes one.")), mcp.WithBoolean("questions_only", mcp.Description("Only these questions: others may send only a question from this agent's card."))), handler("team_sync"))
 }
 
 func init() {

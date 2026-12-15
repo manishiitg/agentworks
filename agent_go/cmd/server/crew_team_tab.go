@@ -476,6 +476,10 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.Features, row.Responsibilities = rule.Features, rule.Responsibilities
 			row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", mine
 			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
+			row.QuestionsOnly = rule.QuestionsOnly
+			if mine {
+				row.WhenAsks = crewTeamWhenAsksView(t, rule)
+			}
 			pairNow := time.Now().UTC()
 			if mine {
 				if hasReg && registered.Kind != "terminal" {
@@ -715,7 +719,8 @@ func crewTeamSoloAgents(ctx context.Context, t crewTeam, setups crewTabSetupSour
 		rule := t.agentRule(t.OwnerID, crewTeamRuleKey(ctx, t, t.OwnerID, a.ChatKey))
 		row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Fixed: "Only you", OwnerID: t.OwnerID, OwnerName: name, Mine: true, Place: apicontract.SidebarProjectLocation(a.Place), Tab: a.Tab,
 			Uses: []crewTeamAgentUse{}, Features: rule.Features, Responsibilities: rule.Responsibilities, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
-			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true}
+			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true,
+			WhenAsks: crewTeamWhenAsksView(t, rule), QuestionsOnly: rule.QuestionsOnly}
 		row.Setup = setups.setup(t, a, t.OwnerID, t.OwnerID, false)
 		out = append(out, row)
 	}

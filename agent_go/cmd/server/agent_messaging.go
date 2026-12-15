@@ -527,6 +527,11 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 			return nil, err
 		}
 	}
+	// Only these questions (#8197): another person's message to a Team agent with the switch on must be a listed question.
+	if err := crewTeamQuestionsOnlyAdmits(userID, target, message); err != nil {
+		stage = "questions_only"
+		return nil, err
+	}
 	// Target visibility is account-based. Keep a shared sender's stable Team ID
 	// when available; other own chats retain their normal reply endpoint.
 	if inboxID == "" && target.TeamAgentID != "" && caller.Stamp.Type == triggerCallerCrew && caller.Stamp.ID == target.CrewID && caller.Chat != nil {
