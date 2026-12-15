@@ -148,6 +148,25 @@ func TestCrewOwnerTabsShareViewsKeepControlAndDeliverMessages(t *testing.T) {
 			if err := store.writeMainChatPointer(ctx, binding.ManifestPath, record.ConversationKey, record.SessionID); err != nil {
 				t.Fatal(err)
 			}
+		} else {
+			// #8389: non-default cards must carry the saved questions through
+			// the actual side-chat response consumed by Mac sync.
+			store := defaultProductConversationRegistryStore()
+			path := productConversationRegistryPath(person)
+			doc, err := store.loadDocument(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := productConversationRegistryEntryKey("work", record.ConversationKey)
+			if doc.Agents == nil {
+				doc.Agents = map[string]ProductAgentIdentity{}
+			}
+			identity := doc.Agents[key]
+			identity.Examples = []string{"What is ready?", "What changed?", "What needs review?"}
+			doc.Agents[key] = identity
+			if err := store.writeDocument(ctx, path, doc); err != nil {
+				t.Fatal(err)
+			}
 		}
 		sessions[person] = record
 	}
@@ -192,6 +211,9 @@ func TestCrewOwnerTabsShareViewsKeepControlAndDeliverMessages(t *testing.T) {
 			rows[row.TabOwnerID] = row
 		}
 		own, ownListed := rows[person]
+		if person == "other" && (len(own.Examples) != 3 || own.Examples[1] != "What changed?") {
+			t.Fatalf("non-default card lost saved questions: count=%d", len(own.Examples))
+		}
 		if rec.Code != 200 || len(rows) != len(listed) || rows[peer].ConversationKey != sessions[peer].ConversationKey || rows[peer].CanWrite || (ownListed && !own.CanWrite) || ownListed != (person != "owner") {
 			t.Fatalf("%s views: %d %s", person, rec.Code, rec.Body.String())
 		}

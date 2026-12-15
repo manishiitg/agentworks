@@ -209,8 +209,18 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		}
 		defaultChat := record.IsDefaultAgent || record.ConversationKey == crewOwnerDefaultChatKey(projectID, tab.OwnerID)
 		ownMain := tab.OwnerID == userID && defaultChat
+		// The Mac builds the shared card from these rows. Keep its fields in
+		// one place: the former side-tab branch silently dropped examples (#8389).
+		row := AgentProfileSideChat{
+			ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID,
+			TabOwnerID: tab.OwnerID, CanWrite: tab.OwnerID == userID,
+			Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples,
+			Pinned: !tab.Identity.Unpinned, Position: tab.Identity.Position,
+			HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != "",
+		}
 		if ownMain && main == nil && r.URL.Query().Get("with_default") == "1" {
-			main = &AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: defaultAgentName(tab.Identity.Name, tab.Identity.GeneratedName), Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples, TabOwnerID: tab.OwnerID, CanWrite: true, Pinned: !tab.Identity.Unpinned, Position: tab.Identity.Position, IsDefaultAgent: true, HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
+			main = &row
+			main.Name, main.IsDefaultAgent = defaultAgentName(tab.Identity.Name, tab.Identity.GeneratedName), true
 			main.TeamNewInTeam = joinDefault(record)
 			if runtime, err := effectiveProfileChatModel(slot.profile, slot.binding, record, tab.Identity); err == nil {
 				main.Provider, main.ModelID = runtime.Provider, runtime.ModelID
@@ -230,7 +240,11 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		if otherDefault {
 			name = defaultAgentName(tab.Identity.Name, tab.Identity.GeneratedName)
 		}
-		row := AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: name, Position: tab.Identity.Position, Pinned: !tab.Identity.Unpinned, TabOwnerID: tab.OwnerID, TabOwnerName: crewOwnerDisplayName(tab.OwnerID), CanWrite: tab.OwnerID == userID, Purpose: tab.Identity.Purpose, ForkedFrom: tab.Identity.ForkedFrom, Worker: tab.Identity.workerOn(), HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
+		row.Name, row.TabOwnerName = name, crewOwnerDisplayName(tab.OwnerID)
+		row.ForkedFrom, row.Worker = tab.Identity.ForkedFrom, tab.Identity.workerOn()
+		if row.CanWrite && len(row.Examples) > 0 {
+			logOnChange("side_card|"+userID+"|"+record.ConversationKey, "[SIDE_CHATS] event=card_examples project=%s tab=%s count=%d", projectID, id, len(row.Examples))
+		}
 		if strings.HasPrefix(id, "rc-") || (api.rcManager != nil && api.rcManager.isExternalTab(record.ConversationKey)) {
 			row.Source = rcSourceClaudeCode
 		}
