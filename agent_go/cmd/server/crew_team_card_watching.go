@@ -15,11 +15,10 @@ import (
 // The Team card's coverage line (#8433, Smart Watchers): a shared agent's card says which public Slack channels its
 // ongoing watches cover ("Watching #releases · Draft & ask"), so teammates don't set up the same watch twice. Only a
 // public channel's name is shown; private channels, group DMs and DMs are left out, and nothing about the maker's
-// Slack sign-in or messages is. The Team tab is polled, so it only reads what is cached here: the maker's watches are
-// read again at most once a minute and a channel's name and privacy once an hour, in the background.
+// Slack sign-in or messages is. Each Team response reads the saved watches once per project and maker.
+// Only channel metadata needs a background refresh: the Team tab never waits on Slack.
 
 const (
-	crewTeamWatchTTL        = time.Minute
 	crewTeamWatchChannelTTL = time.Hour
 	crewTeamWatchRetryTTL   = 10 * time.Minute
 )
@@ -28,10 +27,9 @@ type crewTeamCardWatch struct {
 	watcher, chatKey, channel, conn, mode string
 }
 
-type crewTeamCardWatchSet struct {
-	at      time.Time
-	watches []crewTeamCardWatch
-}
+// Scoped to a single Team response. Schedule writes already invalidate the
+// workspace hot document; a second TTL here would keep paused watches visible.
+type crewTeamCardWatches map[struct{ project, maker string }][]crewTeamCardWatch
 
 type crewTeamWatchChannel struct {
 	at     time.Time
@@ -41,34 +39,33 @@ type crewTeamWatchChannel struct {
 }
 
 var (
-	crewTeamCardWatchSets     sync.Map // project|maker -> crewTeamCardWatchSet
-	crewTeamCardWatchLoading  sync.Map // project|maker -> struct{}
 	crewTeamWatchChannels     sync.Map // conn|channel -> crewTeamWatchChannel
 	crewTeamWatchChannelsBusy sync.Map // conn|channel -> struct{}
-	// crewTeamWatchLoad and crewTeamWatchChannelInfo are the two reads behind the cache; tests replace them.
+	// crewTeamWatchLoad and crewTeamWatchChannelInfo are replaced in tests.
 	crewTeamWatchLoad        = crewTeamLoadCardWatches
 	crewTeamWatchChannelInfo = crewTeamLoadWatchChannel
 )
 
-// crewTeamCardWatching is the agent's coverage lines from the cache. A missing or stale cache starts a background
-// read and shows what is known, so a poll never waits on Slack or the watcher store.
-func crewTeamCardWatching(project, maker, chatKey string) []string {
-	project, maker, chatKey = strings.TrimSpace(project), strings.TrimSpace(maker), strings.TrimSpace(chatKey)
-	if project == "" || maker == "" || chatKey == "" || !featureflags.On("smart_watchers") {
+func (watches crewTeamCardWatches) forRow(ctx context.Context, t crewTeam, row crewTeamTabAgent) []string {
+	registered, ok := t.Agents[row.ID]
+	if !ok || !(row.InTeam || row.Shared) || row.Place == "mac" || !featureflags.On("smart_watchers") {
 		return nil
 	}
-	key := project + "|" + maker
-	cached, ok := crewTeamCardWatchSets.Load(key)
-	set, _ := cached.(crewTeamCardWatchSet)
-	if !ok || time.Since(set.at) > crewTeamWatchTTL {
-		crewTeamRefreshInBackground(&crewTeamCardWatchLoading, key, func() {
-			watches := crewTeamWatchLoad(project, maker)
-			crewTeamCardWatchSets.Store(key, crewTeamCardWatchSet{at: time.Now(), watches: watches})
-		})
+	project := strings.TrimSpace(crewTeamRowProject(t, registered.OwnerID))
+	maker := strings.TrimSpace(crewTeamRowRunsAs(registered.OwnerID))
+	chatKey := strings.TrimSpace(registered.ChatKey)
+	if project == "" || maker == "" || chatKey == "" {
+		return nil
+	}
+	key := struct{ project, maker string }{project, maker}
+	list, loaded := watches[key]
+	if !loaded {
+		list = crewTeamWatchLoad(ctx, project, maker)
+		watches[key] = list
 	}
 	var lines []string
 	hidden, pending := 0, 0
-	for _, w := range set.watches {
+	for _, w := range list {
 		if strings.TrimPrefix(w.chatKey, crewProfileID+"/") != strings.TrimPrefix(chatKey, crewProfileID+"/") {
 			continue
 		}
@@ -103,12 +100,12 @@ func crewTeamWatchModeWord(mode string) string {
 
 // crewTeamLoadCardWatches reads the maker's active ongoing Slack channel watches in the project: on, ongoing, a whole
 // channel (not one thread). A paused or removed watch is not listed.
-func crewTeamLoadCardWatches(project, maker string) []crewTeamCardWatch {
+func crewTeamLoadCardWatches(ctx context.Context, project, maker string) []crewTeamCardWatch {
 	api := runningServerAPI
 	if api == nil || api.projectActions == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	states, err := api.projectActions.loadState(ctx, maker)
 	if err != nil {
@@ -137,16 +134,6 @@ func crewTeamCardWatchesIn(project string, jobs []productScheduleJob) []crewTeam
 	return out
 }
 
-// crewTeamRowWatching is a Team tab row's coverage lines: only a shared agent (in the Team, or the Team may ask it)
-// shows them, and an agent on a Mac keeps its watches there.
-func crewTeamRowWatching(t crewTeam, row crewTeamTabAgent) []string {
-	registered, ok := t.Agents[row.ID]
-	if !ok || !(row.InTeam || row.Shared) || row.Place == "mac" {
-		return nil
-	}
-	return crewTeamCardWatching(crewTeamRowProject(t, registered.OwnerID), crewTeamRowRunsAs(registered.OwnerID), registered.ChatKey)
-}
-
 // crewTeamWatchChannelFor is a watched channel's name and whether it is public, from the cache; known is false until
 // the first read finishes. A DM or a person is never public and needs no read.
 func crewTeamWatchChannelFor(maker, conn, channel string) (crewTeamWatchChannel, bool) {
@@ -161,14 +148,19 @@ func crewTeamWatchChannelFor(maker, conn, channel string) (crewTeamWatchChannel,
 		ttl = crewTeamWatchRetryTTL
 	}
 	if !ok || time.Since(info.at) > ttl {
-		crewTeamRefreshInBackground(&crewTeamWatchChannelsBusy, key, func() {
-			next := crewTeamWatchChannelInfo(maker, conn, channel)
+		if _, busy := crewTeamWatchChannelsBusy.LoadOrStore(key, struct{}{}); busy {
+			return info, ok
+		}
+		lookup := crewTeamWatchChannelInfo
+		go func() {
+			defer crewTeamWatchChannelsBusy.Delete(key)
+			next := lookup(maker, conn, channel)
 			next.at = time.Now()
 			if !next.public {
 				logOnChange("smart_watcher_channel|"+key, "[SMART_WATCHER] event=card_channel channel=%s maker=%s outcome=hidden reason=%s", channel, maker, next.reason)
 			}
 			crewTeamWatchChannels.Store(key, next)
-		})
+		}()
 	}
 	return info, ok
 }
@@ -201,15 +193,4 @@ func crewTeamLoadWatchChannel(maker, conn, channel string) crewTeamWatchChannel 
 		return crewTeamWatchChannel{reason: "no_name"}
 	}
 	return crewTeamWatchChannel{name: ch.Name, public: true}
-}
-
-// crewTeamRefreshInBackground runs read once per key at a time.
-func crewTeamRefreshInBackground(busy *sync.Map, key string, read func()) {
-	if _, running := busy.LoadOrStore(key, struct{}{}); running {
-		return
-	}
-	go func() {
-		defer busy.Delete(key)
-		read()
-	}()
 }
