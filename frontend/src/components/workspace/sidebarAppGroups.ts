@@ -6,6 +6,8 @@ export type AppUse = {
   agents: { id: string; name: string }[]; workflows: string[]; tables: number
   /** Set once the app was moved online: the online project, the app's ID there and its link. */
   online?: { project: string; dashboard: string; url?: string }
+  /** Move online is offered: the project's Team is on (owner, 15 Dec). */
+  can_move?: boolean
 }
 export type AppGroup = AppUse & { title: string }
 

@@ -53,6 +53,9 @@ func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 	if got := apps["orders"]; len(got.Workflows) != 2 || got.Tables != 2 || len(got.Agents) != 0 {
 		t.Fatalf("orders uses = %+v", got)
 	}
+	if apps["orders"].CanMove {
+		t.Fatal("a project without a Team offered Move online")
+	}
 	if got := apps["orders"].Online; got == nil || got.Dashboard != "app-orders" || got.Project != "online-shop" {
 		t.Fatalf("orders online = %+v", got)
 	}
@@ -66,5 +69,25 @@ func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 	t.Setenv(featureflags.RingEnv, "")
 	if apps := call("owner", 200); len(apps) != 0 {
 		t.Fatalf("with app_groups off a customer install shows no groups: %+v", apps)
+	}
+}
+
+// Owner, 15 Dec: Move online always has somewhere to go. With no Team project that takes apps from this person, the
+// picker offers a new online project instead of refusing; with app_groups off the old refusal stays.
+func TestMoveOnlineOffersNewProjectWhenNoTeamProjectTakesApps(t *testing.T) {
+	var view appTeamDestinations
+	view.Team.On = true
+	view.Unavailable = 1
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	var out appPublishResult
+	if err := view.resolve("mac", "", "Server", &out, nil); err != nil || len(out.Projects) != 0 || out.Unavailable != 1 {
+		t.Fatalf("resolve = %v, projects=%d unavailable=%d", err, len(out.Projects), out.Unavailable)
+	}
+	if err := view.resolve("mac", "picked", "Server", &appPublishResult{}, nil); err == nil {
+		t.Fatal("a pick outside the Team's projects was accepted")
+	}
+	t.Setenv(featureflags.RingEnv, "")
+	if err := view.resolve("mac", "", "Server", &appPublishResult{}, nil); err == nil {
+		t.Fatal("with app_groups off, no usable project should still refuse")
 	}
 }

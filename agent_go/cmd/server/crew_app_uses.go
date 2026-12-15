@@ -19,6 +19,8 @@ type crewAppUse struct {
 	Workflows []string       `json:"workflows"`
 	Tables    int            `json:"tables"`
 	Online    *crewAppOnline `json:"online,omitempty"`
+	// CanMove: Move online is offered (the project's Team is on). Without a Team the app has nowhere online to go.
+	CanMove bool `json:"can_move"`
 }
 
 // crewAppOnline is where a moved app now lives: the online project, the app's ID there and its link. The left menu
@@ -100,13 +102,14 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 	}
 	apps := map[string]crewAppUse{}
 	var agentNames map[string]string
+	canMove := len(ids) > 0 && IsLocalMode() && api.appMoveAllowed(r.Context(), projectID)
 	for _, id := range ids {
 		links, _, e := readAppLinks(projectID, id)
 		if e != nil {
 			logOnChange("app_uses_unreadable:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s reason=links_unreadable", projectID, id)
 			continue
 		}
-		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables), Online: readAppOnline(projectID, id)}
+		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables), Online: readAppOnline(projectID, id), CanMove: canMove}
 		if len(links.Agents) > 0 && agentNames == nil {
 			agentNames = map[string]string{}
 			choices, e := appAgents(r.Context(), caller, dashboardTarget{Root: root, Kind: "crew", ID: projectID})
