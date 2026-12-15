@@ -98,7 +98,7 @@ type AgentRowProps = {
   agent: CrewAgentRow
   workerFor?: string
   status: string
-  pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view'
+  pairJoin?: 'live' | 'joined' | 'offline' | 'view'
   teamProvider?: string
   watches?: SessionActiveWatches
   pendingDrafts?: SessionPendingDrafts

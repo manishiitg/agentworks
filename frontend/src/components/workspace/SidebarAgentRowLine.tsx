@@ -13,7 +13,7 @@ import { minutesUntil } from '../chat/WorkerForwardLine'
 
 /** Shared/paired mark for a teammate's chat in the left menu (#6037, #7540): a people icon in Pairing green while live,
  * or a calm eye icon for view-only shared chats. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
-function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view'; active: boolean }) {
+function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'view'; active: boolean }) {
   if (pairJoin === 'view') {
     const label = `${name}’s shared chat (view only)`
     const tone = active ? 'text-primary' : 'text-muted-foreground/80 group-hover:text-foreground/80'
@@ -78,7 +78,7 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   placeLabel?: string
   status?: string
   /** Teammate Chat together joinability (#4952, #6031), view-only shared chat (#7540), or owner's own live Pair session (#5968). */
-  pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view'
+  pairJoin?: 'live' | 'joined' | 'offline' | 'view'
   /** Active Slack/Gmail/Google/GitHub watches on this chat (#5723): shown at rest while live. */
   watches?: SessionActiveWatches
   /** When it was last active; left out while it shows a mark or status. */
@@ -101,11 +101,11 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
   const ago = shortAgo(lastAt)
   // The agent of an app keeps its row here, with a small mark naming the app (#8041, owner-approved mockup).
   const app = useSidebarAppGroups(store => appOfAgentAnywhere(store.apps, projectId, agentId))
-  // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest, while Team sharing mark (except during live
-  // pairing so there is at most one people icon), schedule clock, coding CLI icon and last-active age reveal inline on
-  // hover/focus alongside the full row tooltip.
+  // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest; schedule clock, coding CLI icon and last-active
+  // age reveal inline on hover/focus alongside the full row tooltip. A shared agent keeps its one people icon visible
+  // (#8197, owner 09:28: sharing is pairing, so it replaces the paired-chat icon).
   const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined)) : null
-  const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
+  const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)
   const draftLine = pendingDraftCount > 0
@@ -148,14 +148,13 @@ export function AgentRowLine({ agentId, projectId, connection, name, continuedFr
     <span className="flex-1" />
     {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); worker status lives in the tooltip and header (owner, 8 Dec). */}
     {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
-    {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success/60 transition-colors group-hover:text-success/80"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     {forwardAt && state !== 'running' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
     {pendingDraftCount > 0 && <span data-testid="sidebar-pending-draft" title={draftLine} aria-label={draftLine} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">{pendingDraftCount > 1 ? `${pendingDraftCount} drafts` : 'Draft'}</span>}
     {nextPick && pendingDraftCount === 0 && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
-    {/* Team sharing mark (skipped while Pairing shows its people icon), schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
-    {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} connection={connection} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
+    {/* One shared icon on your shared agents; schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
+    {inTeam && !person && <AgentInTeamMark on={inTeam.on} share={inTeam.share} connection={connection} className="inline-flex h-3.5 w-3.5 justify-center" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}

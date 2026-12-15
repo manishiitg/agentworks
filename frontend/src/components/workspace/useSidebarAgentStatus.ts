@@ -26,7 +26,7 @@ export function useSidebarAgentState(projectId: string, agent: CrewAgentRow): Ag
   return null
 }
 
-export function useSidebarAgentStatus(projectId: string, agent: CrewAgentRow, status: string, teamProvider?: string, pendingDrafts?: SessionPendingDrafts, pairJoin?: 'live' | 'joined' | 'offline' | 'hosting' | 'view') {
+export function useSidebarAgentStatus(projectId: string, agent: CrewAgentRow, status: string, teamProvider?: string, pendingDrafts?: SessionPendingDrafts, pairJoin?: 'live' | 'joined' | 'offline' | 'view') {
   const baseState = useSidebarAgentState(projectId, agent)
   const state: AgentMenuState = pendingDrafts && pendingDrafts.count > 0 ? 'waiting' : baseState
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
