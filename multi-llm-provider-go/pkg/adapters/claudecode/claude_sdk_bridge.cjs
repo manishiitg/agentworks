@@ -469,6 +469,12 @@ function claudeAIOutbound(event) {
   for (const [key, value] of Object.entries(event)) if (!key.startsWith('sdk_')) out[key] = value;
   return out;
 }
+// The text of a user message's content (a string or text blocks) and how many images it carries.
+function claudeAIMessageText(content) {
+  if (typeof content === 'string') return { text: content, images: 0 };
+  const blocks = Array.isArray(content) ? content : [];
+  return { text: blocks.filter(block => block?.type === 'text').map(block => block.text || '').join('\n'), images: blocks.filter(block => block?.type === 'image').length };
+}
 function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} }) {
   const spawnHelper = deps.spawn || spawn, readToken = deps.readToken || (() => readClaudeAILoginToken(env)), bunPath = deps.bun ?? findBun(sdkEntry, env);
   const log = (event, fields = {}) => emitLog({ event, ...fields });
@@ -479,6 +485,9 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
   if (!bunPath) return off('no_bun');
   const handlers = { permission: () => {}, interrupt: () => {}, inbound: () => {} };
   const pendingAsks = new Set();
+  // A message typed on claude.ai comes back as this chat's prompt; claude.ai already shows it, so its echo is not
+  // written again.
+  const typedThere = [];
   let child, started = false, stopped = false, lastState = '';
   const write = value => { if (child && !stopped && child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n'); };
   const start = async ({ title, metadata }) => {
@@ -500,7 +509,10 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
       else if (message.type === 'inbound') {
         log('inbound', { kind: message.kind, ...(message.source ? { source: message.source } : {}) });
         if (message.kind === 'interrupt') handlers.interrupt(message.source);
-        else handlers.inbound(message);
+        else {
+          if (message.kind === 'message') { const { text } = claudeAIMessageText(message.message?.content); if (text) { typedThere.push(text); if (typedThere.length > 20) typedThere.shift(); } }
+          handlers.inbound(message);
+        }
       }
       else if (message.type === 'stopped') { stopped = true; log('closed', { reason: message.reason, ...(message.sign_in ? { sign_in: true } : {}) }); }
     });
@@ -510,7 +522,15 @@ function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, deps = {} 
   return {
     start,
     on(name, handler) { handlers[name] = handler; },
-    message(event) { const out = claudeAIOutbound(event); if (out) write({ type: 'write', message: out }); },
+    message(event) {
+      const out = claudeAIOutbound(event);
+      if (!out) return;
+      if (out.type === 'user' && !out.parent_tool_use_id && typedThere.length) {
+        const index = typedThere.indexOf(claudeAIMessageText(out.message?.content).text);
+        if (index >= 0) { typedThere.splice(index, 1); return; }
+      }
+      write({ type: 'write', message: out });
+    },
     state(state) { if (state !== lastState) { lastState = state; write({ type: 'state', state }); } },
     result() { write({ type: 'result' }); },
     ask(requestId, toolName, input, toolUseId) { pendingAsks.add(requestId); write({ type: 'permission', request_id: requestId, tool_name: toolName, input, tool_use_id: toolUseId }); },
@@ -703,6 +723,16 @@ async function main() {
       answer(claudeAIPermissionResult(response, askInputs.get(id)));
       emit({ type: 'sdk_permission_cancel', request_id: id });
       emit({ type: 'sdk_link', link: { event: 'approval_answered', by: 'claude_ai' } });
+    });
+    // A message typed on claude.ai goes to the host, which handles it like one typed in the app (a new turn, or a
+    // steer while one runs). A task stopped from claude.ai's task list stops like one stopped from the chat.
+    link.on('inbound', message => {
+      if (message.kind === 'message') {
+        const { text, images } = claudeAIMessageText(message.message?.content);
+        if (text.trim()) emit({ type: 'sdk_link_inbound', link: { kind: 'message', text, images } });
+      } else if (message.kind === 'stop_task') {
+        if (run && ownRunning().includes(message.task_id)) run.stopTask(message.task_id).catch(() => {});
+      }
     });
     // Stop on claude.ai is the chat's Stop: the running turn ends the same way.
     link.on('interrupt', () => {
@@ -1042,7 +1072,7 @@ async function main() {
     }
   } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(); }
 }
-module.exports = { createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
+module.exports = { claudeAIMessageText, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
 if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.

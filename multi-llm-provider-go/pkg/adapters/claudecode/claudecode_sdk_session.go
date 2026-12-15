@@ -828,6 +828,8 @@ func (s *claudeSDKSession) handleKeptLine(line string) bool {
 		emitClaudeTaskOutput(s.owner, ev.TaskOutput)
 	case "sdk_link":
 		s.logf("%s", claudeAILinkLogLine(s.owner, ev.Link))
+	case "sdk_link_inbound":
+		emitClaudeAILinkInbound(s.owner, ev.Link)
 	case "sdk_elicitation":
 		s.logf("[SDK_BACKGROUND] cancelled form request between turns session=%s", s.owner)
 		_ = s.input.write(map[string]any{"type": "permission", "id": ev.RequestID, "response": map[string]any{"action": "cancel"}})

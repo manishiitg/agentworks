@@ -946,3 +946,23 @@ test('#8241 claude.ai link helper: close codes and refused credentials', async (
   assert.equal(credentialsRefusal({ terminal: true, reason: 'request_rejected', status: 404, sessionNotBridge: true }).forget, true);
   assert.equal(credentialsRefusal(null).retry, true);
 });
+
+test('#8241 claude.ai link: a message typed on claude.ai reaches the host once and its echo is not written back', async () => {
+  const { createClaudeAILink } = require('./claude_sdk_bridge.cjs');
+  const { PassThrough } = require('node:stream');
+  const { EventEmitter } = require('node:events');
+  const sent = [], inbound = [];
+  const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+  helper.stdin.on('data', chunk => String(chunk).split('\n').filter(Boolean).forEach(line => sent.push(JSON.parse(line))));
+  const link = createClaudeAILink({ statePath: '/state.json', sdkEntry: '/p/sdk.mjs', env: {}, cwd: '/w', emitLog: () => {},
+    deps: { bun: '/bun', spawn: () => helper, readToken: async () => 'login-token' } });
+  link.on('inbound', message => inbound.push(message));
+  await link.start({ title: 'Test' });
+  helper.stdout.write(JSON.stringify({ type: 'inbound', kind: 'message', message: { role: 'user', content: [{ type: 'text', text: 'from the phone' }] } }) + '\n');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(inbound.length, 1);
+  link.message({ type: 'user', message: { role: 'user', content: 'from the phone' } }); // the chat's prompt, replayed
+  link.message({ type: 'user', message: { role: 'user', content: 'typed in AgentWorks' } });
+  const writes = sent.filter(message => message.type === 'write').map(message => message.message.message.content);
+  assert.deepEqual(writes, ['typed in AgentWorks']);
+});

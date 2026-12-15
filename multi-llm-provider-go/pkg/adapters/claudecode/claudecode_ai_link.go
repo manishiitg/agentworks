@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // claudeAILinkHelper is the claude.ai link helper (#8241), written beside the bridge for each launch and run under Bun.
@@ -45,4 +46,39 @@ func claudeAILinkValue(value string) string {
 		value = value[:80]
 	}
 	return value
+}
+
+// ClaudeAILinkInbound is input the person gave on claude.ai or in the Claude app for this chat (#8241). The host
+// handles it on the chat's own paths: a message is a message typed in the chat.
+type ClaudeAILinkInbound struct {
+	Owner  string
+	Kind   string
+	Text   string
+	Images int
+}
+
+var claudeAILinkInboundListener atomic.Pointer[func(ClaudeAILinkInbound)]
+
+// SetClaudeAILinkInboundListener receives claude.ai input for linked chats.
+func SetClaudeAILinkInboundListener(listener func(ClaudeAILinkInbound)) {
+	if listener == nil {
+		claudeAILinkInboundListener.Store(nil)
+		return
+	}
+	claudeAILinkInboundListener.Store(&listener)
+}
+
+func emitClaudeAILinkInbound(owner string, link map[string]any) {
+	if strings.TrimSpace(owner) == "" || link == nil {
+		return
+	}
+	in := ClaudeAILinkInbound{Owner: owner}
+	in.Kind, _ = link["kind"].(string)
+	in.Text, _ = link["text"].(string)
+	if images, ok := link["images"].(float64); ok {
+		in.Images = int(images)
+	}
+	if listener := claudeAILinkInboundListener.Load(); listener != nil {
+		go (*listener)(in)
+	}
 }

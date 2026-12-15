@@ -921,6 +921,8 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 				if c.logger != nil {
 					c.logger.Infof("%s", claudeAILinkLogLine(owner, ev.Link))
 				}
+			case "sdk_link_inbound":
+				emitClaudeAILinkInbound(owner, ev.Link)
 			case "sdk_scheduled_wake":
 				if sess != nil {
 					sess.setScheduledWake(claudeSDKScheduledWakeTime(ev.ScheduledFor))
@@ -1474,7 +1476,7 @@ func claudeUnshownEvent(ev claudeStreamEvent) string {
 	switch ev.Type {
 	case "stream_event", "assistant", "user", "result", "rate_limit_event",
 		"sdk_permission", "sdk_elicitation", "sdk_permission_cancel", "sdk_control_result", "sdk_background", "sdk_helper", "sdk_turn_settings",
-		"sdk_scheduled_wake", "sdk_steer_background", "sdk_task_output", "sdk_link":
+		"sdk_scheduled_wake", "sdk_steer_background", "sdk_task_output", "sdk_link", "sdk_link_inbound":
 		return ""
 	case "system":
 		switch ev.Subtype {
