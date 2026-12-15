@@ -366,17 +366,26 @@ func (api *StreamingAPI) switchChatAccountAndContinue(ctx context.Context, owner
 		req.ProjectID, _, _ = strings.Cut(strings.TrimSpace(tab.Record.ConversationKey), ":")
 	}
 	req.Engine = strings.TrimSpace(req.Engine)
+	req.ModelID = strings.TrimSpace(req.ModelID)
+	req.ReasoningEffort = strings.TrimSpace(req.ReasoningEffort)
 	req.ConnectionID = strings.TrimSpace(req.ConnectionID)
 	if req.ProjectID == "" || req.Engine == "" {
 		return http.StatusBadRequest, "Choose the account to switch to.", ""
+	}
+	// Preserve the chat's existing reasoning effort when switching accounts on the same provider
+	// without an explicit override (#8272).
+	if req.ReasoningEffort == "" {
+		if current, ok := api.chatNextModel(owner, tab); ok && strings.TrimSpace(current.ReasoningEffort) != "" && (strings.EqualFold(req.Engine, current.Engine) || sameChatProvider(req.Engine, current.Provider)) {
+			req.ReasoningEffort = strings.TrimSpace(current.ReasoningEffort)
+		}
 	}
 	r := (&http.Request{}).WithContext(ctx)
 	status, body := scheduleHandler(r, api.handleAgentProfileChatModels, http.MethodPost, "/api/agent-profiles/"+tab.ProfileID+"/chat-models", map[string]string{"id": tab.ProfileID}, nil, map[string]string{
 		"project_id":       req.ProjectID,
 		"conversation_key": tab.Record.ConversationKey,
 		"engine":           req.Engine,
-		"model_id":         strings.TrimSpace(req.ModelID),
-		"reasoning_effort": strings.TrimSpace(req.ReasoningEffort),
+		"model_id":         req.ModelID,
+		"reasoning_effort": req.ReasoningEffort,
 		"connection_id":    req.ConnectionID,
 	})
 	capacity := req.Reason == capacityFallbackReason
@@ -431,7 +440,7 @@ func (api *StreamingAPI) switchChatAccountAndContinue(ctx context.Context, owner
 	chatUsageSubjects.Unlock()
 
 	label := firstNonEmptyTrimmed(req.Label, req.Engine)
-	log.Printf("[USAGE_LIMIT_RECOVERY] session=%s owner=%s engine=%s connection=%s action=switched_and_continued", sessionID, owner, req.Engine, req.ConnectionID)
+	log.Printf("[USAGE_LIMIT_RECOVERY] session=%s owner=%s engine=%s model=%s effort=%s connection=%s action=switched_and_continued", sessionID, owner, req.Engine, req.ModelID, req.ReasoningEffort, req.ConnectionID)
 	if capacity {
 		log.Printf("[CAPACITY_HANDOFF] event=chosen session=%s user=%s provider=%s account=%s model=%s reason=model_capacity", sessionID, owner, req.Engine, req.ConnectionID, req.ModelID)
 	}
