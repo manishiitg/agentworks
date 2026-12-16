@@ -43,24 +43,4 @@ export function linkedWorkflowIds(apps: Record<string, AppGroup> | undefined): s
   return [...ids].sort().join('\n')
 }
 
-/** The app an agent row belongs to: its conversation key is `<project>:chat:<tab>`, and apps link the tab. */
-export function appOfAgent(apps: Record<string, AppGroup> | undefined, projectId: string | undefined, agentKey: string | undefined): string | undefined {
-  if (!apps || !projectId || !agentKey) return undefined
-  const prefix = `${projectId}:chat:`
-  if (!agentKey.startsWith(prefix)) return undefined
-  const tab = agentKey.slice(prefix.length)
-  return Object.values(apps).find(app => app.agents.some(agent => agent.id === tab))?.title
-}
 
-/** appOfAgent across every connection's copy of this project (an agent row does not know its connection). */
-export function appOfAgentAnywhere(all: Record<string, Record<string, AppGroup>>, projectId: string | undefined, agentKey: string | undefined): string | undefined {
-  if (!projectId || !agentKey) return undefined
-  for (const [key, apps] of Object.entries(all)) {
-    let project = ''
-    try { project = (JSON.parse(key) as string[])[1] ?? '' } catch { continue }
-    if (project !== projectId) continue
-    const title = appOfAgent(apps, projectId, agentKey)
-    if (title) return title
-  }
-  return undefined
-}
