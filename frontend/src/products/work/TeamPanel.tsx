@@ -195,6 +195,8 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   ?listed.map(person=>({id:person.user_id,label:person.you?person.name+' (you)':person.name,item:people.find(item=>item.user_id===person.user_id&&item.note!=='invited'),person:person as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined}))
   :teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item:item as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined})))
  const projectGroups=onlineProjects.map(project=>({id:project.id,label:onlineProjects.length>1?'Always-on agents · '+project.name:'Always-on agents',item:undefined as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project}))
+ // #8487: Ask does not grant history. A readable paired chat can live only in the sidebar.
+ const readablePeople=new Set(rows.filter(row=>row.chat_readable&&!row.worker).map(row=>row.person_id))
  const withAgents=(group:typeof personGroups[number])=>{
   // #8329: the left menu already lists invited chats. Keep the agent here if it also accepts Team asks.
   const members=agents.filter(row=>{
@@ -204,7 +206,9 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   })
   // What they did today and when come from the server (#8102); no line is "Quiet today".
   const at=group.item?.today_at
-  return {...group,members,day:group.item?.today||'',at,when:at?formatChatClock(at):'',invited:Boolean(group.person?.invited)}
+  const invited=Boolean(group.person?.invited)
+  const catchUp=group.item&&!invited&&readablePeople.has(group.id)?onCatchUp:undefined
+  return {...group,members,day:group.item?.today||'',at,when:at?formatChatClock(at):'',invited,catchUp}
  }
  // Teammates only (owner, 22:53: "Hide myself from the list"): your own agents are in your left menu.
  const everyone=personGroups.filter(g=>!g.item?.you&&!g.person?.you).map(withAgents)
@@ -221,11 +225,15 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  if(selected&&!visiblePeople.includes(selected))visiblePeople[limit-1]=selected
  const groups=[...visiblePeople,...projectGroups.map(withAgents)]
  const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
+ const catchUpIDs=shown.filter(g=>g.catchUp).map(g=>g.id).sort().join(',')
+ useEffect(()=>{
+  console.info('[CREW_TEAM] event=people_catch_up_shown',{scope,people:catchUpIDs})
+ },[scope,catchUpIDs])
  const visibleIDs=shown.find(group=>group.id===selectedPerson)?.members.map(row=>row.id).sort().join(',')
  useEffect(()=>{
   if(visibleIDs!==undefined) console.info('[CREW_TEAM] event=people_agents_shown',{person:selectedPerson,agents:visibleIDs})
  },[selectedPerson,visibleIDs])
- const groupRow=({id,label,item,person,project,members,when,invited}:typeof shown[number])=>{
+ const groupRow=({id,label,item,person,project,members,when,invited,catchUp}:typeof shown[number])=>{
    const open=selectedPerson===id
    const face=item||person
    // Second line (owner, 15 Dec): only the company Team(s) they are here through, e.g. "Sector 8"; empty when they
@@ -233,7 +241,6 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    const teams=tagged?(person?.via_teams||[]).join(', '):''
    const sub=invited?'Invited, not joined yet':project?project.line:teams
    const time=invited?'':when
-   const catchUp=item&&!invited&&onCatchUp
    return <div key={id} className="border-b border-border/60 pb-1">
     <div className="relative flex min-w-0 items-center gap-0.5">
     <button type="button" data-testid={TID.TEAM_MEMBER} data-id={id} aria-expanded={open}
@@ -256,7 +263,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
     </div>
     {open&&<div className="ml-5 space-y-1">
      {members.map(compactAgent)}
-     {!members.length&&!invited&&<p className="px-1.5 text-muted-foreground">{project?'No agents here yet.':'Nothing shared with you yet.'}</p>}
+     {!members.length&&!invited&&!catchUp&&<p className="px-1.5 text-muted-foreground">{project?'No agents here yet.':'Nothing shared with you yet.'}</p>}
      {/* What the row click doesn't do (role, remove, locked files, your photo) sits here, not in a second ••• button. */}
      {person&&list?.menu(person)}
     </div>}
