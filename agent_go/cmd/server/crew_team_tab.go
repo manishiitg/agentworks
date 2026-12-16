@@ -541,7 +541,9 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	}
 	out.Sync = crewTeamTabSyncFor(t, viewer)
 	out.Trackers = crewTeamTrackers(t, time.Now())
-	if offers, ferr := listCrewAgentForks(t.ProjectID, viewer, time.Now().UTC()); ferr == nil && len(offers) > 0 {
+	// The tab already read the Team record; listing pending copies with it saves a second team.json decode per tab
+	// read (the steady GET /tab decoded it twice, #8178).
+	if offers, ferr := listCrewAgentForksOf(t, viewer, time.Now().UTC()); ferr == nil && len(offers) > 0 {
 		out.PendingForks = make([]apicontract.TeamPendingFork, 0, len(offers))
 		for _, offer := range offers {
 			out.PendingForks = append(out.PendingForks, apicontract.TeamPendingFork{
