@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
@@ -350,7 +349,6 @@ func (c *conditionService) writeProjectTasks(ctx context.Context, base productSc
 		return err
 	}
 	if pid := strings.TrimSpace(base.ProjectID); pid != "" {
-		livefeed.Default.PublishProject(livefeed.NeedsYou, pid)
 		publishCrewPanelChanged(pid)
 	}
 	return nil
@@ -529,10 +527,6 @@ func (s *ProjectActionDispatcher) teamAgentCLI(ctx context.Context, project stri
 // projectTasksRow is the side panel's one Tasks row, or false when the
 // project has no task list yet.
 func (c *conditionService) projectTasksRow(ctx context.Context, viewer, project string) (crewPanelRow, bool, error) {
-	return c.projectTasksRowWithConvs(ctx, viewer, project, nil)
-}
-
-func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer, project string, sharedConvs map[string]agentConversation) (crewPanelRow, bool, error) {
 	base, err := c.projectTasksBase(ctx, viewer, project)
 	if err != nil {
 		return crewPanelRow{}, false, err
@@ -548,7 +542,7 @@ func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer,
 		Detail:               "No tasks yet",
 		crewPanelActivityRow: crewPanelActivityRow{Steps: list.steps(), Rules: list.Rules},
 	}
-	tasks := conditionFeedTaskIndexWithConvs(ctx, viewer, sharedConvs)
+	tasks := conditionFeedTaskIndex(ctx, viewer)
 	tasks.cli = c.s.teamAgentCLI(ctx, project)
 	c.settleProjectTaskAsksSaved(ctx, base, &list, tasks)
 	open, done := 0, 0
