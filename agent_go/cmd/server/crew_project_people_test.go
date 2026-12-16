@@ -183,6 +183,29 @@ func TestCompanyTeamMembersWorkInItsProjectsWhileInTheTeam(t *testing.T) {
 	if !bobRow || !inProject("bob") || !crewIsProjectUser(root, "bob") || crewServerProjectBuilder(project, "bob") {
 		t.Fatalf("a Team member is not a Member via the Team: rows=%+v", view.People)
 	}
+	// #8491: keep the Team intact, but give its promoted member one project role.
+	if _, err := defaultProjectOwners().AddCoOwner("work", "teams-12345678", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	promoted, _ := crewServerPeopleView(project, "owner")
+	count := 0
+	for _, row := range promoted.People {
+		if row.UserID == "bob" {
+			count++
+			if row.Role != crewPeopleRoleCoOwner || row.ViaTeam != "" || len(row.ViaTeams) != 0 {
+				t.Fatalf("dual role: %+v", row)
+			}
+		}
+	}
+	if count != 1 || crewIsProjectUser(root, "bob") || !crewServerProjectBuilder(project, "bob") {
+		t.Fatalf("want one co-owner, got %+v", promoted.People)
+	}
+	if _, err := defaultProjectOwners().RemoveCoOwner("work", "teams-12345678", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if !crewIsProjectUser(root, "bob") {
+		t.Fatal("Team membership was lost with the project role")
+	}
 	// Organization › Teams lists the projects a Team works on; the server says whether this viewer may open each.
 	worksOn := func(viewer string) []companyTeamProjectView {
 		t.Helper()

@@ -91,8 +91,39 @@ func crewOwnerChatPeopleForWithTeamSet(caller, workspace string, teamSet *crewCa
 	return people
 }
 
-// crewChatReadAdmitted reports whether viewer may read owner's Crew chat in project under #8197 (private by default;
-// readable only when registered and paired with Whole Team or Chosen people containing viewer, and viewer is in scope).
+// Listing/reading an online project chat is not authority to address its agent.
+// Keep action lookups (including AgentBridge, seat grants and automation) on
+// their existing Pair checks. Only explicit view paths use the co-owner rule.
+type crewTabScope uint8
+
+const (
+	crewAgentTabs crewTabScope = iota
+	crewViewTabs
+)
+
+// #8491: use the current project roles, not a saved Pair or a rewritten
+// audience. Both people must build this exact online project. A Member's
+// personal thread, a Mac relay and internal scratch tabs do not qualify.
+func crewCoOwnerReadsChat(project, owner, viewer string, record ProductConversationRecord) bool {
+	key := record.ConversationKey
+	if IsLocalMode() || viewer == owner || viewer == "" || owner == "" || record.ProfileID != crewProfileID ||
+		(key != project && !ordinaryProjectChatKey(project, key)) || hiddenFromTabStrip(key) || crewOfflineCopyHomeKey(project, key) {
+		return false
+	}
+	rec, ok := crewOwnerRecordAt(record.WorkspacePath)
+	if !ok || rec.MineFor != "" || rec.Product != crewProfileID || rec.ProjectID != project || !crewRecordLivesOnServer(rec) {
+		return false
+	}
+	builder := func(id string) bool {
+		return (id == rec.OwnerID || (containsID(rec.CoOwners, id) && !containsID(rec.Users, id))) && crewTeamAccountActive(id)
+	}
+	if !builder(owner) || !builder(viewer) {
+		return false
+	}
+	logOnChange("co_owner_read|"+project+"|"+key+"|"+viewer, "[CREW_TEAM] event=co_owner_chat_read project=%s tab=%s owner=%s viewer=%s", project, key, owner, viewer)
+	return true
+}
+
 func crewChatReadAdmitted(ctx context.Context, project, owner, chatKey, viewer string) bool {
 	if viewer == "" || owner == "" {
 		return false
@@ -108,7 +139,7 @@ func crewChatReadAdmitted(ctx context.Context, project, owner, chatKey, viewer s
 	return crewTeamPairAllowsFor(ctx, project, owner, chatKey, viewer)
 }
 
-func crewOwnerChatVisible(ctx context.Context, caller, person, project, workspace string, record ProductConversationRecord) bool {
+func (scope crewTabScope) visible(ctx context.Context, caller, person, project, workspace string, record ProductConversationRecord) bool {
 	if strings.TrimSpace(record.SessionID) == "" {
 		return false
 	}
@@ -119,11 +150,8 @@ func crewOwnerChatVisible(ctx context.Context, caller, person, project, workspac
 	if crewOfflineCopyHomeKey(project, record.ConversationKey) {
 		return false
 	}
-	// Only me / Chosen people: another person who builds this Crew does not see the agent unless admitted or paired.
-	if person != caller && !crewChatReadAdmitted(ctx, project, person, record.ConversationKey, caller) {
-		return false
-	}
-	return true
+	return (scope == crewViewTabs && crewCoOwnerReadsChat(project, person, caller, record)) ||
+		crewChatReadAdmitted(ctx, project, person, record.ConversationKey, caller)
 }
 
 func crewOwnerChatRecords(ctx context.Context, caller, profile, project, workspace string) ([]crewOwnerChat, error) {
@@ -131,6 +159,10 @@ func crewOwnerChatRecords(ctx context.Context, caller, profile, project, workspa
 }
 
 func crewOwnerChatRecordsWithTeamSet(ctx context.Context, caller, profile, project, workspace string, teamSet *crewCallerTeamProjectSet) ([]crewOwnerChat, error) {
+	return crewAgentTabs.records(ctx, caller, profile, project, workspace, teamSet)
+}
+
+func (scope crewTabScope) records(ctx context.Context, caller, profile, project, workspace string, teamSet *crewCallerTeamProjectSet) ([]crewOwnerChat, error) {
 	crewOwnerTabBatch.fullBuilds.Add(1)
 	maybeLogCrewOwnerTabBatch()
 	people := crewOwnerChatPeopleForWithTeamSet(caller, workspace, teamSet)
@@ -146,7 +178,7 @@ func crewOwnerChatRecordsWithTeamSet(ctx context.Context, caller, profile, proje
 		}
 		for _, entry := range entries {
 			record := entry.Record
-			if !crewOwnerChatVisible(ctx, caller, person, project, workspace, record) {
+			if !scope.visible(ctx, caller, person, project, workspace, record) {
 				continue
 			}
 			if record.SessionID != "" && claimed[record.SessionID] {
@@ -159,12 +191,12 @@ func crewOwnerChatRecordsWithTeamSet(ctx context.Context, caller, profile, proje
 	return out, nil
 }
 
-func crewPersonDocHasVisibleSession(ctx context.Context, caller, person, profile, project, workspace, session string, doc productConversationRegistryDocument) bool {
+func (scope crewTabScope) hasSession(ctx context.Context, caller, person, profile, project, workspace, session string, doc productConversationRegistryDocument) bool {
 	for entryKey, record := range doc.Entries {
 		if record.SessionID != session || !isProjectChatEntryKey(profile, project, entryKey) {
 			continue
 		}
-		if crewOwnerChatVisible(ctx, caller, person, project, workspace, record) {
+		if scope.visible(ctx, caller, person, project, workspace, record) {
 			return true
 		}
 	}
@@ -172,6 +204,10 @@ func crewPersonDocHasVisibleSession(ctx context.Context, caller, person, profile
 }
 
 func crewTabForKey(ctx context.Context, caller, profile, key, workspace string) (crewOwnerChat, bool, error) {
+	return crewAgentTabs.forKey(ctx, caller, profile, key, workspace)
+}
+
+func (scope crewTabScope) forKey(ctx context.Context, caller, profile, key, workspace string) (crewOwnerChat, bool, error) {
 	project := strings.TrimSpace(crewResourceProjectID(key))
 	if project == "" || strings.Contains(project, ":") {
 		return crewOwnerChat{}, false, fmt.Errorf("project id is required")
@@ -194,11 +230,11 @@ func crewTabForKey(ctx context.Context, caller, profile, key, workspace string) 
 		if err != nil {
 			return crewOwnerChat{}, false, err
 		}
-		if record, exists := doc.Entries[entryKey]; exists && record.ConversationKey == key && crewOwnerChatVisible(ctx, caller, person, project, workspace, record) {
+		if record, exists := doc.Entries[entryKey]; exists && record.ConversationKey == key && scope.visible(ctx, caller, person, project, workspace, record) {
 			// Preserve main-owner session precedence when a shared session sits in multiple owners' registries.
 			claimedByEarlier := false
 			for prevIdx, prevDoc := range priorDocs {
-				if crewPersonDocHasVisibleSession(ctx, caller, people[prevIdx], profile, project, workspace, record.SessionID, prevDoc) {
+				if scope.hasSession(ctx, caller, people[prevIdx], profile, project, workspace, record.SessionID, prevDoc) {
 					claimedByEarlier = true
 					break
 				}
@@ -224,7 +260,7 @@ func crewTabForKey(ctx context.Context, caller, profile, key, workspace string) 
 }
 
 func crewTabWriteError(ctx context.Context, caller, profile, key, workspace string) error {
-	tab, found, err := crewTabForKey(ctx, caller, profile, key, workspace)
+	tab, found, err := crewViewTabs.forKey(ctx, caller, profile, key, workspace)
 	if err != nil {
 		return err
 	}
@@ -239,15 +275,14 @@ func crewConversationTabAccess(ctx context.Context, caller string, profile agent
 	if len(people) == 0 {
 		return "", "", true
 	}
-	tab, found, err := crewTabForKey(ctx, caller, profile.ID, conversation.ConversationKey, conversation.WorkspacePath)
+	tab, found, err := crewViewTabs.forKey(ctx, caller, profile.ID, conversation.ConversationKey, conversation.WorkspacePath)
 	if err != nil || !found {
 		return caller, crewOwnerDisplayName(caller), true
 	}
 	return tab.OwnerID, crewOwnerDisplayName(tab.OwnerID), tab.OwnerID == caller
 }
 
-// crewSessionTabView: the caller may read this chat as another person's tab; a chat its person keeps private
-// (crew_team_chat_private.go) is listed but not read.
+// crewSessionTabView grants observation, never session control or messaging.
 func (api *StreamingAPI) crewSessionTabView(r *http.Request, session string) bool {
 	return api.crewSessionTabPeer(r, session) && api.crewSessionChatPrivate(r, session) == nil
 }
@@ -304,7 +339,7 @@ func (api *StreamingAPI) crewSessionTabPeer(r *http.Request, session string) boo
 			return false
 		}
 		project := crewResourceProjectID(record.ConversationKey)
-		if !crewChatReadAdmitted(r.Context(), project, owner, record.ConversationKey, caller) {
+		if !crewCoOwnerReadsChat(project, owner, caller, record) && !crewChatReadAdmitted(r.Context(), project, owner, record.ConversationKey, caller) {
 			return false
 		}
 		if token := GetUserFromContext(r.Context()).AccessToken; token != nil && (!token.AllowsCrew(record.ResourceID) || !token.Allows("crews:read")) {
@@ -378,7 +413,7 @@ func crewQueryTabWriteError(ctx context.Context, caller, profile, workspace, ses
 	if err = json.Unmarshal([]byte(raw), &manifest); err != nil {
 		return err
 	}
-	tabs, err := crewOwnerChatRecords(ctx, caller, profile, manifest.ID, workspace)
+	tabs, err := crewViewTabs.records(ctx, caller, profile, manifest.ID, workspace, nil)
 	if err != nil {
 		return err
 	}
@@ -418,7 +453,7 @@ func crewTabOwnerForSession(ctx context.Context, caller, session string) (string
 		maybeLogCrewOwnerTabBatch()
 		people := crewOwnerChatPeopleFor(caller, record.WorkspacePath)
 		if len(people) == 1 && people[0] == caller {
-			if isProjectChatEntryKey(record.ProfileID, project, entryKey) && crewOwnerChatVisible(ctx, caller, caller, project, record.WorkspacePath, record) {
+			if isProjectChatEntryKey(record.ProfileID, project, entryKey) && crewViewTabs.visible(ctx, caller, caller, project, record.WorkspacePath, record) {
 				return caller, true
 			}
 			continue
@@ -436,7 +471,7 @@ func crewTabOwnerForSession(ctx context.Context, caller, session string) (string
 					return "", false
 				}
 			}
-			if crewPersonDocHasVisibleSession(ctx, caller, person, record.ProfileID, project, record.WorkspacePath, session, personDoc) {
+			if crewViewTabs.hasSession(ctx, caller, person, record.ProfileID, project, record.WorkspacePath, session, personDoc) {
 				return person, true
 			}
 		}

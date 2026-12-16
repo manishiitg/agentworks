@@ -828,7 +828,7 @@ func (api *StreamingAPI) resolveAgentProfileConversation(r *http.Request, profil
 	}
 	markQueryStage(r.Context(), "resolve_binding")
 	if owned {
-		if tab, found, tabErr := crewTabForKey(r.Context(), userID, profile.ID, binding.ConversationKey, binding.WorkspacePath); tabErr != nil {
+		if tab, found, tabErr := crewViewTabs.forKey(r.Context(), userID, profile.ID, binding.ConversationKey, binding.WorkspacePath); tabErr != nil {
 			return ProductConversationRecord{}, tabErr
 		} else if found && tab.OwnerID != userID {
 			return tab.Record, nil

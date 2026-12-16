@@ -96,7 +96,7 @@ func (api *StreamingAPI) crewChats(r *http.Request, userID, crewID, workspace st
 	if !ok {
 		return nil
 	}
-	owned, err := crewOwnerChatRecords(r.Context(), userID, product.ProfileID, workspaceTokenProjectID(crewID), workspace)
+	owned, err := crewViewTabs.records(r.Context(), userID, product.ProfileID, workspaceTokenProjectID(crewID), workspace, nil)
 	if err != nil {
 		return nil
 	}

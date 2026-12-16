@@ -145,7 +145,7 @@ func (api *StreamingAPI) handlePinAgentProfileSideChat(w http.ResponseWriter, r 
 		writeAgentProfileError(w, http.StatusBadRequest, "this product has no tabs to pin")
 		return
 	}
-	tab, found, err := crewTabForKey(r.Context(), userID, slot.profile.ID, strings.TrimSpace(input.ConversationKey), slot.binding.WorkspacePath)
+	tab, found, err := crewViewTabs.forKey(r.Context(), userID, slot.profile.ID, strings.TrimSpace(input.ConversationKey), slot.binding.WorkspacePath)
 	if err != nil {
 		writeAgentProfileError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -184,7 +184,7 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 	defer endReads()
 	r = r.WithContext(readCtx)
 	step := time.Now()
-	owned, err := crewOwnerChatRecords(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath)
+	owned, err := crewViewTabs.records(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -227,10 +227,6 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 			}
 		}
 		if ownMain || !isSideChatConversationKey(record.ConversationKey) || !workspacePathsMatchForUser(userID, record.WorkspacePath, slot.binding.WorkspacePath) {
-			continue
-		}
-		// Another person's agent is listed only when paired with this viewer (Whole Team or Chosen people, #8197).
-		if tab.OwnerID != userID && !crewChatReadAdmitted(r.Context(), projectID, tab.OwnerID, record.ConversationKey, userID) {
 			continue
 		}
 		id := strings.TrimPrefix(record.ConversationKey, projectID+codeChatSideMarker)
