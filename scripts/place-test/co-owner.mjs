@@ -74,7 +74,21 @@ export async function runCoOwnerVisit({ company, online, modelId, launch, browse
     const project = page.getByTestId('sidebar-project').and(page.locator('[data-id="' + id + '"]')).filter({ visible: true })
     await project.first().click()
     const row = page.getByTestId('sidebar-agent').filter({ visible: true, has: page.getByText(shared.name, { exact: true }) })
-    await row.click()
+    // The project can open from its heading or on the first chat selection.
+    const welcome = page.getByRole('dialog', { name: /You’re a co-owner of/ })
+    if (!await welcome.isVisible()) {
+      await row.click({ timeout: 5000 }).catch(async error => { if (!await welcome.isVisible()) throw error })
+    }
+    await welcome.waitFor({ timeout: 30000 })
+    await welcome.locator('summary').filter({ hasText: /’s agents/ }).click()
+    const forkButton = welcome.getByRole('button').filter({ hasText: shared.name })
+    await forkButton.filter({ hasText: 'You can read this chat' }).first().waitFor()
+    await welcome.getByRole('button', { name: 'Open project' }).click()
+    await page.getByRole('button', { name: 'Co-owner', exact: true }).first().click()
+    await welcome.waitFor()
+    assert.equal((await peer('GET', list)).some(r => r.can_write), false, 'The welcome must not create a personal chat on read')
+    await welcome.locator('summary').filter({ hasText: /’s agents/ }).click()
+    await forkButton.first().click()
     const chat = page.getByTestId('chat-messages').filter({ visible: true }).first()
     await until('Co-owner fork is blank or shows the wrong session', async () => {
       const text = await chat.innerText({ timeout: 1000 }).catch(() => '')
