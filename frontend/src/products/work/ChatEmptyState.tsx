@@ -112,7 +112,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
-    <p>Send a message to start.</p>
+    <p>{own ? 'Send a message to start.' : 'No messages yet.'}</p>
     {shared && <p className="text-xs">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">

@@ -365,7 +365,14 @@ async function loadTabEvents(
       ? agentApi.getRecentChatEvents(sessionId, options.workspacePath, true)
       : agentApi.getRecentChatEvents(sessionId, options.workspacePath))
   } catch (error) {
-    if (!isNotFoundError(error)) throw error
+    // An observed teammate/co-owner chat returns 200 with an empty page when it
+    // simply has no messages yet. A 404 on that read is an actual failure (wrong
+    // server, missing session, or denied access) and must surface Retry instead
+    // of looking like an empty transcript (#8602).
+    const observedPeerTab = Object.values(useChatStore.getState().chatTabs).some(
+      tab => tab.sessionId === sessionId && tab.metadata?.agentProfileTabCanWrite === false,
+    )
+    if (!isNotFoundError(error) || observedPeerTab) throw error
     // A chat that never received a message has no journal rows. That is an
     // empty conversation, not a failed restore: surfacing it as an error kept
     // callers on "Loading conversation…" until their give-up timers fired.

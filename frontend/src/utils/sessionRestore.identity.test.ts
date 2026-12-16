@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  chatTabs: {} as Record<string, { tabId: string; sessionId: string; metadata?: { agentProfileWorkspace?: string } }>,
+  chatTabs: {} as Record<string, { tabId: string; sessionId: string; metadata?: { agentProfileWorkspace?: string; agentProfileTabCanWrite?: boolean } }>,
   markTabHistoryLoaded: vi.fn(),
   setTabEvents: vi.fn(),
   addTabEvents: vi.fn(),
@@ -241,5 +241,41 @@ describe('restoreSession cursor resume (no since=0 full replay)', () => {
       workspacePath: 'Crew/team',
     })
     expect(mocks.setTabLastEventIndex).toHaveBeenCalledWith(sid, 288925)
+  })
+
+  it('distinguishes empty 200 from 404 failure on observed peer tabs (#8602)', async () => {
+    const peerSid = 'peer-session-1'
+    mocks.chatTabs['tab-peer'] = {
+      tabId: 'tab-peer',
+      sessionId: peerSid,
+      metadata: { agentProfileWorkspace: 'Crew/team', agentProfileTabCanWrite: false },
+    }
+    mocks.getRecentChatEvents.mockResolvedValueOnce(response([], -1))
+
+    await hydrateTabEvents(peerSid, { workspacePath: 'Crew/team', compact: true })
+    expect(mocks.markTabHistoryLoaded).toHaveBeenCalledWith(peerSid)
+
+    mocks.markTabHistoryLoaded.mockClear()
+    const notFound = Object.assign(new Error('Request failed with status code 404'), {
+      isAxiosError: true,
+      response: { status: 404, data: 'Session not found or access denied' },
+    })
+    mocks.getRecentChatEvents.mockRejectedValueOnce(notFound)
+
+    await expect(hydrateTabEvents(peerSid, { workspacePath: 'Crew/team', compact: true })).rejects.toThrow('404')
+    expect(mocks.markTabHistoryLoaded).not.toHaveBeenCalled()
+
+    // Own unstarted tab keeps the 404 empty fallback.
+    const ownSid = 'own-session-1'
+    mocks.chatTabs['tab-own'] = {
+      tabId: 'tab-own',
+      sessionId: ownSid,
+      metadata: { agentProfileWorkspace: 'Crew/team', agentProfileTabCanWrite: true },
+    }
+    mocks.getRecentChatEvents.mockRejectedValueOnce(notFound)
+
+    const result = await hydrateTabEvents(ownSid, { workspacePath: 'Crew/team', compact: true })
+    expect(result.status).toBe('inactive')
+    expect(mocks.markTabHistoryLoaded).toHaveBeenCalledWith(ownSid)
   })
 })

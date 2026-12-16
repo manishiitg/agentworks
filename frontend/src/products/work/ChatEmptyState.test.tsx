@@ -124,4 +124,25 @@ describe('ChatEmptyState when Mac is offline', () => {
       await act(async () => { root.unmount() })
     }
   })
+
+  it('shows No messages yet instead of Send a message to start on read-only peer tabs (#8602)', async () => {
+    mockChatTabs['tab-peer'] = {
+      tabId: 'tab-peer',
+      name: 'Peer agent',
+      metadata: {
+        agentProfileProjectId: 'proj-1',
+        agentProfileIsDefaultAgent: false,
+        agentProfileTabCanWrite: false,
+      },
+    }
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<ChatEmptyState tabId="tab-peer" />) })
+      expect(host.textContent).toContain('Peer agent')
+      expect(host.textContent).toContain('No messages yet.')
+      expect(host.textContent).not.toContain('Send a message to start.')
+    } finally {
+      await act(async () => { root.unmount() })
+    }
+  })
 })

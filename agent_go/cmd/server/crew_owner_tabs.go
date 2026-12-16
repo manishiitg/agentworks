@@ -370,10 +370,116 @@ func (api *StreamingAPI) crewSessionTabPeer(r *http.Request, session string) boo
 		if !crewCoOwnerReadsChat(project, owner, caller, record) && !crewChatReadAdmitted(r.Context(), project, owner, record.ConversationKey, caller) {
 			return false
 		}
-		if token := GetUserFromContext(r.Context()).AccessToken; token != nil && (!token.AllowsCrew(record.ResourceID) || !token.Allows("crews:read")) {
+		if token := GetUserFromContext(r.Context()).AccessToken; token != nil && (!token.AllowsCrew(firstNonEmptyTrimmed(record.ResourceID, project)) || !token.Allows("crews:read")) {
 			return false
 		}
 		return true
+	}
+	return false
+}
+
+// crewPeerConversationNotStarted reports a server project builder's unstarted chat
+// (no durable journal rows yet) that the caller may read view-only as a fellow
+// builder (#8491, #8602). Keeping it distinct from a missing/unauthorized session
+// lets GET /events and SSE return an empty 200 instead of 404 while preserving
+// identical builder-only read boundaries (never Members, non-builders, or private
+// non-project chats).
+func crewPeerConversationNotStarted(r *http.Request, sessionID, workspacePath string) bool {
+	caller := GetUserIDFromContext(r.Context())
+	if IsLocalMode() || caller == "" || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	token := GetUserFromContext(r.Context()).AccessToken
+	if token != nil && !token.Allows("crews:read") {
+		return false
+	}
+	store := defaultProductConversationRegistryStore()
+	checkPeer := func(peer string, projects map[string]string) bool {
+		path := productConversationRegistryPath(peer)
+		mu := productConversationRegistryMutex(path)
+		mu.RLock()
+		doc, err := store.directoryReadDocument(r.Context(), path)
+		mu.RUnlock()
+		if err != nil {
+			return false
+		}
+		for _, record := range doc.Entries {
+			if record.SessionID != sessionID || record.ProfileID != crewProfileID {
+				continue
+			}
+			project := crewResourceProjectID(record.ConversationKey)
+			wantWorkspace, ok := projects[project]
+			if !ok {
+				continue
+			}
+			if wantWorkspace != "" && canonicalCrewWorkspaceRoot(record.WorkspacePath) != canonicalCrewWorkspaceRoot(wantWorkspace) {
+				continue
+			}
+			if token != nil && !token.AllowsCrew(firstNonEmptyTrimmed(record.ResourceID, project)) {
+				continue
+			}
+			if !crewCoOwnerReadsChat(project, peer, caller, record) {
+				continue
+			}
+			logOnChange("peer_unstarted_read|"+project+"|"+record.ConversationKey+"|"+caller,
+				"[CREW_TEAM] event=peer_unstarted_read project=%s tab=%s owner=%s viewer=%s",
+				project, record.ConversationKey, logUsernameForUserID(peer), logUsernameForUserID(caller))
+			return true
+		}
+		return false
+	}
+
+	workspacePath = strings.TrimSpace(workspacePath)
+	if workspacePath != "" {
+		if !isCrewProjectPath(workspacePath) {
+			return false
+		}
+		rec, ok := crewOwnerRecordAt(workspacePath)
+		if !ok || rec.MineFor != "" || rec.Product != crewProfileID || rec.ProjectID == "" || !crewRecordLivesOnServer(rec) {
+			return false
+		}
+		if token != nil && !token.AllowsCrew(rec.ProjectID) {
+			return false
+		}
+		peers := crewCoOwnerReadPeerIDs(rec.ProjectID, caller)
+		if len(peers) == 0 {
+			return false
+		}
+		projects := map[string]string{rec.ProjectID: workspacePath}
+		for _, peer := range peers {
+			if checkPeer(peer, projects) {
+				return true
+			}
+		}
+		return false
+	}
+
+	records, err := defaultProjectOwners().All()
+	if err != nil {
+		return false
+	}
+	peerProjects := map[string]map[string]string{}
+	for _, rec := range records {
+		if rec.MineFor != "" || rec.Product != crewProfileID || rec.ProjectID == "" || !crewRecordLivesOnServer(rec) {
+			continue
+		}
+		if token != nil && !token.AllowsCrew(rec.ProjectID) {
+			continue
+		}
+		if !crewRecordBuilder(rec, caller) {
+			continue
+		}
+		for _, peer := range crewCoOwnerReadPeerIDs(rec.ProjectID, caller) {
+			if peerProjects[peer] == nil {
+				peerProjects[peer] = map[string]string{}
+			}
+			peerProjects[peer][rec.ProjectID] = ""
+		}
+	}
+	for peer, projects := range peerProjects {
+		if checkPeer(peer, projects) {
+			return true
+		}
 	}
 	return false
 }

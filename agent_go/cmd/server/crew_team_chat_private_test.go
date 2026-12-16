@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -602,5 +604,137 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	}
 	if got := relayCode("owner", noTeamSess); got != http.StatusOK {
 		t.Fatalf("owner lost own session when team.json absent: %d, want 200", got)
+	}
+}
+
+// #8602: an online project co-owner reads inactive durable peer chats (including forks)
+// and unstarted peer tabs without Pair, while Members, outsiders, scoped tokens and
+// revoked co-owners stay denied and co-owners never gain write/control authority.
+func TestCoOwnerDurableReadPopulatedForkAndUnstartedChat(t *testing.T) {
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"coowner","username":"coowner","can_create":true},{"id":"member","username":"member","can_create":true},{"id":"outsider","username":"outsider","can_create":true}]}`)
+
+	root := crewOwnerTabsFixture(t, env, "coowner")
+	if _, err := defaultProjectOwners().AddUser("work", "owner-tabs", "member"); err != nil {
+		t.Fatal(err)
+	}
+
+	journal, err := storeevents.OpenSQLiteEventJournal(filepath.Join(t.TempDir(), "events.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventStore := storeevents.NewEventStore(10)
+	t.Cleanup(eventStore.Stop)
+	eventStore.SetDurableJournal(journal)
+	env.api.eventStore = eventStore
+	env.api.runtimeCoordinator = NewRuntimeCoordinator()
+	env.api.activeSessions = map[string]*ActiveSessionInfo{} // strictly inactive SQLite-backed reads
+
+	const (
+		forkKey     = "beta:chat:fork-1"
+		emptyKey    = "beta:chat:empty-1"
+		forkSess    = "product-fork-1"
+		emptySess   = "product-empty-1"
+		missingSess = "product-missing-1"
+	)
+	eventStore.SetSessionOwner(forkSess, "owner")
+	if err := eventStore.SetSessionPersistenceClass(forkSess, storeevents.SessionPersistenceInteractiveChat); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	eventStore.AddEvent(forkSess, storeevents.Event{ID: "u1", Type: "user_message", SessionID: forkSess, Timestamp: now})
+	eventStore.AddEvent(forkSess, storeevents.Event{ID: "a1", Type: "unified_completion", SessionID: forkSess, Timestamp: now.Add(time.Second)})
+
+	regStore := defaultProductConversationRegistryStore()
+	ownerDoc := productConversationRegistryDocument{
+		Entries: map[string]ProductConversationRecord{
+			productConversationRegistryEntryKey(crewProfileID, forkKey):  {ProfileID: crewProfileID, ConversationKey: forkKey, ResourceID: "beta", WorkspacePath: root, SessionID: forkSess},
+			productConversationRegistryEntryKey(crewProfileID, emptyKey): {ProfileID: crewProfileID, ConversationKey: emptyKey, ResourceID: "beta", WorkspacePath: root, SessionID: emptySess},
+		},
+		Agents: map[string]ProductAgentIdentity{
+			productConversationRegistryEntryKey(crewProfileID, forkKey):  {Name: "Forked Peer"},
+			productConversationRegistryEntryKey(crewProfileID, emptyKey): {Name: "Unstarted Peer"},
+		},
+	}
+	if err := regStore.writeDocument(t.Context(), productConversationRegistryPath("owner"), ownerDoc); err != nil {
+		t.Fatal(err)
+	}
+
+	getDurable := func(claims *UserClaims, session, extraQuery string) (int, GetEventsResponse) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session+"/events?durable_chat=1&limit=40&view=messages&working_set=session"+extraQuery, nil)
+		req = mux.SetURLVars(req.WithContext(context.WithValue(req.Context(), UserContextKey, claims)), map[string]string{"session_id": session})
+		w := httptest.NewRecorder()
+		env.api.handleGetSessionEvents(w, req)
+		var out GetEventsResponse
+		if w.Code == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatalf("decode events response for %s/%s: %v", claims.UserID, session, err)
+			}
+		}
+		return w.Code, out
+	}
+	claimsFor := func(user string) *UserClaims { return &UserClaims{UserID: user, Username: user} }
+	reqFor := func(claims *UserClaims, session string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session+"/events", nil)
+		return mux.SetURLVars(req.WithContext(context.WithValue(req.Context(), UserContextKey, claims)), map[string]string{"session_id": session})
+	}
+
+	// 1. Populated inactive fork: co-owner reads non-empty history without Pair, with no control/write authority.
+	if code, resp := getDurable(claimsFor("coowner"), forkSess, "&workspace_path="+root); code != http.StatusOK || len(resp.Events) != 2 {
+		t.Fatalf("co-owner populated fork read: code=%d events=%d, want 200 with 2 events", code, len(resp.Events))
+	}
+	if env.api.crewSessionCanControl(reqFor(claimsFor("coowner"), forkSess), forkSess) {
+		t.Fatal("co-owner gained control of peer fork without Pair")
+	}
+	if err := crewTabWriteError(t.Context(), "coowner", crewProfileID, forkKey, root); err == nil {
+		t.Fatal("co-owner bypassed write restriction on peer fork")
+	}
+	for _, denied := range []string{"member", "outsider"} {
+		if code, _ := getDurable(claimsFor(denied), forkSess, "&workspace_path="+root); code != http.StatusNotFound {
+			t.Fatalf("%s read populated fork: code=%d, want 404", denied, code)
+		}
+	}
+
+	// 2. Unstarted peer chat (no SQLite rows): co-owner gets empty 200 both with and without workspace_path; others get 404.
+	if code, resp := getDurable(claimsFor("coowner"), emptySess, "&workspace_path="+root); code != http.StatusOK || len(resp.Events) != 0 {
+		t.Fatalf("co-owner unstarted peer read with workspace: code=%d events=%d, want 200 with 0 events", code, len(resp.Events))
+	}
+	if code, resp := getDurable(claimsFor("coowner"), emptySess, ""); code != http.StatusOK || len(resp.Events) != 0 {
+		t.Fatalf("co-owner unstarted peer read without workspace: code=%d events=%d, want 200 with 0 events", code, len(resp.Events))
+	}
+	for _, denied := range []string{"member", "outsider"} {
+		if code, _ := getDurable(claimsFor(denied), emptySess, "&workspace_path="+root); code != http.StatusNotFound {
+			t.Fatalf("%s read unstarted peer chat with workspace: code=%d, want 404", denied, code)
+		}
+		if code, _ := getDurable(claimsFor(denied), emptySess, ""); code != http.StatusNotFound {
+			t.Fatalf("%s read unstarted peer chat without workspace: code=%d, want 404", denied, code)
+		}
+	}
+	if code, _ := getDurable(claimsFor("coowner"), missingSess, "&workspace_path="+root); code != http.StatusNotFound {
+		t.Fatalf("co-owner read unknown session: code=%d, want 404", code)
+	}
+	otherCrewToken := &UserClaims{
+		UserID:      "coowner",
+		Username:    "coowner",
+		AccessToken: &accesstokens.Token{Scopes: []string{"crews:read"}, CrewIDs: []string{"other-project"}},
+	}
+	if code, _ := getDurable(otherCrewToken, emptySess, "&workspace_path="+root); code != http.StatusNotFound {
+		t.Fatalf("wrong-crew token read unstarted peer chat: code=%d, want 404", code)
+	}
+
+	// 3. Revoking co-owner (moving to Member/Users) immediately denies both populated and unstarted peer reads.
+	if _, err := defaultProjectOwners().AddUser("work", "owner-tabs", "coowner"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := getDurable(claimsFor("coowner"), forkSess, "&workspace_path="+root); code != http.StatusNotFound {
+		t.Fatalf("revoked co-owner still read populated fork: code=%d, want 404", code)
+	}
+	if code, _ := getDurable(claimsFor("coowner"), emptySess, "&workspace_path="+root); code != http.StatusNotFound {
+		t.Fatalf("revoked co-owner still read unstarted peer chat: code=%d, want 404", code)
 	}
 }
