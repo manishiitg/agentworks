@@ -58,7 +58,13 @@ func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
 	]}`)
 
 	const project = "team"
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "test-team", OwnerID: "owner", ProjectID: project, Shared: true, Users: []string{"u-priya", "u-charlie"}}); err != nil {
+	if err := defaultProjectOwners().modify(func(projects map[string]projectOwnerRecord) (bool, error) {
+		key := projectOwnerKey(crewProfileID, "test-team")
+		rec := projects[key]
+		rec.Users = []string{"u-priya", "u-charlie"}
+		projects[key] = rec
+		return true, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	const agentID = "team-agent-dddd4444-4444-4444-8444-444444444444"
