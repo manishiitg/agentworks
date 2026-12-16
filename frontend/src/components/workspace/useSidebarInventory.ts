@@ -71,7 +71,7 @@ export function useSidebarInventory(account: string, projects: SidebarProject[],
   const unreachable = (connection: DesktopConnection) => connection.id !== 'local' && connection.id !== active && Boolean(inventory[connection.id]) && inventory[connection.id]?.status !== 'connected'
   const serverLineFor = (project: SidebarProject, connection: DesktopConnection) => {
     const server = connection.name || 'the server'
-    if (unreachable(connection)) return inventory[connection.id]?.status === 'sign_in' ? `Runs on ${server} · sign in to it again on the Servers page` : `Runs on ${server} · can't reach it right now`
+    if (unreachable(connection)) return inventory[connection.id]?.status === 'sign_in' ? `Runs on ${server} · sign in again from the sidebar` : `Runs on ${server} · can't reach it right now`
     const role = { owner: 'you own it', co_owner: 'you are a co-owner', user: 'you are a User' }[project.role || ''] || (project.owned_by_caller ? 'you own it' : '')
     return `Runs on ${server}${role ? ` · ${role}` : ''}`
   }

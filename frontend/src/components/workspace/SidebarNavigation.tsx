@@ -1,3 +1,4 @@
+import { ServerSignInNotice } from './ServerSignInNotice'
 import { sidebarEvent } from './sidebarEvent'
 import { markSidebarInteraction } from '../../utils/sidebarProjectOrder'
 import { openAppPage, useProjectsPage } from '../../utils/appNavigation'
@@ -87,6 +88,7 @@ export function SidebarNavigation({
   const hiddenMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)) && !shortcuts.includes(project))
   const moreActivity = sectionActivity(hiddenMoreRows)
   return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
+    <div className="max-h-[35%] shrink-0 overflow-y-auto px-2 empty:hidden"><ServerSignInNotice model={model} /></div>
     <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
       {top}
       {!isMobile && sidebarMode === 'threads' ? (
