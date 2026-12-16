@@ -343,7 +343,11 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     // Zero unsolicited setup calls on open, zero setup dropdowns.
     expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual([])
     expect(useChatStore.getState().getTabConfig('tab-other')?.queuedMessages).toEqual([])
-    expect(document.querySelector('[role="dialog"] select')).toBeNull()
+    // The sole selector belongs to the closed per-person instructions, not setup (#8587).
+    const selectors = document.querySelectorAll('[role="dialog"] select')
+    expect(selectors).toHaveLength(1)
+    expect(selectors[0].closest('details')?.open).toBe(false)
+    expect(selectors[0].textContent).toContain('Choose a teammate')
 
     // Left list has Team + Slack + grouped Google Apps + Linear + Notion + GitHub + Other AI apps (7 entries).
     const destIds = [...document.querySelectorAll<HTMLButtonElement>('[data-share-dest]')].map(btn => btn.dataset.shareDest)
