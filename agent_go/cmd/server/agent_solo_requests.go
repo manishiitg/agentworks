@@ -562,9 +562,6 @@ func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Reque
 		needs = soloNeedsFromSnapshot(claims.UserID, store)
 		sharedConvs = conditionFeedConvsFromSnapshot(claims.UserID, store)
 	}
-	if offer, ok := api.claudeAITerminalOfferNeed(r.Context(), claims.UserID); ok {
-		needs = append([]soloWorkNeed{*offer}, needs...)
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(apicontract.NeedsYouListResponse{
@@ -594,11 +591,7 @@ func (api *StreamingAPI) handleNeedsYouAnswer(w http.ResponseWriter, r *http.Req
 		out apicontract.NeedAnswerResponse
 		err error
 	)
-	if needID == claudeAITerminalOfferNeedID {
-		out, err = api.answerClaudeAITerminalOffer(r.Context(), claims.UserID, body.Button)
-	} else {
-		out, err = api.answerAgentSoloRequest(r.Context(), claims.UserID, needID, body.Button, body.Note)
-	}
+	out, err = api.answerAgentSoloRequest(r.Context(), claims.UserID, needID, body.Button, body.Note)
 	if err != nil {
 		var refusal crewWorkRefusal
 		if errors.As(err, &refusal) {
