@@ -565,8 +565,12 @@ func (a *Agent) startStreaming(ctx context.Context, attempt int, turn int, opts 
 		return nil
 	}
 
+	accountConnectionID := strings.TrimSpace(a.getLLMModelConfig().ConnectionID)
+	if accountConnectionID == "" && strings.TrimSpace(string(a.provider)) != "" {
+		accountConnectionID = "global:" + strings.TrimSpace(string(a.provider))
+	}
 	sm := &streamingManager{
-		accountConnectionID: a.getLLMModelConfig().ConnectionID,
+		accountConnectionID: accountConnectionID,
 		streamChan:          make(chan llmtypes.StreamChunk, 100),
 		streamingDone:       make(chan bool, 1),
 		startTime:           time.Now(),

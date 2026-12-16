@@ -3,6 +3,7 @@ import { cancelWakeRefresh, scheduleWakeRefresh } from '../../utils/wakeStagger'
 import { useChatStore } from '../../stores/useChatStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { agentApi } from '../../services/api'
+import { liveFeed } from '../../services/liveFeed'
 import type { ChatContextView, PollingEvent } from '../../services/api-types'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 
@@ -58,6 +59,7 @@ export function resetChatContextRevisionPerfStatsForTest() {
 }
 
 const CHAT_CONTEXT_DEDUPE_MS = 3_000
+const ACCOUNT_LIMITS_REFRESH_MIN_MS = 1_500
 /**
  * Cold background plan-usage probes return empty limits on the first read and
  * populate the server cache a few seconds later (~2-3s for Claude, ~5-6s for agy/muse,
@@ -68,7 +70,20 @@ const CHAT_CONTEXT_DEDUPE_MS = 3_000
 export const COLD_PROBE_RETRY_DELAYS_MS = [3_500, 6_000, 8_000] as const
 const contextCache = new Map<string, { at: number; view: ChatContextView }>()
 const contextInFlight = new Map<string, Promise<ChatContextView>>()
+const contextInFlightReason = new Map<string, string>()
+const contextNeedsFollowUp = new Map<string, { identity: number; sessionId: string; reasonKey: string }>()
+const contextListeners = new Map<string, Set<(view: ChatContextView) => void>>()
 let contextCacheIdentity = captureChatIdentity()
+let lastAccountLimitsNoticeAt = 0
+
+type AccountLimitsFeedEntry = {
+  refs: number
+  unsubscribe: () => void
+  lastRun: number
+  trailing: ReturnType<typeof setTimeout> | null
+  sessions: Set<string>
+}
+const accountLimitsFeeds = new Map<string, AccountLimitsFeedEntry>()
 
 function ensureCurrentContextCache(): number {
   const identity = captureChatIdentity()
@@ -76,8 +91,98 @@ function ensureCurrentContextCache(): number {
     contextCacheIdentity = identity
     contextCache.clear()
     contextInFlight.clear()
+    contextInFlightReason.clear()
+    contextNeedsFollowUp.clear()
+    lastAccountLimitsNoticeAt = 0
   }
   return identity
+}
+
+function setContextCacheAndNotify(identity: number, sessionId: string, view: ChatContextView) {
+  if (!isChatIdentityCurrent(identity)) return
+  contextCache.set(`${identity}:${sessionId}`, { at: Date.now(), view })
+  const listeners = contextListeners.get(sessionId)
+  if (!listeners) return
+  for (const listener of listeners) {
+    listener(view)
+  }
+}
+
+function subscribeContextListener(sessionId: string, listener: (view: ChatContextView) => void): () => void {
+  let set = contextListeners.get(sessionId)
+  if (!set) {
+    set = new Set()
+    contextListeners.set(sessionId, set)
+  }
+  set.add(listener)
+  return () => {
+    set?.delete(listener)
+    if (set && set.size === 0) contextListeners.delete(sessionId)
+  }
+}
+
+function sessionProjectId(sessionId: string): string | null {
+  const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.sessionId === sessionId)
+  return tab?.metadata?.agentProfileProjectId ?? null
+}
+
+function subscribeAccountLimitsFeed(sessionId: string): () => void {
+  const project = sessionProjectId(sessionId)
+  const feedKey = project ?? ''
+  let entry = accountLimitsFeeds.get(feedKey)
+  if (!entry) {
+    const created: AccountLimitsFeedEntry = {
+      refs: 0,
+      unsubscribe: () => {},
+      lastRun: 0,
+      trailing: null,
+      sessions: new Set(),
+    }
+    const triggerRefresh = () => {
+      if (document.visibilityState === 'hidden') return
+      const now = Date.now()
+      const wait = created.lastRun + ACCOUNT_LIMITS_REFRESH_MIN_MS - now
+      if (wait > 0) {
+        created.trailing ??= setTimeout(() => {
+          created.trailing = null
+          triggerRefresh()
+        }, wait)
+        return
+      }
+      if (created.trailing) {
+        clearTimeout(created.trailing)
+        created.trailing = null
+      }
+      created.lastRun = now
+      const reasonKey = `account_limits:${lastAccountLimitsNoticeAt}`
+      for (const sid of created.sessions) {
+        void fetchChatContextShared(sid, true, reasonKey).catch(() => undefined)
+      }
+    }
+    created.unsubscribe = liveFeed.subscribe(['account_limits'], null, notice => {
+      if (notice?.kind !== 'account_limits') return
+      lastAccountLimitsNoticeAt = Date.now()
+      triggerRefresh()
+    }, project)
+    accountLimitsFeeds.set(feedKey, created)
+    entry = created
+  }
+  entry.refs += 1
+  entry.sessions.add(sessionId)
+  return () => {
+    const current = accountLimitsFeeds.get(feedKey)
+    if (!current) return
+    current.refs -= 1
+    // Only remove sessionId from the feed set when no active hook remains for it.
+    if (!contextListeners.has(sessionId)) {
+      current.sessions.delete(sessionId)
+    }
+    if (current.refs <= 0) {
+      if (current.trailing) clearTimeout(current.trailing)
+      current.unsubscribe()
+      accountLimitsFeeds.delete(feedKey)
+    }
+  }
 }
 
 /** A teammate's Mac chat open on this screen (Pair or a Team agent): its context options belong to its owner, and the
@@ -90,22 +195,39 @@ export function isTeammateMacChat(sessionId: string): boolean {
   return Boolean(viewer && owner && owner !== viewer)
 }
 
-/** Shared deduplicated read of /api/chat-context so ChatModeMenu, ContextRing, and ComposerModelChips do not double-fetch. */
-export function fetchChatContextShared(sessionId: string, force = false): Promise<ChatContextView> {
+/** Shared deduplicated read of /api/chat-context so ChatModeMenu, ContextRing, ComposerModelChips, and ChatContextSection do not double-fetch and stay in sync. */
+export function fetchChatContextShared(sessionId: string, force = false, reasonKey = ''): Promise<ChatContextView> {
   if (isTeammateMacChat(sessionId)) return Promise.reject(new Error('teammate_chat'))
   const identity = ensureCurrentContextCache()
   const key = `${identity}:${sessionId}`
   const cached = contextCache.get(key)
-  if (!force && cached && Date.now() - cached.at < CHAT_CONTEXT_DEDUPE_MS) {
+  const staleFromAccountLimits = Boolean(cached && lastAccountLimitsNoticeAt > cached.at)
+  if (!force && !staleFromAccountLimits && cached && Date.now() - cached.at < CHAT_CONTEXT_DEDUPE_MS) {
     return Promise.resolve(cached.view)
   }
   const pending = contextInFlight.get(key)
-  if (pending) return pending
+  if (pending) {
+    if (force && reasonKey && contextInFlightReason.get(key) !== reasonKey) {
+      contextNeedsFollowUp.set(key, { identity, sessionId, reasonKey })
+    }
+    return pending
+  }
+  contextInFlightReason.set(key, reasonKey)
   const promise = agentApi.getChatContext(sessionId).then(view => {
-    if (isChatIdentityCurrent(identity)) contextCache.set(key, { at: Date.now(), view })
+    setContextCacheAndNotify(identity, sessionId, view)
     return view
   }).finally(() => {
-    if (contextInFlight.get(key) === promise) contextInFlight.delete(key)
+    if (contextInFlight.get(key) === promise) {
+      contextInFlight.delete(key)
+      contextInFlightReason.delete(key)
+      const followUp = contextNeedsFollowUp.get(key)
+      if (followUp) {
+        contextNeedsFollowUp.delete(key)
+        if (isChatIdentityCurrent(followUp.identity) && document.visibilityState !== 'hidden') {
+          void fetchChatContextShared(followUp.sessionId, true, followUp.reasonKey).catch(() => undefined)
+        }
+      }
+    }
   })
   contextInFlight.set(key, promise)
   return promise
@@ -126,10 +248,10 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
   const [coldRetry, setColdRetry] = useState<{ sessionId: string; count: number }>({ sessionId, count: 0 })
   const retryCount = coldRetry.sessionId === sessionId ? coldRetry.count : 0
 
-  const refresh = useCallback((force = false, isCancelled?: () => boolean) => {
+  const refresh = useCallback((force = false, isCancelled?: () => boolean, reasonKey = '') => {
     if (!enabled || !sessionId || document.visibilityState === 'hidden') return
     const identity = captureChatIdentity()
-    void fetchChatContextShared(sessionId, force).then(next => {
+    void fetchChatContextShared(sessionId, force, reasonKey).then(next => {
       if (!isCancelled?.() && isChatIdentityCurrent(identity)) setView(next)
     }).catch(() => undefined)
   }, [enabled, sessionId])
@@ -138,13 +260,16 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
     if (!enabled || !sessionId) return
     let cancelled = false
     const isCancelled = () => cancelled
+    const unsubscribeListener = subscribeContextListener(sessionId, next => {
+      if (!cancelled) setView(next)
+    })
+    const unsubscribeAccountLimits = subscribeAccountLimitsFeed(sessionId)
     refresh(false, isCancelled)
     const changed = (event: Event) => {
       const next = (event as CustomEvent<ChatContextView>).detail
       if (next?.session_id === sessionId) {
         const identity = ensureCurrentContextCache()
-        contextCache.set(`${identity}:${sessionId}`, { at: Date.now(), view: next })
-        setView(next)
+        setContextCacheAndNotify(identity, sessionId, next)
       }
     }
     const wakeKey = `chat-context:${sessionId}`
@@ -155,11 +280,13 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
       }
       scheduleWakeRefresh(wakeKey, () => refresh(false, isCancelled), 160)
     }
-    const interval = busy ? window.setInterval(() => refresh(true, isCancelled), 30000) : undefined
+    const interval = busy ? window.setInterval(() => refresh(true, isCancelled, `poll:${Date.now()}`), 30000) : undefined
     window.addEventListener('agentworks:chat-context-changed', changed)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       cancelled = true
+      unsubscribeListener()
+      unsubscribeAccountLimits()
       cancelWakeRefresh(wakeKey)
       if (interval !== undefined) window.clearInterval(interval)
       window.removeEventListener('agentworks:chat-context-changed', changed)
@@ -171,7 +298,7 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
   useEffect(() => {
     if (!enabled || !sessionId || !revision) return
     let cancelled = false
-    refresh(true, () => cancelled)
+    refresh(true, () => cancelled, `rev:${revision}`)
     return () => { cancelled = true }
   }, [enabled, sessionId, revision, refresh])
 

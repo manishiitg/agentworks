@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agentApi, authApi } from '../services/api'
+import { liveFeed, type LiveFeedKind, type LiveFeedNotice } from '../services/liveFeed'
 import type { ChatContextView } from '../services/api-types'
 import { invalidateChatIdentity } from './chatIdentity'
 import { COLD_PROBE_RETRY_DELAYS_MS, fetchChatContextShared, useChatContextView } from '../products/work/useChatContextView'
@@ -155,5 +156,137 @@ describe('main chat polling and fetch deduplication (#4227)', () => {
     } finally {
       await act(async () => root.unmount())
     }
+  })
+
+  it('syncs mounted useChatContextView subscribers on shared refreshes and account_limits livefeed notices', async () => {
+    const initialA: ChatContextView = {
+      session_id: 'sess-sync-a',
+      used_tokens: 40_000,
+      window_tokens: 1_000_000,
+      limits: [{ label: '5h', used_percent: 12 }],
+      can_compact: false,
+      can_new_chat: false,
+    }
+    const updatedA: ChatContextView = {
+      session_id: 'sess-sync-a',
+      used_tokens: 68_000,
+      window_tokens: 1_000_000,
+      limits: [{ label: '5h', used_percent: 37 }],
+      can_compact: false,
+      can_new_chat: false,
+    }
+    const initialB: ChatContextView = {
+      session_id: 'sess-sync-b',
+      used_tokens: 12_000,
+      window_tokens: 1_000_000,
+      limits: [{ label: '5h', used_percent: 12 }],
+      can_compact: false,
+      can_new_chat: false,
+    }
+    const updatedB: ChatContextView = {
+      session_id: 'sess-sync-b',
+      used_tokens: 12_000,
+      window_tokens: 1_000_000,
+      limits: [{ label: '5h', used_percent: 37 }],
+      can_compact: false,
+      can_new_chat: false,
+    }
+
+    let emitAccountLimits: ((notice?: LiveFeedNotice) => void) | undefined
+    vi.spyOn(liveFeed, 'subscribe').mockImplementation((kinds: readonly LiveFeedKind[], _workflow, onChange) => {
+      if (kinds.includes('account_limits')) emitAccountLimits = onChange
+      return () => {
+        if (emitAccountLimits === onChange) emitAccountLimits = undefined
+      }
+    })
+
+    let aCalls = 0
+    let bCalls = 0
+    const spy = vi.spyOn(agentApi, 'getChatContext').mockImplementation(async (sid: string) => {
+      if (sid === 'sess-sync-a') {
+        aCalls += 1
+        return aCalls === 1 ? initialA : updatedA
+      }
+      bCalls += 1
+      return bCalls === 1 ? initialB : updatedB
+    })
+
+    function Reader({ sessionId, busy = false }: { sessionId: string; busy?: boolean }) {
+      const view = useChatContextView(sessionId, busy, true)
+      return <span>{view ? `${view.used_tokens}:${view.limits?.[0]?.used_percent ?? 0}` : 'none'}</span>
+    }
+
+    // Warm thread B's cache before the account_limits notice arrives.
+    const cachedB = await fetchChatContextShared('sess-sync-b')
+    expect(cachedB.limits?.[0]?.used_percent).toBe(12)
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <>
+            <Reader sessionId="sess-sync-a" busy={false} />
+            <Reader sessionId="sess-sync-a" busy={true} />
+          </>
+        )
+      })
+      expect(host.textContent).toBe('40000:1240000:12')
+      expect(emitAccountLimits).toBeDefined()
+
+      // An account_limits livefeed notice refreshes thread A and broadcasts to both idle + busy mounts.
+      await act(async () => {
+        emitAccountLimits?.({ kind: 'account_limits', project: '', workflow: '' })
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(host.textContent).toBe('68000:3768000:37')
+
+      // Thread B's previously cached snapshot is now invalidated by the account_limits notice.
+      const freshB = await fetchChatContextShared('sess-sync-b')
+      expect(freshB.limits?.[0]?.used_percent).toBe(37)
+      expect(spy).toHaveBeenCalledTimes(4)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('queues one trailing refresh when a forced revision arrives while a fetch is already in flight', async () => {
+    let resolveFirst!: (view: ChatContextView) => void
+    const firstPromise = new Promise<ChatContextView>(resolve => { resolveFirst = resolve })
+    const secondView: ChatContextView = {
+      session_id: 'sess-inflight',
+      used_tokens: 95_000,
+      window_tokens: 1_000_000,
+      can_compact: false,
+      can_new_chat: false,
+    }
+    const spy = vi.spyOn(agentApi, 'getChatContext')
+      .mockReturnValueOnce(firstPromise)
+      .mockResolvedValueOnce(secondView)
+
+    const p1 = fetchChatContextShared('sess-inflight', true, 'rev:ev-1')
+    // Same reasonKey deduplicates with no follow-up.
+    const pSame = fetchChatContextShared('sess-inflight', true, 'rev:ev-1')
+    expect(pSame).toBe(p1)
+    // A newer event arriving mid-flight schedules one trailing fetch.
+    const p2 = fetchChatContextShared('sess-inflight', true, 'rev:ev-2')
+    expect(p2).toBe(p1)
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    resolveFirst({
+      session_id: 'sess-inflight',
+      used_tokens: 50_000,
+      window_tokens: 1_000_000,
+      can_compact: false,
+      can_new_chat: false,
+    })
+    await p1
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(spy).toHaveBeenCalledTimes(2)
+    const latest = await fetchChatContextShared('sess-inflight')
+    expect(latest.used_tokens).toBe(95_000)
   })
 })

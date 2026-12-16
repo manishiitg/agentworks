@@ -385,6 +385,18 @@ func canonicalChatBillingProvider(provider string) string {
 	}
 }
 
+func chatUsageCanonicalConnection(subject chatUsageSubject) string {
+	canonical := canonicalChatBillingProvider(subject.provider)
+	connID := strings.TrimSpace(subject.connection)
+	if suffix, ok := strings.CutPrefix(connID, llmguard.ServerDefaultConnectionPrefix); ok {
+		connID = "global:" + suffix
+	}
+	if connID == "" && !subject.switched && canonical != "" {
+		connID = "global:" + canonical
+	}
+	return connID
+}
+
 // chatContextAccountInfo resolves the active account display label (plus Antigravity model family bucket),
 // billing type ("subscription" vs "api_key"), and API-key spend (Today / Week) for the right-pane Context section.
 func (api *StreamingAPI) chatContextAccountInfo(ctx context.Context, owner string, subject chatUsageSubject) (label, billing string, spend *accountSpend) {
@@ -392,13 +404,7 @@ func (api *StreamingAPI) chatContextAccountInfo(ctx context.Context, owner strin
 	if canonical == "" {
 		return "", "", nil
 	}
-	connID := strings.TrimSpace(subject.connection)
-	if suffix, ok := strings.CutPrefix(connID, llmguard.ServerDefaultConnectionPrefix); ok {
-		connID = "global:" + suffix
-	}
-	if connID == "" && !subject.switched {
-		connID = "global:" + canonical
-	}
+	connID := chatUsageCanonicalConnection(subject)
 	if connID == "" {
 		return "", "", nil
 	}
@@ -601,11 +607,13 @@ func (api *StreamingAPI) chatUsage(sessionID string, subject chatUsageSubject, w
 		used, window, limits = api.chatContextUsage(sessionID, subject.provider, subject.model, withLimits)
 	}
 	if withLimits {
-		if len(limits) == 0 {
-			limits = api.probedChatLimitsForModel(subject.owner, subject.provider, subject.model, subject.connection)
-		} else if subject.connection != "" {
-			if snapshot, ok := subscriptionLimits.get(subject.provider, subject.connection); ok {
-				limits = mergeExtraChatUsageLimits(limits, selectChatUsageLimits(subject.provider, subject.model, snapshot.Windows))
+		if connID := chatUsageCanonicalConnection(subject); connID != "" {
+			// Plan limits belong to the account, not one thread. Prefer the shared account
+			// snapshot (updated by live events across all threads and background probes) over
+			// an older thread-local snapshot, falling back to thread-local limits only while
+			// no shared snapshot exists yet.
+			if shared := api.probedChatLimitsForModel(subject.owner, subject.provider, subject.model, connID); len(shared) > 0 {
+				limits = shared
 			}
 		}
 	}
@@ -703,7 +711,7 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	view.Limits = annotateChatUsagePace(view.Limits, time.Now())
 	view.AccountLabel, view.AccountBilling, view.AccountSpend = api.chatContextAccountInfo(ctx, owner, subject)
 	if len(view.Limits) == 0 {
-		view.LimitsNote = probedChatLimitsNote(subject.provider, subject.connection)
+		view.LimitsNote = probedChatLimitsNote(subject.provider, chatUsageCanonicalConnection(subject))
 	}
 	view.TotalOnly = isCodingAgentProvider(subject.provider, subject.model)
 	var breakdown nativeBreakdown
