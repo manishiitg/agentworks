@@ -268,6 +268,7 @@ export interface TeamTabPresence {
   tone: TeamTabPresenceTone;
 }
 export interface TeamTabAgent {
+  access?: string;
   activity?: TeamActivityStatus;
   address?: string;
   audience?: TeamAudience;

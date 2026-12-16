@@ -7,6 +7,7 @@ import { teamCanReadChat } from '../../products/work/catchUpDraft'
 import { InviteShareList } from '../../products/work/InviteShareList'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from '../../products/work/inviteShares'
 import { fillOpenChatDraft } from '../../utils/agentPurposeDraft'
+import { TeamOnboardingPlan } from '../../products/work/TeamOnboardingPlan'
 
 /** What the welcome needs from the join: the project opened, where it lives, and whether it joined one the person had. */
 export type JoinWelcomeInfo = { project: string; connection?: string; inviter: string; team: string; folder?: string; existing?: string }
@@ -45,6 +46,7 @@ export function JoinWelcome({ info, onClose }: { info: JoinWelcomeInfo; onClose:
           {person.doing && <span className="block max-w-[16rem] truncate text-[11px] text-muted-foreground">{person.doing}</span>}</span>
       </li>)}</ul>}
       {view && !othersShared && <p className="my-2 rounded-lg border border-dashed border-border px-3 py-2 text-[13px]"><b>{inviter} hasn't shared any agents yet.</b> <span className="text-muted-foreground">You can still ask {inviter} directly; it reaches them as a card.</span></p>}
+      <div className="my-2.5"><TeamOnboardingPlan target={target} projectId={info.project} compact /></div>
       <p className="mb-1.5 mt-2 text-[13px] font-semibold">Try one of these</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={!view} onClick={() => setSheet('catchup')} className={button}>☀ Catch me up on {teamName}</button>

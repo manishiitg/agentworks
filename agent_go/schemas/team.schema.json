@@ -2612,6 +2612,9 @@
     "TeamTabAgent": {
       "additionalProperties": false,
       "properties": {
+        "access": {
+          "type": "string"
+        },
         "activity": {
           "$ref": "#/$defs/TeamActivityStatus"
         },

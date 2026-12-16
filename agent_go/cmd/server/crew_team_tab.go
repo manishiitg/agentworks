@@ -281,6 +281,8 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	// The panel follows everything else in the reply, on every return path (#8102).
 	var everyone []crewTeamAgentsPerson // every person's agents, for the panel's today lines
 	defer func() { out.TeamPanel = crewTeamPanelFor(ctx, t, viewer, &out, everyone) }()
+	// Each row's access for this viewer (#8644): one label the onboarding and agent cards show, decided here.
+	defer func() { crewTeamTabAccess(t.ProjectID, viewer, out.Agents) }()
 	// #2965 speed: where a slow Team tab spends its time (cumulative ms at each step).
 	start, laps := time.Now(), []string{}
 	lap := func(step string) { laps = append(laps, fmt.Sprintf("%s=%d", step, time.Since(start).Milliseconds())) }

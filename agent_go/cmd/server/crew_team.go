@@ -47,6 +47,8 @@ type crewTeamInvite struct {
 	Folder crewTeamFolder `json:"folder"`
 	// Repos lets the invited person's Mac suggest their project with the same code first (#7510).
 	Repos []string `json:"repos,omitempty"`
+	// Onboarding is the Team's plan preview (#8644): first task and the agents to meet, names and purposes only.
+	Onboarding *crewTeamInvitePlan `json:"onboarding,omitempty"`
 }
 
 // crewTeamFolder is what the Team shares (owner, 5 Nov): one or more chosen folders inside the Crew. Files
@@ -1553,7 +1555,7 @@ func (api *StreamingAPI) listCrewTeams(w http.ResponseWriter, r *http.Request) {
 		if isMember {
 			out = append(out, t.view(claims.UserID))
 		} else {
-			invites = append(invites, crewTeamInvite{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ProjectID: t.ProjectID, Name: t.Name, OwnerName: shareOwnerLabel(t.OwnerID), CanAddToMac: t.Folder.shared(), Folder: t.Folder, Repos: t.Repos, Notice: crewTeamInvitePresentation(t)})
+			invites = append(invites, crewTeamInvite{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ProjectID: t.ProjectID, Name: t.Name, OwnerName: shareOwnerLabel(t.OwnerID), CanAddToMac: t.Folder.shared(), Folder: t.Folder, Repos: t.Repos, Notice: crewTeamInvitePresentation(t), Onboarding: crewTeamInviteOnboarding(t)})
 		}
 	}
 	logAtMostEvery("crew_team_list|"+claims.UserID, logOnChangeRepeat, "[CREW_TEAM_LIST] actor=%s total_dirs=%d full_decodes=%d header_skipped=%d early_stops=%d old_order=%d header_bytes=%d ms=%d", logUsernameForUserID(claims.UserID), len(entries), fullDecodes, headerSkipped, earlyStops, oldOrder, headerBytes, time.Since(started).Milliseconds())
