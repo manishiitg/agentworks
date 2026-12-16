@@ -4,9 +4,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { SidebarPlace } from './SidebarPlace'
 import { useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, CirclePlay, Clock, Cloud, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Trash2, Workflow } from 'lucide-react'
-import { describeCron } from '../scheduler/scheduleRuns/cron'
-import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
+import { ChevronRight, CirclePlay, Cloud, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Trash2, Workflow } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { projectDashboardKey, useProjectDashboardPage, type ProjectDashboardPage } from '../../products/work/projectDashboardOpen'
@@ -15,8 +13,6 @@ import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sideb
 import { startSidebarDraft, startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 import { sidebarGroupKey, useSidebarAppGroups, type AppGroup, type AppUse } from './sidebarAppGroups'
 import { openSidebarWorkflow, type SidebarWorkflowRow, type WorkflowRowStatus } from './SidebarProjectWorkflows'
-import { openProjectInPlace } from '../../utils/openProjectInPlace'
-import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openAppAgent, startAppMoveOnline } from './appActions'
 import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { SidebarAppMenu } from './SidebarAppMenu'
@@ -228,16 +224,8 @@ function WorkflowAppRow({ row, status, projectId, canMove }: { row: SidebarWorkf
   </div>
 }
 
-/** Open the project's Schedules panel on the right from a schedule under an app (owner, 15 Dec). */
-export function openAppSchedules(projectId: string, scheduleId: string, connection?: string) {
-  sidebarEvent('app_schedule=open', projectId, connection, sidebarCode(scheduleId))
-  useProjectDashboardPage.getState().close()
-  openProjectInPlace(connection || getRawActiveWorkspaceId(), { surface: 'work', id: projectId }, 'left_menu_app_schedule')
-  useProductSurfaceStore.getState().setPendingWorkView('schedules')
-}
-
-/** One app in the left menu as a group (#8041): its name opens the page; the arrow shows the agent, workflows and
- * schedules it uses. Tables stay in its links for Move online but are not shown (owner, 15 Dec: not useful to people). Apps from a linked online project have no saved links here and show as a plain row. */
+/** One app in the left menu as a group (#8041): its name opens the page; the arrow shows the agent and workflows it
+ * uses. Schedules live on the workflow's page (owner, 16 Dec). Tables stay in its links for Move online but are not shown (owner, 15 Dec: not useful to people). Apps from a linked online project have no saved links here and show as a plain row. */
 function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, onOpenMacCopy, onRemoveMacCopy, projectId, connection, workflowRows }: {
   row: Row; group?: AppGroup; statuses: Record<string, WorkflowRowStatus>; selected: boolean; open: boolean
   onToggle: () => void; onOpen: () => void; onOpenMacCopy?: () => void; onRemoveMacCopy?: () => void; projectId: string; connection?: string
@@ -249,7 +237,6 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
   })
   const states = workflows.map(wf => statuses[wf.id]?.state)
   const mark = states.includes('failed') ? 'failed' : states.includes('running') ? 'running' : undefined
-  const schedules = group?.schedules ?? []
   const rowClass = `${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground`
   const kind = 'shrink-0 text-[10.5px] text-muted-foreground/80'
   // The app's ⋯ in the left menu holds every app action (owner, 16 Dec: the app page stays clean). It mounts on first
@@ -305,14 +292,6 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
           <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(info?.state)}`} />
           {info?.state === 'failed' ? <span className="shrink-0 text-[10.5px] text-destructive">failed</span>
             : info?.state === 'running' ? <span className={kind}>running</span> : <span className={kind}>workflow</span>}
-        </button>
-      })}
-      {schedules.map(item => {
-        const when = item.cron ? describeCron(item.cron) : ''
-        return <button key={item.id} type="button" role="listitem" title={`${item.name}${when ? ` — ${when}` : ''}${item.enabled ? '' : ' (off)'}. Opens Schedules.`} onClick={() => openAppSchedules(projectId, item.id, connection)} className={`${rowClass} text-muted-foreground`}>
-          <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
-          <span className={`min-w-0 flex-1 truncate text-left ${item.enabled ? 'text-foreground' : 'text-muted-foreground line-through'}`}>{item.name}</span>
-          <span className={kind}>{item.enabled ? 'schedule' : 'off'}</span>
         </button>
       })}
       {group.online && onOpenMacCopy && <button type="button" role="listitem" onClick={onOpenMacCopy} className={`${rowClass} text-muted-foreground`}>

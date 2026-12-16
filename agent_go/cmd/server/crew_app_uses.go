@@ -19,7 +19,6 @@ type crewAppUse struct {
 	Workflows []string          `json:"workflows"`
 	Tables    int               `json:"tables"`
 	Online    *crewAppOnline    `json:"online,omitempty"`
-	Schedules []crewAppSchedule `json:"schedules"`
 	// CanMove: Move online is offered (the project's Team is on). Without a Team the app has nowhere online to go.
 	CanMove bool `json:"can_move"`
 }
@@ -123,13 +122,12 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 		queueAppAutoLink(root, "first_read")
 	}
 	logOnChange("app_uses_unlinked:"+projectID, "[SIDEBAR] event=app_uses_read project=%s apps=%d unlinked=%d matched_on_read=0", projectID, len(ids), len(unlinked))
-	schedules := api.appSchedules(r, claims, projectID, root, saved)
 	for _, id := range ids {
 		links, ok := saved[id]
 		if !ok {
 			continue
 		}
-		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables), Online: readAppOnline(projectID, id), CanMove: canMove, Schedules: schedules[id]}
+		use := crewAppUse{Agents: []appChoice{}, Workflows: append([]string{}, links.Workflows...), Tables: len(links.Tables), Online: readAppOnline(projectID, id), CanMove: canMove}
 		if len(links.Agents) > 0 && agentNames == nil {
 			agentNames = map[string]string{}
 			choices, e := appAgents(r.Context(), caller, dashboardTarget{Root: root, Kind: "crew", ID: projectID})
@@ -150,83 +148,9 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 		}
 		sort.Strings(use.Workflows)
 		apps[id] = use
-		logOnChange("app_group:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s agents=%d agents_missing=%d workflows=%d tables=%d schedules=%d online=%t", projectID, id, len(use.Agents), missing, len(use.Workflows), use.Tables, len(use.Schedules), use.Online != nil)
+		logOnChange("app_group:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s agents=%d agents_missing=%d workflows=%d tables=%d online=%t", projectID, id, len(use.Agents), missing, len(use.Workflows), use.Tables, use.Online != nil)
 	}
 	// groups: the left menu shows one Apps section, a workflow without a page as its own app (owner, 16 Dec).
 	// can_move: Move online 24/7 is offered for this project's apps, including those workflow-only ones.
 	writeAIJSON(w, map[string]any{"apps": apps, "groups": true, "can_move": canMove})
-}
-
-// crewAppSchedule is one schedule shown under an app in the left menu (owner, 15 Dec 2026): its linked workflows'
-// own schedules and any message schedule linked to the app. Clicking it opens the project's Schedules panel.
-type crewAppSchedule struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Cron     string `json:"cron,omitempty"`
-	Enabled  bool   `json:"enabled"`
-	Workflow string `json:"workflow,omitempty"`
-}
-
-// appSchedules reads the schedules of the workflows and the message schedules the apps link. It reads only what is
-// linked: each linked workflow's settings once, and the project's message schedules only when an app links one.
-func (api *StreamingAPI) appSchedules(r *http.Request, claims *UserClaims, project, root string, apps map[string]appLinks) map[string][]crewAppSchedule {
-	out := map[string][]crewAppSchedule{}
-	ctx := r.Context()
-	byWorkflow := map[string][]crewAppSchedule{}
-	wanted := map[string]bool{}
-	timers := false
-	for _, l := range apps {
-		for _, wf := range l.Workflows {
-			wanted[wf] = true
-		}
-		timers = timers || len(l.Timers) > 0
-	}
-	if len(wanted) > 0 {
-		for _, wf := range crewWorkflowsOf(root) {
-			if !wanted[wf.ID] {
-				continue
-			}
-			_, m := workflowAccessForWorkspacePath(ctx, claims, wf.Root)
-			if m == nil {
-				continue
-			}
-			for _, s := range m.Schedules {
-				if s.ID == "" || s.ScheduleType == "webhook" || s.Webhook != nil {
-					continue
-				}
-				byWorkflow[wf.ID] = append(byWorkflow[wf.ID], crewAppSchedule{ID: s.ID, Name: s.Name, Cron: s.CronExpression, Enabled: s.Enabled, Workflow: wf.ID})
-			}
-		}
-	}
-	messages := map[string]crewAppSchedule{}
-	if timers && api.projectActions != nil {
-		if jobs, err := api.projectActions.JobsForUserProject(ctx, claims.UserID, project); err == nil {
-			for _, job := range jobs {
-				s := job.Schedule
-				messages[s.ID] = crewAppSchedule{ID: s.ID, Name: s.Name, Cron: s.CronExpression, Enabled: s.Enabled, Workflow: s.WorkflowID}
-			}
-		} else {
-			logOnChange("app_schedules:"+project, "[SIDEBAR] event=app_schedules project=%s reason=schedules_unavailable", project)
-		}
-	}
-	for id, l := range apps {
-		seen := map[string]bool{}
-		list := []crewAppSchedule{}
-		for _, wf := range l.Workflows {
-			for _, s := range byWorkflow[wf] {
-				if !seen[s.ID] {
-					seen[s.ID] = true
-					list = append(list, s)
-				}
-			}
-		}
-		for _, t := range l.Timers {
-			if s, ok := messages[t]; ok && !seen[t] {
-				seen[t] = true
-				list = append(list, s)
-			}
-		}
-		out[id] = list
-	}
-	return out
 }
