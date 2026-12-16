@@ -35,7 +35,7 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 		// reason=owner), so there is no server address to hand out. They connect on that Mac instead (#8557).
 		if t, err := readCrewTeamReadOnly(project); err == nil {
 			if a, ok := t.registeredAgent(user, chatKey); ok && a.OwnerID == user && a.Place == "mac" {
-				return false, "", "This agent runs on your Mac. To reach it from another AI app, connect that app to AgentWorks on the same Mac (the agentworks command), not to this website.", "runs_on_mac"
+				return false, "", "This agent runs on your Mac. To reach it from another AI app on that Mac, open this agent's Share in the AgentWorks app there.", "runs_on_mac"
 			}
 		}
 		if crewRelayTwin(project) {
@@ -69,15 +69,45 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 	binding := hostedBridgeBinding{Profile: crewProfileID, Project: project, Chat: chatKey}
 	_, name, _ := strings.Cut(strings.TrimPrefix(address, "agent:"), "/")
 	if _, registered, err := existingHostedBridgeRegistration(snapshot, user, binding, name); err == nil && registered {
-		return true, action, "Your AI apps signed in to AgentWorks can message this agent by its address.", "registered"
+		return true, action, crewShareMCPWhy(true), "registered"
 	}
-	return false, action, "Not connected yet. Your AI apps can reach this agent once you sign one in to AgentWorks and send it a first message.", "not_registered"
+	return false, action, crewShareMCPWhy(false), "not_registered"
 }
 
-// crewShareMCPAction is the agent's instruction for connecting one AI app to exactly one agent address.
+// crewShareMCPWhy is the place's state. On a Mac the person's coding apps there (Claude Code, Codex, Cursor) reach
+// the Mac app's own server through the agentworks plugin; on a server it is an AI app connected with the person's login.
+func crewShareMCPWhy(registered bool) string {
+	switch {
+	case registered && IsLocalMode():
+		return "Your AI apps on this Mac can message this agent by its address."
+	case IsLocalMode():
+		return "Not used yet. Your AI apps on this Mac (Claude Code, Codex, Cursor) can message this agent by its address while AgentWorks is open."
+	case registered:
+		return "Your AI apps signed in to AgentWorks can message this agent by its address."
+	}
+	return "Not connected yet. Your AI apps can reach this agent once you sign one in to AgentWorks and send it a first message."
+}
+
+// crewShareMCPAction is the agent's instruction for connecting one AI app to exactly one agent address (#8557).
+//
+// On a Mac: the Mac app sets up Claude Code and Codex itself (agentworks setup desktop), Cursor needs
+// `agentworks setup cursor` once; each chat attaches by itself and its plugin's one tool `agentworks` talks to the Mac
+// app's server with no sign-in, sending as the attached chat (so no register step). A saved online `agentworks login`
+// sends to that server instead, where this local address does not exist.
+//
+// On a server: an AI app connects with the person's own login and must register a sender before it sends
+// (external_agent_messages.go named_sender_required).
 func crewShareMCPAction(address string) string {
+	const scope = "Don't change who can use this agent, don't publish it to the network and don't connect the whole project."
+	if IsLocalMode() {
+		return "Help the person reach only this agent from a coding app on this Mac (Claude Code, Codex or Cursor). " +
+			"The AgentWorks Mac app already set up Claude Code and Codex; for Cursor they run `agentworks setup cursor` once. They restart the app and keep AgentWorks open; no sign-in, token or key is needed. " +
+			"If that app's chat isn't connected yet, they ask it to connect this chat to AgentWorks. If it was signed in to an online server with `agentworks login`, it sends there instead and won't find this agent. " +
+			"Then that chat uses its `agentworks` tool with action=ask (or action=send) and target=" + address + "; the answer comes back in the returned inbox_id (action=read). " +
+			scope
+	}
 	return "Help the person reach only this agent from another AI app (for example Claude, ChatGPT or Cursor). " +
 		"Point them to Connect AI tools in AgentWorks: they add AgentWorks as a connector, sign in as themselves and allow messaging; never ask for, print or paste a token or key. " +
 		"Then have that app use the AgentWorks messages tool: first action=register with a short agent_name for the app, then action=send with that agent_name and target=" + address + "; this agent answers in the returned inbox_id. " +
-		"Don't change who can use this agent, don't publish it to the network and don't connect the whole project."
+		scope
 }
