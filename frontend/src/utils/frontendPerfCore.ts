@@ -96,8 +96,10 @@ const MAX_EVENTS_PER_WINDOW = 100
 const SAFE_IDENT_RE = /^[A-Za-z0-9_.:/-]{1,48}$/
 const TOKEN_LIKE_SEGMENT_RE = /^(?:eyJ[A-Za-z0-9_-]{12,}|[A-Za-z0-9_-]{36,})$/
 
-// Passive hover events queued behind an unrelated long task are not user
-// interactions and otherwise flood slow_interaction logs (#7593).
+// Passive hover and continuous drag-hover events queued behind an unrelated
+// long task or static non-repainting DOM are not discrete user interactions
+// and otherwise flood slow_interaction logs (#7593, #8513). Discrete drop /
+// dragstart / dragend events remain tracked.
 export const PASSIVE_HOVER_EVENT_TYPES: ReadonlySet<string> = new Set([
   'pointerenter',
   'pointerleave',
@@ -105,6 +107,9 @@ export const PASSIVE_HOVER_EVENT_TYPES: ReadonlySet<string> = new Set([
   'pointerout',
   'mouseover',
   'mouseout',
+  'dragover',
+  'dragenter',
+  'dragleave',
 ])
 
 export function isPassiveHoverEvent(eventType: string | null | undefined): boolean {
@@ -241,6 +246,7 @@ export class FrontendPerfCollector {
   private readonly areas = new Map<string, AreaBucket>()
   private longTasks: LongTaskRecord[] = []
   private slowInteractions: SlowInteractionRecord[] = []
+  private filteredPassiveInteractions = 0
   private framesTotal = 0
   private framesGt32 = 0
   private framesGt100 = 0
@@ -317,7 +323,10 @@ export class FrontendPerfCollector {
     presentationDelayMs?: number
   }): void {
     if (!Number.isFinite(entry.durationMs) || entry.durationMs < this.interactionThresholdMs) return
-    if (isPassiveHoverEvent(entry.eventType)) return
+    if (isPassiveHoverEvent(entry.eventType)) {
+      this.filteredPassiveInteractions += 1
+      return
+    }
     if (this.slowInteractions.length >= MAX_EVENTS_PER_WINDOW) return
     this.slowInteractions.push({
       ts: this.nowIso(),
@@ -397,6 +406,13 @@ export class FrontendPerfCollector {
     if (this.slowInteractions.length > 0) {
       out.push(...this.slowInteractions)
       this.slowInteractions = []
+    }
+
+    if (this.filteredPassiveInteractions > 0) {
+      console.info(
+        `[FRONTEND_PERF] event=filtered_passive_interactions count=${this.filteredPassiveInteractions} route=${route}`,
+      )
+      this.filteredPassiveInteractions = 0
     }
 
     if (this.framesTotal > 0) {

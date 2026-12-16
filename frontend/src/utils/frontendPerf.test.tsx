@@ -117,19 +117,45 @@ describe('frontendPerfCore', () => {
       target: textarea,
       durationMs: 12, // below 40ms threshold -> ignored
     })
-    for (const hoverEvent of ['pointerenter', 'pointerleave', 'pointerover', 'pointerout', 'mouseover', 'mouseout']) {
+    for (const hoverEvent of [
+      'pointerenter',
+      'pointerleave',
+      'pointerover',
+      'pointerout',
+      'mouseover',
+      'mouseout',
+      'dragover',
+      'dragenter',
+      'dragleave',
+    ]) {
       expect(isPassiveHoverEvent(hoverEvent)).toBe(true)
       collector.recordSlowInteraction({
         eventType: hoverEvent,
         target: plainDiv,
-        durationMs: 1200, // passive hover -> ignored (#7593)
+        durationMs: 1200, // passive hover / continuous dragover -> ignored (#7593, #8513)
       })
     }
     expect(isPassiveHoverEvent('pointerdown')).toBe(false)
     expect(isPassiveHoverEvent('click')).toBe(false)
     expect(isPassiveHoverEvent('keydown')).toBe(false)
+    expect(isPassiveHoverEvent('drop')).toBe(false)
+    expect(isPassiveHoverEvent('dragstart')).toBe(false)
+    expect(isPassiveHoverEvent('dragend')).toBe(false)
 
+    collector.recordSlowInteraction({
+      eventType: 'drop',
+      target: btn,
+      durationMs: 65.5,
+      processingMs: 42.3,
+      presentationDelayMs: 18.1,
+    })
+
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
     const records = collector.drain(false)
+    expect(infoSpy).toHaveBeenCalledWith(
+      '[FRONTEND_PERF] event=filtered_passive_interactions count=9 route=/work/proj-1',
+    )
+    infoSpy.mockRestore()
     const serialized = JSON.stringify(records)
     expect(serialized).not.toContain('topsecret')
     expect(serialized).not.toContain('private prompt')
@@ -153,6 +179,16 @@ describe('frontendPerfCore', () => {
         duration_ms: 74.2,
         processing_ms: 51.1,
         presentation_delay_ms: 20.4,
+      },
+      {
+        ts: '2026-12-12T10:00:00.000Z',
+        kind: 'slow_interaction',
+        route: '/work/proj-1',
+        event_type: 'drop',
+        target: 'button[data-perf-id=composer-send]',
+        duration_ms: 65.5,
+        processing_ms: 42.3,
+        presentation_delay_ms: 18.1,
       },
     ])
   })
