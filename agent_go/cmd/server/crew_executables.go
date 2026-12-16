@@ -489,6 +489,7 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 	if api.scheduler != nil {
 		api.scheduler.InvalidateWorkflowManifestCache()
 	}
+	queueAppAutoLink(root, "workflow_created") // the new workflow joins the app its name matches (#8041)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
 	json.NewEncoder(w).Encode(binding)

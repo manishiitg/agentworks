@@ -137,7 +137,13 @@ func (store productConversationRegistryStore) applyAutoName(ctx context.Context,
 	identity.AutoName = next
 	identity.UpdatedBy, identity.UpdatedAt = "auto-name", time.Now().UTC().Format(time.RFC3339)
 	document.Agents[entryKey] = identity
-	return true, store.writeDocument(ctx, path, document)
+	if err := store.writeDocument(ctx, path, document); err != nil {
+		return true, err
+	}
+	if name != "" {
+		queueAppAutoLinkForAgent(profileID, conversationKey) // a named agent joins the app its name matches (#8041)
+	}
+	return true, nil
 }
 
 // autoNameChatOnSend names an unnamed chat from its first message and asks for its AI title in the background.

@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
@@ -107,5 +110,55 @@ func TestAppBestMatchLinksByName(t *testing.T) {
 		if got := appBestMatch(name, apps); got != want {
 			t.Errorf("%q matched %q, want %q", name, got, want)
 		}
+	}
+}
+
+// Review 16 Dec (perf rule: stop the work, don't cache it): auto-linking runs when something is saved, not on the
+// left menu's polled read. A new workflow joins the app its name matches right after it is created, and an app whose
+// links are already saved keeps them.
+func TestNewWorkflowLinksItsAppAtSaveTime(t *testing.T) {
+	svc, _, ctx := newCrewCreationTestEnv(t)
+	t.Setenv("AGENT_PRODUCTS", "work,agentworks")
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	crew, err := svc.CreateCrewProject(ctx, CreateCrewRequest{UserID: "owner", WorkflowPath: "Workflow/build", Title: "Shop", Purpose: "Orders", IdempotencyKey: "autolink-save"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delay, list := appAutoLinkDelay, appAutoLinkApps
+	appAutoLinkDelay = 0
+	appAutoLinkApps = func(context.Context, string) ([]string, error) { return []string{"orders", "pricing"}, nil }
+	t.Cleanup(func() { appAutoLinkDelay, appAutoLinkApps = delay, list })
+	_, pricingFile, err := readAppLinks(crew.CrewID, "pricing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveLinkedApp(pricingFile, appLinks{Tables: []string{"prices"}}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{projectActions: svc}
+	createCrewWorkflowForTest(t, api, ctx, crew.CrewID, "Pricing update")
+	created := createCrewWorkflowForTest(t, api, ctx, crew.CrewID, "Orders refresh")
+	deadline := time.Now().Add(10 * time.Second)
+	var orders appLinks
+	for {
+		links, file, e := readAppLinks(crew.CrewID, "orders")
+		if e == nil && appLinksSaved(file) {
+			orders = links
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("creating the workflow did not link the orders app")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !appSelected(orders.Workflows, created.ID) {
+		t.Fatalf("orders links = %+v, want workflow %s", orders, created.ID)
+	}
+	lock, _ := appAutoLinkRunning.LoadOrStore(canonicalCrewWorkspaceRoot(created.CrewRoot), &sync.Mutex{})
+	lock.(*sync.Mutex).Lock() // let the run finish before the test's folders go
+	lock.(*sync.Mutex).Unlock()
+	if pricing, _, _ := readAppLinks(crew.CrewID, "pricing"); len(pricing.Workflows) != 0 || len(pricing.Tables) != 1 {
+		t.Fatalf("saved pricing links were overwritten: %+v", pricing)
 	}
 }

@@ -279,6 +279,9 @@ func dashboardWorkspaceRequest(ctx context.Context, req dashboards.Request) (das
 		if isMut && err == nil {
 			// Open pages show the new version by themselves (#7153).
 			publishReportChanged(req.Root)
+			if req.Action == "create" || req.Action == "update" || req.Action == "undelete" {
+				queueAppAutoLink(req.Root, "app_saved") // a new or renamed app joins its workflows and agents (#8041)
+			}
 		}
 		return result, err
 	}
