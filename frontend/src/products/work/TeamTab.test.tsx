@@ -370,3 +370,58 @@ it('shows permitted role change from expanded People row and reflects updated ro
     vi.mocked(changeCrewPerson).mockReset()
   }
 })
+
+// #8652: creating a selection and narrowing a live Team both require the server review.
+it.each([false, true])('reviews only chosen project members before saving (linked=%s)', async linked => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const directory = vi.spyOn(api, 'get').mockResolvedValue({data: {users: []}})
+  const project = 'choose-project'
+  const team = { team_id: 'team-1', name: 'Design', owner: '', people: 3, company: true, can_remove: true }
+  const view: Awaited<ReturnType<typeof crewPeople>> = {kind: 'server', team_on: true, intro: '', can_add: true, company_teams: true, team_selection: true,
+    owner: {user_id: 'owner', name: 'Owner', owner: true, role: 'owner'}, people: [],
+    teams: linked ? [team] : [], team_choices: linked ? [] : [team]}
+  vi.mocked(crewPeople).mockResolvedValue(view)
+  const change = vi.mocked(changeCrewPerson).mockReset()
+  change.mockResolvedValueOnce({ selection: { name: 'Design', mode: linked ? 'everyone' : 'none', count: linked ? 4 : 2,
+    available: true, members: [
+      {user_id: 'one', name: 'Designer', selected: linked},
+      {user_id: 'two', name: 'Reviewer', selected: linked},
+      {user_id: 'three', name: 'Writer', other: 'Added directly', selected: linked},
+    ] } })
+    .mockResolvedValueOnce({ confirm_needed: true, review_key: 'review-1', preview: { title: 'Check access', button: 'Save changes',
+      happens: [linked ? 'Lose access: Reviewer' : 'Gain access: Designer'], stays: ['Keep access: Writer'] } })
+    .mockResolvedValueOnce({ changed: true, view: {...view, teams: [{...team, selected: true, people: 1}], team_choices: []} })
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)!
+  const click = async (element: HTMLElement) => { await act(async () => { element.click(); await Promise.resolve() }) }
+  const check = (label: string) => document.querySelector<HTMLInputElement>('input[aria-label="' + label + '"]')!
+  try {
+    await act(async () => { openCrewAccess(project, '', 'team', 'people'); root.render(<TeamTab projectId={project}/>); await Promise.resolve() })
+    await click(button('+ Add a person or Team'))
+    await click(linked ? button('Edit access') : [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Design · 3 people'))!)
+    const base = {level: 'team_select', person: '', team: 'team-1'}
+    expect(change).toHaveBeenLastCalledWith({project}, base)
+    expect(check('Writer')).toBeNull()
+    expect(check('Designer').checked).toBe(linked)
+    await click(button('Everyone'))
+    expect(check('Reviewer').disabled).toBe(true)
+    await click(button('Choose people'))
+    await click(check(linked ? 'Reviewer' : 'Designer'))
+    await click(button('Review changes'))
+    const request = {...base, team_mode: 'chosen', selected_people: ['one']}
+    expect(change).toHaveBeenLastCalledWith({project}, request)
+    expect(document.body.textContent).toContain(linked ? 'Lose access: Reviewer' : 'Gain access: Designer')
+    expect(document.body.textContent).toContain('Keep access: Writer')
+    expect(change).toHaveBeenCalledTimes(2)
+    await click(button('Save changes'))
+    expect(change).toHaveBeenLastCalledWith({project}, {...request, confirm: true, review_key: 'review-1'})
+    expect(document.querySelector('[aria-label="Team access"]')).toBeNull()
+    await click(button('+ Add a person or Team'))
+    expect(host.textContent).toContain('Design · 1 selected')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove(); directory.mockRestore(); change.mockReset()
+    vi.mocked(crewPeople).mockImplementation(() => new Promise(() => {}))
+  }
+})
