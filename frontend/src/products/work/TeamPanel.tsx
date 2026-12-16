@@ -136,8 +136,8 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
 }) {
  const [query,setQuery]=useState('')
  const [openTeam,setOpenTeam]=useState('')
- const [allPeople,setAllPeople]=useState(false)
- useEffect(()=>{setQuery('');setAllPeople(false)},[scope])
+ const [peopleOpen,setPeopleOpen]=useState(false)
+ useEffect(()=>{setQuery('');setPeopleOpen(false);setOpenTeam('')},[scope])
 
  const rows=agents.filter(row=>!row.mine)
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
@@ -216,19 +216,24 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const sorted=everyone.sort((a,b)=>Number(a.invited)-Number(b.invited)
   || Number(!!b.item?.presence?.online)-Number(!!a.item?.presence?.online)
   || (b.at||'').localeCompare(a.at||''))
- const limit=3
- const canFold=!needle&&sorted.length>limit
- const compact=canFold&&!allPeople
- const visiblePeople=compact?sorted.slice(0,limit):sorted
- // Don't lose an open row on a presence refresh or when clearing a search.
- const selected=compact&&sorted.find(g=>g.id===selectedPerson)
- if(selected&&!visiblePeople.includes(selected))visiblePeople[limit-1]=selected
- const groups=[...visiblePeople,...projectGroups.map(withAgents)]
+ // A person opened from elsewhere should be visible, but opening an online project never unfolds People.
+ const selectedInRoster=sorted.some(g=>g.id===selectedPerson)
+ useEffect(()=>{if(selectedInRoster)setPeopleOpen(true)},[scope,selectedPerson,selectedInRoster])
+ const faces=sorted.filter(g=>!g.invited&&g.item?.presence?.online).slice(0,3)
+ const remaining=sorted.length-faces.length
+ const togglePeople=()=>{
+  if(peopleOpen){
+   setQuery('')
+   if(selectedInRoster)onPersonSelect?.(undefined)
+  }
+  setPeopleOpen(!peopleOpen)
+ }
+ const groups=[...(peopleOpen?sorted:[]),...projectGroups.map(withAgents)]
  const shown=groups.filter(g=>!needle||[g.label,...g.members.map(name)].join(' ').toLowerCase().includes(needle))
  const catchUpIDs=shown.filter(g=>g.catchUp).map(g=>g.id).sort().join(',')
  useEffect(()=>{
-  console.info('[CREW_TEAM] event=people_catch_up_shown',{scope,people:catchUpIDs})
- },[scope,catchUpIDs])
+  console.info('[CREW_TEAM] event=people_catch_up_shown',{scope,people:catchUpIDs,expanded:peopleOpen,total:sorted.length,faces:faces.length})
+ },[scope,catchUpIDs,peopleOpen,sorted.length,faces.length])
  const visibleIDs=shown.find(group=>group.id===selectedPerson)?.members.map(row=>row.id).sort().join(',')
  useEffect(()=>{
   if(visibleIDs!==undefined) console.info('[CREW_TEAM] event=people_agents_shown',{person:selectedPerson,agents:visibleIDs})
@@ -297,18 +302,27 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   <MeetSharedAgents key={introKey} storageKey={introKey} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
-  <div className="text-[11px] font-medium text-muted-foreground">People</div>
-  {(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
+  <button type="button" aria-label={`People (${sorted.length})`} aria-expanded={peopleOpen}
+   onClick={togglePeople} className={personRow}>
+   <Users aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground"/>
+   <span className="font-medium">People</span>
+   <span className="mr-auto text-[11px] tabular-nums text-muted-foreground">{sorted.length}</span>
+   {!peopleOpen&&faces.length>0&&<>
+    <span className="flex -space-x-1.5">
+     {faces.map(({id,label,item})=><span key={id} title={label+' · Online'} className="relative flex">
+      <Avatar {...item} name={label} connection={avatarConnection} className="h-6 w-6 text-[10px] ring-2 ring-background"/>
+      <span aria-hidden className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>
+     </span>)}
+    </span>
+    {remaining>0&&<span className="text-[11px] tabular-nums text-muted-foreground">+{remaining}</span>}
+   </>}
+   <ChevronRight aria-hidden className={peopleOpen?'h-3.5 w-3.5 shrink-0 rotate-90':'h-3.5 w-3.5 shrink-0'}/>
+  </button>
+  {peopleOpen&&(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
-  {!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
+  {peopleOpen&&!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
   {shown.filter(g=>!g.project).map(groupRow)}
-  {canFold&&<button type="button" aria-expanded={allPeople}
-   className="flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-primary hover:bg-background/40"
-   onClick={()=>setAllPeople(!allPeople)}>
-   {allPeople?'Show less':`+${sorted.length-limit} more`}
-   <ChevronRight aria-hidden className={allPeople?'h-3 w-3 -rotate-90':'h-3 w-3 rotate-90'}/>
-  </button>}
   {!needle&&!tagged&&(list?.teams||[]).map(teamRow)}
   {shown.filter(g=>g.project).map(groupRow)}
   {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the

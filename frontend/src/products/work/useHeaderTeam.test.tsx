@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   crewSharePage: vi.fn(),
   teamRequest: vi.fn(),
   teamChanged: vi.fn(),
-  agentCard: vi.fn(async (..._args: unknown[]) => ({ purpose: '', questions: [], when_others_ask: '', ok: true })),
+  agentCard: vi.fn(async (..._args: unknown[]) => ({ purpose: '', questions: [] as string[], when_others_ask: '', ok: true })),
   requestTeamCard: vi.fn((..._args: unknown[]) => true),
   listFunctions: vi.fn(async () => ({ can_manage: false, functions: [], calls: [] })),
 }))
@@ -241,12 +241,24 @@ describe('useHeaderTeam (#8446)', () => {
       { agent_key: 'team-agent-lead', pair: 'whole_team' },
     )
 
+    // #8587: no second click to inspect the owner profile. Opening it must not alter sharing.
+    mocks.agentCard.mockResolvedValueOnce({ purpose: 'Review releases', questions: ['What passed?', 'What is blocked?'], when_others_ask: '', ok: true })
     // Open Team panel and toggle Share with Team -> POST /agent-rule to the online project target.
     mocks.teamRequest.mockClear()
     await act(async () => { teamChip!.click() })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const shareSwitch = document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Share with Team"]')
     expect(shareSwitch).toBeTruthy()
+    const profile = document.querySelector('[data-testid="agent-card"]')!
+    expect(profile.textContent).toContain('Review releases')
+    expect([...profile.querySelectorAll('li')].map(row => row.textContent)).toEqual(['What passed?', 'What is blocked?'])
+    expect(document.querySelector('[aria-label="Only these questions"]')).toBeTruthy()
+    const instructions = document.querySelector<HTMLDetailsElement>('section[aria-label="Share with Team"] details')!
+    expect(instructions.open).toBe(false)
+    await act(async () => { instructions.querySelector('summary')!.click() })
+    expect(instructions.open).toBe(true)
+    expect(instructions.querySelector('select')?.textContent).toContain('Peer')
+    expect(mocks.teamRequest).not.toHaveBeenCalled()
     await act(async () => { shareSwitch!.click() })
 
     expect(mocks.teamRequest).toHaveBeenCalledWith(

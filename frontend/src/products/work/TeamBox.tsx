@@ -78,9 +78,15 @@ function PersonInstructions({ people, lines, busy, save, prepare }: {
   const [person, setPerson] = useState('')
   if (!people.length) return null
   const previous = lines.find(item => item.user_id === person)?.line || ''
-  return <div className="mt-3 space-y-1.5 border-t border-border pt-2 text-xs">
+  return <details className="group/instructions mt-3 space-y-1.5 border-t border-border pt-2 text-xs">
+    <summary className="flex cursor-pointer list-none items-center gap-2 py-1 font-medium [&::-webkit-details-marker]:hidden">
+      Instructions by person
+      {lines.length > 0 && <span className="text-muted-foreground">{lines.length}</span>}
+      <ChevronDown aria-hidden className="ml-auto size-3.5 -rotate-90 text-muted-foreground group-open/instructions:rotate-0" />
+    </summary>
+    {lines.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
     <div className="flex flex-wrap items-center gap-1">
-      <label htmlFor={personId} className="font-medium">Instructions by person</label>
+      <label htmlFor={personId} className="font-medium">Teammate</label>
       <SettingHelp label="instructions by person">Give the agent guidance for one teammate’s requests. This doesn’t change who can open the chat or which questions they can ask.</SettingHelp>
     </div>
     <select id={personId} className="block w-full rounded border border-border bg-background p-1.5" value={person} disabled={busy}
@@ -97,13 +103,13 @@ function PersonInstructions({ people, lines, busy, save, prepare }: {
           onClick={() => void save({ when_asks: { [person]: '' } })}>Remove instructions</button>}
       </div>
     </>}
-  </div>
+  </details>
 }
 
-function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules, generate }: {
+function QuestionRules({ lines, busy, questionsOnly, rules, generate }: {
   generate: () => void
   lines: AgentCard; busy: boolean
-  questionsOnly: boolean; whenAsks: { user_id: string; name: string; line: string }[]
+  questionsOnly: boolean
   rules: (body: { questions_only?: boolean }) => void
 }) {
   const questions = lines.questions.map(q => q.trim()).filter(Boolean)
@@ -121,7 +127,9 @@ function QuestionRules({ lines, busy, questionsOnly, whenAsks, rules, generate }
     </div>
     {!questions.length && <button type="button" className="mt-1 font-medium text-primary" disabled={busy}
       onClick={generate}>Generate questions</button>}
-    {whenAsks.map(line => <CardText key={line.user_id} label={`When ${line.name} asks`} value={line.line} />)}
+    {questions.length > 0 && <p className="mt-1 text-[11px] text-muted-foreground">
+      {questionsOnly ? 'Unpaired teammates and their agents must choose a listed question.' : 'Unpaired teammates and their agents can also ask their own questions.'}
+    </p>}
   </div>
 }
 
@@ -170,7 +178,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const shareFetchFailed = useRef(false)
   const [savedRules, setSavedRules] = useState<TeamTabAgent['when_asks']>()
   const [savedCard, setSavedCard] = useState<AgentCard>()
-  const [preview, setPreview] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -218,7 +225,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const agentKey = agent?.key
   const sharePlacesEnabled = Boolean(mine && view?.share_places_enabled)
   useEffect(() => { setCard(undefined); setPendingPlaces({}) }, [agentKey, projectId, tabId])
-  useEffect(() => { setPreview(false); setSavedRules(undefined); setSavedPair(undefined) }, [agentKey, open])
+  useEffect(() => { setSavedRules(undefined); setSavedPair(undefined) }, [agentKey, open])
   useEffect(() => {
     if (!open || !target || !mine || !agentKey) {
       cardLoadedKey.current = ''
@@ -261,18 +268,17 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     return () => { active = false }
   }, [open, target, mine, agentKey, tabId, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
-  useEffect(() => { if (open !== 'team') setPreview(false) }, [open])
   useEffect(() => { if (!open) { setPage('menu'); setError(''); shareFetchFailed.current = false; setPicking(false) } }, [open])
 
   useEffect(() => {
     setSavedCard(undefined)
-    if (!preview || !sessionId || !mine || open !== 'team') return
+    if (!sessionId || !mine || open !== 'team' || page !== 'menu') return
     let current = true
     void agentCard(sessionId, {}).then(value => {
       if (current && value.ok) setSavedCard(value)
     }).catch(() => { /* The listed identity remains available. */ })
     return () => { current = false }
-  }, [preview, sessionId, mine, open, agentKey])
+  }, [sessionId, mine, open, page, agentKey])
   const sharePlaces = card?.key === agentKey ? card?.ask?.places : undefined
   const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
   const showShareChip = sharePlacesEnabled || hasPlaces
@@ -405,7 +411,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     const saved = await save({ share: on })
     setSharing(false)
     if (!saved) return
-    setPreview(on)
     if (!on) return
     if (requestTeamCard(tabId)) setOpenPanel(null)
     else setError('Shared with Team. Reopen this chat to prepare the card.')
@@ -565,29 +570,23 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
       </>}
     </div>
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
-    {sharedNow && <div className="mt-2 border-t border-border pt-2">
-      <div className="flex flex-wrap items-center gap-1">
-        <button type="button" aria-expanded={preview} onClick={() => setPreview(value => !value)}
-          className="flex min-w-0 items-center gap-1.5 text-left font-medium hover:text-primary">
-          <ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${preview ? '' : '-rotate-90'}`} />
-          <span>{preview ? 'Agent card' : shownLines.purpose.trim() || 'Agent card'}</span>
-        </button>
+    <div key={agentKey} className="mt-3 border-t border-border pt-3">
+      {!sharedNow && <p className="mb-2 text-muted-foreground">Preview · Team sharing is off. Pairing stays the same.</p>}
+      <AgentCardPreview teammate profileActions={<>
         <SettingHelp label="agent card">This shows teammates what the agent does, what they can ask and any limits. Update in chat asks the agent to refresh its purpose and examples.</SettingHelp>
-        <span className="ml-auto text-[11px] text-muted-foreground">{questionsOnly ? 'Only listed questions' : ''}</span>
-        <button type="button" disabled={busy} onClick={() => prepareCard()}
-          className="font-medium text-primary hover:underline disabled:opacity-60">
+        {sharedNow && <button type="button" disabled={busy} onClick={() => prepareCard()}
+          className="ml-auto shrink-0 font-medium text-primary hover:underline disabled:opacity-60">
           {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
-        </button>
-      </div>
-      {preview && <div className="mt-2 border-t border-border pt-2">
-        <AgentCardPreview teammate card={{
-            name: agent?.name || 'Agent', purpose: shownLines.purpose, examples: shownLines.questions,
-            limits: shownLines.when_others_ask, features: agent?.features,
-            responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
-          }} />
+        </button>}
+      </>} card={{
+        name: agent?.name || 'Agent', purpose: shownLines.purpose, examples: shownLines.questions,
+        limits: shownLines.when_others_ask, features: agent?.features,
+        responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
+      }} />
+      {sharedNow && <>
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
           generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
-          whenAsks={savedRules || agent?.when_asks || []} rules={body => void save(body)} />
+          rules={body => void save(body)} />
         {canChange && <PersonInstructions people={teammates} lines={savedRules || agent?.when_asks || []} busy={busy} save={save}
           prepare={person => prepareCard(`Prepare one short instruction for this teammate from this agent’s purpose and existing limits. Do not infer roles or grant permissions. Use sessions action=identity to save only when_asks with the single user ID key ${JSON.stringify(person)}. Preserve all other instructions, sharing and pairing. Omit private details. Tell me what you saved or report the error.`)} />}
         {functions.length > 0 && <div>
@@ -597,8 +596,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
             {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
           </div>)}
         </div>}
-      </div>}
-    </div>}
+      </>}
+    </div>
   </section>
 
   // A teammate's chat: the one "Shared with you" chip, with who is in the Team and where the chat came from.

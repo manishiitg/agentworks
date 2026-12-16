@@ -164,6 +164,11 @@ const inChat = place => `from-agent-${place.id}.txt`
 async function bensPanelRow(page, place) {
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).filter({ visible: true })
   // People is one list (#7981): a person's row (or the always-on row) opens their agents beneath it.
+  if (place.id !== 'online') {
+    const roster = page.getByRole('button', { name: /^People \(\d+\)$/ }).filter({ visible: true }).first()
+    await roster.waitFor()
+    if (await roster.getAttribute('aria-expanded') !== 'true') await roster.click()
+  }
   const people = page.locator('[data-testid="team-member"]').filter({ visible: true, hasText: place.id === 'online' ? /Always-on agents/ : /Anna/i }).first()
   await row.or(people).first().waitFor()
   if (!await row.first().isVisible() && await people.getAttribute('aria-expanded') !== 'true') await people.click()

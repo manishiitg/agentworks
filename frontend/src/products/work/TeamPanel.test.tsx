@@ -55,6 +55,7 @@ it('lists teammates as rows and keeps helpers out of the agents under a person',
  const rows=[...agents,{...agents[1],id:'helper',name:'Small helper',worker:true}]
  const draw=(selected?:string)=>act(async()=>root.render(<TeamPanel scope="person" agents={rows} people={people} selectedPerson={selected} onPersonSelect={select} onAsk={ask}/>))
  await draw()
+ await click('People (2)')
  const list=host.querySelector('[aria-label="Team people"]')!
  expect([...list.querySelectorAll(`[data-testid="${TID.TEAM_MEMBER}"]`)].map(row=>row.getAttribute('data-id'))).toEqual(['person-1','person-2'])
  expect(list.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
@@ -76,6 +77,7 @@ it('hides personal catch-up for empty, private and ask-only rows and after pairi
  ))
  const button=()=>host.querySelector<HTMLButtonElement>('[aria-label="Catch me up on Colleague"]')
  await draw([])
+ await click('People (1)')
  expect(host.querySelector('[data-id="person-1"]')).not.toBeNull()
  expect(button()).toBeNull()
  const askOnly={...agents[1],shared:true,chat_readable:false}
@@ -101,6 +103,7 @@ it('tags people with their Teams where company Teams are on, and keeps Team rows
   people={[{user_id:'person-1',name:'Colleague',active:true,can_remove:false,you:false,running:true}]}
   list={{people,teams,menu:()=>null,teamMenu:()=>null,footer:null,companyTeams}}/>))
  await draw(true)
+ await click('People (2)')
  const row=(id:string)=>host.querySelector(`[aria-label="Team people"] [data-id="${id}"]`)
  expect(row('person-1')?.querySelector('[aria-label="Running now"]')).not.toBeNull()
  expect(row('person-2')?.querySelector('[aria-label="Running now"]')).toBeNull()
@@ -171,20 +174,29 @@ it('only links reachable peers with evidence from the open agent, once per peer 
  expect(related()).toBeUndefined()
 })
 
-// #8435: don't bury online teammates in a long list or hide an open row on refresh.
-it('keeps recent online people visible and expands the rest without losing the selected person',async()=>{
+// #8587: the summary counts actual faces, not three slots; search and selected rows survive presence updates.
+it('starts collapsed, shows recent online faces, and opens a searchable roster independently of project tools',async()=>{
  const people=Array.from({length:8},(_,i)=>({user_id:String(i),name:'Member '+i,you:false,active:true,can_remove:false,
   today_at:'2026-01-01T10:0'+i+':00Z',presence:{online:i===1||i===3,line:'',tone:'on' as const}}))
- const draw=(selectedPerson?:string)=>act(async()=>root.render(<TeamPanel scope="large" agents={[]} people={people} selectedPerson={selectedPerson} onAsk={ask}/>))
+ const draw=(selectedPerson?:string)=>act(async()=>root.render(<TeamPanel scope="large" agents={[]} people={people} selectedPerson={selectedPerson} onAsk={ask} files={<div>Team files</div>}/>))
  const ids=()=>[...host.querySelectorAll('[data-testid="'+TID.TEAM_MEMBER+'"]')].map(r=>r.getAttribute('data-id'))
+ const toggle=()=>host.querySelector<HTMLButtonElement>('button[aria-label="People (8)"]')!
  await draw()
- expect(ids()).toEqual(['3','1','7'])
- await click('+5 more')
+ expect(ids()).toEqual([])
+ expect(toggle().getAttribute('aria-expanded')).toBe('false')
+ expect(toggle().textContent).toContain('+6')
+ expect([...toggle().querySelectorAll('[title]')].map(el=>el.getAttribute('title'))).toEqual(['Member 3 · Online','Member 1 · Online'])
+ expect(host.textContent).toContain('Team files')
+ await click('People (8)')
  expect(ids()).toHaveLength(8)
- await draw('0')
- await click('Show less')
- expect(ids()).toEqual(['3','1','0'])
+ expect(ids().slice(0,3)).toEqual(['3','1','7'])
  const input=host.querySelector<HTMLInputElement>('input[type=search]')!
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Member 5');input.dispatchEvent(new Event('input',{bubbles:true}))})
  expect(ids()).toEqual(['5'])
+ await click('People (8)')
+ expect(ids()).toEqual([])
+ expect(host.querySelector('input[type=search]')).toBeNull()
+ await draw('0')
+ expect(ids()).toHaveLength(8)
+ expect(host.querySelector('[data-id="0"]')?.getAttribute('aria-expanded')).toBe('true')
 })
