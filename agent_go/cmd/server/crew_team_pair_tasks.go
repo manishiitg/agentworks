@@ -60,7 +60,9 @@ func (api *StreamingAPI) handleCrewTeamPairTasks(w http.ResponseWriter, r *http.
 	}
 	admitDone := time.Now()
 	shown := func(items []SessionBackgroundWorkItem, source string) {
-		defer recordCrewPairTiming("pair_tasks", project, agentID, admitted.agent.Place, source, admitDone.Sub(started), time.Since(admitDone), time.Since(started))
+		defer func() {
+			recordCrewPairTiming("pair_tasks", project, agentID, admitted.agent.Place, source, admitDone.Sub(started), time.Since(admitDone), time.Since(started))
+		}()
 		reply := crewPairTasksReply{Items: crewPairTaskItems(items)}
 		stoppable := 0
 		for _, item := range reply.Items {
