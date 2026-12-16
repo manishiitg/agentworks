@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { crewSharePagePath, type CrewSharePage, type TeamTabAgent, type TeamTabState, type TeamTabView } from './teamApi'
-import type { CrewSharePlace } from './sharePlaces'
+import { countEnabledSharePlaces, type CrewSharePlace } from './sharePlaces'
 import { TeamBox } from './TeamBox'
 
 const mocks = vi.hoisted(() => ({
@@ -312,9 +312,11 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeTruthy()
   })
 
-  it('groups Google Apps, counts enabled destinations once without double counting, preserves Team controls, and never sends implicitly', async () => {
+  it('groups Google Apps, counts enabled destinations once without counting MCP address-ready as On, preserves Team controls, and never sends implicitly', async () => {
     const agent = makeAgent({ shared: true })
-    mocks.crewSharePage.mockResolvedValue(makeSharePage(SAMPLE_PLACES, true))
+    const placesWithReadyMcp = SAMPLE_PLACES.map(p => (p.id === 'mcp' ? { ...p, enabled: true } : p))
+    expect(countEnabledSharePlaces(false, SAMPLE_PLACES.map(p => ({ ...p, enabled: p.id === 'mcp' })))).toBe(0)
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(placesWithReadyMcp, true))
 
     await act(async () => root.render(
       <div data-chat-header>
@@ -326,7 +328,7 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     await act(async () => { chip.click() })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
-    // Team (1) + Google Apps (1, even though both Gmail and Docs are enabled) = 2.
+    // Team (1) + Google Apps (1, even though both Gmail and Docs are enabled) = 2; MCP address-ready is excluded.
     expect(chip.getAttribute('aria-label')).toBe('Share · 2')
     expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Share')
     // Pairing chip stays independent.
@@ -340,12 +342,19 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     const destIds = [...document.querySelectorAll<HTMLButtonElement>('[data-share-dest]')].map(btn => btn.dataset.shareDest)
     expect(destIds).toEqual(['team', 'slack', 'google', 'linear', 'notion', 'github', 'mcp'])
     expect(document.querySelector('[data-share-dest="google"]')?.textContent).toContain('Gmail, Docs')
+    // MCP with server address registered shows "Address ready", never "On".
+    const mcpDest = document.querySelector('[data-share-dest="mcp"]')!
+    expect(mcpDest.textContent).toContain('Address ready')
+    expect(mcpDest.textContent).not.toContain('On')
 
     // Team destination preserves actual Team controls (Share with Team switch + Agent card).
     expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeTruthy()
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Tracks release blockers')
 
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="mcp"]')!.click() })
+    const mcpHeader = document.querySelector('[role="dialog"] h3')?.parentElement?.parentElement?.textContent || ''
+    expect(mcpHeader).toContain('Address ready')
+    expect(mcpHeader).not.toMatch(/\bOn\b/)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Show me how')
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Turn off')
 
