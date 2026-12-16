@@ -85,19 +85,22 @@ var (
 	appAutoLinkRunning sync.Map              // project root -> *sync.Mutex, one run at a time per project
 	appAutoLinkStarted sync.Map              // project root -> true once a run was queued since the server started
 	appAutoLinkDelay   = 2 * time.Second
-	// appAutoLinkApps lists the project's apps; a test replaces it.
-	appAutoLinkApps = func(ctx context.Context, root string) ([]string, error) {
-		list, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
-		if err != nil {
-			return nil, err
-		}
-		ids := make([]string, 0, len(list.Dashboards))
-		for _, d := range list.Dashboards {
-			ids = append(ids, d.ID)
-		}
-		return ids, nil
-	}
+	// appAutoLinkApps replaces listProjectApps in a test.
+	appAutoLinkApps func(ctx context.Context, root string) ([]string, error)
 )
+
+// listProjectApps: the IDs of the project's apps.
+func listProjectApps(ctx context.Context, root string) ([]string, error) {
+	list, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(list.Dashboards))
+	for _, d := range list.Dashboards {
+		ids = append(ids, d.ID)
+	}
+	return ids, nil
+}
 
 // queueAppAutoLink links the project's unlinked apps shortly after a change. It never blocks the save that called it.
 func queueAppAutoLink(root, cause string) {
@@ -150,7 +153,11 @@ func autoLinkProjectApps(ctx context.Context, root, cause string) {
 		return
 	}
 	project := manifest.ID
-	ids, err := appAutoLinkApps(ctx, root)
+	listApps := listProjectApps
+	if appAutoLinkApps != nil {
+		listApps = appAutoLinkApps
+	}
+	ids, err := listApps(ctx, root)
 	if err != nil {
 		log.Printf("[APP_GROUPS] event=auto_link_run project=%s cause=%s saved=false reason=apps_unreadable", project, cause)
 		return
