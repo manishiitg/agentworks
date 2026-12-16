@@ -203,7 +203,7 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 	]}`)
 
 	const project = "proj-read-pair-vs-share"
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project, Users: []string{"u-priya", "u-charlie"}}); err != nil {
 		t.Fatal(err)
 	}
 	const (

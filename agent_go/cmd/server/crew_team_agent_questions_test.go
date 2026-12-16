@@ -58,6 +58,9 @@ func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
 	]}`)
 
 	const project = "team"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "test-team", OwnerID: "owner", ProjectID: project, Shared: true, Users: []string{"u-priya", "u-charlie"}}); err != nil {
+		t.Fatal(err)
+	}
 	const agentID = "team-agent-dddd4444-4444-4444-8444-444444444444"
 	chatKey := project + codeChatSideMarker + "tab-qonly"
 	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("owner"), productConversationRegistryDocument{
