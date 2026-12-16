@@ -8,6 +8,7 @@ import { TeamInviteProvider, TeamInviteLine } from './TeamInviteRow'
 import { WorkspaceAccountMenu } from './WorkspaceAccountMenu'
 import { ProductNavigationContext, CompactProductNavigationContext } from './productNavigationContexts'
 import ToastHost from '../ui/ToastHost'
+import { AppMoveHost } from './AppMoveHost'
 import { TooltipProvider } from '../ui/tooltip'
 
 import '../appearance/appearanceMaterials.css'
@@ -34,6 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <WorkspaceAccountMenu />
       <AppQuickSwitcher />
       <ToastHost />
+      <AppMoveHost />
     </div></WorkspaceProjectsProvider></TeamInviteProvider>
   </CompactProductNavigationContext.Provider></ProductNavigationContext.Provider></TooltipProvider>
 }

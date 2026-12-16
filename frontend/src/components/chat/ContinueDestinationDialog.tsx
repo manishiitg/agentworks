@@ -11,8 +11,10 @@ type Place = {
 const isPersonal = (row: Place) => row.kind === 'server' && row.space === 'mine'
 const route = '/continue-online/destinations'
 
-export function ContinueDestinationDialog({ project, chatKey, tabId, app, close }: {
+export function ContinueDestinationDialog({ project, chatKey, tabId, app, close, resolveChat }: {
   project: string; chatKey: string; tabId: string; close: () => void
+  /** An app's move (#8041) opens the picker before its agent's chat is open: find that chat when Move is pressed. */
+  resolveChat?: () => Promise<{ tabId: string; chatKey: string } | undefined>
   /** Started from an app's Online 24/7 (#8041): this agent moves online and then moves the app into the same project. */
   app?: { id: string; title: string }
 }) {
@@ -56,15 +58,21 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close 
     setBusy(true)
     setError('')
     try {
-      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place, ...(app ? { app: app.id } : {}) }, false, signal)
+      const chat = resolveChat ? await resolveChat() : { tabId, chatKey }
+      console.info(`[CONTINUE_ONLINE] event=send_to_chat app=${app ? 'yes' : 'no'} found=${!!chat}`)
+      if (!chat) {
+        setError("The app's agent chat didn't open. Open it from the left menu and try again.")
+        return
+      }
+      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chat.chatKey, place, ...(app ? { app: app.id } : {}) }, false, signal)
       if (signal?.aborted || !dialog.current?.open) return
       const task = place.kind === 'ssh'
         ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. Keep the dev box AI account. Only the review card can transfer selected setup. Never put credentials in messages or files. Tell me what to review, including optional schedules.'
         : CONTINUE_ONLINE_ASK
       const carry = app ? `Move this agent online and take the app "${app.title}" with it: the plan lists the app; say in the handoff note what it needs, and after the handoff move the app into the same project as the follow-up says. ` : ''
       const prompt = carry + task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
-      if (sendToTab(tabId, prompt)) {
-        window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
+      if (sendToTab(chat.tabId, prompt)) {
+        window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId: chat.tabId } }))
         close()
       }
       else setError('This chat closed. Reopen it and try again.')
