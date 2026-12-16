@@ -14,10 +14,11 @@ import { useCompanyPageStore } from '../../products/work/company/companyPageStor
 import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
 import { startSidebarDraft, startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 import { sidebarGroupKey, useSidebarAppGroups, type AppGroup, type AppUse } from './sidebarAppGroups'
-import { openSidebarWorkflow, type WorkflowRowStatus } from './SidebarProjectWorkflows'
+import { openSidebarWorkflow, type SidebarWorkflowRow, type WorkflowRowStatus } from './SidebarProjectWorkflows'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
-import { openAppAgent } from './appActions'
+import { openAppAgent, startAppMoveOnline } from './appActions'
+import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { SidebarAppMenu } from './SidebarAppMenu'
 
 type Row = ProjectDashboardPage & { motion?: boolean; space?: string }
@@ -107,12 +108,18 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     useProjectDashboardPage.getState().open(row)
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
-  const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
-  const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
+  // One Apps section (owner, 16 Dec: "everything should be an app"): a workflow that feeds no page is its own app here.
+  const pageWorkflows = new Set(Object.values(groups.apps).flatMap(app => app.workflows))
+  const workflowApps = groups.meta && !connection ? groups.workflowRows.filter(row => !pageWorkflows.has(row.id)) : []
+  const items = [...rows.map(row => ({ row, workflow: undefined })), ...workflowApps.map(workflow => ({ row: undefined, workflow }))]
+  const visibleItems = showAll ? items : items.slice(0, INLINE_DASHBOARD_LIMIT)
+  const visibleRows = visibleItems.flatMap(item => item.row ? [item.row] : [])
+  const visibleWorkflows = visibleItems.flatMap(item => item.workflow ? [item.workflow] : [])
+  const hasMore = items.length > INLINE_DASHBOARD_LIMIT
   return <div role="group" aria-label="Apps" className="-mt-1 mb-2">
     <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
       <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">{rows.length > 0 ? `Apps · ${rows.length}` : 'Apps'}</span>
+      <span className="truncate">{items.length > 0 ? `Apps · ${items.length}` : 'Apps'}</span>
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="pl-3">
@@ -132,8 +139,9 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
           onToggle={() => toggleGroup(key)} onOpen={() => show(online ?? row)} onOpenMacCopy={online ? () => show(row) : undefined} onRemoveMacCopy={removeMacCopy}
           projectId={projectId} connection={connection} workflowRows={groups.workflowRows} />
       })}
+      {visibleWorkflows.map(workflow => <WorkflowAppRow key={workflow.id} row={workflow} status={groups.statuses[workflow.id]} projectId={projectId} canMove={!!groups.meta?.canMove} />)}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarNestedAgentRowClass} font-medium text-primary hover:bg-muted`}>
-        <span>{showAll ? 'Show fewer' : `All ${rows.length} apps…`}</span>
+        <span>{showAll ? 'Show fewer' : `All ${items.length} apps…`}</span>
       </button>}
       <SidebarListNotice lists={lists} retry={retry} />
       {loaded && (
@@ -143,7 +151,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
           className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 text-xs text-muted-foreground/80 hover:bg-muted hover:text-foreground`}
         >
           <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
-          <span className="truncate">{rows.length === 0 ? 'Add a new app' : 'New app'}</span>
+          <span className="truncate">{items.length === 0 ? 'Add a new app' : 'New app'}</span>
         </button>
       )}
     </div>}
@@ -157,12 +165,14 @@ function useAppGroups(projectId: string, connection: string | undefined, rows: R
   const ids = useMemo(() => rows.flatMap(row => row.appId ? [row.appId] : []).sort().join(','), [rows])
   const titles = useMemo(() => Object.fromEntries(rows.flatMap(row => row.appId ? [[row.appId, row.title]] : [])), [rows])
   const setApps = useSidebarAppGroups(state => state.setApps)
+  const setMeta = useSidebarAppGroups(state => state.setMeta)
   useEffect(() => {
-    if (refresh === null || !ids) return
+    if (refresh === null) return
     let active = true
     const config = connection ? { params: { crew_id: projectId, apps: ids }, connection } : { params: { crew_id: projectId, apps: ids } }
-    void api.get<{ apps?: Record<string, AppUse> }>('/api/crew-app-uses', config).then(res => {
+    void api.get<{ apps?: Record<string, AppUse>; groups?: boolean; can_move?: boolean }>('/api/crew-app-uses', config).then(res => {
       if (!active) return
+      if (res.data?.groups) setMeta(key, { canMove: !!res.data.can_move })
       const apps: Record<string, AppGroup> = {}
       for (const [id, use] of Object.entries(res.data?.apps ?? {})) apps[id] = { ...use, title: titles[id] ?? id }
       setApps(key, apps)
@@ -171,11 +181,51 @@ function useAppGroups(projectId: string, connection: string | undefined, rows: R
   }, [key, ids, refresh, connection, projectId, setApps]) // eslint-disable-line react-hooks/exhaustive-deps
   const apps = useSidebarAppGroups(state => state.apps[key]) ?? {}
   const workflows = useSidebarAppGroups(state => state.workflows[key])
-  return { apps, statuses: workflows?.statuses ?? {}, workflowRows: workflows?.rows ?? [] }
+  const meta = useSidebarAppGroups(state => state.meta[key])
+  return { apps, meta, statuses: workflows?.statuses ?? {}, workflowRows: workflows?.rows ?? [] }
 }
 
 export function dotClass(state: WorkflowRowStatus['state'] | undefined) {
   return state === 'running' ? 'bg-amber-500 animate-pulse' : state === 'failed' ? 'bg-destructive' : state === 'done' ? 'bg-emerald-500' : 'bg-muted-foreground/35'
+}
+
+/** A workflow that feeds no page, shown as its own app (owner, 16 Dec: "an app can be just a workflow"). Its name
+ *  opens the workflow; its ⋯ moves it online 24/7 with the project's main agent, like any app. */
+function WorkflowAppRow({ row, status, projectId, canMove }: { row: SidebarWorkflowRow; status?: WorkflowRowStatus; projectId: string; canMove: boolean }) {
+  const page = useProjectWorkflowPage(state => state.page)
+  const selected = page?.projectId === projectId && !page.connection && page.workflowId === row.id
+  const [menu, setMenu] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const dismiss = (event: Event) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(false) }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [menu])
+  const mark = status?.state === 'failed' || status?.state === 'running' ? status.state : undefined
+  return <div role="listitem">
+    <div ref={menuRef} className={`group relative flex min-w-0 items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
+      <span className="w-1 shrink-0" />
+      <button type="button" title={status?.subtitle ? `${row.title} — ${status.subtitle}` : row.title} aria-current={selected ? 'page' : undefined}
+        onClick={() => { sidebarEvent('workflow_app=open', projectId, undefined, sidebarCode(row.id)); openSidebarWorkflow(row, projectId, status?.runFolder) }}
+        className={`${sidebarNestedAgentRowClass} !pl-1 gap-1.5 pr-2 hover:bg-muted hover:text-foreground`}>
+        <Workflow aria-label="Workflow" className="h-3 w-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
+        {mark && <span role="img" aria-label={mark === 'failed' ? 'Last run failed' : 'Running'} title={mark === 'failed' ? 'Last run failed' : 'Running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
+      </button>
+      {canMove && <button type="button" aria-label={`More for ${row.title}`} aria-expanded={menu} onClick={() => setMenu(value => !value)}
+        className={`absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2 place-items-center rounded bg-muted text-muted-foreground hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
+        <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+      </button>}
+      {menu && canMove && <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-56 rounded-xl border border-border bg-popover p-1 shadow-lg">
+        <button type="button" role="menuitem" title="The project’s agent moves online and takes this workflow with it"
+          onClick={() => { setMenu(false); startAppMoveOnline({ projectId, appId: `workflow:${row.id}`, title: row.title, workspace: row.workspacePath }) }}
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
+          <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span>Move online 24/7</span>
+        </button>
+      </div>}
+    </div>
+  </div>
 }
 
 /** Open the project's Schedules panel on the right from a schedule under an app (owner, 15 Dec). */

@@ -143,7 +143,8 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 			externalError(w, 400, "invalid_choice", "Choose a destination again.")
 			return
 		}
-		if in.App != "" && !crewAppUseID.MatchString(in.App) {
+		// A workflow without a page is an app too (owner, 16 Dec): workflow:<id>, as publish_dashboard_online takes it.
+		if in.App != "" && !crewAppUseID.MatchString(strings.TrimPrefix(in.App, "workflow:")) {
 			log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=invalid_app", project)
 			externalError(w, 400, "invalid_choice", "Open the app again and choose Online 24/7.")
 			return

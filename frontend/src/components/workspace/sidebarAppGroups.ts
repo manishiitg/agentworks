@@ -18,6 +18,9 @@ export type AppGroup = AppUse & { title: string }
  * Workflows leaves those out (each item is listed once), and agent rows get a small mark naming their app. */
 type State = {
   apps: Record<string, Record<string, AppGroup>>
+  /** Set when the server reports app groups for a project: one Apps section, workflows without a page as apps. */
+  meta: Record<string, { canMove: boolean }>
+  setMeta: (key: string, meta: { canMove: boolean }) => void
   workflows: Record<string, { rows: SidebarWorkflowRow[]; statuses: Record<string, WorkflowRowStatus> }>
   setApps: (key: string, apps: Record<string, AppGroup>) => void
   setWorkflows: (key: string, rows: SidebarWorkflowRow[], statuses: Record<string, WorkflowRowStatus>) => void
@@ -27,6 +30,8 @@ export const sidebarGroupKey = (projectId: string, connection?: string) => JSON.
 
 export const useSidebarAppGroups = create<State>(set => ({
   apps: {},
+  meta: {},
+  setMeta: (key, meta) => set(state => state.meta[key]?.canMove === meta.canMove ? state : { meta: { ...state.meta, [key]: meta } }),
   workflows: {},
   setApps: (key, apps) => set(state => JSON.stringify(state.apps[key]) === JSON.stringify(apps) ? state : { apps: { ...state.apps, [key]: apps } }),
   setWorkflows: (key, rows, statuses) => set(state => {

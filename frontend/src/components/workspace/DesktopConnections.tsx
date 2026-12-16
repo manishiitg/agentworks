@@ -622,7 +622,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
         ? <LinkedProjectAgents reportRows={reportRows} key={key} project={projectId} />
         // A Mac project's online copy has no online agents of its own to share; don't ask for them.
         : macCopy ? null : <ProjectAgents reportRows={reportRows} key={key} project={projectId} connection={here ? undefined : connectionId} />} beforeArchive={<>
-      {developerMode && <SidebarProjectWorkflows preferences={preferences} projectId={projectId} connection={here ? undefined : connectionId} />}
+      <SidebarProjectWorkflows preferences={preferences} projectId={projectId} connection={here ? undefined : connectionId} showSection={developerMode} />
       <SidebarProjectDashboards preferences={preferences} projectId={projectId} connection={here ? undefined : connectionId} />
     </>} />}
   </div>
