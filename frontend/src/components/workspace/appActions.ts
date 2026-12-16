@@ -11,7 +11,7 @@ import { useAppMoveRequest } from '../../products/work/appOnlineMove'
 export function startAppMoveOnline(page: ProjectDashboardPage, agent?: { id: string }) {
   if (!page.appId) return
   const chatKey = agent ? `${page.projectId}:chat:${agent.id}` : page.projectId
-  sidebarEvent(`app_move_online=start agent=${agent ? 'linked' : 'main'}`, page.projectId, page.connection, sidebarCode(page.appId))
+  sidebarEvent(`app_move=start,agent=${agent ? 'linked' : 'main'}`, page.projectId, page.connection, sidebarCode(page.appId))
   useAppMoveRequest.getState().ask({ project: page.projectId, chatKey, app: { id: page.appId, title: page.title } })
   useProjectDashboardPage.getState().close()
   if (agent) openAppAgent(page.projectId, agent.id, page.connection)
@@ -21,7 +21,7 @@ export function startAppMoveOnline(page: ProjectDashboardPage, agent?: { id: str
 export function openAppAgent(projectId: string, agentId: string, connection?: string) {
   const conversationKey = `${projectId}:chat:${agentId}`
   const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileConversationKey === conversationKey)
-  sidebarEvent(`app_agent=open via=${tab ? 'tab' : 'route'}`, projectId, connection, sidebarCode(agentId))
+  sidebarEvent(`app_agent=open,via=${tab ? 'tab' : 'route'}`, projectId, connection, sidebarCode(agentId))
   if (tab) {
     openAgentTab(tab.tabId)
     return
