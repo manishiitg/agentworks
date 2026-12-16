@@ -4,7 +4,7 @@ import { authApi, type PersonalAccessToken } from '../../services/api'
 import { SettingsCard } from '../ui/SettingsCard'
 import { Button } from '../ui/Button'
 import { HostedAiAppGuide } from './HostedAiAppGuide'
-import { AI_APPS, AiAppPicker, isHostedAiApp, type AiApp } from './AiAppPicker'
+import { AiAppPicker, isHostedAiApp, type AiApp } from './AiAppPicker'
 import { CommandRow, CopyButton } from './LocalAgentSetupSteps'
 import { messagingGuides } from '../../products/bullpen/agentMessagingSetup'
 
@@ -48,10 +48,9 @@ export function LocalMcpTokenPanel({ endpoint, origin = new URL(endpoint, window
     } catch { setError('Could not revoke the access token.') }
     finally { setBusy(false) }
   }
-  const json = JSON.stringify({ ...(app === 'muse' ? { schema_version: 1 } : {}), mcpServers: { agentworks: { ...(app === 'claude-code' ? { type: 'http' } : {}), url: endpoint, headers: { Authorization: 'Bearer <ACCESS_TOKEN>' } } } }, null, 2)
-  const config = app === 'codex' ? `[mcp_servers.agentworks]\nurl = ${JSON.stringify(endpoint)}\nhttp_headers = { Authorization = "Bearer <ACCESS_TOKEN>" }` : json
-  const name = AI_APPS.find(item => item.id === app)?.name
-  const file = app === 'codex' ? '~/.codex/config.toml' : app === 'cursor' ? '~/.cursor/mcp.json' : app === 'muse' ? '~/.config/muse/settings.json' : null
+  const json = JSON.stringify({ mcpServers: { agentworks: { url: endpoint, headers: { Authorization: 'Bearer <ACCESS_TOKEN>' } } } }, null, 2)
+  const codex = `[mcp_servers.agentworks]\nurl = ${JSON.stringify(endpoint)}\nhttp_headers = { Authorization = "Bearer <ACCESS_TOKEN>" }`
+  const name = 'your app'
   const activeTokens = tokens.filter(token => !token.revoked_at && (token.non_expiring || new Date(token.expires_at).getTime() > Date.now()))
   return <div className="space-y-5">
     <AiAppPicker value={app} onChange={setApp} localOnly />
@@ -67,12 +66,14 @@ export function LocalMcpTokenPanel({ endpoint, origin = new URL(endpoint, window
       </div>
       <div className="space-y-3 border-t border-border pt-4">
         <h4 className="text-sm font-medium">2. Add AgentWorks to {name}</h4>
-        {app === 'claude-code' ? <><p className="text-xs text-muted-foreground">In your terminal, replace &lt;ACCESS_TOKEN&gt; with your key, then run:</p><CommandRow label="Claude Code setup" command={`claude mcp add --transport http agentworks '${endpoint.replace(/'/g, "'\\''")}' --header 'Authorization: Bearer <ACCESS_TOKEN>'`} /><p className="text-xs text-muted-foreground">In Claude Code, use /mcp to check the connection.</p></>
-          : <><p className="text-xs text-muted-foreground">{file ? <>Open <code>{file}</code>. Add the settings below, keeping any existing connections.</> : 'In your app’s MCP settings, add this configuration.'} Replace &lt;ACCESS_TOKEN&gt; with your key.</p><div className="flex justify-end"><CopyButton text={config} label="MCP client configuration" /></div><pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-3 text-xs" aria-label="Local MCP client config">{config}</pre><p className="text-xs text-muted-foreground">Reopen your app or reload its MCP connections after saving.</p></>}
-        <details className="text-xs text-muted-foreground"><summary className="w-fit cursor-pointer">Manual connection details</summary><div className="mt-2 space-y-2"><CommandRow label="MCP server URL" command={endpoint} /><p>Authorization header: <code>Bearer &lt;ACCESS_TOKEN&gt;</code></p>{app === 'claude-code' && <pre className="overflow-x-auto rounded-md border border-border p-3" aria-label="Local MCP client config">{config}</pre>}</div></details>
+        <p className="text-xs text-muted-foreground">Replace &lt;ACCESS_TOKEN&gt; with your key in the step for your app.</p>
+        <section aria-label="Claude Code" className="space-y-2"><h5 className="text-xs font-medium">Claude Code: run in your terminal</h5><CommandRow label="Claude Code setup" command={`claude mcp add --transport http agentworks '${endpoint.replace(/'/g, "'\\''")}' --header 'Authorization: Bearer <ACCESS_TOKEN>'`} /></section>
+        <section aria-label="Codex" className="space-y-2"><div className="flex items-center justify-between gap-2"><h5 className="text-xs font-medium">Codex: add to <code>~/.codex/config.toml</code></h5><CopyButton text={codex} label="Codex configuration" /></div><pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-3 text-xs" aria-label="Codex config">{codex}</pre></section>
+        <section aria-label="Cursor and other apps" className="space-y-2"><div className="flex items-center justify-between gap-2"><h5 className="text-xs font-medium">Cursor (<code>~/.cursor/mcp.json</code>) and other apps</h5><CopyButton text={json} label="MCP client configuration" /></div><pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-3 text-xs" aria-label="Local MCP client config">{json}</pre><p className="text-xs text-muted-foreground">Keep any existing connections in the file.</p></section>
+        <details className="text-xs text-muted-foreground"><summary className="w-fit cursor-pointer">Manual connection details</summary><div className="mt-2 space-y-2"><CommandRow label="MCP server URL" command={endpoint} /><p>Authorization header: <code>Bearer &lt;ACCESS_TOKEN&gt;</code></p></div></details>
       </div>
       <div className="space-y-2 border-t border-border pt-4"><h4 className="text-sm font-medium">3. Try it in {name}</h4><p className="text-xs text-muted-foreground">Start a chat and ask:</p><CommandRow label="Try your connection" command="What can I do with AgentWorks?" /></div>
-      {(app === 'codex' || app === 'claude-code') && <PluginSteps app={app} />}
+      <PluginSteps app="claude-code" /><PluginSteps app="codex" />
     </section>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     {activeTokens.length > 0 && <details className="rounded-xl border border-border p-4 text-sm"><summary className="cursor-pointer font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Manage connection keys ({activeTokens.length})</summary><div className="mt-3"><SettingsCard title="Connection keys" description="Revoking a key disconnects every app using it."><div className="space-y-2">{activeTokens.map(token => <div key={token.id} className="flex items-center justify-between gap-2 text-xs"><div><p>{token.name}</p><p className="text-muted-foreground">{token.non_expiring ? 'Valid until removed' : `Expires ${new Date(token.expires_at).toLocaleDateString()}`}</p></div><Button variant="outline" size="sm" disabled={busy} onClick={() => void revoke(token.id)}>Revoke</Button></div>)}</div></SettingsCard></div></details>}
@@ -86,7 +87,7 @@ function PluginSteps({ app }: { app: 'codex' | 'claude-code' }) {
   const steps = app === 'codex' ? guide.app?.installSteps ?? [] : []
   const commands = app === 'codex' ? [] : (guide.alternativeInstall ?? []).flatMap(command => command.text.split('\n').map((text, index) => ({ label: `${command.label} ${index + 1}`, text })))
   return <div className="space-y-2 border-t border-border pt-4">
-    <h4 className="text-sm font-medium">Message other agents: install the AgentWorks plugin</h4>
+    <h4 className="text-sm font-medium">{app === 'codex' ? 'Codex' : 'Claude Code'}: message other agents with the AgentWorks plugin</h4>
     <p className="text-xs text-muted-foreground">Optional. Lets this chat connect to AgentWorks and send and receive messages with your other agents.</p>
     <CommandRow label="AgentWorks plugin marketplace" command="manishiitg/agentworks-plugins" />
     {steps.length > 0 && <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">{steps.map(step => <li key={step}>{step}</li>)}</ol>}

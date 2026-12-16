@@ -1,4 +1,4 @@
-import { Braces, CalendarClock, MessageCircle, Plug, Slack, Webhook, Zap } from 'lucide-react'
+import { Braces, CalendarClock, MessageCircle, Slack, Webhook, Zap } from 'lucide-react'
 import { workspaceIntegrationShortcuts } from './workspaceIntegrationShortcuts'
 import { isLocalDeployment } from '../../products/productSurfaceConfig'
 
@@ -12,7 +12,6 @@ export function projectChannelSections(slack: boolean, whatsapp: boolean) {
   return [
     ...(slack ? [{ id: 'slack', label: 'Slack', icon: Slack }] : []),
     ...(whatsapp ? [{ id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle }] : []),
-    { id: 'cli', label: 'MCP access', icon: Plug },
   ]
 }
 

@@ -4,14 +4,11 @@ import { SettingsCard } from '../ui/SettingsCard'
 import { Button } from '../ui/Button'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { HostedAiAppGuide } from './HostedAiAppGuide'
-import { AI_APPS, AiAppPicker, isHostedAiApp, type AiApp, type HostedAiApp } from './AiAppPicker'
+import { AiAppPicker, isHostedAiApp, type AiApp } from './AiAppPicker'
 import { LocalMcpTokenPanel } from './LocalMcpTokenPanel'
 import { CommandRow, CopyButton } from './LocalAgentSetupSteps'
 import api, { externalSkillApi, getApiBaseUrl } from '../../services/api'
 
-type Destination = 'local-assistant' | 'hosted-assistant'
-type LocalClient = 'claude-code' | 'codex' | 'cursor' | 'muse' | 'json-client'
-type HostedClient = HostedAiApp
 interface OAuthConnection { id: string; client_name: string; scopes: string[]; expires_at: string; resource?: string }
 
 function JsonBlock({ json, label, hint }: { json: string; label: string; hint: string }) {
@@ -23,15 +20,12 @@ function JsonBlock({ json, label, hint }: { json: string; label: string; hint: s
 }
 
 /** One connection path at a time. Browser approval keeps credentials out of setup instructions. */
-export function CliMcpSetupContent({ target = 'agentworks', endpoint, projectName, connectionName }: { target?: 'agentworks' | 'vault'; endpoint?: string; projectName?: string; connectionName?: string } = {}) {
+export function CliMcpSetupContent({ target = 'agentworks', endpoint }: { target?: 'agentworks' | 'vault'; endpoint?: string } = {}) {
   const localAccount = useAuthStore(state => state.isMultiUserModeChecked && !state.isMultiUserMode)
-  const serverName = connectionName || target
+  const serverName = target
   const serviceName = target === 'vault' ? 'Vault' : 'AgentWorks'
   const connectionPath = `/api/oauth/${target === 'vault' ? 'vault' : 'mcp'}/connections`
   const [app, setApp] = useState<AiApp | null>(null)
-  const [destination, setDestination] = useState<Destination>('local-assistant')
-  const [localClient, setLocalClient] = useState<LocalClient>('claude-code')
-  const [hostedClient, setHostedClient] = useState<HostedClient>('chatgpt')
   const [connections, setConnections] = useState<OAuthConnection[]>([])
   const [connectionLoadError, setConnectionLoadError] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -45,7 +39,7 @@ export function CliMcpSetupContent({ target = 'agentworks', endpoint, projectNam
   const museJson = JSON.stringify({ schema_version: 1, mcpServers: { [serverName]: { url: mcpUrl } } }, null, 2)
   const isLoopbackOrigin = (() => { try { return ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(new URL(mcpUrl).hostname.replace(/^\[|\]$/g, '')) } catch { return false } })()
 
-  const useLocalToken = target === 'agentworks' && localAccount && isLoopbackOrigin && !projectName
+  const useLocalToken = target === 'agentworks' && localAccount && isLoopbackOrigin
 
   useEffect(() => {
     if (useLocalToken) return
@@ -54,7 +48,7 @@ export function CliMcpSetupContent({ target = 'agentworks', endpoint, projectNam
       .then(({ data }) => {
         if (cancelled) return
         if (Array.isArray(data?.connections)) {
-          setConnections(projectName ? data.connections.filter(item => item.resource === mcpUrl || item.resource?.replace(/\/(view|use)$/, '') === mcpUrl.replace(/\/(view|use)$/, '')) : data.connections)
+          setConnections(data.connections)
           return
         }
         setConnections([])
@@ -62,7 +56,7 @@ export function CliMcpSetupContent({ target = 'agentworks', endpoint, projectNam
       })
       .catch(() => { /* Setup instructions remain available. */ })
     return () => { cancelled = true }
-  }, [connectionPath, target, useLocalToken, projectName, mcpUrl])
+  }, [connectionPath, useLocalToken])
 
   const revoke = async (id: string) => {
     setError(null)
@@ -112,26 +106,23 @@ export function CliMcpSetupContent({ target = 'agentworks', endpoint, projectNam
   if (useLocalToken) return <LocalMcpTokenPanel endpoint={mcpUrl} origin={origin} />
 
   return <div className="space-y-5">
-    {!projectName && <div><h3 className="text-base font-semibold text-foreground">Use {serviceName} in your AI app</h3><p className="mt-1 text-sm text-muted-foreground">{target === 'vault' ? 'Let your AI app use the tools and secrets allowed by your Vault access.' : projectName ? `Connect your AI app to ${projectName}. Access is limited to this project.` : 'Let your AI app work with the projects, knowledge and tools you can access.'}</p></div>}
-    <AiAppPicker value={app} localOnly={isLoopbackOrigin} onChange={next => { setApp(next); if (isHostedAiApp(next)) { setDestination('hosted-assistant'); setHostedClient(next) } else if (next) { setDestination('local-assistant'); setLocalClient(next) } }} />
-    {app && <>
-    {destination === 'hosted-assistant' ? <HostedAiAppGuide app={hostedClient} endpoint={mcpUrl} serviceName={serviceName} localServer={isLoopbackOrigin}>
-      {hostedClient === 'cowork' && target === 'agentworks' && !projectName && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium">Optional: Cowork plugin</summary><p className="my-2">Download the plugin, then open Customize → Plugins in Cowork and upload it.</p><Button variant="outline" size="sm" disabled={skillBusy !== null || isLoopbackOrigin} onClick={() => void downloadCoworkPlugin()}><Download className="mr-1 h-3.5 w-3.5" />Download Cowork plugin</Button>{pluginMsg && <p className="mt-2">{pluginMsg}</p>}</details>}
-      {target === 'agentworks' && !projectName && hostedClient === 'chatgpt' && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium">Optional: give the assistant workflow guidance</summary><p className="mt-2">Upload the skill where Skills are supported, or paste its text into the app's custom instructions.</p><div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={skillBusy !== null} onClick={() => void downloadSkill()}><Download className="mr-1 h-3.5 w-3.5" />Download skill .zip</Button><Button variant="ghost" size="sm" disabled={skillBusy !== null} onClick={() => void copySkill()}><Copy className="mr-1 h-3.5 w-3.5" />Copy skill text</Button></div>{skillMsg && <p className="mt-2">{skillMsg}</p>}</details>}
-    </HostedAiAppGuide> : <SettingsCard icon={<Plug className="h-4 w-4 text-primary" />} title={`Connect ${AI_APPS.find(item => item.id === app)?.name}`} description={`Follow these steps, then approve access when ${serviceName} opens in your browser.`}>
-      <div className="space-y-4">
-        <div className="space-y-2">
-          {localClient === 'claude-code' ? <CommandRow label={`Add ${serviceName} to Claude Code`} command={`claude mcp add --transport http ${serverName} ${quoted(mcpUrl)}`} />
-            : localClient === 'codex' ? <div className="space-y-2"><CommandRow label={`Add ${serviceName} to Codex`} command={`codex mcp add ${serverName} --url ${quoted(mcpUrl)}`} /><CommandRow label={`Sign in to ${serviceName}`} command={`codex mcp login ${serverName}`} /></div>
-              : localClient === 'cursor' ? <div className="space-y-2"><JsonBlock label="Add to ~/.cursor/mcp.json" json={mcpJson} hint={`Merge the ${serverName} entry into mcpServers if the file already has servers.`} /><CommandRow label={`Sign in to ${serviceName}`} command={`cursor-agent mcp login ${serverName}`} /></div>
-              : localClient === 'muse' ? <div className="space-y-2"><JsonBlock label="Add to ~/.config/muse/settings.json" json={museJson} hint={`Merge the ${serverName} entry into mcpServers if the file already has settings.`} /><CommandRow label={`Sign in to ${serviceName}`} command={`muse mcp login ${serverName}`} /></div>
-              : <JsonBlock label="MCP client config" json={mcpJson} hint="Use the URL with your client's HTTP MCP transport and OAuth sign-in." />}
-        </div>
-        <p className="text-xs text-muted-foreground">Approve the OAuth connection in your browser when your agent asks. A local server URL works only for agents on this computer.</p>
-        {target === 'agentworks' && !projectName && localClient === 'claude-code' && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium text-foreground">Optional: use the AgentWorks skill</summary><p className="mt-2">The skill teaches Claude Code how to use the workflow tools. Once {serviceName} is connected, ask Claude to install it; it fetches the text through its own connection, so nothing is public and nothing is pasted.</p><div className="mt-2"><CommandRow label="Tell Claude" command="Install the AgentWorks skill: call get_skill and save its content to ~/.claude/skills/agentworks/SKILL.md" /></div><div className="mt-3 flex flex-wrap gap-2"><Button variant="ghost" size="sm" disabled={skillBusy !== null} onClick={() => void copySkill()}><Copy className="mr-1 h-3.5 w-3.5" />Copy skill text</Button></div>{skillMsg && <p className="mt-2">{skillMsg}</p>}</details>}
+    <div><h3 className="text-base font-semibold text-foreground">Use {serviceName} in your AI app</h3><p className="mt-1 text-sm text-muted-foreground">{target === 'vault' ? 'Let your AI app use the tools and secrets allowed by your Vault access.' : 'Let your AI app work with the projects, knowledge and tools you can access.'}</p></div>
+    <AiAppPicker value={app} localOnly={isLoopbackOrigin} onChange={setApp} />
+    {isHostedAiApp(app) && <HostedAiAppGuide app={app} endpoint={mcpUrl} serviceName={serviceName} localServer={isLoopbackOrigin}>
+      {app === 'claude' && target === 'agentworks' && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium">Optional: Cowork plugin</summary><p className="my-2">Download the plugin, then open Customize → Plugins in Cowork and upload it.</p><Button variant="outline" size="sm" disabled={skillBusy !== null || isLoopbackOrigin} onClick={() => void downloadCoworkPlugin()}><Download className="mr-1 h-3.5 w-3.5" />Download Cowork plugin</Button>{pluginMsg && <p className="mt-2">{pluginMsg}</p>}</details>}
+      {target === 'agentworks' && app === 'chatgpt' && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium">Optional: give the assistant workflow guidance</summary><p className="mt-2">Upload the skill where Skills are supported, or paste its text into the app's custom instructions.</p><div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={skillBusy !== null} onClick={() => void downloadSkill()}><Download className="mr-1 h-3.5 w-3.5" />Download skill .zip</Button><Button variant="ghost" size="sm" disabled={skillBusy !== null} onClick={() => void copySkill()}><Copy className="mr-1 h-3.5 w-3.5" />Copy skill text</Button></div>{skillMsg && <p className="mt-2">{skillMsg}</p>}</details>}
+    </HostedAiAppGuide>}
+    {app === 'other' && <SettingsCard icon={<Plug className="h-4 w-4 text-primary" />} title="Connect another app" description={`Use the step for your app, then approve access when ${serviceName} opens in your browser.`}>
+      <div className="space-y-5">
+        <CommandRow label="Connection address" command={mcpUrl} />
+        <section aria-label="Claude Code" className="space-y-2"><h4 className="text-sm font-medium">Claude Code</h4><CommandRow label={`Add ${serviceName} to Claude Code`} command={`claude mcp add --transport http ${serverName} ${quoted(mcpUrl)}`} /></section>
+        <section aria-label="Codex" className="space-y-2"><h4 className="text-sm font-medium">Codex</h4><CommandRow label={`Add ${serviceName} to Codex`} command={`codex mcp add ${serverName} --url ${quoted(mcpUrl)}`} /><CommandRow label={`Sign in to ${serviceName} from Codex`} command={`codex mcp login ${serverName}`} /></section>
+        <section aria-label="Cursor" className="space-y-2"><h4 className="text-sm font-medium">Cursor</h4><JsonBlock label="Add to ~/.cursor/mcp.json" json={mcpJson} hint={`Merge the ${serverName} entry into mcpServers if the file already has servers.`} /><CommandRow label={`Sign in to ${serviceName} from Cursor`} command={`cursor-agent mcp login ${serverName}`} /></section>
+        <section aria-label="Muse Code" className="space-y-2"><h4 className="text-sm font-medium">Muse Code</h4><JsonBlock label="Add to ~/.config/muse/settings.json" json={museJson} hint={`Merge the ${serverName} entry into mcpServers if the file already has settings.`} /><CommandRow label={`Sign in to ${serviceName} from Muse Code`} command={`muse mcp login ${serverName}`} /></section>
+        <p className="text-xs text-muted-foreground">Any other app: add the address as a remote (HTTP) MCP server with OAuth sign-in. A local server address works only for apps on this computer.</p>
+        {target === 'agentworks' && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium text-foreground">Optional: the AgentWorks skill for Claude Code</summary><p className="mt-2">The skill teaches Claude Code how to use the workflow tools. Once {serviceName} is connected, ask Claude to install it; it fetches the text through its own connection, so nothing is public and nothing is pasted.</p><div className="mt-2"><CommandRow label="Tell Claude" command="Install the AgentWorks skill: call get_skill and save its content to ~/.claude/skills/agentworks/SKILL.md" /></div><div className="mt-3 flex flex-wrap gap-2"><Button variant="ghost" size="sm" disabled={skillBusy !== null} onClick={() => void copySkill()}><Copy className="mr-1 h-3.5 w-3.5" />Copy skill text</Button></div>{skillMsg && <p className="mt-2">{skillMsg}</p>}</details>}
       </div>
     </SettingsCard>}
-    </>}
     {connectionLoadError && <p role="alert" className="text-sm text-amber-600">Connected apps are unavailable. Restart or update the AgentWorks server to use browser sign-in.</p>}
     {connections.length > 0 && <SettingsCard icon={<Plug className="h-4 w-4 text-primary" />} title="Connected apps" description="Revoke access to an AI app when you are done.">
       <div className="space-y-2">{connections.map(item => <div key={item.id} className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0 truncate">{item.client_name}</span><Button variant="outline" size="sm" onClick={() => void revoke(item.id)}>Revoke</Button></div>)}</div>

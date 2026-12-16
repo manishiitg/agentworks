@@ -179,7 +179,7 @@ export function BullpenSurface({ messagingOnly = false }: { messagingOnly?: bool
         ]}><Button variant="ghost" size="sm" onClick={() => openAppPage('/projects')}><ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />Back to Projects</Button>{view !== 'setup' && <Button size="sm" onClick={() => setView('setup')}>Connect your AI app</Button>}</WorkspacePageHeader>}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <WorkspacePageContent className={view === 'setup' ? 'mx-auto w-full max-w-5xl' : undefined}>
-            {view === 'setup' ? <AgentMessagingSetupPanel onOpenMcp={messagingOnly ? undefined : () => useAppStore.getState().setAdminPage('mcp')} onBack={() => setView('agents')} /> : view === 'admin' && user?.role === 'admin' ? <AdminPanel /> : user ? <AgentDirectory key={user.id} /> : <p>Sign in to see your agents.</p>}
+            {view === 'setup' ? <AgentMessagingSetupPanel onOpenMcp={messagingOnly ? undefined : () => useAppStore.getState().setConnectAiAppOpen(true)} onBack={() => setView('agents')} /> : view === 'admin' && user?.role === 'admin' ? <AdminPanel /> : user ? <AgentDirectory key={user.id} /> : <p>Sign in to see your agents.</p>}
           </WorkspacePageContent>
 
         </div>

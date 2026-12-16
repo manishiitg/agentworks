@@ -45,7 +45,7 @@ func authorizeAgentMailRequest(r *http.Request, args map[string]any) error {
 		}
 	}
 	if mail {
-		return fmt.Errorf("For this connection, use the AgentWorks CLI to message agents. Apps without a terminal can sign in through Connect AI agents and use an inbox over MCP.")
+		return fmt.Errorf("For this connection, use the AgentWorks CLI to message agents. Apps without a terminal can connect through Connect Claude, ChatGPT or Grok (a project's … menu) and use an inbox over MCP.")
 	}
 	return nil
 }

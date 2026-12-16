@@ -291,7 +291,7 @@ it('opens every account settings deep link without selecting a private workspace
   try {
     window.history.replaceState({}, '', '/settings/people')
     await act(async () => root.render(<ProductRouteBoundary account="member" allowedProducts={[]}><Page /></ProductRouteBoundary>))
-    for (const path of ['/settings/ai-accounts', '/settings/ai-tools', '/settings/people']) {
+    for (const path of ['/settings/ai-accounts', '/settings/notifications', '/settings/people']) {
       window.history.pushState({}, '', path)
       await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
       expect(window.location.pathname).toBe(path)

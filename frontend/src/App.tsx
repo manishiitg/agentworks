@@ -56,6 +56,7 @@ const ProjectDashboardPage = lazy(() => import('./products/work/ProjectDashboard
 const ProjectWorkflowPage = lazy(() => import('./products/work/ProjectWorkflowPage'))
 const SchedulesPage = lazy(() => import('./components/SchedulesPage'))
 const AdminPages = lazy(() => import('./components/AdminPages'))
+const ConnectAiAppDialog = lazy(() => import('./components/ConnectAiAppDialog'))
 const WorkSurface = lazy(() => loadWorkSurface().then(module => ({ default: module.WorkSurface })))
 const GatewaySurface = lazy(() => loadGatewaySurface().then(module => ({ default: module.GatewaySurface })))
 const KnowledgebaseSurface = lazy(() => loadKnowledgebaseSurface().then(module => ({ default: module.KnowledgebaseSurface })))
@@ -183,11 +184,13 @@ function AppWorkspace() {
   const {
     setWorkspaceMinimizedForLayout,
     showSchedulesOverview,
-    adminPage
+    adminPage,
+    connectAiAppOpen
   } = useAppStore(useShallow(state => ({
     setWorkspaceMinimizedForLayout: state.setWorkspaceMinimizedForLayout,
     showSchedulesOverview: state.showSchedulesOverview,
     adminPage: state.adminPage,
+    connectAiAppOpen: state.connectAiAppOpen,
   })))
   const [hasOpenedSchedulesOverview, setHasOpenedSchedulesOverview] = useState(showSchedulesOverview)
   
@@ -644,6 +647,7 @@ function AppWorkspace() {
         <>
         <GitHubConnectCompletion />
         <OAuthReturnCompletion />
+        {connectAiAppOpen && <Suspense fallback={null}><ConnectAiAppDialog /></Suspense>}
         {returnNote && <div role="status" className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg"><span>{returnNote}</span><button type="button" aria-label="Dismiss workspace notice" onClick={() => useWorkspaceReturnStore.setState({ note: '', saveError: '' })}>×</button></div>}
         {dashboardPage ? (
           <Suspense fallback={<FileSurfaceFallback />}><ProjectDashboardPage /></Suspense>

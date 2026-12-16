@@ -18,8 +18,10 @@ interface AppState {
   showSchedulesOverview: boolean
   schedulesSearchQuery: string
   schedulesSearchScope: string
-  /** Admin full pages opened from the top bar (Users & access, Connect an AI agent). */
-  adminPage: 'users' | 'mcp' | 'notifications' | 'connections' | 'teams' | null
+  /** Admin full pages opened from the top bar (Users & access, Settings). */
+  adminPage: 'users' | 'notifications' | 'connections' | 'teams' | null
+  /** The Connect Claude, ChatGPT or Grok dialog, opened from a chat's More menu (#8639). */
+  connectAiAppOpen: boolean
   
   // Code execution mode (for multi-agent mode when no preset is active)
   useCodeExecutionMode: boolean
@@ -41,7 +43,8 @@ interface AppState {
   setWorkspaceMinimized: (minimized: boolean) => void
   setWorkspaceMinimizedForLayout: (minimized: boolean) => void
   setShowSchedulesOverview: (show: boolean) => void
-  setAdminPage: (page: 'users' | 'mcp' | 'notifications' | 'connections' | 'teams' | null) => void
+  setAdminPage: (page: 'users' | 'notifications' | 'connections' | 'teams' | null) => void
+  setConnectAiAppOpen: (open: boolean) => void
   setUseCodeExecutionMode: (enabled: boolean) => void
   // Last-used tab settings — inherited by new tabs
   lastSelectedSkills: string[]
@@ -70,6 +73,7 @@ export const useAppStore = create<AppState>()(
         schedulesSearchQuery: '',
         schedulesSearchScope: '',
         adminPage: null,
+        connectAiAppOpen: false,
         useCodeExecutionMode: true, // Default to enabled
         // Actions
         setAgentMode: (mode) => {
@@ -159,6 +163,8 @@ export const useAppStore = create<AppState>()(
             set({ showSchedulesOverview: false, schedulesSearchQuery: '', schedulesSearchScope: '' })
           }
         },
+
+        setConnectAiAppOpen: (open) => { if (get().connectAiAppOpen !== open) set({ connectAiAppOpen: open }) },
 
         // One full page at a time: opening an admin page closes the others.
         setAdminPage: (page) => {

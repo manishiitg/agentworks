@@ -1,8 +1,8 @@
-import { AppWindow, Blocks, Brain, FolderOpen, Grid2X2, MessageCircle, Slack, type LucideIcon } from 'lucide-react'
+import { Blocks, Brain, FolderOpen, Grid2X2, MessageCircle, Slack, type LucideIcon } from 'lucide-react'
 import { isLocalDeployment, visibleProductSurfaceIDs, type ProductSurface } from '../../products/productSurfaceConfig'
 
 export interface IntegrationSectionOption {
-  value: 'apps' | 'brain' | 'folders' | 'slack' | 'whatsapp' | 'gmail' | 'cli'
+  value: 'apps' | 'brain' | 'folders' | 'slack' | 'whatsapp' | 'gmail'
   label: string
   description: string
   icon: LucideIcon
@@ -17,7 +17,6 @@ export const PROJECT_INTEGRATION_SECTIONS: IntegrationSectionOption[] = [
   { value: 'slack', label: 'Slack', description: 'Act in Slack with a saved account, or choose a saved Slack bot.', icon: Slack },
   { value: 'whatsapp', label: 'WhatsApp', description: 'Use & share: let people message this project in WhatsApp.', icon: MessageCircle },
   { value: 'gmail', label: 'Google apps', description: 'Gmail, Drive, Calendar and other Google apps.', icon: Grid2X2 },
-  { value: 'cli', label: 'MCP access', description: 'Connect Claude, ChatGPT or a local AI agent.', icon: AppWindow },
 ]
 
 /** Product-backed integrations use the same installation and account bounds as the product menu. */

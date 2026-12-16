@@ -78,7 +78,7 @@ export function quickNavigationItems(
   if (products.some(surface => GLOBAL_PAGE_SURFACES.includes(surface))) {
     menu('providers', 'AI models & accounts', 'AI accounts, models and costs')
     if (user?.is_admin) menu('users', 'Users and access', 'Manage users and permissions')
-    if (user) menu('mcp', 'Connect AI tools', 'Connect an agent to this server')
+    if (user) menu('mcp', 'Connect Claude, ChatGPT or Grok', 'Use AgentWorks from your own AI app')
   }
   if (current === 'mcp-gateway' && products.includes(current) && gatewayAdminUrl() && user?.is_admin) {
     menu('vault-audit', 'Vault audit logs', 'Vault · audit and analysis')
@@ -121,7 +121,8 @@ export function openQuickNavigation(item: QuickNavigationItem): boolean {
   if (!destination) return false
   openProductWorkspace(destination)
   const app = useAppStore.getState()
-  if (item.action === 'providers' || item.action === 'users' || item.action === 'mcp') openWorkspaceSettings(item.action)
+  if (item.action === 'mcp') useAppStore.getState().setConnectAiAppOpen(true)
+  else if (item.action === 'providers' || item.action === 'users') openWorkspaceSettings(item.action)
   else if (item.action === 'schedules') { useAppStore.setState({ schedulesSearchQuery: '', schedulesSearchScope: '' }); app.setShowSchedulesOverview(true) }
   return true
 }
