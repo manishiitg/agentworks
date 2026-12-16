@@ -250,7 +250,7 @@ test('a notification click opens a Crew in place while the window is on this Mac
   assert.deepEqual(loaded, ['http://127.0.0.1:1/']);
 });
 
-test('Brain opens only at the fixed server route in the trusted frame', async () => {
+test('Brain cannot switch the main window away from the desktop', async () => {
   const origin = 'http://127.0.0.1:18743';
   const frame = { url: origin + '/projects' };
   const contents = { mainFrame: frame };
@@ -263,6 +263,8 @@ test('Brain opens only at the fixed server route in the trusted frame', async ()
   await assert.rejects(open(event, 'local', '/brain'), /Unknown project/);
   await assert.rejects(open(event, id, '/brain?agent=x'), /Unknown project/);
   await assert.rejects(open({ ...event, senderFrame: { ...frame } }, id, '/brain'), /main app window/);
-  await open(event, id, '/brain');
-  assert.equal(loaded, origin + '/brain');
+  await assert.rejects(open(event, id, '/brain'), /Unknown project/);
+  assert.equal(loaded, undefined);
+  await open(event, id, '/projects/example');
+  assert.equal(loaded, origin + '/projects/example');
 });

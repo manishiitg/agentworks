@@ -666,7 +666,7 @@ function AppWorkspace() {
         ) : productSurface === 'bullpen' ? (
           <Suspense fallback={<ProductSurfaceFallback label="AgentBridge" />}><BullpenSurface /></Suspense>
         ) : productSurface === 'knowledgebase' ? (
-          <Suspense fallback={<ProductSurfaceFallback label="Brain" />}><KnowledgebaseSurface /></Suspense>
+          <Suspense fallback={<FileSurfaceFallback />}><KnowledgebaseSurface /></Suspense>
         ) : productSurface === 'work' ? (
           <Suspense fallback={<ProductSurfaceFallback label="Project" />}><WorkSurface key="work" /></Suspense>
         ) : productSurface === 'llm-gateway' ? (

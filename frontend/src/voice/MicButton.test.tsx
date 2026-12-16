@@ -24,7 +24,8 @@ const fixture = vi.hoisted(() => ({
 }))
 
 vi.mock('../services/api', () => ({
-  getApiBaseUrl: () => 'http://127.0.0.1:18743',
+  getApiBaseUrl: () => 'http://127.0.0.1:18743/api/connections/remote',
+  getLocalApiBaseUrl: () => 'http://127.0.0.1:18743',
   getAuthToken: () => 'tok-123',
 }))
 

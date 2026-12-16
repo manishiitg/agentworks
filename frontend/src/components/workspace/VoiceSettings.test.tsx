@@ -16,7 +16,8 @@ const fixture = vi.hoisted(() => ({
 }))
 
 vi.mock('../../services/api', () => ({
-  getApiBaseUrl: () => 'http://127.0.0.1:18743',
+  getApiBaseUrl: () => 'http://127.0.0.1:18743/api/connections/remote',
+  getLocalApiBaseUrl: () => 'http://127.0.0.1:18743',
   getAuthToken: () => 'tok-123',
 }))
 
@@ -142,6 +143,8 @@ it('syncs the microphone toggle with useChatDisplayStore and persists language/c
   expect(useChatDisplayStore.getState().voiceAutoSendPhone).toBe(false)
   expect(host.textContent).toContain('Cancel & Done buttons')
 
+  // Even with a remote workspace selected, status and audio stay on this device.
+  expect(fixture.fetch).toHaveBeenCalledWith('http://127.0.0.1:18743/api/voice/status', expect.anything())
   const wsUrl = buildVoiceStreamUrl()
   expect(wsUrl).toBe('ws://127.0.0.1:18743/api/voice/stream?language=fr&mode=verbatim&token=tok-123')
 })
