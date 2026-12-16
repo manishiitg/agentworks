@@ -237,12 +237,22 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		default:
 			note = "Team"
 		}
+		name := crewPersonShortName(id)
+		active, activeLabel := teamActiveForProject(t.ProjectID, id, false)
+		presence := crewTeamPersonPresence(t, crewTeamAgentsPerson{
+			UserID: id,
+			Name:   name,
+			Owner:  id == t.OwnerID,
+		}, viewer)
 		out.People = append(out.People, crewTeamTabPerson{
 			UserAvatarFields: avatarFieldsFor(id, t.ProjectID),
 			UserID:           id,
-			Name:             crewPersonShortName(id),
+			Name:             name,
 			Note:             apicontract.TeamTabPersonNote(note),
+			Active:           active,
+			ActiveLabel:      activeLabel,
 			You:              id == viewer,
+			Presence:         presence,
 		})
 	}
 	// Share without Pair (#8396): the chat directory below intentionally admits

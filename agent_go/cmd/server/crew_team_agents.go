@@ -226,7 +226,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		row.lastWorkedAt = crewTeamAgentLastWorked(crewMacConversationLastWorkedAt(t.OwnerID, t.ProjectID, ownerConversations[agent.Tab]), row.lastMessage)
 		owner.Agents = append(owner.Agents, row)
 	}
-	owner.Active, owner.ActiveLabel = teamActive(owner.UserID, owner.MacOn || (onMac && IsLocalMode()))
+	owner.Active, owner.ActiveLabel = teamActiveForProject(t.ProjectID, owner.UserID, owner.MacOn || (onMac && IsLocalMode()))
 	out := []crewTeamAgentsPerson{owner}
 	for _, p := range t.peopleRows() {
 		if p.Invited || !crewTeamAccountActive(p.UserID) {
@@ -265,7 +265,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		} else {
 			person.Agents = memberTeamAgentsWithDefault(ctx, t, p.UserID, caller, defaultKey)
 		}
-		person.Active, person.ActiveLabel = teamActive(p.UserID, person.MacOn)
+		person.Active, person.ActiveLabel = teamActiveForProject(t.ProjectID, p.UserID, person.MacOn)
 		out = append(out, person)
 	}
 	out = append(out, crewTeamProjectPeople(ctx, t, caller)...) // online projects in the Team (#3664)
