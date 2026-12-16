@@ -57,10 +57,7 @@ func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
 		{"id":"u-charlie","username":"charlie","role":"member","products":["work"]}
 	]}`)
 
-	const project = "proj-qonly-followup"
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
-		t.Fatal(err)
-	}
+	const project = "team"
 	const agentID = "team-agent-dddd4444-4444-4444-8444-444444444444"
 	chatKey := project + codeChatSideMarker + "tab-qonly"
 	if err := defaultProductConversationRegistryStore().writeDocument(t.Context(), productConversationRegistryPath("owner"), productConversationRegistryDocument{
