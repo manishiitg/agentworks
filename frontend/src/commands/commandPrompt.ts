@@ -15,7 +15,7 @@ export function renderCommandPrompt(template: string, context: string): string {
   if (value) {
     // Commands saved before {{context}} was enforced still get the typed text.
     if (!template.includes('{{context}}')) return `${template.trim()}\n\n${value}`
-    return template.replace(CONTEXT_PLACEHOLDER, value).trim()
+    return template.replace(CONTEXT_PLACEHOLDER, () => value).trim()
   }
 
   const lines = template.split('\n')

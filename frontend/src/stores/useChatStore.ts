@@ -335,6 +335,7 @@ export interface ChatTabConfig {
   /** Auto-notification IDs already placed in this conversation’s durable message queue. */
   mcpOAuthNotificationIDs?: string[]
   conversationAcknowledged?: boolean
+  pendingCommand?: string // Product command chip; inputText holds just its arguments.
   inlineSkillName?: string
   requestedSkillId?: string  // One explicit native skill in this draft, not a Crew attachment
   planMode?: boolean  // The Plan switch (#3699): each message plans first in the program's own plan mode
@@ -3580,7 +3581,7 @@ export const useChatStore = create<ChatState>()(
               config: {
                 ...freshTab.config,
                 ...configUpdate,
-                composerRevision: (['inputText', 'fileContext', 'requestedSkillId'] as const).some(key => key in configUpdate && configUpdate[key] !== freshTab.config[key]) ? (freshTab.config.composerRevision ?? 0) + 1 : (freshTab.config.composerRevision ?? 0)
+                composerRevision: (['inputText', 'fileContext', 'requestedSkillId', 'pendingCommand'] as const).some(key => key in configUpdate && configUpdate[key] !== freshTab.config[key]) ? (freshTab.config.composerRevision ?? 0) + 1 : (freshTab.config.composerRevision ?? 0)
               }
             }
           }
