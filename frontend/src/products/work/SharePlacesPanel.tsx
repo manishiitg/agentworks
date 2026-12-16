@@ -1,3 +1,4 @@
+import { initialSharePlace } from './sharePlaces'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   Calendar,
@@ -76,6 +77,7 @@ export function SharePlacesPanel({
   pending,
   busy,
   teamPanel,
+  preferenceKey,
   onRunPrompt,
 }: {
   agentName: string
@@ -84,14 +86,23 @@ export function SharePlacesPanel({
   pending: Record<string, PendingPlaceAction>
   busy: boolean
   teamPanel: ReactNode
+  preferenceKey?: string
   onRunPrompt: (placeId: string, kind: SharePlaceAction, prompt: string) => boolean
 }) {
   const destinations = buildShareDestinations(places)
   const googleDest = destinations.find(dest => dest.kind === 'google')
   const firstGoogleId = googleDest?.kind === 'google' ? googleDest.services[0]?.id : undefined
 
-  const [selected, setSelected] = useState<string>('team')
-  const [selectedGoogle, setSelectedGoogle] = useState<string>(firstGoogleId || 'gmail')
+  const [selected, setSelected] = useState(() => {
+    let previous: string | null = null
+    try { if (preferenceKey) previous = localStorage.getItem(preferenceKey) } catch { /* Optional preference */ }
+    return initialSharePlace(places, previous)
+  })
+  const remember = (id: string) => {
+    setSelected(id)
+    try { if (preferenceKey) localStorage.setItem(preferenceKey, id) } catch { /* Current menu still works */ }
+  }
+  const [selectedGoogle, setSelectedGoogle] = useState<string>(isGooglePlaceId(selected) ? selected : firstGoogleId || 'gmail')
   const [editing, setEditing] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [editInput, setEditInput] = useState('')
@@ -128,15 +139,15 @@ export function SharePlacesPanel({
       const target = googleDest?.kind === 'google' && googleDest.services.some(s => s.id === selectedGoogle)
         ? selectedGoogle
         : firstGoogleId || 'team'
-      setSelected(target)
+      remember(target)
       return
     }
-    setSelected(destId)
+    remember(destId)
   }
 
   const selectGoogleService = (serviceId: string) => {
     setSelectedGoogle(serviceId)
-    setSelected(serviceId)
+    remember(serviceId)
     setEditing(false)
     setEditError('')
   }

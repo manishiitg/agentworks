@@ -46,10 +46,11 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
     await act(async () => openCrewAccess(project, '', 'team', 'sync'))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.textContent).toContain('Roster')
-    // One Catch up view (owner, 14 Dec; #8394): no since/kind controls or Send-to picker; inline uses a new private chat button.
+    // One Catch up view (owner, 14 Dec; #8394): no since/kind controls or Send-to picker; no chat is created by the inline panel.
     expect(host.querySelector('[role="radiogroup"]')).toBeNull()
     expect(host.querySelector('select[aria-label="Send to"]')).toBeNull()
-    expect(button('Catch me up')?.getAttribute('title')).toBe('Catch up in a new private chat')
+    expect(host.textContent).toContain('All caught up')
+    expect(host.textContent).toContain('Knowledge')
     await act(async () => openCrewAccess(project, '', 'team', 'onboarding'))
     expect(host.textContent).not.toContain('Roster')
     await act(async () => button('‹ Back')!.click())

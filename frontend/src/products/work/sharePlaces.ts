@@ -204,3 +204,16 @@ export function classifyShareQueueState(snapshot: ShareQueueSnapshot | undefined
   }
   return 'retry_sole'
 }
+
+// Preference is only a destination ID, never a grant or an instruction.
+export function initialSharePlace(places: CrewSharePlace[], previous?: string | null) {
+  if (previous && (previous === 'team' || places.some(p => p.id === previous))) return previous
+  for (const dest of buildShareDestinations(places)) {
+    if (dest.kind === 'google') {
+      const enabled = dest.services.find(s => s.enabled)
+      if (enabled) return enabled.id
+    }
+    if (dest.kind === 'place' && dest.id !== 'mcp' && dest.place.enabled) return dest.id
+  }
+  return 'team'
+}

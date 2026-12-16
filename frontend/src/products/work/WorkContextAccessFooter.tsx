@@ -121,7 +121,7 @@ export function WorkContextAccessFooter({
     </div>
   })
 
-  const roster = (onCatchUp: (users?: string[]) => void, list?: PeopleListSlot) => <CrewTeamPanel projectId={projectId}
+  const roster = (onCatchUp: ((users?: string[]) => void) | null, list?: PeopleListSlot) => <CrewTeamPanel projectId={projectId}
     scope={scope} team={teamState} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson}
     onCatchUp={onCatchUp} list={list} />
 

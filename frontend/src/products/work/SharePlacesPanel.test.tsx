@@ -343,6 +343,9 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     // Zero unsolicited setup calls on open, zero setup dropdowns.
     expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual([])
     expect(useChatStore.getState().getTabConfig('tab-other')?.queuedMessages).toEqual([])
+    // First active destination, not the Team tab. Team settings still exist after choosing Team.
+    expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="team"]')!.click() })
     // The sole selector belongs to the closed per-person instructions, not setup (#8587).
     const selectors = document.querySelectorAll('[role="dialog"] select')
     expect(selectors).toHaveLength(1)
