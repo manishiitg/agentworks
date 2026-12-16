@@ -643,6 +643,13 @@ func providerAccountProductName(provider string) string {
 	return provider
 }
 
+// serverAccountNotChosenError: the company account of a provider is limited to chosen people (or admins) and the turn's
+// person is not one of them. A Team agent's turn can only use the company account, so its sender gets a different next
+// step than "use your own account" (#8602).
+type serverAccountNotChosenError struct{ product, msg string }
+
+func (e *serverAccountNotChosenError) Error() string { return e.msg }
+
 // admitProviderAccount decides whether scope may use account id of provider.
 // It returns the stored user account (nil for the server account).
 func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope providerAccountScope, provider, id string) (*storedProviderConnection, error) {
@@ -671,7 +678,7 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 			logOnChange("provider_account|denied|"+provider+"|"+scope.Principal,
 				"[PROVIDER_ACCOUNT] event=denied provider=%s account=global:%s person=%s product=%s reason=%s",
 				provider, provider, scope.Principal, run.Product, reason)
-			return nil, fmt.Errorf("The company %s sign-in is only for %s, and you are not one of them. Sign in with your own %s account (Settings → AI accounts → Add your account), or pick another AI program for this chat in Models", name, audience, name)
+			return nil, &serverAccountNotChosenError{product: name, msg: fmt.Sprintf("The company %s sign-in is only for %s, and you are not one of them. Sign in with your own %s account (Settings → AI accounts → Add your account), or pick another AI program for this chat in Models", name, audience, name)}
 		}
 		if settings, err := loadProviderAccountSettings(ctx); err == nil && settings.Paused[provider] {
 			name := providerAccountProductName(provider)
