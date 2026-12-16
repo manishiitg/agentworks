@@ -1,3 +1,4 @@
+import { KnowledgeReview, REVIEW_SETUP } from './KnowledgeReview'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useEffect, useState } from 'react'
 import { BookOpen, FileText, GitBranch, Hash, Layers, Link2, MoreHorizontal, PanelsTopLeft, RefreshCw, Sparkles, Workflow } from 'lucide-react'
@@ -13,7 +14,7 @@ type Catalog = { version: number; sources: Source[]; available?: Source[]; unava
 const field = 'mt-1 block w-full min-w-0 rounded-md border border-border bg-background p-2 text-sm text-foreground'
 const link = 'rounded px-1 py-1 text-xs font-medium text-primary hover:underline'
 const item = 'flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 outline-none focus:bg-muted'
-const askBrain = 'What should I know about this Team? Use team_sync action=context and follow its team_brain_guide: search the Team brain first, then the company Brain, and say where each page came from.'
+const askBrain = 'What should I know about this Team? Use team_sync action=context and follow its team_brain_guide: search Team Knowledge first, then the company Brain, and say where each page came from.'
 
 /** Agents fill Team context (owner, 14 Dec 20:18: "No one is going to add this manually"). One prepared request to the
  * open chat, shown there as one "Finding Team context…" card; the agent adds what it finds at once and says why. */
@@ -39,7 +40,7 @@ function SourceRow({ item: source, remove, ask, busy }: { item: Source; remove?:
           : source.path ? <DropdownMenu.Item className={item} onSelect={() => openProductWorkspace('knowledgebase')}>Open in Brain ↗</DropdownMenu.Item>
           : source.url && <DropdownMenu.Item className={item} onSelect={() => window.open(source.url, '_blank', 'noreferrer')}>Open ↗</DropdownMenu.Item>}
         <DropdownMenu.Item className={item} onSelect={ask}>Ask about it in chat</DropdownMenu.Item>
-        {remove && <DropdownMenu.Item className={item + ' mt-1 border-t border-border text-destructive'} onSelect={remove}>Remove from Team context</DropdownMenu.Item>}
+        {remove && <DropdownMenu.Item className={item + ' mt-1 border-t border-border text-destructive'} onSelect={remove}>Remove from Knowledge</DropdownMenu.Item>}
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
@@ -102,10 +103,10 @@ export function TeamContext({ target, projectId, onAgents }: { target: TeamTarge
   )}</div>
   return <div className="space-y-2 text-sm">
     <div className="flex flex-wrap items-center gap-1">
-      <h3 className="font-semibold">Context</h3>
-      <button type="button" className="rounded p-1 text-muted-foreground hover:bg-muted" aria-label="Refresh context" onClick={() => reload(n => n + 1)}><RefreshCw className="h-3.5 w-3.5" /></button>
+      <h3 className="font-semibold">Knowledge</h3>
+      <button type="button" className="rounded p-1 text-muted-foreground hover:bg-muted" aria-label="Refresh Knowledge" onClick={() => reload(n => n + 1)}><RefreshCw className="h-3.5 w-3.5" /></button>
     </div>
-    <p className="text-xs text-muted-foreground">Where agents look first. Your agent finds what this Team uses and adds it; to add one link, tell it “add &lt;link&gt; to Team context”.</p>
+    <p className="text-xs text-muted-foreground">Decisions and references for your Team. Personal memory and Team instructions stay separate. Your agent finds what this Team uses and adds it; to add one link, tell it “add &lt;link&gt; to Team context”.</p>
     <button type="button" className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
       onClick={() => setAsked(send(FIND_SOURCES_PROMPT))}><Sparkles aria-hidden="true" className="h-3.5 w-3.5" />Let the agent find sources</button>
     {asked && <p role="status" className="text-xs text-muted-foreground">Asked your agent in the chat. It adds what it finds and tells you why; refresh to see them here.</p>}
@@ -116,15 +117,16 @@ export function TeamContext({ target, projectId, onAgents }: { target: TeamTarge
       <div className="flex items-center gap-2">
         <BookOpen className="h-4 w-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <span className="block font-medium">{teamBrain ? 'Team brain' : 'No Team brain yet'}</span>
+          <span className="block font-medium">{teamBrain ? 'Team Knowledge' : 'No Team Knowledge yet'}</span>
           <span className="block text-xs text-muted-foreground">{teamBrain ? 'Brain folder · ' + teamBrain.path : 'One place for what this Team knows. Agents answer from it; new teammates start there.'}</span>
         </span>
       </div>
       <div className="mt-2 flex flex-wrap gap-1">{teamBrain ? <>
         <button type="button" className={link} onClick={() => openProductWorkspace('knowledgebase')}>Open ↗</button>
         <button type="button" className={link} onClick={() => void send(askBrain)}>Ask</button>
-      </> : <button type="button" disabled={busy} className="rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" onClick={() => void save(false, { id: '', kind: BRAIN, title: '', path: '' })}>{busy ? 'Setting up…' : 'Set up Team brain'}</button>}</div>
+      </> : <button type="button" disabled={busy} className="rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" onClick={() => void save(false, { id: '', kind: BRAIN, title: '', path: '' })}>{busy ? 'Setting up…' : 'Start Team Knowledge'}</button>}</div>
     </div>}
+    {catalog.team_brain_on && teamBrain && !term && <KnowledgeReview key={JSON.stringify([teamBrain.path, refresh])} target={target} requestSetup={() => send(REVIEW_SETUP)} />}
     {catalog.team_brain_on && pages.length > 0 && <div>
       <span className="text-xs font-medium text-muted-foreground">Company pages this Team relies on</span>
       {rows(pages, true)}

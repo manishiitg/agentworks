@@ -19,7 +19,7 @@ import (
 
 func crewChecklistAction(action string) bool {
 	switch action {
-	case "context", "context_save", "context_remove", "context_version", "setup_list", "setup_get", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip", "onboarding", "onboarding_save":
+	case "context", "context_save", "context_propose", "context_remove", "context_version", "setup_list", "setup_get", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip", "onboarding", "onboarding_save":
 		return true
 	}
 	return false
@@ -53,7 +53,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	if len(externalArg(args, "setup_id")) > 128 {
 		return nil, fmt.Errorf("Choose a setup from setup_list")
 	}
-	write := action == "setup_plugin_dismiss" || action == "setup_hint_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip" || action == "onboarding_save"
+	write := action == "context_propose" || action == "setup_plugin_dismiss" || action == "setup_hint_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip" || action == "onboarding_save"
 	team, err := crewChecklistTeam(claims, project, write)
 	// No Team, a Team that is off or one without its shared folder has nothing to set up: the list is empty, not a
 	// refusal, and is not logged (the app does not ask then; an older app still may).
@@ -65,6 +65,8 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 		return nil, err
 	}
 	switch action {
+	case "context_propose":
+		return teamKnowledgeReview(ctx, claims, project, action, args)
 	case "context", "context_save", "context_remove", "context_version":
 		return api.teamSourceAction(ctx, claims, team, action, args)
 	case "setup_plugins":
