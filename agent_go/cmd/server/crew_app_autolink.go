@@ -9,13 +9,16 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // Automatic app links (#8041, owner 15 Dec 2026: "fix the left menu where I will see in apps everything properly").
-// An app that was never linked gets its links worked out once and saved, so the left menu groups it with no step
+// An app that was never linked gets its links worked out when something in the project changes, and saved, so the left menu groups it with no step
 // for the person:
 //   - workflows whose name matches the app's (each workflow goes to its single best-matching app),
 //   - agents whose name matches, and the agent that looks after a matched workflow,
@@ -73,35 +76,113 @@ func appBestMatch(name string, apps []string) string {
 
 var appPageTable = regexp.MustCompile(`(?i)\b(?:from|join)\s+["'\x60\[]?([A-Za-z_][A-Za-z0-9_]*)`)
 
-// appAutoLinkChecked remembers, per app with no match, which workflows and agents it was checked against, so an
-// unmatched app is not re-read on every menu refresh; a new workflow or agent checks it again.
-var appAutoLinkChecked sync.Map
+// Auto-linking runs where things change (owner perf rule, 16 Dec 2026: stop the work, don't cache it): when an app is
+// created or saved, a workflow is created or saved, or an agent is named. The left menu only reads saved links.
+// Changes close together share one run per project.
+var (
+	appAutoLinkMu      sync.Mutex
+	appAutoLinkPending = map[string]string{} // project root -> cause of the waiting run
+	appAutoLinkRunning sync.Map              // project root -> *sync.Mutex, one run at a time per project
+	appAutoLinkStarted sync.Map              // project root -> true once a run was queued since the server started
+	appAutoLinkDelay   = 2 * time.Second
+	// appAutoLinkApps lists the project's apps; a test replaces it.
+	appAutoLinkApps = func(ctx context.Context, root string) ([]string, error) {
+		list, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(list.Dashboards))
+		for _, d := range list.Dashboards {
+			ids = append(ids, d.ID)
+		}
+		return ids, nil
+	}
+)
+
+// queueAppAutoLink links the project's unlinked apps shortly after a change. It never blocks the save that called it.
+func queueAppAutoLink(root, cause string) {
+	root = canonicalCrewWorkspaceRoot(strings.TrimSpace(root))
+	if root == "" || !featureflags.On("app_groups") {
+		return
+	}
+	if id, ok := projectIdentityOf(root); !ok || id.Product != crewProfileID {
+		return
+	}
+	appAutoLinkStarted.Store(root, true)
+	appAutoLinkMu.Lock()
+	_, waiting := appAutoLinkPending[root]
+	appAutoLinkPending[root] = cause
+	appAutoLinkMu.Unlock()
+	if waiting {
+		return
+	}
+	time.AfterFunc(appAutoLinkDelay, func() {
+		appAutoLinkMu.Lock()
+		cause := appAutoLinkPending[root]
+		delete(appAutoLinkPending, root)
+		appAutoLinkMu.Unlock()
+		lock, _ := appAutoLinkRunning.LoadOrStore(root, &sync.Mutex{})
+		lock.(*sync.Mutex).Lock()
+		defer lock.(*sync.Mutex).Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		autoLinkProjectApps(ctx, root, cause)
+	})
+}
+
+// queueAppAutoLinkForAgent: an agent of a project got a name.
+func queueAppAutoLinkForAgent(profileID, conversationKey string) {
+	if profileID != crewProfileID {
+		return
+	}
+	if rec, ok := defaultProjectOwners().FindByProjectID(crewProfileID, crewResourceProjectID(conversationKey)); ok {
+		queueAppAutoLink(crewRecordRoot(rec), "agent_named")
+	}
+}
+
+// autoLinkProjectApps works out links for the project's apps that have none saved, and saves them.
+func autoLinkProjectApps(ctx context.Context, root, cause string) {
+	start := time.Now()
+	manifest, err := readCrewProjectManifests(ctx, crewProfileID, root)
+	owner, ok := crewProjectOwnerID(root)
+	if err != nil || !ok {
+		log.Printf("[APP_GROUPS] event=auto_link_run root=%s cause=%s saved=false reason=project_unavailable", root, cause)
+		return
+	}
+	project := manifest.ID
+	ids, err := appAutoLinkApps(ctx, root)
+	if err != nil {
+		log.Printf("[APP_GROUPS] event=auto_link_run project=%s cause=%s saved=false reason=apps_unreadable", project, cause)
+		return
+	}
+	unlinked, taken := map[string]string{}, map[string]bool{}
+	for _, id := range ids {
+		links, file, e := readAppLinks(project, id)
+		if e != nil {
+			continue
+		}
+		if !appLinksSaved(file) {
+			unlinked[id] = file
+		}
+		for _, wf := range links.Workflows {
+			taken[wf] = true
+		}
+	}
+	linked := autoLinkApps(ctx, owner, project, root, unlinked, taken)
+	log.Printf("[APP_GROUPS] event=auto_link_run project=%s cause=%s apps=%d unlinked=%d linked=%d ms=%d", project, cause, len(ids), len(unlinked), len(linked), time.Since(start).Milliseconds())
+}
 
 // autoLinkApps works out links for apps that have none saved. taken holds workflows already linked to another app.
-func (api *StreamingAPI) autoLinkApps(ctx context.Context, claims *UserClaims, project, root string, unlinked map[string]string, taken map[string]bool) map[string]appLinks {
+func autoLinkApps(ctx context.Context, owner, project, root string, unlinked map[string]string, taken map[string]bool) map[string]appLinks {
 	out := map[string]appLinks{}
 	if len(unlinked) == 0 {
 		return out
 	}
-	agents, _ := appAgents(ctx, claims.UserID, dashboardTarget{Root: root, Kind: "crew", ID: project})
+	agents, _ := appAgents(ctx, owner, dashboardTarget{Root: root, Kind: "crew", ID: project})
 	workflows := crewWorkflowsOf(root)
-	parts := make([]string, 0, len(workflows)+len(agents)+1)
-	for _, wf := range workflows {
-		parts = append(parts, wf.ID)
-	}
-	parts = append(parts, "|")
-	for _, a := range agents {
-		parts = append(parts, a.ID+"="+a.Name)
-	}
-	fingerprint := strings.Join(parts, ",")
 	ids := make([]string, 0, len(unlinked))
 	for id := range unlinked {
-		if last, ok := appAutoLinkChecked.Load(project + "|" + id); !ok || last != fingerprint {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return out
+		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	best := func(name string) string { return appBestMatch(name, ids) }
@@ -139,7 +220,7 @@ func (api *StreamingAPI) autoLinkApps(ctx context.Context, claims *UserClaims, p
 			get(app).Agents = append(get(app).Agents, a.ID)
 		}
 	}
-	tables := api.appProjectTables(ctx, claims, root)
+	tables := appProjectTables(ctx, owner, root)
 	for _, id := range ids {
 		for _, t := range appPageTables(ctx, root, id) {
 			if appSelected(tables, t) && !appSelected(get(id).Tables, t) {
@@ -150,9 +231,11 @@ func (api *StreamingAPI) autoLinkApps(ctx context.Context, claims *UserClaims, p
 	for _, id := range ids {
 		l := links[id]
 		if l == nil || len(l.Workflows)+len(l.Agents)+len(l.Tables) == 0 {
-			appAutoLinkChecked.Store(project+"|"+id, fingerprint)
 			logOnChange("app_auto_link_none:"+project+":"+id, "[APP_GROUPS] event=auto_linked project=%s app=%s saved=false reason=no_match", project, id)
 			continue
+		}
+		if appLinksSaved(unlinked[id]) {
+			continue // the person (or an agent) saved links meanwhile; saved links are never overwritten
 		}
 		sort.Strings(l.Workflows)
 		sort.Strings(l.Tables)
@@ -183,11 +266,8 @@ func appPageTables(ctx context.Context, root, id string) []string {
 	return names
 }
 
-func (api *StreamingAPI) appProjectTables(ctx context.Context, claims *UserClaims, root string) []string {
-	client := api.reportPreviewWorkspaceClient(ctx, claims, root)
-	if client == nil {
-		return nil
-	}
+func appProjectTables(ctx context.Context, owner, root string) []string {
+	client := workspace.NewClient(getWorkspaceAPIURL(), workspace.WithUserID(owner), workspace.WithDatabaseCallerID(owner))
 	rows, err := client.QueryAuthorizedWorkflowDB(ctx, workspace.QueryWorkflowDBParams{DBPath: path.Join(root, "db/db.sqlite"),
 		SQL: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name", MaxRows: 500})
 	if err != nil {

@@ -303,6 +303,9 @@ func (store productConversationRegistryStore) setAgentIdentity(ctx context.Conte
 	if cleanName != nil && identity.UpdatedBy != claudeAILinkActor {
 		go claudeAILinkPushTitle(document.Entries[entryKey].SessionID, identity.Name)
 	}
+	if cleanName != nil {
+		queueAppAutoLinkForAgent(profileID, conversationKey) // a named agent joins the app its name matches (#8041)
+	}
 	return identity, nil
 }
 
