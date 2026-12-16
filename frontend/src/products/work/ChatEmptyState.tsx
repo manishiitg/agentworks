@@ -12,6 +12,7 @@ import { useProjectSetupImport } from './FolderSetup'
 import { AGENT_START_OPTION_EVENT, FOLDER_CHAT_IMPORTED_EVENT, type AgentStartOption, type ImportedFolderChat } from './agentStartOption'
 import { useYourComputerSummary } from './YourComputerPanel'
 import { TID } from '../../testids'
+import { TeamOnboardingPlan } from './TeamOnboardingPlan'
 import { AgentPlaces } from './AgentPlaces'
 import { ContinueClaudeSessionSheet, useClaudeSessions } from './ContinueClaudeSession'
 
@@ -88,6 +89,9 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   // Continue a Claude Code session here too (owner, 15 Dec): on this Mac, into this project.
   const claudeSessions = useClaudeSessions(starting && !place)
   const [claudeOpen, setClaudeOpen] = useState(false)
+  // Team onboarding's first day (#8644): a teammate's own empty chat shows the first task and who to ask, even before
+  // they have any other chat. Hidden for the Team's owner and while the feature is off (the server decides).
+  const firstDay = own && projectId && team.target ? <TeamOnboardingPlan compact target={team.target} projectId={projectId} onStart={tabId ? text => startInChat(tabId, text) : undefined} /> : null
   if (macOff) return <div data-theme-surface="empty" data-testid="mac-chat-offline-empty" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-muted-foreground">
     {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
     <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>
@@ -96,6 +100,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   const places = starting && projectId && tabId ? <AgentPlaces key={tabId} tabId={tabId} projectId={projectId} projectName={projectName} current={place} /> : null
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
+    {firstDay && <div className="mx-auto w-full max-w-xl px-6 pb-4">{firstDay}</div>}
     {places && <div className="mx-auto w-full max-w-xl px-6 pb-4">{places}</div>}
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
@@ -113,11 +118,13 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
     <p>{own ? 'Send a message to start.' : 'No messages yet.'}</p>
+    {firstDay}
     {shared && <p className="text-xs">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
     {setup.sheet}
     {claudeOpen && projectId && <ContinueClaudeSessionSheet sessions={claudeSessions} project={{ id: projectId, name: projectName || 'this project' }} onClose={() => setClaudeOpen(false)} />}
+    {firstDay}
     <h2 className="text-center text-xl font-medium text-foreground">What should this agent do?</h2>
     {places}
     <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 text-left shadow-sm" aria-label="Other ways to start">

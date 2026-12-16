@@ -169,7 +169,7 @@ func crewOnboardingView(t crewTeam, viewer string) (map[string]any, error) {
 	// steps (owner, 16 Dec, #8644), so their onboarding is the plan alone.
 	user := crewOnboardingProjectUser(t.ProjectID, viewer)
 	logOnChange("team_onboarding_view|"+t.ProjectID+"|"+viewer, "[TEAM_ONBOARDING] project=%q person=%q event=plan_view saved=%t featured=%d candidates=%d first_task=%t owner=%t project_user=%t", t.ProjectID, viewer, saved, len(featured), len(candidates), plan.FirstTask != "", viewer == t.OwnerID, user)
-	out := map[string]any{"first_task": plan.FirstTask, "featured": ids, "agents": featured, "saved": saved, "can_edit": !user && t.member(viewer), "setup": !user}
+	out := map[string]any{"first_task": plan.FirstTask, "featured": ids, "agents": featured, "saved": saved, "can_edit": !user && t.member(viewer), "setup": !user, "welcome": viewer != t.OwnerID}
 	if !user && t.member(viewer) {
 		out["candidates"] = candidates
 	}

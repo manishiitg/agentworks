@@ -10,7 +10,7 @@ import { teamFailure, teamRequest, useTeamTab, type TeamTarget } from './teamApi
  * the person who invites and the person who joins. The server drafts it, keeps it and decides who can reach which
  * agent; featuring an agent never changes access. */
 export type OnboardingAgent = { id: string; name: string; owner_id: string; owner_name: string; purpose?: string }
-export type OnboardingPlanView = { off?: boolean; first_task: string; featured: string[]; agents: OnboardingAgent[]; candidates?: OnboardingAgent[]; saved: boolean; can_edit: boolean; setup?: boolean; updated_by?: string; updated_at?: string }
+export type OnboardingPlanView = { off?: boolean; first_task: string; featured: string[]; agents: OnboardingAgent[]; candidates?: OnboardingAgent[]; saved: boolean; can_edit: boolean; setup?: boolean; welcome?: boolean; updated_by?: string; updated_at?: string }
 
 const onboardingPlan = (target: TeamTarget) => teamRequest<OnboardingPlanView>(target, '/checklists', 'POST', { action: 'onboarding' })
 const saveOnboardingPlan = (target: TeamTarget, plan: { first_task: string; featured: string[] }) =>
@@ -100,17 +100,19 @@ const DRAFT_PROMPT = 'Prepare this Team\'s onboarding plan for the next person w
  * meets the agents. Hidden while the feature is off on this server. */
 /** children: the Team's setup (Kit), shown under the plan except to a project User, who works in the existing project
  * with no own copy or setup steps (the server says so with setup=false). */
-export function TeamOnboardingPlan({ target, projectId, compact = false, children }: { target?: TeamTarget; projectId: string; compact?: boolean; children?: ReactNode }) {
+export function TeamOnboardingPlan({ target, projectId, compact = false, children, onStart }: { target?: TeamTarget; projectId: string; compact?: boolean; children?: ReactNode; onStart?: (task: string) => void }) {
   const [{ view, error }, setView] = usePlan(target)
   const [editing, setEditing] = useState(false)
   if (!target || view?.off) return <>{children}</>
   if (!view) return <>{error && <p role="alert" className="text-xs text-destructive">{error}</p>}{children}</>
+  // The short first-day card is for people who joined, not the Team's owner (the server says who).
+  if (compact && view.welcome === false) return <>{children}</>
   const draft = () => {
     const sent = sendToOpenChat(projectId, DRAFT_PROMPT)
     console.info('[TEAM_ONBOARDING]', { event: 'draft_asked', project: projectId, sent })
     if (!sent) useChatStore.getState().addToast('Open one of your own chats in this project, then try again. Nothing was sent.', 'info')
   }
-  return <><section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${children ? 'mb-3 border-b border-border pb-3' : ''}`}>
+  return <><section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${children ? 'mb-3 border-b border-border pb-3' : ''} ${compact ? 'w-full max-w-md rounded-xl border border-border bg-background p-3 text-left' : ''}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="flex items-center gap-1.5 font-semibold"><Sparkles className="h-4 w-4 text-primary" aria-hidden />{compact ? 'Start here' : 'First day'}</h4>
       {view.can_edit && !compact && !editing && <span className="flex gap-2 text-xs">
@@ -122,7 +124,7 @@ export function TeamOnboardingPlan({ target, projectId, compact = false, childre
       {view.first_task && <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
         <p className="text-[11px] font-medium text-muted-foreground">First task</p>
         <p className="[overflow-wrap:anywhere]">{view.first_task}</p>
-        <button type="button" onClick={() => startFirstTask(projectId, view.first_task)} className="mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Start with my agent <ArrowRight className="h-3 w-3" aria-hidden /></button>
+        <button type="button" onClick={() => onStart ? onStart(view.first_task) : startFirstTask(projectId, view.first_task)} className="mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Start with my agent <ArrowRight className="h-3 w-3" aria-hidden /></button>
       </div>}
       {view.can_edit && !compact && <p className="text-[11px] text-muted-foreground">{view.saved ? `Saved${view.updated_by ? ` by ${view.updated_by}` : ''}. ` : 'Drafted from the Team’s agents. Not saved yet. '}Everyone who joins sees this plan.</p>}
     </>}
