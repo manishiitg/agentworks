@@ -59,6 +59,7 @@ export interface CommandContext {
 }
 
 export interface CommandDefinition {
+  requiresContext?: boolean // Product template needs text before it can run.
   skillGroup?: { id: string; name: string }
   label?: string // Optional picker presentation; command identity is unchanged.
   command: string

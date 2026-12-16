@@ -1354,6 +1354,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Use tab-specific skills - memoize to prevent re-renders
   const selectedSkills = useMemo(() => tabConfig?.selectedSkills || [], [tabConfig?.selectedSkills])
+  const pendingCommand = tabConfig?.pendingCommand
   const inlineSkillName = tabConfig?.requestedSkillId ? tabConfig.inlineSkillName : undefined
   const requestedSkillId = inlineSkillName && skillArguments(inputText, inlineSkillName) === undefined
     ? undefined : tabConfig?.requestedSkillId
@@ -1696,7 +1697,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [showNativeSkillPicker, setShowNativeSkillPicker] = useState(false)
   useEffect(() => { setShowNativeSkillPicker(false) }, [activeTabId])
   const skillPrefix = inputText.trimStart().startsWith('$') ? '$' : '/'
-  const typedShortcut = agentProfileId === 'work' && !slashCommands && tabSessionId && customCommandWorkspacePath
+  const typedShortcut = !pendingCommand && agentProfileId === 'work' && !slashCommands && tabSessionId && customCommandWorkspacePath
     ? slashToken(inputText) : undefined
   const nativeSkillCatalog = useNativeSkillCatalog(customCommandWorkspacePath, tabSessionId || undefined, effectiveProviderForSteer || undefined,
     activeTab?.metadata?.agentProfileId === 'work' && !slashCommands && (!!typedShortcut || showNativeSkillPicker || Boolean(requestedSkillId) || (showCommandDialog && (skillsOnly || showSkillsInSlashMenu))))
@@ -1707,7 +1708,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       tabId: activeTabId || undefined, deliveryStatus: 'skill_selected', transport: 'draft',
       deliverySource: skillDiagnostic(skill.name, prefix === '$' ? 'dollar' : 'slash', skillArguments(draft.inputText, skill.name) ?? ''),
     })
-    writeComposerText(draft.inputText, draft)
+    writeComposerText(draft.inputText, { ...draft, pendingCommand: undefined })
     requestAnimationFrame(() => {
       if (inputOwnerTabIdRef.current !== activeTabId || latestInputTextRef.current !== draft.inputText) return
       textareaRef.current?.focus()
@@ -2058,7 +2059,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       syncToStoreTimeoutRef.current = null
     }
     if (activeTabId) {
-      setTabConfig(activeTabId, { inputText: '', requestedSkillId: undefined, inlineSkillName: undefined, ...(clearFiles ? { fileContext: [] } : {}) })
+      setTabConfig(activeTabId, { inputText: '', pendingCommand: undefined, requestedSkillId: undefined, inlineSkillName: undefined, ...(clearFiles ? { fileContext: [] } : {}) })
     }
   }, [activeTabId, setTabConfig])
 
@@ -2162,6 +2163,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (palette && palette.text === textarea.value && palette.start === textarea.selectionStart && palette.end === textarea.selectionEnd) return
     commandPaletteRef.current = null
     let trigger = composingRef.current ? null : getComposerTrigger(textarea.value, textarea.selectionStart, textarea.selectionEnd)
+    // Paths and dollar amounts in the command's arguments are text, not another command.
+    if (pendingCommand && (trigger?.kind === '/' || trigger?.kind === '$')) trigger = null
     const workDollar = trigger?.kind === '$' && agentProfileId === 'work'
     if (workDollar && trigger && !isDollarSkillQuery(textarea.value.slice(trigger.start + 1, trigger.end))) trigger = null
     // A typed exact match may still be the prefix of a longer suggestion.
@@ -2223,7 +2226,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         setServerPopupPosition(prev => sameBottomPosition(prev, position))
         break
     }
-  }, [agentProfileId, isProductProfile, isWorkflowPhaseChat, productCommandsAvailable, slashCommands, inlineSkillName])
+  }, [agentProfileId, isProductProfile, isWorkflowPhaseChat, productCommandsAvailable, slashCommands, inlineSkillName, pendingCommand])
 
   // Memoized handlers to prevent re-creation
   const handleTextChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -2391,32 +2394,49 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return cmd.validate(ctx)
   }, [buildCommandContext])
 
+  const lookupCommand = useCallback((name: string) => slashCommands
+    ? slashCommands.find(c => c.command === name)
+    : (useProductCommandCatalog ? findProductOrUserCommand : findCommand)(
+      name, commandModeCategory, getEffectiveWorkflowModes().workshopMode, canWriteCommandWorkflow),
+  [slashCommands, useProductCommandCatalog, commandModeCategory, getEffectiveWorkflowModes, canWriteCommandWorkflow])
+
+  const stageCommand = useCallback((name: string, text: string) => {
+    closeComposerPickers()
+    writeComposerText(text, { pendingCommand: name, requestedSkillId: undefined, inlineSkillName: undefined, autoRun: false })
+    recordChatSubmissionTelemetry('send_decision', tabSessionId || 'pending:' + activeTabId, randomUUID(), {
+      tabId: activeTabId || undefined, transport: 'draft', deliveryStatus: 'command_selected',
+      deliverySource: `command=${name} empty=${!text.trim()}`,
+    })
+    requestAnimationFrame(() => {
+      if (inputOwnerTabIdRef.current !== activeTabId || latestInputTextRef.current !== text) return
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(text.length, text.length)
+    })
+  }, [activeTabId, tabSessionId, closeComposerPickers, writeComposerText])
+
   const executeSlashCommandFromQuery = useCallback((trimmedQuery: string) => {
     if (shortcutBlocked) { closeComposerPickers(); return true }
-    if (requestedSkillId || !trimmedQuery.startsWith('/')) return false
+    if (requestedSkillId || (!pendingCommand && !trimmedQuery.startsWith('/'))) return false
 
-    const withoutSlash = trimmedQuery.slice(1).trim()
+    const withoutSlash = pendingCommand || trimmedQuery.slice(1).trim()
     if (!withoutSlash) return false
-    if (['goal', 'autopilot-goal'].includes(withoutSlash.split(/\s+/)[0]) && !nativeGoalSupported) return false
-    // "/autopilot-goal" alone turns the Autopilot goal mode on, so the next message is the objective. Sent as an empty
-    // /goal it only showed "No goal is set. Set one with /autopilot-goal" (owner, 16 Dec). The raw /goal still reaches the program.
-    if (withoutSlash === 'autopilot-goal') {
-      if (activeTabId) setTabConfig(activeTabId, { goalMode: true, planMode: false, planAwaitingStart: false })
-      clearInputState()
-      return true
-    }
-    // "/plan <task>" is a message: routeSubmit sends the task as a plan turn. "/plan" alone runs the command (Plan on);
-    // where the program has no plan mode it goes as typed and the server answers.
-    if (withoutSlash.split(/\s+/)[0] === 'plan' && (!nativePlanSupported || /\s\S/.test(withoutSlash))) return false
+    const token = withoutSlash.split(/\s+/)[0]
+    if (!pendingCommand && ['goal', 'autopilot-goal'].includes(token) && !nativeGoalSupported) return false
+    // "/plan <task>" is a message. "/plan" alone runs the command (Plan on).
+    if (!pendingCommand && token === 'plan' && (!nativePlanSupported || /\s\S/.test(withoutSlash))) return false
 
-    const resolved = resolveSlashCommandInput(withoutSlash, name => slashCommands
-      ? slashCommands.find(c => c.command === name)
-      : useProductCommandCatalog
-        ? findProductOrUserCommand(name, commandModeCategory, getEffectiveWorkflowModes().workshopMode, canWriteCommandWorkflow)
-        : findCommand(name, commandModeCategory, getEffectiveWorkflowModes().workshopMode, canWriteCommandWorkflow))
-    const commandName = resolved?.name ?? withoutSlash.split(/\s+/)[0]
+    // Resolve the exact chip again in the current chat. Its arguments must never
+    // become a different command or fall through as a plain message.
+    const resolved = pendingCommand
+      ? { name: pendingCommand, command: lookupCommand(pendingCommand), args: trimmedQuery }
+      : resolveSlashCommandInput(withoutSlash, lookupCommand)
+    const commandName = resolved?.name ?? token
     const commandArgs = resolved?.args ?? ''
     const cmd = resolved?.command
+    if (pendingCommand && (!cmd?.requiresContext || (pendingCommand === 'autopilot-goal' && !nativeGoalSupported))) {
+      addToast('This command is unavailable. Remove it to send the text on its own.', 'info')
+      return true
+    }
     if (chosen && (cmd?.source !== 'builtin' || cmd.command !== shortcut)) {
       addToast('This plugin is no longer available. Choose another plugin.', 'info')
       return true
@@ -2439,6 +2459,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     if (!cmd) return false
 
+    if (cmd.requiresContext && !commandArgs) {
+      if (!pendingCommand) stageCommand(cmd.command, '')
+      else textareaRef.current?.focus()
+      return true
+    }
+
     const validationError = getCommandValidationError(cmd, commandArgs)
     if (validationError) {
       addToast(validationError, 'info')
@@ -2448,12 +2474,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     applyWorkflowCommandRequirements(cmd)
 
     const ctx = buildCommandContext(commandArgs)
-    if (!ctx) return false
+    if (!ctx) return Boolean(pendingCommand)
 
+    if (cmd.requiresContext) {
+      recordChatSubmissionTelemetry('send_decision', tabSessionId || 'pending:' + activeTabId, randomUUID(), {
+        tabId: activeTabId || undefined, transport: 'server', deliveryStatus: 'command_submit',
+        deliverySource: `command=${cmd.command} chip=${Boolean(pendingCommand)}`,
+      })
+    }
     clearInputState()
     cmd.execute(ctx)
     return true
-  }, [activeTabId, setTabConfig, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId, shortcutBlocked, chosen, shortcut, closeComposerPickers])
+  }, [activeTabId, tabSessionId, pendingCommand, lookupCommand, stageCommand, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId, shortcutBlocked, chosen, shortcut, closeComposerPickers])
 
   const getSubmitBlockReason = useCallback((): string | null => {
     if (!hasComposerContent) return null
@@ -2658,7 +2690,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // before the agent emits visible reply text or starts a tool call (#5094), and ask the
   // chat to take back the cancelled bubble + Stopped row once the cancel settles (#5145).
   const restoreEarlyCancelDraft = useCallback((waitForCancel?: Promise<unknown>) => {
-    if (latestInputTextRef.current.trim() || requestedSkillId || chatFileContext.length > 0) return
+    if (latestInputTextRef.current.trim() || pendingCommand || requestedSkillId || chatFileContext.length > 0) return
     const events = tabSessionId ? useChatStore.getState().tabEvents[tabSessionId] : undefined
     const recent = lastSubmittedPromptRef.current?.tabId === activeTabId ? lastSubmittedPromptRef.current : null
     const restored = findRestorableEarlyCancel(events, recent)
@@ -2672,7 +2704,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       el.focus()
       el.setSelectionRange(restored.text.length, restored.text.length)
     }, 0)
-  }, [activeTabId, tabSessionId, requestedSkillId, chatFileContext.length, writeComposerText, onEarlyCancelTakeBack])
+  }, [activeTabId, tabSessionId, pendingCommand, requestedSkillId, chatFileContext.length, writeComposerText, onEarlyCancelTakeBack])
 
   const handleStopTurn = useCallback(() => {
     const stopPromise = onStopStreaming()
@@ -2696,7 +2728,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // A plan reply is waiting to be started: PlanReadyBar lets the user read, revise, exit, or start.
   const planReady = planOn && tabConfig?.planAwaitingStart === true && !isTurnInFlight && !pendingNativeChoice && planNeedsStartButton(effectiveProviderForSteer)
-  const composerIdle = !isTurnInFlight && !inputText.length && !requestedSkillId && !showNativeSkillPicker && !isViewOnly && !pendingNativeChoice && !micActive && !isUploadingFiles && !chatFileContext.length && !pendingComposerAttachments.length && !showCommandDialog && !showFileDialog && !showCrewReferences && !showSkillPopup && !showServerPopup
+  const composerIdle = !isTurnInFlight && !inputText.length && !pendingCommand && !requestedSkillId && !showNativeSkillPicker && !isViewOnly && !pendingNativeChoice && !micActive && !isUploadingFiles && !chatFileContext.length && !pendingComposerAttachments.length && !showCommandDialog && !showFileDialog && !showCrewReferences && !showSkillPopup && !showServerPopup
   const sessionRuntimeState = useChatStore(state => chatSessionRuntime(state, tabSessionId))
   // The summary and next-steps card replaces the grey suggestion while it shows, as in Claude Desktop.
   // Like Claude Desktop: the card stays while the person types and goes when they send; typing only drops its Cmd+Enter shortcut.
@@ -2718,7 +2750,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composingRef.current) { e.stopPropagation(); return }
     // The selection key can keep repeating after the picker unmounts.
-    if (e.key === 'Enter' && e.repeat && (showCommandDialog || requestedSkillId)) {
+    if (e.key === 'Enter' && e.repeat && (showCommandDialog || pendingCommand || requestedSkillId)) {
       e.preventDefault()
       e.stopPropagation()
       return
@@ -2759,7 +2791,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
 
     // Cmd+Enter (Ctrl+Enter) in an empty box sends the card's first answer (only when idle so it doesn't compete with queue).
-    if (nextSteps.steps && !isTurnInFlight && !latestInputTextRef.current && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+    if (!pendingCommand && nextSteps.steps && !isTurnInFlight && !latestInputTextRef.current && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
       e.preventDefault()
       e.stopPropagation()
       pickNextOption(nextSteps.steps.options[0])
@@ -2768,7 +2800,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
     // A prediction only fills a draft. Explicitly clear autoRun, which other
     // composer actions use for intentional one-click sends.
-    if (!latestInputTextRef.current && isChatIdentityCurrent(composerIdentityRef.current) && applyNextPromptKey(e.nativeEvent, nextPrompt.text, writeComposerText, nextPrompt.dismiss)) {
+    if (!pendingCommand && !latestInputTextRef.current && isChatIdentityCurrent(composerIdentityRef.current) && applyNextPromptKey(e.nativeEvent, nextPrompt.text, writeComposerText, nextPrompt.dismiss)) {
       e.preventDefault()
       e.stopPropagation()
       return
@@ -2776,7 +2808,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
     // Recall the latest waiting message before forwarding Up to the CLI.
     // The queue removes it on the server before restoring the editable draft.
-    if (e.key === 'ArrowUp' && isPlainPickerKey(e.nativeEvent) && !queryToSubmit.trim() && !requestedSkillId && durableQueueRef.current?.recallLatest()) {
+    if (e.key === 'ArrowUp' && isPlainPickerKey(e.nativeEvent) && !queryToSubmit.trim() && !pendingCommand && !requestedSkillId && durableQueueRef.current?.recallLatest()) {
       e.preventDefault()
       return
     }
@@ -2797,7 +2829,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // With an empty input, route prompt/menu keys (ArrowUp/ArrowDown/Enter) into
     // a legacy tmux pane. Escape is handled above only when a turn is running so
     // idle ACP/SDK/RPC chats do not receive stray Escape control requests.
-    const liveCliKey = liveTerminalControlKey(e, queryToSubmit, Boolean(requestedSkillId) || chatFileContext.length > 0 || Boolean(uploadingFiles?.tabId === activeTabId && uploadingFiles.files.length))
+    const liveCliKey = liveTerminalControlKey(e, queryToSubmit, Boolean(pendingCommand || requestedSkillId) || chatFileContext.length > 0 || Boolean(uploadingFiles?.tabId === activeTabId && uploadingFiles.files.length))
     if (liveCliKey && liveCliKey !== 'Escape' && supportsLiveCodingAgentInput && tabSessionId) {
       e.preventDefault()
       void sendLiveCodingAgentControlKey(liveCliKey, { showToast: false })
@@ -2846,7 +2878,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         textarea.selectionStart = textarea.selectionEnd = start + 1
       }, 0)
     }
-  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, foregroundTurnActive, isStreaming, isTurnInFlight, handleStopTurn, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
+  }, [pendingCommand, nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, foregroundTurnActive, isStreaming, isTurnInFlight, handleStopTurn, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
 
   const routeSubmitRef = useRef(routeSubmit)
   routeSubmitRef.current = routeSubmit
@@ -2909,7 +2941,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     textareaRef.current?.focus()
   }, [showCommandDialog, closeComposerPickers])
 
-  // Command selection handler - executes commands directly
+  // A product command with a context slot is a draft, not a submit.
   const handleCommandSelect = useCallback((command: string) => {
     if (!activeTabId) return
 
@@ -2935,18 +2967,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
+    const cmd = lookupCommand(command)
+    if (cmd?.requiresContext) {
+      stageCommand(cmd.command, beforeSlash)
+      return
+    }
     // Enter on an exact shortcut must not run the first command before
     // the picker has checked for a collision (including built-in plugins).
     if (command === typedShortcut && (checkingShortcut || shortcutError || shortcutRow)) {
       writeComposerText('/' + command + ' ' + beforeSlash, { requestedSkillId: undefined, inlineSkillName: undefined })
       return
     }
-    // Look up and execute the command from the registry
-    const cmd = slashCommands
-      ? slashCommands.find(c => c.command === command)
-      : useProductCommandCatalog
-        ? findProductOrUserCommand(command, commandModeCategory, getEffectiveWorkflowModes().workshopMode, canWriteCommandWorkflow)
-        : findCommand(command, commandModeCategory, getEffectiveWorkflowModes().workshopMode, canWriteCommandWorkflow)
     if (!cmd && !slashCommands && findCommandAnyMode(command)) {
       addToast('This command is unavailable for your current mode or workflow access.', 'info')
 
@@ -2981,7 +3012,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (cmd?.command !== 'theme' && (cmd?.command !== 'btw' || beforeSlash.trim())) {
       setTimeout(() => textareaRef.current?.focus(), 0)
     }
-  }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, insertSkill, setTabConfig, typedShortcut, checkingShortcut, shortcutError, shortcutRow])
+  }, [lookupCommand, stageCommand, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, closeComposerPickers, slashCommands, nativeSkillCatalog.catalog.skills, insertSkill, typedShortcut, checkingShortcut, shortcutError, shortcutRow])
 
   // Command management callbacks
   const handleEditCommand = useCallback((cmd: CommandDefinition) => {
@@ -3856,7 +3887,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {requestedSkillId && !requestedSkill && !nativeSkillCatalog.loading && (
             <button type="button" className="mx-3 text-xs text-muted-foreground" onClick={() => activeTabId && setTabConfig(activeTabId, { requestedSkillId: undefined, inlineSkillName: undefined })}>Skill unavailable · Remove selection</button>
           )}
-          {tabSessionId && activeTabId && !isViewOnly && <Suspense fallback={null}><DurableChatQueue ref={durableQueueRef} key={tabSessionId} sessionId={tabSessionId} tabId={activeTabId} busy={isTurnInFlight} canEdit={!queryToSubmit.trim() && !requestedSkillId && !isUploadingFiles} onEdit={restoreQueuedDraft} /></Suspense>}
+          {tabSessionId && activeTabId && !isViewOnly && <Suspense fallback={null}><DurableChatQueue ref={durableQueueRef} key={tabSessionId} sessionId={tabSessionId} tabId={activeTabId} busy={isTurnInFlight} canEdit={!queryToSubmit.trim() && !pendingCommand && !requestedSkillId && !isUploadingFiles} onEdit={restoreQueuedDraft} /></Suspense>}
         </>}>
             {uploadingFiles && uploadingFiles.tabId === activeTabId && <UploadingAttachments files={uploadingFiles.files} />}
             <FileContextDisplay
@@ -3920,6 +3951,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 per-keystroke height='auto' reflow that would otherwise resize the
                 terminal on single-line typing; only a real wrap grows it. */}
             <div>
+            {pendingCommand && !isViewOnly && (
+              <button type="button" aria-label={`Remove /${pendingCommand}`}
+                className="mx-3 mt-2 inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs font-medium hover:bg-accent"
+                onClick={() => {
+                  writeComposerText(latestInputTextRef.current, { pendingCommand: undefined })
+                  textareaRef.current?.focus()
+                }}>
+                /{pendingCommand}<X className="size-3" aria-hidden="true" />
+              </button>
+            )}
             <ChatComposerTextarea
               product={isProductSurface}
               data-tour="chat-input-box"
@@ -3945,7 +3986,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               onPaste={event => { closeComposerPickers(); handlePaste(event) }}
               rows={isProductSurface ? 1 : undefined}
               aria-describedby={skillHint ? skillHelpId : undefined}
-              placeholder={skillHint || nextPrompt.text || (!isViewOnly && !pendingNativeChoice && !typedAnswer ? composerKeyHint(placeholder, isTurnInFlight, messageLimit) : placeholder)}
+              placeholder={pendingCommand ? `Type what you want /${pendingCommand} to do, then press Enter.` : skillHint || nextPrompt.text || (!isViewOnly && !pendingNativeChoice && !typedAnswer ? composerKeyHint(placeholder, isTurnInFlight, messageLimit) : placeholder)}
               title={nextPrompt.text ? 'Suggested next message. Tab to use; Escape to dismiss.' : undefined}
               disabled={inputDisabled}
               data-testid="chat-input-textarea"

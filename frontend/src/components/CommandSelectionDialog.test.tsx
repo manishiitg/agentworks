@@ -95,7 +95,7 @@ it('previews admitted commands on hover and uses the existing search and select 
  const command = (name: string): CommandDefinition => ({ command: name, description: name, icon: null, source: 'builtin', execute: vi.fn() })
  const render = async () => {
   await act(async () => root.render(<ComposerActionsMenu uploading={false} onAttach={vi.fn()}
-    commands={{ catalog: { commands: [command('fork'), command('goal')] }, onSelectCommand: choose, onOpenCommands: search }} />))
+    commands={{ catalog: { commands: [command('fork'), command('autopilot-goal')] }, onSelectCommand: choose, onOpenCommands: search }} />))
   await act(async () => host.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
  }
  const item = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(row => row.textContent?.includes(label))
@@ -111,7 +111,7 @@ it('previews admitted commands on hover and uses the existing search and select 
   await render()
   await hover()
   expect(item('/fork')).toBeDefined()
-  expect(item('/goal')).toBeUndefined()
+  expect(item('/autopilot-goal')).toBeUndefined()
   expect(choose).not.toHaveBeenCalled()
   expect(search).not.toHaveBeenCalled()
   await act(async () => item('/fork')!.click())

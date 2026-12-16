@@ -13,8 +13,8 @@ const icons: Record<string, typeof Terminal> = {
 
 /**
  * Product commands submit their prompt on the user's behalf, following the same
- * `{{context}}` contract as user-defined commands: whatever was typed before the
- * slash is substituted in, and the placeholder is removed when nothing was.
+ * `{{context}}` syntax as user-defined commands. The composer collects text
+ * for those product commands before executing them.
  */
 export function toProductCommandDefinitions(commands: WorkProductCommand[]): CommandDefinition[] {
   return commands.map((command) => {
@@ -25,6 +25,7 @@ export function toProductCommandDefinitions(commands: WorkProductCommand[]): Com
       icon: <Icon className="w-4 h-4" />,
       modes: ['multi-agent'],
       source: 'product',
+      requiresContext: command.prompt.includes('{{context}}'),
       execute: (ctx) => {
         const prompt = renderCommandPrompt(command.prompt, ctx.beforeSlash ?? '')
         if (prompt) ctx.onSubmit(prompt)
