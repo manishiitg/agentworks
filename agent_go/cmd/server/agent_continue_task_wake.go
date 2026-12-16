@@ -179,7 +179,7 @@ func (api *StreamingAPI) continueAgentBridgeTask(session string) bool {
 		text = text[:60]
 	}
 	message := fmt.Sprintf("[Task %q is still open. Do the next step now; reply in thread %s only when it is done, blocked or needs the owner. Final text here is not a thread reply.]", string(text), conversation.ID)
-	clear := api.eventStore.ExpectAgentMessageSender(session, message, map[string]interface{}{"source": "agent_message", "message_id": task.ID, "agent_message_inbox": conversation.ID})
+	clear := api.eventStore.ExpectAgentMessageSender(session, message, map[string]interface{}{"source": "agent_message", "message_id": task.ID, "agent_message_inbox": conversation.ID, "system_notice_kind": "agent_task"})
 	started := runAgentTaskTurn(api, session, message, func(err error) {
 		clear()
 		api.forwardUnsentAgentTaskFinal(session)

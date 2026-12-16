@@ -19,7 +19,7 @@ it('shows server-marked native wakes compactly with plain output collapsed, neve
     await act(async () => root.render(<BackgroundWakeNotice metadata={{ system_notice_kind: 'background_command_finished', background_failed: true }} />))
     expect(host.textContent).toContain('✗ Background command finished with an error')
     expect(host.querySelector('details')).toBeNull()
-    for (const kind of ['app_restarted', 'usage_limit_reset']) {
+    for (const kind of ['app_restarted', 'usage_limit_reset', 'agent_task']) {
       await act(async () => root.render(<BackgroundWakeNotice metadata={{ system_notice_kind: kind }} details="<script>full internal prompt</script>" />))
       expect(host.textContent).toContain('the agent is continuing')
       expect(host.querySelector('summary')?.textContent).toContain('the agent is continuing · details')
