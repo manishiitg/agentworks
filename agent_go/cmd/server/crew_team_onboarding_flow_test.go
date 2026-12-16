@@ -59,6 +59,11 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 	}
 	// One agent the whole Team can ask (Share), plus one only its owner uses: only the first may be introduced.
 	team := mustReadCrewTeam(t, "team-test")
+	// Servers with company Teams add people at once; where people are still invited (that flag off), they start as
+	// invited, which is the path tested here.
+	for i := range team.People {
+		team.People[i].Invited = true
+	}
 	team.Agents = crewTeamAgentFixtures("team-test", map[string]map[string]bool{"owner": {"guide": false, "notes": false}})
 	for id, a := range team.Agents {
 		a.Name, a.Purpose, a.Shared = "Notes", "Personal notes", false
