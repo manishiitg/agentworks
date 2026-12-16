@@ -1328,10 +1328,11 @@ var (
 )
 
 type desktopInventoryCacheEntry struct {
-	projects   []desktopProject
-	status     apicontract.DesktopInventoryStatus
-	freshUntil time.Time
-	staleUntil time.Time
+	rejectedSession [sha256.Size]byte // only for sign_in; never block a replacement login
+	projects        []desktopProject
+	status          apicontract.DesktopInventoryStatus
+	freshUntil      time.Time
+	staleUntil      time.Time
 }
 
 func cloneDesktopProjects(projects []desktopProject) []desktopProject {
@@ -1403,6 +1404,9 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		if !forceRefresh {
 			desktopInventoryCacheMu.Lock()
 			entry, ok := desktopInventoryCache[cacheKey]
+			if ok && entry.status == apicontract.DesktopInventorySignIn && entry.rejectedSession != sha256.Sum256([]byte(token)) {
+				ok = false
+			}
 			if ok && now.Before(entry.staleUntil) {
 				projects := cloneDesktopProjects(entry.projects)
 				status := entry.status
@@ -1423,7 +1427,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 						refreshCtx, cancel := context.WithTimeout(context.Background(), desktopInventoryTimeout)
 						defer cancel()
 						refreshedProjects, refreshedStatus, _ := api.fetchDesktopConnectionInventory(refreshCtx, id, user, base, token, selfConnection, "")
-						api.storeDesktopInventoryCache(cacheKey, id, refreshedProjects, refreshedStatus)
+						api.storeDesktopInventoryCache(cacheKey, selfConnection, refreshedProjects, refreshedStatus)
 					}()
 				}
 				if selfConnection.Kind == desktopConnectionKindSSH {
@@ -1454,7 +1458,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 				projects, status, reason = api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, freshToken, selfConnection, clientSwitchID(r))
 			}
 		}
-		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
+		api.storeDesktopInventoryCache(cacheKey, selfConnection, projects, status)
 		detail := ""
 		if reason != "" {
 			detail = " reason=" + reason
@@ -1573,11 +1577,11 @@ func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID st
 	return projects, status
 }
 
-func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, projects []desktopProject, status apicontract.DesktopInventoryStatus) {
+func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey string, conn desktopConnection, projects []desktopProject, status apicontract.DesktopInventoryStatus) {
 	now := time.Now()
 	switch status {
 	case apicontract.DesktopInventoryConnected:
-		clearDesktopProxyUnreachable(connID)
+		clearDesktopProxyUnreachable(conn.ID)
 		desktopInventoryCacheMu.Lock()
 		desktopInventoryCache[cacheKey] = desktopInventoryCacheEntry{
 			projects:   cloneDesktopProjects(projects),
@@ -1587,11 +1591,20 @@ func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, pro
 		}
 		desktopInventoryCacheMu.Unlock()
 	case apicontract.DesktopInventorySignIn:
+		// #8599: only back off after the server actually refused an expired
+		// session. Never retain project rows on refusal. Explicit refresh,
+		// sign-in and SSH's own reconnect path must not wait for this timer.
 		desktopInventoryCacheMu.Lock()
 		delete(desktopInventoryCache, cacheKey)
+		if exp := jwtExpiry(conn.Token); conn.Kind != desktopConnectionKindSSH && !exp.IsZero() && !exp.After(now) {
+			until := now.Add(desktopInventoryStaleTTL)
+			desktopInventoryCache[cacheKey] = desktopInventoryCacheEntry{
+				status: status, freshUntil: until, staleUntil: until, rejectedSession: sha256.Sum256([]byte(conn.Token)),
+			}
+		}
 		desktopInventoryCacheMu.Unlock()
 	case apicontract.DesktopInventoryUnavailable:
-		markDesktopProxyUnreachable(connID)
+		markDesktopProxyUnreachable(conn.ID)
 	}
 }
 
@@ -1643,6 +1656,10 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			if resp.StatusCode != 200 {
 				failed(kind, resp.StatusCode, "http_status", isSSHProxyTimeout(nil, resp.StatusCode))
 				return
+			}
+			if id != "local" && selfConnection.Kind != desktopConnectionKindSSH {
+				// Both the foreground list and the background refresh can renew a sign-in.
+				keepRenewedDesktopToken(user, selfConnection, resp.Header)
 			}
 			var inventory struct {
 				Workspaces []struct {

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,6 +180,71 @@ func TestDesktopConnectionProxyOwnerAndCredentialBoundary(t *testing.T) {
 	}
 	if c, err := desktopConnectionFor("owner", "saved"); err != nil || c.Token != "renewed-again" {
 		t.Fatal("direct call's renewal not saved")
+	}
+}
+
+// #8599: the project list is often the only server call a Mac makes while idle.
+func TestDesktopInventoryKeepsRenewalAndBacksOffOnlyRejectedSession(t *testing.T) {
+	desktopTestEnvironment(t)
+	const id = "list-renewal"
+	defer forgetDesktopInventory("owner", id)
+	expired := "test." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1}`)) + ".fixture"
+	var refused atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/workspaces" && r.URL.Path != "/api/workflows/manifests" {
+			w.WriteHeader(404)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + expired:
+			refused.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		case "Bearer replacement":
+			if r.URL.Path == "/api/workspaces" {
+				w.Header().Set(renewedTokenHeader, "renewed-list")
+			}
+			_, _ = io.WriteString(w, `{"workspaces":[],"workflows":[]}`)
+		default:
+			t.Error("unexpected inventory sign-in")
+			w.WriteHeader(401)
+		}
+	}))
+	defer remote.Close()
+	save := func(session string) {
+		t.Helper()
+		if err := writeDesktopConnections("owner", []desktopConnection{{ID: id, Server: remote.URL, Token: session}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &StreamingAPI{}
+	list := func(query, want string) {
+		t.Helper()
+		r := desktopTestRequest("GET", "/api/desktop-connections/"+id+"/inventory"+query, "", "owner")
+		w := httptest.NewRecorder()
+		api.handleDesktopConnectionInventory(w, mux.SetURLVars(r, map[string]string{"connection": id}))
+		var got desktopInventoryResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || string(got.Status) != want {
+			t.Fatalf("inventory status %q (HTTP %d), want %q", got.Status, w.Code, want)
+		}
+		if w.Header().Get(renewedTokenHeader) != "" || strings.Contains(w.Body.String(), "renewed-list") {
+			t.Fatal("inventory exposed a renewed sign-in")
+		}
+	}
+	save(expired)
+	list("", "sign_in")
+	first := refused.Load()
+	list("", "sign_in")
+	if first == 0 || refused.Load() != first {
+		t.Fatal("expected a real refusal, then no automatic retry")
+	}
+	list("?refresh=true", "sign_in")
+	if refused.Load() == first {
+		t.Fatal("manual refresh should still work")
+	}
+	save("replacement")
+	list("", "connected")
+	if c, err := desktopConnectionFor("owner", id); err != nil || c.Token != "renewed-list" {
+		t.Fatal("inventory did not keep the server renewal for the new login")
 	}
 }
 
