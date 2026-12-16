@@ -404,11 +404,6 @@ func TestOnlineProjectTeamPanelCountsCompanyTeamMemberOnProjectAgentsGET(t *test
 		return rec.Code, out
 	}
 
-	// Company-Team-only member gets 403 not_team_project on /tab when team.on == false.
-	if code, _ := getTab("cteam_member"); code != http.StatusForbidden {
-		t.Fatalf("company-team-only member /tab status = %d, want 403", code)
-	}
-
 	// Before any activity, owner sees all 3 people (owner + 2 company Team members) with 0 online.
 	code, tab := getTab("owner")
 	if code != http.StatusOK || tab.TeamPanel == nil || tab.TeamPanel.Online != 0 || len(tab.People) != 3 {
@@ -462,5 +457,13 @@ func TestOnlineProjectTeamPanelCountsCompanyTeamMemberOnProjectAgentsGET(t *test
 	projectSeen.Unlock()
 	if _, tab := getTab("owner"); tab.TeamPanel.Online != 0 {
 		t.Fatalf("online count after project-agents activity expired = %d, want 0", tab.TeamPanel.Online)
+	}
+
+	// Check /tab last so opening it cannot mask missing presence from /project-agents.
+	if code, memberTab := getTab("cteam_member"); code != http.StatusOK || memberTab.TeamPanel == nil || memberTab.Team.CanManage {
+		t.Fatalf("expected member panel without management: status=%d panel=%+v manage=%t", code, memberTab.TeamPanel, memberTab.Team.CanManage)
+	}
+	if code, _ := getTab("outsider"); code != http.StatusForbidden {
+		t.Fatalf("outsider /tab status = %d, want 403", code)
 	}
 }

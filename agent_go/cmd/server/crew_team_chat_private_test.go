@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -342,6 +343,12 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"chosen","username":"chosen","can_create":true},{"id":"uninvited","username":"uninvited","can_create":true},{"id":"member","username":"member","can_create":true}]}`)
 	root := crewOwnerTabsFixture(t, env, "chosen", "uninvited")
+	// The server tab fixture overrides the registry. The relay also resolves the
+	// physical project via crewroot.Lookup, so point it at the very same record.
+	t.Setenv("AGENTWORKS_STATE_ROOT", filepath.Dir(defaultProjectOwners().dir))
+	if err := os.MkdirAll(filepath.Join(os.Getenv("WORKSPACE_DOCS_PATH"), root), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := defaultProjectOwners().AddUser("work", "owner-tabs", "member"); err != nil {
 		t.Fatal(err)
 	}
