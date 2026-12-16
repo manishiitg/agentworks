@@ -143,7 +143,7 @@ func pushCrewTeamBusy(project string) {
 		}
 		if sock.send(crewRelayMessage{Type: "team.busy", Project: project, Event: raw}) == nil {
 			crewTeamBusySent.Store(key, sent)
-			logOnChange("crew_team|presence_pushed|"+project+"|"+sock.owner+"|"+sock.device, "[CREW_TEAM] project=%s event=presence_pushed to=%s device=%s people=%d", project, logUsernameForUserID(sock.owner), sock.device, len(everyone))
+			logOnChangeEvery("crew_team|presence_pushed|"+project+"|"+sock.owner+"|"+sock.device, logOnChangeSteady, "[CREW_TEAM] project=%s event=presence_pushed to=%s device=%s people=%d", project, logUsernameForUserID(sock.owner), sock.device, len(everyone))
 		}
 	}
 }

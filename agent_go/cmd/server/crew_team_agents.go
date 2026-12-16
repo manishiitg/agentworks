@@ -405,7 +405,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			// the Team issue it works on. Its chat preview, changed files and other work details stay with the people
 			// its Pair lets read the chat (#8444).
 			askOnly := crewTeamKeepAskOnlyCards(t, caller, out[i].Agents, pairNow)
-			logOnChange("teammate_rows|"+t.ProjectID+"|"+caller+"|"+out[i].UserID, "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d ask_only=%d hidden=%d reason=not_shared",
+			logOnChangeEvery("teammate_rows|"+t.ProjectID+"|"+caller+"|"+out[i].UserID, logOnChangeSteady, "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d ask_only=%d hidden=%d reason=not_shared",
 				t.ProjectID, logUsernameForUserID(caller), logUsernameForUserID(out[i].UserID), len(out[i].Agents), askOnly, hidden)
 		}
 	}
@@ -582,7 +582,33 @@ func isCrewMacOffStatusLabel(label string) bool {
 
 // crewTeamPresenceLast is each Team agent's last projected activity, so [TEAM_PRESENCE] logs transitions only (the
 // projection runs on every Team read). Bounded by the number of Team agents on the server.
-var crewTeamPresenceLast sync.Map
+var crewTeamPresenceLast sync.Map // project + agent -> *crewPresenceViews
+
+type crewPresenceViews struct {
+	mu                      sync.Mutex
+	maker, peer, lastLogged string
+}
+
+// The same Mac agent can look busy to its owner and idle to a teammate.
+// Alternating polls must neither manufacture transitions nor double-log a
+// real transition when the two views agree (#6320, #8534).
+func (v *crewPresenceViews) changed(mine bool, state string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	view := &v.peer
+	if mine {
+		view = &v.maker
+	}
+	if *view == state {
+		return false
+	}
+	*view = state
+	if v.lastLogged == state {
+		return false
+	}
+	v.lastLogged = state
+	return true
+}
 
 // crewTeamPresenceNote logs when a Team agent's projected working state changes, and from which source, so a report
 // like "No teammates working now" can be traced against the Mac's [CREW_RELAY] turn lines. IDs only, no text.
@@ -601,7 +627,10 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 	}
 	agentID := firstNonEmptyTrimmed(a.ID, a.ChatKey)
 	sharedKey := project + "\x00" + agentID
-	makerKey := sharedKey + "\x00maker"
+	views, ok := crewTeamPresenceLast.Load(sharedKey)
+	if !ok {
+		views, _ = crewTeamPresenceLast.LoadOrStore(sharedKey, &crewPresenceViews{})
+	}
 	// Idle is one state whatever its source: a Mac flapping between off and on kept re-logging idle/mac_off and
 	// idle/mac_relay for every agent (log check 7 Dec). Working and waiting still log their source.
 	activity := firstNonEmptyTrimmed(a.Activity, "idle")
@@ -609,30 +638,8 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 	if state != "idle" {
 		state += "/" + source
 	}
-	// Maker-only waits (activity=waiting source=team_message) can differ from what teammates see,
-	// so keep those under makerKey without clobbering sharedKey. For all other states, maker and
-	// teammate views observe the same canonical activity/source, so update sharedKey directly to
-	// avoid logging every idle<->running transition twice (maker_view=true then maker_view=false)
-	// within the same second (#6320).
-	if mine && source == "team_message" {
-		if sLast, ok := crewTeamPresenceLast.Load(sharedKey); ok && sLast == state {
-			crewTeamPresenceLast.Delete(makerKey)
-			return
-		}
-		if mLast, ok := crewTeamPresenceLast.Swap(makerKey, state); ok && mLast == state {
-			return
-		}
-	} else {
-		if last, ok := crewTeamPresenceLast.Swap(sharedKey, state); ok && last == state {
-			return
-		}
-		if !mine {
-			if mLast, ok := crewTeamPresenceLast.Load(makerKey); ok && mLast == state {
-				crewTeamPresenceLast.Delete(makerKey)
-			}
-		} else {
-			crewTeamPresenceLast.Delete(makerKey)
-		}
+	if !views.(*crewPresenceViews).changed(mine, state) {
+		return
 	}
 	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t place=%s machine_kind=%s", project, logUsernameForUserID(person), agentID, activity, source, mine, firstNonEmptyTrimmed(a.Place, "server"), firstNonEmptyTrimmed(a.MachineKind, "none"))
 }
