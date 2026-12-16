@@ -83,7 +83,8 @@ export function SidebarNavigation({
     return undefined
   }
   // Only activity outside the visible shortcuts belongs on All projects.
-  const hiddenMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)) && !recentRows.includes(project))
+  const shortcuts = model.starterRows.length ? model.starterRows : recentRows
+  const hiddenMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)) && !shortcuts.includes(project))
   const moreActivity = sectionActivity(hiddenMoreRows)
   return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
     <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
@@ -118,17 +119,17 @@ export function SidebarNavigation({
           </div>
         </section>}
 
-        {recentRows.length > 0 && <section aria-label="Recent projects" className="mb-2.5 shrink-0 space-y-1">
+        {shortcuts.length > 0 && <section aria-label={model.starterRows.length ? 'Projects' : 'Recent projects'} className="mb-2.5 shrink-0 space-y-1">
           <div className="flex items-center justify-between px-2 pb-1 pt-2">
-            <h2 className="text-xs font-medium text-muted-foreground">Recent</h2>
+            <h2 className="text-xs font-medium text-muted-foreground">{model.starterRows.length ? 'Projects' : 'Recent'}</h2>
             {pinnedRows.length === 0 && headerControls}
           </div>
           <div className="space-y-1">
-            {recentRows.map(project => renderProject(project, false))}
+            {shortcuts.map(project => renderProject(project, false))}
           </div>
         </section>}
 
-        {recentRows.length === 0 && pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
+        {shortcuts.length === 0 && pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
 
         {resolvedSections.map((section, index) => (
           <SidebarSectionBlock
@@ -262,7 +263,7 @@ export function SidebarNavigation({
                 />
               )}
             </button>
-            {recentRows.length === 0 && pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
+            {shortcuts.length === 0 && pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
           </div>
         </section>}
 
