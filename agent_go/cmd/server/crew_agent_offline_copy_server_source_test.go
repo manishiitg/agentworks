@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,15 +129,30 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	if after, err := readCrewOfflineHistory(dir, binding); err != nil || after.Revision != long.Revision+1 || after.Offset != after.SourceSize {
 		t.Fatal("trimmed journal did not keep appending", err)
 	}
-	// A copy that needs bytes before the kept tail (restored from a backup) resets and gets the chat again.
-	if err := resetCrewOfflineCopy("alpha", id, dir, binding); err != nil {
+	// #8541: ending the pair removes the copy at once (pruneCrewSyncedChats) and nothing is copied while unpaired.
+	source.InTeam = false
+	team.Agents[id] = source
+	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); !errors.Is(err, errCrewOfflineCopyBehind) || !crewOfflineRewindPending(record) {
-		t.Fatal("server behind the kept tail must mark a reset", err)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
 	}
 	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err != nil {
-		t.Fatal("reset upload", err)
+		t.Fatal("unpaired capture", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "history.json")); !os.IsNotExist(err) {
+		t.Fatal("an unpaired chat was copied again", err)
+	}
+	// Pairing again needs bytes before the kept tail. The same capture resets the copy and uploads the whole chat:
+	// a re-pair runs no turn, so waiting for the next one left the teammate refused with not_synced.
+	source.InTeam = true
+	team.Agents[id] = source
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err != nil {
+		t.Fatal("re-pair upload", err)
 	}
 	appended, err = readCrewOfflineHistory(dir, binding)
 	projected.Reset()

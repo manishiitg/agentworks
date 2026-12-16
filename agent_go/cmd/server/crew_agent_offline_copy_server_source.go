@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -170,29 +171,50 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != session {
 		return fmt.Errorf("source history owner changed")
 	}
-	stage = "journal"
-	path, err := crewOfflineAppJournal(roots, record, saved.History)
+	// A copy that needs bytes the trimmed journal no longer keeps (#7895), for example one removed when its pair
+	// ended and wanted again on re-pair, is reset and uploaded again from full history in this same capture. A
+	// re-pair runs no turn, so waiting for the next turn left the reader refused with not_synced (#8541).
+	for attempt := 1; ; attempt++ {
+		stage = "journal"
+		behind, err := captureCrewOfflineServerCopies(ctx, roots, record, saved.History, copies, session, &stage)
+		if err != nil {
+			return err
+		}
+		if behind == "" {
+			return nil
+		}
+		if attempt > 1 {
+			return fmt.Errorf("copy still behind after a reset: %s", behind)
+		}
+		log.Printf("[AGENT_OFFLINE_COPY] project=%s session=%s event=copy_reset_retry reason=%s", project, session, behind)
+	}
+}
+
+// captureCrewOfflineServerCopies brings every copy up to the source journal. A copy that is behind marks a reset and
+// returns its reason; the caller captures again, and the reset drops the copies and uploads from full history.
+func captureCrewOfflineServerCopies(ctx context.Context, roots crewroot.Roots, record ProductConversationRecord, history []llmtypes.MessageContent, copies []crewOfflineServerCopy, session string, stage *string) (string, error) {
+	path, err := crewOfflineAppJournal(roots, record, history)
 	if err != nil {
-		return err
+		return "", err
 	}
 	f, base, size, err := openCrewOfflineJournal(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer f.Close()
 	rewind := crewOfflineRewindPending(record)
 	for _, target := range copies {
-		stage = "delta_commit"
+		*stage = "delta_commit"
 		if err := target.write(ctx, f, base, size, crewOfflineBinding{Provider: "agentworks", Session: record.SessionID, Attachment: record.ConversationID}, rewind); err != nil {
 			var behind crewOfflineBehindError
-			if errors.As(err, &behind) {
-				// A copy needs bytes the server no longer keeps (#7895): every copy resets on the next turn.
-				log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=copy_behind reason=%s base=%d journal_end=%d", target.project, target.agent, session, behind.reason, base, size)
-				if e := markCrewOfflineReset(record, behind.reason); e != nil {
-					return e
-				}
+			if !errors.As(err, &behind) {
+				return "", fmt.Errorf("copy for team %s: %w", target.project, err)
 			}
-			return fmt.Errorf("copy for team %s: %w", target.project, err)
+			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=copy_behind reason=%s base=%d journal_end=%d", target.project, target.agent, session, behind.reason, base, size)
+			if e := markCrewOfflineReset(record, behind.reason); e != nil {
+				return "", e
+			}
+			return behind.reason, nil
 		}
 	}
 	if rewind {
@@ -201,9 +223,9 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	f.Close()
 	// Every copy now has the whole journal: keep only the tail (#7895).
 	if e := trimCrewOfflineJournal(path, size, record.ConversationKey, "confirmed"); e != nil {
-		log.Printf("[AGENT_OFFLINE_COPY] project=%s session=%s event=journal_trim_failed reason=%s", project, session, crewOfflineErrorReason(e))
+		log.Printf("[AGENT_OFFLINE_COPY] project=%s session=%s event=journal_trim_failed reason=%s", crewResourceProjectID(record.ConversationKey), session, crewOfflineErrorReason(e))
 	}
-	return nil
+	return "", nil
 }
 
 // write brings this copy up to the journal, checking before every commit that it may still be kept.
