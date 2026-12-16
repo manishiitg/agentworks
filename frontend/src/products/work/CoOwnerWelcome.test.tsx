@@ -16,7 +16,7 @@ it('guides one co-owner once, reopens on demand, and never starts a chat just fo
   const host = document.createElement('div')
   const root = createRoot(host)
   const personal = vi.fn()
-  const peer = { tab_owner_id: 'owner', conversation_key: 'p:chat:other', name: 'Reports', can_write: false }
+  const peer = { tab_owner_id: 'owner', conversation_key: 'p:chat:fork-other', worker: true, forked_from: 'p:chat:source', name: 'Reports', can_write: false }
   const mine = { conversation_key: 'p:chat:mine', name: 'My helper', can_write: true, is_default_agent: true }
   const props = {
     project: { id: 'p', workspacePath: 'Crew/p', selectedServers: [] }, name: 'Example',

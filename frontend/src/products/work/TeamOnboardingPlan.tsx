@@ -44,9 +44,25 @@ export function startFirstTask(projectId: string, task: string) {
 
 /** The agents this person can work with: featured first. Access comes from the server's Team view for this person,
  * so a featured agent they can't reach shows as not available, never as accessible. */
-function AgentList({ projectId, plan, connection }: { projectId: string; plan: OnboardingPlanView; connection?: string }) {
+type AgentEntry = Omit<OnboardingAgent, 'id'> & { id?: string; key: string; watch_key?: string; access?: string; mine?: boolean }
+
+function LivePlan({ projectId, plan, connection, onStart, editing }: { editing: boolean; projectId: string; plan: OnboardingPlanView; connection?: string; onStart?: (task: string) => void }) {
   const { view } = useTeamTab(projectId, connection)
-  const rows = view?.agents || []
+  return <FirstDayActions plan={editing ? { ...plan, first_task: '' } : plan} rows={view?.agents || []} onStart={onStart || (task => startFirstTask(projectId, task))}
+    onOpen={row => {
+      console.info('[TEAM_ONBOARDING]', { event: 'agent_opened', project: projectId, access: row.access })
+      openTeammateAgent(projectId, row.watch_key || row.key, row.owner_id)
+    }} />
+}
+
+type DayActions = {
+  plan: OnboardingPlanView
+  rows: AgentEntry[]
+  onOpen: (row: AgentEntry) => void
+  onStart: (task: string) => void
+}
+
+function AgentList({ plan, rows, onOpen }: Omit<DayActions, 'onStart'>) {
   const access = (id: string) => rows.find(row => row.id === id)
   const featured = plan.agents.map(agent => ({ agent, row: access(agent.id) }))
   const others = rows.filter(row => !row.mine && row.access && !plan.featured.includes(row.id || ""))
@@ -61,7 +77,7 @@ function AgentList({ projectId, plan, connection }: { projectId: string; plan: O
         <span className="mt-1 block text-xs text-muted-foreground">{help}</span></span>
     </button></li>
   }
-  const open = (row?: { key: string; watch_key?: string; owner_id: string; access?: string }) => row?.access ? () => { console.info('[TEAM_ONBOARDING]', { event: 'agent_opened', project: projectId, access: row.access }); openTeammateAgent(projectId, row.watch_key || row.key, row.owner_id) } : undefined
+  const open = (row?: AgentEntry) => row?.access ? () => onOpen(row) : undefined
   if (!featured.length && !others.length) return <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">No agents to introduce yet. Start with your own agent; it can guide you through the project.</p>
   return <ul className="space-y-1.5" aria-label="Agents to meet">
     {featured.map(({ agent, row }) => card(agent.id, agent.name, agent.owner_name, agent.purpose, row?.access, open(row)))}
@@ -113,26 +129,40 @@ export function TeamOnboardingPlan({ target, projectId, compact = false, childre
     console.info('[TEAM_ONBOARDING]', { event: 'draft_asked', project: projectId, sent })
     if (!sent) useChatStore.getState().addToast('Open one of your own chats in this project, then try again. Nothing was sent.', 'info')
   }
-  return <><section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${children ? 'mb-3 border-b border-border pb-3' : ''} ${compact ? 'w-full max-w-md rounded-xl border border-border bg-background p-3 text-left' : ''}`}>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h4 className="flex items-center gap-1.5 font-semibold"><Sparkles className="h-4 w-4 text-primary" aria-hidden />{compact ? 'Start here' : 'First day'}</h4>
-      {view.can_edit && !compact && !editing && <span className="flex gap-2 text-xs">
+  const controls = view.can_edit && !compact && !editing && <span className="flex gap-2 text-xs">
         <button type="button" onClick={draft} className="text-primary hover:underline">Draft with my agent</button>
         <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 text-primary hover:underline"><Pencil className="h-3 w-3" aria-hidden />Edit plan</button>
-      </span>}
-    </div>
-    {editing ? <PlanEditor target={target} plan={view} onCancel={() => setEditing(false)} onSaved={next => { setView(next); setEditing(false) }} /> : <>
-      {view.first_task && <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+  </span>
+  return <><OnboardingCard compact={compact} hasSetup={!!children} controls={controls}>
+    {editing ? <PlanEditor target={target} plan={view} onCancel={() => setEditing(false)} onSaved={next => { setView(next); setEditing(false) }} /> :
+      view.can_edit && !compact && <p className="text-[11px] text-muted-foreground">{view.saved ? `Saved${view.updated_by ? ` by ${view.updated_by}` : ''}. ` : 'Drafted from the Team’s agents. Not saved yet. '}Everyone who joins sees this plan.</p>}
+    <LivePlan editing={editing} projectId={projectId} plan={view} connection={target.connection} onStart={onStart} />
+  </OnboardingCard>{view.setup !== false && children}</>
+}
+
+export function FirstDayActions({ plan: view, rows, onStart, onOpen }: DayActions) {
+  return <>
+    {view.first_task && <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
         <p className="text-[11px] font-medium text-muted-foreground">First task</p>
         <p className="[overflow-wrap:anywhere]">{view.first_task}</p>
-        <button type="button" onClick={() => onStart ? onStart(view.first_task) : startFirstTask(projectId, view.first_task)} className="mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Start with my agent <ArrowRight className="h-3 w-3" aria-hidden /></button>
+        <button type="button" onClick={() => onStart(view.first_task)} className="mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Start with my agent <ArrowRight className="h-3 w-3" aria-hidden /></button>
       </div>}
-      {view.can_edit && !compact && <p className="text-[11px] text-muted-foreground">{view.saved ? `Saved${view.updated_by ? ` by ${view.updated_by}` : ''}. ` : 'Drafted from the Team’s agents. Not saved yet. '}Everyone who joins sees this plan.</p>}
-    </>}
     <div className="space-y-1.5">
       <p className="text-xs font-semibold">Agents to meet</p>
       <p className="text-xs text-muted-foreground">Agents are AI helpers. Someone can let you ask their agent questions without showing you their chat.</p>
-      <AgentList projectId={projectId} plan={view} connection={target.connection} />
+      <AgentList plan={view} rows={rows} onOpen={onOpen} />
     </div>
-  </section>{view.setup !== false && children}</>
+  </>
+}
+
+export function OnboardingCard({ compact, hasSetup, controls, children }: {
+  compact: boolean; hasSetup?: boolean; controls?: ReactNode; children: ReactNode
+}) {
+  return <section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${hasSetup ? 'mb-3 border-b border-border pb-3' : ''} ${compact ? 'w-full max-w-md rounded-xl border border-border bg-background p-3 text-left' : ''}`}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="flex items-center gap-1.5 font-semibold"><Sparkles className="h-4 w-4 text-primary" aria-hidden />{compact ? 'Start here' : 'First day'}</h4>
+      {controls}
+    </div>
+    {children}
+  </section>
 }

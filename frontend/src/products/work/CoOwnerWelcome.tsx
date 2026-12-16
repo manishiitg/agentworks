@@ -40,14 +40,14 @@ function Section({ icon: Icon, label, summary, children }: {
   </details>
 }
 
-function WelcomeDialog({ children, dismiss }: { children: ReactNode; dismiss: () => void }) {
+export function WelcomeDialog({ children, dismiss, titleId = 'co-owner-title' }: { children: ReactNode; dismiss: () => void; titleId?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return createPortal(<dialog ref={ref} aria-labelledby="co-owner-title" onCancel={dismiss}
+  return createPortal(<dialog ref={ref} aria-labelledby={titleId} onCancel={dismiss}
     className="fixed inset-0 m-auto max-h-[90dvh] w-[min(32rem,94vw)] overflow-y-auto rounded-2xl border border-border bg-background p-0 text-left text-sm text-foreground shadow-2xl backdrop:bg-black/40">
     <div className="space-y-4 p-5 [overflow-wrap:anywhere] sm:p-6">{children}</div>
   </dialog>, document.body)
@@ -95,25 +95,43 @@ export function CoOwnerWelcome({ project, name, view, target, storageKey, listed
   if (!info?.enabled && !failed) return null
   const owner = view.team.owner_id
   const canType = (key: string) => view.agents?.some(a => a.owner_id === owner && (a.watch_key === key || a.key === key) && a.can_pair_write)
-  const chats = listed.filter(chat => chat.tab_owner_id === owner && !chat.worker && !chat.machine_name &&
+  const chats = listed.filter(chat => chat.tab_owner_id === owner && !chat.machine_name &&
     isOnlineProjectBuilderRead({ view, projectId: id, key: chat.conversation_key, ownerId: owner,
       chatLocation: chat.chat_location, onlineProject: chat.online_project }))
-  const writable = chats.filter(chat => canType(chat.conversation_key)).length
-  const accessLine = !loaded ? 'Loading chats…' : !chats.length ? 'No chats to show yet'
-    : [chats.length > writable && (chats.length - writable) + ' you can read', writable > 0 && writable + ' you can type in'].filter(Boolean).join(' · ')
   const own = listed.filter(chat => chat.can_write && !chat.worker && !chat.online_project && !chat.machine_name && isDirectOnlineProjectChatKey(id, chat.conversation_key))
   const personal = own.find(chat => chat.is_default_agent) || own[0]
   const tools = (project.selectedServers || []).filter(tool => tool && tool !== 'NO_SERVERS')
+  return <>
+    <button type="button" className="shrink-0 rounded-full border border-border px-2 py-1 text-xs hover:bg-muted"
+      onClick={() => { setInfo(undefined); setOpen(true); setRetry(n => n + 1) }}>Co-owner</button>
+    {open && <CoOwnerWelcomeDialog name={name} info={info} failed={failed} retry={() => setRetry(n => n + 1)}
+      repos={repos} tools={tools} loaded={loaded} chats={chats} canType={canType}
+      dismiss={dismiss} hasPersonal={!!personal}
+      openPersonal={onPersonalChat ? () => { dismiss(); onPersonalChat(personal) } : undefined}
+      openChat={key => { dismiss(); openTeammateAgent(id, key, owner) }} />}
+  </>
+}
+
+// Receives only the rows already available to the viewer. No reads or effects on project state.
+export function CoOwnerWelcomeDialog({ name, info, failed, retry, repos, tools, loaded, chats, canType,
+  dismiss, hasPersonal, openPersonal, openChat, children }: {
+  name: string; info?: Welcome; failed?: boolean; retry?: () => void
+  repos?: Pick<GitRepo, 'root' | 'branch' | 'files' | 'github_repo' | 'truncated'>[] | null
+  tools: string[]; loaded: boolean; chats: Pick<AgentProfileSideChat, 'conversation_key' | 'name'>[]
+  canType: (key: string) => boolean; dismiss: () => void; hasPersonal?: boolean
+  openPersonal?: () => void; openChat: (key: string) => void; children?: ReactNode
+}) {
+  const writable = chats.filter(chat => canType(chat.conversation_key)).length
+  const accessLine = !loaded ? 'Loading chats…' : !chats.length ? 'No chats to show yet'
+    : [chats.length > writable && (chats.length - writable) + ' you can read', writable > 0 && writable + ' you can type in'].filter(Boolean).join(' · ')
   const changed = repos?.reduce((n, repo) => n + (repo.files?.length || 0), 0) || 0
   const git = repos === undefined ? 'Checking for changes…' : repos === null ? 'Couldn’t check Git' : !repos.length ? 'Shared folder · No Git repository found'
     : (repos.length === 1 ? repos[0].branch || 'No branch selected' : repos.length + ' repositories') + (changed ? ' · Uncommitted changes' : ' · No pending changes reported')
   const schedules = info?.schedules
   const next = schedules?.filter(s => s.next).sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!))[0]
   const scheduleLine = schedules == null ? 'Couldn’t check schedules' : schedules.length ? schedules.length + ' active' : 'No active schedules'
-  return <>
-    <button type="button" className="shrink-0 rounded-full border border-border px-2 py-1 text-xs hover:bg-muted"
-      onClick={() => { setInfo(undefined); setOpen(true); setRetry(n => n + 1) }}>Co-owner</button>
-    {open && <WelcomeDialog dismiss={dismiss}>
+  return <WelcomeDialog dismiss={dismiss}>
+      {children}
       <div className="flex items-start gap-3">
         {info?.owner && <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary/10 font-semibold text-primary">{info.owner[0].toUpperCase()}</span>}
         <div className="min-w-0 flex-1">
@@ -122,7 +140,7 @@ export function CoOwnerWelcome({ project, name, view, target, storageKey, listed
         </div>
         <button type="button" onClick={dismiss} aria-label="Close welcome" className="rounded p-1 hover:bg-muted"><X className="h-4 w-4" /></button>
       </div>
-      {failed ? <p role="alert">Couldn’t load the project details. <button type="button" className="text-primary underline" onClick={() => setRetry(n => n + 1)}>Try again</button></p> : info && <>
+      {failed ? <p role="alert">Couldn’t load the project details. <button type="button" className="text-primary underline" onClick={retry}>Try again</button></p> : info && <>
         <p>You can pick up {info.owner}’s work and manage this project. <strong>You both edit the same files.</strong> Only {info.owner} can delete the project.</p>
         <div>
           <h3 className="mb-2 font-semibold">What’s already set up</h3>
@@ -131,7 +149,7 @@ export function CoOwnerWelcome({ project, name, view, target, storageKey, listed
               <p>An agent is an AI helper. You can read its work here. You can type in someone else’s chat only when they let you.</p>
               {loaded && chats.map(chat => {
                 return <button type="button" key={chat.conversation_key} className="flex w-full items-center gap-2 rounded-lg border border-border p-2 text-left hover:bg-muted"
-                  onClick={() => { dismiss(); openTeammateAgent(id, chat.conversation_key, owner) }}>
+                  onClick={() => openChat(chat.conversation_key)}>
                   <span className="min-w-0 flex-1 font-medium">{chat.name}<span className="block font-normal text-muted-foreground">{canType(chat.conversation_key) ? 'You can type here · Others can see your messages' : 'You can read this chat'}</span></span>
                   <ArrowUpRight aria-hidden className="h-4 w-4 shrink-0" />
                 </button>
@@ -152,8 +170,8 @@ export function CoOwnerWelcome({ project, name, view, target, storageKey, listed
             </Section>
           </div>
         </div>
-        {loaded && onPersonalChat && <p className="text-xs leading-relaxed">
-          <button type="button" className="font-medium text-primary hover:underline" onClick={() => { dismiss(); onPersonalChat(personal) }}>{personal ? 'Resume my chat' : 'Start my own chat'}</button>
+        {loaded && openPersonal && <p className="text-xs leading-relaxed">
+          <button type="button" className="font-medium text-primary hover:underline" onClick={openPersonal}>{hasPersonal ? 'Resume my chat' : 'Start my own chat'}</button>
           {' '}to work with your own AI helper without typing in someone else’s chat. Nothing is sent until you send it.
         </p>}
         {!!changed && <p className="text-xs font-medium">Some file changes haven’t been committed yet. Review them before editing the same files.</p>}
@@ -162,6 +180,5 @@ export function CoOwnerWelcome({ project, name, view, target, storageKey, listed
         <p className="min-w-36 flex-1 text-xs text-muted-foreground">Reopen this from <strong>Co-owner</strong> in the project header.</p>
         <button type="button" className="rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground" onClick={dismiss}>Open project</button>
       </div>
-    </WelcomeDialog>}
-  </>
+  </WelcomeDialog>
 }
