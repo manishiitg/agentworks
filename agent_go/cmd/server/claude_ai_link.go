@@ -32,10 +32,17 @@ const claudeAILinkTitleEnv = "AGENTWORKS_CLAUDE_AI_LINK_TITLE"
 
 const claudeAILinkFlag = "claude_ai_link"
 
+// claudeAILinkServerFlag lets the link run on an online server too (owner, 16 Dec 2026): a person's own Claude login
+// on the server, or the server's company Claude login.
+const claudeAILinkServerFlag = "claude_ai_link_server"
+
 var claudeAILinkUnsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
 type claudeAILinkPrefStore struct {
 	Chats map[string]bool `json:"chats,omitempty"`
+	// Owners: who turned the link on for each chat, so a message typed on claude.ai (and the standby) acts as the
+	// chat's own person on a server several people use.
+	Owners map[string]string `json:"owners,omitempty"`
 }
 
 var claudeAILinkPrefMu sync.Mutex
@@ -49,7 +56,7 @@ func claudeAILinkPrefPath() string {
 }
 
 func readClaudeAILinkPrefsFrom(path string) claudeAILinkPrefStore {
-	out := claudeAILinkPrefStore{Chats: map[string]bool{}}
+	out := claudeAILinkPrefStore{Chats: map[string]bool{}, Owners: map[string]string{}}
 	if strings.TrimSpace(path) == "" {
 		return out
 	}
@@ -58,8 +65,13 @@ func readClaudeAILinkPrefsFrom(path string) claudeAILinkPrefStore {
 		return out
 	}
 	var loaded claudeAILinkPrefStore
-	if json.Unmarshal(raw, &loaded) == nil && loaded.Chats != nil {
-		out.Chats = loaded.Chats
+	if json.Unmarshal(raw, &loaded) == nil {
+		if loaded.Chats != nil {
+			out.Chats = loaded.Chats
+		}
+		if loaded.Owners != nil {
+			out.Owners = loaded.Owners
+		}
 	}
 	return out
 }
@@ -93,7 +105,7 @@ func claudeAILinkHasAnyOptIn() bool {
 	return false
 }
 
-func setClaudeAILinkOptInAt(path, sessionID string, enabled bool) error {
+func setClaudeAILinkOptInAt(path, sessionID, owner string, enabled bool) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || strings.TrimSpace(path) == "" {
 		return os.ErrInvalid
@@ -103,14 +115,33 @@ func setClaudeAILinkOptInAt(path, sessionID string, enabled bool) error {
 	store := readClaudeAILinkPrefsFrom(path)
 	if enabled {
 		store.Chats[sessionID] = true
+		if owner = strings.TrimSpace(owner); owner != "" {
+			store.Owners[sessionID] = owner
+		}
 	} else {
 		delete(store.Chats, sessionID)
+		delete(store.Owners, sessionID)
 	}
 	return fsutil.WriteJSONAtomic(path, store, 0o600)
 }
 
-func setClaudeAILinkOptIn(sessionID string, enabled bool) error {
-	return setClaudeAILinkOptInAt(claudeAILinkPrefPath(), sessionID, enabled)
+func setClaudeAILinkOptIn(sessionID, owner string, enabled bool) error {
+	return setClaudeAILinkOptInAt(claudeAILinkPrefPath(), sessionID, owner, enabled)
+}
+
+// claudeAILinkOwnerAt is the person who turned the link on for a chat; on a Mac, the Mac's own person.
+func claudeAILinkOwnerAt(path, sessionID string) string {
+	claudeAILinkPrefMu.Lock()
+	owner := strings.TrimSpace(readClaudeAILinkPrefsFrom(path).Owners[strings.TrimSpace(sessionID)])
+	claudeAILinkPrefMu.Unlock()
+	if owner == "" {
+		owner = GetDefaultUserID()
+	}
+	return owner
+}
+
+func claudeAILinkOwner(sessionID string) string {
+	return claudeAILinkOwnerAt(claudeAILinkPrefPath(), sessionID)
 }
 
 func claudeAILinkSavedSessionID(sessionID string) string {
@@ -175,8 +206,8 @@ func claudeAILinkChatTitle(ctx context.Context, userID, sessionID string) string
 	return ""
 }
 
-// applyClaudeAILink turns on the claude.ai link for a Claude chat on the person's own claude.ai login on their Mac
-// when they have opted this chat in ("Show on claude.ai"; owner decision 2026-12-15 12:37 IST, #8241). Off by default.
+// applyClaudeAILink turns on the claude.ai link for a Claude chat on a claude.ai login (the person's own on their Mac;
+// on an online server also the server's company login, owner 16 Dec) when they have opted this chat in ("Show on claude.ai"; owner decision 2026-12-15 12:37 IST, #8241). Off by default.
 func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, account *storedProviderConnection) {
 	if cfg == nil || !strings.EqualFold(strings.TrimSpace(string(cfg.Provider)), "claude-code") || strings.TrimSpace(sessionID) == "" {
 		return
@@ -187,7 +218,7 @@ func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, 
 	if flagOn && account == nil {
 		stored, _ = LoadProviderKeys(context.Background())
 	}
-	enabled, reason := claudeAILinkDecision(flagOn, claudeAILinkAccountView(personUser, account, stored), IsLocalMode(), IsMultiUserMode(), claudeAILinkOptedIn(sessionID), path != "")
+	enabled, reason := claudeAILinkDecision(flagOn, claudeAILinkAccountView(personUser, account, stored), currentClaudeAILinkHost(), claudeAILinkOptedIn(sessionID), path != "")
 	event := "disabled"
 	if enabled {
 		event = "enabled"
@@ -209,11 +240,11 @@ func applyClaudeAILink(cfg *agent.LLMAgentConfig, sessionID, personUser string, 
 // claudeAILinkDecision is the one rule for whether a chat links to claude.ai (#8241): the account rule the chip and
 // the account views use (claudeAILinkEligibility), then the chat's own opt-in ("Show on claude.ai", off by default;
 // owner decision 2026-12-15 12:37 IST) and a folder to save its link state.
-func claudeAILinkDecision(flagOn bool, account providerAccountView, localHost, multiUser, optedIn, stateDir bool) (bool, string) {
+func claudeAILinkDecision(flagOn bool, account providerAccountView, host claudeAILinkHost, optedIn, stateDir bool) (bool, string) {
 	if !flagOn {
 		return false, "flag_off"
 	}
-	if ok, why := claudeAILinkEligibility(account, localHost, multiUser); !ok {
+	if ok, why := claudeAILinkEligibility(account, host); !ok {
 		return false, why
 	}
 	if !optedIn {
@@ -273,7 +304,7 @@ func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, use
 	accountID = strings.TrimSpace(accountID)
 	if accountID == "" || accountID == "global:claude-code" {
 		stored, _ := LoadProviderKeys(ctx)
-		return claudeAILinkEligibility(claudeAILinkAccountView(userID, nil, stored), IsLocalMode(), IsMultiUserMode())
+		return claudeAILinkEligibility(claudeAILinkAccountView(userID, nil, stored), currentClaudeAILinkHost())
 	}
 	providerConnectionsMu.Lock()
 	records, err := loadProviderConnections(ctx)
@@ -283,18 +314,24 @@ func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, use
 	}
 	for i := range records {
 		if records[i].ID == accountID {
-			return claudeAILinkEligibility(claudeAILinkAccountView(userID, &records[i], nil), IsLocalMode(), IsMultiUserMode())
+			return claudeAILinkEligibility(claudeAILinkAccountView(userID, &records[i], nil), currentClaudeAILinkHost())
 		}
 	}
 	return false, "account_not_found"
 }
 
 func (api *StreamingAPI) claudeAILinkStatus(ctx context.Context, userID, sessionID, accountID string) claudeAILinkStatusView {
-	if !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+	host := currentClaudeAILinkHost()
+	if !featureflags.On(claudeAILinkFlag) || !host.allowed() {
 		return claudeAILinkStatusView{Visible: false}
 	}
 	if native, ok := api.claudeAILinkNativeStatus(sessionID); ok {
 		return native
+	}
+	// On a server only the chat's own person turns it on or off; a paired teammate sees no switch.
+	if host.onServer() && !claudeAILinkChatOwnedBy(ctx, userID, sessionID) {
+		logOnChange("claude_ai_link_status|"+sessionID+"|"+userID, "[CLAUDE_AI_LINK] event=status chat=%s person=%s visible=false reason=not_chat_owner", sessionID, userID)
+		return claudeAILinkStatusView{Visible: false, Reason: "not_chat_owner"}
 	}
 	eligible, reason := api.claudeAILinkAccountEligibility(ctx, userID, accountID)
 	enabled := claudeAILinkOptedIn(sessionID)
@@ -317,7 +354,8 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 		externalError(w, http.StatusUnauthorized, "unauthorized", "Sign in to manage claude.ai link.")
 		return
 	}
-	if !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+	host := currentClaudeAILinkHost()
+	if !featureflags.On(claudeAILinkFlag) || !host.allowed() {
 		writeAgentProfileJSON(w, http.StatusOK, claudeAILinkStatusView{Visible: false})
 		return
 	}
@@ -343,15 +381,20 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 		writeAgentProfileJSON(w, http.StatusOK, native)
 		return
 	}
+	if host.onServer() && !claudeAILinkChatOwnedBy(r.Context(), claims.UserID, sessionID) {
+		log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t result=refused reason=not_chat_owner", sessionID, claims.UserID, in.Enabled)
+		externalError(w, http.StatusForbidden, "not_chat_owner", "Only the person whose chat this is can show it on claude.ai.")
+		return
+	}
 	if in.Enabled {
 		eligible, reason := api.claudeAILinkAccountEligibility(r.Context(), claims.UserID, accountID)
 		if !eligible {
-			log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=true result=refused reason=%s", sessionID, claims.UserID, reason)
-			externalError(w, http.StatusForbidden, "ineligible", "Use your personal Claude subscription login on this Mac to show this chat on claude.ai.")
+			log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=true result=refused reason=%s on_server=%t", sessionID, claims.UserID, reason, host.onServer())
+			externalError(w, http.StatusForbidden, "ineligible", "Switch this chat to a Claude account signed in with a claude.ai subscription to show it on claude.ai.")
 			return
 		}
 	}
-	if err := setClaudeAILinkOptIn(sessionID, in.Enabled); err != nil {
+	if err := setClaudeAILinkOptIn(sessionID, claims.UserID, in.Enabled); err != nil {
 		log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t result=error reason=write_failed", sessionID, claims.UserID, in.Enabled)
 		externalError(w, http.StatusInternalServerError, "save_failed", "Could not save claude.ai link preference.")
 		return
@@ -376,7 +419,7 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 			recycledIdle = true
 		}
 	}
-	log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t live=%t recycled_idle=%t", sessionID, claims.UserID, in.Enabled, liveApplied, recycledIdle)
+	log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t live=%t recycled_idle=%t on_server=%t", sessionID, claims.UserID, in.Enabled, liveApplied, recycledIdle, host.onServer())
 	writeAgentProfileJSON(w, http.StatusOK, api.claudeAILinkStatus(r.Context(), claims.UserID, sessionID, accountID))
 }
 
@@ -402,9 +445,10 @@ func (api *StreamingAPI) handleClaudeAILinkInbound(in claudecode.ClaudeAILinkInb
 	prior, known := api.lastQueryRequests[sessionID]
 	api.lastQueryMu.RUnlock()
 	if !known || prior.userID == "" {
-		// The link runs only on the person's own Mac (single user), so the chat is the default user's.
+		// No turn since the server started: the chat is the person's who turned the link on (the Mac's own person on
+		// a Mac).
 		prior, known = QueryRequest{}, false
-		prior.userID = GetDefaultUserID()
+		prior.userID = claudeAILinkOwner(sessionID)
 	}
 	switch in.Kind {
 	case "set_model":
@@ -472,6 +516,16 @@ func claudeAILinkChat(ctx context.Context, userID, sessionID string) (ProductCon
 		}
 	}
 	return ProductConversationRecord{}, ProductAgentIdentity{}, false
+}
+
+// claudeAILinkChatOwnedBy: the chat is one of this person's own chats (it is in their chat list).
+func claudeAILinkChatOwnedBy(ctx context.Context, userID, sessionID string) bool {
+	userID, sessionID = strings.TrimSpace(userID), strings.TrimSpace(sessionID)
+	if userID == "" || sessionID == "" {
+		return false
+	}
+	_, _, ok := claudeAILinkChat(ctx, userID, sessionID)
+	return ok
 }
 
 // claudeAILinkSetModel saves a model picked on claude.ai or in the Claude app as this chat's model, the same as

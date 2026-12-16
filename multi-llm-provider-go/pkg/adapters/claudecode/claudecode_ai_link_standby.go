@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"os"
 	"strings"
 	"sync"
 )
@@ -23,8 +24,9 @@ var claudeAIStandbys sync.Map // owner session ID -> *claudeAIStandby
 
 // StartClaudeAILinkStandby keeps a linked chat reachable on claude.ai while no Claude process runs for it. A message
 // typed there reaches the host through the inbound listener, like one sent while the chat runs. When the chat's own
-// process attaches, claude.ai hands the session to it and the standby ends by itself. One per chat.
-func StartClaudeAILinkStandby(owner, statePath, cwd, title string) error {
+// process attaches, claude.ai hands the session to it and the standby ends by itself. One per chat. configDir is the
+// chat's own Claude login folder (CLAUDE_CONFIG_DIR) when it runs on a saved account; empty for the default login.
+func StartClaudeAILinkStandby(owner, statePath, cwd, title, configDir string) error {
 	owner = strings.TrimSpace(owner)
 	if owner == "" || strings.TrimSpace(statePath) == "" {
 		return nil
@@ -40,6 +42,9 @@ func StartClaudeAILinkStandby(owner, statePath, cwd, title string) error {
 	}
 	// cwd is passed only as data: a chat's workspace path can be logical ("Crew/<project>"), and the standby never
 	// runs Claude, so it keeps the server's own folder.
+	if configDir = strings.TrimSpace(configDir); configDir != "" {
+		cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+configDir)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()

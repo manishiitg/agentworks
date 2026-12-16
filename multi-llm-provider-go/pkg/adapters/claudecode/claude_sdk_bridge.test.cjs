@@ -1137,3 +1137,13 @@ test('#8557 a global SDK can use app-owned Bun without Bun on PATH', () => {
   assert.equal(findBun(sdk, { AGENTWORKS_CLAUDE_BUN: runtime, PATH: '' }, p => p === runtime), runtime);
   assert.equal(findBun(sdk, { AGENTWORKS_CLAUDE_BUN: runtime, PATH: '' }, () => false), '');
 });
+
+test('#8241 on a Linux server the link reads the default claude.ai login from ~/.claude, never another folder', async () => {
+  const { readClaudeAILoginToken } = require('./claude_sdk_bridge.cjs');
+  const creds = JSON.stringify({ claudeAiOauth: { accessToken: 'tok' } });
+  const files = { '/home/owner/.claude/.credentials.json': creds };
+  const readFile = path => { if (files[path]) return files[path]; throw new Error('missing'); };
+  assert.equal(await readClaudeAILoginToken({ HOME: '/home/owner' }, { readFile, platform: 'linux' }), 'tok');
+  // A chat on its own account folder uses only that folder's login.
+  assert.equal(await readClaudeAILoginToken({ HOME: '/home/owner', CLAUDE_CONFIG_DIR: '/accounts/a/.claude' }, { readFile, platform: 'linux' }), '');
+});
