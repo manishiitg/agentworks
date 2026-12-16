@@ -62,7 +62,7 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	}
 
 	const projectID = "proj-rc-1"
-	const workspaceRoot = "_users/owner/Chats/Work/projects/proj-rc-1"
+	const workspaceRoot = "Crew/proj-rc-1" // projects live at Crew/<folder>
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
 		Product:   crewProfileID,
 		Folder:    projectID,
@@ -74,7 +74,7 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 	}
 	// A second project, to move a session into with Add to project.
 	const otherProjectID = "proj-rc-2"
-	const otherRoot = "_users/owner/Chats/Work/projects/proj-rc-2"
+	const otherRoot = "Crew/proj-rc-2"
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
 		Product:   crewProfileID,
 		Folder:    otherProjectID,
