@@ -45,8 +45,8 @@ export function SidebarAppMenu({ page, group, onDone }: { page: ProjectDashboard
   const canMove = local && !!group && group.can_move !== false && !group.online
   return <div className="flex flex-col gap-0.5 [&>button]:justify-start [&>button]:border-0 [&>button]:text-left [&>button]:shadow-none">
     {canMove && <button type="button" role="menuitem" className={item} onClick={() => { onDone(); startAppMoveOnline(page, group?.agents[0]) }}
-      title={group?.agents[0] ? `${group.agents[0].name} moves online and takes this app with it` : 'The project’s agent moves online and takes this app with it'}>
-      <Cloud aria-hidden="true" /><span>Move online 24/7</span>
+      title={group?.agents[0] ? `${group.agents[0].name} moves to the cloud and takes this app with it` : 'The project’s agent moves to the cloud and takes this app with it'}>
+      <Cloud aria-hidden="true" /><span>Move to cloud</span>
     </button>}
     {local && group?.online && group.can_move !== false && <PublishApp page={page} share />}
     {local && <PublishApp page={page} />}
