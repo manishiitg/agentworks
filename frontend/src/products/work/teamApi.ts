@@ -822,8 +822,12 @@ export async function agentCard(session: string, body: { draft?: boolean; notice
   return response.data as AgentCard
 }
 
-export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
-  return teamRequest<CrewSharePage>(teamBaseTarget(target), '/share')
+export function crewSharePagePath(placesFor?: string): string {
+  const scoped = placesFor?.trim()
+  return scoped ? `/share?places_for=${encodeURIComponent(scoped)}` : '/share'
+}
+export function crewSharePage(target: TeamTarget, placesFor?: string): Promise<CrewSharePage> {
+  return teamRequest<CrewSharePage>(teamBaseTarget(target), crewSharePagePath(placesFor))
 }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<ChatPresencePayload> {

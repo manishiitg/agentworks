@@ -1,4 +1,4 @@
-import type { CrewShareAsk } from './teamApi'
+import type { CrewShareAsk, TeamTabView } from './teamApi'
 
 /**
  * Per-destination share suggestion owned by the server on CrewShareAsk (#8529).
@@ -17,6 +17,14 @@ export interface CrewSharePlace {
 
 export type CrewShareAskWithPlaces = CrewShareAsk & {
   places?: CrewSharePlace[]
+}
+
+export type TeamTabViewWithSharePlaces = TeamTabView & {
+  share_places_enabled?: boolean
+}
+
+export function isSharePlacesEnabled(view?: TeamTabView): boolean {
+  return Boolean((view as TeamTabViewWithSharePlaces | undefined)?.share_places_enabled)
 }
 
 export const GOOGLE_PLACE_IDS = [

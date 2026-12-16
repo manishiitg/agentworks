@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CrewSharePage, TeamTabAgent, TeamTabState, TeamTabView } from './teamApi'
+import { crewSharePagePath, type CrewSharePage, type TeamTabAgent, type TeamTabState, type TeamTabView } from './teamApi'
 import type { CrewSharePlace } from './sharePlaces'
 import { TeamBox } from './TeamBox'
 
@@ -74,12 +74,13 @@ function makeAgent(overrides: Partial<TeamTabAgent> = {}): TeamTabAgent {
   }
 }
 
-function makeTeamState(agent: TeamTabAgent): TeamTabState {
+function makeTeamState(agent: TeamTabAgent, sharePlacesEnabled?: boolean): TeamTabState {
   return {
     target: { project: 'proj' },
     error: '',
     view: {
       panel_kind: 'online_team',
+      ...(sharePlacesEnabled !== undefined ? { share_places_enabled: sharePlacesEnabled } : {}),
       team: { on: true, name: 'Engineering', folder: { id: '' } },
       people: [
         { user_id: 'owner-1', name: 'Owner', you: true, note: 'owner' },
@@ -407,5 +408,57 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(mocks.crewSharePage).not.toHaveBeenCalled()
     expect(document.querySelector('[data-share-dest]')).toBeNull()
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('View only')
+  })
+
+  it('shows just Share before first open when share_places_enabled is true, scopes places_for only to the Share menu, and refreshes on reopen', async () => {
+    expect(crewSharePagePath()).toBe('/share')
+    expect(crewSharePagePath('   ')).toBe('/share')
+    expect(crewSharePagePath('proj:chat:a/b')).toBe('/share?places_for=proj%3Achat%3Aa%2Fb')
+
+    const agent = makeAgent({ shared: true })
+    mocks.crewSharePage.mockImplementation(async (_target: unknown, placesFor?: string) =>
+      makeSharePage(placesFor ? SAMPLE_PLACES : undefined, true),
+    )
+
+    await act(async () => root.render(
+      <div data-chat-header>
+        <TeamBox state={makeTeamState(agent, true)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+      </div>,
+    ))
+
+    const shareChip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
+    const pairChip = host.querySelector<HTMLButtonElement>('[data-chip="pairing"]')!
+    // Before first open: displays just "Share" (no fake count), and makes zero /share reads on mount.
+    expect(shareChip.getAttribute('aria-label')).toBe('Share')
+    expect(shareChip.textContent).toBe('Share')
+    expect(mocks.crewSharePage).not.toHaveBeenCalled()
+
+    // Opening Pairing reads /share WITHOUT places_for.
+    await act(async () => { pairChip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mocks.crewSharePage).toHaveBeenCalledTimes(1)
+    expect(mocks.crewSharePage).toHaveBeenLastCalledWith({ project: 'proj' })
+
+    // Opening Share passes placesFor = agentKey (scoped to ONE agent), and updates the chip to the real count.
+    await act(async () => { shareChip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mocks.crewSharePage).toHaveBeenCalledTimes(2)
+    expect(mocks.crewSharePage).toHaveBeenLastCalledWith({ project: 'proj' }, 'agent-rel')
+    expect(shareChip.getAttribute('aria-label')).toBe('Share · 2')
+
+    // Closing and reopening Share refreshes with placesFor = agentKey.
+    await act(async () => { shareChip.click() })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => { shareChip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mocks.crewSharePage).toHaveBeenCalledTimes(3)
+    expect(mocks.crewSharePage).toHaveBeenLastCalledWith({ project: 'proj' }, 'agent-rel')
+
+    // Opening Pairing afterwards omits places_for and keeps the known Share count on the chip.
+    await act(async () => { pairChip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mocks.crewSharePage).toHaveBeenCalledTimes(4)
+    expect(mocks.crewSharePage).toHaveBeenLastCalledWith({ project: 'proj' })
+    expect(shareChip.getAttribute('aria-label')).toBe('Share · 2')
   })
 })
