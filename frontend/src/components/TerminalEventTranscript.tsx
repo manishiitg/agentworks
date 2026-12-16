@@ -98,7 +98,9 @@ import type { PollingEvent, TerminalSnapshot } from '../services/api-types'
 import { parseProductInteraction, type ProductInteraction } from '../../shared/session/interactions'
 import { ConversationContinuityNotice, isConversationContinuityNotice } from './ConversationContinuityNotice'
 import { ChatCompactingContext, DeliveryFailedResend, DeliveryTick } from './events/system/DeliveryTick'
-import { QueuedInboxStatus, QueuedMessageControls, QueuedMessageNotice } from './chat/QueuedMessageControls'
+import { QueuedInboxStatus, QueuedMessageControls, QueuedMessageNotice, queuedMessageDelivered } from './chat/QueuedMessageControls'
+import { useQueuedMessageControlsStore } from '../stores/useQueuedMessageControlsStore'
+import type { PendingQueuedMessage } from '../../shared/session/types'
 import { StrandedProvisionalActions, StrandedProvisionalNotice, useStrandedProvisionalRecovery } from './chat/StrandedProvisionalControls'
 import { deliveryTickState } from './events/system/deliveryTickState'
 import { UsageLimitRecoveryNotice } from './chat/UsageLimitRecoveryNotice'
@@ -1137,6 +1139,23 @@ function itemTime(item: TranscriptRenderItem | undefined): number {
 
 function isUserItem(item: TranscriptRenderItem | undefined): boolean {
   return item?.kind === 'message_group' || (item?.kind === 'event' && item.event.type === 'user_message')
+}
+
+function isQueuedUserItem(
+  item: TranscriptRenderItem | undefined,
+  queuedMessages?: Record<string, PendingQueuedMessage>,
+): boolean {
+  if (!item || item.kind !== 'event' || item.event.type !== 'user_message') return false
+  const payload = transcriptEventPayload(item.event)
+  const metadata = payload.metadata && typeof payload.metadata === 'object'
+    ? payload.metadata as Record<string, unknown>
+    : undefined
+  if (!metadata) return false
+  if (deliveryTickState(metadata) === 'queued') return true
+  if (queuedMessageDelivered(metadata)) return false
+  const clientId = typeof metadata.client_message_id === 'string' ? metadata.client_message_id : ''
+  const queued = clientId ? queuedMessages?.[clientId] : undefined
+  return Boolean(queued && !queued.started)
 }
 
 function buildTurnSlots(data: TranscriptRenderItem[]): TurnSlot[] {
@@ -2287,6 +2306,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   // Slack messages this chat sent, with their reply waits (#5550), under the reply that followed each send.
   // The chat screen passes terminal={null} (#5646): the chat's session comes from its own events.
   const slackSessionId = useMemo(() => terminal?.session_id || [...(events ?? [])].reverse().find(event => event.session_id)?.session_id || '', [terminal?.session_id, events])
+  const queuedMessages = useQueuedMessageControlsStore(state => (slackSessionId ? state.bySession[slackSessionId]?.messages : undefined))
   const { waits: slackWaits, projectTriggers, refresh: refreshSlackWaits } = useSessionSlackWaits(slackSessionId)
   const slackWaitRows = useMemo(() => slackWaitsByReply(items.flatMap(item => item.kind === 'event' && isAgentResponseEvent(item.event) && item.event.id ? [{ id: item.event.id, timestamp: item.event.timestamp, session_id: item.event.session_id }] : []), slackWaits, slackSessionId), [items, slackWaits, slackSessionId])
   const slackReadOfferRows = useMemo(() => slackReadTargetsByReply(events ?? [], replyIds, projectTriggers.length ? projectTriggers : slackWaits, slackSessionId), [events, replyIds, projectTriggers, slackWaits, slackSessionId])
@@ -2334,8 +2354,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     // row key. Intermediate narration remains separately journalled as before.
     if (completed) return items
     const snapshotLiveText = liveStreamSessionId ? (useChatStore.getState().streamingText[liveStreamSessionId] || '') : streamingText
+    let lastNonQueued: TranscriptRenderItem | undefined
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (!isQueuedUserItem(items[i], queuedMessages)) { lastNonQueued = items[i]; break }
+    }
     const showLive = ((hasLiveText || hasLiveStatus) && !liveTextAlreadyCommitted(items, snapshotLiveText))
-      || (runtimeActivity?.state !== undefined && runtimeActivity.state !== 'ready' && !hideBackgroundActivity && (!items.length || isUserItem(items.at(-1))))
+      || (runtimeActivity?.state !== undefined && runtimeActivity.state !== 'ready' && !hideBackgroundActivity && (!lastNonQueued || isUserItem(lastNonQueued)))
     if (!showLive) return items
     const live: TranscriptRenderItem = { kind: 'live', key: streamingGeneration ? `generation:${streamingGeneration.id}` : '__live-stream__', text: streamingText, status: streamingStatus, sessionId: liveStreamSessionId }
     // Without native framing there is no earlier block position to preserve.
@@ -2352,15 +2376,26 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         && (transcriptEventPayload(item.event).metadata as Record<string, unknown>).provisional === true
     })
     return at < 0 ? [...items, live] : [...items.slice(0, at), live, ...items.slice(at)]
-  }, [items, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state, hideBackgroundActivity])
-  // The person's latest message carries the limit-for-each-message count (#4897)
-  // and bounds the current live turn for background-command targeting (#7195).
+  }, [items, queuedMessages, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state, hideBackgroundActivity])
+  // The person's latest started message bounds the current live turn for
+  // running steps and background-command targeting (#7195, #8630). Queued
+  // user bubbles sit at the bottom waiting for a future turn and must not
+  // collapse the running turn above them.
   const latestUserIndex = useMemo(() => {
     for (let i = listData.length - 1; i >= 0; i--) {
-      if (isUserItem(listData[i])) return i
+      if (isUserItem(listData[i]) && !isQueuedUserItem(listData[i], queuedMessages)) return i
     }
     return -1
-  }, [listData])
+  }, [listData, queuedMessages])
+  const lastActiveItemIndex = useMemo(() => {
+    for (let i = listData.length - 1; i >= 0; i--) {
+      const item = listData[i]
+      if (isQueuedUserItem(item, queuedMessages)) continue
+      if (item.kind === 'live' && !hasLiveText) continue
+      return i
+    }
+    return -1
+  }, [listData, queuedMessages, hasLiveText])
   const setupItem = listData[latestUserIndex]
   const setupEvent = setupItem?.kind === 'event' ? setupItem.event : setupItem?.kind === 'message_group' ? setupItem.events.at(-1) : undefined
   const setupPayload = setupEvent && transcriptEventPayload(setupEvent)
@@ -2371,14 +2406,14 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const turnActiveNow = runtimeActivity !== undefined && runtimeActivity.state !== 'ready'
   const activeBackgroundCommand = useMemo(() => {
     if (!canBackgroundCommand || !turnActiveNow) return null
-    for (let i = listData.length - 1; i > latestUserIndex; i--) {
+    for (let i = lastActiveItemIndex; i > latestUserIndex; i--) {
       const item = listData[i]
       if (item.kind !== 'tools' && item.kind !== 'working') continue
       const target = backgroundableCommandTarget(pairToolCalls(item.events))
       if (target) return target
     }
     return null
-  }, [canBackgroundCommand, turnActiveNow, listData, latestUserIndex])
+  }, [canBackgroundCommand, turnActiveNow, listData, lastActiveItemIndex, latestUserIndex])
   const backgroundShortcutInFlightRef = useRef(false)
   useEffect(() => {
     if (!activeBackgroundCommand) return
@@ -2699,9 +2734,13 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   // A quiet turn names the step it waits on, unless that step is already a running row at the end of the chat:
   // then the working line would repeat it (owner, 5 Dec), so it says only how long nothing has changed.
   const runningStepShown = useMemo(() => {
-    const last = items[items.length - 1]
-    return workingNow && last !== undefined && (last.kind === 'tools' || last.kind === 'working') && pairToolCalls(last.events).some(tool => tool.status === 'running')
-  }, [items, workingNow])
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]
+      if (isQueuedUserItem(item, queuedMessages)) continue
+      return workingNow && (item.kind === 'tools' || item.kind === 'working') && pairToolCalls(item.events).some(tool => tool.status === 'running')
+    }
+    return false
+  }, [items, queuedMessages, workingNow])
   const waitingOnPinnedBackground = Boolean(hasPinnedBackgroundTask && serverPhase?.waitingFor === 'a background command')
   const prevTurnPhaseRef = useRef<TurnPhase | undefined>(undefined)
   const turnPhase = useMemo(() => {
@@ -2810,7 +2849,6 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   }, [])
 
   const hasRuntimeActivity = Boolean(runtimeActivity)
-  const itemsCount = items.length
   const streamingNativeBlock = streamingGeneration?.nativeBlock
   const terminalSessionId = terminal?.session_id
   // Keep Virtuoso's itemContent callback referentially stable across event-only
@@ -2821,7 +2859,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     firstItemIndex,
     turnSlots,
     questions,
-    itemsCount,
+    lastActiveItemIndex,
     hasLiveText,
     retryItem,
     listData,
@@ -2842,7 +2880,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     firstItemIndex,
     turnSlots,
     questions,
-    itemsCount,
+    lastActiveItemIndex,
     hasLiveText,
     retryItem,
     listData,
@@ -2881,11 +2919,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       : item.kind === 'shell_group'
       ? <CompactShells item={item} />
       : item.kind === 'working'
-      ? <WorkingGroup item={item} live={workingNow && index === rd.itemsCount - 1 && !rd.hasLiveText} phase={workingNow && index === rd.itemsCount - 1 && !rd.hasLiveText ? turnPhase : undefined} toolLayout={toolLayout} />
+      ? <WorkingGroup item={item} live={workingNow && index === rd.lastActiveItemIndex && !rd.hasLiveText} phase={workingNow && index === rd.lastActiveItemIndex && !rd.hasLiveText ? turnPhase : undefined} toolLayout={toolLayout} />
       : item.kind === 'tools'
-      ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === rd.itemsCount - 1 && !rd.hasLiveText} turnWorking={workingNow && index > rd.latestUserIndex} />
+      ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === rd.lastActiveItemIndex && !rd.hasLiveText} turnWorking={workingNow && index > rd.latestUserIndex && index <= rd.lastActiveItemIndex} />
       : item.kind === 'thinking'
-        ? <ThinkingBatch item={item} live={index === rd.itemsCount - 1 && !rd.hasLiveText} showText={searchable && showThinking} />
+        ? <ThinkingBatch item={item} live={index === rd.lastActiveItemIndex && !rd.hasLiveText} showText={searchable && showThinking} />
         : (
           <TranscriptEvent
             event={item.event}
@@ -2916,7 +2954,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     const slackReadOffersHere = item.kind === 'event' ? origins.map(id => rd.slackReadOfferRows.get(id)).find(Boolean) : undefined
     const emailSendOffersHere = item.kind === 'event' ? origins.map(id => rd.emailSendOfferRows.get(id)).find(Boolean) : undefined
     const linkWatchOffersHere = item.kind === 'event' ? origins.map(id => rd.linkWatchOfferRows.get(id)).find(Boolean) : undefined
-    const turnStreamingNow = Boolean(workingNow && index === rd.turnSlots.length - 1)
+    const turnStreamingNow = Boolean(workingNow && index === rd.lastActiveItemIndex)
     const replySessionId = item.kind === 'event' ? item.event.session_id || terminalSessionId || '' : ''
     const displayedBody = (
       <SearchMatchContext.Provider value={match}>
@@ -2981,7 +3019,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             {displayedBody}
           </ChatElementDisclosureContext.Provider>
           {/* The server's active turn also owns replies before a queued user bubble. */}
-          {slot.last && slot.done && !(rd.turnStartedAt !== undefined && Date.parse(slot.done.at) >= rd.turnStartedAt) && !(workingNow && index === rd.turnSlots.length - 1) && <TurnDoneSummary done={slot.done} />}
+          {slot.last && slot.done && !(rd.turnStartedAt !== undefined && Date.parse(slot.done.at) >= rd.turnStartedAt) && !(workingNow && index === rd.lastActiveItemIndex) && <TurnDoneSummary done={slot.done} />}
         </div>
       </div>
     )
