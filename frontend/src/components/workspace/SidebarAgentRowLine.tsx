@@ -1,5 +1,4 @@
-import { ArrowLeftRight, Eye, GripVertical, LayoutGrid } from 'lucide-react'
-import { appOfAgentAnywhere, useSidebarAppGroups } from './sidebarAppGroups'
+import { ArrowLeftRight, Eye, GripVertical } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
@@ -97,8 +96,6 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
   onPrefetch?: () => void
 }) {
   const ago = shortAgo(lastAt)
-  // The agent of an app keeps its row here, with a small mark naming the app (#8041, owner-approved mockup).
-  const app = useSidebarAppGroups(store => appOfAgentAnywhere(store.apps, projectId, agentId))
   // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest; schedule clock, coding CLI icon and last-active
   // age reveal inline on hover/focus alongside the full row tooltip. Your paired or shared agent keeps its pair and/or
   // team icon visible (#8197, owner 15 Dec 10:03).
@@ -143,7 +140,6 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
       ? <span className="shrink-0 text-[10px] text-muted-foreground">{place === 'server' ? 'Online' : 'Mac'}</span>
       : <AgentPlaceMark place={place} label={placeLabel} space={space} />}
     {isExternalClaudeCode && <CodingCliIcon provider="claude-code" label="From Claude Code (claude.ai)" className="inline-flex shrink-0 items-center" />}
-    {app && <span role="img" aria-label={`Agent of the ${app} app`} title={`Agent of the ${app} app`} className="inline-flex shrink-0 text-muted-foreground/70"><LayoutGrid aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
     {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); worker status lives in the tooltip and header (owner, 8 Dec). */}
