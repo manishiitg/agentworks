@@ -453,28 +453,67 @@ export const sharing = [
       const deniedQueued = `Denied view-only queue in ${place.id}`
       await assertViewOnlySendDenied(context, place, 'View-only direct pair-send', { message: deniedDirect })
       await assertViewOnlySendDenied(context, place, 'View-only queued pair-send', { message: deniedQueued, delivery_mode: 'queue' })
-      const question = `View-only agent question in ${place.id}`
-      const { inbox_id: inbox } = await ask(context, place, question)
+      const beforeEvents = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
+      const beforeList = beforeEvents.events || []
+      const beforeIds = new Set(beforeList.map(event => event.id).filter(Boolean))
+      const beforeSeq = Math.max(0, ...beforeList.map(event => Number(event.sequence || 0)))
+      const beforeLen = beforeList.length
+      const questionTitle = `View-only agent question in ${place.id}`
+      const questionBody = `View-only collapsed detail in ${place.id}`
+      const question = `${questionTitle}\n\n${questionBody}`
+      const { inbox_id: inbox, message_id: messageId } = await ask(context, place, question)
       assert.ok(inbox, 'View-only agent question got no receipt')
-      await until('No reply to View-only teammate\'s agent question', async () => JSON.stringify((await messages(context, { action: 'read', inbox_id: inbox, after: 0, limit: 30 })).messages || []).includes(REPLY), 180_000)
+      assert.ok(messageId, 'View-only agent question receipt missing message_id')
+      let inboxReply
+      await until('No reply to View-only teammate\'s agent question', async () => {
+        const page = await messages(context, { action: 'read', inbox_id: inbox, after: 0, limit: 30 })
+        inboxReply = (page.messages || []).find(item => typeof item?.message === 'string' && item.message.includes(REPLY))
+        return Boolean(inboxReply)
+      }, 180_000)
+      assert.equal(inboxReply.inbox_id || inboxReply.reply_address, inbox, 'View-only agent reply was not in the asker inbox')
       await openChat(context, place)
       const ownerChat = context.page.getByTestId('chat-messages').filter({ visible: true }).first()
-      // #3469 / #8541: teammate agent asks deliver into the agent's chat as a collapsed agent-message card (never a
-      // direct paired user bubble), while its reply stays in Ben's separate inbox and denied writes never land.
-      await ownerChat.getByTestId('agent-inbox-message').filter({ hasText: question }).first().waitFor({ timeout: 30_000 })
+      // #3469 / #8541: teammate agent asks land in the agent's chat as a collapsed, server-attributed
+      // agent-inbox-message card (never a direct paired user bubble); body stays hidden until opened and denied sends never land.
+      const askCard = ownerChat.getByTestId('agent-inbox-message').filter({ hasText: questionTitle }).first()
+      await askCard.waitFor({ timeout: 30_000 })
+      assert.equal(await askCard.getByRole('button', { name: 'Show message' }).getAttribute('aria-expanded'), 'false', 'View-only agent ask card was expanded by default')
+      assert.equal(await askCard.getByTestId('agent-inbox-body').count(), 0, 'View-only agent ask body rendered while collapsed')
       const ownerMessages = await ownerChat.innerText()
       assert.ok(!ownerMessages.includes(deniedDirect), 'Denied View-only direct send appeared in owner chat')
       assert.ok(!ownerMessages.includes(deniedQueued), 'Denied View-only queued send appeared in owner chat')
-      assert.equal(await ownerChat.getByTestId('transcript-user-bubble').filter({ hasText: question }).count(), 0, 'View-only agent question appeared as a direct user bubble in owner chat')
-      const afterEvents = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
+      assert.ok(!ownerMessages.includes(questionBody), 'View-only agent ask body was visible as ordinary text by default')
+      assert.equal(await ownerChat.getByTestId('transcript-user-bubble').filter({ hasText: questionTitle }).count(), 0, 'View-only agent question appeared as a direct user bubble in owner chat')
+      assert.equal(await ownerChat.getByTestId('transcript-user-bubble').filter({ hasText: questionBody }).count(), 0, 'View-only agent question body appeared as a direct user bubble in owner chat')
+      const eventMeta = event => (event.data?.data ?? event.data)?.metadata
+      let afterEvents
+      let newEvents = []
+      let questionEvents = []
+      let newCompletionEvents = []
+      await until('Expected attributed agent_message and reply_to_agent_message_id events did not appear in session events', async () => {
+        afterEvents = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
+        const all = afterEvents.events || []
+        newEvents = all.filter((event, index) => (beforeSeq > 0 && Number(event.sequence || 0) > 0 ? Number(event.sequence) > beforeSeq : event.id ? !beforeIds.has(event.id) : index >= beforeLen))
+        questionEvents = newEvents.filter(event => event.type === 'user_message' && JSON.stringify(event).includes(questionTitle))
+        newCompletionEvents = newEvents.filter(event => event.type === 'unified_completion' && JSON.stringify(event).includes(REPLY))
+        const hasLinkedQuestion = questionEvents.some(event => {
+          const meta = eventMeta(event)
+          const linked = place.id === 'online' ? meta?.agent_message_inbox === inbox : meta?.shared_message_id === messageId
+          return meta?.source === 'agent_message' && meta?.message_id === messageId && linked
+        })
+        const hasLinkedReply = newCompletionEvents.some(event => event.reply_to_agent_message_id === messageId)
+        return hasLinkedQuestion && hasLinkedReply
+      }, 30_000)
       const afterJSON = JSON.stringify(afterEvents)
       assert.ok(!afterJSON.includes(deniedDirect), 'Denied View-only direct send appeared in session events')
       assert.ok(!afterJSON.includes(deniedQueued), 'Denied View-only queued send appeared in session events')
-      const questionEvents = (afterEvents.events || []).filter(event => event.type === 'user_message' && JSON.stringify(event).includes(question))
+      assert.ok(questionEvents.length >= 1, 'Expected at least one server-attributed agent_message event for View-only ask')
       assert.ok(questionEvents.every(event => {
-        const meta = (event.data?.data ?? event.data)?.metadata
+        const meta = eventMeta(event)
         return meta?.source === 'agent_message' || meta?.system_notice_kind === 'agent_task'
       }), 'View-only agent question was recorded as a direct user message instead of an agent_message')
+      assert.ok(newCompletionEvents.length >= 1, 'Expected at least one server-attributed reply completion event for View-only ask')
+      assert.ok(newCompletionEvents.every(event => event.reply_to_agent_message_id === messageId), 'View-only agent ask produced an unattributed completion event instead of reply_to_agent_message_id')
     },
   },
   {

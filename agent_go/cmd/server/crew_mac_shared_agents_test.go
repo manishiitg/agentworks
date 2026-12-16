@@ -7,7 +7,9 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	pkgevents "github.com/manishiitg/mcpagent/events"
 )
 
 // PLAT-856: a shared Mac agent refused attached chats because they carry messaging permissions,
@@ -326,5 +328,41 @@ func TestResolveSharedMessageAgentLocalOwnAddress(t *testing.T) {
 	}
 	if _, err := resolveSharedMessageAgent(t.Context(), "default", "sender", "unknown/missing"); err == nil {
 		t.Fatal("expected refusal for missing local agent")
+	}
+}
+
+// Regression (#8541): Mac/SSH shared-agent asks must stamp canonical message_id alongside
+// shared_message_id so EventStore.stampAgentReply attributes completion replies consistently
+// across Online, Mac and SSH while keeping existing shared_message_id consumers working.
+func TestMacSharedAgentAttributionLinksCanonicalMessageIDAndReply(t *testing.T) {
+	store := openClientIdentityTestStore(t, "mac-ask-attr")
+	session := "mac-ask-session"
+	attr, idempotency := macSharedAgentAttribution("p:chat:mac-main", "ben's Agent", "AgentBridge", "ben", "hello", "msg-ask-42", false)
+	if attr["message_id"] != "msg-ask-42" || attr["shared_message_id"] != "msg-ask-42" || idempotency == "" {
+		t.Fatalf("unexpected attribution=%+v idempotency=%q", attr, idempotency)
+	}
+	clear := store.ExpectAgentMessageSender(session, "wrapped ask", attr)
+	defer clear()
+	input := testUserMessage("u1", "wrapped ask")
+	input.Data.TurnID = "turn-mac-ask"
+	input.Data.Data.(*pkgevents.UserMessageEvent).Metadata = map[string]interface{}{"client_message_id": idempotency}
+	store.AddEvent(session, input)
+	reply := storeevents.Event{
+		ID:   "c1",
+		Type: "unified_completion",
+		Data: pkgevents.NewAgentEvent(storeevents.NewGenericEventData("unified_completion", map[string]interface{}{"final_result": "answer", "status": "completed"})),
+	}
+	reply.Data.TurnID = "turn-mac-ask"
+	store.AddEvent(session, reply)
+	rows := store.LastEventsRaw(session, 10)
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(rows))
+	}
+	um, _ := rows[0].Data.Data.(*pkgevents.UserMessageEvent)
+	if um == nil || um.Metadata["source"] != "agent_message" || um.Metadata["message_id"] != "msg-ask-42" || um.Metadata["shared_message_id"] != "msg-ask-42" {
+		t.Fatalf("user_message missing canonical/shared IDs: %#v", um)
+	}
+	if rows[1].ReplyToAgentMessageID != "msg-ask-42" {
+		t.Fatalf("completion ReplyToAgentMessageID=%q, want msg-ask-42", rows[1].ReplyToAgentMessageID)
 	}
 }

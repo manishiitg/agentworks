@@ -944,13 +944,7 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 			}
 		}
 		senderChannel := firstNonEmptyTrimmed(args.SenderChannel, "shared agent")
-		attribution := map[string]interface{}{"source": "agent_message", "sender_label": senderAgent + " · " + senderChannel, "sender_agent": senderAgent, "sender_channel": senderChannel, "sender_user_id": args.SenderID, "display_content": message, "shared_message_id": call.SubmissionID, "queue_kind": args.QueuedRequest}
-		idempotency := ""
-		if call.SubmissionID != "" {
-			// The queued input carries this id as its client id; the sender is stamped only on the input with it.
-			idempotency = "shared:" + key + ":" + args.SenderID + ":" + call.SubmissionID
-			attribution["client_message_id"] = idempotency
-		}
+		attribution, idempotency := macSharedAgentAttribution(key, senderAgent, senderChannel, args.SenderID, message, call.SubmissionID, args.QueuedRequest)
 		askCtx := context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 		ask := &crewMacSharedAsk{Sender: args.SenderID, SenderName: call.Caller, WhenOthersAsk: args.WhenOthersAsk, Owner: conversation}
 		text := crewMacSharedAgentText(*agent, call.Caller, message)
@@ -1200,4 +1194,29 @@ func senderTurnEvents(userID, sessionID, workspace string, after int, turns map[
 		}
 	}
 	return out, nil
+}
+
+// macSharedAgentAttribution builds server-stamped delivery metadata for a teammate's
+// Mac/SSH agent_ask turn. It preserves shared_message_id for Mac/SSH answer-cursor
+// consumers while stamping canonical message_id (matching the server ask's m.ID) so
+// EventStore.stampAgentReply links replies uniformly across Online, Mac and SSH (#8541).
+func macSharedAgentAttribution(key, senderAgent, senderChannel, senderID, message, submissionID string, queuedRequest bool) (map[string]interface{}, string) {
+	attribution := map[string]interface{}{
+		"source":            "agent_message",
+		"sender_label":      senderAgent + " · " + senderChannel,
+		"sender_agent":      senderAgent,
+		"sender_channel":    senderChannel,
+		"sender_user_id":    senderID,
+		"display_content":   message,
+		"shared_message_id": submissionID,
+		"queue_kind":        queuedRequest,
+	}
+	idempotency := ""
+	if submissionID != "" {
+		// The queued input carries this id as its client id; the sender is stamped only on the input with it.
+		idempotency = "shared:" + key + ":" + senderID + ":" + submissionID
+		attribution["client_message_id"] = idempotency
+		attribution["message_id"] = submissionID
+	}
+	return attribution, idempotency
 }
