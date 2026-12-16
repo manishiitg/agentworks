@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -254,6 +255,17 @@ func agyModelFamily(model string) string {
 	if strings.Contains(lower, "carbon") {
 		return "Gemini Carbon"
 	}
+	base := lower
+	for _, suffix := range []string{"-minimal", "-low", "-medium", "-high", "-xhigh", "-max"} {
+		if trimmed, ok := strings.CutSuffix(base, suffix); ok {
+			base = trimmed
+			break
+		}
+	}
+	// Bare `gemini-pro-orchestrator` is Orchestrator (Carbon) in agycli_models.go.
+	if base == "gemini-pro-orchestrator" {
+		return "Gemini Carbon"
+	}
 	return "Gemini"
 }
 
@@ -271,13 +283,21 @@ func filterWindowsByFamily(windows []llmtypes.AccountUsageWindow, family string)
 func selectAgyChatUsageLimits(model string, windows []llmtypes.AccountUsageWindow) []chatUsageLimit {
 	chosen := windows
 	if family := agyModelFamily(model); family != "" {
-		if matched := filterWindowsByFamily(windows, family); len(matched) > 0 {
+		matched := filterWindowsByFamily(windows, family)
+		fallbackUsed := false
+		if len(matched) > 0 {
 			chosen = matched
 		} else if strings.HasPrefix(family, "Gemini ") {
 			if fallback := filterWindowsByFamily(windows, "Gemini"); len(fallback) > 0 {
 				chosen = fallback
+				fallbackUsed = true
 			}
 		}
+		logOnChange(
+			fmt.Sprintf("agy_family|%s|%s|%d|%t|%d", model, family, len(matched), fallbackUsed, len(windows)),
+			"[CHAT_USAGE] event=agy_family_selected model=%s family=%q matched=%d fallback=%t total_windows=%d",
+			model, family, len(matched), fallbackUsed, len(windows),
+		)
 	}
 	var limits []chatUsageLimit
 	// Emit 5h before 7d so the collapsed header and PlanBlock match Claude/Codex/Muse order.

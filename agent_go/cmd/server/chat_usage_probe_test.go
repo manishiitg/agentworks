@@ -193,6 +193,10 @@ func TestSelectChatUsageLimitsModelAwareAndSplitWindows(t *testing.T) {
 	agyWindows := []llmtypes.AccountUsageWindow{
 		{Label: "Gemini · Weekly limit", UsedPercent: 14, ResetsAt: &t7d},
 		{Label: "Gemini · 5-hour limit", UsedPercent: 34, ResetsAt: &t5h},
+		{Label: "Gemini Carbon · Weekly limit", UsedPercent: 51, ResetsAt: &t7d},
+		{Label: "Gemini Carbon · 5-hour limit", UsedPercent: 67, ResetsAt: &t5h},
+		{Label: "Gemini Argon · Weekly limit", UsedPercent: 21, ResetsAt: &t7d},
+		{Label: "Gemini Argon · 5-hour limit", UsedPercent: 43, ResetsAt: &t5h},
 		{Label: "Claude & GPT · Weekly limit", UsedPercent: 82, ResetsAt: &t7d},
 		{Label: "Claude & GPT · 5-hour limit", UsedPercent: 91, ResetsAt: &t5h},
 	}
@@ -203,6 +207,26 @@ func TestSelectChatUsageLimitsModelAwareAndSplitWindows(t *testing.T) {
 	agyGemini := selectChatUsageLimits("agy-cli", "gemini-3-pro", agyWindows)
 	if len(agyGemini) != 2 || agyGemini[0].Label != "5h" || agyGemini[0].UsedPercent != 34 || agyGemini[1].Label != "7d" || agyGemini[1].UsedPercent != 14 {
 		t.Fatalf("agy gemini model should pick Gemini bucket, got %+v", agyGemini)
+	}
+	// Bare gemini-pro-orchestrator (and effort variants) is Orchestrator (Carbon), not plain Gemini.
+	for _, model := range []string{"gemini-pro-orchestrator", "gemini-pro-orchestrator-high"} {
+		agyCarbon := selectChatUsageLimits("agy-cli", model, agyWindows)
+		if len(agyCarbon) != 2 || agyCarbon[0].Label != "5h" || agyCarbon[0].UsedPercent != 67 || agyCarbon[1].Label != "7d" || agyCarbon[1].UsedPercent != 51 {
+			t.Fatalf("agy %s should pick Gemini Carbon bucket (67/51), got %+v", model, agyCarbon)
+		}
+	}
+	agyArgon := selectChatUsageLimits("agy-cli", "gemini-pro-orchestrator-argon", agyWindows)
+	if len(agyArgon) != 2 || agyArgon[0].Label != "5h" || agyArgon[0].UsedPercent != 43 || agyArgon[1].Label != "7d" || agyArgon[1].UsedPercent != 21 {
+		t.Fatalf("agy gemini-pro-orchestrator-argon should pick Gemini Argon bucket, got %+v", agyArgon)
+	}
+	agyNeon := selectChatUsageLimits("agy-cli", "gemini-pro-orchestrator-neon", agyWindows)
+	if len(agyNeon) != 2 || agyNeon[0].Label != "5h" || agyNeon[0].UsedPercent != 34 || agyNeon[1].Label != "7d" || agyNeon[1].UsedPercent != 14 {
+		t.Fatalf("agy gemini-pro-orchestrator-neon should pick Gemini bucket, got %+v", agyNeon)
+	}
+	// Falls back to plain Gemini when Carbon windows are absent.
+	agyCarbonFallback := selectChatUsageLimits("agy-cli", "gemini-pro-orchestrator", agyWindows[:2])
+	if len(agyCarbonFallback) != 2 || agyCarbonFallback[0].UsedPercent != 34 || agyCarbonFallback[1].UsedPercent != 14 {
+		t.Fatalf("agy gemini-pro-orchestrator fallback should pick Gemini bucket, got %+v", agyCarbonFallback)
 	}
 
 	// Claude Code: include only the matching model-scoped weekly window when model is known.
