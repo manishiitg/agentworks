@@ -95,7 +95,13 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 				http.Error(w, "Failed to authorize durable chat", http.StatusInternalServerError)
 				return
 			}
-			if (ownerID == "" && !ownConversationNotStarted(r, sessionID)) || ownerID != "" && !durableChatReadAllowed(r, sessionID, ownerID, r.URL.Query().Get("workspace_path")) && !api.crewSessionTabView(r, sessionID) {
+			workspacePath := r.URL.Query().Get("workspace_path")
+			if (ownerID == "" && !ownConversationNotStarted(r, sessionID) && !crewPeerConversationNotStarted(r, sessionID, workspacePath)) || ownerID != "" && !durableChatReadAllowed(r, sessionID, ownerID, workspacePath) && !api.crewSessionTabView(r, sessionID) {
+				reason := "not_admitted"
+				if ownerID == "" {
+					reason = "no_durable_owner"
+				}
+				log.Printf("[DURABLE_CHAT] event=stream_refused session=%s viewer=%s owner=%s reason=%s", sessionID, logUsernameForUserID(GetUserIDFromContext(r.Context())), logUsernameForUserID(ownerID), reason)
 				http.Error(w, "Session not found or access denied", http.StatusNotFound)
 				return
 			}

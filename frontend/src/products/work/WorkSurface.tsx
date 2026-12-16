@@ -1169,6 +1169,10 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         ensureCurrentWorkAgentCaches()
         const scopeKey = workAgentScopeKey(profileId, projectId)
         if (teammates) setBoundedMap(lastTeammateAgents, scopeKey, teammates)
+        const remoteConn = remoteProjectConnection(projectId)
+        if (remoteConn) {
+          for (const chat of rows) if (chat.session_id) registerRemoteSession(chat.session_id, remoteConn)
+        }
         rows.push(
           ...(teammates ?? lastTeammateAgents.get(scopeKey) ?? []),
           ...elsewhere,
@@ -1186,6 +1190,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
           const tabs = Object.values(state.chatTabs)
           const existing = tabs.find(tab => matchesWorkConversation(tab, profileId, projectId, chat.conversation_key))
           if (existing) {
+            if (chat.session_id && existing.sessionId !== chat.session_id && !existing.isStreaming) {
+              state.updateTabSessionId(existing.tabId, chat.session_id)
+            }
             const location = chat.chat_location === 'mac' ? 'mac' : undefined
             if (existing.metadata?.agentProfileChatLocation !== location) state.setTabMetadata(existing.tabId, { agentProfileChatLocation: location })
             retireWorkActivityCopies(existing.tabId)

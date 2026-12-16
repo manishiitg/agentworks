@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -22,9 +23,11 @@ func (api *StreamingAPI) authorizeDurableChatRead(r *http.Request, sessionID, wo
 		existsInActive = false
 	}
 	if existsInActive && activeSession.UserID != "" && activeSession.UserID != currentUserID && !api.crewSessionTabView(r, sessionID) {
+		log.Printf("[DURABLE_CHAT] event=read_refused session=%s viewer=%s owner=%s reason=active_not_owner", sessionID, logUsernameForUserID(currentUserID), logUsernameForUserID(activeSession.UserID))
 		return http.StatusNotFound, "Session not found or access denied"
 	}
 	if _, _, allowed := chatHistoryWorkspaceAccess(r, workspacePath); !allowed {
+		log.Printf("[DURABLE_CHAT] event=read_refused session=%s viewer=%s reason=workspace_denied", sessionID, logUsernameForUserID(currentUserID))
 		return http.StatusForbidden, "workflow access denied"
 	}
 	if existsInActive {
@@ -37,10 +40,15 @@ func (api *StreamingAPI) authorizeDurableChatRead(r *http.Request, sessionID, wo
 	if err != nil {
 		return http.StatusInternalServerError, "Failed to authorize durable chat"
 	}
-	if ownerID == "" && ownConversationNotStarted(r, sessionID) {
-		return 0, "" // the caller's own new tab before its first message: an empty chat, not a missing one
+	if ownerID == "" && (ownConversationNotStarted(r, sessionID) || crewPeerConversationNotStarted(r, sessionID, workspacePath)) {
+		return 0, "" // an authorized tab before its first message: an empty chat, not a missing one
 	}
 	if ownerID == "" || !durableChatReadAllowed(r, sessionID, ownerID, workspacePath) && !api.crewSessionTabView(r, sessionID) {
+		reason := "not_admitted"
+		if ownerID == "" {
+			reason = "no_durable_owner"
+		}
+		log.Printf("[DURABLE_CHAT] event=read_refused session=%s viewer=%s owner=%s reason=%s", sessionID, logUsernameForUserID(currentUserID), logUsernameForUserID(ownerID), reason)
 		return http.StatusNotFound, "Session not found or access denied"
 	}
 	return 0, ""
