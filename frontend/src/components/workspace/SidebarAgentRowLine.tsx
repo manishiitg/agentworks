@@ -146,7 +146,8 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
     {app && <span role="img" aria-label={`Agent of the ${app} app`} title={`Agent of the ${app} app`} className="inline-flex shrink-0 text-muted-foreground/70"><LayoutGrid aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
-    {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); worker status lives in the tooltip and header (owner, 8 Dec). */}
+    {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); view-only rows also name their owner (#8491). */}
+    {person && pairJoin === 'view' && <span className="max-w-16 shrink-0 truncate text-[10px] text-muted-foreground">{person}</span>}
     {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}

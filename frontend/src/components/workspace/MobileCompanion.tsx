@@ -1395,7 +1395,9 @@ export function MobileCompanion({
                             ? 'Offline'
                             : teammateIdentity.canPairWrite
                               ? 'Paired'
-                              : 'Online'}
+                              : teammateIdentity.projectBuilderRead
+                                ? 'View only'
+                                : 'Online'}
                       </span>
                     </>
                   ) : isMacProject ? (

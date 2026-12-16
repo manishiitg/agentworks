@@ -671,9 +671,11 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    const isPrivate = !identity.inTeam && !identity.readable
    const message = isPrivate
     ? `${owner} stopped pairing. This chat is private again.`
-    : identity.readable
-     ? `${owner} stopped pairing — teammates can still ask and read this chat.`
-     : `${owner} stopped pairing.`
+    : identity.projectBuilderRead && !identity.ask.address
+     ? `${owner} stopped pairing — you can still read this chat.`
+     : identity.readable
+      ? `${owner} stopped pairing — teammates can still ask and read this chat.`
+      : `${owner} stopped pairing.`
    setPairEnded(old => (old && old.scope === pairScope ? { scope: pairScope, message: old.message, isPrivate: old.isPrivate ?? isPrivate } : { scope: pairScope, message, isPrivate }))
   } else if (pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) {
    setPairEnded({ scope: pairScope, message: pairEnded.message, isPrivate: pairEnded.isPrivate })
@@ -693,7 +695,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = !identity.readable && (code === 'not_shared' || !identity.inTeam)
-     setPairEnded({ scope: pairScope, message: message || (isPrivate ? `${person || 'The owner'} stopped pairing. This chat is private again.` : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`), revoked: true, isPrivate })
+     setPairEnded({ scope: pairScope, message: message || (isPrivate ? `${person || 'The owner'} stopped pairing. This chat is private again.` : identity.projectBuilderRead && !identity.ask.address ? `${person || 'The owner'} stopped pairing — you can still read this chat.` : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`), revoked: true, isPrivate })
     }} />
   </>
  }
@@ -713,6 +715,21 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  // reload) stays in Ask so open answers aren't lost.
  if (!canPairWrite && identity.hidden) {
   return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`} questions={identity.questions} questionsOnly={identity.questionsOnly}/>
+ }
+ // Online project owner/co-owner view-only read (#8491): no implicit Pair, Ask, or typing.
+ if (identity.projectBuilderRead && !canPairWrite && !ask.address) {
+  return <>
+   {activePairEnded && <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+    <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+    <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
+    <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
+   </div>}
+   <div role="status" className="mx-3 my-3">
+    <ModeStrip mode="view" title={`View only · ${person || 'Teammate'}’s chat`} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>
+     You can read this chat. Typing needs Pairing from {person || 'its owner'}.
+    </ModeStrip>
+   </div>
+  </>
  }
  const offlinePairNote = canPairWrite && !pairRevokedNow && online === false
   ? `${person}'s Mac is offline. Ask about its work from the saved copy; the shared chat box comes back when ${person}'s Mac is online.`

@@ -33,6 +33,7 @@ import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useCo
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
 import { macCrewStateText } from './macCrews'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
+import { ownerShortName } from '../chat/chatTabName'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { LinkedProjectAgents, ProjectAgents } from '../../products/work/ProjectAgents'
@@ -492,10 +493,11 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     return () => { cancelled = true; window.removeEventListener(projectChatCreated, onCreated); if (timer !== undefined) window.clearInterval(timer) }
   }, [expanded, projectId, connectionId, here, reload])
   const open = (chat: AgentProfileSideChat) => {
-    // A teammate's agent: open the project and let its strip open the agent once it has read its list.
-    if (chat.can_write === false && connectionId === getRawActiveWorkspaceId()) {
+    // A teammate's agent: open the project (here or in place on its server connection) and let its strip open the exact chat.
+    if (chat.can_write === false) {
       queueTeammateAgent({ projectId, key: chat.conversation_key, owner: chat.tab_owner_id })
-      openAppProduct({ surface: 'work', id: projectId })
+      if (connectionId === getRawActiveWorkspaceId()) openAppProduct({ surface: 'work', id: projectId })
+      else openProjectInPlace(connectionId, { surface: 'work', id: projectId }, 'left_menu_chat')
       window.dispatchEvent(new Event('close-app-sidebar'))
       return
     }
@@ -508,7 +510,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
       window.dispatchEvent(new Event('close-app-sidebar'))
       return
     }
-    const agent = chat.is_default_agent || chat.can_write === false ? undefined : workConversationAgent(chat.conversation_key)
+    const agent = chat.is_default_agent ? undefined : workConversationAgent(chat.conversation_key)
     const route = { surface: 'work' as const, id: projectId, agent }
     if (existing && (chat.online_project || useProductSurfaceStore.getState().selectedWorkProjectId === projectId)) openAgentTab(existing.tabId)
     else openProjectInPlace(connectionId, route, 'left_menu_chat')
@@ -575,7 +577,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     placeLabel: chat.machine_name || chat.online_project?.machineName,
     space: chat.online_project?.space,
     ownerId: chat.can_write === false ? (chat.tab_owner_id || 'teammate') : undefined,
-    owner: chat.can_write === false ? (chat.tab_owner_name || 'Teammate') : undefined,
+    owner: chat.can_write === false ? (ownerShortName(chat.tab_owner_name || '') || 'Teammate') : undefined,
     sessionId: chat.session_id,
     session: sessions.find(item => item.session_id === chat.session_id),
     provider: chat.provider,
