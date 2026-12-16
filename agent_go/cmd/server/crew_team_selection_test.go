@@ -93,6 +93,7 @@ func TestProjectTeamSelection(t *testing.T) {
 			if len(first.View.Teams) != 1 || !first.View.Teams[0].Selected {
 				t.Fatal("missing edit selection")
 			}
+			call("owner", crewPeopleChange{Level: "team_remove", Team: id, Confirm: true}, 409)
 			stale := edit
 			stale.ReviewKey = call("owner", edit, 200).ReviewKey
 			stale.Confirm = true
