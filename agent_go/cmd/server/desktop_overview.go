@@ -5,7 +5,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -25,17 +27,21 @@ type overviewCell struct {
 }
 
 type overviewPlace struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Kind          string            `json:"kind,omitempty"`
-	MachineID     string            `json:"machine_id,omitempty"`
-	Transport     string            `json:"transport,omitempty"`
-	RelayServerID string            `json:"relay_server_id,omitempty"`
-	Target        string            `json:"target,omitempty"`
-	SignedInAs    string            `json:"signed_in_as,omitempty"`
-	AccentColor   string            `json:"accent_color,omitempty"`
-	Reachable     bool              `json:"reachable"`
-	Sandbox       *sshSandboxStatus `json:"sandbox,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind,omitempty"`
+	MachineID     string `json:"machine_id,omitempty"`
+	Transport     string `json:"transport,omitempty"`
+	RelayServerID string `json:"relay_server_id,omitempty"`
+	Target        string `json:"target,omitempty"`
+	SignedInAs    string `json:"signed_in_as,omitempty"`
+	AccentColor   string `json:"accent_color,omitempty"`
+	// Reachable is true when the server answered at all (any HTTP status). Status says what the card shows:
+	// connected, sign_in (the server refused this Mac's sign-in), status_unavailable (the server answers but its
+	// AI account list did not load) or unreachable (no answer).
+	Reachable bool              `json:"reachable"`
+	Status    string            `json:"status"`
+	Sandbox   *sshSandboxStatus `json:"sandbox,omitempty"`
 }
 
 // GET /api/desktop-connections/overview?providers=a,b -> {"places": [...], "cells": {"<program>": {"<place>": cell}}}
@@ -100,13 +106,15 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 		wg.Add(1)
 		go func(c desktopConnection, index int) {
 			defer wg.Done()
-			own, status, err := remoteAccountViews(ctx, owner, c)
-			reachable := err == nil && status == http.StatusOK
+			own, code, err := remoteAccountViews(ctx, owner, c)
+			status, reason := overviewServerStatus(owner, c, code, err)
+			logOnChange("desktop_overview|"+owner+"|"+c.ID, "[DESKTOP_OVERVIEW] event=server_status owner=%s connection=%s kind=%s status=%s http=%d reason=%s", owner, c.ID, firstNonEmptyTrimmed(c.Kind, "server"), status, code, reason)
 			mu.Lock()
 			defer mu.Unlock()
-			places[index].Reachable = reachable
+			places[index].Status = status
+			places[index].Reachable = status != overviewUnreachable
 			for _, provider := range providers {
-				cells[provider][c.ID] = overviewCellForPlace(c, provider, own, records, owner, reachable)
+				cells[provider][c.ID] = overviewCellForPlace(c, provider, own, records, owner, status)
 			}
 		}(c, index)
 	}
@@ -114,7 +122,52 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 	desktopJSON(w, map[string]any{"places": places, "cells": cells})
 }
 
-func overviewCellForPlace(c desktopConnection, provider string, own []providerAccountView, records []storedProviderConnection, owner string, reachable bool) overviewCell {
+const (
+	overviewConnected         = "connected"
+	overviewSignIn            = "sign_in"
+	overviewStatusUnavailable = "status_unavailable"
+	overviewUnreachable       = "unreachable"
+)
+
+// overviewServerStatus tells apart a server that does not answer from one that refuses this Mac's sign-in and one
+// that answers but could not list AI accounts. Before, all three showed "Cannot reach" (a fresh Mac saw its projects
+// from a server the Servers page called unreachable). When the account list fails without an HTTP answer (timeout,
+// connection error), a short health check decides whether the server itself is up.
+func overviewServerStatus(owner string, c desktopConnection, code int, err error) (status, reason string) {
+	switch {
+	case err == nil && code == http.StatusOK:
+		return overviewConnected, "ok"
+	case err == nil && (code == http.StatusUnauthorized || code == http.StatusForbidden):
+		return overviewSignIn, "accounts_http_refused"
+	case err == nil:
+		return overviewStatusUnavailable, "accounts_http_error"
+	}
+	reason = "accounts_request_failed"
+	if errors.Is(err, context.DeadlineExceeded) {
+		reason = "accounts_timeout"
+	} else if errors.Is(err, errSSHConnectionNotReady) {
+		return overviewUnreachable, "ssh_not_ready"
+	}
+	probeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, c.Server+"/api/health", nil)
+	if reqErr != nil {
+		return overviewUnreachable, reason
+	}
+	resp, probeErr := desktopServerDo(desktopHTTPClient(), owner, c, req)
+	if probeErr != nil {
+		log.Printf("[DESKTOP_OVERVIEW] event=health_probe owner=%s connection=%s result=failed err=%q", owner, c.ID, oneLine(probeErr.Error(), 160))
+		return overviewUnreachable, reason + "+health_failed"
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return overviewStatusUnavailable, reason + "+health_ok"
+	}
+	return overviewUnreachable, reason + "+health_http_error"
+}
+
+// overviewCellForPlace decides one program's box on one server; status is the server's overviewServerStatus.
+func overviewCellForPlace(c desktopConnection, provider string, own []providerAccountView, records []storedProviderConnection, owner string, status string) overviewCell {
 	company := false
 	for _, record := range records {
 		if record.OwnerUserID == owner && record.ViaConnection == c.ID && record.Provider == provider {
@@ -156,8 +209,12 @@ func overviewCellForPlace(c desktopConnection, provider string, own []providerAc
 	}
 	cell := overviewCell{State: "absent", Detail: "Not on " + c.Name}
 	switch {
-	case !reachable && !company:
+	case status == overviewUnreachable && !company:
 		cell = overviewCell{State: "absent", Detail: "Cannot reach " + c.Name}
+	case status == overviewSignIn && !company:
+		cell = overviewCell{State: "absent", Detail: "Sign in to " + c.Name + " again"}
+	case status == overviewStatusUnavailable && !company:
+		cell = overviewCell{State: "absent", Detail: "Account status unavailable on " + c.Name}
 	case company && mineReady:
 		cell = overviewCell{State: "ready", Use: "Company + yours", Detail: "Uses the company account"}
 	case company:

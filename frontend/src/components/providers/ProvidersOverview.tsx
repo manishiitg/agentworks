@@ -21,7 +21,10 @@ type OverviewPlace = {
   target?: string
   signed_in_as?: string
   accent_color?: string
+  /** The server answered at all (any status). */
   reachable: boolean
+  /** What the card says, decided by the backend (desktop_overview.go overviewServerStatus). */
+  status?: 'connected' | 'sign_in' | 'status_unavailable' | 'unreachable'
   sandbox?: SSHSandboxStatus
 }
 type Overview = { places: OverviewPlace[]; cells: Record<string, Record<string, OverviewCell>> }
@@ -44,13 +47,13 @@ function useOverview(providers: ProviderManifestEntry[]) {
     window.addEventListener('provider-connections-changed', load)
     return () => window.removeEventListener('provider-connections-changed', load)
   }, [ids])
-  return { overview, error, loading }
+  return { overview, error, loading, reload: load }
 }
 
 /** The connected servers, one card each: who you are there and the AI accounts that are on there for you. Servers
  *  are connected and disconnected right here. */
 export function ServersOverview({ providers }: { providers: ProviderManifestEntry[] }) {
-  const { overview, error, loading } = useOverview(providers)
+  const { overview, error, loading, reload } = useOverview(providers)
   const servers = (overview?.places ?? []).filter(place => place.id !== 'local')
   const name = (id: string) => codingProviderName(providers.find(provider => provider.id === id) ?? { id, display_name: id } as ProviderManifestEntry)
   const [actionError, setActionError] = useState('')
@@ -140,9 +143,18 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                   <p className="text-xs text-muted-foreground">
                     {isRestarting
                       ? <span className="text-primary">● Restarting service…</span>
-                      : server.reachable
+                      : server.status === 'connected'
                         ? <span className="text-emerald-600 dark:text-emerald-400">● Connected</span>
-                        : <span className="text-amber-600 dark:text-amber-400">● {isSSH ? 'Offline' : 'Cannot reach'}</span>}
+                        : server.status === 'sign_in'
+                          ? <span className="text-amber-600 dark:text-amber-400">● Signed out: use Connect a server below to sign in again</span>
+                          : server.status === 'status_unavailable'
+                            ? <span className="text-amber-600 dark:text-amber-400">● Connected, AI account status unavailable</span>
+                            : <span className="text-amber-600 dark:text-amber-400">● {isSSH ? 'Offline' : 'Cannot reach'}</span>}
+                    {!isRestarting && server.status !== 'connected' && (
+                      <button type="button" disabled={loading} onClick={reload} className="ml-1.5 font-medium text-primary hover:underline disabled:opacity-50">
+                        {loading ? 'Checking…' : 'Check again'}
+                      </button>
+                    )}
                     {isSSH ? (
                       <>
                         {server.target && <> · {server.target}</>}
