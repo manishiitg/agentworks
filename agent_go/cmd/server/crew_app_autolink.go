@@ -89,7 +89,8 @@ var (
 	appAutoLinkApps func(ctx context.Context, root string) ([]string, error)
 )
 
-// listProjectApps: the IDs of the project's apps.
+// listProjectApps: the IDs of the project's apps. Artifacts (mockups, reports) are pages, not apps: the left menu
+// never groups them, so they are not matched (first live run: 227 pages, 3 apps).
 func listProjectApps(ctx context.Context, root string) ([]string, error) {
 	list, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
 	if err != nil {
@@ -97,7 +98,9 @@ func listProjectApps(ctx context.Context, root string) ([]string, error) {
 	}
 	ids := make([]string, 0, len(list.Dashboards))
 	for _, d := range list.Dashboards {
-		ids = append(ids, d.ID)
+		if !d.Artifact {
+			ids = append(ids, d.ID)
+		}
 	}
 	return ids, nil
 }
@@ -238,8 +241,7 @@ func autoLinkApps(ctx context.Context, owner, project, root string, unlinked map
 	for _, id := range ids {
 		l := links[id]
 		if l == nil || len(l.Workflows)+len(l.Agents)+len(l.Tables) == 0 {
-			logOnChange("app_auto_link_none:"+project+":"+id, "[APP_GROUPS] event=auto_linked project=%s app=%s saved=false reason=no_match", project, id)
-			continue
+			continue // counted in the run's line (unlinked - linked)
 		}
 		if appLinksSaved(unlinked[id]) {
 			continue // the person (or an agent) saved links meanwhile; saved links are never overwritten
