@@ -86,12 +86,12 @@ var (
 	appAutoLinkStarted sync.Map              // project root -> true once a run was queued since the server started
 	appAutoLinkDelay   = 2 * time.Second
 	// appAutoLinkApps replaces listProjectApps in a test.
-	appAutoLinkApps func(ctx context.Context, root string) ([]string, error)
+	appAutoLinkApps func(ctx context.Context, project, root string) ([]string, error)
 )
 
 // listProjectApps: the IDs of the project's apps. Artifacts (mockups, reports) are pages, not apps: the left menu
 // never groups them, so they are not matched (first live run: 227 pages, 3 apps).
-func listProjectApps(ctx context.Context, root string) ([]string, error) {
+func listProjectApps(ctx context.Context, project, root string) ([]string, error) {
 	list, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
 	if err != nil {
 		return nil, err
@@ -100,6 +100,13 @@ func listProjectApps(ctx context.Context, root string) ([]string, error) {
 	for _, d := range list.Dashboards {
 		if !d.Artifact {
 			ids = append(ids, d.ID)
+			continue
+		}
+		// One-off cleanup (#8525): before Artifacts were skipped, a run could save links on one. People cannot link an
+		// Artifact (link_app and save_links refuse it), so any links on one are the auto-linker's: drop them. Remove
+		// this once every install has run it.
+		if _, file, e := readAppLinks(project, d.ID); e == nil && file != "" && appLinksSaved(file) && os.Remove(file) == nil {
+			log.Printf("[APP_GROUPS] event=artifact_links_removed project=%s app=%s reason=auto_linked_artifact", project, d.ID)
 		}
 	}
 	return ids, nil
@@ -160,7 +167,7 @@ func autoLinkProjectApps(ctx context.Context, root, cause string) {
 	if appAutoLinkApps != nil {
 		listApps = appAutoLinkApps
 	}
-	ids, err := listApps(ctx, root)
+	ids, err := listApps(ctx, project, root)
 	if err != nil {
 		log.Printf("[APP_GROUPS] event=auto_link_run project=%s cause=%s saved=false reason=apps_unreadable", project, cause)
 		return

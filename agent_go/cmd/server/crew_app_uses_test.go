@@ -127,7 +127,7 @@ func TestNewWorkflowLinksItsAppAtSaveTime(t *testing.T) {
 	}
 	delay, list := appAutoLinkDelay, appAutoLinkApps
 	appAutoLinkDelay = 0
-	appAutoLinkApps = func(context.Context, string) ([]string, error) { return []string{"orders", "pricing"}, nil }
+	appAutoLinkApps = func(context.Context, string, string) ([]string, error) { return []string{"orders", "pricing"}, nil }
 	t.Cleanup(func() { appAutoLinkDelay, appAutoLinkApps = delay, list })
 	_, pricingFile, err := readAppLinks(crew.CrewID, "pricing")
 	if err != nil {
