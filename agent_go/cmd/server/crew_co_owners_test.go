@@ -607,8 +607,12 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if w := projectRequest("owner", "GET", "?tab=helper"); w.Code != 403 {
 		t.Fatalf("Private chat visible: %d", w.Code)
 	}
-	// The co-owner's new agent is Team: no switch, no review, no move to the owner.
+	// The co-owner's new agent starts Private (#8197); once they pair it with the Whole Team it stays under them, with
+	// no review and no move to the owner.
 	crewServerRegisterNewAgent(otherCtx, "team", "other", otherChat.ConversationKey, "Helper")
+	if err := share(otherCtx, "other", otherChat.ConversationKey, crewTeamAudienceWholeTeam); err != nil {
+		t.Fatal(err)
+	}
 	// Its maker already has it in their own agent list; everyone else gets a row for it.
 	for _, person := range []string{"owner", "other"} {
 		w := projectRequest(person, "GET", "")
