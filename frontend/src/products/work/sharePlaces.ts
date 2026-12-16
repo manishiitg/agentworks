@@ -90,16 +90,17 @@ export function buildShareDestinations(places: CrewSharePlace[]): ShareDestinati
 }
 
 /**
- * Honest count of enabled top-level destinations (#8529):
+ * Honest count of enabled top-level active destinations (#8529, #8557):
  * Team counts once if shared; Google Apps counts at most once even if multiple Google services are enabled;
- * each non-Google place counts once if enabled. Never includes unconfirmed pending setup.
+ * each non-Google watch counts once if enabled. Excludes MCP (address-ready only, not an active watch) and
+ * never includes unconfirmed pending setup.
  */
 export function countEnabledSharePlaces(sharedWithTeam: boolean, places: CrewSharePlace[]): number {
   let count = sharedWithTeam ? 1 : 0
   let googleOn = false
   const seen = new Set<string>()
   for (const place of places) {
-    if (!place?.id?.trim() || place.id === 'team' || !place.enabled) continue
+    if (!place?.id?.trim() || place.id === 'team' || place.id === 'mcp' || !place.enabled) continue
     if (isGooglePlaceId(place.id)) {
       googleOn = true
     } else if (!seen.has(place.id)) {

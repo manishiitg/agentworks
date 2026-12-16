@@ -220,14 +220,21 @@ export function SharePlacesPanel({
                       : `${dest.services.length} ${dest.services.length === 1 ? 'service' : 'services'}`
               } else {
                 const place = dest.place
-                isOn = place.enabled
-                subLabel = isOn
-                  ? 'On'
-                  : !place.action.trim()
-                    ? 'Not connected'
-                    : place.id !== 'mcp' && pending[place.id] === 'setup'
-                      ? 'Setup pending'
+                const isMcp = place.id === 'mcp'
+                isOn = !isMcp && place.enabled
+                subLabel = isMcp
+                  ? place.enabled
+                    ? 'Address ready'
+                    : !place.action.trim()
+                      ? 'Not connected'
                       : 'Off'
+                  : isOn
+                    ? 'On'
+                    : !place.action.trim()
+                      ? 'Not connected'
+                      : pending[place.id] === 'setup'
+                        ? 'Setup pending'
+                        : 'Off'
               }
               return (
                 <button
@@ -268,7 +275,13 @@ export function SharePlacesPanel({
                   <PlaceIcon id={inGoogle ? 'google' : activePlace.id} className="h-4 w-4 shrink-0 text-foreground" />
                   <h3 className="truncate text-sm font-semibold text-foreground">{inGoogle ? 'Google Apps' : activePlace.title}</h3>
                 </div>
-                {activePlace.enabled ? (
+                {activePlace.id === 'mcp' ? (
+                  activePlace.enabled ? (
+                    <span className="shrink-0 text-[11px] font-medium text-muted-foreground">Address ready</span>
+                  ) : (
+                    <span className="shrink-0 text-[11px] text-muted-foreground">Off</span>
+                  )
+                ) : activePlace.enabled ? (
                   <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                     <StatusDot />
                     {inGoogle ? `${shortGoogleLabel(activePlace)} on` : 'On'}
@@ -330,7 +343,7 @@ export function SharePlacesPanel({
                 </div>
               ) : (
                 <div className="mt-3">
-                  <div className={`flex items-center gap-1.5 text-xs font-semibold ${activePlace.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary'}`}>
+                  <div className={`flex items-center gap-1.5 text-xs font-semibold ${activePlace.enabled && activePlace.id !== 'mcp' ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary'}`}>
                     <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                     <span>{editing ? 'Change the instruction' : activePlace.id === 'mcp' ? 'Connect AI tools' : activePlace.enabled ? 'Suggested change' : `Suggested by ${agentName || 'this agent'}`}</span>
                   </div>
