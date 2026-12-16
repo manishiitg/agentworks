@@ -430,12 +430,14 @@ const claudeAILinkKeychainName = configDir => configDir
   ? `Claude Code-credentials-${require('node:crypto').createHash('sha256').update(configDir).digest('hex').slice(0, 8)}`
   : 'Claude Code-credentials';
 // The chat's own claude.ai login: its CLAUDE_CONFIG_DIR credentials file, else the macOS Keychain item Claude Code
-// keeps. Only the access token is used; it goes to the helper on stdin and nowhere else.
-function readClaudeAILoginToken(env, { readFile = require('node:fs').readFileSync, execFile = require('node:child_process').execFile } = {}) {
+// keeps. On a Linux server Claude Code keeps the default login in ~/.claude/.credentials.json (owner, 16 Dec: the link
+// runs on online servers too). Only the access token is used; it goes to the helper on stdin and nowhere else.
+function readClaudeAILoginToken(env, { readFile = require('node:fs').readFileSync, execFile = require('node:child_process').execFile, platform = process.platform } = {}) {
   const parse = raw => { try { return JSON.parse(raw)?.claudeAiOauth?.accessToken || ''; } catch { return ''; } };
+  const fromFile = dir => { try { return parse(readFile(join(dir, '.credentials.json'), 'utf8')); } catch { return ''; } };
   const configDir = env.CLAUDE_CONFIG_DIR || '';
-  if (configDir) { try { const token = parse(readFile(join(configDir, '.credentials.json'), 'utf8')); if (token) return Promise.resolve(token); } catch {} }
-  if (process.platform !== 'darwin') return Promise.resolve('');
+  if (configDir) { const token = fromFile(configDir); if (token) return Promise.resolve(token); }
+  if (platform !== 'darwin') return Promise.resolve(configDir ? '' : fromFile(join(env.HOME || require('node:os').homedir(), '.claude')));
   return new Promise(done => execFile('security', ['find-generic-password', '-s', claudeAILinkKeychainName(configDir), '-w'],
     { timeout: 5000, encoding: 'utf8' }, (error, stdout) => done(error ? '' : parse(stdout))));
 }

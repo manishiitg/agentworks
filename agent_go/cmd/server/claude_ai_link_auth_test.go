@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-// Protects the #8241 access boundary: claude.ai link and session discovery are
-// allowed only on a person's own Mac claude.ai subscription login — never on
-// shared company accounts, company proxies, API keys, server logins, or
-// another person's shared account.
+// Protects the #8241 access boundary: claude.ai link and session discovery need a
+// claude.ai subscription login, never a company proxy, API key or model-proxy
+// server login. On a Mac only the person's own login; on an online server (with
+// claude_ai_link_server on) also the company login and logins shared with them.
 func TestClaudeAILinkEligibilityAccessRules(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
@@ -24,6 +24,7 @@ func TestClaudeAILinkEligibilityAccessRules(t *testing.T) {
 		view      providerAccountView
 		localHost bool
 		multiUser bool
+		serverOK  bool
 		wantOK    bool
 		wantWhy   string
 	}{
@@ -76,6 +77,30 @@ func TestClaudeAILinkEligibilityAccessRules(t *testing.T) {
 			wantOK: false, wantWhy: "server_host",
 		},
 		{
+			name:      "online server company Claude login links when the server flag is on",
+			view:      providerAccountView{ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global", AuthMethod: "server"}, Kind: "installed", Relation: "server", Configured: &yes},
+			localHost: false, multiUser: true, serverOK: true,
+			wantOK: true, wantWhy: "",
+		},
+		{
+			name:      "online server personal cli_login links when the server flag is on",
+			view:      providerAccountView{ProviderConnection: ProviderConnection{ID: "acct-personal", Provider: "claude-code", Scope: "user", AuthMethod: "cli_login"}, Kind: "user", Relation: "own", Configured: &yes},
+			localHost: false, multiUser: true, serverOK: true,
+			wantOK: true, wantWhy: "",
+		},
+		{
+			name:      "online server login shared with the person links when the server flag is on",
+			view:      providerAccountView{ProviderConnection: ProviderConnection{ID: "acct-shared", Provider: "claude-code", Scope: "user", AuthMethod: "cli_login"}, Kind: "user", Relation: "shared_with_you", Configured: &yes},
+			localHost: false, multiUser: true, serverOK: true,
+			wantOK: true, wantWhy: "",
+		},
+		{
+			name:      "online server still refuses a company proxy",
+			view:      providerAccountView{ProviderConnection: ProviderConnection{ID: "acct-proxy", Provider: "claude-code", Scope: "user", AuthMethod: "cli_login", ViaConnection: "conn-1"}, Kind: "user", Relation: "own", Configured: &yes},
+			localHost: false, multiUser: true, serverOK: true,
+			wantOK: false, wantWhy: "proxy",
+		},
+		{
 			name:      "signed-out local Claude account is refused as not_signed_in",
 			view:      providerAccountView{ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global", AuthMethod: "server"}, Kind: "installed", Relation: "server", Configured: &no},
 			localHost: true, multiUser: false,
@@ -91,7 +116,7 @@ func TestClaudeAILinkEligibilityAccessRules(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotOK, gotWhy := claudeAILinkEligibility(tc.view, tc.localHost, tc.multiUser)
+			gotOK, gotWhy := claudeAILinkEligibility(tc.view, claudeAILinkHost{localHost: tc.localHost, multiUser: tc.multiUser, serverOK: tc.serverOK})
 			if gotOK != tc.wantOK || gotWhy != tc.wantWhy {
 				t.Fatalf("claudeAILinkEligibility() = (%t, %q), want (%t, %q)", gotOK, gotWhy, tc.wantOK, tc.wantWhy)
 			}

@@ -22,19 +22,19 @@ const CHANGED_EVENT = 'agentworks:claude-ai-link-changed'
 
 /** Small phone (remote control) icon on the chat input bar while Show on claude.ai is on (owner, 16 Dec): green when live, amber until the
  * next message. Clicking it opens the chat on claude.ai once live; turning it on or off stays in the model menu. */
-export function ClaudeAILinkDot({ sessionId, accountId }: { sessionId: string; accountId?: string }) {
+export function ClaudeAILinkDot({ sessionId, accountId, connection }: { sessionId: string; accountId?: string; connection?: string }) {
   const [status, setStatus] = useState<ClaudeAILinkStatus | null>(null)
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const params = new URLSearchParams({ session_id: sessionId })
     if (accountId) params.set('account_id', accountId)
     try {
-      const { data } = await api.get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: 'local', signal })
+      const { data } = await api.get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: connection || 'local', signal })
       if (!signal?.aborted) setStatus(data)
     } catch {
       if (!signal?.aborted) setStatus(null)
     }
-  }, [sessionId, accountId])
+  }, [sessionId, accountId, connection])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -65,10 +65,11 @@ export function ClaudeAILinkDot({ sessionId, accountId }: { sessionId: string; a
   )
 }
 
-/** "Show on claude.ai" (#8241) rows inside the model menu, for eligible personal Mac Claude chats (owner, 15 Dec:
+/** "Show on claude.ai" (#8241) rows inside the model menu, for eligible Claude chats on this Mac or an online server
+ * (connection: the server the chat runs on; owner, 16 Dec) (owner, 15 Dec:
  * moved off the chat input bar into the menu). Off by default: one click turns it on; when on, a dot shows the live
  * connection (green when attached, amber until the next message) with Open on claude.ai and Turn off. */
-export function ClaudeAILinkMenuItems({ sessionId, accountId, separator }: { sessionId: string; accountId?: string; separator?: ReactNode }) {
+export function ClaudeAILinkMenuItems({ sessionId, accountId, connection, separator }: { sessionId: string; accountId?: string; connection?: string; separator?: ReactNode }) {
   const [status, setStatus] = useState<ClaudeAILinkStatus | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -77,12 +78,12 @@ export function ClaudeAILinkMenuItems({ sessionId, accountId, separator }: { ses
     const params = new URLSearchParams({ session_id: sessionId })
     if (accountId) params.set('account_id', accountId)
     try {
-      const { data } = await api.get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: 'local', signal })
+      const { data } = await api.get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: connection || 'local', signal })
       if (!signal?.aborted) setStatus(data)
     } catch {
       if (!signal?.aborted) setStatus(null)
     }
-  }, [sessionId, accountId])
+  }, [sessionId, accountId, connection])
 
   // The rows mount when the menu opens, so this reads the live status each time.
   useEffect(() => {
@@ -101,7 +102,7 @@ export function ClaudeAILinkMenuItems({ sessionId, accountId, separator }: { ses
       const { data } = await api.post<ClaudeAILinkStatus>(
         PATH,
         { session_id: sessionId, enabled: next, account_id: accountId || '' },
-        { connection: 'local' },
+        { connection: connection || 'local' },
       )
       setStatus(data)
       window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: sessionId }))

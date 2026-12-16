@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // claudeAILinkPlatformHeader is the truthful client platform header verified
@@ -44,13 +46,28 @@ type claudeAILinkAuth struct {
 	PlatformHeader string
 }
 
-// claudeAILinkEligibility decides whether a Claude account view may use the
-// claude.ai link (bridge.mjs) and session discovery (/v1/code/sessions,
-// /browser). Owner policy (2026-12-15, #8241): personal claude.ai subscription
-// logins on the person's own Mac only — never shared org accounts
-// (global:claude-code on a multi-user server), company proxies, API keys, or
-// server-hosted logins.
-func claudeAILinkEligibility(v providerAccountView, localHost, multiUser bool) (bool, string) {
+// claudeAILinkHost is where this AgentWorks runs, as the claude.ai link rules read it.
+type claudeAILinkHost struct {
+	localHost bool // run on the person's own Mac
+	multiUser bool // a server several people use
+	serverOK  bool // claude_ai_link_server: the link may run on a server (owner, 16 Dec 2026)
+}
+
+func currentClaudeAILinkHost() claudeAILinkHost {
+	return claudeAILinkHost{localHost: IsLocalMode(), multiUser: IsMultiUserMode(), serverOK: featureflags.On(claudeAILinkServerFlag)}
+}
+
+func (h claudeAILinkHost) onServer() bool { return h.multiUser || !h.localHost }
+
+// allowed: the link may run on this host at all (a Mac always; a server only with claude_ai_link_server on).
+func (h claudeAILinkHost) allowed() bool { return !h.onServer() || h.serverOK }
+
+// claudeAILinkEligibility decides whether a Claude account view may use the claude.ai link (bridge.mjs) and session
+// discovery (/v1/code/sessions, /browser). It needs a claude.ai subscription login: never a company proxy, an API key,
+// a setup token or a model-proxy server login. On a Mac only the person's own login (owner, 15 Dec, #8241). On a
+// server with claude_ai_link_server on, also the server's company Claude login and logins shared with the person
+// (owner, 16 Dec 2026 21:09 IST: "Yes, both").
+func claudeAILinkEligibility(v providerAccountView, host claudeAILinkHost) (bool, string) {
 	if v.Provider != "claude-code" {
 		return false, "not_claude"
 	}
@@ -64,10 +81,10 @@ func claudeAILinkEligibility(v providerAccountView, localHost, multiUser bool) (
 		return false, "api_key"
 	}
 	if v.Relation == "server" {
-		if multiUser {
-			return false, "shared_org"
-		}
-		if !localHost {
+		if !host.allowed() {
+			if host.multiUser {
+				return false, "shared_org"
+			}
 			return false, "server_host"
 		}
 		if v.Kind == "admin" {
@@ -77,10 +94,13 @@ func claudeAILinkEligibility(v providerAccountView, localHost, multiUser bool) (
 			return false, "api_key"
 		}
 	} else {
-		if v.Relation != "own" {
+		if v.Relation != "own" && !host.onServer() {
 			return false, "not_owner"
 		}
-		if multiUser || !localHost {
+		if !host.allowed() {
+			if v.Relation != "own" {
+				return false, "not_owner"
+			}
 			return false, "server_host"
 		}
 		if v.AuthMethod != "cli_login" {
@@ -96,14 +116,13 @@ func claudeAILinkEligibility(v providerAccountView, localHost, multiUser bool) (
 // fillProviderAccountClaudeAILink stamps backend-decided claude.ai link
 // eligibility onto Claude account views and logs state changes or refusals.
 func fillProviderAccountClaudeAILink(views []providerAccountView) {
-	localHost := IsLocalMode()
-	multiUser := IsMultiUserMode()
+	host := currentClaudeAILinkHost()
 	for i := range views {
 		v := &views[i]
 		if v.Provider != "claude-code" {
 			continue
 		}
-		eligible, reason := claudeAILinkEligibility(*v, localHost, multiUser)
+		eligible, reason := claudeAILinkEligibility(*v, host)
 		v.ClaudeAILinkEligible = eligible
 		v.ClaudeAILinkReason = reason
 		stateKey := fmt.Sprintf("claude_ai_link_elig|%s|%t|%s", v.ID, eligible, reason)
@@ -173,14 +192,13 @@ func (api *StreamingAPI) resolveClaudeAILinkAuth(ctx context.Context, userID, ac
 		return claudeAILinkAuth{}, errors.New(msg)
 	}
 
-	localHost := IsLocalMode()
-	multiUser := IsMultiUserMode()
+	host := currentClaudeAILinkHost()
 
 	if accountID == "global:claude-code" {
-		if multiUser {
-			return refuse("shared_org", "claude.ai link requires your own claude.ai login, not a shared company account")
-		}
-		if !localHost {
+		if !host.allowed() {
+			if host.multiUser {
+				return refuse("shared_org", "claude.ai link requires your own claude.ai login, not a shared company account")
+			}
 			return refuse("server_host", "claude.ai link runs only on your own Mac")
 		}
 		stored, _ := LoadProviderKeys(ctx)
@@ -232,20 +250,13 @@ func (api *StreamingAPI) resolveClaudeAILinkAuth(ctx context.Context, userID, ac
 		ProviderConnection: match.ProviderConnection,
 		Kind:               "user",
 		Relation:           relation,
-	}, localHost, multiUser)
+	}, host)
 	if !eligible {
-		return refuse(reason, "claude.ai link requires your own claude.ai subscription login on this Mac")
+		return refuse(reason, "claude.ai link requires a claude.ai subscription login")
 	}
-	keys, err := providerConnectionRuntimeKeys(*match)
+	configDir, err := claudeAILinkConfigDir(*match)
 	if err != nil {
 		return refuse("runtime_keys_error", "cannot read Claude account environment")
-	}
-	configDir := ""
-	if keys != nil {
-		configDir = strings.TrimSpace(keys.RuntimeEnvironment["CLAUDE_CONFIG_DIR"])
-		if configDir == "" && strings.TrimSpace(keys.RuntimeEnvironment["HOME"]) != "" {
-			configDir = filepath.Join(keys.RuntimeEnvironment["HOME"], ".claude")
-		}
 	}
 	// Never fall back to the default Mac keychain for an isolated personal account.
 	token, err := readClaudeOAuthTokenFromFile(configDir)
@@ -253,6 +264,22 @@ func (api *StreamingAPI) resolveClaudeAILinkAuth(ctx context.Context, userID, ac
 		return refuse("no_token", "sign in with your claude.ai subscription on this account to use claude.ai link")
 	}
 	return claudeAILinkAuth{AccountID: accountID, AccessToken: token, Source: "credentials_file", PlatformHeader: claudeAILinkPlatformHeader}, nil
+}
+
+// claudeAILinkConfigDir is the Claude config folder of a saved account (its own private login), where its claude.ai
+// login file lives.
+func claudeAILinkConfigDir(record storedProviderConnection) (string, error) {
+	keys, err := providerConnectionRuntimeKeys(record)
+	if err != nil || keys == nil {
+		return "", err
+	}
+	if dir := strings.TrimSpace(keys.RuntimeEnvironment["CLAUDE_CONFIG_DIR"]); dir != "" {
+		return dir, nil
+	}
+	if home := strings.TrimSpace(keys.RuntimeEnvironment["HOME"]); home != "" {
+		return filepath.Join(home, ".claude"), nil
+	}
+	return "", nil
 }
 
 // validateClaudeAILinkAPIPath restricts the personal claude.ai OAuth token to
@@ -270,9 +297,8 @@ func validateClaudeAILinkAPIPath(apiPath string) error {
 // listClaudeAILinkAccounts returns all eligible personal Mac Claude account IDs
 // for userID without returning credentials. Returns an empty slice on servers.
 func (api *StreamingAPI) listClaudeAILinkAccounts(ctx context.Context, userID string) ([]string, error) {
-	localHost := IsLocalMode()
-	multiUser := IsMultiUserMode()
-	if !localHost || multiUser {
+	host := currentClaudeAILinkHost()
+	if host.onServer() {
 		return nil, nil
 	}
 	var out []string
@@ -282,7 +308,7 @@ func (api *StreamingAPI) listClaudeAILinkAccounts(ctx context.Context, userID st
 		ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global", AuthMethod: "server"},
 		Kind:               kind,
 		Relation:           "server",
-	}, localHost, multiUser); ok {
+	}, host); ok {
 		out = append(out, "global:claude-code")
 	}
 	providerConnectionsMu.Lock()
@@ -299,7 +325,7 @@ func (api *StreamingAPI) listClaudeAILinkAccounts(ctx context.Context, userID st
 			ProviderConnection: rec.ProviderConnection,
 			Kind:               "user",
 			Relation:           "own",
-		}, localHost, multiUser); ok {
+		}, host); ok {
 			out = append(out, rec.ID)
 		}
 	}

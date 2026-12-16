@@ -1237,8 +1237,8 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
       : <SharedTokenUsageItems accountProvider={sharedAccountProvider(connectionId
         || (meta?.agentProfileChatProvider === selectedOption.provider ? meta?.agentProfileChatConnectionID : undefined), selectedOption.provider)} />}
     <ComposerDisplayMenu busy={busy} />
-    {sessionId && !sshMachine && !companyServer && !serverConnection && selectedOption.provider === 'claude-code' && (
-      <ClaudeAILinkMenuItems sessionId={sessionId} accountId={currentAccountId} separator={separator} />
+    {sessionId && !sshMachine && !companyServer && selectedOption.provider === 'claude-code' && (
+      <ClaudeAILinkMenuItems sessionId={sessionId} accountId={currentAccountId} connection={serverConnection} separator={separator} />
     )}
     {separator}
     {actions && <ComposerActionItems {...actions} commands={undefined} sendOptions={actions.sendOptions ? { ...actions.sendOptions, onOpenCommands: undefined } : undefined} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}
@@ -1247,8 +1247,8 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
       ? <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
       : <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>}
     </div>}
-  </Chip>{effortChip}{sessionId && !sshMachine && !companyServer && !serverConnection && selectedOption.provider === 'claude-code' && (
-    <ClaudeAILinkDot sessionId={sessionId} accountId={currentAccountId} />
+  </Chip>{effortChip}{sessionId && !sshMachine && !companyServer && selectedOption.provider === 'claude-code' && (
+    <ClaudeAILinkDot sessionId={sessionId} accountId={currentAccountId} connection={serverConnection} />
   )}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
     <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label} after this reply`}</span>
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
