@@ -1,3 +1,5 @@
+import { CoOwnerWelcome } from '../../products/work/CoOwnerWelcome'
+import type { WorkSession } from '../../products/work/workSessions'
 import { hasTeamPanel } from '../../products/work/teamPanelKind'
 import { isOnlineProjectBuilderRead } from '../../products/work/teamRoster'
 import { useHeaderTeam } from '../../products/work/useHeaderTeam'
@@ -66,9 +68,10 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 }
 
 /** One tab-management view; each product supplies its existing server operations. */
-export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringTabs = false, canonicalTabId, projectName, allowSideChats, opening, surface,
+export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = true, restoringTabs = false, canonicalTabId, projectName, allowSideChats, opening, surface,
   onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
+  welcomeProject?: WorkSession
   tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; restoringTabs?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
   /** A project with no chats shows its start page; its header needs no New agent (#4439). */
@@ -318,6 +321,10 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   const projectConnection = remoteProjectConnection(placeProject)
   const projectSSH = useConnectedWorkStore(state => !!projectConnection && state.connections.some(item => item.id === projectConnection && item.kind === 'ssh'))
   const me = remoteMe ?? localMe
+  const welcomeKey = surface === 'work' && welcomeProject && welcomeProject.id === placeProject && projectActionReady &&
+    !projectSSH && !teamState.error && teamState.target && !teamState.target.localProject && teamState.target.project === placeProject &&
+    team?.panel_kind === 'online_team' && team.co_owner_read_ids?.includes(team.team.owner_id) && (projectConnection ? remoteMe : me)
+    ? JSON.stringify(['co-owner-welcome', teamState.target.connection, me, placeProject, team.team.owner_id]) : undefined
   // An online project (on the website, or a server project opened in the Mac app) is reached only through its Team;
   // agents on this Mac message only this Mac's projects (owner, 28 Nov).
   const onlineProject = Boolean(remoteProjectConnection(placeProject)) || !hasDesktopConnections()
@@ -919,6 +926,15 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
+      {welcomeKey && welcomeProject && team && teamState.target &&
+        <CoOwnerWelcome key={welcomeKey} storageKey={welcomeKey} name={projectName} project={welcomeProject}
+          target={teamState.target} view={team} listed={listed} loaded={listedLoaded && !restoringTabs}
+          onPersonalChat={!sideChatsHere || opening ? undefined : chat => {
+            if (!chat) { void startBlankChat(); return }
+            const existing = tabs.find(tab => tab.metadata?.agentProfileConversationKey === chat.conversation_key && canControl(tab))
+            if (existing) selectTab(existing.tabId)
+            else void onReopen?.(chat).catch(() => useChatStore.getState().addToast('Could not open your chat. Try again.', 'error'))
+          }} />}
       {/* New agent lives in the left-menu + icon (#7274); crew-new-agent event and ⌥⇧T shortcut remain active. */}
       {/* Work overlaps remain separate from Team presence. */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">

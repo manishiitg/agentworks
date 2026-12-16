@@ -17,9 +17,9 @@ const saveOnboardingPlan = (target: TeamTarget, plan: { first_task: string; feat
   teamRequest<OnboardingPlanView>(target, '/checklists', 'POST', { action: 'onboarding_save', ...plan })
 
 export const ACCESS_LABEL: Record<string, [string, string, typeof Eye]> = {
-  ask: ['Ask agent', 'Ask a question through your own agent. You don’t see the owner’s chat.', MessageCircle],
-  view: ['Paired · View only', 'You can read this chat. Ask through your agent instead of typing here.', Eye],
-  type: ['Paired · Can type', 'You can read and type here. Everyone with access sees your message.', SquarePen],
+  ask: ['Ask through your agent', 'Your AI helper can ask a question for you. You won’t see the other person’s chat.', MessageCircle],
+  view: ['You can read this chat', 'You can follow the conversation, but you can’t type in it.', Eye],
+  type: ['You can type here', 'Everyone who can read this chat will see your messages.', SquarePen],
 }
 
 function usePlan(target: TeamTarget | undefined) {
@@ -57,7 +57,8 @@ function AgentList({ projectId, plan, connection }: { projectId: string; plan: O
       <span className="min-w-0 flex-1"><span className="block font-medium [overflow-wrap:anywhere]">{name}</span>
         <span className="block text-[11px] text-muted-foreground">By {owner}</span>
         {purpose && <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{purpose}</span>}
-        <span className={`mt-1 inline-block rounded-full px-2 text-[11px] ${level === 'type' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : level ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}>{label}</span></span>
+        <span className={`mt-1 inline-block rounded-full px-2 text-[11px] ${level === 'type' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : level ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`>{label}</span>
+        <span className="mt-1 block text-xs text-muted-foreground">{help}</span></span>
     </button></li>
   }
   const open = (row?: { key: string; watch_key?: string; owner_id: string; access?: string }) => row?.access ? () => { console.info('[TEAM_ONBOARDING]', { event: 'agent_opened', project: projectId, access: row.access }); openTeammateAgent(projectId, row.watch_key || row.key, row.owner_id) } : undefined
@@ -130,6 +131,7 @@ export function TeamOnboardingPlan({ target, projectId, compact = false, childre
     </>}
     <div className="space-y-1.5">
       <p className="text-xs font-semibold">Agents to meet</p>
+      <p className="text-xs text-muted-foreground">Agents are AI helpers. Someone can let you ask their agent questions without showing you their chat.</p>
       <AgentList projectId={projectId} plan={view} connection={target.connection} />
     </div>
   </section>{view.setup !== false && children}</>
