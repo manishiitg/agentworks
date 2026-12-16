@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TeamChangesPreview } from './TeamChangesPreview'
 import { X } from 'lucide-react'
 import { CoOwnerWelcomeDialog, WelcomeDialog } from './CoOwnerWelcome'
 import { FirstDayActions, OnboardingCard } from './TeamOnboardingPlan'
@@ -40,6 +41,7 @@ export default function LocalWelcomeReplay() {
       <button type="button" className={button} aria-label="Try Team welcome" onClick={() => setScreen('team')}>Team</button>
       <button type="button" className={button} aria-label="Try co-owner welcome" onClick={() => setScreen('co-owner')}>Co-owner</button>
     </div>
+    <TeamChangesPreview />
     {screen === 'team' && <WelcomeDialog titleId="try-team-title" dismiss={close}>
       {banner}
       <div className="flex items-center justify-between gap-2">
