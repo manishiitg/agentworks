@@ -33,8 +33,7 @@ import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 import { InviteShareList } from './InviteShareList'
 import { TeamPanelHeader, TeamPanelLines, teamPanelMenu } from './TeamPanelShell'
-import { CatchUpSheet } from './CatchUpSheet'
-import { teamCanReadChat } from './catchUpDraft'
+import { InlineTeamCatchUp } from './InlineTeamCatchUp'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from './inviteShares'
 
 type Person = AvatarFields & { id: string; username: string; email?: string }
@@ -143,7 +142,7 @@ type TeamDestination = CrewTeamSection | 'settings' | 'context'
 // Places inside the people list itself (Working now, Search agents) open the list, not a sheet.
 const insidePeople: TeamDestination[] = ['people', 'live', 'agents']
 
-export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: (users?: string[]) => void, list?: PeopleListSlot) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
+export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: ((users?: string[]) => void) | null, list?: PeopleListSlot) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
   const [section, setSection] = useState<{ project: string; tab: TeamDestination } | undefined>(() => {
     const requested = initialTab ?? (inline ? undefined : pendingCrewTeamSection(projectId))
@@ -184,7 +183,6 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
   const [personId, setPersonId] = useState<string>()
   const [liveRefusalNote, setLiveRefusalNote] = useState('')
-  const [catchUpPeople, setCatchUpPeople] = useState<string[]>()
   useEffect(() => { setPersonId(undefined); setLiveRefusalNote('') }, [projectId, section?.tab])
   useEffect(() => {
     const show = (event: Event) => setNotice(String((event as CustomEvent).detail || ''))
@@ -247,13 +245,11 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
       console.info('[CREW_TEAM] event=sidebar_tab', { project: projectId, tab })
     }
     setPersonId(undefined)
-    setCatchUpPeople(undefined)
     setSection({ project: projectId, tab })
   }
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
-  const catchUp = (users?: string[]) => setCatchUpPeople(users)
-  const teamName = team.name || 'This Team'
+  const catchUp = null
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {/* One title (owner, 19:38): in the sidebar the footer's Team row is the header and holds the ⚙ menu. */}
     {shell && !inline && <div className="sticky top-0 z-10 border-b border-border bg-background px-3 py-2">
@@ -272,9 +268,12 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {sheet && <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setSection(undefined)}>‹ Back</button>}
         {shell && current === 'home' && <>
           <TeamPanelLines panel={shell} target={target} onOnboarding={() => choose('onboarding')} />
-          <CatchUpSheet onTeamSent={activity.markSent} inline key={target.project + ':' + (catchUpPeople?.join(',') || '')} projectId={projectId}
-            currentTeam={{ id: target.project, name: teamName }} here={teamName} initialPeople={catchUpPeople} initialKind={catchUpPeople?.length ? 'others' : 'me'}
-            teams={[{ name: teamName, people: view.people.filter(p => p.note !== 'invited') }]} isShared={tab => teamCanReadChat(state, tab)} sharedWith={team.name} />
+          {(team.on || view.panel_kind === 'online_team') && <>
+            <InlineTeamCatchUp key={activity.key ?? projectId} view={view} target={target} activity={activity} />
+            <button type="button" className="flex w-full items-center justify-between rounded-md px-2 py-2 text-sm font-medium hover:bg-muted" onClick={() => choose('context')}>
+              Knowledge <span aria-hidden="true">›</span>
+            </button>
+          </>}
           {!team.on && view.panel_kind !== 'online_team' ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />
             : inline ? inline.roster(catchUp, peopleList)
             : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} />}

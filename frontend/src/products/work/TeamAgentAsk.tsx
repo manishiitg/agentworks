@@ -36,7 +36,7 @@ import { TID } from '../../testids'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { ModeStrip, modeBoxClass, type TeammateChatMode } from './TeammateChatMode'
 
-type Reply = { message_id:string; message:string; sender?:string; files?:string[] }
+type Reply = { reply_status?:string; message_id:string; message:string; sender?:string; files?:string[] }
 /** What the teammate's agent runs, as its Team row says; shown, never changeable (it is their agent). */
 export type AskAgentRuntime = { cli?:string; engine?:string; model_id?:string; reasoning_effort?:string }
 type StopResult = { stopped?:boolean; line?:string }

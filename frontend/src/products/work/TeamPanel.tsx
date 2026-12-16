@@ -1,3 +1,4 @@
+import { TeamRoutes } from './TeamRoutes'
 import { pairedPeer, inPeople, teamRowAction } from './teamRoster'
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
@@ -313,7 +314,8 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   }
  const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  <MeetSharedAgents key={introKey} storageKey={introKey} agents={agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
+  {target && <TeamRoutes key={'routes:' + introKey} scope={introKey} agents={agents} target={target} open={onAsk}/>}
+  <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
   <button type="button" aria-label={`People (${sorted.length})`} aria-expanded={peopleOpen}
    onClick={togglePeople} className={personRow}>
    <Users aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground"/>

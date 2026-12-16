@@ -1,0 +1,67 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { initialSharePlace, type CrewSharePlace } from './sharePlaces'
+import { changedPeople } from './useCatchUpActivity'
+import { InlineTeamCatchUp } from './InlineTeamCatchUp'
+import { teamAgentMail } from './TeamAgentAsk'
+import type { TeamTabView } from './teamApi'
+import { TeamRoutes } from './TeamRoutes'
+import type { TeamPanelAgent } from './TeamPanel'
+
+vi.mock('./TeamAgentAsk', () => ({teamAgentMail:vi.fn()}))
+Object.assign(globalThis, {IS_REACT_ACT_ENVIRONMENT:true})
+
+it('remembers explicit choices and falls back in display order, excluding MCP readiness', () => {
+  const places = ['mcp','github','gmail','slack'].map(id => ({id, enabled:true}) as CrewSharePlace)
+  expect(initialSharePlace(places, 'github')).toBe('github')
+  expect(initialSharePlace(places, 'team')).toBe('team')
+  expect(initialSharePlace(places, 'missing')).toBe('slack')
+  expect(initialSharePlace(places.slice(0,3))).toBe('gmail')
+  expect(initialSharePlace(places.slice(0,1))).toBe('team')
+})
+
+it('does not confuse Pairing with sharing an agent', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const base = {name:'Review', person:'Reviewer', can_message:true, address:'agent:review', chat_readable:true}
+  const rows = [{...base,id:'one',chat_invited:true}, {...base,id:'two',name:'Guide',shared:true}] as TeamPanelAgent[]
+  try {
+    await act(async () => root.render(<TeamRoutes agents={rows} scope="here" target={{project:'here'}} open={vi.fn()}/>))
+    expect(host.querySelector('[aria-label="Team Agents"]')?.textContent).not.toContain('Review ·')
+    expect(host.querySelector('[aria-label="Ask Guide"]')).toBeTruthy()
+    expect(host.querySelector('[aria-label="Paired chats"]')?.textContent).toContain('Review')
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('groups only strictly newer readable activity, asks once on click and acknowledges the captured cutoff', async () => {
+  const base = {agent_id:'agent',person_id:'person',person:'Teammate',chat_readable:true,last_message:'do not display',last_message_at:new Date(5000).toISOString()}
+  const view = {reachable:[base,{...base,agent_id:'two'}, {...base,person_id:'self'}, {...base,person_id:'denied',chat_readable:false},
+    {...base, person_id:'private', chat_share:'private'}, {...base,person_id:'old',last_message_at:new Date(4000).toISOString()}],
+    agents:[{mine:true,address:'agent:own',audience:'only_me',online:true,in_team:true}]} as unknown as TeamTabView
+  const people = changedPeople(view,'self',() => 4000)
+  expect(people).toHaveLength(1)
+  expect(people[0].agents).toEqual(['agent','two'])
+  const markSeen = vi.fn()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const activity = {key:'here',viewer:'self',people,markSeen,fresh:true}
+  const mail = vi.mocked(teamAgentMail)
+  try {
+    await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={activity}/>))
+    expect(mail).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain('do not display')
+    mail.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => host.querySelector('button')!.click())
+    expect(markSeen).not.toHaveBeenCalled()
+    mail.mockResolvedValueOnce({message_id:'m',inbox_id:'i'}).mockResolvedValueOnce({messages:[{message_id:'r',message:'Decision: start tomorrow'}]})
+    await act(async () => host.querySelector('button')!.click())
+    expect(host.textContent).toContain('Decision: start tomorrow')
+    expect(JSON.stringify(mail.mock.calls)).not.toContain('do not display')
+    expect(markSeen).toHaveBeenCalledWith(people)
+    await act(async () => root.render(<InlineTeamCatchUp view={{...view,reachable:[]}} target={{project:'here'}} activity={{...activity, people:[],fresh:false}}/>))
+    expect(host.textContent).not.toContain('Decision:')
+    expect(host.textContent).toContain('All caught up')
+  } finally { await act(async () => root.unmount()) }
+})
