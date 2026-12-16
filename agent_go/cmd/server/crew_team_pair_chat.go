@@ -98,7 +98,7 @@ func crewPairQueuedTurnRecheck(ctx context.Context, turn queuedConversationTurn)
 }
 
 // crewPairTypingAllowed: sender may type into maker's chat on key, bound to session, now. The Team record decides
-// (canWrite: Can type, not View only); being in the project or able to ask is not typing.
+// (projectAgentTypeAccess: Can type, not View only); being in the project or able to ask is not typing.
 func crewPairTypingAllowed(ctx context.Context, maker, key, session, sender string) (bool, string) {
 	maker, sender = strings.TrimSpace(maker), strings.TrimSpace(sender)
 	switch {
@@ -128,13 +128,7 @@ func crewPairTypingAllowed(ctx context.Context, maker, key, session, sender stri
 	if reg.ID == "" {
 		return false, "not_registered"
 	}
-	if t.canWrite(reg.ID, sender, time.Now().UTC()) {
-		return true, "can_type"
-	}
-	if a, ok := t.sharedAgent(reg.ID); ok && a.canRead(sender) && crewPairViewerInScope(t, sender) {
-		return false, "view_only"
-	}
-	return false, "not_shared"
+	return projectAgentTypeAccess(t, project, reg.ID, sender)
 }
 
 // crewPairChatPrompt stamps the verified teammate sender onto the model-facing turn without injecting when_others_ask
