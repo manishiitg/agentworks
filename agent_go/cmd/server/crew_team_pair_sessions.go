@@ -11,11 +11,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Sharing is pairing (#8197, owner 15 Dec: "an agent belongs to a person and when we share it with someone it is
-// paired"). An agent's one choice, Only me, Chosen people or Whole Team (crewTeamRegisteredAgent.InTeam / People), is
-// also who works in its chat: anyone it is shared with reads it, types in it, and their agents may message it. There
-// are no Pair sessions, requests, approvals or joins.
-
+// Pair controls visibility. Direct input additionally requires Can type (#8510).
 var (
 	errCrewPairForbidden  = errors.New("only the agent's own person changes who works in its chat")
 	errCrewPairTerminal   = errors.New("a terminal agent's chat is typed in from its terminal only")
@@ -45,22 +41,16 @@ func (t crewTeam) sharedAgent(agentID string) (crewTeamRegisteredAgent, bool) {
 	return t.withProjectRecord(a), true
 }
 
-// pairAllows: agentID is shared with viewer (Whole Team, or viewer is one of its chosen people), so viewer reads it,
-// types in it and their agents may message it. Its own person (or an online project's maker) uses their own box.
-func (t crewTeam) pairAllows(agentID, viewer string, now time.Time) bool {
+// pairAllows and canWrite resolve the same current invitation, including
+// the authoritative project record for a linked chat.
+func (t crewTeam) pairAllows(agentID, viewer string, _ time.Time) bool {
 	a, ok := t.sharedAgent(agentID)
-	if !ok || viewer == crewTeamProjectMaker(a.OwnerID) || !a.canRead(viewer) {
-		return false
-	}
-	return crewPairViewerInScope(t, viewer)
+	return ok && viewer != crewTeamProjectMaker(a.OwnerID) && a.canRead(viewer) && crewPairViewerInScope(t, viewer)
 }
 
-// canWrite: viewer may type into agentID's chat. A terminal agent's chat is typed in from its terminal.
-func (t crewTeam) canWrite(agentID, viewer string, now time.Time) bool {
-	if a, ok := t.Agents[agentID]; ok && a.Kind == "terminal" {
-		return false
-	}
-	return t.pairAllows(agentID, viewer, now)
+func (t crewTeam) canWrite(agentID, viewer string, _ time.Time) bool {
+	a, ok := t.sharedAgent(agentID)
+	return ok && viewer != crewTeamProjectMaker(a.OwnerID) && a.canPairType(viewer) && crewPairViewerInScope(t, viewer)
 }
 
 // chatInvite is the same answer for reading the chat and its history.

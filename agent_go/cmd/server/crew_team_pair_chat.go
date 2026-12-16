@@ -192,9 +192,13 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "You can't type in a terminal agent's chat. Message it instead."
 	}
 	now := time.Now().UTC()
-	// Sharing is pairing (#8197): whoever the agent is shared with (Whole Team or chosen people) types in its chat.
+	// Recheck every operation, including a composer opened before a downgrade.
 	shared := t.withProjectRecord(a)
-	if !t.pairAllows(a.ID, caller, now) {
+	if !t.canWrite(a.ID, caller, now) {
+		if shared.canRead(caller) && crewPairViewerInScope(t, caller) {
+			logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s outcome=refused reason=view_only", project, a.ID, logUsernameForUserID(caller))
+			return crewPairAdmitted{}, http.StatusForbidden, "view_only", "You can view this chat. Ask through your own agent or ask the owner to let you type."
+		}
 		reason := "only_me"
 		if shared.audience() == crewTeamAudienceChosen {
 			reason = "not_chosen"

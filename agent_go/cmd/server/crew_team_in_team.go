@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
@@ -294,6 +296,10 @@ func crewTeamOwnAgentMatch(project string, row crewTeamAgent, key string, main, 
 // only_me, chosen (people) or whole_team. Only the agent's own person chooses. An online agent's choice is saved on its project's own record
 // (crewTeamProjectRecordTarget); in a project with only its owner there is nobody to share it with.
 func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audience string, people []string) error {
+	return saveCrewTeamPair(ctx, project, person, key, audience, people, nil)
+}
+
+func saveCrewTeamPair(ctx context.Context, project, person, key, audience string, people []string, access *crewPairAccess) error {
 	if audience != crewTeamAudienceOnlyMe && audience != crewTeamAudienceChosen && audience != crewTeamAudienceWholeTeam {
 		return errCrewShareUnknown
 	}
@@ -331,15 +337,24 @@ func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audienc
 	if a, ok := t.Agents[stored]; ok && a.Kind == "terminal" && audience == crewTeamAudienceChosen {
 		return errCrewPairTerminal
 	}
-	was := t.withProjectRecord(t.Agents[stored]).audience()
-	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.setAudience(audience, chosen) }); err != nil {
+	before := t.withProjectRecord(t.Agents[stored])
+	policy, err := pairAccessForSave(t, before, audience, chosen, access)
+	if err != nil {
+		return crewTeamAudienceRefusal(project, stored, person, "pair", "invalid_access", err)
+	}
+	was := before.audience()
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.setAudience(audience, chosen); a.PairAccess = policy }); err != nil {
 		return err
 	}
-	if was != audience {
+	if was != audience || !slices.Equal(before.People, chosen) || !reflect.DeepEqual(before.PairAccess, policy) {
 		defer noteCrewTeamAgentChanged(project, person, stored)
 	}
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
-	log.Printf("[CREW_TEAM] project=%s event=agent_audience user=%s agent=%s from=%s audience=%s people=%d revision=%d", project, logUsernameForUserID(person), stored, was, audience, len(chosen), t.Revision)
+	mode, exceptions := "type", 0
+	if policy != nil {
+		mode, exceptions = policy.Default, len(policy.People)
+	}
+	log.Printf("[CREW_TEAM] event=agent_audience default_access=%s exceptions=%d project=%s user=%s agent=%s from=%s audience=%s people=%d revision=%d", mode, exceptions, project, logUsernameForUserID(person), stored, was, audience, len(chosen), t.Revision)
 	return nil
 }
 

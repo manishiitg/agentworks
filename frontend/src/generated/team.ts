@@ -202,6 +202,8 @@ export interface CrewShareAsk {
   note?: string;
   on: boolean;
   pair: string;
+  pair_access?: TeamPairAccess;
+  pair_access_enabled?: boolean;
   people?: TeamAudiencePerson[];
   purpose: string;
   rules_label: string;
@@ -216,6 +218,12 @@ export interface CrewShareChatLevelOption {
   line: string;
   setup_ask?: string;
   value: "whole" | "summaries" | "private";
+}
+export interface TeamPairAccess {
+  default: string;
+  people?: {
+    [k: string]: string;
+  };
 }
 export interface CrewShareChatOption {
   label: string;

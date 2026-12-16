@@ -361,7 +361,7 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 		if a.Audience == apicontract.TeamAudienceChosen {
 			who = "The people you chose"
 		}
-		line = who + " read " + a.Name + "'s chat and type in it with you. "
+		line = who + " can read " + a.Name + "'s chat. Only those with Can type can send messages here. "
 	}
 	if a.Shared {
 		line += "Everyone in your team and their agents can ask it questions without seeing the chat. "
@@ -431,6 +431,10 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 		Title: "Work together in this chat", Line: "Only you work in " + a.Name + ".",
 		Pair: share, Shared: a.Shared, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
 		RulesLabel: "Permissions…"}
+	ask.PairAccessEnabled = crewPairAccessEnabled() && a.Kind != "terminal"
+	if agent, ok := t.sharedAgent(a.Key); ok {
+		ask.PairAccess = agent.PairAccess
+	}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
 		ask.CopyLine = crewOfflineCopyLine(t, registered, registered.OwnerID, time.Now())
@@ -448,6 +452,9 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 			names = append(names, p.Name)
 		}
 		ask.Line = strings.Join(names, ", ") + " read " + a.Name + "'s chat and type in it with you."
+	}
+	if ask.PairAccess != nil && share != crewTeamAudienceOnlyMe {
+		ask.Line = "Invited people can follow the chat. Only those with Can type can send messages here."
 	}
 	if !a.CanChange && a.Fixed != "" {
 		ask.Fixed = a.Fixed

@@ -22,9 +22,10 @@ const crewTeamAgentIDPrefix = "team-agent-"
 // Native keys remain transport details, never the public Team message address.
 type crewTeamRegisteredAgent struct {
 	// A projected linked row is for reads only. Save its original sharing on unrelated writes.
-	savedInTeam *bool
-	savedPeople []string
-	savedShared bool
+	savedInTeam     *bool
+	savedPeople     []string
+	savedPairAccess *crewPairAccess
+	savedShared     bool
 
 	Kind     string            `json:"kind,omitempty"`
 	Terminal *crewTeamTerminal `json:"terminal,omitempty"`
@@ -42,6 +43,7 @@ type crewTeamRegisteredAgent struct {
 	// the chat.
 	InTeam            bool              `json:"in_team"`
 	People            []string          `json:"people,omitempty"`
+	PairAccess        *crewPairAccess   `json:"pair_access,omitempty"`
 	Shared            bool              `json:"shared,omitempty"`
 	Rule              crewTeamAgentRule `json:"rule"`
 	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`

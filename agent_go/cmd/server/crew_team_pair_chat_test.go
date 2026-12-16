@@ -245,6 +245,37 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 			t.Fatalf("Sam types into the Whole Team agent only, never the agent shared with Priya, got %+v", r)
 		}
 	}
+	// #8510: a stale composer and a held Mac send must both lose write access
+	// without losing history or the ability to ask through the sender's own agent.
+	const id = "team-agent-pair"
+	for _, scope := range []string{crewTeamAudienceChosen, crewTeamAudienceWholeTeam} {
+		a := team.Agents[id]
+		a.setAudience(scope, []string{"priya", "sam"})
+		access, err := pairAccessForSave(team, a, scope, a.People, &crewPairAccess{Default: "view", People: map[string]string{"sam": "type"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.PairAccess = access
+		team.Agents[id] = a
+		if err := writeCrewTeamAgentFixture(team); err != nil {
+			t.Fatal(err)
+		}
+		if !team.chatInvite(id, "priya", now) || !a.canBeAsked("priya") || team.canWrite(id, "priya", now) || !team.canWrite(id, "sam", now) || team.canWrite(id, "outsider", now) {
+			t.Fatalf("%s mixed audience mismatch", scope)
+		}
+		if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", id); status != 403 || code != "view_only" {
+			t.Fatalf("%s stale send: %d %s", scope, status, code)
+		}
+		if rec := pairAction("priya", `{"agent_id":"team-agent-pair","action":"stop"}`); rec.Code != 403 || !strings.Contains(rec.Body.String(), "view_only") {
+			t.Fatalf("%s stop: %d %s", scope, rec.Code, rec.Body.String())
+		}
+		if _, status, code, _ := admitCrewPairChat(reqAs("sam", "sam", false), "pair-proj", id); status != 0 {
+			t.Fatalf("%s writer refused: %d %s", scope, status, code)
+		}
+		if allow, permanent := heldPairSendAllowed(team.ProjectID, crewMacWaitingMessage{AgentID: id}, "priya"); allow || !permanent {
+			t.Fatalf("%s held write still allowed or retrying", scope)
+		}
+	}
 }
 
 // Protects #4863 live presence: excludes self, sorts owner first, and refcounts multiple connections per user.

@@ -403,7 +403,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Purpose:          tab.Identity.Purpose,
 			Examples:         tab.Identity.Examples,
 			ChatInvited:      true,
-			CanPairWrite:     reg.Kind != "terminal",
+			CanPairWrite:     reg.canPairType(viewer),
 			Activity:         apicontract.TeamActivityStatus(activity),
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
