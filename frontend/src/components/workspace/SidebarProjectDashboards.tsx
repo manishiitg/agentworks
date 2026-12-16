@@ -18,6 +18,7 @@ import { openSidebarWorkflow, type SidebarWorkflowRow, type WorkflowRowStatus } 
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openAppAgent, startAppMoveOnline } from './appActions'
+import { AppMoveHost } from './AppMoveHost'
 import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { SidebarAppMenu } from './SidebarAppMenu'
 
@@ -117,6 +118,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
   const visibleWorkflows = visibleItems.flatMap(item => item.workflow ? [item.workflow] : [])
   const hasMore = items.length > INLINE_DASHBOARD_LIMIT
   return <div role="group" aria-label="Apps" className="-mt-1 mb-2">
+    {!connection && <AppMoveHost projectId={projectId} />}
     <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
       <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">{items.length > 0 ? `Apps · ${items.length}` : 'Apps'}</span>
