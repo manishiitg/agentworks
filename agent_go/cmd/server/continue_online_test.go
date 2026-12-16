@@ -294,7 +294,7 @@ func TestContinuePickBoundToChatAndTarget(t *testing.T) {
 		t.Fatal("first use conflated Mine and Team")
 	}
 	src := continueSource{"owner", "source", "chat"}
-	p := &continuePick{continuePlace{Kind: "server", Connection: "company", Team: "team", Project: "target"}, "pick:current"}
+	p := &continuePick{place: continuePlace{Kind: "server", Connection: "company", Team: "team", Project: "target"}, ref: "pick:current"}
 	continuePicks.Store(src, p)
 	defer continuePicks.Delete(src)
 	for _, action := range []string{"continue_online_plan", "continue_online_propose"} {

@@ -106,6 +106,11 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The dev box uses its own AI account. The person reviews setup and optional schedules on the card. Never include secret values."
 	}
+	if plan.App != "" {
+		links, _, _ := readAppLinks(macProject, plan.App)
+		out["app"] = map[string]any{"id": plan.App, "workflows": links.Workflows, "tables": links.Tables, "schedules": links.Timers, "agents": links.Agents}
+		out["next"] = out["next"].(string) + fmt.Sprintf(" This move also carries the app %q: in handoff_note also say what the app shows, which workflows fill it and how often they run, and anything else it needs online (a workflow or table it reads that is not linked, a login its workflows use). You move the app yourself right after the handoff; the person is told on the card.", plan.App)
+	}
 	return out, nil
 }
 
@@ -838,6 +843,14 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		done.FollowUp = fmt.Sprintf("Check the completed handoff. Send one setup check %s. Ask the new agent to verify its working folder, expected files and branches, available conversation context and required tools, then reply with what is ready or missing. No changes, credentials or private content. Do not repeat the move or try another destination. Report readiness only from its reply; if pending, say so.", route)
 	} else {
 		done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
+	}
+	if plan.App != "" {
+		route := plan.ProjectID
+		if plan.Machine {
+			route += " with placement=machine"
+		}
+		done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the review's revision and review_key. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
+		log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, plan.App, plan.ProjectID, reply.ChatID)
 	}
 	done.SetupState = "pending"
 	done.FollowUp += fmt.Sprintf(" After receiving the destination reply, update the Mac card with server_project_files action=continue_online_status project=%q chat_id=%q setup_state=ready only if required checks passed, or setup_state=missing if anything required is missing. Describe missing items in chat without secrets. If awaiting a reply, leave the card pending and update it when the reply arrives.", plan.ProjectID, reply.ChatID)

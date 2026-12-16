@@ -13,7 +13,7 @@ type Repo = { name: string; remote: string; branch: string; checkout: string; ch
 type ContinueOnlinePlan = {
   machine?: boolean; server: string; project_name: string; new_project: boolean; chat: string; messages: number
   repos: Repo[]; files: Line[]; setup: Line[]; skipped: string[]; problem?: string; ready: boolean
-  review?: Choice[]; notices?: string[]; check_team?: boolean
+  review?: Choice[]; notices?: string[]; check_team?: boolean; app?: string
   can_add_key?: boolean; owner_name?: string
   /** What moves besides files (#8025): the server's one plain line. */
   carry?: { github: boolean; ssh_keys: number; keys: number; line: string }
@@ -206,6 +206,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
       <div hidden={minimized} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 [overflow-wrap:anywhere]">
         {showPlan && <>
           {plan.check_team && <p className="mt-2 text-muted-foreground">Connect to this project’s Team · Sharing and pairing stay unchanged</p>}
+          {plan.app && <p className="mt-2 text-muted-foreground">The app “{plan.app}” moves into the same project right after, and the online agent checks it works.</p>}
           <details className="border-b border-border py-2">
             <summary className="cursor-pointer font-medium hover:text-primary">Chat &amp; files <span className="float-right font-normal text-muted-foreground">{count(plan.messages, 'message')} · {count(filesKept, 'file')}</span></summary>
             <p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-foreground">{plan.note}</p>
