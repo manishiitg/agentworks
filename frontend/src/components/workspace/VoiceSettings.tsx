@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUp, Download, Mic, Square } from 'lucide-react'
 import { useVoiceDictation } from '../../../shared/voice/useVoiceDictation'
 import { isLocalDeployment } from '../../products/productSurfaceConfig'
-import { getApiBaseUrl, getAuthToken } from '../../services/api'
+import { getLocalApiBaseUrl, getAuthToken } from '../../services/api'
 import type { VoiceEngineStatus } from '../../services/api-types'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useChatDisplayStore, type VoiceTranscriptMode } from '../../stores/useChatDisplayStore'
@@ -109,7 +109,7 @@ export default function VoiceSettings() {
 
   const refreshStatus = useCallback(async (): Promise<VoiceEngineStatus | undefined> => {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/voice/status`, { headers: authHeaders() })
+      const res = await fetch(`${getLocalApiBaseUrl()}/api/voice/status`, { headers: authHeaders() })
       if (!res.ok) return undefined
       const next = (await res.json()) as VoiceEngineStatus
       setStatus(next)
@@ -141,7 +141,7 @@ export default function VoiceSettings() {
     setRequestError(null)
     setBusyAction('warm')
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/voice/warm`, {
+      const res = await fetch(`${getLocalApiBaseUrl()}/api/voice/warm`, {
         method: 'POST',
         headers: authHeaders(),
       })
@@ -163,7 +163,7 @@ export default function VoiceSettings() {
     setRequestError(null)
     setBusyAction('unload')
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/voice/unload`, {
+      const res = await fetch(`${getLocalApiBaseUrl()}/api/voice/unload`, {
         method: 'POST',
         headers: authHeaders(),
       })
@@ -194,7 +194,7 @@ export default function VoiceSettings() {
     setLastTestText('')
     setLastTestMode(null)
     if (status?.installed && !status.ready) {
-      void fetch(`${getApiBaseUrl()}/api/voice/warm`, { method: 'POST', headers: authHeaders() }).catch(() => {})
+      void fetch(`${getLocalApiBaseUrl()}/api/voice/warm`, { method: 'POST', headers: authHeaders() }).catch(() => {})
     }
     await dictation.start()
   }, [dictation, testing, voiceTranscriptMode, status, refreshStatus])

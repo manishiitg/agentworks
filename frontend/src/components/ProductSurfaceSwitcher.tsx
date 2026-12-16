@@ -126,17 +126,20 @@ export function ProductSurfaceSwitcher({ className, standalone = false, menuOnly
       const product = visibleProducts.find(item => item.id === id); if (product) activateProduct(product.id)
     }}
     onEscape={closeMenu} />
+  const brainSections = productSurface === 'knowledgebase' && variant === 'chevron' && !!menuContent
   const productMenu = (popup: boolean, className = '') => popup ? <div role="menu" aria-label={`${menuTitle || currentProduct.label} navigation`}
     className={`flex max-h-[calc(100dvh-64px)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl ${className}`}>
-    <ProductPickerMenu title={menuTitle || currentProduct.label} onEscape={closeMenu} products={productGrid(true)}>
+    <ProductPickerMenu title={menuTitle || currentProduct.label} onEscape={closeMenu} products={brainSections ? null : productGrid(true)}
+      footer={brainSections && visibleProductIDs.includes('work') ? <button type="button" role="menuitem"
+        onClick={() => activateProduct('work')} className="border-t border-border px-3 py-2 text-left text-xs hover:bg-muted">Back to projects</button> : undefined}>
       {menuContent ? menuContent(closeMenu) : <div className="p-1"><button type="button" role="menuitem" onClick={() => { closeMenu(); if (currentProduct.id === 'dashboards') openAppPage('/dashboards'); else { const product = visibleProducts.find(item => item.id === currentProduct.id); if (product) activateProduct(product.id) } }} className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"><CurrentIcon className="h-4 w-4" />{currentProduct.label}</button></div>}
     </ProductPickerMenu>
   </div> : productGrid(false, className)
   if (menuOnly) return productMenu(false, className)
 
   if (variant !== 'default') {
-    const trigger = <button type="button" aria-label={`Switch product: ${currentProduct.label}`} aria-haspopup="menu" aria-expanded={open}
-      onClick={() => setOpen(value => !value)} title="Switch product"
+    const trigger = <button type="button" aria-label={brainSections ? 'Brain sections' : `Switch product: ${currentProduct.label}`} aria-haspopup="menu" aria-expanded={open}
+      onClick={() => setOpen(value => !value)} title={brainSections ? 'Brain sections' : 'Switch product'}
       onKeyDown={event => {
         if (event.key !== 'ArrowDown') return
         event.preventDefault(); setOpen(true)

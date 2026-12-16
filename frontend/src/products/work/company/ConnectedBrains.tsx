@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import api, { type AuthUser } from '../../../services/api'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
+import { openOnServerWebsite } from '../../../utils/openOnServerWebsite'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 
 const lastReason = new Map<string, string>()
@@ -32,10 +33,16 @@ function ServerBrain({ id, label, connected, className }: {
 
   if (!connected || !shown) return null
   return <>
-    <button type="button" className={className} onClick={() => {
-      void window.electronAPI?.openDesktopConnection?.(id, '/brain').catch(() => setFailed(true))
+    <button type="button" className={className} title="Open Brain in your browser" onClick={() => {
+      // Switching the main window also changes the identity and services for all chats.
+      setFailed(false)
+      console.info(`[PRODUCT_SURFACE] event=brain_open connection=${id} target=website`)
+      void openOnServerWebsite(id, '/brain').catch(() => {
+        console.warn(`[PRODUCT_SURFACE] event=brain_open_failed connection=${id} reason=open_failed`)
+        setFailed(true)
+      })
     }}><BrainMark className="h-3.5 w-3.5" />{label}<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>
-    {failed && <span role="alert" className="text-xs">Could not open Brain. Restart the Mac app and try again.</span>}
+    {failed && <span role="alert" className="text-xs">Could not open Brain. Try again from the server website.</span>}
   </>
 }
 

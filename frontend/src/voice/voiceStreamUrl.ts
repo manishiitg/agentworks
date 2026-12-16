@@ -1,4 +1,4 @@
-import { getApiBaseUrl, getAuthToken } from '../services/api'
+import { getLocalApiBaseUrl, getAuthToken } from '../services/api'
 import { useChatDisplayStore, type VoiceTranscriptMode } from '../stores/useChatDisplayStore'
 
 export type VoiceStreamUrlOptions = {
@@ -19,7 +19,8 @@ export function buildVoiceStreamUrl(options: VoiceStreamUrlOptions = {}): string
   if (mode === 'clean' || mode === 'verbatim') params.set('mode', mode)
   const token = getAuthToken()
   if (token) params.set('token', token)
-  const httpBase = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '')
+  // Dictation belongs to this device, never the project connection proxy.
+  const httpBase = getLocalApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '')
   const query = params.toString()
   return `${httpBase.replace(/^http/i, 'ws')}/api/voice/stream${query ? `?${query}` : ''}`
 }

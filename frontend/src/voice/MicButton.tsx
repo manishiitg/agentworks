@@ -3,7 +3,7 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, 
 import { createPortal } from 'react-dom'
 import { ArrowUp, Check, Clock, Download, Lock, Mic, Square, X } from 'lucide-react'
 import { useVoiceDictation } from '../../shared/voice/useVoiceDictation'
-import { getApiBaseUrl, getAuthToken } from '../services/api'
+import { getLocalApiBaseUrl, getAuthToken } from '../services/api'
 import type { VoiceEngineStatus } from '../services/api-types'
 import { useCapabilitiesStore } from '../stores/useCapabilitiesStore'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
@@ -193,7 +193,7 @@ export const MicButton = memo(forwardRef(function MicButton({
 
   const refreshStatus = useCallback(async (): Promise<VoiceEngineStatus | undefined> => {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/voice/status`, { headers: authHeaders() })
+      const res = await fetch(`${getLocalApiBaseUrl()}/api/voice/status`, { headers: authHeaders() })
       if (!res.ok) return undefined
       const status = (await res.json()) as VoiceEngineStatus
       setEngine(status)
@@ -244,7 +244,7 @@ export const MicButton = memo(forwardRef(function MicButton({
     try {
       const params = new URLSearchParams()
       if (profileId) params.set('profile_id', profileId)
-      const res = await fetch(`${getApiBaseUrl()}/api/voice/warm?${params.toString()}`, { method: 'POST', headers: authHeaders() })
+      const res = await fetch(`${getLocalApiBaseUrl()}/api/voice/warm?${params.toString()}`, { method: 'POST', headers: authHeaders() })
       if (!res.ok) { setSetup('failed'); return }
       const status = (await res.json()) as VoiceEngineStatus
       setEngine(status)
@@ -357,7 +357,7 @@ export const MicButton = memo(forwardRef(function MicButton({
     if (status && !status.installed) { setSetup('offer'); return }
     if (status?.installed && !status.ready) {
       // On disk but cold: warm and start; the stream waits for the load.
-      void fetch(`${getApiBaseUrl()}/api/voice/warm?${profileId ? `profile_id=${encodeURIComponent(profileId)}` : ''}`, { method: 'POST', headers: authHeaders() }).catch(() => {})
+      void fetch(`${getLocalApiBaseUrl()}/api/voice/warm?${profileId ? `profile_id=${encodeURIComponent(profileId)}` : ''}`, { method: 'POST', headers: authHeaders() }).catch(() => {})
       void start()
       return
     }
@@ -1050,7 +1050,7 @@ export const MicButton = memo(forwardRef(function MicButton({
       {shownError && !busy && !recording && (
         <span
           role="status"
-          className="absolute bottom-[calc(100%+8px)] left-0 z-20 w-max max-w-[260px] cursor-pointer rounded-xl bg-slate-900 px-2.5 py-1.5 text-xs leading-snug text-white shadow-lg dark:bg-slate-950 dark:ring-1 dark:ring-slate-700"
+          className="absolute bottom-[calc(100%+8px)] right-0 z-20 w-max max-w-[min(260px,calc(100vw-32px))] cursor-pointer rounded-xl border border-border bg-popover px-2.5 py-1.5 text-xs leading-snug text-popover-foreground shadow-lg"
           onClick={() => { setSetupError(null); clearError() }}
           title="Dismiss"
         >
