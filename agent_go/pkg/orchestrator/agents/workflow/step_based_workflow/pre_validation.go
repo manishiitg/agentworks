@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1233,6 +1234,13 @@ func resolveAbsoluteValidationPath(fileName string, scopes validationPathScopes)
 
 	if !strings.HasPrefix(cleanAbsPath, docsRoot+"/") && cleanAbsPath != docsRoot {
 		return "", fmt.Errorf("absolute path outside workspace docs root")
+	}
+	// Without a resolved workflow folder the check below would admit every
+	// absolute path ("" + "/") or the whole docs root, which holds other
+	// people's and projects' files. Refuse instead of widening the scope.
+	if workflowRootAbs == "" || filepath.Clean(workflowRootAbs) == docsRoot {
+		log.Printf("[WORKFLOW_PREVALIDATE] event=path_refused reason=workflow_folder_unknown workflow=%q resolved=%t", scopes.WorkflowRootPath, workflowRootAbs != "")
+		return "", fmt.Errorf("the workflow folder for %q could not be found, so absolute paths can't be checked; use a path relative to the step or workflow folder", scopes.WorkflowRootPath)
 	}
 	if !strings.HasPrefix(cleanAbsPath, workflowRootAbs+"/") && cleanAbsPath != workflowRootAbs {
 		return "", fmt.Errorf("absolute path outside workflow workspace")
