@@ -9,6 +9,7 @@ import path from 'node:path'
 import { _electron, chromium } from 'playwright'
 import { checks, Skip, until } from './checks.mjs'
 import { MODEL, startFakeAI } from './fake-ai.mjs'
+import { runCoOwnerVisit } from './co-owner.mjs'
 import { runNewMemberOnboarding } from './onboarding.mjs'
 import { sharing } from './sharing.mjs'
 
@@ -306,10 +307,11 @@ async function useTestAI(place, conversationKey) {
   })
 }
 
-function saveLogs(carasData) {
+function saveLogs(carasData, builderData) {
   const copy = (from, to) => { try { fs.cpSync(from, path.join(out, to), { recursive: true }) } catch (error) { log(`[logs] ${to}: ${firstLine(error)}`) } }
   copy(path.join(userData, 'logs'), 'app-logs')
   copy(path.join(bensData, 'logs'), 'bens-app-logs')
+  if (builderData) copy(path.join(builderData, 'logs'), 'builder-app-logs')
   if (carasData) copy(path.join(carasData, 'logs'), 'caras-app-logs')
   for (const name of ['agent', 'workspace', 'vault']) {
     try {
@@ -348,7 +350,7 @@ try {
   log(String(error?.stack || error))
   record('all', 'The app starts, the Team starts and the machine connects', 'fail', firstLine(error))
 }
-let carasApp, carasData
+let member, builder
 if (ready) {
   const context = { page, places, shot, log, file: name => path.join(out, 'screenshots', name), projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben), page: ben, app: bensPage } }
   for (const [index, check] of [...checks, ...sharing].entries()) {
@@ -371,13 +373,15 @@ if (ready) {
       }
     }
   }
-  ;({ carasApp, carasData } = await runNewMemberOnboarding({
+  const visit = {
     company, online, modelId: MODEL_ID, launch, browserFor, signIn, approveIn, requester, record, log,
     file: name => path.join(out, 'screenshots', name), firstLine,
-  }))
+  }
+  member = await runNewMemberOnboarding(visit)
+  builder = await runCoOwnerVisit(visit)
 }
-saveLogs(carasData)
+saveLogs(member?.carasData, builder?.data)
 await chrome?.close().catch(() => {})
-await Promise.race([Promise.all([app, bensApp, carasApp].map(item => item?.close().catch(() => {}))), new Promise(resolve => setTimeout(resolve, 15_000))])
+await Promise.race([Promise.all([app, bensApp, member?.carasApp, builder?.app].map(item => item?.close().catch(() => {}))), new Promise(resolve => setTimeout(resolve, 15_000))])
 ai.server.close()
 process.exit(summarize() ? 0 : 1)
