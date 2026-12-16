@@ -1563,12 +1563,17 @@ func generateContentWithRetry(a *Agent, ctx context.Context, messages []llmtypes
 			delete(a.quotaExhaustedModels, key)
 			forgetSharedModelQuotaExhaustion(key)
 		} else {
+			refusal := fmt.Errorf("selected model is quota-exhausted")
+			if turn == 0 {
+				// Refused before the turn's first model call: its input never reached the model.
+				refusal = fmt.Errorf("selected model is quota-exhausted; %w", events.ErrInputNotSent)
+			}
 			return nil, usage, &llmerrors.Error{
 				Kind:     llmerrors.KindQuotaExhausted,
 				Provider: model.Provider,
 				Model:    model.ModelID,
 				RetryAt:  resetAt,
-				Err:      fmt.Errorf("selected model is quota-exhausted"),
+				Err:      refusal,
 			}
 		}
 	}

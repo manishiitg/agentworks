@@ -20,7 +20,7 @@ import (
 // documents, and claim. Only provider execution is absent; original input must
 // never be replayed, including when the failure came from an incoming message.
 func TestUsageLimitRecoveryUsesOneSyntheticTurnAndSurvivesRestart(t *testing.T) {
-	for _, scenario := range []string{"future", "due_after_restart", "fresh_past", "too_overdue", "stopped", "person_queued", "stop_after_claim", "child", "other_turn", "different_native", "missing_reset", "stopped_before_failure", "incoming_future", "incoming_due", "incoming_batch", "incoming_stopped", "unowned_native", "native_root", "foreground_observer", "foreground_session_run", "stale_foreground_observer", "cancel_recovery", "child_root_parent", "foreign_root_parent"} {
+	for _, scenario := range []string{"future", "due_after_restart", "fresh_past", "too_overdue", "stopped", "person_queued", "stop_after_claim", "child", "other_turn", "different_native", "missing_reset", "stopped_before_failure", "incoming_future", "incoming_due", "incoming_batch", "incoming_stopped", "unowned_native", "native_root", "foreground_observer", "foreground_session_run", "stale_foreground_observer", "cancel_recovery", "child_root_parent", "foreign_root_parent", "not_sent"} {
 		t.Run(scenario, func(t *testing.T) {
 			const user, sid = "owner", "usage-limit-chat"
 			files := map[string]string{}
@@ -123,6 +123,10 @@ func TestUsageLimitRecoveryUsesOneSyntheticTurnAndSurvivesRestart(t *testing.T) 
 				delete(completion.Metadata, "retry_at")
 			case "stopped_before_failure":
 				api.markSessionStopped(sid)
+			case "not_sent":
+				// The usage check refused the turn before its model call: the person's message never reached the model,
+				// so the continuation must carry it (a bare "continue" left it unanswered).
+				completion.Metadata["not_sent"] = true
 			}
 			if scenario == "foreground_observer" || scenario == "foreground_session_run" || scenario == "stale_foreground_observer" {
 				completion.Metadata["source"] = ""
@@ -272,12 +276,16 @@ func TestUsageLimitRecoveryUsesOneSyntheticTurnAndSurvivesRestart(t *testing.T) 
 					}
 				}
 				if turn.Request.TriggeredBy == usageLimitContinueTrigger {
-					if turn.Request.Query != usageLimitContinueMessage || !turn.Request.IsAutoNotification || turn.Request.AgentMessageInbox != "" || turn.Request.Provider != req.Provider {
+					wantContinue := usageLimitContinueMessage
+					if scenario == "not_sent" {
+						wantContinue = usageLimitResendPrefix + req.Query
+					}
+					if turn.Request.Query != wantContinue || !turn.Request.IsAutoNotification || turn.Request.AgentMessageInbox != "" || turn.Request.Provider != req.Provider {
 						t.Fatalf("unsafe continuation: %+v", turn.Request)
 					}
 				}
 			}
-			if scenario == "future" || scenario == "native_root" || scenario == "foreground_observer" || scenario == "foreground_session_run" || scenario == "incoming_future" {
+			if scenario == "future" || scenario == "not_sent" || scenario == "native_root" || scenario == "foreground_observer" || scenario == "foreground_session_run" || scenario == "incoming_future" {
 				if len(dropStaleWaitingTurns(turns, now.Add(30*time.Minute))) != 1 {
 					t.Fatal("waiting recovery pruned")
 				}

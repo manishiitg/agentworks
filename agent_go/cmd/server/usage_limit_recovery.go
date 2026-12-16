@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
@@ -52,6 +53,7 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 			Code    string `json:"error_code"`
 			RetryAt string `json:"retry_at"`
 			Source  string `json:"source"`
+			NotSent bool   `json:"not_sent"`
 		} `json:"metadata"`
 	}
 	raw, err := json.Marshal(event.Data.Data)
@@ -76,7 +78,7 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 	restartLock.Lock()
 	document, err := api.readRestartContinueRecords(ctx, userID)
 	var turns []queuedConversationTurn
-	armed := false
+	armed, resent := false, false
 	if err == nil {
 		record, known := document.Chats[sessionID]
 		reason := ""
@@ -146,7 +148,11 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 						}
 					}
 				} else {
-					turns = append(turns, usageLimitQueuedTurn(userID, record))
+					queued := usageLimitQueuedTurn(userID, record)
+					if payload.Metadata.NotSent {
+						resent = api.usageLimitResendInput(&queued, record.QueryID)
+					}
+					turns = append(turns, queued)
 				}
 				err = api.writeConversationTurnQueue(ctx, userID, turns)
 				armed = err == nil
@@ -175,8 +181,31 @@ func (api *StreamingAPI) observeUsageLimitFailure(sessionID string, event storee
 			Data:          map[string]interface{}{"retry_at": reset.UTC().Format(time.RFC3339)},
 		}),
 	})
-	log.Printf("[USAGE_LIMIT_RECOVERY] session=%s event=%s action=armed reset_at=%s", sessionID, event.ID, reset.UTC().Format(time.RFC3339))
+	log.Printf("[USAGE_LIMIT_RECOVERY] session=%s event=%s action=armed reset_at=%s input_not_sent=%t resend_input=%t", sessionID, event.ID, reset.UTC().Format(time.RFC3339), payload.Metadata.NotSent, resent)
 	api.kickConversationTurnQueue(sessionID)
+}
+
+// usageLimitInput is a turn's own input, kept in memory for a refused-before-sending turn.
+type usageLimitInput struct {
+	QueryID     string
+	Query       string
+	Attachments []pendingChatAttachment
+}
+
+const usageLimitResendPrefix = "[Your usage limit has reset. The message below was sent while the limit was reached and never reached you. Answer it now.]\n\n"
+
+// usageLimitResendInput puts the refused turn's own message back into the continuation: the usage check refused it
+// before the model saw it, so "Continue where you left off." alone left the person's message unanswered.
+func (api *StreamingAPI) usageLimitResendInput(turn *queuedConversationTurn, queryID string) bool {
+	value, ok := api.usageLimitInputs.Load(turn.SessionID)
+	input, _ := value.(usageLimitInput)
+	if !ok || input.QueryID != queryID || strings.TrimSpace(input.Query) == "" {
+		log.Printf("[USAGE_LIMIT_RECOVERY] session=%s turn=%s action=resend_skipped reason=input_unknown", turn.SessionID, queryID)
+		return false
+	}
+	turn.Request.Query = usageLimitResendPrefix + input.Query
+	turn.Request.PendingAttachments = input.Attachments
+	return true
 }
 
 func usageLimitQueuedTurn(userID string, record restartContinueRecord) queuedConversationTurn {

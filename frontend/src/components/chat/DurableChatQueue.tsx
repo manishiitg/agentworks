@@ -78,6 +78,19 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
       void client.invalidateQueries({ queryKey: key })
     }
   }, [busy, owns, client, key])
+  // The server arms the continuation just after the turn ends, so the refresh above can still read
+  // "not scheduled" and then stop polling. Its usage_limit_notice says it is armed: refresh again then.
+  const armedNoticeId = useChatStore(state => {
+    const events = state.tabEvents[sessionId]
+    if (!events) return ''
+    for (let i = events.length - 1; i >= Math.max(0, events.length - 50); i--) {
+      if (events[i].type === 'usage_limit_notice') return events[i].id
+    }
+    return ''
+  })
+  useEffect(() => {
+    if (armedNoticeId && owns()) void client.invalidateQueries({ queryKey: key })
+  }, [armedNoticeId, owns, client, key])
   useEffect(() => {
     if (!query.data || !owns()) return
     // Server deliveries have no sending browser to create their pending card.

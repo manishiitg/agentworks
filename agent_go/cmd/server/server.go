@@ -456,6 +456,9 @@ type StreamingAPI struct {
 	// text, rendered as the same answer twice in a row.
 	retainedMainTurnCompletionEmitted map[string]time.Time
 	retainedMainTurnsMu               sync.Mutex
+	// usageLimitInputs: each chat's latest turn input (sessionID -> usageLimitInput), in memory only, so a turn the
+	// usage check refused before the model saw it can be sent again at the reset.
+	usageLimitInputs sync.Map
 
 	// Pending completions queue — background agent IDs that finished while session was busy
 	pendingCompletions map[string][]string
