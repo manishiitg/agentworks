@@ -121,7 +121,7 @@ export function useSidebarInventory(account: string, projects: SidebarProject[],
   }, [historyScope, remoteVisit])
   // #8589: preview admitted rows without recording visits or pins. Even an
   // empty saved pin list is a choice (e.g. after removing the last pin).
-  const starterRows = desktop && !directory && !captureMode && historyScope &&
+  const starterRows = !directory && !captureMode && historyScope &&
     pinned === undefined && recent === undefined && sections === undefined && !openRow
     ? rows.slice(0, 8) : []
   const recentKeys = recentRows.map(keyFor).join(',')
