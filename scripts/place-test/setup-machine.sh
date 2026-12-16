@@ -13,10 +13,10 @@ sudo -u otherperson mkdir -m 700 /tmp/.agent-browser
 
 # GitHub's runners point every account's config folder at the runner's own account; a real machine doesn't.
 sudo sed -i '/^XDG_CONFIG_HOME=/d' /etc/environment
-# The machine's service may use a private AI endpoint (the fake one). Set for its user manager and for SSH sessions, so
-# the app's own installer stays as it is.
+# The machine's service may use a private AI endpoint (the fake one) and runs in the test ring for StageTest checks (#8510).
+# Set for its user manager and for SSH sessions, so the app's own installer stays as it is.
 sudo -u machine mkdir -p /home/machine/.config/environment.d
-echo 'AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS=1' | sudo -u machine tee /home/machine/.config/environment.d/place-test.conf | sudo tee -a /etc/environment >/dev/null
+printf '%s\n' 'AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS=1' 'AGENTWORKS_INSTALL_RING=test' | sudo -u machine tee /home/machine/.config/environment.d/place-test.conf | sudo tee -a /etc/environment >/dev/null
 sudo loginctl enable-linger machine
 
 mkdir -p -m 700 ~/.ssh
