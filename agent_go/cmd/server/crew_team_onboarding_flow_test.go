@@ -11,10 +11,9 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// #8644 end to end over the real Team routes, for people with no chats: the owner saves a plan, a fresh invitee sees
-// it on the invitation (names and purposes only), accepts, retries the accept without an error, and reads their
-// onboarding (first task, setup steps) and each agent's access. A revoked invitation can't be accepted and shows no
-// plan. Featuring grants nothing: the newcomer's access to the agent comes only from its existing sharing.
+// #8644 end to end over the real Team routes, for people with no chats: the owner saves a plan (featuring only an
+// agent the whole Team can ask), a newly added person is in at once (company Teams), a retried accept is the same
+// answer, the newcomer reads the first task, setup and the featured agent, and someone removed reads nothing.
 func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -59,11 +58,6 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 	}
 	// One agent the whole Team can ask (Share), plus one only its owner uses: only the first may be introduced.
 	team := mustReadCrewTeam(t, "team-test")
-	// Servers with company Teams add people at once; where people are still invited (that flag off), they start as
-	// invited, which is the path tested here.
-	for i := range team.People {
-		team.People[i].Invited = true
-	}
 	team.Agents = crewTeamAgentFixtures("team-test", map[string]map[string]bool{"owner": {"guide": false, "notes": false}})
 	for id, a := range team.Agents {
 		a.Name, a.Purpose, a.Shared = "Notes", "Personal notes", false
@@ -95,23 +89,15 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
 
-	// The invitation shows the plan before joining, without any chat.
+	// Company Teams (on everywhere) put added people in at once: nothing to accept, no invitation listed (#8127).
+	// A repeated accept from an interrupted join is the same answer, not an error.
 	var listed struct {
-		Invites []struct {
-			ProjectID  string              `json:"project_id"`
-			Onboarding *crewTeamInvitePlan `json:"onboarding"`
-		} `json:"invites"`
+		Invites []json.RawMessage `json:"invites"`
 	}
 	decode(call("newbie", "GET", "/api/crew-teams", ""), &listed)
-	if len(listed.Invites) != 1 || listed.Invites[0].Onboarding == nil || listed.Invites[0].Onboarding.FirstTask != "Run the checkout test" || len(listed.Invites[0].Onboarding.Agents) != 1 {
-		t.Fatalf("invite preview: %s", mustJSON(t, listed))
+	if len(listed.Invites) != 0 {
+		t.Fatalf("company Teams: an added person still has an invitation: %s", mustJSON(t, listed))
 	}
-	// Before accepting there is no onboarding to read: the plan on the invitation is all they see.
-	if w := call("newbie", "POST", base+"/checklists", `{"action":"onboarding"}`); w.Code == 200 {
-		t.Fatalf("an invited person read the Team's onboarding before joining: %s", w.Body.String())
-	}
-
-	// Accept, then retry the accept (an interrupted join): the same answer, never an error.
 	for i := 0; i < 2; i++ {
 		if w := call("newbie", "POST", base+"/invite", `{"accept":true}`); w.Code != 200 {
 			t.Fatalf("accept %d: %d %s", i, w.Code, w.Body.String())
@@ -123,15 +109,14 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 		t.Fatalf("newcomer onboarding: %+v", mine)
 	}
 
-	// Revoked before accepting: refused, and nothing is listed for them.
+	if w := call("late", "POST", base+"/checklists", `{"action":"onboarding"}`); w.Code != 200 {
+		t.Fatalf("a Team member could not read the onboarding: %d %s", w.Code, w.Body.String())
+	}
+	// Removed from the Team: no onboarding, no plan.
 	if w := call("owner", "PUT", base, `{"name":"Example","on":true,"people":[{"user_id":"newbie"}],"folder":{"folders":[{"path":"team"}]}}`); w.Code != 200 {
-		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
+		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
 	}
-	if w := call("late", "POST", base+"/invite", `{"accept":true}`); w.Code != 404 || !strings.Contains(w.Body.String(), "Nothing was connected") {
-		t.Fatalf("revoked accept: %d %s", w.Code, w.Body.String())
-	}
-	decode(call("late", "GET", "/api/crew-teams", ""), &listed)
-	if len(listed.Invites) != 0 {
-		t.Fatalf("a revoked invitation is still listed: %s", mustJSON(t, listed))
+	if w := call("late", "POST", base+"/checklists", `{"action":"onboarding"}`); w.Code == 200 {
+		t.Fatalf("a removed person still reads the onboarding: %s", w.Body.String())
 	}
 }
