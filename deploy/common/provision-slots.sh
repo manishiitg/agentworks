@@ -116,6 +116,26 @@ print_group_refresh_notice() {
   echo "Restarting individual user services alone does not refresh their inherited groups. Verify services and run the slot self-test afterward."
 }
 
+# Slots must be able to walk to their own files (they cannot list anything they have no access to):
+# search-only for everyone on the folders above the app and the docs, nothing else. Runs in both
+# full init and fast-path ensure so a deploy step that resets <app>/data or <app>/data/docs to 0700
+# cannot lock slots out (#8556).
+ensure_slot_traversal() {
+  local walk dir
+  for walk in "$HOME_DIR" "$DOCS"; do
+    for dir in "$walk" $(python3 -c 'import os,sys
+p=os.path.dirname(sys.argv[1])
+while p not in ("/", ""):
+    print(p); p=os.path.dirname(p)' "$walk"); do
+      [[ -d "$dir" && "$dir" != /srv && "$dir" != /var && "$dir" != /var/lib && "$dir" != /data ]] || continue
+      [[ "$(stat -c %a "$dir")" =~ [1357]$ ]] || chmod o+x "$dir"
+    done
+  done
+  if [[ -d /etc/agentworks ]]; then chmod o+x /etc/agentworks; fi
+  if [[ -d "$DOCS/_users" ]]; then chmod 0711 "$DOCS/_users"; fi
+  if [[ -d "$DOCS/config" ]]; then chmod 0700 "$DOCS/config"; fi
+}
+
 cmd_init() {
   # A shared host's existing account may belong to another product. Reject
   # the complete range before changing groups, directories or sudo rules.
@@ -154,18 +174,7 @@ cmd_init() {
     install -d -o "$PRODUCT" -g "$slot" -m 2770 "$HOME_DIR/slots/state/$slot" "$HOME_DIR/slots/run/$slot"
   done
   install -d -o "$PRODUCT" -g "$PRODUCT" -m 0700 "$HOME_DIR/slots/run/.sessions"
-  # Slots must be able to walk to their own files (they cannot list anything they have no access to):
-  # search-only for everyone on the folders above the app and the docs, nothing else.
-  local walk dir
-  for walk in "$HOME_DIR" "$DOCS"; do
-    for dir in "$walk" $(python3 -c 'import os,sys
-p=os.path.dirname(sys.argv[1])
-while p not in ("/", ""):
-    print(p); p=os.path.dirname(p)' "$walk"); do
-      [[ -d "$dir" && "$dir" != /srv && "$dir" != /var && "$dir" != /var/lib && "$dir" != /data ]] || continue
-      [[ "$(stat -c %a "$dir")" =~ [1357]$ ]] || chmod o+x "$dir"
-    done
-  done
+  ensure_slot_traversal
 
   # The one program the service account may run as a slot.
   install -d -o root -g root -m 0755 "$(dirname "$LIBEXEC")" "$LIBEXEC"
@@ -816,6 +825,7 @@ cmd_ensure() {
   local fast=0
   if slots_already_initialized; then
     fast=1
+    ensure_slot_traversal
   else
     # init is idempotent and is what installs the sudo rule and the launcher config: run it whenever anything is missing
     # (fresh host, higher SLOT_COUNT, changed limits, or SLOT_FULL_SYNC=1).
