@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -31,9 +32,15 @@ func (api *StreamingAPI) claudeAILinkStandbyPass(ctx context.Context) {
 	}
 	owner := GetDefaultUserID()
 	for _, sessionID := range claudeAILinkOptedInChats() {
-		// Never linked yet: it links on its next turn. Its own process (running, or warm with the link) or a standby
-		// already holds it: nothing to do.
-		if claudeAILinkSavedSessionID(sessionID) == "" || claudecode.ClaudeSDKSessionActive(sessionID) || claudecode.ClaudeAILinkHeldByChat(sessionID) || claudecode.ClaudeAILinkStandbyRunning(sessionID) {
+		// Never linked yet, or its claude.ai session is gone (the helper forgot it): it links on its next turn. Its own
+		// process (running, or warm with the link) or a standby already holds it: nothing to do.
+		if claudeAILinkSavedSessionID(sessionID) == "" {
+			if claudeAILinkStateForgotten(sessionID) {
+				logOnChange("claude_ai_standby|"+sessionID, "[CLAUDE_AI_LINK] event=standby chat=%s action=skip reason=session_gone", sessionID)
+			}
+			continue
+		}
+		if claudecode.ClaudeSDKSessionActive(sessionID) || claudecode.ClaudeAILinkHeldByChat(sessionID) || claudecode.ClaudeAILinkStandbyRunning(sessionID) {
 			continue
 		}
 		reason, detail := api.claudeAILinkStandbySkip(ctx, owner, sessionID), ""
@@ -47,6 +54,17 @@ func (api *StreamingAPI) claudeAILinkStandbyPass(ctx context.Context) {
 			logOnChange("claude_ai_standby|"+sessionID, "[CLAUDE_AI_LINK] event=standby chat=%s action=skip reason=%s err=%q", sessionID, reason, detail)
 		}
 	}
+}
+
+// claudeAILinkStateForgotten: the chat was linked once (its state file exists) but the helper forgot its claude.ai
+// session (session_gone or session_not_bridge), so there is nothing to keep reachable until its next turn.
+func claudeAILinkStateForgotten(sessionID string) bool {
+	path := claudeAILinkStatePath(sessionID)
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // claudeAILinkStandbySkip says why a linked chat gets no standby: it is gone, or it now runs another model.
