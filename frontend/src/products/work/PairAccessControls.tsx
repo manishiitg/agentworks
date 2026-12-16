@@ -9,7 +9,7 @@ import {
   readPairAccess,
   wholeTeamExceptions,
   wholeTeamPairPayload,
-  type PairAccess,
+  type PairAccessInput,
   type PairAccessLevel,
   type PairAccessPayload,
 } from './pairAccess'
@@ -74,7 +74,7 @@ export function PairAccessControls({
   options: CrewShareChatOption[]
   audience: string
   chosenPeople: AudienceMember[]
-  pairAccess?: PairAccess
+  pairAccess?: PairAccessInput
   teammates: AudienceMember[]
   connection?: string
   canChange: boolean
