@@ -1860,9 +1860,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   useLayoutEffect(() => {
     if (lastResizedRef.current?.text === inputText && lastResizedRef.current.product === isProductSurface) return
     lastResizedRef.current = { text: inputText, product: isProductSurface }
-    if (textareaRef.current) {
-      if (!inputText || inputText.trim() === '') {
-        textareaRef.current.style.height = isProductSurface ? '32px' : '36px'
+    const textareaEl = textareaRef.current
+    if (textareaEl) {
+      if (!inputText || inputText.trim() === '' || canSkipSingleLineResize(textareaEl, inputText, isProductSurface, textareaWidthRef.current)) {
+        textareaEl.style.height = isProductSurface ? '32px' : '36px'
       } else {
         adjustTextareaHeight()
       }
@@ -3956,7 +3957,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 <ChatComposerControls>
               <div className={'flex min-w-0 max-md:flex-1 max-md:flex-nowrap max-md:gap-0.5 max-md:overflow-hidden md:max-w-full md:flex-wrap md:gap-1 items-center'}>
                 {compactComposerActions && (phone || !unifiedComposerMenu) && <ComposerActionsMenu
-                  key={activeTabId}
+                  resetKey={activeTabId}
                   uploading={isUploadingFiles}
                   onAttach={openAttachmentPicker}
                   onImage={!isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false ? openImagePicker : undefined}

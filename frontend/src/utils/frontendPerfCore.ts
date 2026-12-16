@@ -71,12 +71,26 @@ export interface DomHeapRecord {
   js_heap_limit_mb?: number
 }
 
+export interface TabSwitchProfileRecord {
+  ts: string
+  kind: 'tab_switch_profile'
+  route: string
+  overlay_ms: number
+  push_state_ms: number
+  activate_ms: number
+  notify_ms: number
+  handler_ms: number
+  click_to_raf_ms: number
+  target_events: number
+}
+
 export type FrontendPerfRecord =
   | RenderWindowRecord
   | LongTaskRecord
   | SlowInteractionRecord
   | FrameJankRecord
   | DomHeapRecord
+  | TabSwitchProfileRecord
 
 export interface FrontendPerfCollectorOptions {
   flushIntervalMs?: number
@@ -246,6 +260,7 @@ export class FrontendPerfCollector {
   private readonly areas = new Map<string, AreaBucket>()
   private longTasks: LongTaskRecord[] = []
   private slowInteractions: SlowInteractionRecord[] = []
+  private tabSwitchProfiles: TabSwitchProfileRecord[] = []
   private filteredPassiveInteractions = 0
   private framesTotal = 0
   private framesGt32 = 0
@@ -340,6 +355,30 @@ export class FrontendPerfCollector {
     })
   }
 
+  recordTabSwitchProfile(entry: {
+    overlayMs: number
+    pushStateMs: number
+    activateMs: number
+    notifyMs: number
+    handlerMs: number
+    clickToRafMs: number
+    targetEvents: number
+  }): void {
+    if (this.tabSwitchProfiles.length >= MAX_EVENTS_PER_WINDOW) return
+    this.tabSwitchProfiles.push({
+      ts: this.nowIso(),
+      kind: 'tab_switch_profile',
+      route: scrubRoute(this.getRoute()),
+      overlay_ms: round1(Math.max(0, entry.overlayMs)),
+      push_state_ms: round1(Math.max(0, entry.pushStateMs)),
+      activate_ms: round1(Math.max(0, entry.activateMs)),
+      notify_ms: round1(Math.max(0, entry.notifyMs)),
+      handler_ms: round1(Math.max(0, entry.handlerMs)),
+      click_to_raf_ms: round1(Math.max(0, entry.clickToRafMs)),
+      target_events: Math.max(0, Math.round(entry.targetEvents)),
+    })
+  }
+
   recordFrameGap(gapMs: number): void {
     if (!Number.isFinite(gapMs) || gapMs < 0) return
     this.framesTotal += 1
@@ -406,6 +445,11 @@ export class FrontendPerfCollector {
     if (this.slowInteractions.length > 0) {
       out.push(...this.slowInteractions)
       this.slowInteractions = []
+    }
+
+    if (this.tabSwitchProfiles.length > 0) {
+      out.push(...this.tabSwitchProfiles)
+      this.tabSwitchProfiles = []
     }
 
     if (this.filteredPassiveInteractions > 0) {

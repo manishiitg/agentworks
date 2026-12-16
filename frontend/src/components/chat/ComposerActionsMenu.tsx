@@ -23,6 +23,8 @@ export type ComposerActions = {
   commands?: ComposerCommandPreview & { onOpenCommands: () => void }
   sendOptions?: ChatSendOptionsProps
   onOpenChange?: (open: boolean) => void
+  /** Closes an open menu when the active tab changes without remounting Radix DropdownMenu (#8300). */
+  resetKey?: string | null
   // Plan first (#3711): only for programs with a plan mode.
 }
 
@@ -53,11 +55,20 @@ function MobileSlashCommandList({ commands, onPick, onOpenAll }: {
   )
 }
 
-export function ComposerActionsMenu({ uploading, onAttach, onImage, phoneOptions, onHandOff, commands, sendOptions, onOpenChange }: ComposerActions) {
+export const ComposerActionsMenu = memo(function ComposerActionsMenu({ uploading, onAttach, onImage, phoneOptions, onHandOff, commands, sendOptions, onOpenChange, resetKey }: ComposerActions) {
   const phone = useMobileViewport()
   const afterClose = useRef<(() => void) | null>(null)
   const [open, setOpen] = useState(false)
   const [subView, setSubView] = useState<'main' | 'commands'>('main')
+  const prevResetKeyRef = useRef(resetKey)
+
+  useEffect(() => {
+    if (prevResetKeyRef.current === resetKey) return
+    prevResetKeyRef.current = resetKey
+    afterClose.current = null
+    setOpen(prev => (prev ? false : prev))
+    setSubView(prev => (prev === 'main' ? prev : 'main'))
+  }, [resetKey])
 
   const setSheetOpen = (next: boolean) => {
     setOpen(next)
@@ -191,7 +202,7 @@ export function ComposerActionsMenu({ uploading, onAttach, onImage, phoneOptions
       <ComposerSendKeys busy={Boolean(sendOptions?.busy)} />
     </Menu.Content></Menu.Portal>
   </Menu.Root>
-}
+})
 
 /** Reuse the exact actions inside the chat's model/context menu. */
 export function ComposerActionItems({ uploading, onAttach, onHandOff, commands, sendOptions, deferAction, attachOnBar = false, showAccountLink = true, onOpenAccounts }: ComposerActions & { deferAction: (action: () => void) => void; attachOnBar?: boolean; showAccountLink?: boolean; onOpenAccounts?: () => void }) {
