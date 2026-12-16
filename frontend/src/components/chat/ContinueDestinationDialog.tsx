@@ -11,10 +11,22 @@ type Place = {
 const isPersonal = (row: Place) => row.kind === 'server' && row.space === 'mine'
 const route = '/continue-online/destinations'
 
-export function ContinueDestinationDialog({ project, chatKey, tabId, app, close, resolveChat }: {
+class StepTimeout extends Error {
+  constructor(readonly step: string) { super(step) }
+}
+/** A press never stays busy forever (#8041: Move to cloud hung with the rows greyed out and nothing in the log). */
+function withLimit<T>(work: Promise<T>, ms: number, step: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StepTimeout(step)), ms) })])
+    .finally(() => clearTimeout(timer))
+}
+
+export function ContinueDestinationDialog({ project, chatKey, tabId, app, close, resolveChat, onStep }: {
   project: string; chatKey: string; tabId: string; close: () => void
   /** An app's move (#8041) opens the picker before its agent's chat is open: find that chat when Move is pressed. */
   resolveChat?: () => Promise<{ tabId: string; chatKey: string } | undefined>
+  /** Each step of a press, for the server log (short lowercase codes). */
+  onStep?: (step: string) => void
   /** Started from an app's Online 24/7 (#8041): this agent moves online and then moves the app into the same project. */
   app?: { id: string; title: string }
 }) {
@@ -57,27 +69,36 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
   async function confirm(place: Place, signal?: AbortSignal) {
     setBusy(true)
     setError('')
+    onStep?.(`confirm,place=${place.kind}-${place.space || 'none'}`)
     try {
-      const chat = resolveChat ? await resolveChat() : { tabId, chatKey }
+      const chat = resolveChat ? await withLimit(resolveChat(), 15000, 'find_chat') : { tabId, chatKey }
       console.info(`[CONTINUE_ONLINE] event=send_to_chat app=${app ? 'yes' : 'no'} found=${!!chat}`)
       if (!chat) {
         setError("The app's agent chat didn't open. Open it from the left menu and try again.")
         return
       }
-      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chat.chatKey, place, ...(app ? { app: app.id } : {}) }, false, signal)
-      if (signal?.aborted || !dialog.current?.open) return
+      const { ref } = await withLimit(teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chat.chatKey, place, ...(app ? { app: app.id } : {}) }, false, signal), 30000, 'pick')
+      onStep?.('picked')
+      if (signal?.aborted || !dialog.current?.open) {
+        onStep?.(`stopped,aborted=${!!signal?.aborted}`)
+        return
+      }
       const task = place.kind === 'ssh'
         ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. Keep the dev box AI account. Only the review card can transfer selected setup. Never put credentials in messages or files. Tell me what to review, including optional schedules.'
         : CONTINUE_ONLINE_ASK
       const carry = app ? `Move this agent online and take the app "${app.title}" with it: the plan lists the app; say in the handoff note what it needs, and after the handoff move the app into the same project as the follow-up says. ` : ''
       const prompt = carry + task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
-      if (sendToTab(chat.tabId, prompt)) {
+      const sent = sendToTab(chat.tabId, prompt)
+      onStep?.(`sent=${sent}`)
+      if (sent) {
         window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId: chat.tabId } }))
         close()
       }
       else setError('This chat closed. Reopen it and try again.')
     } catch (e) {
-      if (!signal?.aborted) setError(teamFailure(e).message)
+      onStep?.(`failed,at=${e instanceof StepTimeout ? e.step : 'error'}`)
+      if (e instanceof StepTimeout) setError(e.step === 'find_chat' ? "The app's agent chat didn't open. Open it from the left menu and try again." : 'The server took too long to answer. Try again.')
+      else if (!signal?.aborted) setError(teamFailure(e).message)
     } finally {
       if (!signal?.aborted) setBusy(false)
     }
@@ -95,6 +116,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
         return <button key={[row.kind, row.space, row.connection, row.project].join(':')} aria-pressed={choice === row} disabled={busy} onClick={() => {
             choose(row)
             setError('')
+            onStep?.(`click,${row.kind}-${row.space || 'none'}`)
             if (row.kind === 'ssh' || isPersonal(row)) void confirm(row)
           }}
           className="flex w-full items-center gap-3 rounded-lg p-2 text-left enabled:hover:bg-muted aria-pressed:bg-primary/10 disabled:opacity-60">
