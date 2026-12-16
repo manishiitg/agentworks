@@ -139,8 +139,12 @@ func overviewServerStatus(owner string, c desktopConnection, code int, err error
 	switch {
 	case err == nil && code == http.StatusOK:
 		return overviewConnected, "ok"
-	case err == nil && (code == http.StatusUnauthorized || code == http.StatusForbidden):
-		return overviewSignIn, "accounts_http_refused"
+	case err == nil && code == http.StatusUnauthorized:
+		// The saved sign-in expired or was revoked: signing in again fixes it.
+		return overviewSignIn, "accounts_http_401"
+	case err == nil && code == http.StatusForbidden:
+		// Signed in but not allowed to list accounts: signing in again would not help, so no Sign in again (no loop).
+		return overviewStatusUnavailable, "accounts_http_403"
 	case err == nil:
 		return overviewStatusUnavailable, "accounts_http_error"
 	}

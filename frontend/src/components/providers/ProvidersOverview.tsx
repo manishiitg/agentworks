@@ -169,7 +169,7 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                         {sandbox && <> · {sandbox.level === 'full' ? 'Commands & files sandboxed' : 'File limits only'}</>}
                       </>
                     ) : (
-                      server.signed_in_as && <> · signed in as {server.signed_in_as}</>
+                      server.signed_in_as && <> · {server.status === 'sign_in' ? 'was' : ''} signed in as {server.signed_in_as}</>
                     )}
                   </p>
                 </div>
