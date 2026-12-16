@@ -772,7 +772,8 @@ func TestQueuedPairMessageRechecksCanTypeWhenItStarts(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]}]}`)
 	activateTestAccounts(t, "other")
-	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
+	// The sender works in the project as a User, not a builder (#8602's report).
+	if _, err := defaultProjectOwners().AddUser("work", "test-team", "other"); err != nil {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()

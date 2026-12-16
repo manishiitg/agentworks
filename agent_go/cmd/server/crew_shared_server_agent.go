@@ -154,10 +154,23 @@ func projectAgentCanType(ctx context.Context, project, key, session, maker, send
 	if !ok || reg.ID == "" {
 		return false, "not_registered"
 	}
-	if t.canWrite(reg.ID, sender, time.Now().UTC()) {
+	return projectAgentTypeAccess(t, project, reg.ID, sender)
+}
+
+// projectAgentTypeAccess is the one Can type rule for a teammate typing into agentID's chat, at send and when a queued
+// message starts. Anyone who works in the project counts, a User added directly included (the Pair scope alone leaves
+// direct Users out, but a Team agent is used by everyone in the project); the agent's own Pair choice then decides:
+// Can type types, View only only reads, not shared neither.
+func projectAgentTypeAccess(t crewTeam, project, agentID, sender string) (bool, string) {
+	a, ok := t.sharedAgent(agentID)
+	if !ok {
+		return false, "not_registered"
+	}
+	inProject := slices.Contains(projectAgentAudience(project), sender) || crewPairViewerInScope(t, sender)
+	if inProject && a.canPairType(sender) {
 		return true, "can_type"
 	}
-	if a, ok := t.sharedAgent(reg.ID); ok && a.canRead(sender) && crewPairViewerInScope(t, sender) {
+	if inProject && a.canRead(sender) {
 		return false, "view_only"
 	}
 	return false, "not_shared"
