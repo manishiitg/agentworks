@@ -1,15 +1,20 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
 func decodeCacheRecord(agents int) crewTeam {
-	t := crewTeam{RegistryVersion: 1, ProjectID: "team", OwnerID: "owner", On: true,
+	t := crewTeam{RegistryVersion: 1, SharingModel: crewTeamSharingModel, ProjectID: "team", OwnerID: "owner", On: true,
 		People:        []crewTeamPerson{{UserID: "ann"}},
 		Projects:      []crewTeamProject{{ProjectID: "online"}},
 		AgentDefaults: map[string]string{"project:online/ann": "whole_team"},
@@ -94,4 +99,82 @@ func BenchmarkCrewTeamRecordDecode(b *testing.B) {
 		_, err := decodeCrewTeamRecord("bench", raw)
 		return err
 	})
+}
+
+func TestCrewTeamSharingMoveSavedOnce(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	dir, err := crewTeamDir("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "team.json")
+	raw := []byte(`{"registry_version":1,"project_id":"team","owner_id":"owner","revision":42,
+ "agents":{"a":{"id":"a","owner_id":"owner","place":"mac","in_team":true,"shared":true,"chat_team":true},
+ "b":{"id":"b","owner_id":"owner","place":"mac","in_team":true}},
+ "pairs":{"a":{"agent_id":"a","owner_id":"owner","scope":"chosen","people":["peer"],"joined_by":["peer"],"started_at":"2026-01-01T00:00:00Z"}}}`)
+	if err = os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(orig); crewTeamDecoded.Delete(path) })
+	mu := crewTeamRecordMutex(dir)
+	mu.Lock()
+	_, err = readCrewTeamRecord("team")
+	mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, raw) {
+		t.Fatal("rewrote under a writer's lock")
+	}
+	var first os.FileInfo
+	for i := range 6 {
+		if i == 3 {
+			crewTeamDecoded.Delete(path)
+		} // cold read after restart
+		got, err := readCrewTeamRecord("team")
+		if err != nil || got.Revision != 42 || got.SharingModel != crewTeamSharingModel || !got.Agents["a"].Shared || !got.Agents["a"].canRead("peer") || got.Agents["a"].canRead("other") || !got.Agents["b"].private() {
+			t.Fatalf("sharing changed, read %d: %v", i, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == nil {
+			first = info
+		} else if !os.SameFile(first, info) {
+			t.Fatal("repeat read rewrote file")
+		}
+	}
+	data, err := os.ReadFile(path)
+	var saved crewTeam
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved.SharingModel != crewTeamSharingModel || !saved.Agents["a"].canRead("peer") {
+		t.Fatal("conversion missing on disk")
+	}
+	if strings.Count(logs.String(), "event=sharing_model_moved ") != 1 || !strings.Contains(logs.String(), "saved=true") {
+		t.Fatal("expected exactly one durable move")
+	}
+	// A late migration must not overwrite a concurrent edit, even at the same revision.
+	saved.Agents = nil
+	saveCrewSharingMove(dir, raw, saved)
+	if current, _ := os.ReadFile(path); !bytes.Equal(data, current) {
+		t.Fatal("overwrote newer file")
+	}
+	for _, extra := range []string{`"future_setting":true`, `"pairs":"broken"`} {
+		unknown := []byte(`{"registry_version":1,"project_id":"team","owner_id":"owner",` + extra + `}`)
+		if err := os.WriteFile(path, unknown, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readCrewTeamRecord("team"); err != nil {
+			t.Fatal(err)
+		}
+		if current, _ := os.ReadFile(path); !bytes.Equal(unknown, current) {
+			t.Fatal("rewrote unrecognized record")
+		}
+	}
 }

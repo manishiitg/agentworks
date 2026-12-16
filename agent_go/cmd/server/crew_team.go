@@ -663,12 +663,15 @@ func readCrewTeamRecordCtx(ctx context.Context, project string) (crewTeam, error
 	if st := crewTeamReqStatsFrom(ctx); st != nil {
 		st.teamDecodes.Add(1)
 	}
-	t, err := decodeCrewTeamRecord(path, b)
-	if err == nil {
-		t = t.withoutChosenAudience()
-	}
+	t, legacy, err := decodeCrewTeamRecordVersion(path, b)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
+	}
+	if err == nil {
+		if legacy {
+			saveCrewSharingMove(dir, b, t)
+		}
+		t = t.withoutChosenAudience()
 	}
 	if err == nil && statErr == nil && crewTeamWriteGen.Load() == genBefore {
 		t.sourceGen = genBefore
@@ -677,6 +680,37 @@ func readCrewTeamRecordCtx(ctx context.Context, project string) (crewTeam, error
 	}
 	return t, err
 }
+
+// Only the canonical full record reaches here, never a header, projection or
+// incoming Mac snapshot. A reader may already hold this lock: leave the move
+// for that writer or the next read. Never replace a more recent sharing edit.
+// Only the representation changes, not the published Team revision.
+func saveCrewSharingMove(dir string, raw []byte, t crewTeam) {
+	mu := crewTeamRecordMutex(dir)
+	if !mu.TryLock() {
+		return
+	}
+	defer mu.Unlock()
+	current, err := os.ReadFile(filepath.Join(dir, "team.json"))
+	if err != nil || !bytes.Equal(raw, current) {
+		return
+	}
+	if err := writeCrewTeamFileAtomic(dir, t); err != nil {
+		logOnChangeEvery("sharing_model_save|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] event=sharing_model_save_failed project=%s reason=write_failed err=%v", t.ProjectID, err)
+		return
+	}
+	paired, shared := 0, 0
+	for _, a := range t.Agents {
+		if a.audience() != crewTeamAudienceOnlyMe {
+			paired++
+		}
+		if a.Shared {
+			shared++
+		}
+	}
+	log.Printf("[CREW_TEAM] event=sharing_model_moved project=%s agents=%d paired=%d shared=%d saved=true", t.ProjectID, len(t.Agents), paired, shared)
+}
+
 func writeCrewTeam(t crewTeam) error {
 	return writeCrewTeamWithAgents(t, nil)
 }

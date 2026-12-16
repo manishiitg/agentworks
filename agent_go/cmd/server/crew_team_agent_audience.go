@@ -86,16 +86,16 @@ func (a *crewTeamRegisteredAgent) setAudience(audience string, people []string) 
 // withSharingModel is the one-off move to Pair and Share (#8197, owner 15 Dec 10:03; delete once every server has
 // moved): an agent Shared today stays Share on; an existing Pair session becomes its Pair (chosen people or Whole
 // Team); an online project's own agent (Always on) turns Share on; everything else is private (Pair only its person,
-// Share off). Applied on every read of an unmoved record; the next save persists it with SharingModel set.
+// Share off). A full read saves the conversion before any viewer-specific overlays are applied.
 func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
 	if t.SharingModel >= crewTeamSharingModel {
 		return t
 	}
 	agents := make(map[string]crewTeamRegisteredAgent, len(t.Agents))
-	paired, shared := 0, 0
+	online := len(t.Agents) > 0 && crewLivesOnServer(t.ProjectID)
 	for id, a := range t.Agents {
 		_, onlineRow := crewTeamMemberProjectID(a.OwnerID)
-		alwaysOn := onlineRow || crewLivesOnServer(t.ProjectID) && a.Place != "mac"
+		alwaysOn := onlineRow || online && a.Place != "mac"
 		a.Shared = a.Shared || alwaysOn
 		a.InTeam, a.People, a.PairAccess = false, nil, nil
 		if p, ok := pairs[id]; ok {
@@ -105,16 +105,9 @@ func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
 				a.People = slices.Clone(p.People)
 			}
 		}
-		if a.audience() != crewTeamAudienceOnlyMe {
-			paired++
-		}
-		if a.Shared {
-			shared++
-		}
 		agents[id] = a
 	}
 	t.Agents, t.SharingModel = agents, crewTeamSharingModel
-	logOnChangeEvery("sharing_model:"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] event=sharing_model_moved project=%s agents=%d paired=%d shared=%d", t.ProjectID, len(agents), paired, shared)
 	return t
 }
 

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"log"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestCrewTeamPresenceNoteDeduplicatesMatchingMakerViewAndKeepsDivergence(t *testing.T) {
@@ -110,5 +112,44 @@ func TestOfflineCopyAppNotSharedLogOnChange(t *testing.T) {
 	logOnChange(key, "[AGENT_OFFLINE_COPY] project=%s session=%s event=skipped reason=app_not_shared", "proj-t5", "sess-t5")
 	if got := strings.Count(buf.String(), "reason=app_not_shared"); got != 2 {
 		t.Fatalf("expected re-log after wanted reset, got %d:\n%s", got, buf.String())
+	}
+}
+
+func TestTeammateRowsChangeOnlyAndIDs(t *testing.T) {
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	const project = "project-row-log"
+	key := "teammate_rows|" + project + "|viewer-id|person-id"
+	logOnChangeLast.Delete(key)
+	t.Cleanup(func() {
+		log.SetOutput(orig)
+		logOnChangeLast.Delete(key)
+		logOnChangeLast.Delete("teammate_rows|" + project + "|peer@example.com|person-id")
+	})
+	logTeammateRows(project, "viewer-id", "person-id", 0, 0, 0)
+	if buf.Len() != 0 {
+		t.Fatal("empty roster emitted a refusal")
+	}
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() { defer wg.Done(); logTeammateRows(project, "viewer-id", "person-id", 1, 1, 2) }()
+	}
+	wg.Wait()
+	entry, _ := logOnChangeLast.Load(key)
+	previous := entry.(logOnChangeEntry)
+	previous.at = time.Now().Add(-48 * time.Hour)
+	logOnChangeLast.Store(key, previous)
+	logTeammateRows(project, "viewer-id", "person-id", 1, 1, 2)
+	if strings.Count(buf.String(), "event=teammate_rows ") != 1 || !strings.Contains(buf.String(), "viewer=viewer-id person=person-id") {
+		t.Fatal("identical projections must log once by ID")
+	}
+	logTeammateRows(project, "viewer-id", "person-id", 2, 1, 1)
+	logTeammateRows(project, "peer@example.com", "person-id", 1, 1, 2)
+	logTeammateRows(project, "viewer-id", "person-id", 3, 1, 0)
+	logTeammateRows(project, "viewer-id", "person-id", 3, 1, 0)
+	if strings.Contains(buf.String(), "@") || strings.Count(buf.String(), "reason=not_shared") != 3 || strings.Count(buf.String(), "hidden=0") != 1 {
+		t.Fatal("missing transition or leaked address")
 	}
 }
