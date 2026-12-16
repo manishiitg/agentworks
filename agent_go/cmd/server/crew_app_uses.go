@@ -103,7 +103,7 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 	}
 	apps := map[string]crewAppUse{}
 	var agentNames map[string]string
-	canMove := len(ids) > 0 && IsLocalMode() && api.appMoveAllowed(r.Context(), projectID)
+	canMove := IsLocalMode() && api.appMoveAllowed(r.Context(), projectID)
 	saved := map[string]appLinks{}
 	unlinked := map[string]string{}
 	for _, id := range ids {
@@ -152,7 +152,9 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 		apps[id] = use
 		logOnChange("app_group:"+projectID+":"+id, "[SIDEBAR] event=app_group project=%s app=%s agents=%d agents_missing=%d workflows=%d tables=%d schedules=%d online=%t", projectID, id, len(use.Agents), missing, len(use.Workflows), use.Tables, len(use.Schedules), use.Online != nil)
 	}
-	writeAIJSON(w, map[string]any{"apps": apps})
+	// groups: the left menu shows one Apps section, a workflow without a page as its own app (owner, 16 Dec).
+	// can_move: Move online 24/7 is offered for this project's apps, including those workflow-only ones.
+	writeAIJSON(w, map[string]any{"apps": apps, "groups": true, "can_move": canMove})
 }
 
 // crewAppSchedule is one schedule shown under an app in the left menu (owner, 15 Dec 2026): its linked workflows'

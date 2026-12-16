@@ -236,12 +236,17 @@ export function openSidebarWorkflow(row: SidebarWorkflowRow, projectId: string, 
  * capped to 5 inline rows with an "All N workflows…" toggle. When collapsed, any running or failed workflow
  * auto-surfaces right underneath with its active step or failure line; clicking opens it full width on its live/latest run.
  */
-export function SidebarProjectWorkflows({ projectId, connection, preferences = sidebarPreferenceScope(connection) }: { projectId: string; connection?: string; preferences?: SidebarPreferenceScope }) {
+export function SidebarProjectWorkflows({ projectId, connection, preferences = sidebarPreferenceScope(connection), showSection = true }: { projectId: string; connection?: string; preferences?: SidebarPreferenceScope; showSection?: boolean }) {
   const props = { projectId, connection, preferences }
-  return <ProjectWorkflows key={useSidebarSectionKey(props)} {...props} />
+  const key = useSidebarSectionKey(props)
+  // With app groups on there is one Apps section (owner, 16 Dec): this keeps loading workflows and their status for it,
+  // and shows nothing of its own. Off, it is the developer-mode Workflows section as before.
+  const unified = useSidebarAppGroups(state => !!state.meta[sidebarGroupKey(projectId, connection)])
+  if (!unified && !showSection) return null
+  return <ProjectWorkflows key={key} {...props} hidden={unified} />
 }
 
-function ProjectWorkflows({ projectId, connection, preferences }: SidebarSectionProps) {
+function ProjectWorkflows({ projectId, connection, preferences, hidden }: SidebarSectionProps & { hidden: boolean }) {
   const [refresh, setRefresh] = useState(0)
   const retry = () => setRefresh(n => n + 1)
   const { open, toggle, explicitlyClosed } = useProjectDisclosure('workflows', projectId, preferences)
@@ -416,6 +421,7 @@ function ProjectWorkflows({ projectId, connection, preferences }: SidebarSection
     openSidebarWorkflow(row, projectId, statuses.get(rowKey(row))?.runFolder)
   }
 
+  if (hidden) return null
   return <div role="group" aria-label="Workflows" className="-mt-1 mb-1">
     <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
       <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
