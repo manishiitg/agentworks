@@ -4,6 +4,7 @@ import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { teamAgentFor, teamAgentForTab, useTeamTab } from './teamApi'
+import { isOnlineProjectBuilderRead } from './teamRoster'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { GitFork, Pencil, Sparkles } from 'lucide-react'
@@ -29,8 +30,17 @@ export function useChatShareLines(tabId?: string | null) {
   const watching = tab?.metadata?.agentProfileTabCanWrite === false && (!viewer || tab.metadata.agentProfileTabOwnerID !== viewer)
   const team = useTeamTab(watching ? tab?.metadata?.agentProfileProjectId : undefined)
   const agent = watching ? teamAgentFor(team.view?.agents, tab?.metadata?.agentProfileConversationKey) : undefined
-  // A chat its owner is pairing with you shows in full even when it isn't shared with the Team (#6095, owner 7 Dec).
-  if (watching && !team.error && (agent?.chat_invited || agent?.can_pair_write)) return { private: '' }
+  const builderRead = watching && isOnlineProjectBuilderRead({
+    view: team.view,
+    projectId: tab?.metadata?.agentProfileProjectId,
+    key: tab?.metadata?.agentProfileConversationKey,
+    ownerId: tab?.metadata?.agentProfileTabOwnerID,
+    place: agent?.place,
+    chatLocation: tab?.metadata?.agentProfileChatLocation,
+    onlineProject: tab?.metadata?.agentProfileOnlineProject,
+  })
+  // A chat its owner is pairing with you, or a fellow builder's online project chat (#8491), shows in full.
+  if (watching && !team.error && (agent?.chat_invited || agent?.can_pair_write || builderRead)) return { private: '' }
   return { private: !watching ? '' : team.error ? 'Could not check access to this chat. Refresh the Team and try again.' : !team.view ? 'Checking access to this chat…' : !agent?.in_team ? 'This agent’s chat is not available to you now.' : agent.chat_private_line || '' }
 }
 

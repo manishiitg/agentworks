@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Info, Lock, MessageCircleQuestion, Users } from 'lucide-react'
+import { Eye, Info, Lock, MessageCircleQuestion, Users } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
 /** The three ways to use a teammate's chat (owner, 7 Dec, mockup "Teammate chat: Pairing, Ask, Private"). Every surface
@@ -8,21 +8,23 @@ import { cn } from '../../lib/utils'
  * - Pairing: you work in the chat; what you send goes to the agent and it acts on it.
  * - Ask: you read it and ask questions; answers come from what it already said, so the agent isn't interrupted.
  * - Private: you see its card only; your own agent asks it for you. */
-export type TeammateChatMode = 'pairing' | 'ask' | 'private'
+export type TeammateChatMode = 'pairing' | 'ask' | 'private' | 'view'
 
 /** Mode from the server's row: can_pair_write wins; a chat the server keeps private (its private line) is Private. */
-export function teammateChatMode(row: { canPairWrite?: boolean; privateLine?: boolean }): TeammateChatMode {
+export function teammateChatMode(row: { canPairWrite?: boolean; privateLine?: boolean; viewOnly?: boolean }): TeammateChatMode {
  if (row.canPairWrite) return 'pairing'
  if (row.privateLine) return 'private'
+ if (row.viewOnly) return 'view'
  return 'ask'
 }
 
-export const MODE_WORD: Record<TeammateChatMode, string> = { pairing: 'Pairing', ask: 'Ask', private: 'Private' }
+export const MODE_WORD: Record<TeammateChatMode, string> = { pairing: 'Pairing', ask: 'Ask', private: 'Private', view: 'View only' }
 
 export const MODE_LINE: Record<TeammateChatMode, string> = {
  pairing: 'You work in the chat together. What you send goes to the agent.',
  ask: "You can read it and ask questions. The agent isn't interrupted.",
  private: 'You see its card only. Your agent can ask it for you.',
+ view: 'You can read this chat. Typing needs Pairing from its owner.',
 }
 
 const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string }> = {
@@ -44,6 +46,12 @@ const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string;
   strip: 'border-border bg-muted/40',
   box: '',
  },
+ view: {
+  chip: 'border-border bg-muted/70 text-muted-foreground',
+  dot: 'bg-muted-foreground/60',
+  strip: 'border-border bg-muted/40',
+  box: '',
+ },
 }
 
 export const modeBoxClass = (mode: TeammateChatMode) => TONE[mode].box
@@ -51,6 +59,7 @@ export const modeBoxClass = (mode: TeammateChatMode) => TONE[mode].box
 function ModeIcon({ mode, className }: { mode: TeammateChatMode; className?: string }) {
  if (mode === 'pairing') return <Users aria-hidden="true" className={className} />
  if (mode === 'private') return <Lock aria-hidden="true" className={className} />
+ if (mode === 'view') return <Eye aria-hidden="true" className={className} />
  return <MessageCircleQuestion aria-hidden="true" className={className} />
 }
 

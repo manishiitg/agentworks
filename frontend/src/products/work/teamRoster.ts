@@ -11,6 +11,45 @@ export function pairedPeer(row: Access) {
   return !row.mine && Boolean(row.chat_invited || row.can_pair_write)
 }
 
+/** Direct server project chat key: excludes :team: mirrors, :schedule: runs, and Mac relay keys. */
+export function isDirectOnlineProjectChatKey(projectId?: string, key?: string): boolean {
+  if (!projectId || !key) return false
+  if (key === projectId) return true
+  if (key.includes(':team:') || key.includes(':schedule:')) return false
+  const prefix = `${projectId}:chat:`
+  if (!key.startsWith(prefix)) return false
+  const suffix = key.slice(prefix.length)
+  return suffix.length > 0 && !suffix.startsWith('mac-')
+}
+
+/**
+ * Whether the server's Team view confirms a shared online project where the viewer is a project builder
+ * (owner or co-owner) reading another project builder's direct project chat without requiring Pair (#8491).
+ * Never treats Mac Teams, personal spaces, regular Members, SSH/Mac tabs, or linked remote tabs as online builders.
+ */
+export function isOnlineProjectBuilderRead(args: {
+  view?: TeamTabView
+  projectId?: string
+  key?: string
+  ownerId?: string
+  place?: string
+  chatLocation?: string
+  onlineProject?: unknown
+}): boolean {
+  const { view, projectId, key, ownerId, place, chatLocation, onlineProject } = args
+  if (!view || view.panel_kind !== 'online_team' || view.team?.on || view.team?.change_on_mac) return false
+  if (!ownerId || ownerId.startsWith('project:')) return false
+  if (chatLocation === 'mac' || onlineProject) return false
+  if (place && place !== 'server') return false
+  if (!isDirectOnlineProjectChatKey(projectId, key)) return false
+  const people = view.people || []
+  // crewServerTeamTabFor only populates people (with you: true) for actual project builders (owner + co-owners).
+  if (!people.some(person => person.you)) return false
+  const ownerPerson = people.find(person => person.user_id === ownerId)
+  if (!ownerPerson || ownerPerson.you) return false
+  return ownerPerson.note === 'owner' || ownerPerson.note === 'co-owner'
+}
+
 export function teamRowAction(row: Access) {
   return !row.mine && !row.projectTab && !pairedPeer(row) && row.chat_private_line ? 'Ask' : 'Open'
 }

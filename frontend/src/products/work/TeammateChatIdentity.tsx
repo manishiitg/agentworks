@@ -8,6 +8,7 @@ import { ownerShortName, teamAgentPerson } from '../../components/chat/chatTabNa
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openAppProduct } from '../../utils/appNavigation'
 import { teamAgentFor, useTeamTab, type TeamTabAgent, type WorkContext } from './teamApi'
+import { isOnlineProjectBuilderRead } from './teamRoster'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { ModeChip, ModeIntro, teammateChatMode, type TeammateChatMode } from './TeammateChatMode'
 
@@ -21,16 +22,27 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const agent=watching?teamAgentFor(team.view?.agents,tab?.metadata?.agentProfileConversationKey):undefined
  const reach=team.view?.reachable?.find(row=>row.agent_id===agent?.id)
  if(!watching)return null
- const person=teamAgentPerson(agent?.owner_name,agent?.online_project)||ownerShortName(tab?.metadata?.agentProfileTabOwnerName||'another person')
- return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||undefined,purpose:agent?.purpose,questions:agent?.examples,questionsOnly:Boolean(agent?.questions_only),person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online??agent?.online,working:agent?.activity==='running',hidden:!agent?.can_pair_write&&!!agent?.chat_private_line,
+ const projectBuilderRead=isOnlineProjectBuilderRead({
+  view:team.view,
+  projectId:tab?.metadata?.agentProfileProjectId,
+  key:tab?.metadata?.agentProfileConversationKey,
+  ownerId:tab?.metadata?.agentProfileTabOwnerID,
+  place:agent?.place,
+  chatLocation:tab?.metadata?.agentProfileChatLocation,
+  onlineProject:tab?.metadata?.agentProfileOnlineProject,
+ })
+ const ownerPerson=team.view?.people?.find(row=>row.user_id===tab?.metadata?.agentProfileTabOwnerID)
+ const person=teamAgentPerson(agent?.owner_name,agent?.online_project)||ownerShortName(ownerPerson?.name||tab?.metadata?.agentProfileTabOwnerName||'another person')
+ return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url||ownerPerson?.avatar_url,avatar_icon:agent?.avatar_icon||ownerPerson?.avatar_icon,avatar_color:agent?.avatar_color||ownerPerson?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||undefined,purpose:agent?.purpose,questions:agent?.examples,questionsOnly:Boolean(agent?.questions_only),person,place:agent?.place==='mac'?`${person}'s Mac`:(agent?.place==='server'||projectBuilderRead)?'the server':'another computer',online:reach?.online??agent?.online??(projectBuilderRead?true:undefined),working:agent?.activity==='running',hidden:!agent?.can_pair_write&&!projectBuilderRead&&!!agent?.chat_private_line,
   inTeam:Boolean(agent?.in_team), invited:Boolean(agent?.chat_invited),
   terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
+  projectBuilderRead,
   pair:agent?.pair,
   sessionId:tab?.sessionId ?? undefined,
   ask:{target:team.target,address:reach?.address||(agent?.chat_invited?agent.address:undefined),enabled:Boolean(reach||agent?.chat_invited)&&!!team.target&&(Boolean(team.view?.team?.on)||Boolean(agent?.in_team))&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
-  agentId:agent?.id,readable:!!agent?.chat_invited||!!reach?.chat_readable||Boolean(agent?.can_pair_write),project:tab?.metadata?.agentProfileProjectId,
+  agentId:agent?.id,readable:!!agent?.chat_invited||!!reach?.chat_readable||Boolean(agent?.can_pair_write)||projectBuilderRead,project:tab?.metadata?.agentProfileProjectId,
   workContext:reach?.work_context||agent?.work_context,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
@@ -79,7 +91,8 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
  const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
  if(!identity)return null
- return <SharedChatHeader identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden})}
+ const viewOnly=Boolean(identity.projectBuilderRead&&!identity.canPairWrite&&!identity.ask.address)
+ return <SharedChatHeader identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden,viewOnly})}
   backLabel={back?`Back to ${back.name}`:'Back'} onBack={project?()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project}):undefined}>
   {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
@@ -97,7 +110,7 @@ export function SharedChatHeader({identity,mode,onBack,backLabel='Back to chat',
 export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {
  const {name,purpose,person,place,online,working,avatar,connection,workContext}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
- const whereLabel=place==='the server'?'the server':person
+ const whereLabel=place==='the server'?`${person} · the server`:person
  return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm">
   <span aria-hidden="true" className="relative h-7 w-7 shrink-0"><Avatar name={person} {...avatar} connection={connection} className="h-7 w-7 text-xs font-semibold"/><span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${online?'bg-emerald-500':'bg-muted-foreground/50'}`}/></span>
   <span className="flex min-w-0 flex-1 flex-col">

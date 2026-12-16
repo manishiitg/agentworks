@@ -1,4 +1,4 @@
-import { teamRoster, pairedPeer } from '../../products/work/teamRoster'
+import { teamRoster, pairedPeer, isOnlineProjectBuilderRead } from '../../products/work/teamRoster'
 import { useFolds, useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
@@ -299,18 +299,24 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     return 'view'
   }
+  const isBuilderReadRow = (key?: string, ownerId?: string, place?: string) =>
+    isOnlineProjectBuilderRead({ view: team, projectId, key, ownerId, place })
   // Your own agents show their one shared icon from the server's audience (#8197), not a separate pairing mark.
+  // In a shared online project, another builder's direct project chat is readable view-only without Pair (#8491).
   const pairJoinFor = (agent: CrewAgentRow): 'live' | 'joined' | 'offline' | 'view' | undefined => {
     if (!agent.ownerId) return undefined
-    return pairJoinForKey(teammateKeys[agent.tabId] || agent.key)
+    const key = teammateKeys[agent.tabId] || agent.key
+    return pairJoinForKey(key) ?? (isBuilderReadRow(key, agent.ownerId, agent.place) ? 'view' : undefined)
   }
-  // Explicitly shared teammate chats (Pair and View, #6037 / #7540) live directly in the normal reorderable left menu
-  // with their Pair/View icon so people can drag, reorder, or place them into any group (#6007).
+  const pairJoinForClosed = (agent: CrewClosedAgent): 'live' | 'joined' | 'offline' | 'view' | undefined =>
+    pairJoinForKey(agent.key) ?? (isBuilderReadRow(agent.key, agent.ownerId, agent.place) ? 'view' : undefined)
+  // Explicitly shared teammate chats (Pair and View, #6037 / #7540) and online project builder chats (#8491) live
+  // directly in the normal reorderable left menu so people can open, drag, reorder, or place them into any group (#6007).
   const existingSharedKeys = new Set<string>([
     ...teammates.map(agent => teammateKeys[agent.tabId] || agent.key || ''),
     // Only a grouped closed chat has its own rendered row. Otherwise keep the
     // live invitation below, even when the chat has never been opened here.
-    ...theirClosed.filter(agent => groups[agent.key] && pairJoinForKey(agent.key)).map(agent => agent.key),
+    ...theirClosed.filter(agent => groups[agent.key] && pairJoinForClosed(agent)).map(agent => agent.key),
     ...agents.filter(agent => Boolean(agent.forkedFrom && agent.ownerId)).map(agent => agent.key || ''),
   ].filter(Boolean))
   // Match listed rows to Team agents the same way their Pair marks do: a teammate tab's key is the Team key under this
@@ -335,12 +341,24 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         onOpen: () => { openTeammateAgent(projectId, targetKey, item.owner_id); closeDrawer() },
       }
     })
-  const pairedTeammates = [...teammates.filter(agent => Boolean(pairJoinFor(agent))), ...invitedSharedRows].map((agent): CrewAgentRow => {
+  const closedBuilderRows: CrewAgentRow[] = theirClosed
+    .filter(agent => !groups[agent.key] && !existingSharedKeys.has(agent.key) && !pairJoinForKey(agent.key) && isBuilderReadRow(agent.key, agent.ownerId, agent.place))
+    .map(agent => ({
+      tabId: `builder-closed:${agent.key}`,
+      key: agent.key,
+      name: agent.name,
+      isDefault: false,
+      ownerId: agent.ownerId,
+      owner: agent.owner,
+      place: agent.place,
+      onOpen: () => { void agent.open(); closeDrawer(); onClosedOpened?.() },
+    }))
+  const pairedTeammates = [...teammates.filter(agent => Boolean(pairJoinFor(agent))), ...invitedSharedRows, ...closedBuilderRows].map((agent): CrewAgentRow => {
     const row = teamRowFor(agent)
     if (row?.online_project) return { ...agent, place: 'server' }
     return row?.place === 'mac' ? { ...agent, place: 'mac' } : agent
   })
-  const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForKey(agent.key)))
+  const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForClosed(agent)))
   const ungroupedPairTeammates = pairedTeammates.filter(agent => !groupOf(agent))
   // Linked chats and local chats have separate tab orders. Even without a group,
   // their combined list needs the sidebar order, not a cross-project tab move (#8418).
@@ -912,7 +930,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   function closedRow(agent: CrewClosedAgent) {
     const peer = agent.owner ? teamAgentFor(team?.agents, agent.key) : undefined
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForKey(agent.key) : undefined} teamShare={agent.owner ? undefined : agent.teamShare} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForClosed(agent) : undefined} teamShare={agent.owner ? undefined : agent.teamShare} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }
