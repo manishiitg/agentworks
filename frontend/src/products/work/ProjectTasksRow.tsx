@@ -425,6 +425,7 @@ export function ProjectTaskPage({ row, projectId, task, onAgent }: { row: CrewPa
       {task.from && <span>· moved from {task.from}</span>}
       {task.goal_name && <span className="rounded bg-primary/10 px-1 text-primary">◎ {task.goal_name}</span>}
     </p>
+    {task.done_when ? <p className="pt-1 text-[11px] text-foreground"><span className="text-muted-foreground">Done when </span>{task.done_when}</p> : null}
     <ol aria-label="Steps" className="flex flex-wrap gap-1 pt-1.5 text-[10.5px]">
       {steps.map((step, index) => <li key={step} aria-current={index === at ? 'step' : undefined}
         className={`rounded px-1.5 ${index === at ? (task.done ? 'bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 font-medium text-foreground') : index < at ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}`}>{index < at ? '✓ ' : ''}{step}</li>)}

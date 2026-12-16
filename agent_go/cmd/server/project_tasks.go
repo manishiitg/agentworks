@@ -68,9 +68,10 @@ type projectTaskGroup = apicontract.ProjectTaskGroup
 type projectTask struct {
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
-	Group    string   `json:"group,omitempty"`  // one of the list's groups; "" or an unknown name shows under Other
-	Pinned   bool     `json:"pinned,omitempty"` // first in its group
-	Due      string   `json:"due,omitempty"`    // YYYY-MM-DD
+	Group    string   `json:"group,omitempty"`     // one of the list's groups; "" or an unknown name shows under Other
+	Pinned   bool     `json:"pinned,omitempty"`    // first in its group
+	Due      string   `json:"due,omitempty"`       // YYYY-MM-DD
+	DoneWhen string   `json:"done_when,omitempty"` // the finish line the agent checks itself (owner, 16 Dec)
 	Step     string   `json:"step,omitempty"`
 	Assignee string   `json:"assignee,omitempty"` // the agent who has it, or "you" (the project owner); "" = not handed out yet
 	Proposed string   `json:"proposed,omitempty"` // "Ask me first": the agent the lead suggests, until the person approves
@@ -305,6 +306,9 @@ func projectTaskPlaceGroup(list projectTaskList, t *projectTask, args map[string
 		}
 		t.Due, changed = due, true
 	}
+	if v, ok := args["done_when"].(string); ok {
+		t.DoneWhen, changed = feedText(v, 200), true
+	}
 	return changed, nil
 }
 
@@ -461,7 +465,7 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 	if !view.Done && !t.Held && !view.Yours && list.mode() != "off" {
 		view.Chase, view.ChaseAt = apicontract.ProjectTaskChase(t.Chase), t.ChaseAt
 	}
-	view.Group, view.Pinned, view.Due = list.groupOf(t), t.Pinned, t.Due
+	view.Group, view.Pinned, view.Due, view.DoneWhen = list.groupOf(t), t.Pinned, t.Due, t.DoneWhen
 	view.Overdue = t.Due != "" && !view.Done && t.Due < time.Now().Format("2006-01-02")
 	if view.Done {
 		view.Dismissed = bool(t.Dismissed)
@@ -648,6 +652,9 @@ func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor s
 		result := map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus, "goals": projectGoalViews(list, false), "tasks": out, "recently_sorted": sorted}
 		if refs := autopilotTeamContext(project); len(refs) > 0 {
 			result["team_context"] = refs
+		}
+		if next := autopilotGoalNext(project, list, out); next != "" {
+			result["next"] = next
 		}
 		return result, nil
 	}
@@ -997,7 +1004,7 @@ func (c *conditionService) projectTasksActionOnBase(ctx context.Context, actor s
 		return map[string]interface{}{"task": view, "notified": notifyUrgentProjectTask(base, project, view)}, nil
 	}
 	if !changed {
-		return nil, errors.New("task_update needs something to change: urgent, step, dismissed, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
+		return nil, errors.New("task_update needs something to change: urgent, step, done_when, dismissed, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
 	}
 	t.Updated = now
 	saved := *t

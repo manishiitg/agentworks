@@ -89,6 +89,7 @@ export interface ProjectTask {
   choices?: string[];
   dismissed?: boolean;
   done?: boolean;
+  done_when?: string;
   draft?: string;
   draft_target?: ProjectTaskDraftTarget;
   due?: string;

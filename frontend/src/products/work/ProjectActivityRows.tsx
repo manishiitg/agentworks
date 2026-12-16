@@ -14,7 +14,7 @@ const appIcon: Record<string, LucideIcon> = { slack: MessageSquare, mail: Mail, 
 
 export const projectActivityLine = 'Watches your tools, creates and drives tasks'
 
-export const projectActivitySetupMessage = 'Set up Autopilot for this project. Check which apps this project can reach (Slack, Gmail, Google Drive, GitHub or another task tracker), ask me which channels, mail, folders and task lists matter, then set up Autopilot: a dedicated lead agent that keeps one shared task list and hands out the work, fed by a Watcher or a schedule per source, whichever fits best. Follow the project-activity guide in the automations skill.'
+export const projectActivitySetupMessage = 'Set up Autopilot for this project. Check which apps this project can reach (Slack, Gmail, Google Drive, GitHub or another task tracker), ask me which channels, mail, folders and task lists matter, then set up Autopilot with this chat as the lead that keeps one shared task list and hands out the work, fed by a Watcher or a schedule per source, whichever fits best. Follow the project-activity guide in the automations skill.'
 
 type ActivityItem = CrewPanelFeedItem
 
