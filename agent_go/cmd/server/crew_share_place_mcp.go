@@ -6,7 +6,7 @@ import (
 )
 
 // crewShareMCPPlace is the "Other AI apps (MCP)" place of an agent's Share menu (#8529). Another AI app the person
-// signed in to AgentWorks with their own login (Connect AI tools, OAuth) reaches exactly one chat through that chat's
+// signed in to AgentWorks with their own login (Connect Claude, ChatGPT or Grok, OAuth) reaches exactly one chat through that chat's
 // AgentBridge address: the existing narrow per-chat scope. Nothing here grants access, shares credentials or exposes the
 // project; Team asks stay the Team place.
 //
@@ -107,7 +107,7 @@ func crewShareMCPAction(address string) string {
 			scope
 	}
 	return "Help the person reach only this agent from another AI app (for example Claude, ChatGPT or Cursor). " +
-		"Point them to Connect AI tools in AgentWorks: they add AgentWorks as a connector, sign in as themselves and allow messaging; never ask for, print or paste a token or key. " +
+		"Point them to Connect Claude, ChatGPT or Grok in AgentWorks (a project's … menu): they add AgentWorks as a connector, sign in as themselves and allow messaging; never ask for, print or paste a token or key. " +
 		"Then have that app use the AgentWorks messages tool: first action=register with a short agent_name for the app, then action=send with that agent_name and target=" + address + "; this agent answers in the returned inbox_id. " +
 		scope
 }

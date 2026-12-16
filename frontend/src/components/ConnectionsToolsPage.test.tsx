@@ -14,7 +14,6 @@ vi.mock('./integrations/AccountSlackOverview', () => ({ AccountSlackOverview: ()
 vi.mock('./integrations/AccountConnectionPanels', () => ({ AccountWhatsAppPanel: () => <div>WhatsApp connection</div>, AccountGitHubPanel: () => <div>GitHub accounts</div>, AccountComputerUsePanel: () => <div>Computer use</div> }))
 vi.mock('./secrets/SecretSelectionSection', () => ({ default: ({ mode }: { mode: string }) => <div data-vault-mode={mode}>Vault secrets manager</div> }))
 vi.mock('./UsersPage', () => ({ UsersPageContent: () => <div>User management</div> }))
-vi.mock('./McpConnectPage', () => ({ McpConnectPageContent: () => <div>AI tool connection setup</div> }))
 vi.mock('./NotificationsPage', () => ({ NotificationsPageContent: () => <div>Notification &amp; alert sound settings</div> }))
 vi.mock('./providers/SettingsAiAccounts', () => ({ default: () => <div>Compact AI account list</div> }))
 vi.mock('./BrowserConnectionsDialog', () => ({ BrowserConnectionsPanel: () => null }))
@@ -77,7 +76,6 @@ it('keeps Customize user management behind the existing administrator gate', asy
   await act(async () => root.render(<ConnectionsToolsPage />))
   expect(host.textContent).not.toContain('User management')
   expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Users & access')).toBe(false)
-  expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Connect AI tools')).toBe(true)
 })
 
 // The approved layout has one Settings navigation and no nested provider page.

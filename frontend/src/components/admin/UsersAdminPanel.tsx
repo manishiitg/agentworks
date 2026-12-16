@@ -1,5 +1,5 @@
 import { Avatar } from '../ui/Avatar'
-import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import { useAppStore } from '../../stores/useAppStore'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, AlertCircle, Users, Ban, ChevronDown, ChevronRight, Search, Copy, Plug } from 'lucide-react'
 import { authApi, type AdminUser, type AdminUserWrite } from '../../services/api'
@@ -128,7 +128,7 @@ const UsersAdminPanel: React.FC<{ vaultOnly?: boolean }> = ({ vaultOnly = false 
       description={vaultOnly ? undefined : 'Review access here. Update detailed permissions, AI limits and account settings through your connected AI app.'}>
       {!vaultOnly && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <p>Basic updates are available below. New people are added by your server administrator.</p>
-        <Button size="sm" variant="outline" onClick={() => openWorkspaceSettings('mcp')}><Plug className="mr-1.5 h-3.5 w-3.5" />Connect AI app</Button>
+        <Button size="sm" variant="outline" onClick={() => useAppStore.getState().setConnectAiAppOpen(true)}><Plug className="mr-1.5 h-3.5 w-3.5" />Connect AI app</Button>
       </div>}
       {!vaultOnly && sharedProducts.length > 0 && <p className="mb-4 text-xs text-muted-foreground">Available to everyone: {sharedProducts.map(productLabel).join(', ')}. Access to folders, connections and agents follows their sharing settings.</p>}
       {error && <div role="alert" className="mb-3 flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">

@@ -41,10 +41,6 @@ try {
     await page.getByRole('menuitem', { name: 'Dashboards', exact: true }).click()
     assert.equal(new URL(page.url()).pathname, '/dashboards')
     assert.equal(await page.locator('[data-account-products-fixture]').count(), 1, 'same document stays mounted')
-    await trigger.click()
-    await page.getByRole('menuitem', { name: 'CLI / MCP', exact: true }).click()
-    assert.equal(new URL(page.url()).pathname, '/settings/ai-tools')
-    await menu.waitFor({ state: 'hidden' })
   }
   assert.deepEqual(errors, [])
   console.log('Account products passed: eight existing destinations, three centered columns, viewport bounds, Escape/focus and SPA navigation at desktop/short/phone sizes.')

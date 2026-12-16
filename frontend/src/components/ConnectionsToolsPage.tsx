@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Bell, Blocks, Cpu, Globe, KeyRound, Mic, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette, Smartphone, MessageSquare } from 'lucide-react'
+import { Bell, Blocks, Cpu, Globe, KeyRound, Mic, Plug, Sparkles, Users, Info, RotateCcw, DollarSign, Server, Palette, Smartphone, MessageSquare } from 'lucide-react'
 import { WorkspacePageHeader } from './workspace/WorkspacePageHeader'
 import { AccountWhatsAppPanel, AccountGitHubPanel, AccountComputerUsePanel } from './integrations/AccountConnectionPanels'
 import { AccountSlackOverview } from './integrations/AccountSlackOverview'
@@ -20,7 +20,6 @@ import { useAuthStore } from '../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionStore'
 
 const UsersContent = lazy(() => import('./UsersPage').then(module => ({ default: module.UsersPageContent })))
-const ConnectContent = lazy(() => import('./McpConnectPage').then(module => ({ default: module.McpConnectPageContent })))
 const NotificationsContent = lazy(() => import('./NotificationsPage').then(module => ({ default: module.NotificationsPageContent })))
 const SettingsAiAccounts = lazy(() => import('./providers/SettingsAiAccounts'))
 const CostsOverview = lazy(() => import('./providers/CostsOverview'))
@@ -39,7 +38,6 @@ const categories = [
   { id: 'servers', label: 'Connected servers', icon: Server },
   { id: 'remote', label: 'Remote Control', icon: Smartphone },
   { id: 'costs', label: 'Costs', icon: DollarSign },
-  { id: 'connect', label: 'Connect AI tools', icon: Terminal },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'voice', label: 'Voice', icon: Mic },
@@ -70,7 +68,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
           ? isLocalDeployment()
           : item.id === 'costs'
             ? canReview
-            : item.id !== 'connect' || Boolean(user),
+            : true,
   )
   const readSection = (): Category => {
     const section = new URLSearchParams(window.location.search).get('section')
@@ -108,7 +106,6 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
             {current.id === 'skills' && <div className="space-y-2 rounded-lg border border-border p-4"><h3 className="text-sm font-medium">Skills belong to your work</h3><p className="text-sm text-muted-foreground">Open a project’s Skills panel to view, add or manage its skills. Plugin and tool selections also stay with that project; there is no separate account-wide plugin library.</p></div>}
             {current.id === 'secrets' && <AccountVaultSecrets />}
             {current.id === 'users' && multiUser && user?.is_admin && <UsersContent />}
-            {current.id === 'connect' && user && <ConnectContent />}
             {current.id === 'profile' && <ProfileSettings />}
             {current.id === 'notifications' && <NotificationsContent />}
             {current.id === 'chat' && <ChatSettings />}

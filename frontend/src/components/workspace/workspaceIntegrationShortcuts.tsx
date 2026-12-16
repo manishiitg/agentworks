@@ -6,11 +6,10 @@ import type { LucideIcon } from 'lucide-react'
 
 /** Mirrors the sections admitted by the existing MCPs & secrets panel. Links only;
  * the destination retains its read/write, account and connection permissions. */
-export function workspaceIntegrationShortcuts({ allowedProducts, workMode = false, enabledPanels, includeCli = false, onOpen }: {
+export function workspaceIntegrationShortcuts({ allowedProducts, workMode = false, enabledPanels, onOpen }: {
   allowedProducts?: string[] | null
   workMode?: boolean
   enabledPanels?: Set<string>
-  includeCli?: boolean
   onOpen: (section: string) => void
 }): Array<{ id: string; label: string; icon: LucideIcon; subgroup?: string; onClick: () => void }> {
   const sections = projectIntegrationSections(allowedProducts).filter(section =>
@@ -22,6 +21,6 @@ export function workspaceIntegrationShortcuts({ allowedProducts, workMode = fals
   const pluginIcons = { connected: Puzzle, available: Puzzle, secrets: KeyRound, skills: Sparkles }
   return [
     ...plugins.map(section => ({ id: `mcp:${section.value}`, label: section.value === 'connected' ? 'MCPs' : section.label, icon: pluginIcons[section.value] })),
-    ...sections.filter(section => section.value !== 'apps' && (includeCli || section.value !== 'cli')).map(section => ({ id: `mcp:${section.value}`, label: section.label, icon: section.icon })),
+    ...sections.filter(section => section.value !== 'apps').map(section => ({ id: `mcp:${section.value}`, label: section.label, icon: section.icon })),
   ].map(item => ({ ...item, onClick: () => onOpen(item.id.slice(4)) }))
 }

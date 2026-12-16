@@ -76,7 +76,7 @@ export function KnowledgebaseSurface() {
     window.addEventListener('open-product-home', home)
     return () => window.removeEventListener('open-product-home', home)
   }, [setView])
-  const connect = () => { useLLMStore.getState().setShowLLMModal(false); useAppStore.getState().setAdminPage('mcp') }
+  const connect = () => { useLLMStore.getState().setShowLLMModal(false); useAppStore.getState().setConnectAiAppOpen(true) }
   useEffect(() => { setProductCommands([]); return () => setProductCommands([]) }, [scope])
   useEffect(() => {
     const controller = new AbortController()

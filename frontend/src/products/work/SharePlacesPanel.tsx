@@ -345,7 +345,7 @@ export function SharePlacesPanel({
                 <div className="mt-3">
                   <div className={`flex items-center gap-1.5 text-xs font-semibold ${activePlace.enabled && activePlace.id !== 'mcp' ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary'}`}>
                     <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    <span>{editing ? 'Change the instruction' : activePlace.id === 'mcp' ? 'Connect AI tools' : activePlace.enabled ? 'Suggested change' : `Suggested by ${agentName || 'this agent'}`}</span>
+                    <span>{editing ? 'Change the instruction' : activePlace.id === 'mcp' ? 'Connect Claude, ChatGPT or Grok' : activePlace.enabled ? 'Suggested change' : `Suggested by ${agentName || 'this agent'}`}</span>
                   </div>
 
                   {editing ? (
