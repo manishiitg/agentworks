@@ -942,6 +942,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+const sshLoginRefused = "SSH authentication was refused. Check your SSH key or sign in interactively."
+
+func sshLoginWasRefused(id string) bool {
+	_, detail := sshTunnels.Status(id)
+	return detail == sshLoginRefused
+}
+
 func summarizeSSHStderr(stderr string, err error) string {
 	lower := strings.ToLower(stderr)
 	switch {
@@ -950,7 +957,7 @@ func summarizeSSHStderr(stderr string, err error) string {
 	case strings.Contains(lower, "host key verification failed"):
 		return "This SSH host is not in your known_hosts yet. Complete interactive verification to trust it."
 	case strings.Contains(lower, "permission denied"):
-		return "SSH authentication was refused. Check your SSH key or sign in interactively."
+		return sshLoginRefused
 	case strings.Contains(lower, "could not resolve hostname"):
 		return "Could not resolve the machine's name. Check the spelling, or use its IP address."
 	case strings.Contains(lower, "connection refused"):

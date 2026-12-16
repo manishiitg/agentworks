@@ -37,8 +37,6 @@ export type StartServer = {
   sshState?: string
   /** Why the SSH machine can't connect right now, in the server's words. */
   sshError?: string
-  /** The key file it connects with; when it can't, the person can choose it again (#6304). */
-  sshKeyFile?: string
 }
 
 export function StartPage({ projects, onThread, mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onBringInSetup, onChatImported, setupResults }: {
@@ -314,7 +312,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="min-w-0 truncate text-muted-foreground">{entry.name}{!entry.online ? ' · offline' : ''}</span>
                   <div className="flex shrink-0 items-center gap-1">
-                    {!entry.online && entry.sshKeyFile && window.electronAPI?.pickSSHKeyFile && <button type="button" className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted" onClick={() => void chooseSSHKey(entry.id)}>Choose key file…</button>}
+                    {!entry.online && entry.sshTarget && window.electronAPI?.pickSSHKeyFile && <button type="button" className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted" onClick={() => void chooseSSHKey(entry.id)}>Choose key file…</button>}
                     <button type="button" aria-label={`Remove ${entry.name}`} title={`Remove ${entry.name} from this Mac`} onClick={() => setRemoving(removing === entry.id ? null : entry.id)}
                       className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
@@ -337,7 +335,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
         {placeOffline && liveServer && <div role="alert" className="w-full mt-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
           <p className="font-medium text-foreground">Can&apos;t reach {liveServer.name}{liveServer.sshError ? ` — ${liveServer.sshError}` : ''}.</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {liveServer.sshKeyFile && window.electronAPI?.pickSSHKeyFile && <button type="button" className="rounded-md border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted" onClick={() => void chooseSSHKey(liveServer.id)}>Choose key file…</button>}
+            {liveServer.sshTarget && window.electronAPI?.pickSSHKeyFile && <button type="button" className="rounded-md border border-border bg-card px-2.5 py-1 font-medium hover:bg-muted" onClick={() => void chooseSSHKey(liveServer.id)}>Choose key file…</button>}
             <button type="button" className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90" onClick={() => pickPlace(undefined)}>Switch to {displayPlace}</button>
           </div>
         </div>}

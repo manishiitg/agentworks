@@ -108,7 +108,7 @@ func machinePlaces(ctx context.Context, user string, c desktopConnection, select
 		}
 	}
 	if reason == "tunnel_not_ready" {
-		if _, detail := sshTunnels.Status(c.ID); strings.Contains(detail, "SSH authentication was refused") {
+		if sshLoginWasRefused(c.ID) {
 			reason = "ssh_auth_refused"
 			row.Problem = "SSH sign-in refused. Check your SSH key or sign in from Settings."
 		}
