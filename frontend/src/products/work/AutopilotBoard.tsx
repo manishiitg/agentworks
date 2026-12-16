@@ -219,6 +219,7 @@ function TaskPeekBody({ row, projectId, task, onAgent }: { row: CrewPanelRow; pr
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5">
         <h2 className="text-[18px] font-semibold leading-snug text-foreground">{task.title}</h2>
         <p className="mt-1 text-[12px] text-muted-foreground">{source ? `From ${source.title || source.kind} · ` : ''}updated {formatRelativeSeconds(task.at, { style: 'long' })}</p>
+        {task.done_when ? <p className="mt-2 text-[12.5px] text-foreground"><span className="text-muted-foreground">Done when </span>{task.done_when}</p> : null}
         {task.needs_you && <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3.5 py-3">
           <p className="text-[10.5px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">Needs you</p>
           <p className="mt-0.5 text-[13.5px] leading-relaxed text-foreground">{task.needs_you}</p>

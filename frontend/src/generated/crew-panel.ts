@@ -182,6 +182,8 @@ export interface CrewPanelRow {
 export interface ProjectGoal {
   created_at: number;
   days_left?: number;
+  done_tasks?: number;
+  done_when?: string;
   due?: string;
   expected?: number;
   id: string;
@@ -193,6 +195,7 @@ export interface ProjectGoal {
   open_tasks?: number;
   per_day?: number;
   points?: ProjectGoalPoint[];
+  proposed?: boolean;
   quiet_days?: number;
   rules?: string;
   start: number;
@@ -258,6 +261,7 @@ export interface ProjectTask {
   choices?: string[];
   dismissed?: boolean;
   done?: boolean;
+  done_when?: string;
   draft?: string;
   draft_target?: ProjectTaskDraftTarget;
   due?: string;
@@ -339,11 +343,13 @@ export interface CrewFileLimitReport {
 }
 export interface ProjectGoalBase {
   created_at: number;
+  done_when?: string;
   due?: string;
   id: string;
   measured?: string;
   name: string;
   points?: ProjectGoalPoint[];
+  proposed?: boolean;
   rules?: string;
   start: number;
   state?: string;

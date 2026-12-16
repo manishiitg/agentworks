@@ -256,13 +256,17 @@ type ProjectGoalPoint struct {
 
 // ProjectGoalBase holds the persisted definition of a project goal.
 type ProjectGoalBase struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	Unit     string             `json:"unit,omitempty"`
-	Start    float64            `json:"start"`
-	Target   float64            `json:"target"`
-	Due      string             `json:"due,omitempty"`
-	Measured string             `json:"measured,omitempty"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Unit     string  `json:"unit,omitempty"`
+	Start    float64 `json:"start"`
+	Target   float64 `json:"target"`
+	Due      string  `json:"due,omitempty"`
+	Measured string  `json:"measured,omitempty"`
+	// DoneWhen makes an outcome goal: reached when this holds, no number to read (owner, 16 Dec).
+	DoneWhen string `json:"done_when,omitempty"`
+	// Proposed: the lead suggested it and the person hasn't approved it yet.
+	Proposed bool               `json:"proposed,omitempty"`
 	Rules    string             `json:"rules,omitempty"`
 	Trying   string             `json:"trying,omitempty"`
 	Tries    []ProjectGoalTry   `json:"tries,omitempty"`
@@ -281,6 +285,7 @@ type ProjectGoal struct {
 	NeedPerDay float64           `json:"need_per_day,omitempty"`
 	DaysLeft   int               `json:"days_left,omitempty"`
 	OpenTasks  int               `json:"open_tasks,omitempty"`
+	DoneTasks  int               `json:"done_tasks,omitempty"`
 	LastRead   int64             `json:"last_read_at,omitempty"`
 	QuietDays  int               `json:"quiet_days,omitempty"`
 }
@@ -486,28 +491,28 @@ type CrewPanel struct {
 // CrewPanelSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/crew-panel.schema.json -> frontend/src/generated/crew-panel.ts.
 type CrewPanelSchema struct {
-	TasksMode            CrewPanelTasksMode    `json:"tasks_mode"`
-	ProjectGoalTryState  ProjectGoalTryState   `json:"project_goal_try_state"`
-	ProjectGoalStatus    ProjectGoalStatus     `json:"project_goal_status"`
-	CloudState           CrewCloudState        `json:"cloud_state"`
-	AccessLineKind       CrewAccessLineKind    `json:"access_line_kind"`
-	AccessLineGroup      CrewAccessLineGroup   `json:"access_line_group"`
-	VersionHistoryState  VersionHistoryState   `json:"version_history_state"`
-	ProjectGoalTry       ProjectGoalTry        `json:"project_goal_try"`
-	ProjectGoalPoint     ProjectGoalPoint      `json:"project_goal_point"`
-	ProjectGoalBase      ProjectGoalBase       `json:"project_goal_base"`
-	ProjectGoal          ProjectGoal           `json:"project_goal"`
-	ProjectTaskGroup     ProjectTaskGroup      `json:"project_task_group"`
-	ProjectTaskMove      ProjectTaskMove       `json:"project_task_move"`
-	FileLimitFolder      CrewFileLimitFolder   `json:"file_limit_folder"`
-	FileLimitReport      CrewFileLimitReport   `json:"file_limit_report"`
-	FileLimit            CrewFileLimit         `json:"file_limit"`
-	VersionHistoryStatus VersionHistoryStatus  `json:"version_history_status"`
-	CrewAsk              CrewAsk               `json:"crew_ask"`
-	CrewPanelAsk         CrewPanelAsk          `json:"crew_panel_ask"`
-	CrewAccessLine       CrewAccessLine        `json:"crew_access_line"`
-	CrewPanelAccess      CrewPanelAccess       `json:"crew_panel_access"`
-	CrewPanelRow         CrewPanelRow          `json:"crew_panel_row"`
-	CrewPanelSection     CrewPanelSection      `json:"crew_panel_section"`
-	CrewPanel            CrewPanel             `json:"crew_panel"`
+	TasksMode            CrewPanelTasksMode   `json:"tasks_mode"`
+	ProjectGoalTryState  ProjectGoalTryState  `json:"project_goal_try_state"`
+	ProjectGoalStatus    ProjectGoalStatus    `json:"project_goal_status"`
+	CloudState           CrewCloudState       `json:"cloud_state"`
+	AccessLineKind       CrewAccessLineKind   `json:"access_line_kind"`
+	AccessLineGroup      CrewAccessLineGroup  `json:"access_line_group"`
+	VersionHistoryState  VersionHistoryState  `json:"version_history_state"`
+	ProjectGoalTry       ProjectGoalTry       `json:"project_goal_try"`
+	ProjectGoalPoint     ProjectGoalPoint     `json:"project_goal_point"`
+	ProjectGoalBase      ProjectGoalBase      `json:"project_goal_base"`
+	ProjectGoal          ProjectGoal          `json:"project_goal"`
+	ProjectTaskGroup     ProjectTaskGroup     `json:"project_task_group"`
+	ProjectTaskMove      ProjectTaskMove      `json:"project_task_move"`
+	FileLimitFolder      CrewFileLimitFolder  `json:"file_limit_folder"`
+	FileLimitReport      CrewFileLimitReport  `json:"file_limit_report"`
+	FileLimit            CrewFileLimit        `json:"file_limit"`
+	VersionHistoryStatus VersionHistoryStatus `json:"version_history_status"`
+	CrewAsk              CrewAsk              `json:"crew_ask"`
+	CrewPanelAsk         CrewPanelAsk         `json:"crew_panel_ask"`
+	CrewAccessLine       CrewAccessLine       `json:"crew_access_line"`
+	CrewPanelAccess      CrewPanelAccess      `json:"crew_panel_access"`
+	CrewPanelRow         CrewPanelRow         `json:"crew_panel_row"`
+	CrewPanelSection     CrewPanelSection     `json:"crew_panel_section"`
+	CrewPanel            CrewPanel            `json:"crew_panel"`
 }

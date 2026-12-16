@@ -632,6 +632,12 @@
         "days_left": {
           "type": "integer"
         },
+        "done_tasks": {
+          "type": "integer"
+        },
+        "done_when": {
+          "type": "string"
+        },
         "due": {
           "type": "string"
         },
@@ -667,6 +673,9 @@
             "$ref": "#/$defs/ProjectGoalPoint"
           },
           "type": "array"
+        },
+        "proposed": {
+          "type": "boolean"
         },
         "quiet_days": {
           "type": "integer"
@@ -716,6 +725,9 @@
         "created_at": {
           "type": "integer"
         },
+        "done_when": {
+          "type": "string"
+        },
         "due": {
           "type": "string"
         },
@@ -733,6 +745,9 @@
             "$ref": "#/$defs/ProjectGoalPoint"
           },
           "type": "array"
+        },
+        "proposed": {
+          "type": "boolean"
         },
         "rules": {
           "type": "string"
@@ -863,6 +878,9 @@
         },
         "done": {
           "type": "boolean"
+        },
+        "done_when": {
+          "type": "string"
         },
         "draft": {
           "type": "string"

@@ -191,17 +191,18 @@ type ProjectTask struct {
 	Draft       string                  `json:"draft,omitempty"`
 	DraftTarget *ProjectTaskDraftTarget `json:"draft_target,omitempty"`
 	Chase       ProjectTaskChase        `json:"chase,omitempty"`
-	ChaseAt     int64              `json:"chase_at,omitempty"`
-	From        string             `json:"from,omitempty"`
-	Choices     []string           `json:"choices,omitempty"`
-	Group       string             `json:"group,omitempty"`
-	Pinned      bool               `json:"pinned,omitempty"`
-	Due         string             `json:"due,omitempty"`
-	Overdue     bool               `json:"overdue,omitempty"`
-	NeedsYou    string             `json:"needs_you,omitempty"`
-	Dismissed   bool               `json:"dismissed,omitempty"`  // closed as not needed
-	QuietDays   int                `json:"quiet_days,omitempty"` // open with no update for this many days (from 7)
-	Yours       bool               `json:"yours,omitempty"`      // open work the project owner does themselves (assignee "you")
+	ChaseAt     int64                   `json:"chase_at,omitempty"`
+	From        string                  `json:"from,omitempty"`
+	Choices     []string                `json:"choices,omitempty"`
+	Group       string                  `json:"group,omitempty"`
+	Pinned      bool                    `json:"pinned,omitempty"`
+	Due         string                  `json:"due,omitempty"`
+	DoneWhen    string                  `json:"done_when,omitempty"` // the finish line the agent checks itself (owner, 16 Dec)
+	Overdue     bool                    `json:"overdue,omitempty"`
+	NeedsYou    string                  `json:"needs_you,omitempty"`
+	Dismissed   bool                    `json:"dismissed,omitempty"`  // closed as not needed
+	QuietDays   int                     `json:"quiet_days,omitempty"` // open with no update for this many days (from 7)
+	Yours       bool                    `json:"yours,omitempty"`      // open work the project owner does themselves (assignee "you")
 }
 
 // ProjectTaskNeedGroup groups open project tasks that need the signed-in person
@@ -223,21 +224,21 @@ type NeedsYouListResponse struct {
 // NeedsYouSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/needs-you.schema.json -> frontend/src/generated/needs-you.ts.
 type NeedsYouSchema struct {
-	TaskFile             NeedTaskFile          `json:"task_file"`
-	TeamNeed             TeamNeed              `json:"team_need"`
-	SoloNeedItem         SoloNeedItem          `json:"solo_need_item"`
-	ChooseAgentOption    NeedChooseAgentOption `json:"choose_agent_option"`
-	AnswerRequest        NeedAnswerRequest     `json:"answer_request"`
-	AnswerResponse       NeedAnswerResponse    `json:"answer_response"`
-	ProjectTaskChase     ProjectTaskChase      `json:"project_task_chase"`
-	ProjectTaskRef         ProjectTaskRef          `json:"project_task_ref"`
-	ProjectTaskDraftTarget ProjectTaskDraftTarget  `json:"project_task_draft_target"`
-	ProjectTaskCheck     ProjectTaskCheck      `json:"project_task_check"`
-	ProjectTaskEvent     ProjectTaskEvent      `json:"project_task_event"`
-	ProjectFeedTask      ProjectFeedTask       `json:"project_feed_task"`
-	ProjectFeedMove      ProjectFeedMove       `json:"project_feed_move"`
-	ProjectFeedItem      ProjectFeedItem       `json:"project_feed_item"`
-	ProjectTask          ProjectTask           `json:"project_task"`
-	ProjectTaskNeedGroup ProjectTaskNeedGroup  `json:"project_task_need_group"`
-	ListResponse         NeedsYouListResponse  `json:"list_response"`
+	TaskFile               NeedTaskFile           `json:"task_file"`
+	TeamNeed               TeamNeed               `json:"team_need"`
+	SoloNeedItem           SoloNeedItem           `json:"solo_need_item"`
+	ChooseAgentOption      NeedChooseAgentOption  `json:"choose_agent_option"`
+	AnswerRequest          NeedAnswerRequest      `json:"answer_request"`
+	AnswerResponse         NeedAnswerResponse     `json:"answer_response"`
+	ProjectTaskChase       ProjectTaskChase       `json:"project_task_chase"`
+	ProjectTaskRef         ProjectTaskRef         `json:"project_task_ref"`
+	ProjectTaskDraftTarget ProjectTaskDraftTarget `json:"project_task_draft_target"`
+	ProjectTaskCheck       ProjectTaskCheck       `json:"project_task_check"`
+	ProjectTaskEvent       ProjectTaskEvent       `json:"project_task_event"`
+	ProjectFeedTask        ProjectFeedTask        `json:"project_feed_task"`
+	ProjectFeedMove        ProjectFeedMove        `json:"project_feed_move"`
+	ProjectFeedItem        ProjectFeedItem        `json:"project_feed_item"`
+	ProjectTask            ProjectTask            `json:"project_task"`
+	ProjectTaskNeedGroup   ProjectTaskNeedGroup   `json:"project_task_need_group"`
+	ListResponse           NeedsYouListResponse   `json:"list_response"`
 }

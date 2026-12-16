@@ -258,3 +258,24 @@ func TestAutopilotTaskFollowsLinkedAsk(t *testing.T) {
 		t.Fatalf("flag off but changed %v", changed)
 	}
 }
+
+// An outcome goal (owner, 16 Dec) has no number: it is created from done_when alone, its progress is its tasks, it
+// never warns about a missing reading, and a proposed goal stays proposed until approved.
+func TestProjectOutcomeGoal(t *testing.T) {
+	list := projectTaskList{}
+	now := time.Now()
+	if _, err := projectGoalSet(&list, map[string]interface{}{"name": "Filings"}, "Lead", now.Unix()); err == nil {
+		t.Fatal("a goal with neither a target nor done_when was accepted")
+	}
+	if _, err := projectGoalSet(&list, map[string]interface{}{"name": "Filings", "done_when": "All returns filed", "proposed": true}, "Lead", now.Add(-5*24*time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	list.Tasks = []projectTask{{ID: "t1", Goal: "g1", Step: "Done"}, {ID: "t2", Goal: "g1", Step: "Doing"}, {ID: "t3", Goal: "g1", Step: "Done", Dismissed: true}}
+	g := projectGoalView(list, list.Goals[0], now)
+	if !g.Proposed || g.DoneTasks != 1 || g.OpenTasks != 1 || g.QuietDays != 0 || g.Status != "" {
+		t.Fatalf("outcome goal view: %+v", g)
+	}
+	if _, err := projectGoalSet(&list, map[string]interface{}{"id": "g1", "proposed": false}, "You", now.Unix()); err != nil || list.Goals[0].Proposed {
+		t.Fatalf("approve: %v proposed=%v", err, list.Goals[0].Proposed)
+	}
+}

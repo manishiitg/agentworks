@@ -86,9 +86,14 @@ The panel shows the list the way you arrange it; it is yours to keep readable.
 
 Act, don't report: a review run changes tasks and sends asks; it doesn't post a summary unless something now needs the person. Nudge a task at most once per review, and never nudge a task with `waiting` set (it is the person's turn).
 
-### Goals: drive toward a number
+### Goals: work from the result, not the list
 
-A goal is a result measured outside the list: followers, paying customers, revenue, response time, signups. It shows whether the work is paying off. It is never a piece of work or a count of tasks or checks ("close November books: 2 checks", "verify the archive"): those are tasks, put together in a group. No number you can read from outside the list, no goal; most projects have none or one or two.
+Work toward goals, not task by task (owner, 16 Dec). A project has 1-3 goals; most tasks carry the `goal_id` of the goal they move, and the rest are ongoing upkeep (incoming bugs, approvals, chores) with no goal. Don't invent a goal for upkeep.
+
+- **Every task has a finish line:** `done_when` on `task_add` (or `task_update`), one line the agent can check itself: "PR merged and deployed", "return filed and acknowledgment saved", "bot joined the meeting and the summary posted". Put it in the ask too; the agent is finished when it holds. `tasks` says in `next` when some have none.
+- **Two kinds of goal:** a number read from outside the list (followers, revenue, signups: `target`, measured daily, below), or an outcome with a date (`done_when` + `due`, e.g. "All FY 25-26 filings done" by 31 Dec, "Meeting bot works in every customer meeting"). An outcome goal is reached when its `done_when` holds; check, then set `state: "reached"`.
+- **Propose them; the person approves:** when the list has no goal (`tasks` says so in `next`), look at the open tasks, the rules and the sources and propose 1-3 goals with `task_settings {goal: {name, done_when or target, due, proposed: true}}`. For each, add one `task_add {title: "Approve goal: <name>", goal_id, waiting: "Work toward this goal?", choices: ["Approve", "Not now"]}`. On Approve set `proposed: false`; on Not now set `state: "dropped"`; then close that task. Don't ask the person to write goals.
+- **Plan backward:** on review runs start from each goal: what is still missing for its `done_when` or target? Add those tasks with `goal_id` and `done_when`, drop tasks that don't move it, and keep the focus line on the goal nearest its date.
 
 When the person gives the project a target ("X followers to 5,000 by 31 March", "20 paying customers this quarter"), save it as a goal: `task_settings {goal: {name, target, start, due, measured, rules}}` (at most 6 at once). Then:
 

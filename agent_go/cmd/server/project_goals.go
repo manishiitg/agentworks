@@ -54,7 +54,8 @@ func projectGoalView(list projectTaskList, g projectGoal, now time.Time) crewPan
 			view.PerDay = math.Round((g.Points[n-1].Value-g.Points[0].Value)/days*100) / 100
 		}
 	}
-	if since := g.Created; g.State == "" && since > 0 {
+	outcome := g.DoneWhen != "" && len(g.Points) == 0
+	if since := g.Created; g.State == "" && since > 0 && !outcome {
 		if view.LastRead > 0 {
 			since = view.LastRead
 		}
@@ -63,7 +64,12 @@ func projectGoalView(list projectTaskList, g projectGoal, now time.Time) crewPan
 		}
 	}
 	for _, t := range list.Tasks {
-		if t.Goal == g.ID && !list.done(t) {
+		if t.Goal != g.ID || t.Dismissed {
+			continue
+		}
+		if list.done(t) {
+			view.DoneTasks++
+		} else {
 			view.OpenTasks++
 		}
 	}
@@ -77,6 +83,9 @@ func projectGoalView(list projectTaskList, g projectGoal, now time.Time) crewPan
 		return view
 	case (view.Now-g.Target)*dir >= 0 && len(g.Points) > 0:
 		view.Status = "reached"
+		return view
+	case outcome:
+		// An outcome goal is reached when the lead says its done_when holds; there is no number to pace.
 		return view
 	}
 	due, err := time.ParseInLocation("2006-01-02", g.Due, time.Local)
@@ -142,8 +151,9 @@ func projectGoalSet(list *projectTaskList, raw map[string]interface{}, by string
 			return projectGoal{}, errors.New("goal not found; read tasks for the goals and their ids, or leave id out to add one")
 		}
 		target, ok := projectGoalFloat(raw["target"])
-		if name == "" || !ok {
-			return projectGoal{}, errors.New("a new goal needs a name and a target number")
+		doneWhen := feedText(raw["done_when"], 200)
+		if name == "" || !ok && doneWhen == "" {
+			return projectGoal{}, errors.New("a new goal needs a name and either a target number or done_when (the result that means it's reached)")
 		}
 		active := 0
 		for _, g := range list.Goals {
@@ -159,9 +169,14 @@ func projectGoalSet(list *projectTaskList, raw map[string]interface{}, by string
 			start, _ = projectGoalFloat(raw["value"])
 		}
 		list.NextGoal++
-		list.Goals = append(list.Goals, projectGoal{ID: "g" + strconv.Itoa(list.NextGoal), Name: name, Start: start, Target: target, Created: now})
+		proposed, _ := raw["proposed"].(bool)
+		list.Goals = append(list.Goals, projectGoal{ID: "g" + strconv.Itoa(list.NextGoal), Name: name, Start: start, Target: target, DoneWhen: doneWhen, Proposed: proposed, Created: now})
 		at = len(list.Goals) - 1
-		list.move(by, "goal", "Set goal "+name+": "+projectGoalNumber(target), "", now)
+		what := projectGoalNumber(target)
+		if doneWhen != "" && !ok {
+			what = doneWhen
+		}
+		list.move(by, "goal", map[bool]string{true: "Proposed goal ", false: "Set goal "}[proposed]+name+": "+what, "", now)
 	}
 	g := &list.Goals[at]
 	if name != "" {
@@ -179,6 +194,15 @@ func projectGoalSet(list *projectTaskList, raw map[string]interface{}, by string
 			return projectGoal{}, err
 		}
 		g.Due = due
+	}
+	if v, ok := raw["done_when"].(string); ok {
+		g.DoneWhen = feedText(v, 200)
+	}
+	if v, ok := raw["proposed"].(bool); ok && v != g.Proposed {
+		g.Proposed = v
+		if !v {
+			list.move(by, "goal", "Approved goal "+g.Name, "", now)
+		}
 	}
 	if v, ok := raw["unit"].(string); ok {
 		g.Unit = feedText(v, 20)
