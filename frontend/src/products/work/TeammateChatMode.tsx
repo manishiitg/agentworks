@@ -76,7 +76,7 @@ export function ModeChip({ mode, className }: { mode: TeammateChatMode; classNam
 export function ModeStrip({ mode, title, children, actions }: { mode: TeammateChatMode; title: string; children?: ReactNode; actions?: ReactNode }) {
  // One line (owner, 7 Dec): the sentence is cut to fit; hovering shows all of it.
  const detail = Array.isArray(children) ? children.filter(part => typeof part === 'string' || typeof part === 'number').join('') : typeof children === 'string' ? children : ''
- return <div data-testid="teammate-mode-strip" data-mode={mode} className={cn('mb-1.5 flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11.5px] text-foreground', TONE[mode].strip)}>
+ return <div data-testid="teammate-mode-strip" data-mode={mode} className={cn('mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1 text-[11.5px] text-foreground sm:flex-nowrap', TONE[mode].strip)}>
   <ModeIcon mode={mode} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
   <span className="min-w-0 flex-1 truncate" title={detail ? `${title} ${detail}` : title}><strong className="font-semibold">{title}</strong>{children && <span className="text-muted-foreground"> {children}</span>}</span>
   {actions && <span className="flex shrink-0 items-center gap-0.5">{actions}</span>}

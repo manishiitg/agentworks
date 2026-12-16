@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   teamState: { target: { project: "proj-1" }, view: undefined as undefined | { team?: { on?: boolean }; panel_kind?: string; agents?: Array<{ key: string; mine?: boolean; in_team?: boolean; chat_share?: string }> } },
   teamAgentRow: undefined as undefined | { key: string; mine?: boolean; in_team?: boolean; chat_share?: string },
   computerPlace: 'online' as 'online' | 'mac' | 'mac_off' | null,
-  teammateIdentity: null as null | { name: string; person: string; online?: boolean; working?: boolean; canPairWrite?: boolean },
+  teammateIdentity: null as null | { name: string; person: string; online?: boolean; working?: boolean; canPairWrite?: boolean; pairViewOnly?: boolean; projectBuilderRead?: boolean },
 }))
 
 vi.mock('../../services/api', () => ({
@@ -938,6 +938,75 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       expect(identity?.textContent).toContain('Working')
       expect(identity?.textContent).not.toContain('Mac off')
       expect(identity?.querySelector('.bg-emerald-500')).toBeTruthy()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('shows View only in the mobile header for invited View-only pairing chats (#8510)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-view&mobile_tab=chat')
+    mocks.teammateIdentity = {
+      name: 'Release notes',
+      person: 'Owner',
+      online: true,
+      working: false,
+      canPairWrite: false,
+      pairViewOnly: true,
+    }
+    mocks.chatTabs = {
+      'tab-view': {
+        tabId: 'tab-view',
+        name: 'Release notes',
+        sessionId: 'sess-view',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:team:agent-view',
+          agentProfileTabCanWrite: false,
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-view"
+            activeSessionId="sess-view"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+      const identity = host.querySelector('[data-testid="mobile-header-identity"]')
+      expect(identity?.textContent).toContain('Release notes')
+      expect(identity?.textContent).toContain('Owner')
+      expect(identity?.textContent).toContain('View only')
+      expect(identity?.textContent).not.toContain('Paired')
+
+      mocks.teammateIdentity = { ...mocks.teammateIdentity, working: true }
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Billing API"
+            activeTabId="tab-view"
+            activeSessionId="sess-view"
+            chatOnly={false}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+      expect(host.querySelector('[data-testid="mobile-header-identity"]')?.textContent).toContain('Working · View only')
     } finally {
       await act(async () => root.unmount())
       host.remove()

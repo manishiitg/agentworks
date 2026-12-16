@@ -23,7 +23,7 @@ vi.mock('../../utils/openAgentTab',()=>({openAgentTab:(id:string)=>f.open(id)}))
 vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>f.identity,isChatIdentityCurrent:(value:number)=>value===f.identity,getAccountScopedStorageKey:(k:string)=>k,onChatIdentityInvalidate:()=>()=>{}}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>true,useConnectedWorkStore:{getState:()=>({refresh:f.refresh})}}))
 vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
-vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairManage:vi.fn().mockResolvedValue({ok:true}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:(...args:unknown[])=>f.pairSend(...args),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>({code:'',message:e instanceof Error?e.message:'failed'})}))
+vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairAction:vi.fn().mockResolvedValue({ok:true}),crewPairManage:vi.fn().mockResolvedValue({ok:true}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:(...args:unknown[])=>f.pairSend(...args),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>({code:(e as {code?:string})?.code||'',message:e instanceof Error?e.message:'failed'})}))
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.events={};f.runtimes={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
 it('opens the exact observed teammate tab rather than Main or a different Crew with the same key',()=>{
  f.tabs={wrong:{tabId:'wrong',metadata:{agentProfileProjectId:'other',agentProfileConversationKey:'native',agentProfileTabCanWrite:false}},main:{tabId:'main',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'native',agentProfileTabCanWrite:true}},peer:{tabId:'peer-tab',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'crew:team:native',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague'}}}
@@ -339,5 +339,154 @@ it('renders an unregistered online project co-owner chat view-only for both team
  await act(async () => root.render(<Probe />))
  expect(host.querySelector('[data-testid="private"]')?.textContent).not.toBe('visible')
  expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="private"]')).toBeTruthy()
+ expect(host.querySelector('textarea')).toBeNull()
+})
+
+// #8510: invited View-only teammate (chat_invited=true, can_pair_write=false, can_message=true) sees View only header
+// and strip with no composer, asks through own agent, handles live + stale Can type <-> View only transitions, and
+// revokes cleanly without granting plain co-owners Ask.
+it('renders invited View-only pairing without a composer, routes questions to own agent, and handles stale downgrade/revocation (#8510)', async () => {
+ f.tabs.watch = {
+  name: 'Release notes',
+  sessionId: 'sess-view',
+  metadata: {
+   agentProfileId: 'work',
+   agentProfileProjectId: 'crew',
+   agentProfileTabCanWrite: false,
+   agentProfileTabOwnerID: 'colleague',
+   agentProfileTabOwnerName: 'Owner',
+   agentProfileConversationKey: 'crew:chat:release',
+  },
+ }
+ function Probe() {
+  const lines = useChatShareLines('watch')
+  return <><span data-testid="private">{lines.private || 'visible'}</span><TeammateChatIdentity tabId="watch" /><TeamAgentAsk tabId="watch" /></>
+ }
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   team: { on: false },
+   agents: [{
+    id: 'peer', name: 'Release notes', owner_name: 'Owner', place: 'mac', online: true,
+    in_team: false, chat_invited: true, can_pair_write: false, can_message: true,
+    address: 'agent:owner/release', examples: ['What is still needed?'], questions_only: true,
+   }],
+   reachable: [],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+ expect(host.querySelector('[data-agent-header] [data-mode="view"]')?.textContent).toContain('View only')
+ expect(host.querySelector('textarea')).toBeNull()
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeNull()
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="view"]')).toBeTruthy()
+
+ // Ask through my agent drafts in the viewer's own agent chat (replies stay outside owner's conversation).
+ const askBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Ask through my agent')!
+ expect(askBtn).toBeTruthy()
+ await act(async () => { askBtn.click() })
+ expect(f.ask).toHaveBeenLastCalledWith('crew', 'Owner', 'Release notes', 'agent:owner/release', '')
+
+ // Listed question pill pre-fills the exact question in the viewer's own agent chat.
+ const questionBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'What is still needed?')!
+ await act(async () => { questionBtn.click() })
+ expect(f.ask).toHaveBeenLastCalledWith('crew', 'Owner', 'Release notes', 'agent:owner/release', 'What is still needed?')
+
+ // Upgrade to Can type while open: live composer appears.
+ f.team = {
+  ...f.team,
+  view: { ...f.team.view, agents: [{ ...f.team.view.agents[0], can_pair_write: true }] },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeTruthy()
+ expect(host.querySelector('[data-agent-header] [data-mode="pairing"]')).toBeTruthy()
+
+ // Stale client send refused after downgrade to View only: locks out composer immediately and rolls back optimistic bubble.
+ const err = Object.assign(new Error('You can only view this chat.'), { code: 'chat_not_writable' })
+ f.pairSend.mockRejectedValueOnce(err)
+ await type('Trying to type')
+ await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+ expect(host.querySelector('textarea')).toBeNull()
+ expect(f.events['sess-view']).toHaveLength(0)
+ expect(host.textContent).toContain('You can only view this chat.')
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="view"]')).toBeTruthy()
+
+ // Server refreshes to View only, then later upgrades back to Can type: live composer returns cleanly.
+ f.team = {
+  ...f.team,
+  view: { ...f.team.view, agents: [{ ...f.team.view.agents[0], can_pair_write: false, chat_invited: true, can_message: true }] },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('textarea')).toBeNull()
+ f.team = {
+  ...f.team,
+  view: { ...f.team.view, agents: [{ ...f.team.view.agents[0], can_pair_write: true, chat_invited: true, can_message: true }] },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeTruthy()
+
+ // Downgrade live to View only, then revoke completely: transcript hides and Access ended strip appears.
+ f.team = {
+  ...f.team,
+  view: { ...f.team.view, agents: [{ ...f.team.view.agents[0], can_pair_write: false, chat_invited: true, can_message: true }] },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="view"]')).toBeTruthy()
+ f.team = {
+  ...f.team,
+  view: { ...f.team.view, agents: [] },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).not.toBe('visible')
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="private"]')?.textContent).toContain('Access ended')
+})
+
+// #8510 + #8491: co-owner overlap gets Ask only while explicitly invited View only; removing the invitation keeps co-owner read without Ask.
+it('grants Ask to a co-owner only while invited View only and drops Ask when the invitation is removed (#8510)', async () => {
+ f.tabs.watch = {
+  name: 'Shared project chat',
+  sessionId: 'sess-coowner',
+  metadata: {
+   agentProfileId: 'work',
+   agentProfileProjectId: 'crew',
+   agentProfileTabCanWrite: false,
+   agentProfileCoOwnerRead: true,
+   agentProfileTabOwnerID: 'bob',
+   agentProfileTabOwnerName: 'Bob',
+   agentProfileConversationKey: 'crew:chat:bob-plan',
+  },
+ }
+ function Probe() {
+  const lines = useChatShareLines('watch')
+  return <><span data-testid="private">{lines.private || 'visible'}</span><TeamAgentAsk tabId="watch" /></>
+ }
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   panel_kind: 'online_team',
+   co_owner_read_ids: ['bob'],
+   team: { on: true },
+   people: [{ user_id: 'viewer', name: 'Alice', you: true }, { user_id: 'bob', name: 'Bob', you: false }],
+   agents: [{ id: 'peer', name: 'Shared project chat', owner_name: 'Bob', place: 'server', online: true, in_team: true, chat_invited: true, can_pair_write: false, can_message: true, address: 'agent:bob/plan' }],
+   reachable: [],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+ expect(host.textContent).toContain('Ask through my agent')
+ expect(host.querySelector('textarea')).toBeNull()
+
+ // Owner sets Pairing to Off: co-owner still reads the chat, but Ask through my agent disappears.
+ f.team = {
+  ...f.team,
+  view: {
+   ...f.team.view,
+   agents: [{ id: 'peer', name: 'Shared project chat', owner_name: 'Bob', place: 'server', online: true, in_team: false, chat_invited: false, can_pair_write: false, can_message: false }],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+ expect(host.textContent).not.toContain('Ask through my agent')
+ expect(host.textContent).toContain('Back to my chat')
  expect(host.querySelector('textarea')).toBeNull()
 })
