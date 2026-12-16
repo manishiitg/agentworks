@@ -102,8 +102,8 @@ export const skillsApi = {
   shortcut: async (workspace: string, session: string, provider: string | undefined, shortcut: string, id: string): Promise<NativeSkillCatalog> => {
     return (await api.put('/api/skills/invocation', { shortcut, id }, { params: { workspace_path: workspace, session_id: session, provider } })).data
   },
-  invocation: async (workspacePath: string, sessionId: string, provider?: string): Promise<NativeSkillCatalog> => {
-    return (await api.get('/api/skills/invocation', { params: { workspace_path: workspacePath, session_id: sessionId, provider } })).data
+  invocation: async (workspacePath: string, sessionId: string, provider?: string, options?: { waitShared?: boolean }): Promise<NativeSkillCatalog> => {
+    return (await api.get('/api/skills/invocation', { params: { workspace_path: workspacePath, session_id: sessionId, provider, wait_shared: options?.waitShared ? 1 : undefined } })).data
   },
   folder: async (workspacePath: string, files: File[], importing: boolean): Promise<{ document?: string; name?: string; files?: string[]; success?: boolean; skill_name?: string }> => {
     const data = new FormData()
@@ -194,6 +194,6 @@ export interface DiscoveredSkill {
 export interface NativeSkillDiscovery { skills: DiscoveredSkill[]; message: string }
 export interface NativeSkillChoice { shortcut?: string; group?: { id: string; name: string }; argument_hint?: string; id: string; name: string; description: string; source: string; provider: string }
 export interface PluginShortcut { choices: { id: string; name: string; description: string }[]; selected?: string; saved: boolean }
-export interface NativeSkillCatalog { shortcuts?: Record<string, PluginShortcut>; shortcut_error?: boolean; skills: NativeSkillChoice[]; provider: string; prepared: boolean; supported: boolean; message: string }
+export interface NativeSkillCatalog { shortcuts?: Record<string, PluginShortcut>; shortcut_error?: boolean; shared_pending?: boolean; skills: NativeSkillChoice[]; provider: string; prepared: boolean; supported: boolean; message: string }
 
 export default skillsApi;

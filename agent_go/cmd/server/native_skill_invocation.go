@@ -9,6 +9,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
@@ -41,6 +43,7 @@ type nativeSkillChoice struct {
 type nativeSkillCatalog struct {
 	Shortcuts     map[string]*shortcutRow `json:"shortcuts,omitempty"`
 	ShortcutError bool                    `json:"shortcut_error,omitempty"`
+	SharedPending bool                    `json:"shared_pending,omitempty"`
 	guidesOnly    int
 	projected     map[string]preparedPlugin
 	adapter       pluginAdapter
@@ -216,30 +219,40 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 }
 
 func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, requestedProvider string) {
+	_, _ = appendCompanySkillChoicesWithMode(r, out, requestedProvider, true)
+}
+
+func appendCompanySkillChoicesWithMode(r *http.Request, out *nativeSkillCatalog, requestedProvider string, allowBlocking bool) (string, bool) {
 	if out == nil || r == nil {
-		return
+		return "skipped", false
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	var items []companyskills.SkillSummary
+	source := "server"
 	if IsLocalMode() {
-		conn, ok, _ := companySkillsRemoteServerFor(actor.UserID, r.URL.Query().Get("workspace_path"))
+		conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, r.URL.Query().Get("workspace_path"))
 		if !ok {
-			return
+			return firstNonEmptyTrimmed(reason, "no_server"), false
 		}
-		resp, _, ready := remoteCompanySkillsListCached(r.Context(), actor.UserID, conn, true)
+		var resp remoteCompanySkillsListResponse
+		var ready bool
+		resp, _, ready, source = remoteCompanySkillsListCachedSource(r.Context(), actor.UserID, conn, allowBlocking)
+		if source == "cold_async" {
+			return source, true
+		}
 		if !ready || len(resp.Skills) == 0 {
-			return
+			return source, false
 		}
 		items = resp.Skills
 	} else {
 		store, err := companySkillsStore()
 		if err != nil {
-			return
+			return "unavailable", false
 		}
 		var err2 error
 		items, err2 = store.ListFor(actor, "")
 		if err2 != nil || len(items) == 0 {
-			return
+			return source, false
 		}
 	}
 	listed := make(map[string]bool, len(out.Skills))
@@ -253,15 +266,15 @@ func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, request
 			continue
 		}
 		listed[strings.ToLower(item.Slug)] = true
-		source := "Company skill"
+		itemSource := "Company skill"
 		if pub := firstNonEmptyTrimmed(item.PublishedByName, item.UpdatedByName); pub != "" {
-			source = "Company · by " + pub
+			itemSource = "Company · by " + pub
 		}
 		out.Skills = append(out.Skills, nativeSkillChoice{
 			ID:          companySkillSourcePrefix + item.Slug,
 			Name:        item.Slug,
 			Description: item.Description,
-			Source:      source,
+			Source:      itemSource,
 			Provider:    provider,
 		})
 		added++
@@ -273,6 +286,7 @@ func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, request
 			out.Message = "Choose one skill for this message. Company skills sync automatically and follow your access permissions."
 		}
 	}
+	return source, false
 }
 
 const projectSkillSourcePrefix = "project:"
@@ -356,7 +370,47 @@ func (api *StreamingAPI) saveShortcutHandler(w http.ResponseWriter, r *http.Requ
 	api.invocationWithShortcuts(w, r, true)
 }
 
+func prefetchRemoteSkillCatalogsForPicker(r *http.Request) {
+	if !IsLocalMode() || r == nil {
+		return
+	}
+	root := r.URL.Query().Get("workspace_path")
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	companyConn, hasCompanyConn, _ := companySkillsRemoteServerFor(actor.UserID, root)
+	sharedPerson := ""
+	var sharedConn desktopConnection
+	hasSharedConn := false
+	if liveSharedSkills() {
+		sharedPerson = personalPluginActor(r.Context(), root)
+		if sharedPerson != "" {
+			sharedConn, hasSharedConn, _ = companySkillsRemoteServerFor(sharedPerson, root)
+		}
+	}
+	if !hasCompanyConn && !hasSharedConn {
+		return
+	}
+	var wg sync.WaitGroup
+	if hasCompanyConn {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, _, _ = remoteCompanySkillsListCachedSource(r.Context(), actor.UserID, companyConn, true)
+		}()
+	}
+	if hasSharedConn {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, _ = remoteSharedGuidanceListCached(r.Context(), sharedPerson, sharedConn, true)
+		}()
+	}
+	wg.Wait()
+}
+
 func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.Request, change bool) {
+	totalStart := time.Now()
+	waitShared := change || r.URL.Query().Get("wait_shared") == "1"
+	runtimeStart := time.Now()
 	snapshot, status, err := api.loadRuntimeSkillInventory(r)
 	if err != nil {
 		http.Error(w, err.Error(), status)
@@ -364,9 +418,29 @@ func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.
 	}
 	requestedProvider := r.URL.Query().Get("provider")
 	catalog := currentNativeSkillChoices(snapshot, requestedProvider)
-	appendCompanySkillChoices(r, &catalog, requestedProvider)
+	runtimeMs := time.Since(runtimeStart).Milliseconds()
+	var prefetchDone chan struct{}
+	if waitShared && IsLocalMode() {
+		prefetchDone = make(chan struct{})
+		go func() {
+			defer close(prefetchDone)
+			prefetchRemoteSkillCatalogsForPicker(r)
+		}()
+	}
+	if prefetchDone != nil {
+		<-prefetchDone
+	}
+	companyStart := time.Now()
+	companySource, companyPending := appendCompanySkillChoicesWithMode(r, &catalog, requestedProvider, waitShared)
+	companyMs := time.Since(companyStart).Milliseconds()
+	projectStart := time.Now()
 	appendProjectSkillChoices(r, &catalog, requestedProvider)
-	appendSharedChoices(r, &catalog, requestedProvider)
+	projectMs := time.Since(projectStart).Milliseconds()
+	sharedStart := time.Now()
+	sharedSource, sharedPending := appendSharedChoicesForPicker(r, &catalog, requestedProvider, waitShared)
+	sharedMs := time.Since(sharedStart).Milliseconds()
+	catalog.SharedPending = companyPending || sharedPending
+	shortcutsStart := time.Now()
 	if err := catalog.shortcuts(r, change); err != nil {
 		logOnChange("shortcut_refused|"+snapshot.SessionID, "[PLUGINS] event=shortcut_refused session=%s reason=%q", snapshot.SessionID, err)
 		if change {
@@ -375,6 +449,7 @@ func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.
 		}
 		catalog.ShortcutError = true
 	}
+	shortcutsMs := time.Since(shortcutsStart).Milliseconds()
 	plugins, hints := 0, 0
 	for _, choice := range catalog.Skills {
 		if choice.pluginPath != "" {
@@ -384,7 +459,10 @@ func (api *StreamingAPI) invocationWithShortcuts(w http.ResponseWriter, r *http.
 			hints++
 		}
 	}
-	log.Printf("[PLUGINS] event=slash_catalog session=%s choices=%d plugin_commands=%d hints=%d guides_only=%d", snapshot.SessionID, len(catalog.Skills), plugins, hints, catalog.guidesOnly)
+	log.Printf("[PLUGINS] event=slash_catalog session=%s choices=%d plugin_commands=%d hints=%d guides_only=%d ms=%d runtime_ms=%d company_ms=%d project_ms=%d shared_ms=%d shortcuts_ms=%d company_source=%s shared_source=%s shared_pending=%t",
+		snapshot.SessionID, len(catalog.Skills), plugins, hints, catalog.guidesOnly,
+		time.Since(totalStart).Milliseconds(), runtimeMs, companyMs, projectMs, sharedMs, shortcutsMs,
+		companySource, sharedSource, catalog.SharedPending)
 	writeUsersJSON(w, 200, catalog)
 }
 

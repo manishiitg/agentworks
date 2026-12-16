@@ -5,6 +5,7 @@ import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnection
 import ModalPortal from '../ui/ModalPortal'
 
 const EMPTY: NativeSkillCatalog = { skills: [], provider: '', prepared: false, supported: false, message: '' }
+const MAX_CACHED_SCOPES = 20
 
 // Request-driven only. Connection/account/session changes discard stale
 // results; the browser never decides provider support or resolves native paths.
@@ -12,29 +13,85 @@ export function useNativeSkillCatalog(workspace: string | undefined, session: st
   const account = useAuthStore(state => state.user?.id)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const scope = JSON.stringify([server,account,workspace,session,provider])
+  const cacheRef = useRef<Map<string, NativeSkillCatalog>>(new Map())
   const [loaded, setLoaded] = useState('')
   const [catalog, setCatalog] = useState(EMPTY)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
+  const prevRevisionRef = useRef(0)
   const generation = useRef(0)
+
+  const storeCatalog = (targetScope: string, value: NativeSkillCatalog) => {
+    const cache = cacheRef.current
+    cache.delete(targetScope)
+    cache.set(targetScope, value)
+    if (cache.size > MAX_CACHED_SCOPES) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+  }
+
   useEffect(() => {
     const current = ++generation.current
-    if (!enabled || !workspace || !session) { setLoaded(''); setLoading(false); return }
-    setLoading(true); setError(''); setLoaded('')
-    skillsApi.invocation(workspace,session,provider).then(value => {
-      if (current === generation.current) { setCatalog(value); setLoaded(scope) }
-    }).catch(() => { if (current === generation.current) { setCatalog(EMPTY); setLoaded(scope); setError('Skills are unavailable for this chat. Refresh or remove the selection before trying again.') } })
-      .finally(() => { if (current === generation.current) setLoading(false) })
+    const isManualRefresh = revision !== prevRevisionRef.current
+    prevRevisionRef.current = revision
+    if (!workspace || !session) { setLoaded(''); setLoading(false); return }
+    if (!enabled) { setLoading(false); return }
+    const cached = cacheRef.current.get(scope)
+    if (cached && !isManualRefresh) {
+      setCatalog(cached)
+      setLoaded(scope)
+      setError('')
+      setLoading(false)
+    } else {
+      setLoading(true)
+      setError('')
+      if (!cached) setLoaded('')
+    }
+    const request = isManualRefresh
+      ? skillsApi.invocation(workspace, session, provider, { waitShared: true })
+      : skillsApi.invocation(workspace, session, provider)
+    request.then(value => {
+      if (current !== generation.current) return
+      storeCatalog(scope, value)
+      setCatalog(value)
+      setLoaded(scope)
+      setError('')
+      setLoading(false)
+      if (!isManualRefresh && value.shared_pending) {
+        skillsApi.invocation(workspace, session, provider, { waitShared: true }).then(fresh => {
+          if (current !== generation.current) return
+          storeCatalog(scope, fresh)
+          setCatalog(fresh)
+          setLoaded(scope)
+        }).catch(() => {})
+      }
+    }).catch(() => {
+      if (current !== generation.current) return
+      if (!cached || isManualRefresh) {
+        setCatalog(EMPTY)
+        setLoaded(scope)
+        setError('Skills are unavailable for this chat. Refresh or remove the selection before trying again.')
+      }
+      setLoading(false)
+    })
     return () => { generation.current++ }
   },[scope,workspace,session,provider,enabled,revision])
   const saveShortcut = async (shortcut: string, id: string) => {
     if (!workspace || !session) throw new Error('Open a chat first.')
     const current = generation.current
     const result = await skillsApi.shortcut(workspace, session, provider, shortcut, id)
-    if (current === generation.current) setCatalog(result)
+    if (current === generation.current) {
+      storeCatalog(scope, result)
+      setCatalog(result)
+      setLoaded(scope)
+    }
   }
-  return { scope, ready: loaded === scope, saveShortcut, catalog: loaded === scope ? catalog : EMPTY, error: loaded === scope ? error : '', loading,
+  const cachedForScope = workspace && session ? cacheRef.current.get(scope) : undefined
+  const activeCatalog = loaded === scope ? catalog : (cachedForScope ?? EMPTY)
+  const ready = loaded === scope || cachedForScope !== undefined
+  return { scope, ready, saveShortcut, catalog: activeCatalog, error: loaded === scope ? error : '', loading,
     refresh: () => setRevision(value => value + 1) }
 }
 

@@ -31,3 +31,48 @@ it('chooses an explicit skill and discards a late catalog from another CLI', asy
   expect(choose).toHaveBeenCalledWith(skill)
   expect(fixture.invocation).toHaveBeenLastCalledWith('Crew/example','current','codex-cli')
 })
+
+it('reuses the current scope catalog immediately on reopen and merges shared_pending follow-up (#8661)', async () => {
+  const localSkill = { id: 'project:local-one', name: 'local-one', description: 'Local skill', source: 'Project skill', provider: 'codex-cli' }
+  const sharedSkill = { id: 'shared:team:guide', name: 'guide', description: 'Shared team guide', source: 'Shared plugin · team', provider: 'codex-cli' }
+  let finishWaitShared: ((value: unknown) => void) | undefined
+  let finishReopen: ((value: unknown) => void) | undefined
+  let call = 0
+  fixture.invocation.mockImplementation((_workspace, session, provider, options?: { waitShared?: boolean }) => {
+    call++
+    if (session === 'other') return new Promise(() => {})
+    if (options?.waitShared) {
+      return new Promise(resolve => { finishWaitShared = resolve })
+    }
+    if (call === 1) {
+      return Promise.resolve({ skills: [localSkill], provider, prepared: true, supported: true, shared_pending: true, message: 'Choose a skill' })
+    }
+    return new Promise(resolve => { finishReopen = resolve })
+  })
+  const Harness = ({ enabled, session = 'current' }: { enabled: boolean; session?: string }) => {
+    const state = useNativeSkillCatalog('Crew/example', session, 'codex-cli', enabled)
+    return enabled ? <NativeSkillPicker {...state} refresh={state.refresh} choose={() => {}} close={() => {}} /> : null
+  }
+
+  // First open: local skill appears immediately while waitShared fills shared skill in background.
+  await act(async () => root.render(<Harness enabled />))
+  expect(document.body.textContent).toContain('Local skill')
+  expect(document.body.textContent).not.toContain('Reading this chat’s skills')
+  expect(fixture.invocation).toHaveBeenLastCalledWith('Crew/example', 'current', 'codex-cli', { waitShared: true })
+
+  await act(async () => finishWaitShared?.({ skills: [localSkill, sharedSkill], provider: 'codex-cli', prepared: true, supported: true, message: 'Choose a skill' }))
+  expect(document.body.textContent).toContain('Shared team guide')
+
+  // Close and reopen same scope: both skills show immediately with no loading flash while revalidating.
+  await act(async () => root.render(<Harness enabled={false} />))
+  await act(async () => root.render(<Harness enabled />))
+  expect(document.body.textContent).toContain('Local skill')
+  expect(document.body.textContent).toContain('Shared team guide')
+  expect(document.body.textContent).not.toContain("Reading this chat's skills")
+  expect(finishReopen).toBeDefined()
+
+  // Switching to another session discards the previous scope immediately.
+  await act(async () => root.render(<Harness enabled session="other" />))
+  expect(document.body.textContent).not.toContain('Local skill')
+  expect(document.body.textContent).toContain("Reading this chat's skills")
+})

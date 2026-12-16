@@ -344,6 +344,7 @@ func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connecti
 			}
 			if h.Type == "skills_changed" && liveSharedSkills() {
 				invalidateRemoteCompanySkillsCache(owner, connectionID)
+				warmRemoteSkillCatalogsAsync(owner, connection)
 				log.Printf("[SKILLS] event=invalidated connection=%s reason=server_revision", connectionID)
 				continue
 			}

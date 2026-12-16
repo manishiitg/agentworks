@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"golang.org/x/sync/singleflight"
 )
 
 // Company Skills sync on local-mode machines (Mac + SSH, #6731):
@@ -31,22 +32,22 @@ import (
 // go live to the server and refresh or invalidate the cache immediately.
 
 const (
-	remoteCompanySkillsFresh    = 60 * time.Second
-	remoteCompanySkillsStaleMax = 15 * time.Minute
-	remoteCompanySkillsTimeout  = 10 * time.Second
+	remoteCompanySkillsFresh      = 60 * time.Second
+	remoteCompanySkillsStaleMax   = 15 * time.Minute
+	remoteCompanySkillsTimeout    = 10 * time.Second
 	remoteCompanySkillsPkgTimeout = 20 * time.Second
-	remoteCompanySkillsMaxBytes = 64 << 20
+	remoteCompanySkillsMaxBytes   = 64 << 20
 )
 
 type remoteCompanySkillsListResponse struct {
-	Withdrawals []pluginWithdrawal `json:"withdrawals,omitempty"`
-	PluginCatalogComplete bool `json:"plugin_catalog_complete"`
-	AllowWithdrawnPluginCopy bool `json:"allow_withdrawn_plugin_copy"`
-	Skills            []companyskills.SkillSummary `json:"skills"`
-	CanPublish        bool                         `json:"can_publish"`
-	CanPublishScripts bool                         `json:"can_publish_scripts"`
-	CurrentUserID     string                       `json:"current_user_id,omitempty"`
-	IsAdmin           bool                         `json:"is_admin,omitempty"`
+	Withdrawals              []pluginWithdrawal           `json:"withdrawals,omitempty"`
+	PluginCatalogComplete    bool                         `json:"plugin_catalog_complete"`
+	AllowWithdrawnPluginCopy bool                         `json:"allow_withdrawn_plugin_copy"`
+	Skills                   []companyskills.SkillSummary `json:"skills"`
+	CanPublish               bool                         `json:"can_publish"`
+	CanPublishScripts        bool                         `json:"can_publish_scripts"`
+	CurrentUserID            string                       `json:"current_user_id,omitempty"`
+	IsAdmin                  bool                         `json:"is_admin,omitempty"`
 }
 
 type remoteCompanySkillsCacheEntry struct {
@@ -59,7 +60,9 @@ type remoteCompanySkillsCacheEntry struct {
 var (
 	remoteCompanySkillsCache      sync.Map // "owner|connID" -> remoteCompanySkillsCacheEntry
 	remoteCompanySkillsRefreshing sync.Map // "owner|connID" -> struct{}
+	remoteCompanySkillsFlight     singleflight.Group
 	remoteCompanySkillsGen        uint64
+	remoteCompanySkillsInvalidGen uint64
 )
 
 func resetRemoteCompanySkillsCacheForTest() {
@@ -72,6 +75,8 @@ func resetRemoteCompanySkillsCacheForTest() {
 		return true
 	})
 	atomic.StoreUint64(&remoteCompanySkillsGen, 0)
+	atomic.StoreUint64(&remoteCompanySkillsInvalidGen, 0)
+	resetRemoteSharedGuidanceCacheForTest()
 }
 
 func companySkillsCacheKey(owner, connID string) string {
@@ -253,8 +258,11 @@ func storeRemoteCompanySkillsCache(owner string, conn desktopConnection, resp re
 
 func invalidateRemoteCompanySkillsCache(owner, connID string) {
 	key := companySkillsCacheKey(owner, connID)
+	atomic.AddUint64(&remoteCompanySkillsInvalidGen, 1)
 	remoteCompanySkillsCache.Delete(key)
+	remoteCompanySkillsFlight.Forget(key)
 	atomic.AddUint64(&remoteCompanySkillsGen, 1)
+	invalidateRemoteSharedGuidanceCache(owner, connID)
 }
 
 func filterCompanySkillSummaries(items []companyskills.SkillSummary, query string) []companyskills.SkillSummary {
@@ -282,13 +290,14 @@ func remoteCompanySkillsListFresh(ctx context.Context, person string, conn deskt
 		route += "?withdrawals=1"
 	}
 	started := time.Now()
+	startInvalidGen := atomic.LoadUint64(&remoteCompanySkillsInvalidGen)
 	status, body, err := remoteCompanySkillsDo(ctx, person, conn, http.MethodGet, route, nil, remoteCompanySkillsTimeout)
 	if err != nil {
 		log.Printf("[COMPANY_SKILLS] event=remote_fetch owner=%s server=%s op=list result=unreachable ms=%d reason=%q", logUsernameForUserID(person), conn.Name, time.Since(started).Milliseconds(), err)
 		return remoteCompanySkillsListResponse{}, "unreachable", &companyskills.Error{Code: "BUSY", Message: "Could not reach company server " + conn.Name + "."}
 	}
 	if status == http.StatusUnauthorized {
-		remoteCompanySkillsCache.Delete(companySkillsCacheKey(person, conn.ID))
+		invalidateRemoteCompanySkillsCache(person, conn.ID)
 		log.Printf("[COMPANY_SKILLS] event=remote_fetch owner=%s server=%s op=list result=sign_in ms=%d reason=unauthorized", logUsernameForUserID(person), conn.Name, time.Since(started).Milliseconds())
 		return remoteCompanySkillsListResponse{}, "sign_in", &companyskills.Error{Code: "UNAUTHENTICATED", Message: "Sign in to " + conn.Name + " in Settings to use Company Skills."}
 	}
@@ -306,17 +315,42 @@ func remoteCompanySkillsListFresh(ctx context.Context, person string, conn deskt
 		out.PluginCatalogComplete = false
 		out.Skills = []companyskills.SkillSummary{}
 	}
-	if strings.TrimSpace(query) == "" {
+	if strings.TrimSpace(query) == "" && atomic.LoadUint64(&remoteCompanySkillsInvalidGen) == startInvalidGen {
 		storeRemoteCompanySkillsCache(person, conn, out)
 	}
 	log.Printf("[COMPANY_SKILLS] event=remote_fetch owner=%s server=%s op=list result=ok count=%d ms=%d", logUsernameForUserID(person), conn.Name, len(out.Skills), time.Since(started).Milliseconds())
 	return out, "ok", nil
 }
 
+type remoteCompanySkillsFlightResult struct {
+	resp   remoteCompanySkillsListResponse
+	result string
+}
+
+func remoteCompanySkillsListSingleflight(ctx context.Context, key, person string, conn desktopConnection) (remoteCompanySkillsListResponse, string) {
+	ch := remoteCompanySkillsFlight.DoChan(key, func() (any, error) {
+		out, result, _ := remoteCompanySkillsListFresh(context.Background(), person, conn, "")
+		return remoteCompanySkillsFlightResult{resp: out, result: result}, nil
+	})
+	select {
+	case <-ctx.Done():
+		return remoteCompanySkillsListResponse{}, "canceled"
+	case res := <-ch:
+		val, _ := res.Val.(remoteCompanySkillsFlightResult)
+		return val.resp, val.result
+	}
+}
+
 // remoteCompanySkillsListCached serves hot-path Company Skills reads using stale-while-revalidate.
-// When allowBlocking is false (turn-start fast path), a cold cache triggers one background fetch
-// and returns (empty, 0, false) immediately so chat turn start never blocks on network latency.
+// When allowBlocking is false (turn-start and interactive picker fast paths), a cold cache triggers
+// one singleflight background fetch and returns (empty, 0, false) immediately so hot paths never
+// block on cross-network latency.
 func remoteCompanySkillsListCached(ctx context.Context, person string, conn desktopConnection, allowBlocking bool) (remoteCompanySkillsListResponse, uint64, bool) {
+	resp, gen, ready, _ := remoteCompanySkillsListCachedSource(ctx, person, conn, allowBlocking)
+	return resp, gen, ready
+}
+
+func remoteCompanySkillsListCachedSource(ctx context.Context, person string, conn desktopConnection, allowBlocking bool) (remoteCompanySkillsListResponse, uint64, bool, string) {
 	key := companySkillsCacheKey(person, conn.ID)
 	var stale remoteCompanySkillsCacheEntry
 	hasStale := false
@@ -324,7 +358,7 @@ func remoteCompanySkillsListCached(ctx context.Context, person string, conn desk
 		entry := raw.(remoteCompanySkillsCacheEntry)
 		age := time.Since(entry.at)
 		if age < remoteCompanySkillsFresh {
-			return entry.resp, entry.gen, true
+			return entry.resp, entry.gen, true, "cache_fresh"
 		}
 		if age < remoteCompanySkillsStaleMax {
 			stale = entry
@@ -333,29 +367,29 @@ func remoteCompanySkillsListCached(ctx context.Context, person string, conn desk
 	}
 	triggerBg := func() {
 		if _, already := remoteCompanySkillsRefreshing.LoadOrStore(key, struct{}{}); !already {
-			go func(person string, conn desktopConnection) {
+			go func(key, person string, conn desktopConnection) {
 				defer remoteCompanySkillsRefreshing.Delete(key)
-				_, _, _ = remoteCompanySkillsListFresh(context.Background(), person, conn, "")
-			}(person, conn)
+				_, _ = remoteCompanySkillsListSingleflight(context.Background(), key, person, conn)
+			}(key, person, conn)
 		}
 	}
 	if hasStale {
 		triggerBg()
-		return stale.resp, stale.gen, true
+		return stale.resp, stale.gen, true, "cache_stale"
 	}
 	if !allowBlocking {
 		triggerBg()
-		return remoteCompanySkillsListResponse{}, 0, false
+		return remoteCompanySkillsListResponse{}, 0, false, "cold_async"
 	}
-	out, result, _ := remoteCompanySkillsListFresh(ctx, person, conn, "")
+	out, result := remoteCompanySkillsListSingleflight(ctx, key, person, conn)
 	if result != "ok" {
-		return remoteCompanySkillsListResponse{}, 0, false
+		return remoteCompanySkillsListResponse{}, 0, false, "unavailable"
 	}
 	if raw, ok := remoteCompanySkillsCache.Load(key); ok {
 		entry := raw.(remoteCompanySkillsCacheEntry)
-		return entry.resp, entry.gen, true
+		return entry.resp, entry.gen, true, "live"
 	}
-	return out, atomic.LoadUint64(&remoteCompanySkillsGen), true
+	return out, atomic.LoadUint64(&remoteCompanySkillsGen), true, "live"
 }
 
 func remoteCompanySkillGet(ctx context.Context, person, workspace, slug string) (*companyskills.SkillPackage, error) {
