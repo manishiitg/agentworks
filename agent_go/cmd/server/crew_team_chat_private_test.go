@@ -571,6 +571,9 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "beta", OwnerID: "owner", On: false, SharingModel: crewTeamSharingModel, People: []crewTeamPerson{{UserID: "chosen"}}, Agents: onlyWhole}); err != nil {
 		t.Fatal(err)
 	}
+	if limit := env.api.crewMacChatLimit(reqFor("owner", crewChatSessionID("beta", macWholeConv)), "beta", macWholeConv); limit != nil {
+		t.Fatal("owner lost access to own Mac chat while Team is off")
+	}
 	if limit := env.api.crewMacChatLimit(reqFor("chosen", crewChatSessionID("beta", macWholeConv)), "beta", macWholeConv); limit == nil {
 		t.Fatal("crewMacChatLimit admitted Whole-Team Mac tab while Team is off")
 	}
