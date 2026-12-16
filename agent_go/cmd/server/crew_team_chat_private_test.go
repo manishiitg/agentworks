@@ -211,6 +211,7 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 		idSharedOnly = "team-agent-bbbb2222-2222-4222-8222-222222222222"
 		idInviteOnly = "team-agent-cccc3333-3333-4333-8333-333333333333"
 	)
+	const termSessionID = "11111111-1111-4111-8111-111111111111"
 	team := crewTeam{
 		RegistryVersion: 1,
 		On:              true,
@@ -226,7 +227,7 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 			},
 			idSharedOnly: {
 				ID: idSharedOnly, OwnerID: "owner", Name: "AskOnlyTerm", Kind: "terminal",
-				ChatKey: "sess-term-1", Place: "mac", InTeam: false, Shared: true,
+				ChatKey: termSessionID, Place: "mac", InTeam: false, Shared: true,
 				Terminal: &crewTeamTerminal{NamedAgentID: "named-term-1", Provider: "claude", AttachmentID: "att-1"},
 			},
 			idInviteOnly: {
@@ -261,9 +262,9 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeSynced(idChosen, crewOfflineBinding{Provider: "agentworks", Session: "sess-chosen", Attachment: "conv-chosen"}, "chosen-marker")
-	writeSynced(idSharedOnly, crewOfflineBinding{Provider: "claude", Session: "sess-term-1", Attachment: "att-1"}, "term-marker")
-	writeSynced(idInviteOnly, crewOfflineBinding{Provider: "agentworks", Session: "sess-invite", Attachment: "conv-invite"}, "invite-marker")
+	writeSynced(idChosen, crewOfflineBinding{Provider: "agentworks", Session: "product-chosen", Attachment: "conversation-chosen"}, "chosen-marker")
+	writeSynced(idSharedOnly, crewOfflineBinding{Provider: "claude", Session: termSessionID, Attachment: "att-1"}, "term-marker")
+	writeSynced(idInviteOnly, crewOfflineBinding{Provider: "agentworks", Session: "product-invite", Attachment: "conversation-invite"}, "invite-marker")
 
 	// crewTeamChatReadable must gate on viewer's read permission (pair or owner), never Share-only.
 	if !crewTeamChatReadable(team, team.Agents[idChosen], "owner") {
