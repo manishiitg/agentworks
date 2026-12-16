@@ -119,20 +119,25 @@ export function useSidebarInventory(account: string, projects: SidebarProject[],
   useEffect(() => {
     if (remoteVisit && historyScope) useProjectMenuHistoryStore.getState().visit(historyScope, remoteVisit)
   }, [historyScope, remoteVisit])
+  // #8589: preview admitted rows without recording visits or pins. Even an
+  // empty saved pin list is a choice (e.g. after removing the last pin).
+  const starterRows = desktop && !directory && !captureMode && historyScope &&
+    pinned === undefined && recent === undefined && sections === undefined && !openRow
+    ? rows.slice(0, 8) : []
   const recentKeys = recentRows.map(keyFor).join(',')
   const latest = recentRows[0]
   useEffect(() => {
     if (!directory && !captureMode && historyScope) {
-      sidebarEvent(`recent=${recentRows.length},pinned=${pinnedRows.length},order=${sidebarCode(recentKeys)}`, latest?.id, latest?.connection.id)
+      sidebarEvent(`recent=${recentRows.length},pinned=${pinnedRows.length},starter=${starterRows.length},order=${sidebarCode(recentKeys)}`, latest?.id, latest?.connection.id)
     }
-  }, [directory, captureMode, historyScope, recentKeys, recentRows.length, pinnedRows.length, latest?.id, latest?.connection.id])
+  }, [directory, captureMode, historyScope, recentKeys, starterRows.length, recentRows.length, pinnedRows.length, latest?.id, latest?.connection.id])
   const pinnedKeys = new Set(pinned ?? [])
 
   return {
     active, desktop, connections, inventory, directoryError, filterError,
     activeSessions, activity: current ? state.activity : undefined, refresh: state.refresh,
     rows, keyFor, rowsByKey, isOpenProject, openRow, serverLineFor, unreachable,
-    historyScope, history, pinnedKeys, pinnedRows, recentRows,
+    historyScope, history, pinnedKeys, pinnedRows, recentRows, starterRows,
     sectionMenuOptions, sectionByProjectKey, sectionedKeys, resolvedSections,
   }
 }

@@ -127,12 +127,16 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
   const click = async (name: string, parent?: ParentNode) => act(async () => button(name, parent).click())
   try {
     await act(async () => root.render(<WorkspaceProjectsProvider><Screen /></WorkspaceProjectsProvider>))
-    // Design A (#7253): All projects opens the unified searchable directory; unpinned projects stay out of the left menu.
+    // #8589: show local and online rows before the first visit without auto-pinning.
+    const starters = () => side().querySelector('section[aria-label="Projects"]')
+    expect(starters()?.textContent).toContain('Gamma')
+    expect(starters()?.textContent).toContain('Beta')
+    expect(useProjectMenuHistoryStore.getState().pinned[scope]).toBeUndefined()
+    expect(useProjectMenuHistoryStore.getState().recent[scope]).toBeUndefined()
     expect(side().textContent).not.toContain('More projects')
     const allProjectsBtn = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('All projects'))!
     expect(allProjectsBtn).toBeTruthy()
     expect(allProjectsBtn.textContent).toContain('4')
-    expect(side().textContent).not.toContain('Beta')
     await act(async () => allProjectsBtn.click())
     expect(window.location.pathname).toBe('/projects')
     expect(allProjectsBtn.getAttribute('aria-current')).toBe('page')
@@ -171,6 +175,8 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     expect(side().textContent).toContain('Beta')
     expect(side().textContent).not.toContain('Alpha')
     await click('Unpin Beta', page())
+    expect(starters()).toBeNull()
+    expect(side().textContent).not.toContain('Beta')
     await act(async () => {
       useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'a' })
       openAppProduct({ surface: 'work', id: 'a' })
