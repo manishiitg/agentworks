@@ -2074,6 +2074,19 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				status = http.StatusTooManyRequests
 			}
 			logQueryAdmissionRefusal(w, r, "provider_account")
+			if projectOwned {
+				// A Team agent's turn runs only on the company account, so "use your own account" is no way out; and
+				// a plain-text refusal reached the Mac app as "The shared folder is unavailable" (#8602). Say what
+				// stopped it, as JSON.
+				msg := accountErr.Error()
+				var notChosen *serverAccountNotChosenError
+				if errors.As(accountErr, &notChosen) {
+					msg = "This Team agent runs on the company " + notChosen.product + " account, which isn't open to you yet. Ask an admin to add you to it (Settings → AI accounts → the account → Who can use it)."
+				}
+				log.Printf("[PROJECT_AGENT] event=refused session=%q sender=%q reason=provider_account not_chosen=%t status=%d", sessionID, logUsernameForUserID(accountScope.Principal), notChosen != nil, status)
+				externalError(w, status, "provider_account", msg)
+				return
+			}
 			http.Error(w, accountErr.Error(), status)
 			return
 		}
