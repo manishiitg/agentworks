@@ -17,6 +17,7 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]},{"id":"other","products":["work"]},{"id":"invited","products":["work"]}]}`)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}, {UserID: "invited", Invited: true}}, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}}
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
@@ -94,6 +95,7 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 		t.Fatalf("missing Team event: %#v", got)
 	}
 	// #7789: accept an invitation after publication, without a new share.
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "invited")
 	team.People[1].Invited = false
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
@@ -165,6 +167,7 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 		t.Fatal("unexpected withdrawal while both are members")
 	}
 	people := team.People
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	team.People = nil
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
@@ -176,6 +179,7 @@ func TestTeamPluginRecipientNotices(t *testing.T) {
 	if repeat := withdrawals("invited"); len(repeat) != 1 || repeat[0] != removed[0] {
 		t.Fatal("reopening generated a duplicate membership withdrawal")
 	}
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other", "invited")
 	team.People = people
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)

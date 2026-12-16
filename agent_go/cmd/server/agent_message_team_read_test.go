@@ -12,6 +12,7 @@ func TestTeamMailboxRegistryReadAndFailureReceipts(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	newExternalCrewCommandFixture(t)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"sender": true}, "other": {"recipient": true, "another": true}})}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)

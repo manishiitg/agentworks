@@ -265,6 +265,7 @@ func TestCrewTeamImportedDefaultAgentKeepsIdentityAndRejectsDuplicateBindings(t 
 	}
 	// A member's default Main and two root chats remain three independent agents.
 	// The owner's manifest Main is itself a root chat; that role is owner-only.
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "member")
 	saved.People = []crewTeamPerson{{UserID: "member"}}
 	if err := writeCrewTeam(saved); err != nil {
 		t.Fatal(err)

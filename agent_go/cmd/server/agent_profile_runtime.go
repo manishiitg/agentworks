@@ -249,10 +249,8 @@ func cleanAgentProfileWorkspace(raw, userID string) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("selected_folder must be a crew you can open")
 		}
-		// Permission, not identity (crew_co_owners.go): the main owner and joined Team members build here.
 		root := workspaceref.SharedProjectPath(project)
-		owner, ownerOK := crewProjectOwnerID(root)
-		if !ownerOK || owner != sanitizeUserIDForPath(userID) && !crewIsCoOwner(root, userID) {
+		if !crewSeatBuilder(root, userID) {
 			return "", fmt.Errorf("selected_folder must be a crew you can open")
 		}
 		return ref.Logical(), nil
@@ -522,7 +520,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		// readers keep AgentWorks-only tools. Hybrid needs an allowlist tool
 		// policy (agentprofiles validation); the switch is on by default, so a
 		// profile without one keeps AgentWorks-only tools instead of failing.
-		applyCrewNativeToolPolicy(&profile, crewProjectOwnedByCaller(userID, crewRoot), crew.Binding.ProjectNativeAgentTools)
+		applyCrewNativeToolPolicy(&profile, crewOwned, crew.Binding.ProjectNativeAgentTools)
 		if !crewOwned {
 			// The client may still send the old spelling of a migrated crew (PLAT-442 step 4): same crew when
 			// the alias resolver says so, and the verified binding root is what the turn runs in.

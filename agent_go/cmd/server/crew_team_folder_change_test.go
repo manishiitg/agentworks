@@ -184,7 +184,7 @@ func TestCrewTeamSendOnlyRecoversAfterSavedError(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	crewTeamTestDocs(t, "recover-test", "recover-test")
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"member","username":"member","can_create":true,"products":["work"]}]}`)
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "recover-test", OwnerID: "owner", ProjectID: "recover-test"}); err != nil {
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "recover-test", OwnerID: "owner", ProjectID: "recover-test", Users: []string{"member"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeCrewTeam(crewTeam{ProjectID: "recover-test", Name: "Example", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}, Folder: crewTeamFolder{ID: "f1", Folders: []string{"team"}}}); err != nil {

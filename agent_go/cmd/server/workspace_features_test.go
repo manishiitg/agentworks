@@ -160,6 +160,14 @@ func TestCrewDeletionRemovesOnlyItsExecutableBindings(t *testing.T) {
 		f.API.externalCrewProjectCall(rec, req, map[string]any{"action": "delete", "confirm": fixtureCrewID}, fixtureCrewID)
 		return rec
 	}
+	// #8494: a User must not inherit the owner's deletion authority on either route.
+	req := httptest.NewRequest(http.MethodDelete, "/", nil).WithContext(f.Ctx(fixtureUserB))
+	req = mux.SetURLVars(req, map[string]string{"id": profile.ID, "project_id": fixtureCrewID})
+	refused := httptest.NewRecorder()
+	f.API.handleDeleteAgentProfileProject(refused, req)
+	if refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "Only the project's owner") {
+		t.Fatalf("project member delete status = %d", refused.Code)
+	}
 	if rec := call(fixtureUserB); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "Only the project's owner") {
 		t.Fatalf("Run deletion must refuse at owner check: %d %s", rec.Code, rec.Body.String())
 	}

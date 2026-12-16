@@ -145,6 +145,7 @@ func TestAdmitTurnAgentRefsEnforcesLiveReach(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("writeCrewTeamFileAtomic: %v", err)
 	}
+	shareCrewUsersForTest(t, "Crew/beta-folder", fixtureUserB)
 	logs := captureLogs(t)
 	personReq := &QueryRequest{
 		Query:          "Ask #person:bob, #person:carol, and #person:eve",

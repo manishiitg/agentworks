@@ -18,6 +18,7 @@ import (
 func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"member","role":"member","products":["work"]},{"id":"outsider","role":"member","products":["work"]}]}`)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "member")
 	if err := writeCrewTeam(crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}, Folder: crewTeamFolder{ID: "f1", Folders: []string{"team"}}}); err != nil {
 		t.Fatal(err)
 	}

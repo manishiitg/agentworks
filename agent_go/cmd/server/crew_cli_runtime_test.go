@@ -36,9 +36,13 @@ func TestCrewAdmissionAndRetainedInputKeepTrustedMode(t *testing.T) {
 			ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: tc.user, Username: tc.user})
 			req := QueryRequest{AgentMode: "multi-agent", AgentProfileID: crewProfileID, AgentProfileConversationKey: "crew-aaa", SelectedFolder: crewRunModeOwnerRoot, PinRunMode: tc.pin, CrewGuestCaller: tc.guest, ExecutionOptions: &ExecutionOptions{WorkshopMode: "workshop"}}
 			req.AgentProfileContext.ProjectTitle = "Alpha"
-			profile, _, err := fx.api.admitQueryTarget(ctx, &req, tc.user, "mode-chat")
+			profile, access, err := fx.api.admitQueryTarget(ctx, &req, tc.user, "mode-chat")
 			if err != nil {
 				t.Fatal(err)
+			}
+			// #8495: a registered User needs neither an owner grant nor a client mode pin.
+			if tc.user == "reader" && (access != WorkflowAccessRead || req.PinRunMode || !crewSetupLocked(req.SelectedFolder, tc.user)) {
+				t.Fatalf("member chat: access=%v pin=%v; expected limited, setup-locked access", access, req.PinRunMode)
 			}
 			mode := "crew-" + crewCLIMode(tc.run)
 			if !slices.Contains(req.SelectedSkills, mode) || !slices.Contains(profile.Definition.Skills, mode) {
