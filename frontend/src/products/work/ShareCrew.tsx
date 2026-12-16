@@ -8,7 +8,7 @@ import { AgentDetailSection } from '../../components/chat/AgentDetailSection'
 import { Avatar } from '../../components/ui/Avatar'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { PairAccessControls } from './PairAccessControls'
-import { isPairAccessEnabled, type CrewShareAskWithPairAccess } from './pairAccess'
+import { isPairAccessEnabled } from './pairAccess'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
@@ -218,7 +218,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     }
   })
   const share = (value: string, people?: string[]) => save({ pair: value, ...(people ? { people } : {}) })
-  const ask = agent.ask as CrewShareAskWithPairAccess | undefined
+  const ask = agent.ask
   const pairAccessEnabled = isPairAccessEnabled(ask)
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
   const row = agent.row || view?.agents.find(item => item.key === agent.key && item.mine)

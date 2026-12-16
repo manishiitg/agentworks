@@ -11,7 +11,7 @@ import { AgentCardPreview } from './AgentCardPreview'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { openCrewAccess } from './MacSharedAgents'
 import { PairAccessControls } from './PairAccessControls'
-import { isPairAccessEnabled, type CrewShareAskWithPairAccess, type PairAccess, type PairAccessPayload } from './pairAccess'
+import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -152,7 +152,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const [card, setCard] = useState<CrewShareAgent>()
   const [cardRead, setCardRead] = useState(false)
   const cardLoadedKey = useRef('')
-  const [savedPair, setSavedPair] = useState<{ pair: string; people: { user_id: string; name: string }[]; pair_access?: PairAccess }>()
+  const [savedPair, setSavedPair] = useState<{ pair: string; people: { user_id: string; name: string }[]; pair_access?: PairAccessInput }>()
   const [savedRules, setSavedRules] = useState<TeamTabAgent['when_asks']>()
   const [savedCard, setSavedCard] = useState<AgentCard>()
   const [preview, setPreview] = useState(false)
@@ -291,11 +291,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const openSheet = (which: 'fork') => { setOpenPanel(null); setSheet(which) }
 
   // Pair (POST /agent-rule pair, people, pair_access) and Share (POST /agent-rule share), the same calls as its Share card.
-  const pairAsk = card?.ask as CrewShareAskWithPairAccess | undefined
-  const pairAccessEnabled = isPairAccessEnabled(pairAsk)
+  const pairAccessEnabled = isPairAccessEnabled(card?.ask)
   const current = savedPair?.pair || card?.ask?.pair || audience
   const currentPeople = savedPair?.people || card?.ask?.people || chosen
-  const currentPairAccess = savedPair ? savedPair.pair_access : pairAsk?.pair_access
+  const currentPairAccess = savedPair ? savedPair.pair_access : card?.ask?.pair_access
   const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
   const cardCall = async (body: Parameters<typeof agentCard>[1]) => {
     if (!sessionId) return undefined
@@ -330,7 +329,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     const response = saved as {
       pair?: string
       people?: { user_id: string; name: string }[] | { people?: { user_id: string; name: string }[] } | null
-      pair_access?: PairAccess
+      pair_access?: PairAccessInput
     }
     const responsePeople = Array.isArray(response.people)
       ? response.people

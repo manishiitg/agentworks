@@ -1,21 +1,19 @@
+import type { TeamPairAccess } from '../../generated/team'
 import type { CrewShareAsk } from './teamApi'
 
 export type PairAccessLevel = 'view' | 'type'
 
 /**
- * Per-chat Pairing access contract (#8510): structural mirror of the server's
- * optional pair_access payload until schema generation lands with the backend.
- * Absent pair_access means existing typing behavior ({ default: 'type' }).
+ * Per-chat Pairing access contract (#8510):
+ * - Outbound PairAccess restricts values to 'view' | 'type'.
+ * - Inbound PairAccessInput accepts the generated TeamPairAccess wire type; absent means { default: 'type' }.
  */
 export type PairAccess = {
   default: PairAccessLevel
   people?: Record<string, PairAccessLevel>
 }
 
-export type CrewShareAskWithPairAccess = CrewShareAsk & {
-  pair_access_enabled?: boolean
-  pair_access?: PairAccess
-}
+export type PairAccessInput = TeamPairAccess | PairAccess
 
 export type PairAccessPayload = {
   pair: 'only_me' | 'chosen' | 'whole_team'
@@ -24,10 +22,10 @@ export type PairAccessPayload = {
 }
 
 export function isPairAccessEnabled(ask?: CrewShareAsk): boolean {
-  return Boolean((ask as CrewShareAskWithPairAccess | undefined)?.pair_access_enabled)
+  return Boolean(ask?.pair_access_enabled)
 }
 
-export function readPairAccess(raw?: PairAccess): { default: PairAccessLevel; people: Record<string, PairAccessLevel> } {
+export function readPairAccess(raw?: PairAccessInput): { default: PairAccessLevel; people: Record<string, PairAccessLevel> } {
   const defaultLevel: PairAccessLevel = raw?.default === 'view' ? 'view' : 'type'
   const people: Record<string, PairAccessLevel> = {}
   if (raw?.people) {
@@ -38,13 +36,13 @@ export function readPairAccess(raw?: PairAccess): { default: PairAccessLevel; pe
   return { default: defaultLevel, people }
 }
 
-export function personPairAccess(raw: PairAccess | undefined, userId: string): PairAccessLevel {
+export function personPairAccess(raw: PairAccessInput | undefined, userId: string): PairAccessLevel {
   const normalized = readPairAccess(raw)
   return normalized.people[userId] ?? normalized.default
 }
 
 /** Explicit per-person access map for every currently chosen teammate, preserving existing typing defaults. */
-export function chosenAccessMap(chosenIds: string[], raw?: PairAccess): Record<string, PairAccessLevel> {
+export function chosenAccessMap(chosenIds: string[], raw?: PairAccessInput): Record<string, PairAccessLevel> {
   const out: Record<string, PairAccessLevel> = {}
   for (const id of chosenIds) {
     if (id) out[id] = personPairAccess(raw, id)
@@ -53,7 +51,7 @@ export function chosenAccessMap(chosenIds: string[], raw?: PairAccess): Record<s
 }
 
 /** Whole Team exceptions: only teammates whose level differs from the Team default. */
-export function wholeTeamExceptions(raw?: PairAccess): Record<string, PairAccessLevel> {
+export function wholeTeamExceptions(raw?: PairAccessInput): Record<string, PairAccessLevel> {
   const normalized = readPairAccess(raw)
   const out: Record<string, PairAccessLevel> = {}
   for (const [id, level] of Object.entries(normalized.people)) {
