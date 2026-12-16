@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -319,47 +320,44 @@ func TestRCOwnerSendStopAndShareOnlyRefusal(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "false")
 	t.Setenv("DEFAULT_USER_ID", "owner")
 
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
 	pr, pw := io.Pipe()
 	defer pr.Close()
 	defer pw.Close()
 
+	// Built like a real session (every map set), so a missing map fails the test instead of panicking the shard.
+	api := &StreamingAPI{}
+	browser := newRCBrowserSession(api, "owner", "global:claude-code", "session_ext", "aw-ext")
+	browser.running = true
+	browser.readyCh = make(chan struct{})
+	browser.stdin = pw
+	close(browser.readyCh)
+
+	// Stands in for the helper: records each command and answers an interrupt like the helper does.
 	var written []string
 	var wMu sync.Mutex
 	doneRead := make(chan struct{})
 	go func() {
 		defer close(doneRead)
-		buf := make([]byte, 4096)
-		for {
-			n, err := pr.Read(buf)
-			if n > 0 {
-				wMu.Lock()
-				written = append(written, string(buf[:n]))
-				wMu.Unlock()
+		scanner := bufio.NewScanner(pr)
+		for scanner.Scan() {
+			line := scanner.Text()
+			wMu.Lock()
+			written = append(written, line)
+			wMu.Unlock()
+			var cmd struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
 			}
-			if err != nil {
-				return
+			if json.Unmarshal([]byte(line), &cmd) == nil && cmd.Type == "interrupt" {
+				ack, _ := json.Marshal(map[string]any{"type": "interrupt_result", "id": cmd.ID, "ok": true})
+				browser.handleHelperLine(ack)
 			}
 		}
 	}()
-
-	api := &StreamingAPI{}
-	browser := &rcBrowserSession{
-		api:              api,
-		userID:           "owner",
-		accountID:        "global:claude-code",
-		claudeSessionID:  "session_ext",
-		awSessionID:      "aw-ext",
-		running:          true,
-		readyCh:          make(chan struct{}),
-		stdin:            pw,
-		seenEventIDs:     map[string]bool{},
-		seenToolUses:     map[string]string{},
-		sendByUUID:       map[string]*rcBrowserSend{},
-		sendByEventID:    map[string]*rcBrowserSend{},
-		bufferedDelivery: map[string]string{},
-		pendingPerms:     map[string]*rcPendingPermission{},
-	}
-	close(browser.readyCh)
 
 	mgr := api.ensureRCManager()
 	entry := &rcLinkEntry{
