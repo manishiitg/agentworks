@@ -169,3 +169,38 @@ export function reconcilePendingPlaces(
   }
   return changed ? next : current
 }
+
+export type ShareQueueState = 'ready' | 'retry_sole' | 'blocked'
+
+export interface ShareQueueSnapshot {
+  sessionId?: string | null
+  queuedMessages?: string[]
+  queueError?: string
+  isQueueProcessing?: boolean
+  queuedSubmission?: {
+    id: string
+    sessionId: string
+    messages: string[]
+    queuePrefix?: string[]
+    accepted?: boolean
+  }
+}
+
+/**
+ * Classifies whether a Share action can queue normally, safely retry an identical sole failed
+ * prompt (preserving its queuedSubmission id without duplicates), or is blocked by a different
+ * or mixed failed queue (#8557).
+ */
+export function classifyShareQueueState(snapshot: ShareQueueSnapshot | undefined, prompt: string): ShareQueueState {
+  if (!snapshot?.queueError) return 'ready'
+  const queue = snapshot.queuedMessages || []
+  if (snapshot.isQueueProcessing || queue.length !== 1 || queue[0] !== prompt) return 'blocked'
+  const saved = snapshot.queuedSubmission
+  if (saved) {
+    if (saved.accepted) return 'blocked'
+    if (snapshot.sessionId && saved.sessionId !== snapshot.sessionId) return 'blocked'
+    if (saved.messages.length !== 1 || saved.messages[0] !== prompt) return 'blocked'
+    if (saved.queuePrefix && (saved.queuePrefix.length !== 1 || saved.queuePrefix[0] !== prompt)) return 'blocked'
+  }
+  return 'retry_sole'
+}
