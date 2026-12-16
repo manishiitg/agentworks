@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
@@ -79,6 +80,10 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 	ownerChatB := createTab("owner", "owner-beta", "Private helper")
 	peerChat := createTab("peer", "peer-one", "Peer helper")
 
+	ownerAgentA := crewTeamAgentIDPrefix + uuid.NewSHA1(uuid.NameSpaceOID, []byte("team/owner/owner-alpha")).String()
+	ownerAgentB := crewTeamAgentIDPrefix + uuid.NewSHA1(uuid.NameSpaceOID, []byte("team/owner/owner-beta")).String()
+	peerAgentID := crewTeamAgentIDPrefix + uuid.NewSHA1(uuid.NameSpaceOID, []byte("team/peer/peer-one")).String()
+
 	team := crewTeam{
 		ProjectID:    "team",
 		Name:         "Test Team",
@@ -89,16 +94,16 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 		People:       []crewTeamPerson{{UserID: "peer"}},
 		Folder:       crewTeamFolder{ID: "shared", Folders: []string{"team"}},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"ag-owner-a": {
-				ID: "ag-owner-a", OwnerID: "owner", Tab: "owner-alpha", ChatKey: ownerChatA.ConversationKey,
+			ownerAgentA: {
+				ID: ownerAgentA, OwnerID: "owner", Tab: "owner-alpha", ChatKey: ownerChatA.ConversationKey,
 				Name: "Release helper", Purpose: "Release triage", Place: "server", InTeam: true, Shared: true,
 			},
-			"ag-owner-b": {
-				ID: "ag-owner-b", OwnerID: "owner", Tab: "owner-beta", ChatKey: ownerChatB.ConversationKey,
+			ownerAgentB: {
+				ID: ownerAgentB, OwnerID: "owner", Tab: "owner-beta", ChatKey: ownerChatB.ConversationKey,
 				Name: "Private helper", Purpose: "Private notes", Place: "server",
 			},
-			"ag-peer-1": {
-				ID: "ag-peer-1", OwnerID: "peer", Tab: "peer-one", ChatKey: peerChat.ConversationKey,
+			peerAgentID: {
+				ID: peerAgentID, OwnerID: "peer", Tab: "peer-one", ChatKey: peerChat.ConversationKey,
 				Name: "Peer helper", Purpose: "QA checks", Place: "server",
 			},
 		},
@@ -147,6 +152,17 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 		Messages:       []string{"Check Notion changes."},
 	}); err != nil {
 		t.Fatalf("create owner disabled notion schedule: %v", err)
+	}
+	// Active co-owner tagged project schedule on peerChat (notion=enabled, must never leak to owner).
+	if _, err := f.api.projectActions.CreateProjectSchedule(peerCtx, "peer", crewProfileID, "team", productschedule.Schedule{
+		Name:           "[Share:notion] Peer release notes",
+		Enabled:        true,
+		CronExpression: "*/30 * * * *",
+		Timezone:       "UTC",
+		ChatKey:        peerChat.ConversationKey,
+		Messages:       []string{"Check peer Notion changes."},
+	}); err != nil {
+		t.Fatalf("create peer notion schedule: %v", err)
 	}
 
 	// Saved local watcher states (no external connector calls): owner Slack watcher on ownerChatA; peer Gmail watcher on peerChat.
@@ -245,10 +261,13 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 		t.Fatalf("owner jobs before: %v", err)
 	}
 
-	// 1. Plain GET /share without places_for omits Places on all own cards.
+	// 1. Plain GET /share without places_for lists own cards and omits Places on all of them.
 	code, plain := getShare("owner", "")
 	if code != http.StatusOK {
 		t.Fatalf("owner plain /share status=%d, want 200", code)
+	}
+	if findCard(plain, ownerAgentA) == nil || findCard(plain, ownerAgentB) == nil {
+		t.Fatalf("plain /share missing expected owner cards: agents=%+v", plain.Agents)
 	}
 	for _, card := range plain.Agents {
 		if card.Ask != nil && len(card.Ask.Places) > 0 {
@@ -256,69 +275,69 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 		}
 	}
 
-	// 2. Owner GET /share?places_for=ag-owner-a returns accurate chat-scoped places, hints, active jobs, and MCP grant.
-	code, ownerA := getShare("owner", "ag-owner-a")
+	// 2. Owner GET /share?places_for=<ownerAgentA> returns accurate chat-scoped places, hints, active jobs, and MCP grant.
+	code, ownerA := getShare("owner", ownerAgentA)
 	if code != http.StatusOK {
-		t.Fatalf("owner places_for=ag-owner-a status=%d, want 200", code)
+		t.Fatalf("owner places_for=%s status=%d, want 200", ownerAgentA, code)
 	}
-	cardA := findCard(ownerA, "ag-owner-a")
-	cardB := findCard(ownerA, "ag-owner-b")
+	cardA := findCard(ownerA, ownerAgentA)
+	cardB := findCard(ownerA, ownerAgentB)
 	if cardA == nil || cardA.Ask == nil || len(cardA.Ask.Places) == 0 {
-		t.Fatalf("expected Places on ag-owner-a, got agents=%+v", ownerA.Agents)
+		t.Fatalf("expected Places on %s, got agents=%+v", ownerAgentA, ownerA.Agents)
 	}
 	if cardB == nil || cardB.Ask == nil || len(cardB.Ask.Places) != 0 {
-		t.Fatalf("sibling chat ag-owner-b must not get Places when requesting ag-owner-a: %+v", cardB)
+		t.Fatalf("sibling chat %s must not get Places when requesting %s: %+v", ownerAgentB, ownerAgentA, cardB)
 	}
 	pA := placesByID(cardA.Ask.Places)
 	if !pA["slack"].Enabled || !strings.Contains(pA["slack"].Suggestion, "#releases") || !strings.Contains(pA["slack"].Action, "#releases") {
-		t.Fatalf("slack place mismatch on ag-owner-a: %+v", pA["slack"])
+		t.Fatalf("slack place mismatch on %s: %+v", ownerAgentA, pA["slack"])
 	}
 	if strings.Contains(pA["slack"].Suggestion, "xoxb") || strings.Contains(pA["slack"].Suggestion, "DM with") {
 		t.Fatalf("unsafe Team context hint leaked into slack suggestion: %+v", pA["slack"])
 	}
 	if !pA["linear"].Enabled {
-		t.Fatalf("active [Share:linear] schedule on ag-owner-a not enabled: %+v", pA["linear"])
+		t.Fatalf("active [Share:linear] schedule on %s not enabled: %+v", ownerAgentA, pA["linear"])
 	}
 	if pA["notion"].Enabled {
-		t.Fatalf("disabled [Share:notion] schedule reported enabled: %+v", pA["notion"])
+		t.Fatalf("disabled/peer [Share:notion] schedule reported enabled on owner: %+v", pA["notion"])
 	}
 	if pA["github"].Enabled || !strings.Contains(pA["github"].Suggestion, "example/app") {
 		t.Fatalf("github hint must populate suggestion without enabling watch: %+v", pA["github"])
 	}
 	if pA["gmail"].Enabled {
-		t.Fatalf("peer's Gmail watcher leaked onto owner's ag-owner-a: %+v", pA["gmail"])
+		t.Fatalf("peer's Gmail watcher leaked onto owner's %s: %+v", ownerAgentA, pA["gmail"])
 	}
 	if pA["google_chat"].Enabled || pA["google_chat"].Action != "" {
 		t.Fatalf("unsupported google_chat must stay disabled without setup action: %+v", pA["google_chat"])
 	}
 	ownerAAddr := bridgeChatAddress("owner", crewProfileID, "team", ownerChatA.ConversationKey)
 	if !pA["mcp"].Enabled || !strings.Contains(pA["mcp"].Action, ownerAAddr) {
-		t.Fatalf("registered MCP bridge grant missing on ag-owner-a: %+v (want %s)", pA["mcp"], ownerAAddr)
+		t.Fatalf("registered MCP bridge grant missing on %s: %+v (want %s)", ownerAgentA, pA["mcp"], ownerAAddr)
 	}
 
-	// 3. Owner sibling chat ag-owner-b must not inherit ag-owner-a's active jobs or MCP grant.
-	code, ownerB := getShare("owner", "ag-owner-b")
+	// 3. Owner sibling chat ownerAgentB must not inherit ownerAgentA's active jobs or MCP grant.
+	code, ownerB := getShare("owner", ownerAgentB)
 	if code != http.StatusOK {
-		t.Fatalf("owner places_for=ag-owner-b status=%d, want 200", code)
+		t.Fatalf("owner places_for=%s status=%d, want 200", ownerAgentB, code)
 	}
-	if c := findCard(ownerB, "ag-owner-a"); c == nil || (c.Ask != nil && len(c.Ask.Places) != 0) {
-		t.Fatalf("ag-owner-a got Places while requesting ag-owner-b: %+v", c)
+	if c := findCard(ownerB, ownerAgentA); c == nil || (c.Ask != nil && len(c.Ask.Places) != 0) {
+		t.Fatalf("%s got Places while requesting %s: %+v", ownerAgentA, ownerAgentB, c)
 	}
-	cardBOnly := findCard(ownerB, "ag-owner-b")
+	cardBOnly := findCard(ownerB, ownerAgentB)
 	if cardBOnly == nil || cardBOnly.Ask == nil || len(cardBOnly.Ask.Places) == 0 {
-		t.Fatalf("expected Places on ag-owner-b, got %+v", cardBOnly)
+		t.Fatalf("expected Places on %s, got %+v", ownerAgentB, cardBOnly)
 	}
 	pB := placesByID(cardBOnly.Ask.Places)
 	ownerBAddr := bridgeChatAddress("owner", crewProfileID, "team", ownerChatB.ConversationKey)
-	if pB["slack"].Enabled || pB["linear"].Enabled || pB["mcp"].Enabled {
-		t.Fatalf("ag-owner-a active jobs/MCP leaked onto ag-owner-b: slack=%t linear=%t mcp=%t", pB["slack"].Enabled, pB["linear"].Enabled, pB["mcp"].Enabled)
+	if pB["slack"].Enabled || pB["linear"].Enabled || pB["notion"].Enabled || pB["mcp"].Enabled {
+		t.Fatalf("other active jobs/MCP leaked onto %s: slack=%t linear=%t notion=%t mcp=%t", ownerAgentB, pB["slack"].Enabled, pB["linear"].Enabled, pB["notion"].Enabled, pB["mcp"].Enabled)
 	}
 	if !strings.Contains(pB["mcp"].Action, ownerBAddr) || strings.Contains(pB["mcp"].Action, ownerAAddr) {
-		t.Fatalf("ag-owner-b MCP action targeted wrong chat: %q (want %s)", pB["mcp"].Action, ownerBAddr)
+		t.Fatalf("%s MCP action targeted wrong chat: %q (want %s)", ownerAgentB, pB["mcp"].Action, ownerBAddr)
 	}
 
 	// 4. Wrong chat keys (unknown, peer agent ID, raw conversation key of a registered agent) leave Places empty.
-	for _, wrong := range []string{"nonexistent-agent", "ag-peer-1", ownerChatA.ConversationKey} {
+	for _, wrong := range []string{"nonexistent-agent", peerAgentID, ownerChatA.ConversationKey} {
 		code, res := getShare("owner", wrong)
 		if code != http.StatusOK {
 			t.Fatalf("owner places_for=%q status=%d, want 200", wrong, code)
@@ -330,12 +349,12 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 		}
 	}
 
-	// 5. Peer (co-owner who can read ag-owner-a) requesting owner's agent gets zero Places/MCP details for it.
-	code, peerForOwner := getShare("peer", "ag-owner-a")
+	// 5. Peer (co-owner who can read ownerAgentA) requesting owner's agent gets zero Places/MCP details for it.
+	code, peerForOwner := getShare("peer", ownerAgentA)
 	if code != http.StatusOK {
-		t.Fatalf("peer places_for=ag-owner-a status=%d, want 200", code)
+		t.Fatalf("peer places_for=%s status=%d, want 200", ownerAgentA, code)
 	}
-	if findCard(peerForOwner, "ag-owner-a") != nil {
+	if findCard(peerForOwner, ownerAgentA) != nil {
 		t.Fatalf("owner's agent appeared in peer's own Agents list: %+v", peerForOwner.Agents)
 	}
 	for _, card := range peerForOwner.Agents {
@@ -344,30 +363,33 @@ func TestCrewSharePlacesHTTPIntegration(t *testing.T) {
 		}
 	}
 
-	// 6. Peer requesting peer's own agent gets only peer's own watcher/MCP state (never owner's).
-	code, peerOwn := getShare("peer", "ag-peer-1")
+	// 6. Peer requesting peer's own agent gets only peer's own watcher/co-owner schedule/MCP state (never owner's).
+	code, peerOwn := getShare("peer", peerAgentID)
 	if code != http.StatusOK {
-		t.Fatalf("peer places_for=ag-peer-1 status=%d, want 200", code)
+		t.Fatalf("peer places_for=%s status=%d, want 200", peerAgentID, code)
 	}
-	peerCard := findCard(peerOwn, "ag-peer-1")
+	peerCard := findCard(peerOwn, peerAgentID)
 	if peerCard == nil || peerCard.Ask == nil || len(peerCard.Ask.Places) == 0 {
-		t.Fatalf("expected Places on peer's own ag-peer-1, got %+v", peerOwn.Agents)
+		t.Fatalf("expected Places on peer's own %s, got %+v", peerAgentID, peerOwn.Agents)
 	}
 	pPeer := placesByID(peerCard.Ask.Places)
 	peerAddr := bridgeChatAddress("peer", crewProfileID, "team", peerChat.ConversationKey)
 	if !pPeer["gmail"].Enabled {
-		t.Fatalf("peer's own Gmail watcher not enabled on ag-peer-1: %+v", pPeer["gmail"])
+		t.Fatalf("peer's own Gmail watcher not enabled on %s: %+v", peerAgentID, pPeer["gmail"])
+	}
+	if !pPeer["notion"].Enabled {
+		t.Fatalf("peer's own co-owner [Share:notion] schedule not enabled on %s: %+v", peerAgentID, pPeer["notion"])
 	}
 	if pPeer["slack"].Enabled || pPeer["linear"].Enabled || pPeer["mcp"].Enabled {
-		t.Fatalf("owner's active jobs/MCP leaked onto peer's ag-peer-1: slack=%t linear=%t mcp=%t", pPeer["slack"].Enabled, pPeer["linear"].Enabled, pPeer["mcp"].Enabled)
+		t.Fatalf("owner's active jobs/MCP leaked onto peer's %s: slack=%t linear=%t mcp=%t", peerAgentID, pPeer["slack"].Enabled, pPeer["linear"].Enabled, pPeer["mcp"].Enabled)
 	}
 	if !strings.Contains(pPeer["mcp"].Action, peerAddr) || strings.Contains(pPeer["mcp"].Action, ownerAAddr) {
 		t.Fatalf("peer MCP action targeted wrong address: %q (want %s)", pPeer["mcp"].Action, peerAddr)
 	}
 
 	// 7. Outsider is refused (403).
-	if code, _ := getShare("outsider", "ag-owner-a"); code != http.StatusForbidden {
-		t.Fatalf("outsider GET /share?places_for=ag-owner-a status=%d, want 403", code)
+	if code, _ := getShare("outsider", ownerAgentA); code != http.StatusForbidden {
+		t.Fatalf("outsider GET /share?places_for=%s status=%d, want 403", ownerAgentA, code)
 	}
 
 	// 8. Opening /share?places_for= is strictly read-only: no new jobs or MCP registrations were created.
