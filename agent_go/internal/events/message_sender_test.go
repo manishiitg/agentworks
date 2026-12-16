@@ -82,10 +82,23 @@ func TestAgentReplyRequiresExactDeliveredTurnAndClearsForHumanSteer(t *testing.T
 		if fields.Field(i).Kind() == reflect.String {
 			fields.Field(i).SetString("present")
 		}
-		// Optional text fields (reply_remainder) are *string and omitted when nil.
-		if f := fields.Field(i); f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.String {
-			present := "present"
-			f.Set(reflect.ValueOf(&present))
+		// omitempty flags (reply_blocks_complete) are written only when true.
+		if fields.Field(i).Kind() == reflect.Bool && fields.Field(i).CanSet() {
+			fields.Field(i).SetBool(true)
+		}
+		// Optional fields (reply_remainder, reply_blocks_complete) are pointers and omitted when nil.
+		if f := fields.Field(i); f.Kind() == reflect.Pointer {
+			switch v := reflect.New(f.Type().Elem()); v.Elem().Kind() {
+			case reflect.String:
+				v.Elem().SetString("present")
+				f.Set(v)
+			case reflect.Bool:
+				v.Elem().SetBool(true)
+				f.Set(v)
+			case reflect.Int, reflect.Int64, reflect.Int32:
+				v.Elem().SetInt(1)
+				f.Set(v)
+			}
 		}
 	}
 	wireEvent.Sequence = 1
