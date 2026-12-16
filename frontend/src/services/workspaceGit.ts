@@ -7,16 +7,22 @@ import type {
   ChatStartMessage,
   DeveloperToolsStatus,
   GitBlameLine,
+  GitBlameResponse,
   GitBranch,
   GitBranchCompare,
+  GitBranchesResponse,
   GitBranchFile,
   GitChangedFile,
   GitCommit,
   GitCommitDetail,
+  GitDiffResponse,
   GitFileStatus,
+  GitLogResponse,
   GitPullRequestRef,
   GitRepo,
   GitStash,
+  GitStashesResponse,
+  GitStatusResponse,
   PRPostComment,
   PRPostRequest,
   PRPostResult,
@@ -39,16 +45,22 @@ export type {
   ChatStartMessage,
   DeveloperToolsStatus,
   GitBlameLine,
+  GitBlameResponse,
   GitBranch,
   GitBranchCompare,
+  GitBranchesResponse,
   GitBranchFile,
   GitChangedFile,
   GitCommit,
   GitCommitDetail,
+  GitDiffResponse,
   GitFileStatus,
+  GitLogResponse,
   GitPullRequestRef,
   GitRepo,
   GitStash,
+  GitStashesResponse,
+  GitStatusResponse,
   PRPostComment,
   PRPostRequest,
   PRPostResult,
@@ -137,57 +149,57 @@ export const workspaceGitApi = {
     return (response.data?.jobs ?? []) as ProjectWorktreeJob[]
   },
   async status(workspacePath: string): Promise<GitRepo[]> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'status' } })
-    if (response.data?.git_unavailable) throw new Error('Git is unavailable.')
-    return (response.data?.repos as GitRepo[] | undefined) ?? []
+    const { data } = await api.get<GitStatusResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'status' } })
+    if (data.git_unavailable) throw new Error('Git is unavailable.')
+    return data.repos
   },
-  async diff(workspacePath: string, repo: string, file: string): Promise<{ diff: string; truncated: boolean }> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'diff', repo, file } })
-    return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
+  async diff(workspacePath: string, repo: string, file: string): Promise<GitDiffResponse> {
+    const { data } = await api.get<GitDiffResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'diff', repo, file } })
+    return data
   },
   /** Read-only git status relayed from the owner's Mac over the paired session relay (#4902). */
   async macSessionChangesStatus(sessionId: string): Promise<GitRepo[]> {
-    const response = await api.get(`/api/sessions/${encodeURIComponent(sessionId)}/changes`, { params: { op: 'status' } })
-    if (response.data?.git_unavailable) throw new Error('Git is unavailable.')
-    return (response.data?.repos as GitRepo[] | undefined) ?? []
+    const { data } = await api.get<GitStatusResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/changes`, { params: { op: 'status' } })
+    if (data.git_unavailable) throw new Error('Git is unavailable.')
+    return data.repos
   },
   /** Read-only git diff for one file relayed from the owner's Mac over the paired session relay (#4902). */
-  async macSessionChangesDiff(sessionId: string, repo: string, file: string): Promise<{ diff: string; truncated: boolean }> {
-    const response = await api.get(`/api/sessions/${encodeURIComponent(sessionId)}/changes`, { params: { op: 'diff', repo, file } })
-    return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
+  async macSessionChangesDiff(sessionId: string, repo: string, file: string): Promise<GitDiffResponse> {
+    const { data } = await api.get<GitDiffResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/changes`, { params: { op: 'diff', repo, file } })
+    return data
   },
   async log(workspacePath: string, repo: string, file?: string): Promise<GitCommit[]> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'log', repo, file } })
-    return (response.data?.commits as GitCommit[] | undefined) ?? []
+    const { data } = await api.get<GitLogResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'log', repo, file } })
+    return data.commits
   },
   async branches(workspacePath: string, repo: string): Promise<GitBranch[]> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'branches', repo } })
-    return (response.data?.branches as GitBranch[] | undefined) ?? []
+    const { data } = await api.get<GitBranchesResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'branches', repo } })
+    return data.branches
   },
   async stashes(workspacePath: string, repo: string): Promise<GitStash[]> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'stashes', repo } })
-    return (response.data?.stashes as GitStash[] | undefined) ?? []
+    const { data } = await api.get<GitStashesResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'stashes', repo } })
+    return data.stashes
   },
-  async blame(workspacePath: string, repo: string, file: string): Promise<{ lines: GitBlameLine[]; truncated: boolean }> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'blame', repo, file } })
-    return { lines: (response.data?.lines as GitBlameLine[] | undefined) ?? [], truncated: !!response.data?.truncated }
+  async blame(workspacePath: string, repo: string, file: string): Promise<GitBlameResponse> {
+    const { data } = await api.get<GitBlameResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'blame', repo, file } })
+    return data
   },
   /** base empty: the server picks the pull request's target, else the default branch. */
   async branchCompare(workspacePath: string, repo: string, base?: string): Promise<GitBranchCompare> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'branch_compare', repo, base: base || undefined } })
     return response.data as GitBranchCompare
   },
-  async branchDiff(workspacePath: string, repo: string, file: string, baseSha: string, headSha: string): Promise<{ diff: string; truncated: boolean }> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'branch_diff', repo, file, base_sha: baseSha, head_sha: headSha } })
-    return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
+  async branchDiff(workspacePath: string, repo: string, file: string, baseSha: string, headSha: string): Promise<GitDiffResponse> {
+    const { data } = await api.get<GitDiffResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'branch_diff', repo, file, base_sha: baseSha, head_sha: headSha } })
+    return data
   },
   async commit(workspacePath: string, repo: string, commit: string): Promise<GitCommitDetail> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'commit', repo, commit } })
     return response.data as GitCommitDetail
   },
-  async show(workspacePath: string, repo: string, file: string, commit: string): Promise<{ diff: string; truncated: boolean }> {
-    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'show', repo, file, commit } })
-    return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
+  async show(workspacePath: string, repo: string, file: string, commit: string): Promise<GitDiffResponse> {
+    const { data } = await api.get<GitDiffResponse>(ENDPOINT, { params: { workspace_path: workspacePath, op: 'show', repo, file, commit } })
+    return data
   },
   async versionHistoryStatus(workspacePath: string): Promise<VersionHistoryStatus> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'version_history_status' } })

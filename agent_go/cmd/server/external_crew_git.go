@@ -69,7 +69,7 @@ func (api *StreamingAPI) externalCrewGit(w http.ResponseWriter, r *http.Request,
 	realBase, ok := workspaceGitConfined(roots.Files, roots.Files)
 	if _, lookErr := exec.LookPath("git"); !ok || lookErr != nil {
 		if op == "status" {
-			externalJSON(w, map[string]any{"repos": []workspaceGitRepo{}})
+			externalJSON(w, workspaceGitStatusReply{Repos: []workspaceGitRepo{}})
 		} else {
 			externalError(w, 404, "not_found", "This project has no Git repository to read.")
 		}
@@ -93,7 +93,7 @@ func (api *StreamingAPI) externalCrewGit(w http.ResponseWriter, r *http.Request,
 			repo.Files = files
 			repos = append(repos, repo)
 		}
-		externalJSON(w, map[string]any{"repos": repos, "more_repos": more})
+		externalJSON(w, workspaceGitStatusReply{Repos: repos, MoreRepos: more})
 		return
 	}
 	repoRel := strings.Trim(externalArg(args, "repo"), "/")

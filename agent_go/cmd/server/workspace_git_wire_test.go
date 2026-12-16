@@ -25,6 +25,19 @@ func TestWorkspaceGitWireContractsMatch(t *testing.T) {
 	assertWireStructFieldParity(t, "reviewThread", reflect.TypeOf(reviewThread{}), "apicontract.ReviewThread", reflect.TypeOf(apicontract.ReviewThread{}))
 	assertWireStructFieldParity(t, "reviewThreadRequest", reflect.TypeOf(reviewThreadRequest{}), "apicontract.ReviewThreadRequest", reflect.TypeOf(apicontract.ReviewThreadRequest{}))
 	assertWireStructFieldParity(t, "reviewThreadsResponse", reflect.TypeOf(reviewThreadsResponse{}), "apicontract.ReviewThreadsResponse", reflect.TypeOf(apicontract.ReviewThreadsResponse{}))
+	assertWireStructFieldParity(t, "workspaceGitStatusReply", reflect.TypeOf(workspaceGitStatusReply{}), "apicontract.GitStatusResponse", reflect.TypeOf(apicontract.GitStatusResponse{}))
+
+	// op=status decodes strictly into the contract the Changes panel reads, with the server's repo record inside.
+	rawStatus, err := json.Marshal(workspaceGitStatusReply{Repos: []workspaceGitRepo{{Root: "app", Branch: "main", Files: []workspaceGitFile{{Path: "a.go", Status: "modified"}}}}, MoreRepos: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusDecoder := json.NewDecoder(strings.NewReader(string(rawStatus)))
+	statusDecoder.DisallowUnknownFields()
+	var status apicontract.GitStatusResponse
+	if err := statusDecoder.Decode(&status); err != nil || len(status.Repos) != 1 || !status.MoreRepos || status.Repos[0].Files[0].Path != "a.go" {
+		t.Fatalf("status reply = %s (%v)", rawStatus, err)
+	}
 
 	// ChatCheckoutsResult wire shape: outside object + base_state + others.
 	rawCheckouts, err := json.Marshal(chatCheckoutsResult{

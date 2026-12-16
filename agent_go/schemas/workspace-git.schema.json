@@ -350,6 +350,25 @@
       ],
       "type": "object"
     },
+    "GitBlameResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/GitBlameLine"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lines",
+        "truncated"
+      ],
+      "type": "object"
+    },
     "GitBranch": {
       "additionalProperties": false,
       "properties": {
@@ -442,6 +461,21 @@
         "status",
         "added",
         "removed"
+      ],
+      "type": "object"
+    },
+    "GitBranchesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "branches": {
+          "items": {
+            "$ref": "#/$defs/GitBranch"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "branches"
       ],
       "type": "object"
     },
@@ -551,6 +585,22 @@
       ],
       "type": "object"
     },
+    "GitDiffResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "diff": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "diff",
+        "truncated"
+      ],
+      "type": "object"
+    },
     "GitFileStatus": {
       "enum": [
         "modified",
@@ -562,6 +612,21 @@
       ],
       "title": "GitFileStatus",
       "type": "string"
+    },
+    "GitLogResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "commits": {
+          "items": {
+            "$ref": "#/$defs/GitCommit"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commits"
+      ],
+      "type": "object"
     },
     "GitPullRequestRef": {
       "additionalProperties": false,
@@ -662,6 +727,43 @@
         "ref",
         "message",
         "date"
+      ],
+      "type": "object"
+    },
+    "GitStashesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "stashes": {
+          "items": {
+            "$ref": "#/$defs/GitStash"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "stashes"
+      ],
+      "type": "object"
+    },
+    "GitStatusResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "git_unavailable": {
+          "type": "boolean"
+        },
+        "more_repos": {
+          "type": "boolean"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/GitRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repos",
+        "more_repos"
       ],
       "type": "object"
     },
@@ -1399,6 +1501,9 @@
     "git_blame_line": {
       "$ref": "#/$defs/GitBlameLine"
     },
+    "git_blame_response": {
+      "$ref": "#/$defs/GitBlameResponse"
+    },
     "git_branch": {
       "$ref": "#/$defs/GitBranch"
     },
@@ -1407,6 +1512,9 @@
     },
     "git_branch_file": {
       "$ref": "#/$defs/GitBranchFile"
+    },
+    "git_branches_response": {
+      "$ref": "#/$defs/GitBranchesResponse"
     },
     "git_changed_file": {
       "$ref": "#/$defs/GitChangedFile"
@@ -1417,8 +1525,14 @@
     "git_commit_detail": {
       "$ref": "#/$defs/GitCommitDetail"
     },
+    "git_diff_response": {
+      "$ref": "#/$defs/GitDiffResponse"
+    },
     "git_file_status": {
       "$ref": "#/$defs/GitFileStatus"
+    },
+    "git_log_response": {
+      "$ref": "#/$defs/GitLogResponse"
     },
     "git_pull_request_ref": {
       "$ref": "#/$defs/GitPullRequestRef"
@@ -1428,6 +1542,12 @@
     },
     "git_stash": {
       "$ref": "#/$defs/GitStash"
+    },
+    "git_stashes_response": {
+      "$ref": "#/$defs/GitStashesResponse"
+    },
+    "git_status_response": {
+      "$ref": "#/$defs/GitStatusResponse"
     },
     "other_checkout": {
       "$ref": "#/$defs/OtherCheckout"
@@ -1512,7 +1632,13 @@
     "review_thread_reply",
     "review_thread",
     "review_thread_request",
-    "review_threads_response"
+    "review_threads_response",
+    "git_status_response",
+    "git_diff_response",
+    "git_branches_response",
+    "git_stashes_response",
+    "git_blame_response",
+    "git_log_response"
   ],
   "title": "WorkspaceGitSchema",
   "type": "object"

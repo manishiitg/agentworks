@@ -21,16 +21,22 @@ export interface WorkspaceGitSchema {
   checkout_base_state: CheckoutBaseState;
   developer_tools_status: DeveloperToolsStatus;
   git_blame_line: GitBlameLine;
+  git_blame_response: GitBlameResponse;
   git_branch: GitBranch;
   git_branch_compare: GitBranchCompare;
   git_branch_file: GitBranchFile;
+  git_branches_response: GitBranchesResponse;
   git_changed_file: GitChangedFile;
   git_commit: GitCommit;
   git_commit_detail: GitCommitDetail;
+  git_diff_response: GitDiffResponse;
   git_file_status: GitFileStatus;
+  git_log_response: GitLogResponse;
   git_pull_request_ref: GitPullRequestRef;
   git_repo: GitRepo;
   git_stash: GitStash;
+  git_stashes_response: GitStashesResponse;
+  git_status_response: GitStatusResponse;
   other_checkout: OtherCheckout;
   pr_post_comment: PRPostComment;
   pr_post_request: PRPostRequest;
@@ -135,6 +141,10 @@ export interface GitBlameLine {
   time: number;
   uncommitted?: boolean;
 }
+export interface GitBlameResponse {
+  lines: GitBlameLine[];
+  truncated: boolean;
+}
 export interface GitBranch {
   current?: boolean;
   name: string;
@@ -164,6 +174,9 @@ export interface GitPullRequestRef {
   number: number;
   url: string;
 }
+export interface GitBranchesResponse {
+  branches: GitBranch[];
+}
 export interface GitChangedFile {
   index_status?: GitFileStatus;
   path: string;
@@ -191,6 +204,13 @@ export interface GitCommitDetail {
   truncated?: boolean;
   web_url?: string;
 }
+export interface GitDiffResponse {
+  diff: string;
+  truncated: boolean;
+}
+export interface GitLogResponse {
+  commits: GitCommit[];
+}
 export interface GitRepo {
   ahead: number;
   behind: number;
@@ -212,6 +232,14 @@ export interface GitStash {
   date: string;
   message: string;
   ref: string;
+}
+export interface GitStashesResponse {
+  stashes: GitStash[];
+}
+export interface GitStatusResponse {
+  git_unavailable?: boolean;
+  more_repos: boolean;
+  repos: GitRepo[];
 }
 export interface PRPostComment {
   body: string;

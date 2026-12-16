@@ -299,7 +299,7 @@ func serveWorkspaceGitBranchDiff(w http.ResponseWriter, ctx context.Context, rep
 	if len(out) > workspaceGitMaxDiffBytes {
 		out, truncated = out[:workspaceGitMaxDiffBytes], true
 	}
-	writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"diff": string(out), "truncated": truncated})
+	writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitDiffResponse{Diff: string(out), Truncated: truncated})
 }
 
 // workspaceGitUntrackedDiff shows a new, not yet added file as all-added lines
