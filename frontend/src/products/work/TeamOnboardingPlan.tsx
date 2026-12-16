@@ -49,7 +49,7 @@ function AgentList({ projectId, plan, connection }: { projectId: string; plan: O
   const rows = view?.agents || []
   const access = (id: string) => rows.find(row => row.id === id)
   const featured = plan.agents.map(agent => ({ agent, row: access(agent.id) }))
-  const others = rows.filter(row => !row.mine && row.access && !plan.featured.includes(row.id))
+  const others = rows.filter(row => !row.mine && row.access && !plan.featured.includes(row.id || ""))
   const card = (key: string, name: string, owner: string, purpose: string | undefined, level: string | undefined, open?: () => void) => {
     const [label, help, Icon] = ACCESS_LABEL[level || ''] || ['Not available to you yet', 'Ask the agent’s owner to share it with you.', Eye]
     return <li key={key}><button type="button" disabled={!open} onClick={open} title={help} className="flex w-full items-start gap-2 rounded-lg border border-border px-3 py-2 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent">
