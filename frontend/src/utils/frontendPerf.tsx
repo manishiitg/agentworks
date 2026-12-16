@@ -44,6 +44,19 @@ export function stopFrontendPerfLoggerForTest(): void {
   }
 }
 
+export function recordTabSwitchProfile(entry: {
+  overlayMs: number
+  pushStateMs: number
+  activateMs: number
+  notifyMs: number
+  handlerMs: number
+  clickToRafMs: number
+  targetEvents: number
+}): void {
+  if (!(import.meta.env.DEV && import.meta.env.VITE_FRONTEND_PERF_LOG === '1')) return
+  getOrCreateCollector().recordTabSwitchProfile(entry)
+}
+
 export function PerfProfiler({ id, children }: { id: string; children: ReactNode }) {
   if (!(import.meta.env.DEV && import.meta.env.VITE_FRONTEND_PERF_LOG === '1')) {
     return <>{children}</>

@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
+import React, { Profiler, act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activateTab } from './activateTab'
+import { openAgentTab } from './openAgentTab'
+import { createBufferedPersistStorage } from './bufferedPersistStorage'
+import { GlobalHumanFeedbackPrompt } from '../components/GlobalHumanFeedbackPrompt'
 import { useAppStore } from '../stores/useAppStore'
 import { useLLMStore } from '../stores/useLLMStore'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
@@ -118,5 +123,76 @@ describe('tab-switch overlay store guards (#8300)', () => {
       .map(args => String(args[0] ?? ''))
       .filter(line => line.startsWith('[TAB_SWITCH_PERF]'))
     expect(perfLogs).toContain('[TAB_SWITCH_PERF] event=activate_tab skipped_overlay_writes=1 overlay_writes=2')
+  })
+
+  it('defers JSON.stringify in createBufferedPersistStorage until debounced flush (#8300)', () => {
+    vi.useFakeTimers()
+    const backing = new Map<string, string>()
+    const storage: Storage = {
+      get length() { return backing.size },
+      clear: () => backing.clear(),
+      getItem: key => backing.get(key) ?? null,
+      key: index => Array.from(backing.keys())[index] ?? null,
+      removeItem: key => { backing.delete(key) },
+      setItem: (key, value) => { backing.set(key, value) },
+    }
+    const stringifySpy = vi.spyOn(JSON, 'stringify')
+    const buffered = createBufferedPersistStorage<{ activeTabId: string }>(storage, { delayMs: 250 })
+
+    try {
+      buffered.setItem('chat-storage', { state: { activeTabId: 'tab-a' }, version: 1 })
+      buffered.setItem('chat-storage', { state: { activeTabId: 'tab-b' }, version: 1 })
+      // Neither synchronous setItem call should serialize on the click path.
+      expect(stringifySpy).not.toHaveBeenCalled()
+      expect(backing.size).toBe(0)
+
+      vi.advanceTimersByTime(250)
+      expect(stringifySpy).toHaveBeenCalledTimes(1)
+      expect(backing.get('chat-storage')).toContain('tab-b')
+    } finally {
+      buffered.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('logs [TAB_SWITCH_PERF] event=click_profile and skips GlobalHumanFeedbackPrompt re-renders on switchTab (#8300)', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    const tabA = makeTab('tab-a', 'sess-a')
+    const tabB = makeTab('tab-b', 'sess-b')
+    useChatStore.setState({
+      activeTabId: tabA.tabId,
+      chatTabs: { [tabA.tabId]: tabA, [tabB.tabId]: tabB },
+      tabEvents: {},
+    })
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const renders: string[] = []
+    const host = document.createElement('div')
+    const root = createRoot(host)
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            Profiler,
+            { id: 'feedback_prompt', onRender: (_id: string, phase: string) => { renders.push(phase) } },
+            React.createElement(GlobalHumanFeedbackPrompt),
+          ),
+        )
+      })
+      renders.length = 0
+
+      await act(async () => {
+        expect(openAgentTab(tabB.tabId)).toBe(true)
+      })
+      // GlobalHumanFeedbackPrompt must not re-render on switchTab when no feedback request is pending.
+      expect(renders).toEqual([])
+      const profileLogs = infoSpy.mock.calls
+        .map(args => String(args[0] ?? ''))
+        .filter(line => line.includes('[TAB_SWITCH_PERF] event=click_profile'))
+      expect(profileLogs).toHaveLength(1)
+      expect(profileLogs[0]).toMatch(/overlay_ms=\d+\.\d push_state_ms=\d+\.\d activate_ms=\d+\.\d notify_ms=\d+\.\d handler_ms=\d+\.\d target_events=0/)
+    } finally {
+      await act(async () => root.unmount())
+    }
   })
 })

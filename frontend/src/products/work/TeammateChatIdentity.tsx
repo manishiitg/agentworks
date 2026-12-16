@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
@@ -77,24 +78,32 @@ export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammate
  * short status/purpose, Fork and conflict overlap chip. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
- const tabs=useChatStore(state=>state.chatTabs)
  const viewer=useAuthStore(state=>state.user?.id)
- const project=tabs[tabId||'']?.metadata?.agentProfileProjectId
- // Existing visit timestamps remember the previous own chat, even when it
- // belongs to another Crew. Never return to a watched or automated history.
- const own=Object.values(tabs).filter(tab=>{
-  const m=tab.metadata
-  return !!viewer && m?.agentProfileId==='work' && !m.isViewOnly && m.agentProfileTabCanWrite!==false
-   && m.agentProfileBuilder!==true && !m.isScheduledRun && !m.isBotRun && !m.isExecutionRun
-   && (!m.agentProfileTabOwnerID || m.agentProfileTabOwnerID===viewer)
- })
- const previous=own.filter(tab=>!!tab.lastAccessedAt).sort((a,b)=>(b.lastAccessedAt||0)-(a.lastAccessedAt||0))[0]
- // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
- const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
+ // Only resolve the "Back to <own agent>" target when actually viewing a teammate
+ // chat; subscribing unconditionally to state.chatTabs scanned & sorted all tabs
+ // on every own-agent tab switch (#8300).
+ const backInfo=useChatStore(useShallow(state=>{
+  if(!identity)return {project:undefined as string|undefined,backTabId:undefined as string|undefined,backName:undefined as string|undefined}
+  const tabs=state.chatTabs
+  const project=tabs[tabId||'']?.metadata?.agentProfileProjectId
+  // Existing visit timestamps remember the previous own chat, even when it
+  // belongs to another Crew. Never return to a watched or automated history.
+  const own=Object.values(tabs).filter(tab=>{
+   const m=tab.metadata
+   return !!viewer && m?.agentProfileId==='work' && !m.isViewOnly && m.agentProfileTabCanWrite!==false
+    && m.agentProfileBuilder!==true && !m.isScheduledRun && !m.isBotRun && !m.isExecutionRun
+    && (!m.agentProfileTabOwnerID || m.agentProfileTabOwnerID===viewer)
+  })
+  const previous=own.filter(tab=>!!tab.lastAccessedAt).sort((a,b)=>(b.lastAccessedAt||0)-(a.lastAccessedAt||0))[0]
+  // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
+  const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
+  return {project,backTabId:back?.tabId,backName:back?.name}
+ }))
  if(!identity)return null
+ const {project,backTabId,backName}=backInfo
  const viewOnly=Boolean(identity.projectBuilderRead&&!identity.canPairWrite&&!identity.ask.address)
  return <SharedChatHeader identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden,viewOnly})}
-  backLabel={back?`Back to ${back.name}`:'Back'} onBack={project?()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project}):undefined}>
+  backLabel={backName?`Back to ${backName}`:'Back'} onBack={project?()=>backTabId?openAgentTab(backTabId):openAppProduct({surface:'work',id:project}):undefined}>
   {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
  </SharedChatHeader>

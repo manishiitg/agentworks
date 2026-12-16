@@ -18,7 +18,6 @@ import { BlockingHumanFeedbackDisplay } from './events/BlockingHumanFeedbackDisp
  */
 export function GlobalHumanFeedbackPrompt() {
   const tabEvents = useChatStore((state) => state.tabEvents)
-  const chatTabs = useChatStore((state) => state.chatTabs)
   const [submittedRequestIds, setSubmittedRequestIds] = useState<Set<string>>(() => new Set())
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [minimized, setMinimized] = useState(false)
@@ -33,11 +32,6 @@ export function GlobalHumanFeedbackPrompt() {
     return () => window.removeEventListener(HUMAN_FEEDBACK_SUBMITTED_EVENT, recordSubmission)
   }, [])
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000)
-    return () => window.clearInterval(timer)
-  }, [])
-
   const pending = useMemo(() => {
     const eventPending = collectPendingHumanFeedback(
       tabEvents,
@@ -48,7 +42,23 @@ export function GlobalHumanFeedbackPrompt() {
     return Array.from(byRequestId.values()).sort((a, b) => a.timestampMs - b.timestampMs)
   }, [tabEvents, nowMs, submittedRequestIds])
   const current = pending[0]
+  const currentSessionId = current?.sessionId
+  // Subscribe narrowly to the active prompt's tab name only when a blocking
+  // request is actually open, so switchTab / chatTabs updates never re-render
+  // this app-root component when idle (#8300).
+  const originLabel = useChatStore((state) => {
+    if (!currentSessionId) return ''
+    const originTab = Object.values(state.chatTabs).find((tab) => tab.sessionId === currentSessionId)
+    return originTab?.name || 'Agent run'
+  })
   const pendingSignature = pending.map((request) => request.requestId).join('|')
+  const hasPending = pending.length > 0
+
+  useEffect(() => {
+    if (!hasPending) return
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [hasPending])
 
   useEffect(() => {
     setMinimized(false)
@@ -56,8 +66,6 @@ export function GlobalHumanFeedbackPrompt() {
 
   if (!current) return null
 
-  const originTab = Object.values(chatTabs).find((tab) => tab.sessionId === current.sessionId)
-  const originLabel = originTab?.name || 'Agent run'
   const waitingCount = pending.length
 
   if (minimized) {
