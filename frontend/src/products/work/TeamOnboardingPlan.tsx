@@ -57,7 +57,7 @@ function AgentList({ projectId, plan, connection }: { projectId: string; plan: O
       <span className="min-w-0 flex-1"><span className="block font-medium [overflow-wrap:anywhere]">{name}</span>
         <span className="block text-[11px] text-muted-foreground">By {owner}</span>
         {purpose && <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{purpose}</span>}
-        <span className={`mt-1 inline-block rounded-full px-2 text-[11px] ${level === 'type' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : level ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`>{label}</span>
+        <span className={`mt-1 inline-block rounded-full px-2 text-[11px] ${level === 'type' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : level ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}>{label}</span>
         <span className="mt-1 block text-xs text-muted-foreground">{help}</span></span>
     </button></li>
   }
