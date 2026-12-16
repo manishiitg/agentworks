@@ -84,4 +84,21 @@ describe('Chip dropdown trigger', () => {
     expect(items[0].textContent).toContain('Free')
     expect(items[1].textContent).not.toContain('Free')
   })
+
+  it('uses a taller max-height when Chip renders tall content (e.g. switch confirmation panel)', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <Chip label="Model" ariaLabel="Model" disabled={false} open={true} wide tall menuTestId="tall-menu">
+          <div>Switch confirmation</div>
+        </Chip>,
+      )
+    })
+    const menu = document.body.querySelector('[data-testid="tall-menu"]')
+    expect(menu).not.toBeNull()
+    expect(menu?.className).toContain('min(640px,')
+    expect(menu?.className).not.toContain('min(360px,')
+  })
 })
