@@ -130,4 +130,3 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 		t.Fatalf("a revoked invitation is still listed: %s", mustJSON(t, listed))
 	}
 }
-
