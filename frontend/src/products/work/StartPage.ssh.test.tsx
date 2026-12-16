@@ -80,6 +80,33 @@ describe('StartPage SSH machine flow', () => {
     vi.clearAllMocks()
   })
 
+  it('can pick a key for an offline SSH machine that used the default login, not a relay (#8477)', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const previous = window.electronAPI
+    const pickSSHKeyFile = vi.fn().mockResolvedValue(null)
+    Object.assign(window, { electronAPI: { pickSSHKeyFile } })
+    try {
+      const servers: StartServer[] = [
+        { id: 'direct', kind: 'ssh', name: 'Box', sshTarget: 'dev@example.com', online: false },
+        { id: 'relay', kind: 'ssh', name: 'Relay', online: false },
+      ]
+      await act(async () => {
+        root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={servers} onSend={vi.fn()} />)
+      })
+      await act(async () => { host.querySelector<HTMLButtonElement>(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)!.click() })
+      const choices = [...host.querySelectorAll('details button')].filter(b => b.textContent?.includes('Choose key file'))
+      expect(choices).toHaveLength(1)
+      await act(async () => { (choices[0] as HTMLButtonElement).click() })
+      expect(pickSSHKeyFile).toHaveBeenCalledOnce()
+    } finally {
+      await act(async () => root.unmount())
+      Object.assign(window, { electronAPI: previous })
+      host.remove()
+    }
+  })
+
   it('offers Add SSH machine even when no servers are connected yet', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)

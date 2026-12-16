@@ -587,7 +587,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 			return
 		}
 		logOnChange("proxy_cooldown|"+c.ID, "[CREW_CONNECTION] event=proxy_cooldown connection=%s reason=unreachable_cooldown", c.ID)
-		http.Error(w, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
+		desktopConnectionFailure(w, c, nil)
 		return
 	}
 	if releaseProbe != nil {
@@ -612,7 +612,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 	case sfRes := <-ch:
 		res := sfRes.Val.(desktopProxyFetchResult)
 		if errors.Is(res.err, errDesktopProxyRedirectRefused) {
-			http.Error(w, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
+			desktopConnectionFailure(w, c, res.err)
 			return
 		}
 		if res.err != nil || res.status == http.StatusBadGateway || res.status == http.StatusServiceUnavailable || res.status == http.StatusGatewayTimeout {
@@ -625,7 +625,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 				return
 			}
 			if res.err != nil {
-				http.Error(w, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
+				desktopConnectionFailure(w, c, res.err)
 				return
 			}
 		}

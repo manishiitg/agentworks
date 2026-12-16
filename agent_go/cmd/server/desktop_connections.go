@@ -995,6 +995,27 @@ func isDesktopProjectInventoryMutation(method, path string) bool {
 	return strings.HasSuffix(path, "/product.json")
 }
 
+// A failed request and its cooldown must explain the same connection problem.
+// Never echo a transport error: it can include SSH output, paths or a URL.
+func desktopConnectionFailure(w http.ResponseWriter, c desktopConnection, cause error) {
+	name := firstNonEmptyTrimmed(c.Name, "this server")
+	reason := "unreachable"
+	message := "No response from " + name + " right now. Other connections are unaffected."
+	switch {
+	case errors.Is(cause, errDesktopProxyRedirectRefused):
+		reason = "redirect_refused"
+		message = "Unexpected redirect from " + name + ". Check the server address."
+	case c.SSH != nil && sshLoginWasRefused(c.ID):
+		reason = "ssh_auth_refused"
+		message = name + " needs a working SSH key. Other connections are unaffected. Choose a key under New → Runs on → Manage SSH machines."
+	case desktopProxySlowNotDown(c.ID, cause):
+		reason = "slow_reply"
+		message = name + " is taking too long to respond. Try again."
+	}
+	logOnChange("connection_failure|"+c.ID, "[CREW_CONNECTION] event=connection_failure connection=%s reason=%s", c.ID, reason)
+	desktopJSONError(w, http.StatusBadGateway, message)
+}
+
 func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *http.Request) {
 	if isDirectTunnelRequest(r) {
 		if !directTunnelConnectionGate(w, r) {
@@ -1066,7 +1087,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 		if !allowed {
 			logOnChange("proxy_cooldown|"+c.ID, "[CREW_CONNECTION] event=proxy_cooldown connection=%s reason=unreachable_cooldown", c.ID)
-			http.Error(w, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
+			desktopConnectionFailure(w, c, nil)
 			return
 		}
 		if releaseProbe != nil {
@@ -1189,7 +1210,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				markDesktopProxyFailed(c.ID, path, proxyErr)
 				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q ms=%d err=%v", c.ID, path, time.Since(proxyStarted).Milliseconds(), proxyErr)
 			}
-			http.Error(out, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
+			desktopConnectionFailure(out, c, proxyErr)
 		},
 	}
 	outWriter := w

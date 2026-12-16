@@ -1641,7 +1641,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       sshUser: connection.ssh?.remote_user,
       sshState: connection.ssh_state,
       sshError: connection.ssh_error,
-      sshKeyFile: connection.ssh?.identity_file,
     }))
     : [], [startCanChooseFolder, connections, inventory])
   const startPinned = useProjectMenuHistoryStore(state => state.pinned[connectedWorkHistoryScope()])

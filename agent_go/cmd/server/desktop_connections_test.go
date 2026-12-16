@@ -38,6 +38,51 @@ func desktopTestEnvironment(t *testing.T) {
 	t.Cleanup(func() { desktopBootstrapSecret, desktopBootstrapHost = oldSecret, oldHost })
 }
 
+// #8477: an offline machine made the header look like a server-wide outage.
+func TestDesktopProxyNamesSSHLoginFailureOnFirstReadAndCooldown(t *testing.T) {
+	desktopTestEnvironment(t)
+	const id = "offline-8477"
+	c := desktopConnection{ID: id, Name: `Demo "box"`, Kind: desktopConnectionKindSSH,
+		Server: sshTunnelOrigin(id), SSH: &desktopSSHConfig{Target: "dev@example.com"}}
+	if err := writeDesktopConnections("owner", []desktopConnection{c}); err != nil {
+		t.Fatal(err)
+	}
+	entry := &sshTunnelEntry{id: id, owner: "owner", state: "reconnecting",
+		lastErr: summarizeSSHStderr("Permission denied (publickey).", nil)}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[id] = entry
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, id)
+		sshTunnels.mu.Unlock()
+		clearDesktopProxyUnreachable(id)
+	})
+	api := &StreamingAPI{}
+	read := func(path string) string {
+		t.Helper()
+		req := desktopTestRequest(http.MethodGet, "/api/connections/"+id+"/"+path, "", "owner")
+		rec := httptest.NewRecorder()
+		api.handleDesktopConnectionProxy(rec, mux.SetURLVars(req, map[string]string{"connection": id, "path": path}))
+		var body struct {
+			Error string `json:"error"`
+		}
+		if rec.Code != http.StatusBadGateway || json.Unmarshal(rec.Body.Bytes(), &body) != nil || !strings.Contains(body.Error, c.Name) {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		return body.Error
+	}
+	for _, path := range []string{"api/header-summary", "api/header-summary", "api/sessions/one/events"} {
+		if msg := read(path); !strings.Contains(msg, "SSH") || !strings.Contains(msg, "key") {
+			t.Fatalf("missing SSH recovery: %q", msg)
+		}
+	}
+	entry.setState("reconnecting", "private diagnostic", "")
+	if msg := read("api/header-summary"); strings.Contains(msg, "private diagnostic") || strings.Contains(msg, "sign-in") {
+		t.Fatalf("raw or stale cause: %q", msg)
+	}
+}
+
 // PLAT-746: remote credentials must not become local credentials or cross owners.
 func TestDesktopConnectionProxyOwnerAndCredentialBoundary(t *testing.T) {
 	desktopTestEnvironment(t)
