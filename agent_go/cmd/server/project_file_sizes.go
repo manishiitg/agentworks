@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
@@ -37,18 +38,8 @@ const (
 
 var rulesFileNames = []string{"AGENTS.md", "CLAUDE.md", "PROJECT_INSTRUCTIONS.md"}
 
-type longFileNotice struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"` // rules | rules_total | memory | skill
-	Path     string `json:"path"`
-	Title    string `json:"title"`
-	Detail   string `json:"detail"`
-	Request  string `json:"request"`
-	Lines    int    `json:"lines"`
-	Bytes    int64  `json:"bytes"`
-	MaxLines int    `json:"max_lines,omitempty"`
-	MaxBytes int64  `json:"max_bytes,omitempty"`
-}
+// longFileNotice is the wire contract the chat's notice reads (#5139).
+type longFileNotice = apicontract.LongFileNotice
 
 type measuredFile struct {
 	rel   string
@@ -120,7 +111,7 @@ func projectLongFileNotices(files, resources string) []longFileNotice {
 			continue
 		}
 		out = append(out, longFileNotice{
-			ID: "rules:" + m.rel, Kind: "rules", Path: m.rel, Lines: m.lines, Bytes: m.bytes, MaxLines: rulesFileMaxLines,
+			ID: "rules:" + m.rel, Kind: apicontract.LongFileNoticeKindRules, Path: m.rel, Lines: m.lines, Bytes: m.bytes, MaxLines: rulesFileMaxLines,
 			Title:  fmt.Sprintf("%s is %d lines long", m.rel, m.lines),
 			Detail: fmt.Sprintf("It loads into every chat. Under %d lines keeps agents faster and more accurate.", rulesFileMaxLines),
 			Request: fmt.Sprintf("%s in this project is %d lines; the recommended size is under %d lines, because it loads into every chat. "+
@@ -135,7 +126,7 @@ func projectLongFileNotices(files, resources string) []longFileNotice {
 		}
 		joined := strings.Join(names, ", ")
 		out = append(out, longFileNotice{
-			ID: "rules_total", Kind: "rules_total", Path: joined, Bytes: rulesBytes, MaxBytes: rulesFilesMaxBytes,
+			ID: "rules_total", Kind: apicontract.LongFileNoticeKindRulesTotal, Path: joined, Bytes: rulesBytes, MaxBytes: rulesFilesMaxBytes,
 			Title:  fmt.Sprintf("Project rules files add up to %s", kb(rulesBytes)),
 			Detail: "Some coding apps stop reading rules after 32 KB, so the rest is ignored.",
 			Request: fmt.Sprintf("This project's rules files (%s) add up to %s; some coding apps (Codex) stop reading after 32 KB. "+
@@ -150,7 +141,7 @@ func projectLongFileNotices(files, resources string) []longFileNotice {
 			size, limit = fmt.Sprintf("%d lines", m.lines), fmt.Sprintf("%d lines", memoryFileMaxLines)
 		}
 		out = append(out, longFileNotice{
-			ID: "memory", Kind: "memory", Path: "MEMORY.md", Lines: m.lines, Bytes: m.bytes, MaxLines: memoryFileMaxLines, MaxBytes: memoryFileMaxBytes,
+			ID: "memory", Kind: apicontract.LongFileNoticeKindMemory, Path: "MEMORY.md", Lines: m.lines, Bytes: m.bytes, MaxLines: memoryFileMaxLines, MaxBytes: memoryFileMaxBytes,
 			Title:  fmt.Sprintf("Project memory is %s (limit %s)", size, limit),
 			Detail: "Some coding apps read only the first 25 KB or 200 lines of it.",
 			Request: fmt.Sprintf("MEMORY.md in this project is %s and %d lines; some coding apps read only the first 25 KB or 200 lines. "+
@@ -181,7 +172,7 @@ func projectLongFileNotices(files, resources string) []longFileNotice {
 			}
 			name := filepath.Base(dir)
 			out = append(out, longFileNotice{
-				ID: "skill:" + rel, Kind: "skill", Path: rel, Lines: m.lines, Bytes: m.bytes, MaxLines: skillFileMaxLines,
+				ID: "skill:" + rel, Kind: apicontract.LongFileNoticeKindSkill, Path: rel, Lines: m.lines, Bytes: m.bytes, MaxLines: skillFileMaxLines,
 				Title:  fmt.Sprintf("The %s skill is %d lines long", name, m.lines),
 				Detail: fmt.Sprintf("Under %d lines, with detail in reference files, keeps it quick to use.", skillFileMaxLines),
 				Request: fmt.Sprintf("The %s skill (%s) is %d lines; the recommended size is under %d. "+
@@ -271,22 +262,19 @@ func (api *StreamingAPI) handleLongFileNotices(w http.ResponseWriter, r *http.Re
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	var in struct {
-		Workspace string `json:"workspace_path"`
-		Dismiss   string `json:"dismiss,omitempty"`
-		Asked     string `json:"asked,omitempty"` // Tidy up was pressed in one chat; hide it in all of them
-	}
+	// Asked: Tidy up was pressed in one chat; hide the notice in all of them.
+	var in apicontract.LongFileNoticesRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, longFileNoticesBody)).Decode(&in) != nil {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Choose a project")
 		return
 	}
-	empty := map[string]any{"notices": []longFileNotice{}}
+	empty := apicontract.LongFileNoticesResponse{Notices: []longFileNotice{}}
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || claims.UserID == "" {
 		externalError(w, http.StatusUnauthorized, "login_required", "Sign in to see project notices")
 		return
 	}
-	workspace := strings.TrimSuffix(strings.TrimSpace(in.Workspace), "/")
+	workspace := strings.TrimSuffix(strings.TrimSpace(in.WorkspacePath), "/")
 	if !featureflags.On(longFileNudgeFlag) {
 		logOnChange("long_file|"+claims.UserID+"|"+workspace, "[FILE_SIZE] event=notices person=%q workspace=%q count=0 reason=flag_off", claims.UserID, workspace)
 		externalJSON(w, empty)
@@ -319,5 +307,5 @@ func (api *StreamingAPI) handleLongFileNotices(w http.ResponseWriter, r *http.Re
 	}
 	logOnChange("long_file|"+claims.UserID+"|"+crew.Root, "[FILE_SIZE] event=notices person=%q project=%q over=%d shown=%d files=%q",
 		claims.UserID, crew.Root, len(all), len(shown), strings.Join(parts, ","))
-	externalJSON(w, map[string]any{"notices": shown})
+	externalJSON(w, apicontract.LongFileNoticesResponse{Notices: shown})
 }

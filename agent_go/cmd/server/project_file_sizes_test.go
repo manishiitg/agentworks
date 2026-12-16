@@ -1,11 +1,15 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // #8483: files past the limits get one notice each (a CLAUDE.md link to
@@ -44,6 +48,17 @@ func TestLongFileNoticesLimitsAndSnooze(t *testing.T) {
 	all := projectLongFileNotices(files, "")
 	if got := ids(all); got != "rules:AGENTS.md,memory,skill:skills/long/SKILL.md" {
 		t.Fatalf("notices = %s", got)
+	}
+	// The reply decodes strictly into the wire contract the chat reads, limits included (#5139).
+	body, err := json.Marshal(apicontract.LongFileNoticesResponse{Notices: all})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	var wire apicontract.LongFileNoticesResponse
+	if err := decoder.Decode(&wire); err != nil || len(wire.Notices) != 3 || wire.Notices[1].Kind != apicontract.LongFileNoticeKindMemory || wire.Notices[1].MaxLines == 0 || wire.Notices[1].MaxBytes == 0 {
+		t.Fatalf("wire reply = %s (%v)", body, err)
 	}
 	if got := ids(filterLongFileHeld(private, "memory", "", now, all)); got != "rules:AGENTS.md,skill:skills/long/SKILL.md" {
 		t.Fatalf("after Not now = %s", got)
