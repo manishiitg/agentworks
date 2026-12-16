@@ -172,6 +172,15 @@ func parseProcUptime(raw string) int64 {
 }
 
 func (api *StreamingAPI) collectMachineHealth() sshMachineHealth {
+	var procs []machineProcess
+	if runtime.GOOS == "darwin" {
+		procs, _ = readMachineProcesses()
+	}
+	return api.collectMachineHealthWith(procs)
+}
+
+// collectMachineHealthWith takes one ps snapshot (darwin only) so the This Mac view reads processes once (#8617).
+func (api *StreamingAPI) collectMachineHealthWith(procs []machineProcess) sshMachineHealth {
 	h := sshMachineHealth{
 		MachineID: remoteMachineID(),
 		DeviceID:  desktopMachineID(),
@@ -198,6 +207,8 @@ func (api *StreamingAPI) collectMachineHealth() sshMachineHealth {
 		} else if os.Getenv("TMUX") != "" {
 			h.ServiceMgr = "tmux"
 		}
+	} else if runtime.GOOS == "darwin" {
+		fillDarwinMachineHealth(&h, procs)
 	}
 	diskPath := "/"
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
