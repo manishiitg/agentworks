@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -85,6 +86,12 @@ func (api *StreamingAPI) handleCrewDashboards(w http.ResponseWriter, r *http.Req
 				return
 			}
 			manifest, found, err := ReadWorkflowManifest(r.Context(), bRoot)
+			// A saved output can outlive its script. Skip only that binding,
+			// not storage errors or identity mismatches.
+			if errors.Is(err, errCrewScriptMissing) {
+				logOnChange("dashboard_script_missing|"+root+"|"+caller+"|"+bRoot, "[CREW_DASHBOARDS] event=list_skip project=%s viewer=%s workflow=%s reason=script_missing", root, caller, bRoot)
+				return
+			}
 			if err != nil {
 				errs[idx] = err
 				return
