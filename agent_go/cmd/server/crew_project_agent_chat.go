@@ -60,6 +60,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 			}
 		}
 		slices.Sort(mine)
+		noteProjectActivity(project, claims.UserID, clientWhere(r.UserAgent()))
 		logOnChange("project_agent_list|"+project+"|"+claims.UserID, "[PROJECT_AGENT] event=list_shown project=%q viewer=%q shared=%d in_own_list=%d", project, claims.UserID, len(agents), len(mine))
 		externalJSON(w, map[string]any{"agents": agents, "mine": mine, "continued_from_mac": origins})
 		return
@@ -73,6 +74,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	}
 	root := crewProjectRootByID(project)
 	if !write {
+		noteProjectActivity(project, claims.UserID, clientWhere(r.UserAgent()))
 		// The event subscription is a wake-up, not a grant to read the raw event stream.
 		cursor := -1
 		if api.eventStore != nil {
@@ -95,6 +97,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 					externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents.")
 					return
 				}
+				noteProjectActivity(project, claims.UserID, clientWhere(r.UserAgent()))
 				cursor, _ = api.eventStore.GetLatestEventIndex(a.Session)
 			}
 		}

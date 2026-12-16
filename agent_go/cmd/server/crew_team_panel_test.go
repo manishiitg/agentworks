@@ -1,11 +1,14 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
@@ -118,6 +121,16 @@ func TestOnlineProjectTeamPanelCountsMembersWithoutOwnChats(t *testing.T) {
 		webSeen.at, webSeen.open, webSeen.via, webSeen.last = origAt, origOpen, origVia, origLast
 		webSeen.loaded, webSeen.saved, webSeen.saving, webSeen.dirty = origLoaded, origSaved, origSaving, origDirty
 		webSeen.Unlock()
+	})
+
+	projectSeen.Lock()
+	origProjectSeen := projectSeen.at
+	projectSeen.at = map[string]projectSeenEntry{}
+	projectSeen.Unlock()
+	t.Cleanup(func() {
+		projectSeen.Lock()
+		projectSeen.at = origProjectSeen
+		projectSeen.Unlock()
 	})
 
 	// Create only an owner chat (member and offline have zero own chats in this project).
@@ -296,5 +309,158 @@ func TestOnlineProjectTeamPanelCountsMembersWithoutOwnChats(t *testing.T) {
 	webSeen.Unlock()
 	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 0 {
 		t.Fatalf("online count after live-feed expired = %d, want 0", tab.TeamPanel.Online)
+	}
+}
+
+// #8602: a member granted access ONLY via a company Team on an online project
+// whose team.on == false gets 403 not_team_project on /tab and polls GET /project-agents (200)
+// with no own chats and no Mac relay socket. The owner's Team panel must count them as online
+// while those authorized project-agents GETs are fresh, and still refuse/exclude outsiders.
+func TestOnlineProjectTeamPanelCountsCompanyTeamMemberOnProjectAgentsGET(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"cteam_member","username":"cteam_member","role":"member","products":["work"]},
+		{"id":"offline_peer","username":"offline_peer","role":"member","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"member","products":["work"]}
+	]}`)
+	if err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		teams = append(teams, companyTeam{
+			ID:        "cteam_eng",
+			Name:      "Engineering",
+			Members:   []string{"cteam_member", "offline_peer"},
+			CreatedBy: "owner",
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+		return teams, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().SetCompanyTeam(crewProfileID, "test-team", "cteam_eng", true); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+
+	prevAPI := runningServerAPI
+	runningServerAPI = f.api
+	t.Cleanup(func() { runningServerAPI = prevAPI })
+
+	webSeen.Lock()
+	origAt, origOpen, origVia, origLast := webSeen.at, webSeen.open, webSeen.via, webSeen.last
+	origLoaded, origSaved, origSaving, origDirty := webSeen.loaded, webSeen.saved, webSeen.saving, webSeen.dirty
+	webSeen.at = map[string]time.Time{}
+	webSeen.open = map[string]int{}
+	webSeen.via = map[string]map[string]int{}
+	webSeen.last = map[string]string{}
+	webSeen.loaded = true
+	webSeen.saved = time.Now()
+	webSeen.saving = false
+	webSeen.dirty = false
+	webSeen.Unlock()
+	t.Cleanup(func() {
+		webSeen.Lock()
+		webSeen.at, webSeen.open, webSeen.via, webSeen.last = origAt, origOpen, origVia, origLast
+		webSeen.loaded, webSeen.saved, webSeen.saving, webSeen.dirty = origLoaded, origSaved, origSaving, origDirty
+		webSeen.Unlock()
+	})
+
+	projectSeen.Lock()
+	origProjectSeen := projectSeen.at
+	projectSeen.at = map[string]projectSeenEntry{}
+	projectSeen.Unlock()
+	t.Cleanup(func() {
+		projectSeen.Lock()
+		projectSeen.at = origProjectSeen
+		projectSeen.Unlock()
+	})
+
+	// team.on == false on this online project.
+	if err := writeCrewTeamAgentFixture(crewTeam{
+		ProjectID:    "team",
+		Name:         "Example Online",
+		OwnerID:      "owner",
+		On:           false,
+		SharingModel: crewTeamSharingModel,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	router := mux.NewRouter()
+	f.api.registerCrewTeamRoutes(router)
+
+	getTab := func(user string) (int, crewTeamTabReply) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, adminRequest(http.MethodGet, "/crew-teams/team/tab", "", &UserClaims{UserID: user, Username: user}, nil))
+		var out crewTeamTabReply
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("decode tab for %s: %v", user, err)
+			}
+		}
+		return rec.Code, out
+	}
+
+	// Company-Team-only member gets 403 not_team_project on /tab when team.on == false.
+	if code, _ := getTab("cteam_member"); code != http.StatusForbidden {
+		t.Fatalf("company-team-only member /tab status = %d, want 403", code)
+	}
+
+	// Before any activity, owner sees all 3 people (owner + 2 company Team members) with 0 online.
+	code, tab := getTab("owner")
+	if code != http.StatusOK || tab.TeamPanel == nil || tab.TeamPanel.Online != 0 || len(tab.People) != 3 {
+		t.Fatalf("baseline owner tab: code=%d people=%d panel=%+v", code, len(tab.People), tab.TeamPanel)
+	}
+
+	// Outsider GET /project-agents is refused (403) and never records presence.
+	outRec := httptest.NewRecorder()
+	outReq := adminRequest(http.MethodGet, "/crew-teams/team/project-agents", "", &UserClaims{UserID: "outsider", Username: "outsider"}, nil)
+	outReq.Header.Set("User-Agent", "AgentWorks/1.25 Electron")
+	router.ServeHTTP(outRec, outReq)
+	if outRec.Code != http.StatusForbidden {
+		t.Fatalf("outsider GET /project-agents status = %d, want 403", outRec.Code)
+	}
+	if _, tab := getTab("owner"); tab.TeamPanel.Online != 0 {
+		t.Fatalf("refused outsider GET /project-agents incremented online to %d", tab.TeamPanel.Online)
+	}
+
+	// Company-Team-only member polls GET /project-agents (200) from Mac app -> counted as online.
+	memRec := httptest.NewRecorder()
+	memReq := adminRequest(http.MethodGet, "/crew-teams/team/project-agents", "", &UserClaims{UserID: "cteam_member", Username: "cteam_member"}, nil)
+	memReq.Header.Set("User-Agent", "AgentWorks/1.25 Electron")
+	router.ServeHTTP(memRec, memReq)
+	if memRec.Code != http.StatusOK {
+		t.Fatalf("company-team member GET /project-agents status = %d body=%s, want 200", memRec.Code, memRec.Body.String())
+	}
+
+	code, tab = getTab("owner")
+	if code != http.StatusOK || tab.TeamPanel == nil || tab.TeamPanel.Online != 1 {
+		t.Fatalf("owner tab after company-team member GET /project-agents: code=%d panel=%+v people=%+v", code, tab.TeamPanel, tab.People)
+	}
+	var memRow, offRow *crewTeamTabPerson
+	for i := range tab.People {
+		switch tab.People[i].UserID {
+		case "cteam_member":
+			memRow = &tab.People[i]
+		case "offline_peer":
+			offRow = &tab.People[i]
+		}
+	}
+	if memRow == nil || !memRow.Active || memRow.Presence == nil || !memRow.Presence.Online || memRow.Presence.Tone != "on" {
+		t.Fatalf("cteam_member row = %+v, want active+online", memRow)
+	}
+	if offRow == nil || offRow.Presence == nil || offRow.Presence.Online {
+		t.Fatalf("offline_peer unexpectedly marked online: %+v", offRow)
+	}
+
+	// Once project-agents activity ages past webActiveWithin, online count returns to 0.
+	projectSeen.Lock()
+	projectSeen.at[projectSeenKey("team", "cteam_member")] = projectSeenEntry{at: time.Now().Add(-10 * time.Minute), where: "Mac app"}
+	projectSeen.Unlock()
+	if _, tab := getTab("owner"); tab.TeamPanel.Online != 0 {
+		t.Fatalf("online count after project-agents activity expired = %d, want 0", tab.TeamPanel.Online)
 	}
 }

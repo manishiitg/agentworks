@@ -228,9 +228,60 @@ func crewUserDesktopOnline(user string) (online bool, app, machineKind, machineN
 	return online, app, machineKind, machineName
 }
 
+type projectSeenEntry struct {
+	at    time.Time
+	where string
+}
+
+// projectSeen tracks recent authorized project-scoped client activity (such as frequent
+// GET /crew-teams/{project}/project-agents reads by a company-Team member on an online project
+// where /tab is refused and no own chats or relay socket exist, #8602). Purely in memory.
+var projectSeen = struct {
+	sync.Mutex
+	at map[string]projectSeenEntry
+}{at: map[string]projectSeenEntry{}}
+
+func projectSeenKey(project, user string) string {
+	return strings.TrimSpace(project) + "\x00" + strings.TrimSpace(user)
+}
+
+func noteProjectActivity(project, user, where string) {
+	project = strings.TrimSpace(project)
+	user = strings.TrimSpace(user)
+	if project == "" || user == "" {
+		return
+	}
+	now := time.Now()
+	key := projectSeenKey(project, user)
+	projectSeen.Lock()
+	prev := projectSeen.at[key]
+	wasActive := !prev.at.IsZero() && now.Sub(prev.at) <= webActiveWithin
+	projectSeen.at[key] = projectSeenEntry{at: now, where: strings.TrimSpace(where)}
+	projectSeen.Unlock()
+	if !wasActive {
+		publishCrewPanelChanged(project)
+	}
+}
+
+func projectActive(project, user string) (bool, string) {
+	project = strings.TrimSpace(project)
+	user = strings.TrimSpace(user)
+	if project == "" || user == "" {
+		return false, ""
+	}
+	projectSeen.Lock()
+	entry := projectSeen.at[projectSeenKey(project, user)]
+	projectSeen.Unlock()
+	if entry.at.IsZero() || time.Since(entry.at) > webActiveWithin {
+		return false, ""
+	}
+	return true, entry.where
+}
+
 // crewProjectPersonOnline reports live presence for a member of project regardless of whether they
 // own chats or run a local Mac relay twin (#8602): active presence in a project chat room, a live
-// desktop app connection to this server, or an active web/app live-feed session.
+// desktop app connection to this server, recent authorized project-agents reads, or an active
+// web/app live-feed session.
 func crewProjectPersonOnline(project, user string) (online bool, source, line, machineKind, machineName string) {
 	user = strings.TrimSpace(user)
 	if user == "" {
@@ -245,6 +296,12 @@ func crewProjectPersonOnline(project, user string) (online bool, source, line, m
 	if desktopOn, desktopApp, dKind, dName := crewUserDesktopOnline(user); desktopOn {
 		return true, "mac", desktopApp + " connected", dKind, dName
 	}
+	if projOn, where := projectActive(project, user); projOn {
+		if where != "" {
+			return true, "project", "Active now in this project · " + where, "", ""
+		}
+		return true, "project", "Active now in this project", "", ""
+	}
 	if webOn, places, _ := webActive(user); webOn {
 		where := strings.Join(places, " and ")
 		if where != "" {
@@ -255,13 +312,21 @@ func crewProjectPersonOnline(project, user string) (online bool, source, line, m
 	return false, "", "", "", ""
 }
 
-// teamActiveForProject computes the person's Active flag and label using both live server/desktop
-// signals and active presence in this project's chats (#8602).
+// teamActiveForProject computes the person's Active flag and label using live server/desktop
+// signals, recent authorized project activity, and active presence in this project's chats (#8602).
 func teamActiveForProject(project, user string, macOn bool) (bool, string) {
 	desktopOn, _, _, _ := crewUserDesktopOnline(user)
 	active, label := teamActive(user, macOn || desktopOn)
 	if !active && crewChatPresence.userPresentInProject(project, user) {
 		return true, "Active now · in this project"
+	}
+	if !active {
+		if projOn, where := projectActive(project, user); projOn {
+			if where != "" {
+				return true, "Active now · " + where
+			}
+			return true, "Active now · in this project"
+		}
 	}
 	return active, label
 }
