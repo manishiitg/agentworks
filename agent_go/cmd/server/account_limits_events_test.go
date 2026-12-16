@@ -46,6 +46,57 @@ func TestAccountLimitEventsRequireBoundAdmittedAccount(t *testing.T) {
 	}
 }
 
+// Live Claude Code status_line events emit provider="claudecode" (without hyphen) and raw window names
+// ("five_hour", "seven_day"). They must normalize to "claude-code", update headline windows in the shared
+// subscriptionLimits cache, and preserve probe-supplied model-scoped windows such as "Weekly · Opus".
+func TestAccountLimitEventsNormalizeClaudeProviderAndPreserveProbeExtras(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	own := env.addAccount(t, "alice", map[string]interface{}{"provider": "claude-code", "credential": "test-account-key", "display_name": "Own Claude"})
+	env.api.eventStore = storeevents.NewEventStore(20)
+	env.api.eventStore.SetSessionOwner("chat", "alice")
+	t.Cleanup(env.api.eventStore.Stop)
+	t.Cleanup(func() {
+		subscriptionLimits.Lock()
+		defer subscriptionLimits.Unlock()
+		delete(subscriptionLimits.snapshots, accountLimitKey("claude-code", own.ID))
+	})
+
+	t0 := time.Now().Add(-time.Minute)
+	subscriptionLimits.put("claude-code", own.ID, "probe", t0, []llmtypes.AccountUsageWindow{
+		{Label: "5-hour limit", UsedPercent: 18},
+		{Label: "Weekly limit", UsedPercent: 40},
+		{Label: "Weekly · Opus", UsedPercent: 77},
+	})
+
+	status := &agentevents.StreamingStatusLineEvent{
+		Provider:     "claudecode",
+		ConnectionID: own.ID,
+		Metadata: map[string]interface{}{
+			llmtypes.RateLimitWindowsMetaKey: []llmtypes.RateLimitWindow{
+				{Name: "five_hour", UsedPercent: 31},
+				{Name: "seven_day", UsedPercent: 44},
+			},
+		},
+	}
+	env.api.observeAccountLimits("chat", storeevents.Event{
+		Type:      "status_line",
+		Timestamp: time.Now(),
+		Data:      &agentevents.AgentEvent{Data: status},
+	})
+
+	got, found := subscriptionLimits.get("claude-code", own.ID)
+	if !found || got.Source != "event" {
+		t.Fatalf("expected claudecode status_line to update shared claude-code snapshot, got found=%t snap=%+v", found, got)
+	}
+	limits := selectChatUsageLimits("claude-code", "claude-opus-4-6", got.Windows)
+	if len(limits) != 3 ||
+		limits[0].Label != "5h" || limits[0].UsedPercent != 31 ||
+		limits[1].Label != "7d" || limits[1].UsedPercent != 44 ||
+		limits[2].Label != "7d · Opus" || limits[2].UsedPercent != 77 {
+		t.Fatalf("projected limits after live event = %+v, want 5h=31 7d=44 7d·Opus=77", limits)
+	}
+}
+
 // #3038: a Codex login whose refresh token was reused failed every turn while
 // the account and its agent still looked fine. The rejected turn must mark the
 // account it ran on, and a later completed turn on it clears the mark.

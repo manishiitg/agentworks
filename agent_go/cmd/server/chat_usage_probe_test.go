@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/nativeusage"
 )
 
 // The usage chip is the one place showing plan limits (owner, 2026-10-29). With nothing reported by the chat,
@@ -362,5 +363,88 @@ func TestChatContextAccountInfoLabelsAndAPIKeySpend(t *testing.T) {
 	})
 	if deniedLabel != "" || deniedBilling != "" {
 		t.Fatalf("unauthorized user leaked account info: (%q, %q)", deniedLabel, deniedBilling)
+	}
+}
+
+func TestChatUsagePrefersSharedAccountLimitsAcrossThreads(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "claude-code,codex-cli")
+	account := env.addAccount(t, "alice", map[string]interface{}{"provider": "claude-code", "display_name": "Alice Claude", "auth_method": "cli_login"})
+
+	reset := func() {
+		chatUsageProbes.mu.Lock()
+		chatUsageProbes.results, chatUsageProbes.running = map[string]chatUsageProbeResult{}, map[string]bool{}
+		chatUsageProbes.mu.Unlock()
+		subscriptionLimits.Lock()
+		delete(subscriptionLimits.snapshots, accountLimitKey("claude-code", account.ID))
+		subscriptionLimits.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+
+	// Mark probe cache fresh so chatUsage reads without spawning an async probe goroutine.
+	chatUsageProbes.mu.Lock()
+	chatUsageProbes.results["claude-code|"+account.ID] = chatUsageProbeResult{
+		windows: []llmtypes.AccountUsageWindow{
+			{Label: "5-hour limit", UsedPercent: 20},
+			{Label: "Weekly limit", UsedPercent: 40},
+			{Label: "Weekly · Opus", UsedPercent: 80},
+		},
+		expires: time.Now().Add(time.Minute),
+	}
+	chatUsageProbes.mu.Unlock()
+
+	// Thread B pushed a newer live event into the shared account cache.
+	subscriptionLimits.put("claude-code", account.ID, "event", time.Now(), []llmtypes.AccountUsageWindow{
+		{Label: "5-hour limit", UsedPercent: 48},
+		{Label: "Weekly limit", UsedPercent: 62},
+	})
+
+	// Thread A still holds older per-session limits in nativeCosts.
+	env.api.nativeCostsMu.Lock()
+	if env.api.nativeCosts == nil {
+		env.api.nativeCosts = map[string]*nativeCostAccountant{}
+	}
+	env.api.nativeCosts["thread-a"] = &nativeCostAccountant{
+		state: nativeCostState{Provider: "claude-code"},
+		usage: nativeusage.PrivateUsage{
+			ContextUsed:   64_000,
+			ContextWindow: 1_000_000,
+			Limits: []nativeusage.Limit{
+				{Name: "five_hour", UsedPercent: 12},
+				{Name: "seven_day", UsedPercent: 30},
+			},
+		},
+	}
+	env.api.nativeCostsMu.Unlock()
+
+	subject := chatUsageSubject{
+		owner:      "alice",
+		provider:   "claude-code",
+		model:      "claude-opus-4-6",
+		connection: account.ID,
+	}
+	usedA, windowA, limitsA := env.api.chatUsage("thread-a", subject, true)
+	_, _, limitsB := env.api.chatUsage("thread-b", subject, true)
+
+	if usedA != 64_000 || windowA != 1_000_000 {
+		t.Fatalf("thread-a context = (%d, %d), want (64000, 1000000)", usedA, windowA)
+	}
+	for name, limits := range map[string][]chatUsageLimit{"thread-a": limitsA, "thread-b": limitsB} {
+		if len(limits) != 3 ||
+			limits[0].Label != "5h" || limits[0].UsedPercent != 48 ||
+			limits[1].Label != "7d" || limits[1].UsedPercent != 62 ||
+			limits[2].Label != "7d · Opus" || limits[2].UsedPercent != 80 {
+			t.Fatalf("%s limits = %+v, want synced 5h=48 7d=62 7d·Opus=80", name, limits)
+		}
+	}
+
+	// chatProbeWindowName also handles raw event window keys directly.
+	if chatProbeWindowName("five_hour") != "five_hour" ||
+		chatProbeWindowName("window_300m") != "five_hour" ||
+		chatProbeWindowName("seven_day") != "seven_day" ||
+		chatProbeWindowName("window_10080m") != "seven_day" ||
+		chatProbeWindowName("month") != "month" {
+		t.Fatal("chatProbeWindowName failed to recognize raw event window names")
 	}
 }

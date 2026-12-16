@@ -89,9 +89,23 @@ func chatUsageProbeNote(provider string, environment []string, failureReason ...
 	}
 }
 
+func canonicalUsageProbeConnection(provider, connectionID string) string {
+	provider = chatProbeProvider(provider)
+	connectionID = strings.TrimSpace(connectionID)
+	if suffix, ok := strings.CutPrefix(connectionID, llmguard.ServerDefaultConnectionPrefix); ok {
+		connectionID = "global:" + suffix
+	}
+	if provider != "" && connectionID == "server-default:"+provider {
+		connectionID = "global:" + provider
+	}
+	return connectionID
+}
+
 // probedChatLimitsNote is the note from this account's last plan probe ("" when none or not probed yet).
 func probedChatLimitsNote(provider, connectionID string) string {
-	key := chatProbeProvider(provider) + "|" + strings.TrimSpace(connectionID)
+	provider = chatProbeProvider(provider)
+	connectionID = canonicalUsageProbeConnection(provider, connectionID)
+	key := provider + "|" + connectionID
 	chatUsageProbes.mu.Lock()
 	defer chatUsageProbes.mu.Unlock()
 	return chatUsageProbes.results[key].note
@@ -120,11 +134,31 @@ func (api *StreamingAPI) probedChatLimits(owner, provider, connectionID string, 
 	return api.probedChatLimitsForModel(owner, provider, "", connectionID, requestedBy...)
 }
 
+// currentAccountChatUsageLimits combines the shared live/probed account snapshot (subscriptionLimits)
+// with any model-scoped or split windows retained from the last full probe, so every thread on the
+// same CLI + account sees the freshest headline percentages immediately.
+func currentAccountChatUsageLimits(provider, model, connectionID string, probeWindows []llmtypes.AccountUsageWindow) []chatUsageLimit {
+	var limits []chatUsageLimit
+	if snapshot, ok := subscriptionLimits.get(provider, connectionID); ok {
+		limits = selectChatUsageLimits(provider, model, snapshot.Windows)
+	}
+	if len(probeWindows) > 0 {
+		probeLimits := selectChatUsageLimits(provider, model, probeWindows)
+		if len(limits) == 0 {
+			limits = probeLimits
+		} else {
+			limits = mergeExtraChatUsageLimits(limits, probeLimits)
+		}
+	}
+	return limits
+}
+
 // probedChatLimitsForModel selects the account's plan windows for a specific model (for example,
 // Antigravity's Claude & GPT vs Gemini bucket, Claude's model-scoped weekly window, or Cursor's
 // Monthly Auto/API split). Cached raw windows are reused across models on the same account.
 func (api *StreamingAPI) probedChatLimitsForModel(owner, provider, model, connectionID string, requestedBy ...string) []chatUsageLimit {
-	provider, connectionID = chatProbeProvider(provider), strings.TrimSpace(connectionID)
+	provider = chatProbeProvider(provider)
+	connectionID = canonicalUsageProbeConnection(provider, connectionID)
 	if provider == "" || connectionID == "" {
 		return nil
 	}
@@ -140,7 +174,7 @@ func (api *StreamingAPI) probedChatLimitsForModel(owner, provider, model, connec
 	if time.Now().Before(cached.expires) || chatUsageProbes.running[key] {
 		chatUsageProbes.mu.Unlock()
 		cancel()
-		return selectChatUsageLimits(provider, model, cached.windows)
+		return currentAccountChatUsageLimits(provider, model, connectionID, cached.windows)
 	}
 	chatUsageProbes.running[key] = true
 	chatUsageProbes.mu.Unlock()
@@ -158,7 +192,7 @@ func (api *StreamingAPI) probedChatLimitsForModel(owner, provider, model, connec
 		defer recoverDetachedGoroutine("chat_usage_probe", key)
 		refreshChatUsageProbe(ctx, key, owner, provider, connectionID, environment)
 	}()
-	return selectChatUsageLimits(provider, model, cached.windows)
+	return currentAccountChatUsageLimits(provider, model, connectionID, cached.windows)
 }
 
 func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connectionID string, environment func() []string) {
@@ -408,11 +442,11 @@ func chatProbeWindowName(label string) string {
 		label = label[at+len(" · "):]
 	}
 	switch label {
-	case "5-hour limit", "5h":
+	case "5-hour limit", "5h", "five_hour", "window_300m":
 		return "five_hour"
-	case "Weekly limit", "7d":
+	case "Weekly limit", "7d", "seven_day", "window_10080m":
 		return "seven_day"
-	case "Monthly total":
+	case "Monthly total", "month":
 		return "month"
 	}
 	return ""

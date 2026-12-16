@@ -290,6 +290,39 @@ func (a *nativeCostAccountant) bindNativeID(id string) {
 	a.state.NativeID = id
 }
 
+func nativeLimitsEqual(a, b []nativeusage.Limit) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func nativeLimitsToAccountUsageWindows(limits []nativeusage.Limit) []llmtypes.AccountUsageWindow {
+	var usage llmtypes.AccountUsage
+	for _, limit := range limits {
+		name := limit.Name
+		if limit.WindowMinutes > 0 {
+			name = fmt.Sprintf("window_%dm", limit.WindowMinutes)
+		}
+		label := canonicalEventLimitLabel(name)
+		if label == "" {
+			continue
+		}
+		percent := limit.UsedPercent
+		var reset time.Time
+		if limit.ResetsAt > 0 {
+			reset = time.Unix(limit.ResetsAt, 0).UTC()
+		}
+		usage.AddWindow(label, &percent, reset)
+	}
+	return usage.Windows
+}
+
 func (a *nativeCostAccountant) read() (nativeusage.Snapshot, nativeusage.ReadStats, error) {
 	if err := a.bind(); err != nil {
 		return nativeusage.Snapshot{}, nativeusage.ReadStats{}, err
@@ -301,7 +334,13 @@ func (a *nativeCostAccountant) read() (nativeusage.Snapshot, nativeusage.ReadSta
 	defer cancel()
 	s, stats, err := a.reader.Read(ctx, a.state.Provider, a.state.NativeID, a.state.Path)
 	if err == nil {
+		prevLimits := a.usage.Limits
 		a.usage = s.Private
+		if a.state.Active && len(s.Private.Limits) > 0 && a.state.Current.AccountID != "" && !nativeLimitsEqual(prevLimits, s.Private.Limits) {
+			if windows := nativeLimitsToAccountUsageWindows(s.Private.Limits); len(windows) > 0 {
+				subscriptionLimits.put(a.state.Provider, a.state.Current.AccountID, "event", time.Now(), windows)
+			}
+		}
 	}
 	return s, stats, err
 }

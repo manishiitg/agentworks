@@ -53,7 +53,8 @@ export function ChatContextSection({ sessionId, busy = false, enabled = true }: 
 }
 
 function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; busy: boolean; enabled: boolean }) {
-  const view = useChatContextView(sessionId, busy, enabled)
+  const streaming = useChatStore(state => Boolean(state.activeTabId && state.chatTabs[state.activeTabId]?.sessionId === sessionId && state.chatTabs[state.activeTabId]?.isStreaming))
+  const view = useChatContextView(sessionId, busy || streaming, enabled)
   const activeMeta = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.metadata : undefined))
   const { projectId, sshMachine } = useChatMachinePlace(activeMeta)
   const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)

@@ -26,10 +26,40 @@ type accountLimitCache struct {
 var subscriptionLimits = accountLimitCache{snapshots: map[string]accountLimitSnapshot{}}
 
 func accountLimitKey(provider, account string) string {
+	if canonical := canonicalChatBillingProvider(provider); canonical != "" {
+		provider = canonical
+	}
+	account = strings.TrimSpace(account)
 	if account == "server-default:"+provider {
 		account = "global:" + provider
 	}
-	return provider + "|" + strings.TrimSpace(account)
+	return provider + "|" + account
+}
+
+func accountLimitWindowMergeKey(label string) string {
+	if name := chatProbeWindowName(label); name != "" {
+		return name
+	}
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+func mergeEventAccountLimitWindows(incoming, previous []llmtypes.AccountUsageWindow) []llmtypes.AccountUsageWindow {
+	if len(previous) == 0 {
+		return incoming
+	}
+	seen := make(map[string]bool, len(incoming))
+	merged := append([]llmtypes.AccountUsageWindow(nil), incoming...)
+	for _, w := range incoming {
+		seen[accountLimitWindowMergeKey(w.Label)] = true
+	}
+	for _, w := range previous {
+		k := accountLimitWindowMergeKey(w.Label)
+		if !seen[k] {
+			seen[k] = true
+			merged = append(merged, w)
+		}
+	}
+	return merged
 }
 
 func cloneAccountLimitSnapshot(s accountLimitSnapshot) accountLimitSnapshot {
@@ -53,6 +83,10 @@ func (c *accountLimitCache) get(provider, account string) (accountLimitSnapshot,
 // A slow probe started before a live event must not overwrite the event when
 // its request finally returns. Observed timestamps are server-owned, not CLI text.
 func (c *accountLimitCache) put(provider, account, source string, observed time.Time, windows []llmtypes.AccountUsageWindow) bool {
+	if canonical := canonicalChatBillingProvider(provider); canonical != "" {
+		provider = canonical
+	}
+	account = strings.TrimSpace(account)
 	if provider == "" || account == "" || observed.IsZero() || (source != "probe" && source != "event") {
 		return false
 	}
@@ -65,13 +99,20 @@ func (c *accountLimitCache) put(provider, account, source string, observed time.
 		percent := window.UsedPercent
 		usage.AddWindow(window.Label, &percent, reset)
 	}
-	s := cloneAccountLimitSnapshot(accountLimitSnapshot{Windows: usage.Windows, CheckedAt: observed, Source: source})
 	c.Lock()
 	key := accountLimitKey(provider, account)
-	if previous, ok := c.snapshots[key]; ok && !observed.After(previous.CheckedAt) {
+	previous, hasPrevious := c.snapshots[key]
+	if hasPrevious && !observed.After(previous.CheckedAt) {
 		c.Unlock()
 		return false
 	}
+	mergedWindows := usage.Windows
+	if source == "event" && hasPrevious {
+		// Live status_line events carry headline windows only (5h / 7d); keep
+		// probe-supplied model-scoped or split windows (e.g. Weekly · Opus) intact.
+		mergedWindows = mergeEventAccountLimitWindows(usage.Windows, previous.Windows)
+	}
+	s := cloneAccountLimitSnapshot(accountLimitSnapshot{Windows: mergedWindows, CheckedAt: observed, Source: source})
 	if c.snapshots == nil {
 		c.snapshots = map[string]accountLimitSnapshot{}
 	}

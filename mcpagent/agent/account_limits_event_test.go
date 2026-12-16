@@ -27,3 +27,33 @@ func TestStatusLineKeepsGenerationAccountIdentity(t *testing.T) {
 	}
 	t.Fatal("status event missing")
 }
+
+func TestStartStreamingStampsDefaultGlobalAccount(t *testing.T) {
+	a := &Agent{
+		sessionID:       "chat",
+		provider:        "claude-code",
+		enableStreaming: true,
+	}
+	var opts []llmtypes.CallOption
+	sm := a.startStreaming(context.Background(), 0, 1, &opts)
+	if sm == nil {
+		t.Fatal("expected streamingManager")
+	}
+	close(sm.streamChan)
+	<-sm.streamingDone
+	if sm.accountConnectionID != "global:claude-code" {
+		t.Fatalf("default accountConnectionID = %q, want global:claude-code", sm.accountConnectionID)
+	}
+
+	a.llmConfig = AgentLLMConfiguration{Primary: LLMModel{ConnectionID: "personal-acct-1"}}
+	opts = nil
+	sm2 := a.startStreaming(context.Background(), 0, 2, &opts)
+	if sm2 == nil {
+		t.Fatal("expected streamingManager")
+	}
+	close(sm2.streamChan)
+	<-sm2.streamingDone
+	if sm2.accountConnectionID != "personal-acct-1" {
+		t.Fatalf("explicit accountConnectionID = %q, want personal-acct-1", sm2.accountConnectionID)
+	}
+}
