@@ -106,7 +106,6 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 	canMove := len(ids) > 0 && IsLocalMode() && api.appMoveAllowed(r.Context(), projectID)
 	saved := map[string]appLinks{}
 	unlinked := map[string]string{}
-	taken := map[string]bool{}
 	for _, id := range ids {
 		links, file, e := readAppLinks(projectID, id)
 		if e != nil {
@@ -117,14 +116,13 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 		if !appLinksSaved(file) {
 			unlinked[id] = file
 		}
-		for _, wf := range links.Workflows {
-			taken[wf] = true
-		}
 	}
-	// Apps never linked get their links worked out once and saved (#8041), so the menu groups them by itself.
-	for id, links := range api.autoLinkApps(r.Context(), claims, projectID, root, unlinked, taken) {
-		saved[id] = links
+	// Links are worked out where things change (an app, workflow or agent saved), never on this read (#8041). Apps never
+	// linked before this server started get one queued run for the project.
+	if _, started := appAutoLinkStarted.Load(canonicalCrewWorkspaceRoot(root)); len(unlinked) > 0 && !started {
+		queueAppAutoLink(root, "first_read")
 	}
+	logOnChange("app_uses_unlinked:"+projectID, "[SIDEBAR] event=app_uses_read project=%s apps=%d unlinked=%d matched_on_read=0", projectID, len(ids), len(unlinked))
 	schedules := api.appSchedules(r, claims, projectID, root, saved)
 	for _, id := range ids {
 		links, ok := saved[id]

@@ -204,5 +204,6 @@ func saveCrewScriptDefinition(ctx context.Context, binding *crewExecutableBindin
 		return err
 	}
 	invalidateWorkflowManifestIndex()
+	queueAppAutoLink(binding.CrewRoot, "workflow_saved") // a renamed workflow joins the app its name matches (#8041)
 	return nil
 }
