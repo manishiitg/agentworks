@@ -124,6 +124,7 @@ export async function runNewMemberOnboarding({
     ;[carasApp, carasPage] = await launch('caras-app', carasData, { HOME: home })
     await carasPage.getByLabel('Server address').fill(company.server)
     await approveIn(carasApp, caraBrowser, () => carasPage.getByRole('button', { name: 'Sign in with browser' }).click(), true)
+    await caraBrowser.goto(company.server) // approveIn leaves caraBrowser on the temporary loopback callback origin
     await carasPage.getByText('Server connected', { exact: true }).waitFor()
     await carasPage.getByRole('button', { name: 'Continue to Home' }).click()
     const carasLocalApi = requester(() => carasPage)
