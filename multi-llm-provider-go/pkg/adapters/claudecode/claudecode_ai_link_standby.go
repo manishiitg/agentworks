@@ -42,8 +42,8 @@ func StartClaudeAILinkStandby(owner, statePath, cwd, title, configDir string) er
 	}
 	// cwd is passed only as data: a chat's workspace path can be logical ("Crew/<project>"), and the standby never
 	// runs Claude, so it keeps the server's own folder.
-	if configDir = strings.TrimSpace(configDir); configDir != "" {
-		cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+configDir)
+	if env := claudeAILinkStandbyEnv(os.Environ(), configDir); env != nil {
+		cmd.Env = env
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -146,4 +146,23 @@ func claudeAILinkStandbyConnected(owner string) bool {
 	standby.mu.Lock()
 	defer standby.mu.Unlock()
 	return standby.connected
+}
+
+// claudeAILinkStandbyEnv returns the child environment for a standby link on a saved Claude account, stripping the
+// host's ambient Claude credentials (such as a server's CLAUDE_CODE_OAUTH_TOKEN) so they never override or block the
+// chat's own login. Returns nil when configDir is empty (use the host's default environment).
+func claudeAILinkStandbyEnv(base []string, configDir string) []string {
+	configDir = strings.TrimSpace(configDir)
+	if configDir == "" {
+		return nil
+	}
+	stripped := stripClaudeAmbientAuthEnv(base)
+	out := make([]string, 0, len(stripped)+1)
+	for _, entry := range stripped {
+		if key, _, _ := strings.Cut(entry, "="); key == "CLAUDE_CONFIG_DIR" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "CLAUDE_CONFIG_DIR="+configDir)
 }

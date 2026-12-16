@@ -9,8 +9,8 @@ const sdks = [
   { provider: 'claude-code', label: 'Claude', package: '@anthropic-ai/claude-agent-sdk', version: '0.3.348', entry: 'sdk.mjs', exported: 'query', variable: 'CLAUDE_AGENT_SDK_PATH' },
   { provider: 'cursor-cli', label: 'Cursor', package: '@cursor/sdk', version: '1.6.0', entry: 'dist/cjs/index.js', exported: 'Agent', variable: 'CURSOR_SDK_PATH' },
 ];
-// Bun runs the claude.ai link helper beside Claude chats on a Mac (#8241). Optional: without it a chat simply is not
-// linked (reason=no_bun), so a failed Bun install never fails setup.
+// Bun runs the claude.ai link helper beside Claude chats on a Mac or Linux server (#8241). Optional: without it a chat
+// simply is not linked (reason=no_bun), so a failed Bun install never fails setup.
 const bun = { package: 'bun', version: '1.4.5' };
 const probe = `
   const fs = await import('node:fs');
@@ -157,14 +157,14 @@ function main(args) {
       result.ready.push(sdk.label);
       // The SDK can be global, managed or overridden. Bun always belongs to
       // the app prefix; never install beside a third-party SDK.
-      if (sdk.provider === 'claude-code' && process.platform === 'darwin' && !args.includes('--check-only')) {
+      if (sdk.provider === 'claude-code' && (process.platform === 'darwin' || process.platform === 'linux') && !args.includes('--check-only')) {
         try {
           const bunBin = path.join(prefix, 'bin', 'bun');
           const bunReady = () => spawnSync(bunBin, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout?.trim() === bun.version;
-          if (bunReady()) result.bun = 'present';
+          if (!args.includes('--force') && bunReady()) result.bun = 'present';
           else {
             cleanStagingDirs(modules, bun.package);
-            runNpm(['install', '--global', '--prefix', prefix, '--include=optional', '--no-audit', '--no-fund', '--allow-scripts=bun', `${bun.package}@${bun.version}`], 60000);
+            runNpm(['install', '--global', '--prefix', prefix, '--include=optional', '--no-audit', '--no-fund', '--allow-scripts=bun', `${bun.package}@${bun.version}`], 180000);
             result.bun = bunReady() ? 'installed' : 'failed';
           }
         } catch { result.bun = 'failed'; } // Only the optional link needs Bun.

@@ -11,8 +11,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent
-# The pinned Cursor SDK, read from the installer's own list so a version bump needs no test edit.
-CURSOR_SDK = re.search(r"package: '@cursor/sdk', version: '([^']+)'", (ROOT/'../../agent_go/internal/codingsdks/coding-sdks.cjs').read_text()).group(1)
+# The pinned Cursor SDK and Bun runtime, read from the installer's own list so a version bump needs no test edit.
+CODING_SDKS_SOURCE = (ROOT/'../../agent_go/internal/codingsdks/coding-sdks.cjs').read_text()
+CURSOR_SDK = re.search(r"package: '@cursor/sdk', version: '([^']+)'", CODING_SDKS_SOURCE).group(1)
+BUN_VERSION = re.search(r"package: 'bun', version: '([^']+)'", CODING_SDKS_SOURCE).group(1)
 
 
 class CodingCLIInstallTest(unittest.TestCase):
@@ -58,6 +60,9 @@ for package,(entry,source) in sdks.items():
  (target/entry).parent.mkdir(parents=True,exist_ok=True)
  (target/entry).write_text(source)
  (target/'package.json').write_text('{"version":"'+version+'"}')
+bun_req=next((a for a in args if a.startswith('bun@')),None)
+if bun_req:
+ p=prefix/'bin'/'bun';p.write_text('#!/bin/sh\\necho '+bun_req[4:]+'\\n');p.chmod(0o755)
 ''')
         self.tool('curl', '''#!/usr/bin/env python3
 import os,pathlib,sys
@@ -91,8 +96,9 @@ sys.exit(0 if hashlib.sha512(pathlib.Path(path).read_bytes()).hexdigest()==expec
         for name in ('claude', 'codex', 'cursor-agent', 'pi', 'muse', 'agy'):
             self.assertTrue((self.prefix/'bin'/name).is_file(), name)
         calls = (self.root/'npm-calls').read_text().splitlines()
-        for package in ('@anthropic-ai/claude-code@latest', '@openai/codex@latest', '@earendil-works/pi-coding-agent@latest', 'agent-browser@latest', '@anthropic-ai/claude-agent-sdk@0.3.348', f'@cursor/sdk@{CURSOR_SDK}'):
+        for package in ('@anthropic-ai/claude-code@latest', '@openai/codex@latest', '@earendil-works/pi-coding-agent@latest', 'agent-browser@latest', '@anthropic-ai/claude-agent-sdk@0.3.348', f'@cursor/sdk@{CURSOR_SDK}', f'bun@{BUN_VERSION}'):
             self.assertEqual(sum(package in call for call in calls), 1)
+        self.assertTrue((self.prefix/'bin/bun').is_file())
         self.assertEqual((self.root/'curl-calls').read_text().count('https://cursor.com/install'), 1)
         self.assertFalse((self.home/'.gemini/antigravity-cli/settings.json').exists())
         receipt = self.prefix/'.coding-cli-state/claude.json'
