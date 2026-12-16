@@ -18,6 +18,7 @@ import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
 import { MoveToTeam } from './MoveToTeam'
+import { useAppMoveRequest } from '../../products/work/appOnlineMove'
 import { ContinueDestinationDialog } from './ContinueDestinationDialog'
 import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
@@ -105,7 +106,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   const activeTabId = useChatStore(state => state.activeTabId)
   const canonicalSessionId = useChatStore(state => state.chatTabs[canonicalTabId]?.sessionId)
   const [move, setMove] = useState<{ project: string; chat: string; connection?: string } | null>(null)
-  const [destination, setDestination] = useState<{ tabId: string; project: string; chatKey: string } | null>(null)
+  const [destination, setDestination] = useState<{ tabId: string; project: string; chatKey: string; app?: { id: string; title: string } } | null>(null)
   const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string; sourceProjectId: string; connection?: string } | null>(null)
   const [newTabName, setNewTabName] = useState<string | null>(null)
   const [addMode, setAddMode] = useState<'new' | 'fork' | null>(null)
@@ -301,6 +302,18 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
   const sharesWithTeam = hasTeamPanel(team)
   // This Mac's own project: paired with its Team (localProject) or the Mac app's Crew before pairing (unbound).
   const macProject = teamState.target?.localProject || (teamState.unbound ? placeProject : undefined)
+  // An app's Online 24/7 (#8041): once its agent's chat is open here, show the same destination picker with the app.
+  const appMove = useAppMoveRequest(state => state.request)
+  const appMoveTab = useChatStore(state => {
+    if (!appMove || appMove.project !== macProject) return undefined
+    const tab = Object.values(state.chatTabs).find(item => item.metadata?.agentProfileConversationKey === appMove.chatKey)
+    return tab?.tabId ?? (appMove.chatKey === macProject && state.chatTabs[canonicalTabId] ? canonicalTabId : undefined)
+  })
+  useEffect(() => {
+    if (!appMove || !appMoveTab) return
+    useAppMoveRequest.getState().clear()
+    setDestination({ tabId: appMoveTab, project: appMove.project, chatKey: appMove.chatKey, app: appMove.app })
+  }, [appMove, appMoveTab])
   const crewOwner = team && !team.can_switch && !team.team.change_on_mac ? team.people.find(person => person.note === 'owner')?.name : undefined
   const placeWord = crewOwner
     ? place === 'mac' ? `On ${crewOwner}'s Mac` : place === 'mac_off' ? `${crewOwner}'s Mac is off` : ''

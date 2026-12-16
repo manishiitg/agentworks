@@ -36,6 +36,8 @@ Use the item’s host, not the screen you opened it on. Manage online access in 
 
 **Connect an app to what it uses** ("connect everything to this app", "show its workflows with it"): `dashboard action=link_app` (native `link_dashboard_app`) with names or IDs to add (workflows, linked_agents, timers, tables) or `unlink`; other links stay, a workflow's schedules come with it, and the left menu shows them as the app's group. Call it with only `dashboard_id` to see what is linked and what can be.
 
+**Move an app online** ("take this app online", "run it 24/7"): the app moves with its agent, like an agent does. The person picks Answers from › Online 24/7 in the app's ⋯ menu; that sends its agent (or the project's main agent) the Continue online request with the app. The plan then lists the app: say in the handoff note what it shows, which workflows fill it and how often, and anything else it needs. After the handoff, move the app into the same online project with `publish_online` below (the follow-up gives the project and the new agent), then tell the online agent so it runs the workflows once and checks the page.
+
 For live apps use `dashboard action=publish_online` (native `publish_dashboard_online`). Skip this for an app already online unless asked to update it.
 
 1. **What travels.** For the exact `dashboard_id`, inspect `mode=links`. A standalone app needs no dependencies. To change associations, use `action=link_app` (above); `required_functions` (existing online names) still go through `mode=save_links` with the revision and complete arrays. Saving links sends nothing.

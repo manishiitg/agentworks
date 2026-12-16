@@ -11,8 +11,10 @@ type Place = {
 const isPersonal = (row: Place) => row.kind === 'server' && row.space === 'mine'
 const route = '/continue-online/destinations'
 
-export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
+export function ContinueDestinationDialog({ project, chatKey, tabId, app, close }: {
   project: string; chatKey: string; tabId: string; close: () => void
+  /** Started from an app's Online 24/7 (#8041): this agent moves online and then moves the app into the same project. */
+  app?: { id: string; title: string }
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [places, setPlaces] = useState<Place[]>()
@@ -54,12 +56,13 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
     setBusy(true)
     setError('')
     try {
-      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place }, false, signal)
+      const { ref } = await teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chatKey, place, ...(app ? { app: app.id } : {}) }, false, signal)
       if (signal?.aborted || !dialog.current?.open) return
       const task = place.kind === 'ssh'
         ? 'Continue this chat on the selected dev box. Use server_project_files action=continue_online_plan, review proposed files, setup and branches, then call continue_online_propose once with a handoff_note and any needed changes. Keep the dev box AI account. Only the review card can transfer selected setup. Never put credentials in messages or files. Tell me what to review, including optional schedules.'
         : CONTINUE_ONLINE_ASK
-      const prompt = task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
+      const carry = app ? `Move this agent online and take the app "${app.title}" with it: the plan lists the app; say in the handoff note what it needs, and after the handoff move the app into the same project as the follow-up says. ` : ''
+      const prompt = carry + task + ' Pass server="' + ref + '" on every continuation call. If the selection fails, stop and tell me. Never substitute another destination.'
       if (sendToTab(tabId, prompt)) {
         window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
         close()
@@ -75,7 +78,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, close }: {
   return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-foreground/20"
     onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <div className="mb-3 flex items-center gap-2">
-      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : 'Continue online'}</h2>
+      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : app ? `Move ${app.title} online` : 'Continue online'}</h2>
       <button disabled={busy} aria-label="Close" onClick={close}><X size={16} /></button>
     </div>
     {places && places.length > 1 && <div className="max-h-[45vh] overflow-y-auto">

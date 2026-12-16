@@ -33,6 +33,7 @@ type continueSource struct{ user, project, chat string }
 type continuePick struct {
 	place continuePlace
 	ref   string
+	app   string // the app (dashboard ID) that moves with this agent, when the move started from the app (#8041)
 }
 type continuePickKey struct{}
 
@@ -132,12 +133,19 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	var in struct {
 		Key   string        `json:"key"`
 		Place continuePlace `json:"place"`
+		// App: the move started from an app's menu; the agent moves it into the same project after itself (#8041).
+		App string `json:"app"`
 	}
 	selecting := r.Method == http.MethodPost
 	if selecting {
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&in) != nil || in.Key == "" || in.Place.Connection == "" {
 			log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=invalid_choice", project)
 			externalError(w, 400, "invalid_choice", "Choose a destination again.")
+			return
+		}
+		if in.App != "" && !crewAppUseID.MatchString(in.App) {
+			log.Printf("[AGENT_DESTINATION] event=pick_refused project=%s reason=invalid_app", project)
+			externalError(w, 400, "invalid_choice", "Open the app again and choose Online 24/7.")
 			return
 		}
 		if _, _, err := destinationSource(r.Context(), user, project, in.Key); err != nil {
@@ -195,10 +203,10 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 			continue
 		}
 		src := continueSource{user, project, in.Key}
-		pick := &continuePick{row, "pick:" + uuid.NewString()}
+		pick := &continuePick{row, "pick:" + uuid.NewString(), in.App}
 		continuePicks.Store(src, pick)
 		time.AfterFunc(15*time.Minute, func() { continuePicks.CompareAndDelete(src, pick) })
-		log.Printf("[AGENT_DESTINATION] event=picked user=%s project=%s kind=%s connection=%s target=%s", user, project, row.Kind, row.Connection, row.Project)
+		log.Printf("[AGENT_DESTINATION] event=picked user=%s project=%s kind=%s connection=%s target=%s app=%s", user, project, row.Kind, row.Connection, row.Project, in.App)
 		externalJSON(w, map[string]string{"ref": pick.ref})
 		return
 	}
