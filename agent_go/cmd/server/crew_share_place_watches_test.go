@@ -234,12 +234,24 @@ func TestCrewShareActivePlacesEnabledOwnerChatScoped(t *testing.T) {
 // #8529: crewShareWatchHints returns only the first safe Team context hint per slack/github key
 // from local admitted Team records, with zero external requests.
 func TestCrewShareWatchHintsFirstSafeTeamContextOnly(t *testing.T) {
-	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL", "")
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"owner","role":"member","products":["work"]},
+		{"id":"outsider","role":"member","products":["work"]},
 		{"id":"disabled","role":"member","disabled":true,"products":["work"]}
 	]}`)
+	owners := withProjectOwnerRegistry(t)
+	if err := owners.Register(projectOwnerRecord{
+		Product:   crewProfileID,
+		Folder:    "test-team",
+		ProjectID: "team",
+		OwnerID:   "owner",
+		Shared:    true,
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := writeCrewTeamAgentFixture(crewTeam{
 		ProjectID: "team",
