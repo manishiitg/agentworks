@@ -695,11 +695,15 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    setPairEnded(old => (old && old.scope === pairScope
     ? { scope: pairScope, message: old.message, isPrivate: old.isPrivate ?? isPrivate, viewOnly: old.viewOnly ?? identity.pairViewOnly }
     : { scope: pairScope, message, isPrivate, viewOnly: identity.pairViewOnly }))
-  } else if (pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) {
+  } else if (pairEnded && pairEnded.scope === pairScope) {
    const isPrivate = identity ? (!identity.inTeam && !identity.readable) : pairEnded.isPrivate
-   const viewOnly = identity?.pairViewOnly ? true : isPrivate ? false : pairEnded.viewOnly
-   if (isPrivate !== pairEnded.isPrivate || viewOnly !== pairEnded.viewOnly) {
-    setPairEnded({ ...pairEnded, isPrivate, viewOnly })
+   if (isPrivate && pairEnded.viewOnly) {
+    setPairEnded(null)
+   } else if (pairEnded.revoked) {
+    const viewOnly = identity?.pairViewOnly ? true : isPrivate ? false : pairEnded.viewOnly
+    if (isPrivate !== pairEnded.isPrivate || viewOnly !== pairEnded.viewOnly) {
+     setPairEnded({ ...pairEnded, isPrivate, viewOnly })
+    }
    }
   } else if (pairEnded && pairEnded.scope !== pairScope) {
    setPairEnded(null)
