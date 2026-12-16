@@ -47,7 +47,7 @@ import { OPEN_COMPANY_APP_SETUP_EVENT, type CompanyAppSetupRequest } from '../..
 // Memoized so WorkWorkspacePane state transitions (e.g., streaming turnRunning
 // or projectAccess updates) do not re-render the full right-panel context tree
 // when its props and WorkspacePanelVisibilityContext are unchanged (#7901).
-export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false, mainProjectId = projectId, mainWorkspacePath = workspacePath }: {
+export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false, mainProjectId = projectId, mainWorkspacePath = workspacePath, restrictedContext = false }: {
   workspacePath: string
   projectDisplayName?: string
   reviewSessionId?: string
@@ -65,6 +65,8 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
    * Dec); files, connections and the rest follow the chat's own project, which is another one for an online or machine chat. */
   mainProjectId?: string
   mainWorkspacePath?: string
+  /** Setup-locked online project member (crewRoleUser): show the Team panel and published apps without widening project setup/files/activity. */
+  restrictedContext?: boolean
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
@@ -192,7 +194,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const teamItem = accessItems.find(item => item.id === 'mcp:team')
   const remoteItem = accessItems.find(item => item.id === 'mcp:online')
   const artifactsItem = accessItems.find(item => item.id === 'mcp:artifacts')
-  const hiddenSetups: WorkContextHiddenSetup[] = [
+  const hiddenSetups: WorkContextHiddenSetup[] = restrictedContext ? [] : [
     ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: ListChecks, title: 'Autopilot', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
     ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: teamState.view?.team_panel?.company_teams ? 'Add people' : 'Start a Team', onClick: () => open(teamItem) }] : []),
     // Link this Mac to a company server without starting a Team (owner, 8 Dec): opens the Servers page. Only the Mac
@@ -202,7 +204,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
 
   const macElsewhere = data?.mac_elsewhere === true
   // Company apps (#6340, owner's pick A + B): the panel lists the ones that need this person, the plug button counts them.
-  const companyAppsOn = panelVisible && !macElsewhere && byId.has('mcp:connected')
+  const companyAppsOn = !restrictedContext && panelVisible && !macElsewhere && byId.has('mcp:connected')
   const openCompanySetup = (screen: string) => { const item = byId.get(screen); if (item) open(item); else showMenu('integrations') }
   const companyApps = useCompanyApps(workspacePath, companyAppsOn, openCompanySetup)
   // Connect in the chat's Organization notice opens the same setup screen here (Google apps, Slack as me).
@@ -287,7 +289,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
 
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
   const actionsStorageKey = JSON.stringify(['agentworks.actions-panel', server || 'local', user?.id || 'pending', workspacePath])
-  const changes = reviewSessionId && allowed('files') ? <ChatChangesRow
+  const changes = !restrictedContext && reviewSessionId && allowed('files') ? <ChatChangesRow
     key={`${scope}:${reviewSessionId}`}
     workspacePath={workspacePath}
     projectDisplayName={projectDisplayName}
@@ -382,8 +384,8 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
   const artifactsHint = artifactsCount > 0 ? `Artifacts · ${artifactsCount}` : 'Artifacts · None yet'
 
-  const canShowConnections = (!macElsewhere && (byId.has('browser') || byId.has('mcp:connected') || admittedApps.length > 0 || integrations.length > 0 || hiddenSetups.length > 0)) || moreItems.length > 0
-  const canShowAutomations = !macElsewhere && (byId.has('workflow') || byId.has('schedules'))
+  const canShowConnections = !restrictedContext && ((!macElsewhere && (byId.has('browser') || byId.has('mcp:connected') || admittedApps.length > 0 || integrations.length > 0 || hiddenSetups.length > 0)) || moreItems.length > 0)
+  const canShowAutomations = !restrictedContext && !macElsewhere && (byId.has('workflow') || byId.has('schedules'))
   const toolStripItems: WorkContextToolItem[] = [
     ...(canShowConnections ? [{
       id: 'connections' as const,
@@ -422,7 +424,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const toolStripAttention = theirs && remoteItem && rcOffline ? 'Shared project · Mac offline' : undefined
 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
-  const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
+  const showAccessFooter = teamActive || (!restrictedContext && teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team')))
 
   const teamMenu = showAccessFooter && <WorkContextAccessFooter
       projectId={mainProjectId}
@@ -446,15 +448,15 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     hideFooter
-    endContent={((!macElsewhere && reviewSessionId) || sshMachine) ? <>
+    endContent={!restrictedContext && ((!macElsewhere && reviewSessionId) || sshMachine) ? <>
       {!macElsewhere && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
       {sshMachine && <MachineStateSection key={sshMachine.id} connectionId={sshMachine.id} machineName={sshMachine.name} enabled={panelVisible} />}
     </> : undefined}
-    toolsContent={<>
+    toolsContent={!restrictedContext ? <>
       {sshMachine ? <WorkContextBrowser detail="None on this machine" note="This agent has no browser. Your computer’s browser is not used." />
         : !onThisMac && !macElsewhere && browserRow && <WorkContextBrowser detail={browser.label} note={section('browser')?.detail} hint={browser.name} onClick={byId.has('browser') ? () => openID('browser') : undefined} />}
       <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />
-    </>}
+    </> : undefined}
     footerContent={!teamActive && teamMenu}
   >
     {teamActive && teamMenu && <div className="mb-2 border-b border-border pb-2">{teamMenu}</div>}
@@ -465,10 +467,10 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
     </div> : <>
       {changes}
       {/* Autopilot sits right under Git (owner, 21 Nov, #3476; always Autopilot, 12 Dec, #7269). */}
-      <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} projectId={projectId} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'autopilot')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Autopilot hidden. Set it up any time from Connections.', 'info') }}/>
+      {!restrictedContext && <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} projectId={projectId} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'autopilot')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Autopilot hidden. Set it up any time from Connections.', 'info') }}/>}
       {companyAppsOn && <CompanyAppsPanelRow companyApps={companyApps} onOpenConnections={() => showMenu('integrations')} onHidden={() => addToast('Organization hidden here. Its services stay in Connections.', 'info')} openKey={getAccountScopedStorageKey('agentworks.company-apps-panel-open', user?.id ?? null)}/>}
       {/* Run mode keeps its dashboard menu; builder mode uses the Artifacts icon in WorkContextToolsStrip (#5754). */}
-      {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => {
+      {byId.has('dashboard') && accessItems.length === 0 && (!restrictedContext || documents.length > 0) && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={restrictedContext ? undefined : dashboardChatTarget} onSelect={path => {
         // A motion page always opens full width, like from the left menu (owner, 9 Dec).
         const motion = documents.find(document => document.path === path && document.motion)
         if (motion && projectId) { useProjectDashboardPage.getState().open({ projectId, workspace: workspacePath, path, title: motion.title, connection: remoteConnId }); return }

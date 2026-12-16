@@ -98,7 +98,7 @@ import { openChatContextPanelEvent } from '../../components/workspace/ChatContex
 import { localFileError } from './codeLocalFiles'
 import { useProductCreateRequest } from '../../hooks/useProductCreateRequest'
 import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
-import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
+import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isFirstChatPending, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
 import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../../utils/agentProfileCapabilities'
 import { WorkProjectConfigEventWatcher } from './WorkProjectConfigEventWatcher'
@@ -165,6 +165,10 @@ const WORKSPACE_VIEW_IDS = new Set<WorkWorkspaceView>(Object.values(WORK_UI_PRES
 // its dashboard. No Files, Memory, Terminal or setup: those belong to the Crew's owner. With no dashboard the
 // right pane stays closed and only the chat shows.
 export const SHARED_CREW_WORKSPACE_PANELS: Set<string> = new Set(['dashboard'])
+
+// Invited Team member (crewRoleUser) on an online server project (#8602): keeps setup/files/shell/connections locked,
+// while still seeing the Team right panel (context) and published dashboards when present.
+export const PROJECT_USER_WORKSPACE_PANELS: Set<string> = new Set(['context', 'dashboard'])
 
 export function normalizeWorkWorkspaceView(saved: unknown): WorkWorkspaceView | null {
   if (saved === 'history') return 'schedules'
@@ -1573,8 +1577,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [projectRequest, clearProjectRequest])
   const [importAvailability, setImportAvailability] = useState<{ projectId: string; chats: boolean; otherChats?: boolean; mcp: boolean; folder?: string } | null>(null)
   const { tabId, canonicalTabId, projectReady, error: chatError } = useWorkChatTab(product, selected)
-  // A project with no chat yet shows only its first-message page; the side panel comes with the first chat.
-  const firstChatPending = !!selected && projectReady && !tabId && !isWorkSessionRun(selected)
   // An empty project shows its welcome page; a starter there opens Create agent and its request waits for the new chat's message box.
   const welcome = useProjectWelcome(product.profileId === 'work' && !tabId ? selected?.id : undefined)
   const pendingStart = useRef('')
@@ -2088,6 +2090,15 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     return () => { unregister(); pending?.abort(); window.removeEventListener(OPEN_PROJECT_FILE_EVENT, open) }
   }, [fileSearchAllowed, filesFolder, currentCrewPath, currentCrewConnection, activeSessionId, selectWorkspaceView, setPanelOpen])
   const isShared = isWorkSessionRun(selected)
+  const firstChatPending = isFirstChatPending({
+    hasSelected: !!selected,
+    projectReady,
+    hasTab: !!tabId,
+    hasTerminalConversation: !!terminalConversation,
+    isSharedProject: Boolean(selected?.shared),
+    isRunOnly: isShared,
+    isProjectUser: projectUser,
+  })
   // A Team member's own agents work in one place; in the other the Crew is one plain screen (owner, 5 Nov).
   const worksElsewhere = useCrewWorksElsewhere(product.profileId === 'work' ? selected?.id || '' : '', tabId).elsewhere
   const teamHubActive = Boolean(selected) && !isShared && workspaceView === 'mcp' && accessPageOpen
@@ -2125,7 +2136,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const chatOnlyLine = useCrewChatOnlyLine(product.profileId === 'work' && (chatOnly || projectUser) ? selected?.id : undefined)
   const { private: chatPrivateLine } = useChatShareLines(tabId)
   const sharedPanels = SHARED_CREW_WORKSPACE_PANELS
-  const workspacePanels = useMemo(() => isShared || projectUser ? sharedPanels : enabledWorkspacePanels, [enabledWorkspacePanels, isShared, projectUser, sharedPanels])
+  const workspacePanels = useMemo(() => isShared ? sharedPanels : projectUser ? PROJECT_USER_WORKSPACE_PANELS : enabledWorkspacePanels, [enabledWorkspacePanels, isShared, projectUser, sharedPanels])
   useEffect(() => {
     const open = (event: Event) => {
       const session = (event as CustomEvent<{ sessionId: string }>).detail?.sessionId
@@ -2151,6 +2162,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     const panel = WORK_UI_PRESENTATION_VIEWS[view as WorkUIPresentationView]
     if (!isWorkWorkspaceViewEnabled(panel, workspacePanels)) return
     if (isWorkSessionRun(selected) && !sharedPanels.has(panel)) return
+    if (projectUser && !PROJECT_USER_WORKSPACE_PANELS.has(panel)) return
     if (panel === 'schedules') {
       const automationTarget = target === 'webhooks' ? 'triggers' : target || 'schedules'
       setWorkspaceViewTarget('workshop', automationTarget)
@@ -2161,18 +2173,19 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     }
     setPanelOpen(true)
     selectWorkspaceView(panel)
-  }, [selected?.shared, selectWorkspaceView, sharedPanels, showShell, workspacePanels])
+  }, [projectUser, selected?.shared, selectWorkspaceView, sharedPanels, showShell, workspacePanels])
   useEffect(() => {
     if (product.profileId === 'work' && pendingWorkflowRun?.crewId === selected?.id) openWorkPresentationView('workflow')
   }, [pendingWorkflowRun, selected?.id, product.profileId, openWorkPresentationView])
   useEffect(() => listenForProjectIntegrationNavigation(() => {
+    if (projectUser) return
     setPanelOpen(true)
     selectWorkspaceView('mcp')
-  }), [selectWorkspaceView])
+  }), [projectUser, selectWorkspaceView])
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
-      if (detail?.projectId !== selected?.id || isShared) return
+      if (detail?.projectId !== selected?.id || isShared || projectUser) return
       // A server project opened in the Mac app keeps its folders on this Mac in Integrations (owner, 27 Nov).
       if (isLocalDeployment() && remoteProjectConnection(selected?.id) && isWorkWorkspaceViewEnabled('mcp', workspacePanels)) {
         setPanelOpen(true)
@@ -2465,10 +2478,14 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [selected?.id, workspaceView])
 
   useEffect(() => {
-    if (isWorkSessionRun(selected) || projectUser) {
-      // Identity is always "enabled", so shared Crews (and a project's Users) need their own
+    if (isWorkSessionRun(selected)) {
+      // Identity is always "enabled", so shared Crews need their own
       // fallback: a stale saved view must land on the inspect surface.
       if (!SHARED_CREW_WORKSPACE_PANELS.has(workspaceView)) selectWorkspaceView('dashboard', false)
+      return
+    }
+    if (projectUser) {
+      if (!PROJECT_USER_WORKSPACE_PANELS.has(workspaceView)) selectWorkspaceView('context', false)
       return
     }
     // Keep a route-supplied view only while it is enabled for this product
@@ -2792,7 +2809,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     own: false,
                   }
                 : undefined
-            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
+            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly && !projectUser ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
                 {terminalConversation?.kind === 'project' ? <ProjectAgentChat
@@ -2927,7 +2944,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : handleMobilePaneChange}
               onOpenChat={handleOpenChat} onOpenWorkspace={handleOpenWorkspace}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader status={projectStatus} selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
-              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
+              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} projectUser={projectUser} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': paneProject?.workspacePath ?? selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
               chat={mobileCompanionSurface ? (
@@ -2964,7 +2981,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     ) : (
                       <div className="grid h-full place-items-center text-sm text-muted-foreground"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Opening {activeOnlineProject.name}…</span></div>
                     )
-                  ) : panelProject && (projectReady || tabId || isWorkSessionRun(panelProject)) ? (
+                  ) : panelProject && (projectReady || tabId || !!terminalConversation || isWorkSessionRun(panelProject)) ? (
                     <><span hidden data-ui-view-mounted /><WorkWorkspacePane
                         key={`${panelProject.id}:${workspaceViewRefresh}`}
                         workspacePath={panelProject.workspacePath}
@@ -2980,6 +2997,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         onAccessPageChange={setAccessPageOpen}
                         enabledPanels={workspacePanels}
                         shared={panelProject.id === selected.id ? sharedWorkspaceOwner : (panelProject.shared && !panelProject.shared.canBuild ? { ownerId: panelProject.shared.ownerId, ownerUsername: panelProject.shared.ownerUsername } : undefined)}
+                        projectUser={projectUser}
                         showShell={showShell}
                         hideMacOnly={Boolean(activeOnlineProject) && !mainProjectPage}
                         mainProjectId={selected.id}

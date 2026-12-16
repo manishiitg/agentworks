@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CONTEXT_PANE_COLUMN, SIDE_PANE_COLUMN } from '../../components/workflow/workspaceLayoutResolver'
-import { clampCodeSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
+import { clampCodeSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isFirstChatPending, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
+import { workWorkspacePanels } from './workWorkspacePanels'
 
 describe('resolveWorkSurfaceLayout', () => {
   it('uses wide split for Dashboard, Workflow, and Code pane views (files, shell) and compact side pane for the rest', () => {
@@ -60,5 +61,21 @@ describe('resolveWorkSurfaceLayout', () => {
     expect(DEFAULT_TEAM_HUB_SPLIT_RATIO).toBe(0.4)
     const split = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: DEFAULT_TEAM_HUB_SPLIT_RATIO, compactSidePane: false })
     expect((split.gridStyle as Record<string, string>)['--work-split-columns']).toBe('minmax(240px, 0.4fr) minmax(240px, 0.6fr)')
+  })
+
+  it('keeps the right panel available for invited Team members with zero own agents while hiding it on brand-new solo projects (#8602)', () => {
+    const base = { hasSelected: true, projectReady: true, hasTab: false, hasTerminalConversation: false, isSharedProject: false, isRunOnly: false, isProjectUser: false }
+    expect(isFirstChatPending(base)).toBe(true)
+    expect(isFirstChatPending({ ...base, isSharedProject: true })).toBe(false)
+    expect(isFirstChatPending({ ...base, isProjectUser: true })).toBe(false)
+    expect(isFirstChatPending({ ...base, hasTerminalConversation: true })).toBe(false)
+    expect(isFirstChatPending({ ...base, hasTab: true })).toBe(false)
+  })
+
+  it('restricts projectUser panels to dashboard without exposing setup, files, automations or shell (#8602)', () => {
+    const restricted = workWorkspacePanels({ profileId: 'work', readOnly: false, projectUser: true, showShell: true, enabledPanels: new Set(['context', 'dashboard']) })
+    expect(restricted.views.map(item => item.id)).toEqual(['dashboard'])
+    expect(restricted.ops).toEqual([])
+    expect(restricted.setup).toEqual([])
   })
 })

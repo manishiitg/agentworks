@@ -53,6 +53,7 @@ vi.mock('./teamApi', () => ({ useTeamTab: () => f.team }))
 vi.mock('./useTeamSetupsList', () => ({ useTeamSetupsList: () => ({ data: undefined }) }))
 vi.mock('./ActivitySection', () => ({ CrewActivitySection: () => null }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => null }))
+vi.mock('./TeamTab', () => ({ TeamTab: () => <div data-testid="mock-team-tab">Team roster</div> }))
 vi.mock('../../components/workspace/ChatContextSection', () => ({ ChatContextSection: () => null }))
 vi.mock('../../components/workspace/ChatChangesRow', () => ({
   ChatChangesRow: ({ storageKey }: { storageKey: string }) => {
@@ -236,4 +237,36 @@ it('puts only available setup rows below company connections (#7518)', async () 
   expect(open).toHaveBeenCalledWith(items[0])
   await act(async () => root.render(menu(items.filter(item => item.label === 'connected'))))
   expect(host.textContent).not.toContain('Project setup')
+})
+
+it('renders the online Team panel for a restricted projectUser without exposing project setup, git, connections or activity (#8602)', async () => {
+  f.team = {
+    view: {
+      panel_kind: 'online_team',
+      team: { on: false, name: 'Online team' },
+      people: [{ user_id: 'owner', name: 'Owner' }, { user_id: 'member', name: 'Member', you: true }],
+      team_panel: { header: 'Online team', online: 1, company_teams: true },
+    },
+  }
+  f.panelData = {
+    sections: [
+      { id: 'connections', rows: [{ id: 'm1', label: 'Secret MCP', destination: 'mcp:connected', connected: true }] },
+      { id: 'changes', title: 'Git', detail: '1 repository', rows: [{ id: 'r1', label: 'repo' }] },
+      { id: 'activity', rows: [{ id: 'a1', label: 'Private autopilot' }] },
+      { id: 'browser', rows: [{ id: 'b1', label: 'Chrome', detail: 'Connected', connected: true }] },
+      { id: 'access', rows: [], access: { place: 'online', role: 'user', view: 'summary', tree: [] } },
+    ],
+    details: {},
+  }
+  await act(async () => root.render(
+    <WorkContextPanel workspacePath="Crew/team-proj" projectId="team-proj" reviewSessionId="s-pair" panels={[]} enabledPanels={new Set(['context', 'dashboard'])} restrictedContext onOpen={f.opened} />,
+  ))
+  expect(host.querySelector('[data-testid="mock-team-tab"]')).toBeTruthy()
+  expect(host.textContent).toContain('Online team')
+  expect(host.querySelector('[data-testid="changes-row"]')).toBeNull()
+  expect(host.querySelector('[data-testid="context-connections"]')).toBeNull()
+  expect(host.querySelector('[data-testid="context-automations"]')).toBeNull()
+  expect(host.querySelector('[data-testid="context-remote"]')).toBeNull()
+  expect(host.textContent).not.toContain('Private autopilot')
+  expect(host.textContent).not.toContain('Secret MCP')
 })
