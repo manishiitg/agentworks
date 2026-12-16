@@ -422,8 +422,9 @@ export const sharing = [
     },
   },
   {
-    // #8510: invite a chosen person directly into View only (no temporary typing grant), read history via chat_invited,
-    // verify no composer and direct/queued pair-send refusal (403 view_only), while agent ask works outside owner chat.
+    // #8510 / #8541: invite a chosen person directly into View only (no temporary typing grant), read history via
+    // chat_invited, verify no composer and direct/queued pair-send refusal (403 view_only), while allowed agent ask
+    // runs on the separate agent_message/inbox path (collapsed card, never a direct paired user bubble).
     name: 'Pairing View only: chosen person reads history and asks via agent without composer or direct send',
     async run(context, place) {
       needsAddress(place)
@@ -449,16 +450,31 @@ export const sharing = [
         return answer && JSON.stringify(answer).includes(inChat(place))
       }).catch(error => { throw new Error(`${error.message}; the server said: ${lastReadError}`) })
       const deniedDirect = `Denied view-only direct send in ${place.id}`
+      const deniedQueued = `Denied view-only queue in ${place.id}`
       await assertViewOnlySendDenied(context, place, 'View-only direct pair-send', { message: deniedDirect })
-      await assertViewOnlySendDenied(context, place, 'View-only queued pair-send', { message: `Denied view-only queue in ${place.id}`, delivery_mode: 'queue' })
+      await assertViewOnlySendDenied(context, place, 'View-only queued pair-send', { message: deniedQueued, delivery_mode: 'queue' })
       const question = `View-only agent question in ${place.id}`
       const { inbox_id: inbox } = await ask(context, place, question)
       assert.ok(inbox, 'View-only agent question got no receipt')
       await until('No reply to View-only teammate\'s agent question', async () => JSON.stringify((await messages(context, { action: 'read', inbox_id: inbox, after: 0, limit: 30 })).messages || []).includes(REPLY), 180_000)
       await openChat(context, place)
-      const ownerMessages = await context.page.getByTestId('chat-messages').filter({ visible: true }).first().innerText()
+      const ownerChat = context.page.getByTestId('chat-messages').filter({ visible: true }).first()
+      // #3469 / #8541: teammate agent asks deliver into the agent's chat as a collapsed agent-message card (never a
+      // direct paired user bubble), while its reply stays in Ben's separate inbox and denied writes never land.
+      await ownerChat.getByTestId('agent-inbox-message').filter({ hasText: question }).first().waitFor({ timeout: 30_000 })
+      const ownerMessages = await ownerChat.innerText()
       assert.ok(!ownerMessages.includes(deniedDirect), 'Denied View-only direct send appeared in owner chat')
-      assert.ok(!ownerMessages.includes(question), 'View-only agent question leaked into owner chat')
+      assert.ok(!ownerMessages.includes(deniedQueued), 'Denied View-only queued send appeared in owner chat')
+      assert.equal(await ownerChat.getByTestId('transcript-user-bubble').filter({ hasText: question }).count(), 0, 'View-only agent question appeared as a direct user bubble in owner chat')
+      const afterEvents = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
+      const afterJSON = JSON.stringify(afterEvents)
+      assert.ok(!afterJSON.includes(deniedDirect), 'Denied View-only direct send appeared in session events')
+      assert.ok(!afterJSON.includes(deniedQueued), 'Denied View-only queued send appeared in session events')
+      const questionEvents = (afterEvents.events || []).filter(event => event.type === 'user_message' && JSON.stringify(event).includes(question))
+      assert.ok(questionEvents.every(event => {
+        const meta = (event.data?.data ?? event.data)?.metadata
+        return meta?.source === 'agent_message' || meta?.system_notice_kind === 'agent_task'
+      }), 'View-only agent question was recorded as a direct user message instead of an agent_message')
     },
   },
   {

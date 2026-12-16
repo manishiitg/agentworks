@@ -181,6 +181,13 @@ func TestAgentMessagesRequireExplicitRepliesAndKeepInboxOwnership(t *testing.T) 
 		if session != chat || !strings.Contains(text, "next step") {
 			t.Error("wake went to wrong chat/task", session)
 		}
+		// #8541: synthetic task wakes must carry system_notice_kind="agent_task" so the transcript renders a collapsed notice, never a direct user bubble.
+		env.api.eventStore.AddEvent(session, testUserMessage("task-wake-echo", text))
+		rows := env.api.eventStore.LastEventsRaw(session, 1)
+		um, _ := rows[0].Data.Data.(*pkgevents.UserMessageEvent)
+		if um == nil || um.Metadata["source"] != "agent_message" || um.Metadata["system_notice_kind"] != "agent_task" {
+			t.Errorf("wake event missing agent_task notice metadata: %#v", um)
+		}
 		wakes++
 		return true
 	}
