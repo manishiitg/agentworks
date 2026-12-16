@@ -82,7 +82,9 @@ vi.mock('../../products/work/teamApi', () => ({
     if (route !== '/project-agents') throw new Error('Unexpected Team request')
     return { agents: {}, mine: [] }
   },
-  useTeamTab: () => null, teamSideChats: async () => [],
+  // The tab state exists before its optional view loads (including linked rows).
+  useTeamTab: () => ({ error: '', retry: vi.fn() } satisfies ReturnType<typeof import('../../products/work/teamApi').useTeamTab>),
+  teamSideChats: async () => [],
   agentSetupForTab: () => null, teamAgentFor: () => undefined, teamAgentForTab: () => null,
   crewDashboardsTab: async () => ({ filter: 'sidebar', workspace: '', items: [] }),
   crewTerminalTarget: (project: string) => Promise.resolve({ project }),
