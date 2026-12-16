@@ -67,6 +67,28 @@ it('lists teammates as rows and keeps helpers out of the agents under a person',
  await click('Review');expect(ask).toHaveBeenCalledWith(agents[1])
 })
 
+// #8487: the roster stays visible, but only chats the server says we can read can supply a catch-up.
+it('hides personal catch-up for empty, private and ask-only rows and after pairing is revoked',async()=>{
+ const catchUp=vi.fn()
+ const people=[{user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false}]
+ const draw=(rows:TeamPanelAgent[])=>act(async()=>root.render(
+  <TeamPanel scope="catch-up" people={people} agents={rows} onAsk={ask} onCatchUp={catchUp}/>
+ ))
+ const button=()=>host.querySelector<HTMLButtonElement>('[aria-label="Catch me up on Colleague"]')
+ await draw([])
+ expect(host.querySelector('[data-id="person-1"]')).not.toBeNull()
+ expect(button()).toBeNull()
+ const askOnly={...agents[1],shared:true,chat_readable:false}
+ await draw([askOnly,{...agents[2],shared:false,can_message:false}])
+ expect(button()).toBeNull()
+ const paired={...agents[2],chat_invited:true,chat_readable:true,shared:false,online:false}
+ await draw([paired])
+ await act(async()=>{button()!.click()})
+ expect(catchUp).toHaveBeenCalledWith(['person-1'])
+ await draw([askOnly])
+ expect(button()).toBeNull()
+})
+
 // #8127: where the server has company Teams on, everyone is a row and a Team-added person carries that Team's tag, and
 // the server's running mark draws a green dot; with the flag off the Team stays one row with its people inside (#8102).
 it('tags people with their Teams where company Teams are on, and keeps Team rows with the flag off',async()=>{
