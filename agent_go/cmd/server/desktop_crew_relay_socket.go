@@ -315,6 +315,16 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 	// A reconnect may follow a brief offline window: force an immediate full Team sync round
 	// to pull missed changes and clear any saved offline error (#5886).
 	crewTeamWakeFor("", true)
+	// A team.changed note sent while this Mac was away is lost, and the Team round above doesn't send chats. A chat the
+	// server pruned (Only me) and that was then shared again stayed off the server until its next turn, so a View only
+	// reader got not_synced (#8541). Each shared chat's copy is checked now, as team.changed does; the server's status
+	// answer still decides which chats it wants.
+	for _, crew := range crews {
+		if local := crewLocalCopyOf(crew.Project); local != "" {
+			log.Printf("[AGENT_OFFLINE_COPY] project=%s local=%s event=reconnect_sync_queued", crew.Project, local)
+			api.queueCrewOfflineAppProject(owner, local)
+		}
+	}
 	var pairsMu sync.Mutex
 	followers := &desktopRelayFollowers{api: api, send: send, active: map[string]*desktopRelayFollower{}}
 	go func() {
