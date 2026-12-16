@@ -36,7 +36,7 @@ func sessionRevoked(id string) bool {
 }
 
 // revokeSession takes effect at once in memory; a failed save only loses it at the next restart.
-func revokeSession(id string) {
+func revokeSession(id string) error {
 	now := time.Now()
 	until := now.Add(sessionLifetime)
 	revokedSessions.Lock()
@@ -46,13 +46,32 @@ func revokeSession(id string) {
 	store, err := openMCPOAuthStore()
 	if err == nil {
 		defer store.Close()
-		if _, err = store.db.Exec(`DELETE FROM revoked_sessions WHERE expires_at<=?`, now.Unix()); err == nil {
-			_, err = store.db.Exec(`INSERT OR REPLACE INTO revoked_sessions (id,expires_at) VALUES (?,?)`, id, until.Unix())
-		}
+		err = store.endSignIn(id, now, until)
 	}
 	if err != nil {
 		log.Printf("[AUTH] Signed-out session not saved, it is refused until the next restart: %v", err)
 	}
+	return err
+}
+
+// Delete the desktop renewal grant permanently. Only the short-lived access
+// tokens need a tombstone, and it must be committed with the deletion.
+func (s *mcpOAuthStore) endSignIn(id string, now, until time.Time) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`DELETE FROM desktop_session_grants WHERE session_id=?`, id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`DELETE FROM revoked_sessions WHERE expires_at<=?`, now.Unix()); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT OR REPLACE INTO revoked_sessions (id,expires_at) VALUES (?,?)`, id, until.Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // loadRevokedSessions fills the list at server start.

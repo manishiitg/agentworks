@@ -83,12 +83,16 @@ type DesktopConnectResponse struct {
 
 type DesktopConnectExchangeResponse struct {
 	AuthResponse
-	ServerName string `json:"server_name,omitempty"`
+	ServerName     string `json:"server_name,omitempty"`
+	DesktopRefresh string `json:"desktop_refresh,omitempty"`
 }
 
 type DesktopConnectExchangeRequest struct {
-	Code     string `json:"code"`
-	Verifier string `json:"verifier"`
+	StaySignedIn   bool   `json:"stay_signed_in,omitempty"`
+	DesktopRefresh string `json:"desktop_refresh,omitempty"`
+	Disconnect     bool   `json:"disconnect,omitempty"`
+	Code           string `json:"code"`
+	Verifier       string `json:"verifier"`
 }
 
 // OAuth state management for CSRF protection
@@ -614,11 +618,16 @@ func (api *StreamingAPI) handleDesktopConnectExchange(w http.ResponseWriter, r *
 	w.Header().Set("Content-Type", "application/json")
 
 	var req DesktopConnectExchangeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
 		http.Error(w, `{"error": "Invalid request body"}`, http.StatusBadRequest)
 		return
 	}
-	if strings.TrimSpace(req.Code) == "" {
+	w.Header().Set("Cache-Control", "no-store")
+	if req.DesktopRefresh != "" {
+		handleDesktopRenewal(w, req)
+		return
+	}
+	if strings.TrimSpace(req.Code) == "" || req.Disconnect {
 		http.Error(w, `{"error": "Code is required"}`, http.StatusBadRequest)
 		return
 	}
@@ -631,7 +640,11 @@ func (api *StreamingAPI) handleDesktopConnectExchange(w http.ResponseWriter, r *
 
 	user := entry.User
 	api.prefillSlackAvatar(user.UserID)
-	token, err := GenerateJWTWithProvider(user.UserID, user.Username, user.Email, user.Provider)
+	if !plainSessionClaims(&user) || user.AccessToken != nil || (user.ID != "" && sessionRevoked(user.ID)) {
+		http.Error(w, "Sign in again", http.StatusUnauthorized)
+		return
+	}
+	token, refresh, err := issueDesktopLogin(&user, req.StaySignedIn)
 	if err != nil {
 		log.Printf("[AUTH] Failed to generate desktop connect token: %v", err)
 		http.Error(w, `{"error": "Failed to generate token"}`, http.StatusInternalServerError)
@@ -639,7 +652,8 @@ func (api *StreamingAPI) handleDesktopConnectExchange(w http.ResponseWriter, r *
 	}
 
 	json.NewEncoder(w).Encode(DesktopConnectExchangeResponse{
-		ServerName: strings.TrimSpace(os.Getenv("AGENTWORKS_APP_NAME")),
+		ServerName:     strings.TrimSpace(os.Getenv("AGENTWORKS_APP_NAME")),
+		DesktopRefresh: refresh,
 		AuthResponse: AuthResponse{
 			Token: token,
 			User: userInfoWithWorkflowPermissions(UserInfo{
@@ -662,7 +676,10 @@ func (api *StreamingAPI) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// Embedded product cookies are stateful and must not survive app logout.
 	revokeServerProductUISessions(token)
 	if user := GetUserFromContext(r.Context()); user != nil && user.AccessToken == nil {
-		revokeSession(sessionRevocationID(user, token))
+		if err := revokeSession(sessionRevocationID(user, token)); err != nil {
+			http.Error(w, "Could not save sign-out. Please retry.", http.StatusServiceUnavailable)
+			return
+		}
 		log.Printf("[AUTH] Signed out user=%s", logUsernameForUserID(user.UserID))
 	}
 	w.Header().Set("Content-Type", "application/json")

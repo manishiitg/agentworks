@@ -1,6 +1,6 @@
 package server
 
-// Desktop connections use ordinary remote website sessions. The local server
+// Desktop connections use renewable server sessions. The local server
 // owns the credentials; Electron proves that the caller is its top-level app.
 import (
 	"bytes"
@@ -99,6 +99,7 @@ type desktopConnection struct {
 	Token    string            `json:"token,omitempty"` // Only in the encrypted file, never in a response.
 	// DeviceToken connects this Mac to the server as the person's computer (desktop_this_mac.go). Encrypted file only.
 	DeviceToken string `json:"device_token,omitempty"`
+	refresh     string // Only serialized through sealedDesktopConnection.
 }
 
 var desktopConnectionsMu sync.Mutex
@@ -108,6 +109,7 @@ var desktopSignIns = struct {
 }{pending: make(map[string]*desktopSignIn)}
 
 type desktopSignIn struct {
+	ReconnectID  string
 	Owner        string
 	Expires      time.Time
 	ConnectionID string
@@ -245,9 +247,14 @@ func readDesktopConnections(owner string) ([]desktopConnection, error) {
 	if err != nil {
 		return nil, err
 	}
-	var records []desktopConnection
-	if err = json.Unmarshal([]byte(plain), &records); err != nil {
+	var sealed []sealedDesktopConnection
+	if err = json.Unmarshal([]byte(plain), &sealed); err != nil {
 		return nil, err
+	}
+	records := make([]desktopConnection, len(sealed))
+	for i, entry := range sealed {
+		records[i] = entry.desktopConnection
+		records[i].refresh = entry.Refresh
 	}
 	if afterInfo, err2 := os.Stat(path); err2 == nil {
 		desktopConnectionsCacheMu.Lock()
@@ -268,7 +275,11 @@ func writeDesktopConnections(owner string, records []desktopConnection) error {
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(records)
+	stored := make([]sealedDesktopConnection, len(records))
+	for i, c := range records {
+		stored[i] = sealedDesktopConnection{desktopConnection: c, Refresh: c.refresh}
+	}
+	raw, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}
@@ -307,7 +318,7 @@ func desktopConnectionFor(owner, id string) (desktopConnection, error) {
 		if c.ID == id {
 			// Resolve SSH tunnels outside desktopConnectionsMu so one slow machine
 			// never stalls other connection reads (nightly review S4).
-			return resolveSSHConnection(owner, c), nil
+			return resumeDesktopSession(owner, resolveSSHConnection(owner, c))
 		}
 	}
 	return desktopConnection{}, fmt.Errorf("connection not found")
@@ -391,6 +402,13 @@ func desktopServerDo(client *http.Client, owner string, c desktopConnection, req
 			}
 		}
 	}
+	if req.URL.Path != "/api/health" {
+		fresh, err := resumeDesktopSession(owner, c)
+		if err != nil {
+			return nil, err
+		}
+		c = fresh
+	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := client.Do(req)
 	if err != nil {
@@ -434,6 +452,8 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		api.beginDesktopSignIn(w, r, owner)
 		return
 	}
+	var removed desktopConnection
+	defer func() { endDesktopSession(removed) }()
 	desktopConnectionsMu.Lock()
 	defer desktopConnectionsMu.Unlock()
 	records, err := readDesktopConnections(owner)
@@ -490,6 +510,12 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			log.Printf("[CREW_CONNECTION] event=disconnect_failed connection=%s err=%v", id, err)
 			http.Error(w, `{"error":"Cannot remove connection."}`, 500)
 			return
+		}
+		for _, old := range records {
+			if old.ID == id {
+				removed = old
+				break
+			}
 		}
 		stopThisMac(id)
 		stopSSHPreviewForwarders(id)
@@ -563,6 +589,7 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 	var input struct {
 		Server       string `json:"server"`
 		CallbackMode string `json:"callback_mode,omitempty"`
+		ReconnectID  string `json:"reconnect_id,omitempty"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&input) != nil {
 		http.Error(w, `{"error":"Enter the server address."}`, 400)
@@ -609,7 +636,7 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	callback := "http://" + listener.Addr().String() + "/connected"
-	pending := &desktopSignIn{Owner: owner, Expires: time.Now().Add(5 * time.Minute), Server: server.String(), Verifier: verifier}
+	pending := &desktopSignIn{Owner: owner, Expires: time.Now().Add(5 * time.Minute), Server: server.String(), Verifier: verifier, ReconnectID: input.ReconnectID}
 	desktopSignIns.Lock()
 	for key, p := range desktopSignIns.pending {
 		if time.Now().After(p.Expires) {
@@ -648,8 +675,10 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 	desktopJSON(w, map[string]string{"state": state, "url": server.String() + "/desktop/connect?" + query.Encode()})
 }
 
+var errDesktopAccountMismatch = errors.New("sign in with the account already connected to this server")
+
 func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url.URL, verifier, code string, pending *desktopSignIn, via string) (string, error) {
-	body, _ := json.Marshal(map[string]string{"code": code, "verifier": verifier})
+	body, _ := json.Marshal(DesktopConnectExchangeRequest{Code: code, Verifier: verifier, StaySignedIn: via == "local" && !pending.Relay})
 	response, e := desktopHTTPClient().Post(server.String()+"/api/auth/desktop/exchange", "application/json", bytes.NewReader(body))
 	var auth DesktopConnectExchangeResponse
 	if e == nil {
@@ -681,6 +710,10 @@ func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url
 			name = server.Hostname()
 		}
 		c := desktopConnection{ID: id, Name: name, Server: server.String(), User: auth.User, Token: auth.Token}
+		if via == "local" && !pending.Relay {
+			c.refresh = auth.DesktopRefresh
+		}
+		var previous desktopConnection
 		desktopConnectionsMu.Lock()
 		records, readErr := readDesktopConnections(owner)
 		e = readErr
@@ -689,14 +722,24 @@ func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url
 			for _, old := range records {
 				if old.ID != id {
 					next = append(next, old)
-				} else if c.AccentColor == "" {
+				} else {
+					previous = old
 					c.AccentColor = old.AccentColor
 				}
 			}
-			e = writeDesktopConnections(owner, append(next, c))
+			if pending.ReconnectID != "" && (pending.ReconnectID != id || previous.ID == "") {
+				e = errDesktopAccountMismatch
+			} else {
+				e = writeDesktopConnections(owner, append(next, c))
+			}
 		}
 		desktopConnectionsMu.Unlock()
-		if e == nil {
+		if e != nil {
+			endDesktopSession(c)
+		} else {
+			if previous.refresh != c.refresh {
+				endDesktopSession(previous)
+			}
 			invalidateDesktopProxyCache(owner, id)
 			forgetDesktopInventory(owner, id)
 		}
@@ -704,6 +747,9 @@ func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url
 	desktopSignIns.Lock()
 	if e != nil {
 		pending.Error = "Sign-in could not finish. Return to the app and try again."
+		if errors.Is(e, errDesktopAccountMismatch) {
+			pending.Error = "Choose the account shown in the sidebar and try again."
+		}
 	} else {
 		pending.ConnectionID = id
 	}
@@ -1028,6 +1074,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	connID := mux.Vars(r)["connection"]
 	path := "/" + mux.Vars(r)["path"]
 	c, err := desktopConnectionFor(owner, connID)
+	if errors.Is(err, errDesktopRenewalUnavailable) {
+		desktopJSONError(w, http.StatusServiceUnavailable, "Cannot check the server sign-in right now. Try again.")
+		return
+	}
 	if err != nil {
 		logOnChange("proxy_not_found|"+connID+"|"+path, "[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=connection_not_found", connID, path)
 		http.Error(w, `{"error":"Connection is unavailable. Connect to the server again.","reason":"connection_removed"}`, 404)
@@ -1371,6 +1421,10 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 	base, token := "http://"+desktopBootstrapHost, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if id != "local" {
 		c, err := desktopConnectionFor(user, id)
+		if errors.Is(err, errDesktopRenewalUnavailable) {
+			desktopJSON(w, desktopInventoryResponse{Projects: []desktopProject{}, Status: apicontract.DesktopInventoryUnavailable})
+			return
+		}
 		if err != nil {
 			http.Error(w, `{"error":"Connection is unavailable."}`, 404)
 			return
