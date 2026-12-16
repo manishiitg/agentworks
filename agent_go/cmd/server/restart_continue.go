@@ -116,6 +116,7 @@ func (api *StreamingAPI) saveRestartContinueRequest(ctx context.Context, userID,
 		previous.NativeGoalRestore.Recovered = true
 	}
 
+	api.usageLimitInputs.Store(sessionID, usageLimitInput{QueryID: queryID, Query: firstNonEmptyTrimmed(req.Query, req.Message), Attachments: req.PendingAttachments})
 	document.Chats[sessionID] = restartContinueRecord{NativeGoalRestore: previous.NativeGoalRestore, RestartContinues: previous.RestartContinues, SessionID: sessionID, QueryID: queryID, Request: restartContinueRequest(ctx, req), Principal: principal, SavedAt: time.Now().UTC(), FollowUps: backgroundFollowUps.value(sessionID), LastTurnRestartWake: req.IsAutoNotification && req.TriggeredBy == "restart_continue"}
 	raw, err := json.Marshal(document)
 	if err != nil {

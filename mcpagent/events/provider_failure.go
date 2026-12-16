@@ -32,6 +32,10 @@ func (e *UnifiedCompletionEvent) SetProviderFailure(err error) {
 	}
 }
 
+// ErrInputNotSent marks a refusal made before the model was called: the turn's input never reached the model, so a
+// later continuation must carry that input again (a bare "continue" left the person's message unanswered).
+var ErrInputNotSent = errors.New("input not sent")
+
 // ProviderFailureMetadata carries the provider-stated reset, never a time parsed
 // from diagnostic prose. The client formats retry_at in the person's timezone.
 func ProviderFailureMetadata(err error) map[string]interface{} {
@@ -41,6 +45,9 @@ func ProviderFailureMetadata(err error) map[string]interface{} {
 	metadata["provider_message"] = d.Message
 	metadata["next_step"] = d.NextStep
 	metadata["retryable"] = d.Retryable
+	if errors.Is(err, ErrInputNotSent) || strings.Contains(err.Error(), ErrInputNotSent.Error()) {
+		metadata["not_sent"] = true
+	}
 	if llmerrors.KindOf(err) == llmerrors.KindQuotaExhausted {
 		if reset := llmerrors.RetryAtOrZero(err); !reset.IsZero() {
 			metadata["retry_at"] = reset.Format(time.RFC3339)
