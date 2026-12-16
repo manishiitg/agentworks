@@ -60,7 +60,7 @@ func (api *StreamingAPI) macCrewTabExists(ctx context.Context, claims *UserClaim
 	if !workspacePathsMatchForUser(userID, record.WorkspacePath, slot.binding.WorkspacePath) {
 		return false, nil
 	}
-	if !crewOwnerChatVisible(ctx, userID, userID, project, slot.binding.WorkspacePath, record) {
+	if !crewAgentTabs.visible(ctx, userID, userID, project, slot.binding.WorkspacePath, record) {
 		return false, nil
 	}
 	return true, nil

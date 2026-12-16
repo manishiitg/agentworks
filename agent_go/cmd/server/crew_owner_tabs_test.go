@@ -173,8 +173,8 @@ func TestCrewOwnerTabsShareViewsKeepControlAndDeliverMessages(t *testing.T) {
 	if sessions["owner"].SessionID == sessions["other"].SessionID || sessions["owner"].ConversationKey == sessions["other"].ConversationKey {
 		t.Fatal("owners share a physical tab")
 	}
-	// #8197/#8459: new chats are Only me, and another co-owner reads one only while it is paired with them. Pair both
-	// named chats with the whole Team, so this test checks that a chat others can read stays under its owner's control.
+	// Pair both chats for the message delivery checks. Co-owner visibility alone does not
+	// enable agent messaging (#8491).
 	paired := crewTeamAgentFixtures("beta", map[string]map[string]bool{"owner": {sessions["owner"].ConversationKey: true}, "other": {sessions["other"].ConversationKey: true}})
 	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "beta", OwnerID: "owner", On: true, SharingModel: crewTeamSharingModel, Agents: paired}); err != nil {
 		t.Fatal(err)

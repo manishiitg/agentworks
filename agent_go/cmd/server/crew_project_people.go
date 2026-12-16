@@ -61,7 +61,7 @@ func readCrewServerPeopleRoles(project, viewer string) (crewServerPeopleRoles, s
 // via records that id is here through the Team (name, teamID): the first such Team is their via_team, and every one
 // is a tag (someone in through two Teams gets both).
 func (p *crewServerPeopleRoles) via(id, name, teamID string) {
-	if id == "" || !crewTeamAccountActive(id) {
+	if id == "" || id == p.owner || containsID(p.coOwners, id) || !crewTeamAccountActive(id) {
 		return
 	}
 	if _, seen := p.viaTeam[id]; !seen {
@@ -106,10 +106,8 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 		}
 		team := p.viaTeam[id]
 		switch {
-		case person.Role == crewPeopleRoleCoOwner && team != "":
-			person.Note = "Can change the setup · also in the " + team + " Team"
 		case person.Role == crewPeopleRoleCoOwner:
-			person.Note = "Can change the setup"
+			person.Note = "Can change the setup and see other owners’ project chats"
 		case person.Role == crewPeopleRoleMember && !p.direct(id):
 			person.Note, person.ViaTeam, person.ViaTeams = "Member via the "+team+" Team", p.viaID[id], p.viaNames[id]
 		}
@@ -261,15 +259,15 @@ func crewServerPeopleConfirm(level apicontract.CrewPeopleMoveLevel, name string,
 			Stays:   []string{"They can't change the setup: instructions, skills, settings, automations and keys.", "Your chats, memory, passwords and keys stay private."}}
 	case apicontract.CrewPeopleMoveCoOwner:
 		return crewTeamConfirm{Title: fmt.Sprintf("Make %s a co-owner?", name), Button: "Make co-owner",
-			Happens: []string{"They can change the setup: instructions, skills, settings, automations and keys, and open the Files screen."},
+			Happens: []string{"They can change the setup: instructions, skills, settings, automations and keys, and open the Files screen.", "The owner and co-owners can see each other’s existing and future chats in this project. Pairing is still needed to type in someone else’s chat."},
 			Stays:   []string{"Their own chats and agents.", "Only you can make them a member again."}}
 	case apicontract.CrewPeopleMoveMember:
 		return crewTeamConfirm{Title: fmt.Sprintf("Make %s a member?", name), Button: "Make member",
-			Happens: []string{"They keep working here, but can no longer change the setup or open the Files screen."},
+			Happens: []string{"They keep working here, but can no longer change the setup or open the Files screen.", "They lose automatic access to other owners’ chats. Pairing stays separate."},
 			Stays:   []string{"Their chats, agents and everything they built or saved."}}
 	case apicontract.CrewPeopleMoveTeamAdd:
 		return crewTeamConfirm{Title: fmt.Sprintf("Add the %s Team to this project?", name), Button: "Add Team",
-			Happens: []string{fmt.Sprintf("Everyone in it (%d %s) works here as a Member, and their agents can ask this project's agents.", teamPeople, plural(teamPeople, "person", "people"))},
+			Happens: []string{fmt.Sprintf("The Team (%d %s) joins this project. Owners and co-owners keep their roles. Everyone else joins as a Member.", teamPeople, plural(teamPeople, "person", "people"))},
 			Stays:   []string{"The Team itself and its Mac projects."}}
 	case apicontract.CrewPeopleMoveTeamRemove:
 		return crewTeamConfirm{Title: fmt.Sprintf("Remove the %s Team from this project?", name), Button: "Remove Team",

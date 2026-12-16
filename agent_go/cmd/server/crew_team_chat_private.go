@@ -11,7 +11,7 @@ import (
 
 // Pair ("Work together in this chat": Only me, Chosen people or Whole Team) controls who reads a chat and types in it
 // (#8197, crew_team_agent_audience.go). Share ("Let the Team ask it") is separate and lets teammates ask without
-// reading the chat; Only me means only its person reads the chat.
+// reading the chat. Online project co-owners also see each other’s project chats (#8491).
 
 // crewAgentPersonName is the person an agent is shared by; an online project's agent by the person who made it.
 func crewAgentPersonName(owner string) string {
@@ -81,6 +81,10 @@ func (api *StreamingAPI) crewSessionChatPrivate(r *http.Request, session string)
 // member's server agent, or the server's own chat of a Mac agent it answers for. A teammate's own thread with the agent
 // stays theirs; another person's thread with it is the agent's conversation.
 func (api *StreamingAPI) crewSessionChatLimit(r *http.Request, session string) *crewChatRefusal {
+	return api.crewSessionLimitFor(r, session, crewViewTabs)
+}
+
+func (api *StreamingAPI) crewSessionLimitFor(r *http.Request, session string, scope crewTabScope) *crewChatRefusal {
 	caller := GetUserIDFromContext(r.Context())
 	if IsLocalMode() || caller == "" || strings.TrimSpace(session) == "" {
 		return nil
@@ -99,6 +103,9 @@ func (api *StreamingAPI) crewSessionChatLimit(r *http.Request, session string) *
 			continue
 		}
 		project := crewResourceProjectID(record.ConversationKey)
+		if scope == crewViewTabs && crewCoOwnerReadsChat(project, owner, caller, record) {
+			continue
+		}
 		t, err := readCrewTeam(project)
 		if os.IsNotExist(err) {
 			if crewJoinedTeamPairAllows(project, owner, record.ConversationKey, caller, now) {

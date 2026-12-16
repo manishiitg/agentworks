@@ -314,17 +314,18 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 	}
 }
 
-// #8444: session and side-tab read entry points enforce private-by-default and paired audience
-// (Whole Team / Chosen people) consistently: paired teammates read, uninvited and unregistered
-// chats are refused (even when team.json has only InTeam agents or does not exist yet), and
-// owners keep access to their own chats.
+// #8444, #8491: online co-owners see one another's chats without a Pair,
+// but their agent access and Mac Team reads still follow Pair.
 func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	env := newTriggerLinkEnv(t)
 	env.api.agentProfiles = env.svc.registry
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"chosen","username":"chosen","can_create":true},{"id":"uninvited","username":"uninvited","can_create":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true},{"id":"chosen","username":"chosen","can_create":true},{"id":"uninvited","username":"uninvited","can_create":true},{"id":"member","username":"member","can_create":true}]}`)
 	root := crewOwnerTabsFixture(t, env, "chosen", "uninvited")
+	if _, err := defaultProjectOwners().AddUser("work", "owner-tabs", "member"); err != nil {
+		t.Fatal(err)
+	}
 
 	const (
 		wholeKey   = "beta:chat:whole-tab"
@@ -399,23 +400,41 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		}
 		got := map[string]bool{}
 		for _, row := range rows {
+			if got[row.ConversationKey] || row.CanWrite != (row.TabOwnerID == user) {
+				t.Fatalf("duplicate or wrong control on %q for %s", row.ConversationKey, user)
+			}
 			got[row.ConversationKey] = true
 		}
 		return got
 	}
-
-	// Side-tab listing: chosen sees Whole Team + Chosen (not unregistered); uninvited sees only Whole Team; owner sees all 3.
-	chosenTabs := sideKeys("chosen")
-	if !chosenTabs[wholeKey] || !chosenTabs[chosenKey] || chosenTabs[unregKey] {
-		t.Fatalf("chosen side tabs = %v, want whole+chosen only", chosenTabs)
+	for _, user := range []string{"chosen", "uninvited", "owner"} {
+		tabs := sideKeys(user)
+		if !tabs[wholeKey] || !tabs[chosenKey] || !tabs[unregKey] {
+			t.Fatalf("project chats missing for %s: %v", user, tabs)
+		}
 	}
-	uninvitedTabs := sideKeys("uninvited")
-	if !uninvitedTabs[wholeKey] || uninvitedTabs[chosenKey] || uninvitedTabs[unregKey] {
-		t.Fatalf("uninvited side tabs = %v, want whole only", uninvitedTabs)
+	if sideKeys("member")[unregKey] {
+		t.Fatal("a Member gained the co-owner view")
 	}
-	ownerTabs := sideKeys("owner")
-	if !ownerTabs[wholeKey] || !ownerTabs[chosenKey] || !ownerTabs[unregKey] {
-		t.Fatalf("owner side tabs = %v, want all own tabs", ownerTabs)
+	// Reading a tab must not grant a sender access to its agent.
+	for _, user := range []string{"chosen", "uninvited"} {
+		tabs, err := crewOwnerChatRecords(t.Context(), user, crewProfileID, "beta", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, tab := range tabs {
+			got[tab.Record.ConversationKey] = true
+		}
+		if !got[wholeKey] || got[chosenKey] != (user == "chosen") || got[unregKey] {
+			t.Fatalf("agent access changed for %s: %v", user, got)
+		}
+	}
+	if _, found, err := crewTabForKey(t.Context(), "chosen", crewProfileID, unregKey, root); err != nil || found {
+		t.Fatalf("unpaired action lookup: found=%t err=%v", found, err)
+	}
+	if crewTabWriteError(t.Context(), "chosen", crewProfileID, unregKey, root) == nil || env.api.canUseSessionIDForQuery(reqFor("chosen", unregSess), unregSess) || env.api.canAccessTerminalSession(reqFor("chosen", unregSess), unregSess) {
+		t.Fatal("co-owner view granted chat control or terminal access")
 	}
 
 	// Session read checks (crewSessionTabView + crewSessionChatLimit via middleware).
@@ -429,9 +448,9 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		{"chosen reads whole-team", "chosen", wholeSess, true, http.StatusOK},
 		{"uninvited reads whole-team", "uninvited", wholeSess, true, http.StatusOK},
 		{"chosen reads chosen-paired", "chosen", chosenSess, true, http.StatusOK},
-		{"uninvited refused chosen-paired", "uninvited", chosenSess, false, http.StatusForbidden},
-		{"chosen refused unregistered", "chosen", unregSess, false, http.StatusForbidden},
-		{"uninvited refused unregistered", "uninvited", unregSess, false, http.StatusForbidden},
+		{"co-owner outside Pair can still read", "uninvited", chosenSess, true, http.StatusOK},
+		{"co-owner reads unregistered", "chosen", unregSess, true, http.StatusOK},
+		{"member refused unregistered", "member", unregSess, false, http.StatusForbidden},
 		{"owner reads own unregistered", "owner", unregSess, false, http.StatusOK},
 	}
 	for _, tc := range cases {
@@ -443,8 +462,26 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		}
 	}
 
+	// Chats opened later by another builder are visible in both directions.
+	// A Member working in that same project does not expose their own thread.
+	for _, maker := range []string{"chosen", "member"} {
+		key, session := "beta:chat:new-"+maker, "new-"+maker
+		doc := productConversationRegistryDocument{Entries: map[string]ProductConversationRecord{
+			productConversationRegistryEntryKey(crewProfileID, key): {ProfileID: crewProfileID, ConversationKey: key, WorkspacePath: root, SessionID: session},
+		}}
+		if err := store.writeDocument(t.Context(), productConversationRegistryPath(maker), doc); err != nil {
+			t.Fatal(err)
+		}
+		env.api.activeSessions[session] = &ActiveSessionInfo{UserID: maker, Status: "idle", WorkspacePath: root}
+		for _, viewer := range []string{"owner", "uninvited"} {
+			want := maker == "chosen"
+			if sideKeys(viewer)[key] != want || env.api.crewSessionTabView(reqFor(viewer, session), session) != want {
+				t.Fatalf("wrong access to %s chat by %s", maker, viewer)
+			}
+		}
+	}
 	// When team.json has ONLY Whole-Team registered agents (previously skipped by anyChatLimit),
-	// unregistered chats must still be refused on both server sessions and Mac relay reads.
+	// a Member must not see unregistered chats on the server or Mac relay.
 	onlyWhole := crewTeamAgentFixtures("beta", map[string]map[string]bool{"owner": {"whole-tab": true}})
 	for id, a := range onlyWhole {
 		a.ChatKey = wholeKey
@@ -453,7 +490,7 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "beta", OwnerID: "owner", On: true, SharingModel: crewTeamSharingModel, People: []crewTeamPerson{{UserID: "chosen"}}, Agents: onlyWhole}); err != nil {
 		t.Fatal(err)
 	}
-	if got := relayCode("chosen", unregSess); got != http.StatusForbidden {
+	if got := relayCode("member", unregSess); got != http.StatusForbidden {
 		t.Fatalf("unregistered server session with all-InTeam team.json: %d, want 403", got)
 	}
 
@@ -489,7 +526,7 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		t.Fatalf("Mac tab with Team off: %d, want 403", got)
 	}
 
-	// Project with no team.json at all: unregistered session is refused to co-owner, owner keeps access.
+	// Existing chats without team.json follow role changes without rewriting the chat.
 	const noTeamKey, noTeamSess = "delta:chat:solo-tab", "sess-no-team"
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "delta", ProjectID: "delta", OwnerID: "owner", CoOwners: []string{"chosen"}, Shared: true, Private: true}); err != nil {
 		t.Fatal(err)
@@ -502,11 +539,14 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.api.activeSessions[noTeamSess] = &ActiveSessionInfo{UserID: "owner", Status: "idle", WorkspacePath: "Crew/delta"}
-	if env.api.crewSessionTabView(reqFor("chosen", noTeamSess), noTeamSess) {
-		t.Fatal("missing team.json admitted co-owner to unregistered session via crewSessionTabView")
+	if !env.api.crewSessionTabView(reqFor("chosen", noTeamSess), noTeamSess) || relayCode("chosen", noTeamSess) != http.StatusOK {
+		t.Fatal("co-owner lost an existing chat without team.json")
 	}
-	if got := relayCode("chosen", noTeamSess); got != http.StatusForbidden {
-		t.Fatalf("missing team.json admitted co-owner via relay: %d, want 403", got)
+	if _, err := defaultProjectOwners().AddUser("work", "delta", "chosen"); err != nil {
+		t.Fatal(err)
+	}
+	if env.api.crewSessionTabView(reqFor("chosen", noTeamSess), noTeamSess) || relayCode("chosen", noTeamSess) != http.StatusForbidden {
+		t.Fatal("a former co-owner kept their co-owner view as a Member")
 	}
 	if got := relayCode("owner", noTeamSess); got != http.StatusOK {
 		t.Fatalf("owner lost own session when team.json absent: %d, want 200", got)
