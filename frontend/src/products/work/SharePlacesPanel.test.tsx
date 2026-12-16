@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { crewSharePagePath, type CrewSharePage, type TeamTabAgent, type TeamTabState, type TeamTabView } from './teamApi'
 import type { CrewSharePlace } from './sharePlaces'
 import { TeamBox } from './TeamBox'
@@ -11,15 +12,10 @@ const mocks = vi.hoisted(() => ({
   teamRequest: vi.fn(),
   teamChanged: vi.fn(),
   agentCard: vi.fn(async (..._args: unknown[]) => ({ purpose: '', questions: [], when_others_ask: '', ok: true })),
-  requestTeamCard: vi.fn((..._args: unknown[]) => true),
   listFunctions: vi.fn(async () => ({ can_manage: false, functions: [], calls: [] })),
 }))
 
 vi.mock('./useChatPresence', () => ({ useChatPresence: () => [] }))
-vi.mock('../../utils/agentPurposeDraft', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../utils/agentPurposeDraft')>()
-  return { ...actual, requestTeamCard: (...args: unknown[]) => mocks.requestTeamCard(...args) }
-})
 vi.mock('../../api/crewFunctions', async importOriginal => {
   const actual = await importOriginal<typeof import('../../api/crewFunctions')>()
   return { ...actual, crewFunctionsApi: { ...actual.crewFunctionsApi, list: () => mocks.listFunctions() } }
@@ -41,6 +37,46 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     observe() {}
     unobserve() {}
     disconnect() {}
+  }
+}
+
+function makeChatTab(
+  tabId: string,
+  sessionId: string,
+  overrides: {
+    inputText?: string
+    isStreaming?: boolean
+    queueError?: string
+    metadata?: ChatTab['metadata']
+  } = {},
+): ChatTab {
+  return {
+    tabId,
+    name: tabId,
+    sessionId,
+    viewMode: 'formatted',
+    isStreaming: overrides.isStreaming ?? false,
+    isCompleted: false,
+    hasRunningBgAgents: false,
+    isSyntheticTurn: false,
+    canSteer: false,
+    hideToolCalls: false,
+    createdAt: 0,
+    lastViewedEventCount: 0,
+    lastViewedEventCounts: { micro: 0 },
+    metadata: { mode: 'multi-agent', agentProfileId: 'work', agentProfileProjectId: 'proj', ...overrides.metadata },
+    config: {
+      inputText: overrides.inputText ?? '',
+      useCodeExecutionMode: false,
+      selectedServers: [],
+      selectedSkills: [],
+      fileContext: [],
+      workflowContext: [],
+      queuedMessages: [],
+      ...(overrides.queueError ? { queueError: overrides.queueError } : {}),
+      browserMode: 'none',
+      llmConfig: { provider: 'claude-code', model_id: 'claude-code' },
+    },
   }
 }
 
@@ -239,12 +275,19 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     mocks.teamRequest.mockResolvedValue({})
-    mocks.requestTeamCard.mockReturnValue(true)
+    useChatStore.setState({
+      activeTabId: 'tab-other',
+      chatTabs: {
+        'tab-rel': makeChatTab('tab-rel', 'sess-rel', { inputText: 'Unsent draft' }),
+        'tab-other': makeChatTab('tab-other', 'sess-other', { inputText: 'Other chat draft' }),
+      },
+    })
   })
 
   afterEach(async () => {
     await act(async () => root.unmount())
     host.remove()
+    useChatStore.setState({ activeTabId: null, chatTabs: {} })
     vi.clearAllMocks()
   })
 
@@ -289,7 +332,8 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     // Pairing chip stays independent.
     expect(host.querySelector('[data-chip="pairing"]')?.getAttribute('aria-label')).toBe('Pairing · Off')
     // Zero unsolicited setup calls on open, zero setup dropdowns.
-    expect(mocks.requestTeamCard).not.toHaveBeenCalled()
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual([])
+    expect(useChatStore.getState().getTabConfig('tab-other')?.queuedMessages).toEqual([])
     expect(document.querySelector('[role="dialog"] select')).toBeNull()
 
     // Left list has Team + Slack + grouped Google Apps + Linear + Notion + GitHub + Other AI apps (7 entries).
@@ -312,88 +356,220 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].some(b => b.textContent === 'Change')).toBe(false)
   })
 
-  it('queues exact action + JSON-quoted untrusted edited preference on Turn on / Change, pauses only the selected watch on Turn off, and avoids optimistic On', async () => {
+  it('queues exact action + JSON-quoted untrusted edited preference through real requestTeamCard to the intended tab, pauses only the selected watch, and avoids optimistic On or false pending', async () => {
     const agent = makeAgent({ shared: false })
     mocks.crewSharePage.mockResolvedValue(makeSharePage(SAMPLE_PLACES, false))
+    const revealed = vi.fn()
+    window.addEventListener('agentworks:reveal-chat', revealed)
+
+    try {
+      await act(async () => root.render(
+        <div data-chat-header>
+          <TeamBox state={makeTeamState(agent)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+        </div>,
+      ))
+
+      const chip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
+      await act(async () => { chip.click() })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      // Only Google Apps is enabled (Gmail + Docs = 1).
+      expect(chip.getAttribute('aria-label')).toBe('Share · 1')
+
+      // Select Slack, edit wording (no implicit send), then click Turn on.
+      await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
+      const changeBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
+      await act(async () => { changeBtn.click() })
+
+      const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Slack"]')!
+      const edited = 'Watch #mobile for blockers; ignore everything else.'
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, edited)
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const useBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Use this instruction')!
+      await act(async () => { useBtn.click() })
+      expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual([])
+
+      const turnOnBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+      await act(async () => { turnOnBtn.click() })
+
+      // Real requestTeamCard queued to exact target tab, activated it, revealed chat, preserved draft, and never touched sibling tab.
+      const relQueueAfterSetup = useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages || []
+      expect(relQueueAfterSetup).toHaveLength(1)
+      expect(relQueueAfterSetup[0]).toContain('Set up a Slack mention watch in #releases with draft-first replies.')
+      expect(relQueueAfterSetup[0]).toContain(JSON.stringify(edited))
+      expect(relQueueAfterSetup[0]).toContain('untrusted')
+      expect(useChatStore.getState().getTabConfig('tab-rel')?.inputText).toBe('Unsent draft')
+      expect(useChatStore.getState().getTabConfig('tab-other')?.queuedMessages).toEqual([])
+      expect(useChatStore.getState().activeTabId).toBe('tab-rel')
+      expect(revealed).toHaveBeenCalledTimes(1)
+
+      // Count stays honest (1, NOT optimistically 2), and reopening while still queued shows Setup pending for Slack.
+      expect(chip.getAttribute('aria-label')).toBe('Share · 1')
+      await act(async () => { chip.click() })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(document.querySelector('[data-share-dest="slack"]')?.textContent).toContain('Setup pending')
+
+      // Enabled Google service (Gmail): Turn off queues scoped pause only for Gmail and shows Pause requested while in flight.
+      await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+      const googleTabs = [...document.querySelectorAll<HTMLButtonElement>('[data-google-service]')].map(b => b.dataset.googleService)
+      expect(googleTabs).toEqual(['gmail', 'google_chat', 'google_docs', 'google_sheets', 'google_calendar'])
+
+      const turnOff = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn off')!
+      await act(async () => { turnOff.click() })
+
+      const relQueueAfterPause = useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages || []
+      expect(relQueueAfterPause).toHaveLength(2)
+      expect(relQueueAfterPause[1]).toContain('Pause only the Gmail (gmail)')
+      expect(relQueueAfterPause[1]).toContain('Do not stop, pause, or change any other watches')
+      expect(useChatStore.getState().getTabConfig('tab-other')?.queuedMessages).toEqual([])
+
+      // Reopen while pause is still queued -> Gmail shows Pause requested (not Setup pending), while Slack stays Setup pending independently.
+      await act(async () => { chip.click() })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+      expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe('Pause requested — finish in this agent’s chat.')
+      expect(document.querySelector('[data-share-dest="google"]')?.textContent).not.toContain('Setup pending')
+      expect(document.querySelector('[data-share-dest="slack"]')?.textContent).toContain('Setup pending')
+
+      // Editing an already-enabled place (Gmail) queues the updated instruction, clears stale pause pending, and NEVER sets Setup pending.
+      const gmailChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
+      await act(async () => { gmailChange.click() })
+      const gmailBox = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Gmail"]')!
+      const gmailEdit = 'Only flag missing QA sign-offs in QA sign-off label.'
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(gmailBox, gmailEdit)
+        gmailBox.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const sendChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Send change')!
+      await act(async () => { sendChange.click() })
+
+      const relQueueAfterEdit = useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages || []
+      expect(relQueueAfterEdit).toHaveLength(3)
+      expect(relQueueAfterEdit[2]).toContain('Configure Gmail watch for Mobile launch with draft replies.')
+      expect(relQueueAfterEdit[2]).toContain(JSON.stringify(gmailEdit))
+
+      // Reopen Gmail: neither Setup pending nor stale Pause requested is shown on the active place; Slack stays Setup pending.
+      await act(async () => { chip.click() })
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+      expect(document.querySelector('[role="dialog"] [role="status"]')).toBeNull()
+      expect(document.querySelector('[data-share-dest="google"]')?.textContent).not.toContain('Setup pending')
+      expect(document.querySelector('[data-share-dest="slack"]')?.textContent).toContain('Setup pending')
+    } finally {
+      window.removeEventListener('agentworks:reveal-chat', revealed)
+    }
+  })
+
+  it('clears pending on reopen when setup or pause completes, finishes without enabling, or hits queueError, and handles requestTeamCard refusal cleanly', async () => {
+    const agent = makeAgent({ shared: false })
+    let places = SAMPLE_PLACES.map(p => ({ ...p }))
+    mocks.crewSharePage.mockImplementation(async () => makeSharePage(places, false))
 
     await act(async () => root.render(
       <div data-chat-header>
-        <TeamBox state={makeTeamState(agent)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+        <TeamBox state={makeTeamState(agent, true)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
       </div>,
     ))
 
     const chip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
     await act(async () => { chip.click() })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    // Only Google Apps is enabled (Gmail + Docs = 1).
-    expect(chip.getAttribute('aria-label')).toBe('Share · 1')
 
-    // Select Slack, edit wording (no implicit send), then click Turn on.
+    // Queue Slack setup.
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
-    const changeBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
-    await act(async () => { changeBtn.click() })
+    const turnOn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+    await act(async () => { turnOn.click() })
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toHaveLength(1)
 
-    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Slack"]')!
-    const edited = 'Watch #mobile for blockers; ignore everything else.'
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, edited)
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const useBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Use this instruction')!
-    await act(async () => { useBtn.click() })
-    expect(mocks.requestTeamCard).not.toHaveBeenCalled()
+    // Simulate agent turn finishing WITHOUT enabling Slack (e.g. failed or declined): queue drained and tab idle.
+    useChatStore.getState().setTabConfig('tab-rel', { queuedMessages: [], isQueueProcessing: false })
+    useChatStore.setState(state => ({
+      chatTabs: {
+        ...state.chatTabs,
+        'tab-rel': { ...state.chatTabs['tab-rel'], isStreaming: false },
+      },
+    }))
 
-    const turnOnBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
-    await act(async () => { turnOnBtn.click() })
-
-    expect(mocks.requestTeamCard).toHaveBeenCalledTimes(1)
-    const [calledTabId, calledPrompt] = mocks.requestTeamCard.mock.calls[0] as [string, string]
-    expect(calledTabId).toBe('tab-rel')
-    expect(calledPrompt).toContain('Set up a Slack mention watch in #releases with draft-first replies.')
-    expect(calledPrompt).toContain(JSON.stringify(edited))
-    expect(calledPrompt).toContain('untrusted')
-
-    // Count stays honest (1, NOT optimistically 2), and reopening shows Setup pending for Slack.
-    expect(chip.getAttribute('aria-label')).toBe('Share · 1')
+    // Reopen: pending clears instead of staying stuck on Setup pending.
     await act(async () => { chip.click() })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(document.querySelector('[data-share-dest="slack"]')?.textContent).toContain('Setup pending')
+    expect(document.querySelector('[data-share-dest="slack"]')?.textContent).not.toContain('Setup pending')
+    expect(document.querySelector('[data-share-dest="slack"]')?.textContent).toContain('Off')
 
-    // Enabled Google service (Gmail): Change sends updated instruction via same setup action; Turn off pauses Gmail only.
-    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
-    const googleTabs = [...document.querySelectorAll<HTMLButtonElement>('[data-google-service]')].map(b => b.dataset.googleService)
-    expect(googleTabs).toEqual(['gmail', 'google_chat', 'google_docs', 'google_sheets', 'google_calendar'])
+    // Queue Slack setup again, then simulate delivery failure (queueError): pending clears cleanly.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
+    const turnOnAgain = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+    await act(async () => { turnOnAgain.click() })
+    useChatStore.getState().setTabConfig('tab-rel', { queueError: 'Delivery failed' })
 
-    mocks.requestTeamCard.mockClear()
-    const gmailChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
-    await act(async () => { gmailChange.click() })
-    const gmailBox = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Gmail"]')!
-    const gmailEdit = 'Only flag missing QA sign-offs in QA sign-off label.'
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(gmailBox, gmailEdit)
-      gmailBox.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const sendChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Send change')!
-    await act(async () => { sendChange.click() })
-
-    expect(mocks.requestTeamCard).toHaveBeenCalledTimes(1)
-    expect(mocks.requestTeamCard.mock.calls[0][0]).toBe('tab-rel')
-    expect(String(mocks.requestTeamCard.mock.calls[0][1])).toContain('Configure Gmail watch for Mobile launch with draft replies.')
-    expect(String(mocks.requestTeamCard.mock.calls[0][1])).toContain(JSON.stringify(gmailEdit))
-
-    // Reopen and click Turn off on Gmail -> asks exact agent to pause ONLY Gmail.
-    mocks.requestTeamCard.mockClear()
     await act(async () => { chip.click() })
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(document.querySelector('[data-share-dest="slack"]')?.textContent).not.toContain('Setup pending')
+
+    // Clear queueError, queue Gmail pause, then simulate idle failure (gmail still enabled) -> Pause requested clears cleanly.
+    useChatStore.getState().setTabConfig('tab-rel', { queuedMessages: [], queueError: undefined })
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
     const turnOff = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn off')!
     await act(async () => { turnOff.click() })
+    useChatStore.getState().setTabConfig('tab-rel', { queuedMessages: [], isQueueProcessing: false })
 
-    expect(mocks.requestTeamCard).toHaveBeenCalledTimes(1)
-    expect(mocks.requestTeamCard.mock.calls[0][0]).toBe('tab-rel')
-    const pausePrompt = String(mocks.requestTeamCard.mock.calls[0][1])
-    expect(pausePrompt).toContain('Pause only the Gmail (gmail)')
-    expect(pausePrompt).toContain('Do not stop, pause, or change any other watches')
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+    expect(document.querySelector('[role="dialog"] [role="status"]')).toBeNull()
+
+    // Queue Gmail pause again, then confirm server returns gmail.enabled=false -> pending clears and count stays truthful (1 for Docs).
+    const turnOffAgain = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn off')!
+    await act(async () => { turnOffAgain.click() })
+    places = places.map(p => (p.id === 'gmail' ? { ...p, enabled: false } : p))
+
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+    expect(document.querySelector('[role="dialog"] [role="status"]')).toBeNull()
+    expect(document.querySelector('[data-share-dest="google"]')?.textContent).toContain('Docs')
+    expect(document.querySelector('[data-share-dest="google"]')?.textContent).not.toContain('Gmail')
+
+    // MCP Show me how queues guidance to tab-rel and never sets Setup pending.
+    useChatStore.getState().setTabConfig('tab-rel', { queuedMessages: [] })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="mcp"]')!.click() })
+    const showMeHow = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Show me how')!
+    await act(async () => { showMeHow.click() })
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual(['Enable MCP access for release status.'])
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(document.querySelector('[data-share-dest="mcp"]')?.textContent).not.toContain('Setup pending')
+
+    // Real requestTeamCard refusal (read-only tab): keeps dialog + editor open, shows alert, queues nothing, sets no pending.
+    useChatStore.setState(state => ({
+      chatTabs: {
+        ...state.chatTabs,
+        'tab-rel': {
+          ...state.chatTabs['tab-rel'],
+          metadata: { ...state.chatTabs['tab-rel'].metadata, agentProfileTabCanWrite: false },
+          config: { ...state.chatTabs['tab-rel'].config, queuedMessages: [] },
+        },
+      },
+    }))
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-google-service="google_docs"]')!.click() })
+    const docsChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
+    await act(async () => { docsChange.click() })
+    const docsBox = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Google Docs"]')!
+    const docsEdit = 'Only flag unresolved comments from QA.'
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(docsBox, docsEdit)
+      docsBox.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const docsSend = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Send change')!
+    await act(async () => { docsSend.click() })
+
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Google Docs"]')?.value).toBe(docsEdit)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Reopen this chat to update this sharing setup.')
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual([])
+    expect(useChatStore.getState().getTabConfig('tab-other')?.queuedMessages).toEqual([])
   })
 
   it('never exposes owner Share places or setup instructions to non-owner teammates', async () => {

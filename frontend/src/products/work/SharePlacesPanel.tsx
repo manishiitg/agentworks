@@ -22,9 +22,11 @@ import {
   isGooglePlaceId,
   shortGoogleLabel,
   type CrewSharePlace,
+  type PendingPlaceAction,
+  type SharePlaceAction,
 } from './sharePlaces'
 
-export type PendingPlaceAction = 'setup' | 'pause'
+export type { PendingPlaceAction, SharePlaceAction } from './sharePlaces'
 
 function PlaceIcon({ id, className = 'h-4 w-4 shrink-0' }: { id: string; className?: string }) {
   switch (id) {
@@ -82,7 +84,7 @@ export function SharePlacesPanel({
   pending: Record<string, PendingPlaceAction>
   busy: boolean
   teamPanel: ReactNode
-  onRunPrompt: (placeId: string, kind: PendingPlaceAction, prompt: string) => void
+  onRunPrompt: (placeId: string, kind: SharePlaceAction, prompt: string) => boolean
 }) {
   const destinations = buildShareDestinations(places)
   const googleDest = destinations.find(dest => dest.kind === 'google')
@@ -142,6 +144,14 @@ export function SharePlacesPanel({
   const activeDraft = activePlace ? (drafts[activePlace.id] ?? activePlace.suggestion) : ''
   const activePending = activePlace ? pending[activePlace.id] : undefined
   const hasAction = Boolean(activePlace?.action.trim())
+  const visiblePending: PendingPlaceAction | undefined =
+    !activePlace || activePlace.id === 'mcp'
+      ? undefined
+      : activePending === 'setup' && !activePlace.enabled && hasAction
+        ? 'setup'
+        : activePending === 'pause' && activePlace.enabled
+          ? 'pause'
+          : undefined
 
   const openEditor = () => {
     if (!activePlace) return
@@ -165,12 +175,13 @@ export function SharePlacesPanel({
     }
     setDrafts(old => ({ ...old, [activePlace.id]: trimmed }))
     setEditError('')
-    setEditing(false)
-    // For already-enabled places, Change submits the updated instruction through the same setup route.
+    // For already-enabled places, Change submits the updated instruction through the same setup route
+    // without setting a false "Setup pending" badge; keep the editor open if queuing fails.
     if (activePlace.enabled && hasAction && !busy) {
       const prompt = buildPlaceSetupPrompt(activePlace, trimmed)
-      if (prompt) onRunPrompt(activePlace.id, 'setup', prompt)
+      if (!prompt || !onRunPrompt(activePlace.id, 'change', prompt)) return
     }
+    setEditing(false)
   }
 
   const handleTurnOff = () => {
@@ -197,7 +208,7 @@ export function SharePlacesPanel({
                 subLabel = sharedWithTeam ? 'On' : 'Off'
               } else if (dest.kind === 'google') {
                 const enabledServices = dest.services.filter(s => s.enabled)
-                const pendingGoogle = dest.services.some(s => Boolean(pending[s.id]))
+                const pendingGoogle = dest.services.some(s => !s.enabled && Boolean(s.action.trim()) && pending[s.id] === 'setup')
                 const anyAction = dest.services.some(s => Boolean(s.action.trim()))
                 isOn = enabledServices.length > 0
                 subLabel = isOn
@@ -212,10 +223,10 @@ export function SharePlacesPanel({
                 isOn = place.enabled
                 subLabel = isOn
                   ? 'On'
-                  : pending[place.id]
-                    ? 'Setup pending'
-                    : !place.action.trim()
-                      ? 'Not connected'
+                  : !place.action.trim()
+                    ? 'Not connected'
+                    : place.id !== 'mcp' && pending[place.id] === 'setup'
+                      ? 'Setup pending'
                       : 'Off'
               }
               return (
@@ -262,7 +273,7 @@ export function SharePlacesPanel({
                     <StatusDot />
                     {inGoogle ? `${shortGoogleLabel(activePlace)} on` : 'On'}
                   </span>
-                ) : activePending ? (
+                ) : visiblePending === 'setup' ? (
                   <span className="shrink-0 text-[11px] font-medium text-amber-600 dark:text-amber-400">Setup pending</span>
                 ) : (
                   <span className="shrink-0 text-[11px] text-muted-foreground">Off</span>
@@ -299,6 +310,11 @@ export function SharePlacesPanel({
                 <div className="mt-3 rounded-lg border border-dashed border-border p-3">
                   <p className="text-xs font-semibold text-foreground">{activePlace.suggestion || activePlace.title}</p>
                   {activePlace.why && <p className="mt-1 text-xs text-muted-foreground">{activePlace.why}</p>}
+                  {visiblePending === 'pause' && (
+                    <p role="status" className="mt-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                      Pause requested — finish in this agent’s chat.
+                    </p>
+                  )}
                   {activePlace.enabled && activePlace.id !== 'mcp' && (
                     <div className="mt-2.5">
                       <button
@@ -354,9 +370,9 @@ export function SharePlacesPanel({
                     <>
                       <p className="mt-1.5 whitespace-pre-wrap text-sm font-medium leading-snug text-foreground">{activeDraft}</p>
                       {activePlace.why && <p className="mt-1 text-xs text-muted-foreground">{activePlace.why}</p>}
-                      {activePending && (
+                      {visiblePending && (
                         <p role="status" className="mt-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                          {activePending === 'pause'
+                          {visiblePending === 'pause'
                             ? 'Pause requested — finish in this agent’s chat.'
                             : 'Setup pending — finish in this agent’s chat.'}
                         </p>
