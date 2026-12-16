@@ -394,9 +394,17 @@ build_frontend() {
 # Git trees it reads (frontend/, the two agent_go static folders it writes into, this script) and the Node version, and
 # reused when they are the same. BUILD_FRONTEND_CACHE=0 always builds.
 local key="" cached="" trees=""
-# A missing tree leaves no key, and the website is built.
-trees="$(cd "$REPO_ROOT" && git rev-parse HEAD:frontend HEAD:agent_go/static HEAD:agent_go/cmd/server/static HEAD:deploy/common/build-release.sh 2>/dev/null)" \
-  && key="$(printf '%s\n%s\n' "$trees" "$(node --version)" | sha256sum | cut -c1-32)"
+# Hash tracked frontend + static inputs, excluding frontend/src/version.ts (auto-bumped on every
+# commit by pre-commit) and unit test files (not bundled by Vite). agent_go/cmd/server/static is
+# generated at build time (report-preview.js) and usually untracked; git ls-tree handles missing
+# paths without failing.
+if trees="$(cd "$REPO_ROOT" && {
+  git ls-tree -r HEAD -- frontend agent_go/static agent_go/cmd/server/static \
+    | grep -Ev $'\t(frontend/src/version\\.ts|frontend/.*\\.(test|spec)\\.(ts|tsx|js|jsx))$'
+  git rev-parse --verify -q HEAD:deploy/common/build-release.sh
+})" && [[ -n "$trees" ]]; then
+  key="$(printf '%s\n%s\n' "$trees" "$(node --version)" | sha256sum | cut -c1-32)"
+fi
 cached="$CACHE/frontend/${key:-none}"
 if [[ "${BUILD_FRONTEND_CACHE:-1}" != 0 && -n "$key" && -f "$cached/.complete" ]]; then
   step "Reusing the website built from the same sources ($key)"
@@ -404,7 +412,11 @@ if [[ "${BUILD_FRONTEND_CACHE:-1}" != 0 && -n "$key" && -f "$cached/.complete" ]
   cp -R "$cached/static/." "$OUT/static/"
   touch "$cached/.complete"
 else
-step "Building frontend"
+if [[ -z "$key" ]]; then
+  step "Building frontend (cache disabled: failed to compute source key)"
+else
+  step "Building frontend (cache miss $key)"
+fi
 local lock_hash="" node_ver="" nm_root="$CACHE/node_modules" nm_entry="" nm_ready="" nm_cached=""
 if [[ "${BUILD_FRONTEND_CACHE:-1}" != 0 && -f "$REPO_ROOT/frontend/package-lock.json" ]]; then
   mkdir -p "$nm_root"
