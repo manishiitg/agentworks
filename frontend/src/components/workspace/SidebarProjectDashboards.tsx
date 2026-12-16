@@ -211,15 +211,7 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
   })
   const states = workflows.map(wf => statuses[wf.id]?.state)
   const mark = states.includes('failed') ? 'failed' : states.includes('running') ? 'running' : undefined
-  const agent = group?.agents[0]
   const schedules = group?.schedules ?? []
-  // What the app uses, in words, so the row says plainly that it is an app and what is linked to it (owner, 15 Dec).
-  const parts = group ? [
-    group.agents.length && (group.agents.length === 1 ? '1 agent' : `${group.agents.length} agents`),
-    workflows.length && (workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`),
-    schedules.length && (schedules.length === 1 ? '1 schedule' : `${schedules.length} schedules`),
-  ].filter(Boolean) as string[] : []
-  const linked = (group?.agents.length ?? 0) + workflows.length + schedules.length
   const rowClass = `${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground`
   const kind = 'shrink-0 text-[10.5px] text-muted-foreground/80'
   return <div role="listitem">
@@ -233,10 +225,8 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
         {row.motion ? <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" /> : <LayoutGrid aria-label="App" className="h-3 w-3 shrink-0" />}
         <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
-        {!open && linked > 0 && <span role="img" aria-label={`Uses ${parts.join(', ')}`} title={`Uses ${parts.join(', ')}`} className="shrink-0 rounded-full bg-muted px-1 text-[9.5px] leading-[14px] text-muted-foreground">{linked}</span>}
         {mark && <span role="img" aria-label={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} title={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
         {group?.online && <Cloud role="img" aria-label="Online" className="h-3 w-3 shrink-0 text-primary" />}
-        {agent && <span title={`Agent: ${agent.name}`} className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full bg-primary/15 text-[9px] font-semibold text-primary">{agent.name.slice(0, 1).toUpperCase()}</span>}
         <SidebarPlace connection={row.connection} space={row.space}/>
       </button>
     </div>
