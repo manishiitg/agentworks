@@ -49,7 +49,15 @@ type machineChatLabel struct {
 	Title     string
 }
 
-var psLine = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+([0-9.,]+)\s+(\d+)\s+(.*)$`)
+type machineChatCatalog struct {
+	bySession map[string]machineChatLabel // lower(AgentWorks sessionID) -> chat
+	byNative  map[string]machineChatLabel // lower(native CLI sessionID) -> chat
+}
+
+var (
+	psLine               = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+([0-9.,]+)\s+(\d+)\s+(.*)$`)
+	mcpSessionEnvPattern = regexp.MustCompile(`^\s*(\d+)\s+.*?\bMCP_SESSION_ID=(\S+)`)
+)
 
 func readMachineProcesses() ([]machineProcess, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -101,20 +109,92 @@ func machineCPUTotal(procs []machineProcess, cores int) float64 {
 	return math.Min(100, sum/float64(cores))
 }
 
-var nativeIDPattern = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+var (
+	sessionIDPattern = regexp.MustCompile(`(?i)\b(?:product-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z][a-z0-9_-]*:project:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b`)
+	nativeIDPattern  = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+)
 
-// groupMachineProcesses groups the AgentWorks server's work by its direct children (one per chat CLI,
-// terminal or helper), names a child's group after the chat whose native session id is in its tree, and
-// groups everything else by app.
-func groupMachineProcesses(procs []machineProcess, serverPID, cores int, chats map[string]machineChatLabel) []machineProcessGroup {
-	if cores < 1 {
-		cores = 1
+func isMCPBridgeCommand(command string) bool {
+	first := strings.Fields(command + " ?")[0]
+	return strings.EqualFold(filepath.Base(first), "mcpbridge")
+}
+
+func parsePSEnvSessionIDs(raw string) map[int]string {
+	out := map[int]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		m := mcpSessionEnvPattern.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		pid, err := strconv.Atoi(m[1])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if sid := strings.TrimSpace(m[2]); sid != "" {
+			out[pid] = sid
+		}
 	}
+	return out
+}
+
+func parseProcEnvironSessionID(raw []byte) string {
+	for _, entry := range strings.Split(string(raw), "\x00") {
+		if sid, ok := strings.CutPrefix(entry, "MCP_SESSION_ID="); ok {
+			return strings.TrimSpace(sid)
+		}
+	}
+	return ""
+}
+
+// readMCPSessionIDs reads ONLY MCP_SESSION_ID from our own mcpbridge child processes so ACP/idle CLIs
+// (like agy acp) that carry no session ID on their command line still map to their chat (#8629).
+// All other environment variables are discarded immediately and never stored, logged or returned.
+func readMCPSessionIDs(pids []int) map[int]string {
+	if len(pids) == 0 {
+		return nil
+	}
+	switch runtime.GOOS {
+	case "linux":
+		out := map[int]string{}
+		for _, pid := range pids {
+			raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+			if err != nil {
+				continue
+			}
+			if sid := parseProcEnvironSessionID(raw); sid != "" {
+				out[pid] = sid
+			}
+		}
+		return out
+	case "darwin":
+		parts := make([]string, 0, len(pids))
+		for _, pid := range pids {
+			if pid > 0 {
+				parts = append(parts, strconv.Itoa(pid))
+			}
+		}
+		if len(parts) == 0 {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ps", "eww", "-o", "pid=,command=", "-p", strings.Join(parts, ","))
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
+		if len(out) == 0 && err != nil {
+			return nil
+		}
+		return parsePSEnvSessionIDs(string(out))
+	default:
+		return nil
+	}
+}
+
+func serverChildLookup(procs []machineProcess, serverPID int) (map[int]machineProcess, func(int) int) {
 	byPID := make(map[int]machineProcess, len(procs))
 	for _, p := range procs {
 		byPID[p.PID] = p
 	}
-	// serverChild returns the server's direct child above pid, or 0 when pid is not under the server.
 	memo := map[int]int{}
 	var serverChild func(pid int) int
 	serverChild = func(pid int) int {
@@ -136,6 +216,56 @@ func groupMachineProcesses(procs []machineProcess, serverPID, cores int, chats m
 		memo[pid] = child
 		return child
 	}
+	return byPID, serverChild
+}
+
+func serverMCPBridgePIDs(procs []machineProcess, serverPID int) []int {
+	_, serverChild := serverChildLookup(procs, serverPID)
+	var pids []int
+	for _, p := range procs {
+		if isMCPBridgeCommand(p.Command) && serverChild(p.PID) != 0 {
+			pids = append(pids, p.PID)
+		}
+	}
+	return pids
+}
+
+func matchChatSubtree(members []machineProcess, fallbackLabel string, chats machineChatCatalog, envSessions map[int]string) (machineProcessGroup, string, bool) {
+	// 1. Exact MCP_SESSION_ID from an mcpbridge child in this subtree (covers agy, claude, codex, cursor, pi).
+	for _, p := range members {
+		if sid := strings.TrimSpace(envSessions[p.PID]); sid != "" {
+			if chat, ok := chats.bySession[strings.ToLower(sid)]; ok {
+				return machineProcessGroup{Kind: "chat", Label: chat.Title, SessionID: chat.SessionID}, "chat:" + chat.SessionID, true
+			}
+			return machineProcessGroup{Kind: "chat", Label: fallbackLabel, SessionID: sid}, "chat:" + sid, true
+		}
+	}
+	// 2. AgentWorks session ID in a command line (e.g. claude-ai-link standby debug file path).
+	for _, p := range members {
+		for _, id := range sessionIDPattern.FindAllString(p.Command, -1) {
+			if chat, ok := chats.bySession[strings.ToLower(id)]; ok {
+				return machineProcessGroup{Kind: "chat", Label: chat.Title, SessionID: chat.SessionID}, "chat:" + chat.SessionID, true
+			}
+		}
+	}
+	// 3. Native CLI session UUID in a command line (e.g. claude --resume=<uuid> without mcpbridge).
+	for _, p := range members {
+		for _, id := range nativeIDPattern.FindAllString(p.Command, -1) {
+			if chat, ok := chats.byNative[strings.ToLower(id)]; ok {
+				return machineProcessGroup{Kind: "chat", Label: chat.Title, SessionID: chat.SessionID}, "chat:" + chat.SessionID, true
+			}
+		}
+	}
+	return machineProcessGroup{}, "", false
+}
+
+// groupMachineProcesses groups the AgentWorks server's work by its direct children (one per chat CLI,
+// terminal or helper), names a child's group after its chat, and groups everything else by app.
+func groupMachineProcesses(procs []machineProcess, serverPID, cores int, chats machineChatCatalog, envSessions map[int]string) []machineProcessGroup {
+	if cores < 1 {
+		cores = 1
+	}
+	byPID, serverChild := serverChildLookup(procs, serverPID)
 
 	type acc struct {
 		group machineProcessGroup
@@ -167,15 +297,11 @@ func groupMachineProcesses(procs []machineProcess, serverPID, cores int, chats m
 		add("app:"+label, machineProcessGroup{Label: label, Kind: "app"}, p)
 	}
 	for child, members := range subtree {
-		g := machineProcessGroup{Kind: "tool", Label: machineToolLabel(byPID[child].Command)}
-		key := "tool:" + g.Label
-		for _, p := range members {
-			for _, id := range nativeIDPattern.FindAllString(p.Command, -1) {
-				if chat, ok := chats[strings.ToLower(id)]; ok {
-					g = machineProcessGroup{Kind: "chat", Label: chat.Title, SessionID: chat.SessionID}
-					key = "chat:" + chat.SessionID
-				}
-			}
+		fallback := machineToolLabel(byPID[child].Command)
+		g := machineProcessGroup{Kind: "tool", Label: fallback}
+		key := "tool:" + fallback
+		if matched, matchKey, ok := matchChatSubtree(members, fallback, chats, envSessions); ok {
+			g, key = matched, matchKey
 		}
 		for _, p := range members {
 			add(key, g, p)
@@ -232,11 +358,64 @@ func machineAppLabel(command string) string {
 		return filepath.Base(command[:i])
 	}
 	first := strings.Fields(command + " ?")[0]
-	return strings.TrimPrefix(filepath.Base(first), "-")
+	name := strings.TrimPrefix(filepath.Base(first), "-")
+	if strings.EqualFold(name, "agy") {
+		return "Agy"
+	}
+	return name
 }
 
-// machineChatLabels maps each live chat's native CLI session id to the chat, so a CLI process can be named.
-func (api *StreamingAPI) machineChatLabels() map[string]machineChatLabel {
+func machineRegistryChatName(agentName, recordTitle, entryKey string) string {
+	name := firstNonEmptyTrimmed(agentName, recordTitle)
+	if name == "" && !strings.Contains(entryKey, ":") {
+		name = "Default agent"
+	}
+	if name == "" {
+		return ""
+	}
+	clean := strings.Join(strings.Fields(name), " ")
+	if runes := []rune(clean); len(runes) > 80 {
+		return string(runes[:80])
+	}
+	return clean
+}
+
+// machineChatCatalog builds the lookup from both AgentWorks session IDs (from the person's tab registry,
+// so tab names like "Developer features" win over project names and idle CLIs still match) and live
+// native CLI session IDs (#8629).
+func (api *StreamingAPI) machineChatCatalog(ctx context.Context, userID string) machineChatCatalog {
+	out := machineChatCatalog{
+		bySession: map[string]machineChatLabel{},
+		byNative:  map[string]machineChatLabel{},
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		userID = "default"
+	}
+	readCtx, finish := startDirectoryRegistryReads(ctx)
+	defer finish()
+	if doc, err := defaultProductConversationRegistryStore().directoryReadDocument(readCtx, productConversationRegistryPath(userID)); err == nil {
+		for entryKey, record := range doc.Entries {
+			sid := strings.TrimSpace(record.SessionID)
+			name := machineRegistryChatName(doc.Agents[entryKey].Name, record.Title, entryKey)
+			if sid != "" && name != "" {
+				out.bySession[strings.ToLower(sid)] = machineChatLabel{SessionID: sid, Title: name}
+			}
+		}
+		for entryKey, records := range doc.Previous {
+			for _, record := range records {
+				sid := strings.TrimSpace(record.SessionID)
+				key := strings.ToLower(sid)
+				if sid == "" || out.bySession[key].Title != "" {
+					continue
+				}
+				if name := machineRegistryChatName(doc.Agents[entryKey].Name, record.Title, entryKey); name != "" {
+					out.bySession[key] = machineChatLabel{SessionID: sid, Title: name}
+				}
+			}
+		}
+	}
+
 	type entry struct{ id, title string }
 	var live []entry
 	api.activeSessionsMux.RLock()
@@ -248,21 +427,28 @@ func (api *StreamingAPI) machineChatLabels() map[string]machineChatLabel {
 		live = append(live, entry{id: id, title: title})
 	}
 	api.activeSessionsMux.RUnlock()
-	out := make(map[string]machineChatLabel, len(live))
 	for _, e := range live {
-		session, ok := mcpagent.LookupSession(e.id)
+		key := strings.ToLower(strings.TrimSpace(e.id))
+		label, ok := out.bySession[key]
 		if !ok {
+			title := e.title
+			if title == "" {
+				title = "Chat"
+			}
+			label = machineChatLabel{SessionID: e.id, Title: title}
+			if key != "" {
+				out.bySession[key] = label
+			}
+		}
+		session, exists := mcpagent.LookupSession(e.id)
+		if !exists {
 			continue
 		}
 		handle := session.Snapshot()
 		if handle == nil || strings.TrimSpace(handle.Provider.NativeSessionID) == "" {
 			continue
 		}
-		title := e.title
-		if title == "" {
-			title = "Chat"
-		}
-		out[strings.ToLower(strings.TrimSpace(handle.Provider.NativeSessionID))] = machineChatLabel{SessionID: e.id, Title: title}
+		out.byNative[strings.ToLower(strings.TrimSpace(handle.Provider.NativeSessionID))] = label
 	}
 	return out
 }
@@ -293,14 +479,20 @@ func (api *StreamingAPI) handleThisMacResources(w http.ResponseWriter, r *http.R
 		desktopJSON(w, thisMacResources{On: true, Health: &health})
 		return
 	}
-	chats := api.machineChatLabels()
-	top := groupMachineProcesses(procs, os.Getpid(), runtime.NumCPU(), chats)
+	userID := "default"
+	if claims := GetUserFromContext(r.Context()); claims != nil && strings.TrimSpace(claims.UserID) != "" {
+		userID = claims.UserID
+	}
+	chats := api.machineChatCatalog(r.Context(), userID)
+	serverPID := os.Getpid()
+	envSessions := readMCPSessionIDs(serverMCPBridgePIDs(procs, serverPID))
+	top := groupMachineProcesses(procs, serverPID, runtime.NumCPU(), chats, envSessions)
 	named := 0
 	for _, g := range top {
 		if g.Kind == "chat" {
 			named++
 		}
 	}
-	logOnChange("machine:this_mac", "[MACHINE] event=this_mac shown=true os=%s live_chats=%d top_chats=%d", runtime.GOOS, len(chats), named)
+	logOnChange("machine:this_mac", "[MACHINE] event=this_mac shown=true os=%s known_chats=%d bridge_pids=%d top_chats=%d", runtime.GOOS, len(chats.bySession), len(envSessions), named)
 	desktopJSON(w, thisMacResources{On: true, Health: &health, Top: top})
 }
