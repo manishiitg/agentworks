@@ -382,6 +382,7 @@ func (m *rcDiscoveryManager) discoverLocalProjects(ctx context.Context, userID s
 	}
 	records, err := defaultProjectOwners().All()
 	if err != nil {
+		logOnChange("rc_projects_err", "[CLAUDE_SYNC] event=projects_skipped reason=owners_unreadable")
 		return nil
 	}
 	var out []rcProjectTarget
@@ -399,6 +400,12 @@ func (m *rcDiscoveryManager) discoverLocalProjects(ctx context.Context, userID s
 		}
 		binding, bindErr := resolveCrewProjectBinding(ctx, userID, workProfile, projectID, "")
 		if bindErr != nil || !binding.OwnedByCaller {
+			// Sessions can only be placed in projects listed here; say why one is left out.
+			reason := "not_owner"
+			if bindErr != nil {
+				reason = "binding_unavailable"
+			}
+			logOnChange("rc_project_skip|"+projectID, "[CLAUDE_SYNC] event=project_skipped project=%s reason=%s", projectID, reason)
 			continue
 		}
 		seen[projectID] = true
