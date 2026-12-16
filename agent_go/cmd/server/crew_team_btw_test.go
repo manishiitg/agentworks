@@ -77,7 +77,7 @@ func TestTeammateBtwAdmissionAndPrivacyBoundaries(t *testing.T) {
 	]}`)
 
 	const project = "proj-btw-test"
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project, Users: []string{"u-priya", "u-charlie"}}); err != nil {
 		t.Fatal(err)
 	}
 

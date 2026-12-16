@@ -38,6 +38,7 @@ func TestTeamWayAddSharesKeysAndNeverSignIns(t *testing.T) {
 	if err := f.API.agentProfiles.RegisterProfile(profile); err != nil {
 		t.Fatal(err)
 	}
+	shareCrewUsersForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
 	if err := writeCrewTeam(crewTeam{ProjectID: fixtureCrewID, OwnerID: fixtureUserA, Name: "Sales", On: true, People: []crewTeamPerson{{UserID: fixtureUserB}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +241,7 @@ func TestTeamVaultReconcilesRemovalSynchronouslyAndRetriesOnError(t *testing.T) 
 	t.Setenv("CAPLAYER_SERVICE_TOKEN", token)
 	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
 
+	shareCrewUsersForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
 	team := crewTeam{ProjectID: fixtureCrewID, OwnerID: fixtureUserA, Name: "Sales", On: true, People: []crewTeamPerson{{UserID: fixtureUserB}}}
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
@@ -261,6 +263,7 @@ func TestTeamVaultReconcilesRemovalSynchronouslyAndRetriesOnError(t *testing.T) 
 	mu.Lock()
 	failNext = true
 	mu.Unlock()
+	stopCrewUsersForTest(t, "Crew/"+fixtureCrewFolder)
 	team.People = nil
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)

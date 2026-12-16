@@ -67,6 +67,7 @@ func TestCrewTeamListPathsHeaderFirstAndRequestScopedCounter(t *testing.T) {
 			ag1: {ID: ag1, OwnerID: "owner", Tab: macDefaultTab, ChatKey: "list-member", Name: "Agent", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()},
 		},
 	})
+	shareCrewUsersForTest(t, "Crew/list-member", "member")
 	seedTeam(crewTeam{
 		RegistryVersion: 1,
 		ProjectID:       "list-invited",
@@ -210,7 +211,8 @@ func TestCrewTeamListPathsHeaderFirstAndRequestScopedCounter(t *testing.T) {
 		t.Fatalf("expected isolated request-scoped team_decodes=1 under concurrent noise, got:\n%s", tabLogs)
 	}
 
-	// 7. Instant revocation after removing member from team.json.
+	// 7. Instant revocation after removing the member from the project.
+	stopCrewUsersForTest(t, "Crew/list-member")
 	updated, err := readCrewTeam("list-member")
 	if err != nil {
 		t.Fatal(err)

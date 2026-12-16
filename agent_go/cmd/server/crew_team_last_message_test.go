@@ -18,6 +18,7 @@ func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	newExternalCrewCommandFixture(t)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"other": {"live": true, "private": false, "terminal-private": true, "terminal-live": true}})}
 	preview := crewTeamMessagePreview{Typing: true, LastMessage: "Visible update", LastMessageAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	person := crewTeamAgentsPerson{UserID: "other", Name: "Colleague"}
@@ -76,12 +77,14 @@ func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 		}
 	}
 	leaver := team
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	leaver.People = nil
 	for _, agent := range person.Agents {
 		if got := crewTeamAgentMessagePreviews(t.Context(), leaver, posts, "owner")("other", agent); got.LastMessage != "" || got.Typing {
 			t.Fatal("removed member retained live text")
 		}
 	}
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	off := team
 	off.On = false
 	if got := crewTeamLiveFor(t.Context(), off, []crewTeamAgentsPerson{person}, "owner"); len(got.Agents) > 0 {
