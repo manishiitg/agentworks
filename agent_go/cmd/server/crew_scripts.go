@@ -282,6 +282,15 @@ func writeCrewScriptFile(ctx context.Context, binding *crewExecutableBinding, fi
 	return nil
 }
 
+// Being allowed to run a workflow does not grant access to its source (#8494).
+func crewScriptBuilder(root, actor string) bool {
+	if crewSeatBuilder(root, actor) {
+		return true
+	}
+	log.Printf("[CREW_SCRIPT] event=authoring_refused project=%s caller=%s reason=not_builder", crewProjectIDOfRoot(root), actor)
+	return false
+}
+
 // Source authoring uses the Crew's live Builder identity. Runtime steps and
 // Run people receive no write authority from having access to execute a script.
 func (api *StreamingAPI) crewScriptAuthoringBinding(w http.ResponseWriter, r *http.Request) *crewExecutableBinding {
@@ -291,7 +300,7 @@ func (api *StreamingAPI) crewScriptAuthoringBinding(w http.ResponseWriter, r *ht
 		return nil
 	}
 	claims := GetUserFromContext(r.Context())
-	if claims == nil || userAccessForClaims(claims).Disabled || !userAccessForClaims(claims).CanEdit || !userAllowedProduct(claims, "work") || !crewProjectOwnedByCaller(claims.UserID, binding.CrewRoot) {
+	if claims == nil || userAccessForClaims(claims).Disabled || !userAccessForClaims(claims).CanEdit || !userAllowedProduct(claims, "work") || !crewScriptBuilder(binding.CrewRoot, claims.UserID) {
 		http.Error(w, "Only this project's Builder can edit its scripts. Run it through chat or a shared function instead.", 403)
 		return nil
 	}

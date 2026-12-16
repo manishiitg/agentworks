@@ -307,6 +307,7 @@ func TestHandleCrewTeamGetReadOnlyDoesNotMutateSharedRecord(t *testing.T) {
 		Product:   "work",
 		Folder:    project,
 		OwnerID:   "owner",
+		Users:     []string{"active-member", "disabled-member"},
 		ProjectID: project,
 	}); err != nil {
 		t.Fatal(err)
