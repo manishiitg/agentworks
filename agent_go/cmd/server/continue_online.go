@@ -107,6 +107,9 @@ type continueOnlinePlan struct {
 	Carry *continueOnlineCarry `json:"carry,omitempty"`
 	// Also is what else the chat used here (#8089): .env files, CLI logins, exported tokens. Ticked unless unticked.
 	Also []continueOnlineAlso `json:"also,omitempty"`
+	// App is the app that moves with this agent (#8041, owner 16 Dec): the Mac agent moves it into the same project
+	// right after the handoff, and the online agent checks it works there.
+	App string `json:"app,omitempty"`
 
 	// The card: set by continue_online_propose, then by the move.
 	ID     string               `json:"id,omitempty"`
@@ -230,6 +233,9 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	plan.requirements = requirementsFromChat(record)
 	plan.history = continuationHistory(userID, record)
 	pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
+	if pick != nil {
+		plan.App = pick.app
+	}
 	if pick != nil && pick.place.Kind == "ssh" {
 		conn, err := handoffMachine(ctx, userID, macProject, pick.place.Connection, pick.place.Project)
 		if err != nil {
@@ -1114,6 +1120,9 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	}
 	if len(problems) > 0 {
 		b.WriteString("\nCould not be copied:\n- " + strings.Join(problems, "\n- ") + "\n")
+	}
+	if plan.App != "" {
+		fmt.Fprintf(&b, "\nYou look after the app %q. Right after this handoff the agent on the Mac moves it into this project (its page, tables, workflows and schedules) and tells you. When it arrives, open the app, run each of its workflows once and check the page shows real data. Ask the agent on the Mac for anything missing, by name, never values. Then tell the person in one line that the app is live online, or what it still needs.\n", plan.App)
 	}
 	b.WriteString("\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, ask for the file or setup by name in your reply. Never request or send credential values. Use the destination’s own accounts and Vault. If a login or grant is missing, tell the person what to connect. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
 	return b.String()
