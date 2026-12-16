@@ -31,6 +31,7 @@ export function AppMoveHost() {
   }, [request, projectId])
   if (!request) return null
   const resolveChat = async () => {
+    sidebarEvent(`app_move=find_chat,tabs=${Object.keys(useChatStore.getState().chatTabs).length}`, projectId, undefined, sidebarCode(request.app.id))
     for (let waited = 0; ; waited += 250) {
       const chat = findChat(request)
       if (chat || waited >= 10000) {
@@ -40,5 +41,5 @@ export function AppMoveHost() {
       await new Promise(resolve => setTimeout(resolve, 250))
     }
   }
-  return <ContinueDestinationDialog project={projectId} chatKey={request.chatKey} tabId="" resolveChat={resolveChat} app={request.app} close={() => useAppMoveRequest.getState().clear()} />
+  return <ContinueDestinationDialog project={projectId} chatKey={request.chatKey} tabId="" resolveChat={resolveChat} onStep={step => sidebarEvent(`app_move=${step}`, projectId, undefined, sidebarCode(request.app.id))} app={request.app} close={() => useAppMoveRequest.getState().clear()} />
 }
