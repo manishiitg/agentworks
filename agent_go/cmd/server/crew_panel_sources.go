@@ -16,9 +16,10 @@ import (
 
 func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace string, binding crewProjectBinding) []crewPanelSource {
 	claims := GetUserFromContext(r.Context())
-	owner := binding.OwnedByCaller
+	projectUser := claims != nil && crewLivesOnServer(project) && crewIsProjectUser(workspace, claims.UserID)
+	owner := binding.OwnedByCaller && !projectUser
 	_, connectionErr := personalConnectionItemScope(r, workspace, true, "Vault", "Vault")
-	connections := connectionErr == nil
+	connections := connectionErr == nil && !projectUser
 	vars := map[string]string{"project": project, "project_id": project}
 	read := func(ctx context.Context, handler http.HandlerFunc, route string, query url.Values, out any) error {
 		return crewPanelRead(r.WithContext(ctx), handler, http.MethodGet, route, vars, query, nil, out)
@@ -30,7 +31,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 		}},
 
 		// Git status over a Crew's repos takes longer than the panel's other reads (5 Nov: past 2 s on every refresh).
-		{id: "changes", title: "Uncommitted", allowed: workspaceReadAllowed(r.Context(), claims, workspace, logicalPathIsCaller, true), timeout: 6 * time.Second, refreshFor: crewPanelCacheTTL, background: true, coldFastWait: crewPanelColdBackgroundFastWait, read: func(ctx context.Context) (crewPanelSection, error) {
+		{id: "changes", title: "Uncommitted", allowed: !projectUser && workspaceReadAllowed(r.Context(), claims, workspace, logicalPathIsCaller, true), timeout: 6 * time.Second, refreshFor: crewPanelCacheTTL, background: true, coldFastWait: crewPanelColdBackgroundFastWait, read: func(ctx context.Context) (crewPanelSection, error) {
 			if !workspaceReadAllowed(ctx, claims, workspace, logicalPathIsCaller, true) {
 				return crewPanelSection{}, crewPanelReadError{status: http.StatusForbidden, reason: "workspace_read_forbidden"}
 			}
@@ -289,7 +290,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			}
 			return section, err
 		}},
-		{id: "browser", title: "Browser", allowed: connections || serverBrowserOnly(workspace), read: func(ctx context.Context) (crewPanelSection, error) {
+		{id: "browser", title: "Browser", allowed: !projectUser && (connections || serverBrowserOnly(workspace)), read: func(ctx context.Context) (crewPanelSection, error) {
 			section := crewPanelSection{}
 			open := false
 			for _, s := range api.liveBrowserSessionsForWorkspace(ctx, workspace) {
@@ -461,7 +462,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			return section, nil
 		}},
 		// Project activity (#3476): the caller's own feed Watchers; personal even in a shared Crew.
-		{id: "activity", title: "Project activity", allowed: api.projectActions != nil && claims != nil, noCache: true, read: func(ctx context.Context) (crewPanelSection, error) {
+		{id: "activity", title: "Project activity", allowed: !projectUser && api.projectActions != nil && claims != nil, noCache: true, read: func(ctx context.Context) (crewPanelSection, error) {
 			svc := api.projectActions.conditionService()
 			rows, err := svc.activityRows(ctx, claims.UserID, project)
 			if err != nil {
@@ -480,7 +481,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			return crewPanelSection{Rows: crewWorkflowTriggerRows(ctx, workspace, true)}, nil
 		}},
 		// One row per Crew workflow, from the Crew's own records (any person with access to the Crew sees the summary).
-		{id: "workflow", title: "Workflow", allowed: true, refreshFor: 5 * time.Second, read: func(ctx context.Context) (crewPanelSection, error) {
+		{id: "workflow", title: "Workflow", allowed: !projectUser, refreshFor: 5 * time.Second, read: func(ctx context.Context) (crewPanelSection, error) {
 			return crewPanelWorkflows(ctx, workspace)
 		}},
 		{id: "access", title: "Online", allowed: true, refreshFor: 15 * time.Second, background: true, read: func(ctx context.Context) (crewPanelSection, error) {

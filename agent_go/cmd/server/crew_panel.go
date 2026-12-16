@@ -707,7 +707,8 @@ func (api *StreamingAPI) crewPanelScope(r *http.Request, project string) (crewPr
 		return binding, doc, "", false
 	}
 	team, _ := readCrewTeam(project)
-	authority, _ := json.Marshal([]any{binding.OwnerID, binding.OwnedByCaller, userAccessForClaims(claims), doc, team.On, team.People})
+	projectUser := crewLivesOnServer(project) && crewIsProjectUser(binding.Binding.WorkspacePath, claims.UserID)
+	authority, _ := json.Marshal([]any{binding.OwnerID, binding.OwnedByCaller, projectUser, userAccessForClaims(claims), doc, team.On, team.People})
 	return binding, doc, crewTransferDigest(string(authority)), true
 }
 func (api *StreamingAPI) handleCrewPanel(w http.ResponseWriter, r *http.Request) {

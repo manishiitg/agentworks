@@ -74,6 +74,31 @@ export function isCompactSidePaneView(view: string): boolean {
   return view !== 'context' && view !== 'dashboard' && view !== 'workflow' && !isWideCodePaneView(view)
 }
 
+/**
+ * A brand-new solo project with no chats yet shows only its first-message page; the right panel arrives
+ * with the first chat. Shared/Team projects (including invited members with zero own agents) and open
+ * terminal conversations keep the right panel and its toggle available (#8602).
+ */
+export function isFirstChatPending({
+  hasSelected,
+  projectReady,
+  hasTab,
+  hasTerminalConversation,
+  isSharedProject,
+  isRunOnly,
+  isProjectUser,
+}: {
+  hasSelected: boolean
+  projectReady: boolean
+  hasTab: boolean
+  hasTerminalConversation: boolean
+  isSharedProject: boolean
+  isRunOnly: boolean
+  isProjectUser: boolean
+}): boolean {
+  return hasSelected && projectReady && !hasTab && !hasTerminalConversation && !isSharedProject && !isRunOnly && !isProjectUser
+}
+
 /** Keep both panes usable while honoring the resize rail's 15–85% bounds. */
 export function clampWorkSplitRatio(ratio: number, width: number): number {
   const minPaneWidth = 240
