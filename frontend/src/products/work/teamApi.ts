@@ -739,7 +739,7 @@ export function crewPeople(target: TeamTarget): Promise<CrewPeopleView> {
 /** One person's level: first what they gain and lose (confirm_needed), saved only with confirm=true (crew_people.go). */
 export async function changeCrewPerson(target: TeamTarget, change: CrewPeopleChange): Promise<CrewPeopleReply> {
   const reply = await teamRequest<CrewPeopleReply>(teamBaseTarget(target), '/people', 'POST', change)
-  if (!reply.confirm_needed) changed(target.localProject || target.project)
+  if (!reply.confirm_needed && !reply.selection) changed(target.localProject || target.project)
   return reply
 }
 
