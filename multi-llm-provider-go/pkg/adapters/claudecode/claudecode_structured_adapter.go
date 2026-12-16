@@ -581,7 +581,8 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 			if workingDir != "" {
 				cmd.Dir = workingDir
 			}
-			cmd.Env = environment
+			// Use only the host runtime selection, not a project environment override.
+			cmd.Env = append(environment, "AGENTWORKS_CLAUDE_BUN="+os.Getenv("AGENTWORKS_CLAUDE_BUN"))
 			cleanupSandbox, err := claudeSDKLandlock(opts, cmd, workingDir)
 			if err != nil {
 				kill()
