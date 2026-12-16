@@ -25,6 +25,8 @@ func TestCrewTeamTabSteadyReadSingleDecodeAndZeroRegistryWrites(t *testing.T) {
 		{"id":"owner","username":"owner","can_create":true,"products":["work"]},
 		{"id":"member","username":"member","can_create":true,"products":["work"]}
 	]}`)
+	// An online project's members come from its People (#8127), not team.json.
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "member")
 
 	// Seed a Team with two registered agents (owner + member).
 	agentA := crewTeamAgentIDPrefix + "11111111-1111-4111-8111-111111111111"
@@ -144,6 +146,7 @@ func TestCrewTeamTabSteadyReadSingleDecodeAndZeroRegistryWrites(t *testing.T) {
 	if err := writeCrewTeamFileAtomic(dir, removedTeam); err != nil {
 		t.Fatal(err)
 	}
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	stalePeople := []crewTeamAgentsPerson{{
 		UserID: "member",
 		Name:   "member",
