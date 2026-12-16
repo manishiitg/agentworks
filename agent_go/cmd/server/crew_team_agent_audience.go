@@ -10,7 +10,7 @@ import (
 
 // Every agent has two separate choices (#8197, owner 15 Dec 10:03, "Pair vs Share"):
 //   - Pair, "Work together in this chat": only its person (default), chosen people or the Whole Team. They read the
-//     whole chat and type in it. Works on any chat, private ones too.
+//     whole chat. Only Can type grants direct input. Works on any chat, private ones too.
 //   - Share, "Let the Team ask it": off for new chats. On, the whole Team and their agents may message it and get
 //     answers; they don't see the chat.
 const (
@@ -54,7 +54,7 @@ func (a crewTeamRegisteredAgent) pairedWithAnyone() bool {
 	return a.audience() != crewTeamAudienceOnlyMe
 }
 
-// canRead: viewer reads and types in this chat (Pair: the Whole Team, or viewer is one of its chosen people). Its own
+// canRead: viewer reads this chat (Pair: the Whole Team, or viewer is one of its chosen people). Its own
 // person is not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
 func (a crewTeamRegisteredAgent) canRead(viewer string) bool {
 	viewer = strings.TrimSpace(viewer)
@@ -76,6 +76,7 @@ func (a crewTeamRegisteredAgent) canBeAsked(viewer string) bool {
 
 // setAudience saves the Pair choice; Whole Team and Chosen people never both hold.
 func (a *crewTeamRegisteredAgent) setAudience(audience string, people []string) {
+	a.PairAccess = nil
 	a.InTeam, a.People = audience == crewTeamAudienceWholeTeam, nil
 	if audience == crewTeamAudienceChosen && len(people) > 0 {
 		a.People = append([]string(nil), people...)
@@ -96,7 +97,7 @@ func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
 		_, onlineRow := crewTeamMemberProjectID(a.OwnerID)
 		alwaysOn := onlineRow || crewLivesOnServer(t.ProjectID) && a.Place != "mac"
 		a.Shared = a.Shared || alwaysOn
-		a.InTeam, a.People = false, nil
+		a.InTeam, a.People, a.PairAccess = false, nil, nil
 		if p, ok := pairs[id]; ok {
 			if p.Scope == crewTeamAudienceWholeTeam {
 				a.InTeam = true

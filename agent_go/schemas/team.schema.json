@@ -330,6 +330,12 @@
         "pair": {
           "type": "string"
         },
+        "pair_access": {
+          "$ref": "#/$defs/TeamPairAccess"
+        },
+        "pair_access_enabled": {
+          "type": "boolean"
+        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamAudiencePerson"
@@ -1978,6 +1984,24 @@
       "required": [
         "person",
         "tokens"
+      ],
+      "type": "object"
+    },
+    "TeamPairAccess": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "people": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "default"
       ],
       "type": "object"
     },

@@ -483,6 +483,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"responsibilities": map[string]interface{}{"type": "string", "maxLength": 320, "description": "Team card: what this agent takes care of. Only with its person's approval."},
 				"when_others_ask":  map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. Optional. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
 				"when_asks":        map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes}, "description": "Per-person lines (\"When <person> asks\"): {\"<name>\": \"what this agent may do when they ask\"}, added to that person's asks only; \"\" removes one. Only when the person asks."},
+				"pair_access":      pairAccessToolSchema(),
 				"questions_only":   map[string]interface{}{"type": "boolean", "description": "Only these questions: true lets other people and their agents send this agent only a question from its card (examples). Its own person and pairs are unaffected. Only when the person asks."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "This agent's own standing instructions (several lines; \"\" clears them). Added to this agent's prompt only, after the platform, project and Team rules. Save the person's words; only when this agent's own person asks, from their own chat."},
 			}},
@@ -508,6 +509,10 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					share = &value
 				}
 				people, _ := stringListArg(args["people"])
+				pairAccess, parseErr := pairAccessToolArg(args["pair_access"])
+				if parseErr != nil || (pairAccess != nil && pair == nil) {
+					return "", errPairAccess
+				}
 				setTeam := pair != nil || share != nil
 				var ruleText *string
 				if value, ok := args["when_others_ask"].(string); ok {
@@ -586,7 +591,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				out := map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples}
 				if setRule || setTeam {
 					// One Team change carries the purpose, the limits and the share, so a share in the same call sees both.
-					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, WhenAsks: whenAsks, QuestionsOnly: questionsOnly, Pair: pair, Share: share, People: people, FromChat: true}
+					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, WhenAsks: whenAsks, QuestionsOnly: questionsOnly, Pair: pair, PairAccess: pairAccess, Share: share, People: people, FromChat: true}
 					if current := strings.TrimSpace(identity.Purpose); current != "" {
 						change.Purpose = &current
 					}

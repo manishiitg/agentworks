@@ -128,14 +128,15 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 // the Team ask it" on or off (setCrewTeamAgentShare); purpose is the agent's current purpose, sent by its own chat. FromChat marks a change from the agent's own chat,
 // which fills its own card in that turn, so the reply asks for no card draft.
 type crewTeamAgentRuleChange struct {
-	Key              string   `json:"agent_key"`
-	People           []string `json:"people,omitempty"`
-	Features         *string  `json:"features,omitempty"`
-	Responsibilities *string  `json:"responsibilities,omitempty"`
-	WhenOthersAsk    *string  `json:"when_others_ask,omitempty"`
-	Pair             *string  `json:"pair,omitempty"`
-	Share            *bool    `json:"share,omitempty"`
-	Purpose          *string  `json:"purpose,omitempty"`
+	Key              string          `json:"agent_key"`
+	People           []string        `json:"people,omitempty"`
+	Features         *string         `json:"features,omitempty"`
+	Responsibilities *string         `json:"responsibilities,omitempty"`
+	WhenOthersAsk    *string         `json:"when_others_ask,omitempty"`
+	PairAccess       *crewPairAccess `json:"pair_access,omitempty"`
+	Pair             *string         `json:"pair,omitempty"`
+	Share            *bool           `json:"share,omitempty"`
+	Purpose          *string         `json:"purpose,omitempty"`
 	// WhenAsks: per-person lines by name or user ID ("" removes one); QuestionsOnly: the Only these questions switch.
 	WhenAsks      map[string]string `json:"when_asks,omitempty"`
 	QuestionsOnly *bool             `json:"questions_only,omitempty"`
@@ -168,6 +169,9 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 			return errCrewShareUnknown
 		}
 	}
+	if in.PairAccess != nil && (!crewPairAccessEnabled() || share == "") {
+		return errPairAccess
+	}
 	if in.Purpose != nil {
 		if err := setCrewTeamAgentPurpose(ctx, project, person, in.Key, *in.Purpose); err != nil {
 			return err
@@ -194,7 +198,7 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 		}
 	}
 	if share != "" && share != crewTeamAudienceOnlyMe {
-		if err := setCrewTeamAgentAudience(ctx, project, person, in.Key, share, in.People); err != nil {
+		if err := saveCrewTeamPair(ctx, project, person, in.Key, share, in.People, in.PairAccess); err != nil {
 			return err
 		}
 	}
@@ -209,7 +213,7 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 // handleCrewTeamAgentRule is POST /crew-teams/{project}/agent-rule (crewTeamAgentRuleChange).
 func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, person string) {
 	var in crewTeamAgentRuleChange
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in) != nil || in.empty() {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in) != nil || in.empty() {
 		externalError(w, 400, "invalid_agent", "Choose your agent and give what to change: who works in its chat (pair), whether the Team can ask it (share), its purpose or its limits.")
 		return
 	}
@@ -229,6 +233,8 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 			externalError(w, 409, "online_space_rule", spaceRule.Error())
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
+		case errors.Is(err, errPairAccess):
+			externalError(w, 400, "invalid_pair_access", err.Error())
 		case errors.Is(err, errCrewShareUnknown):
 			externalError(w, 400, "invalid_pair", "Choose who works in this chat with you: pair=only_me, chosen (with people) or whole_team.")
 		case errors.Is(err, errCrewTeamAudiencePerson):
@@ -255,7 +261,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	reg := t.withProjectRecord(t.Agents[stored])
 	rule := reg.Rule
 	pair := reg.audience()
-	out := map[string]any{"pair": pair, "people": t.pairViewFor(stored, time.Now().UTC()), "share": reg.Shared, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab, "questions_only": rule.QuestionsOnly, "when_asks": crewTeamWhenAsksView(t, rule)}
+	out := map[string]any{"pair": pair, "pair_access": reg.PairAccess, "people": t.pairViewFor(stored, time.Now().UTC()), "share": reg.Shared, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab, "questions_only": rule.QuestionsOnly, "when_asks": crewTeamWhenAsksView(t, rule)}
 	// Let the Team ask it turned on with no card yet: the screen asks the chat's own backend to draft the card in one
 	// side call (POST /sessions/{id}/agent-card, #8197), with no turn in the chat.
 	draft := reg.Shared && in.Share != nil && *in.Share && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "")

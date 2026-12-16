@@ -387,6 +387,31 @@ func TestCrewTeamAgentRulePersistsAndReturnsPurpose(t *testing.T) {
 	if !found {
 		t.Fatal("member agent missing from Team tab")
 	}
+	// #8510: save via the same owner card route and reload; no write grant
+	// between the invitation and its View only setting.
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	save := func(body string, want int) {
+		req := httptest.NewRequest("POST", r.URL.Path, strings.NewReader(body)).WithContext(r.Context())
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("pair settings status %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+	}
+	save(`{"agent_key":"`+key+`","pair":"whole_team","pair_access":{"default":"view"}}`, 200)
+	save(`{"agent_key":"`+key+`","pair":"whole_team","pair_access":{"default":"invalid"}}`, 400)
+	savedTeam, err = readCrewTeam("rule-purpose")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, ok := savedTeam.registeredAgent("member", key)
+	if !ok || !reg.canRead("owner") || reg.canPairType("owner") || reg.Shared {
+		t.Fatal("view-only pairing missing after reload or changed Share")
+	}
+	card := crewShareAgentCard(savedTeam, crewTeamTabAgent{Key: reg.ID, Audience: crewTeamAudienceWholeTeam})
+	if !card.Ask.PairAccessEnabled || card.Ask.PairAccess == nil || card.Ask.PairAccess.Default != "view" {
+		t.Fatal("owner cannot see the saved access")
+	}
 }
 
 // #6909 (owner, 10 Dec): on their phone the owner of a Mac project changes how its agents are shared and nothing else.
