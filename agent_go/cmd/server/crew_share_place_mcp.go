@@ -30,14 +30,12 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 		return false, "", "Other AI apps reach your ordinary agents. Choose one of your agents in this project instead of a function, worker or copy chat.", "not_ordinary_chat"
 	}
 	if !IsLocalMode() {
-		// A Mac agent's chat lives on that Mac, so its server address is its Team address. The owner's own AI app reaches
-		// it there (crewTeamBridgeTarget admits the agent's own person, Only me and Team off included) and it answers
-		// when the Mac is on.
+		// A Mac agent's chat lives on that Mac. The server delivers to it only from its owner's own Crew agents or Team
+		// panel (crewOwnTeamAgentMessage); the owner's other AI apps over server MCP are refused (macSharedAudience
+		// reason=owner), so there is no server address to hand out. They connect on that Mac instead (#8557).
 		if t, err := readCrewTeamReadOnly(project); err == nil {
-			if a, ok := t.registeredAgent(user, chatKey); ok && a.OwnerID == user && a.Place == "mac" && a.Kind != "terminal" {
-				if address := crewTeamAgentBridgeAddress(user, a.ID); address != "" {
-					return true, crewShareMCPAction(address), "Your AI apps signed in to AgentWorks can message this agent by its address. It answers while your Mac is on.", "team_address"
-				}
+			if a, ok := t.registeredAgent(user, chatKey); ok && a.OwnerID == user && a.Place == "mac" {
+				return false, "", "This agent runs on your Mac. To reach it from another AI app, connect that app to AgentWorks on the same Mac (the agentworks command), not to this website.", "runs_on_mac"
 			}
 		}
 		if crewRelayTwin(project) {
@@ -80,6 +78,6 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 func crewShareMCPAction(address string) string {
 	return "Help the person reach only this agent from another AI app (for example Claude, ChatGPT or Cursor). " +
 		"Point them to Connect AI tools in AgentWorks: they add AgentWorks as a connector, sign in as themselves and allow messaging; never ask for, print or paste a token or key. " +
-		"Then have that app use the AgentWorks messages tool with action=send and target=" + address + "; this agent answers in the returned inbox_id. " +
+		"Then have that app use the AgentWorks messages tool: first action=register with a short agent_name for the app, then action=send with that agent_name and target=" + address + "; this agent answers in the returned inbox_id. " +
 		"Don't change who can use this agent, don't publish it to the network and don't connect the whole project."
 }
