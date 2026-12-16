@@ -58,27 +58,79 @@ async function save(context, place, panel, control) {
     button.click(),
   ])
   assert.ok(saved.ok(), panel + ' was not saved: ' + saved.status())
+  const payload = saved.request().postDataJSON?.() || {}
   await dismissProfileNudge(menu)
   if (await menu.isVisible()) await context.page.keyboard.press('Escape')
   await menu.waitFor({ state: 'hidden' })
+  return payload
 }
 
 const toggleShare = (context, place) => save(context, place, 'Team', menu => menu.getByRole('switch', { name: 'Share with Team' }))
 const pair = (context, place, label) => save(context, place, 'Pairing', async menu => {
   const option = menu.getByRole('radio', { name: new RegExp('^' + label) })
-  if (label !== 'Chosen people') return option
-  await option.click()
-  const picker = menu.getByRole('group', { name: 'Choose people' })
-  await picker.getByRole('checkbox', { name: /ben/i }).check()
-  return picker.getByRole('button', { name: 'Share with 1' })
+  await option.waitFor()
+  return option
 })
 
-async function checkAccess(context, place, shared, paired) {
-  await until('Recipient access did not settle: shared=' + shared + ', paired=' + paired, async () => {
+async function benUserID(context, place) {
+  const person = (await team(context.anna, place)).people?.find(item => item.name?.toLowerCase() === 'ben')
+  assert.ok(person?.user_id, 'Ben is missing from the Team people list')
+  return person.user_id
+}
+
+async function shareCard(context, place) {
+  const mine = await agent(context.anna, place)
+  assert.ok(mine?.key, 'Owner agent row is missing its key')
+  const page = await context.anna.api('GET', `/api/crew-teams/${place.team}/share`)
+  const cards = (page?.agents || []).filter(entry => entry.key === mine.key)
+  return cards.find(entry => !entry.team || entry.team === place.team) || cards[0]
+}
+
+/** #8510: invite Ben under Chosen people directly as View only or Can type (no temporary typing grant). */
+async function pairChosenPerson(context, place, levelLabel) {
+  const benId = await benUserID(context, place)
+  return save(context, place, 'Pairing', async menu => {
+    const chosen = menu.getByRole('radio', { name: /^Chosen people/ })
+    await chosen.waitFor()
+    await chosen.click()
+    const select = menu.getByRole('combobox', { name: 'Choose a teammate' })
+    await select.waitFor()
+    await select.selectOption(benId)
+    return menu.getByRole('button', { name: levelLabel, exact: true })
+  })
+}
+
+/** #8510: switch an already-paired person (or Whole Team default) between View only and Can type. */
+function setAccessInPairing(context, place, targetLabel, levelLabel) {
+  return save(context, place, 'Pairing', async menu => {
+    const group = menu.getByRole('group', { name: targetLabel })
+    await group.waitFor()
+    return group.getByRole('button', { name: levelLabel, exact: true })
+  })
+}
+
+async function checkAccess(context, place, shared, paired, { canWrite = paired, canMessage = shared || paired } = {}) {
+  await until('Recipient access did not settle: shared=' + shared + ', paired=' + paired + ', write=' + canWrite, async () => {
     const row = await agent(context.ben, place)
     if (!row) return !shared && !paired
-    return Boolean(row.shared) === shared && Boolean(row.can_pair_write) === paired && Boolean(row.chat_invited) === paired
+    return Boolean(row.shared) === shared &&
+      Boolean(row.chat_invited) === paired &&
+      Boolean(row.can_pair_write) === canWrite &&
+      Boolean(row.can_message) === canMessage
   })
+}
+
+async function assertViewOnlyUI(page) {
+  await page.locator('[data-testid="teammate-mode-strip"][data-mode="view"]').filter({ visible: true }).first().waitFor()
+  assert.equal(await page.getByRole('textbox', { name: /^Message in/ }).filter({ visible: true }).count(), 0, 'View-only teammate sees the direct chat composer')
+  assert.equal(await page.getByTestId('team-ask-input').filter({ visible: true }).count(), 0, 'View-only teammate sees team-ask-input')
+}
+
+async function assertViewOnlySendDenied(context, place, label, body) {
+  await refused(label, () => context.ben.api('POST', `/api/crew-teams/${place.team}/pair-send`, {
+    agent_id: place.agentId,
+    ...body,
+  }), /: 403 .*view_only/)
 }
 
 // Only this chat has this in it.
@@ -264,13 +316,19 @@ export const sharing = [
     name: 'Whole Team pairing: exactly one chat in the sidebar and its history opens',
     async run(context, place) {
       needsAddress(place)
-      await pair(context, place, 'Whole Team')
-      await checkAccess(context, place, true, true)
+      const card = await shareCard(context, place)
+      assert.equal(card?.ask?.pair_access_enabled, true, 'Share card did not advertise pair_access_enabled under test ring')
+      // #8510: a new Whole Team invitation starts at View only (chat_invited=true, can_pair_write=false, can_message=true).
+      const payload = await pair(context, place, 'Whole Team')
+      assert.equal(payload.pair, 'whole_team', 'Whole Team did not save pair=whole_team')
+      assert.equal(payload.pair_access?.default, 'view', 'New Whole Team invitation did not start at View only')
+      await checkAccess(context, place, true, true, { canWrite: false, canMessage: true })
       await openAsBen(context, place)
       assert.ok(place.session, 'No session was opened')
       const events = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
       assert.ok(JSON.stringify(events).includes(inChat(place)), 'The opened session events did not contain this chat\'s history')
       await joinAsBen(context.ben.page, place)
+      await assertViewOnlyUI(context.ben.page)
     },
   },
   {
@@ -288,8 +346,10 @@ export const sharing = [
     name: 'Pairing without Share: the teammate types and both people see the message',
     async run(context, place) {
       needsAddress(place)
+      await setAccessInPairing(context, place, 'Access for Whole Team', 'Can type')
       await toggleShare(context, place)
-      await checkAccess(context, place, false, true)
+      await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
+      await context.ben.page.reload()
       await joinAsBen(context.ben.page, place)
       await writeAsBen(context, place, `Hello from Ben in ${place.id}`)
     },
@@ -329,11 +389,82 @@ export const sharing = [
     },
   },
   {
+    // #8510: invite a chosen person directly into View only (no temporary typing grant), read history via chat_invited,
+    // verify no composer and direct/queued pair-send refusal (403 view_only), while agent ask works outside owner chat.
+    name: 'Pairing View only: chosen person reads history and asks via agent without composer or direct send',
+    async run(context, place) {
+      needsAddress(place)
+      const benId = await benUserID(context, place)
+      const payload = await pairChosenPerson(context, place, 'View only')
+      assert.equal(payload.pair, 'chosen', 'Chosen View only did not save pair=chosen')
+      assert.ok(payload.people?.includes(benId), 'Chosen View only omitted Ben from people')
+      assert.equal(payload.pair_access?.people?.[benId] ?? payload.pair_access?.default, 'view', 'Chosen View only did not save view access for Ben')
+      await checkAccess(context, place, false, true, { canWrite: false, canMessage: true })
+      const row = await until('Ben cannot see View-only paired agent', () => bensRow(context, place), 60_000)
+      place.address = row.address
+      await openAsBen(context, place)
+      assert.ok(place.session, 'No session was opened for View-only teammate')
+      const events = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
+      assert.ok(JSON.stringify(events).includes(inChat(place)), 'View-only session events did not contain this chat\'s history')
+      await joinAsBen(context.ben.page, place)
+      await assertViewOnlyUI(context.ben.page)
+      let lastReadError
+      await until('View-only teammate\'s agent cannot read history', async () => {
+        const answer = await read(context, place).catch(error => { lastReadError = error.message; return undefined })
+        return answer && JSON.stringify(answer).includes(inChat(place))
+      }).catch(error => { throw new Error(`${error.message}; the server said: ${lastReadError}`) })
+      const deniedDirect = `Denied view-only direct send in ${place.id}`
+      await assertViewOnlySendDenied(context, place, 'View-only direct pair-send', { message: deniedDirect })
+      await assertViewOnlySendDenied(context, place, 'View-only queued pair-send', { message: `Denied view-only queue in ${place.id}`, delivery_mode: 'queue' })
+      const question = `View-only agent question in ${place.id}`
+      const { inbox_id: inbox } = await ask(context, place, question)
+      assert.ok(inbox, 'View-only agent question got no receipt')
+      await until('No reply to View-only teammate\'s agent question', async () => JSON.stringify((await messages(context, { action: 'read', inbox_id: inbox, after: 0, limit: 30 })).messages || []).includes(REPLY), 180_000)
+      await openChat(context, place)
+      const ownerMessages = await context.page.getByTestId('chat-messages').filter({ visible: true }).first().innerText()
+      assert.ok(!ownerMessages.includes(deniedDirect), 'Denied View-only direct send appeared in owner chat')
+      assert.ok(!ownerMessages.includes(question), 'View-only agent question leaked into owner chat')
+    },
+  },
+  {
+    // #8510: upgrade existing View-only pair to Can type, downgrade back to View only (keeping chat_invited reads +
+    // joinAsBen without composer and refusing direct sends), then revoke to Off.
+    name: 'Pairing View only: upgrade to Can type, downgrade back to View only, and revoke',
+    async run(context, place) {
+      needsAddress(place)
+      const benId = await benUserID(context, place)
+      const upgraded = await setAccessInPairing(context, place, /Access for ben/i, 'Can type')
+      assert.equal(upgraded.pair, 'chosen', 'Upgrade did not keep pair=chosen')
+      assert.equal(upgraded.pair_access?.people?.[benId] ?? upgraded.pair_access?.default, 'type', 'Upgrade did not save type access for Ben')
+      await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
+      await context.ben.page.reload()
+      await joinAsBen(context.ben.page, place)
+      const upgradedMessage = `Hello after upgrade to Can type in ${place.id}`
+      await writeAsBen(context, place, upgradedMessage)
+
+      const downgraded = await setAccessInPairing(context, place, /Access for ben/i, 'View only')
+      assert.equal(downgraded.pair, 'chosen', 'Downgrade did not keep pair=chosen')
+      assert.equal(downgraded.pair_access?.people?.[benId] ?? downgraded.pair_access?.default, 'view', 'Downgrade did not save view access for Ben')
+      await checkAccess(context, place, false, true, { canWrite: false, canMessage: true })
+      await context.ben.page.reload()
+      await joinAsBen(context.ben.page, place)
+      await context.ben.page.getByText(upgradedMessage).filter({ visible: true }).first().waitFor()
+      await assertViewOnlyUI(context.ben.page)
+      const deniedAfterDowngrade = `Denied after downgrade in ${place.id}`
+      await assertViewOnlySendDenied(context, place, 'Direct send after downgrade to View only', { message: deniedAfterDowngrade })
+      await openChat(context, place)
+      const ownerMessages = await context.page.getByTestId('chat-messages').filter({ visible: true }).first().innerText()
+      assert.ok(!ownerMessages.includes(deniedAfterDowngrade), 'Denied post-downgrade send appeared in owner chat')
+
+      await stopPairing(context, place)
+    },
+  },
+  {
     name: 'Private: pair with a chosen person, then revoke again',
     async run(context, place) {
       needsAddress(place)
-      await pair(context, place, 'Chosen people')
-      await checkAccess(context, place, false, true)
+      await pairChosenPerson(context, place, 'Can type')
+      await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
       await context.ben.page.reload()
       await joinAsBen(context.ben.page, place)
       await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)

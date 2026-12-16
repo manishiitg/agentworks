@@ -191,7 +191,7 @@ async function launch(name, data, env = {}) {
     executablePath: exe, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'], timeout: 120_000,
     env: {
       ...process.env, RUNLOOP_USER_DATA_DIR: data, RUNLOOP_DOCS_DIR: path.join(data, 'workspace-docs'), CLI_UPDATE_ENABLED: 'false',
-      ELECTRON_ENABLE_LOGGING: '1', AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS: '1', ...env,
+      ELECTRON_ENABLE_LOGGING: '1', AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS: '1', AGENTWORKS_INSTALL_RING: 'test', ...env,
     },
   })
   const window_ = await started.firstWindow()
