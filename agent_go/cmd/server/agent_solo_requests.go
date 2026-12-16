@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -440,113 +439,6 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	}, nil
 }
 
-type projectTaskNeedGroup = apicontract.ProjectTaskNeedGroup
-
-func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer string) []projectTaskNeedGroup {
-	return api.projectTaskNeedsForUserWithConvs(ctx, viewer, nil)
-}
-
-func (api *StreamingAPI) projectTaskNeedsForUserWithConvs(ctx context.Context, viewer string, sharedConvs map[string]agentConversation) []projectTaskNeedGroup {
-	out := []projectTaskNeedGroup{}
-	if api == nil || api.projectActions == nil || strings.TrimSpace(viewer) == "" {
-		return out
-	}
-	projects, err := listAccessibleCrewProjects(ctx, viewer, "")
-	if err != nil || len(projects) == 0 {
-		return out
-	}
-	type candidate struct {
-		id   string
-		name string
-	}
-	candidates := make([]candidate, 0, len(projects))
-	seen := make(map[string]struct{}, len(projects))
-	for _, item := range projects {
-		projectID := strings.TrimSpace(fmt.Sprint(item["id"]))
-		if projectID == "" {
-			continue
-		}
-		if _, dup := seen[projectID]; dup {
-			continue
-		}
-		seen[projectID] = struct{}{}
-		projectName := strings.TrimSpace(fmt.Sprint(item["name"]))
-		if projectName == "" {
-			projectName = projectID
-		}
-		candidates = append(candidates, candidate{id: projectID, name: projectName})
-	}
-	if len(candidates) == 0 {
-		return out
-	}
-	if sharedConvs == nil {
-		if store, err := readAgentMessageSnapshot(ctx); err == nil {
-			sharedConvs = conditionFeedConvsFromSnapshot(viewer, store)
-		} else {
-			sharedConvs = map[string]agentConversation{}
-		}
-	}
-	svc := api.projectActions.conditionService()
-	results := make([]*projectTaskNeedGroup, len(candidates))
-	workers := 8
-	if len(candidates) < workers {
-		workers = len(candidates)
-	}
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
-	for i, cand := range candidates {
-		wg.Add(1)
-		go func(idx int, c candidate) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			row, ok, err := svc.projectTasksRowWithConvs(ctx, viewer, c.id, sharedConvs)
-			if err != nil || !ok || len(row.Tasks) == 0 {
-				return
-			}
-			var needing []crewPanelProjectTask
-			for _, t := range row.Tasks {
-				if !t.Done && strings.TrimSpace(t.NeedsYou) != "" {
-					needing = append(needing, t)
-				}
-			}
-			if len(needing) == 0 {
-				return
-			}
-			results[idx] = &projectTaskNeedGroup{
-				ProjectID:   c.id,
-				ProjectName: c.name,
-				Lead:        row.Lead,
-				NeedsCount:  len(needing),
-				Tasks:       needing,
-			}
-		}(i, cand)
-	}
-	wg.Wait()
-	for _, g := range results {
-		if g != nil {
-			out = append(out, *g)
-		}
-	}
-	slices.SortFunc(out, func(a, b projectTaskNeedGroup) int {
-		aAt, bAt := int64(0), int64(0)
-		if len(a.Tasks) > 0 {
-			aAt = a.Tasks[0].At
-		}
-		if len(b.Tasks) > 0 {
-			bAt = b.Tasks[0].At
-		}
-		if bAt != aAt {
-			if bAt > aAt {
-				return 1
-			}
-			return -1
-		}
-		return strings.Compare(strings.ToLower(a.ProjectName), strings.ToLower(b.ProjectName))
-	})
-	return out
-}
-
 func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if !crewTeamClaims(claims, "", false) || claims.AccessToken != nil || claims.Scope != "" {
@@ -554,20 +446,15 @@ func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Reque
 		externalError(w, http.StatusForbidden, "needs_you_forbidden", "Sign in to your own AgentWorks account to view Needs you.")
 		return
 	}
-	var (
-		needs       = []soloWorkNeed{}
-		sharedConvs = map[string]agentConversation{}
-	)
+	needs := []soloWorkNeed{}
 	if store, err := readAgentMessageSnapshot(r.Context()); err == nil {
 		needs = soloNeedsFromSnapshot(claims.UserID, store)
-		sharedConvs = conditionFeedConvsFromSnapshot(claims.UserID, store)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(apicontract.NeedsYouListResponse{
-		Needs:        needs,
-		ProjectTasks: api.projectTaskNeedsForUserWithConvs(r.Context(), claims.UserID, sharedConvs),
-	})
+	// Autopilot tasks are no longer listed here (owner, 16 Dec): the per-poll scan of every project is gone and the
+	// tasks stay on each project's Autopilot page.
+	_ = json.NewEncoder(w).Encode(apicontract.NeedsYouListResponse{Needs: needs})
 }
 
 func (api *StreamingAPI) handleNeedsYouAnswer(w http.ResponseWriter, r *http.Request) {

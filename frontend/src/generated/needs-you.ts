@@ -20,7 +20,6 @@ export interface NeedsYouSchema {
   project_task_check: ProjectTaskCheck;
   project_task_draft_target: ProjectTaskDraftTarget;
   project_task_event: ProjectTaskEvent;
-  project_task_need_group: ProjectTaskNeedGroup;
   project_task_ref: ProjectTaskRef;
   solo_need_item: SoloNeedItem;
   task_file: NeedTaskFile;
@@ -43,7 +42,6 @@ export interface NeedChooseAgentOption {
 }
 export interface NeedsYouListResponse {
   needs: SoloNeedItem[];
-  project_tasks: ProjectTaskNeedGroup[];
 }
 export interface SoloNeedItem {
   agent: string;
@@ -71,12 +69,28 @@ export interface NeedTaskFile {
   name: string;
   size: number;
 }
-export interface ProjectTaskNeedGroup {
-  lead?: string;
-  needs_count: number;
-  project_id: string;
-  project_name: string;
-  tasks: ProjectTask[];
+export interface ProjectFeedItem {
+  at: number;
+  done?: boolean;
+  history?: ProjectFeedMove[];
+  id?: string;
+  step?: string;
+  sub?: string;
+  tasks?: ProjectFeedTask[];
+  title: string;
+  url?: string;
+}
+export interface ProjectFeedMove {
+  at: number;
+  by?: string;
+  note?: string;
+  step?: string;
+}
+export interface ProjectFeedTask {
+  agent: string;
+  cli?: string;
+  state: string;
+  title: string;
 }
 export interface ProjectTask {
   activity?: ProjectTaskEvent[];
@@ -135,33 +149,10 @@ export interface ProjectTaskDraftTarget {
   thread_id?: string;
   tool: string;
 }
-export interface ProjectFeedMove {
-  at: number;
-  by?: string;
-  note?: string;
-  step?: string;
-}
 export interface ProjectTaskRef {
   at: number;
   by?: string;
   kind: string;
-  title: string;
-  url?: string;
-}
-export interface ProjectFeedTask {
-  agent: string;
-  cli?: string;
-  state: string;
-  title: string;
-}
-export interface ProjectFeedItem {
-  at: number;
-  done?: boolean;
-  history?: ProjectFeedMove[];
-  id?: string;
-  step?: string;
-  sub?: string;
-  tasks?: ProjectFeedTask[];
   title: string;
   url?: string;
 }

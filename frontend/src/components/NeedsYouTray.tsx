@@ -11,17 +11,11 @@ import { useLiveRefetch } from '../hooks/useLiveRefetch'
 import { NeedCard } from '../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../products/work/TeamActivity'
 import type { TaskFileContent } from '../products/work/TaskAttachments'
-import type { NeedAnswerRequest, NeedAnswerResponse, NeedsYouListResponse, ProjectTaskNeedGroup } from '../generated/needs-you'
-import { dismissProjectTask, projectTaskAnswer, projectTaskMessage } from '../products/work/ProjectTasksRow'
-import { openSidebarProject } from './workspace/SidebarServerGroup'
-import { fillLastAgentDraft } from '../utils/agentPurposeDraft'
+import type { NeedAnswerRequest, NeedAnswerResponse, NeedsYouListResponse } from '../generated/needs-you'
 import { openGlobalTab } from '../utils/globalProductNavigation'
-import { formatRelativeSeconds } from '../utils/relativeTime'
 import { isAgentWorksForeground, playAlertSound, useNotificationSoundPrefs } from '../utils/sound'
 import { collectLocalPromptNeeds, type LocalPromptNeed, type SoloNeedItem } from './MonitorNeedsYouSection'
 import { TID } from '../testids'
-
-export type { ProjectTaskNeedGroup }
 
 export type TrayTeamNeedEntry = {
   key: string
@@ -38,12 +32,11 @@ const APPROVAL_LABELS: Record<string, string> = {
   cancel: 'Cancel',
 }
 
-type TrayFilter = 'all' | 'now' | 'team' | 'tasks'
+type TrayFilter = 'all' | 'now' | 'team'
 
 function useNeedsYouFeed() {
   const userId = useAuthStore(state => state.user?.id || '')
   const [soloNeeds, setSoloNeeds] = useState<SoloNeedItem[]>([])
-  const [taskGroups, setTaskGroups] = useState<ProjectTaskNeedGroup[]>([])
   const [refresh, setRefresh] = useState(0)
 
   const reload = useCallback(() => {
@@ -66,14 +59,12 @@ function useNeedsYouFeed() {
   useEffect(() => {
     if (!userId) {
       setSoloNeeds([])
-      setTaskGroups([])
       return
     }
     let cancelled = false
     void api.get<NeedsYouListResponse>('/api/needs-you').then(({ data }) => {
       if (cancelled) return
       setSoloNeeds(Array.isArray(data?.needs) ? data.needs : [])
-      setTaskGroups(Array.isArray(data?.project_tasks) ? data.project_tasks : [])
     }).catch(() => {
       // Quiet on transient poll errors; keep last known list.
     })
@@ -88,11 +79,11 @@ function useNeedsYouFeed() {
     return data
   }, [])
 
-  return { soloNeeds, taskGroups, answerSoloNeed }
+  return { soloNeeds, answerSoloNeed }
 }
 
 /** Dedicated top-bar Needs-you tray (#5073): surfaces every item waiting on the user
- * across all projects and Teams (Blocked now + Team + collapsible Tasks),
+ * across all projects and Teams (Blocked now + Team; Autopilot tasks stay on the Autopilot page, owner 16 Dec),
  * keeping the Process Monitor strictly for live running agents. */
 export const NeedsYouTray: React.FC<{
   teamNeeds: TrayTeamNeedEntry[]
@@ -104,7 +95,6 @@ export const NeedsYouTray: React.FC<{
   const [busyId, setBusyId] = useState<string | null>(null)
   const [promptErrors, setPromptErrors] = useState<Record<string, string>>({})
   const [closedPromptIds, setClosedPromptIds] = useState<Set<string>>(() => new Set())
-  const [taskGroupOpenById, setTaskGroupOpenById] = useState<Record<string, boolean>>({})
   const btnRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState({ left: 0, top: 0 })
@@ -112,7 +102,7 @@ export const NeedsYouTray: React.FC<{
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache) as ActiveSessionInfo[]
   const chatTabs = useChatTabsWithoutDrafts()
   const tabEvents = useChatStore(state => state.tabEvents) as Record<string, PollingEvent[]>
-  const { soloNeeds, taskGroups, answerSoloNeed } = useNeedsYouFeed()
+  const { soloNeeds, answerSoloNeed } = useNeedsYouFeed()
   const [soundPrefs, updateSoundPrefs] = useNotificationSoundPrefs()
   const soundMuted = !soundPrefs.enabled || soundPrefs.style === 'off'
   const seenTeamNeedIdsRef = useRef<Set<string> | null>(null)
@@ -139,11 +129,7 @@ export const NeedsYouTray: React.FC<{
   const blockedNowCount = localPrompts.length + soloNeeds.length
   const teamCount = teamNeeds.length
   const urgentCount = blockedNowCount + teamCount
-  const taskCount = useMemo(
-    () => taskGroups.reduce((sum, g) => sum + (g.needs_count || g.tasks.length), 0),
-    [taskGroups],
-  )
-  const totalCount = urgentCount + taskCount
+  const totalCount = urgentCount
 
   useEffect(() => {
     if (totalCount === 0 && open) onClose()
@@ -181,7 +167,7 @@ export const NeedsYouTray: React.FC<{
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [open, filter, urgentCount, taskCount])
+  }, [open, filter, urgentCount])
 
   const answerPrompt = async (item: LocalPromptNeed, rawLabel: string) => {
     const question = item.prompt.questions[0]
@@ -207,28 +193,12 @@ export const NeedsYouTray: React.FC<{
     }
   }
 
-  const draftProjectTaskAnswer = (projectId: string, prompt: string) => {
-    onClose()
-    if (!fillLastAgentDraft(projectId, prompt)) {
-      openSidebarProject('crew', projectId)
-      window.setTimeout(() => {
-        if (!fillLastAgentDraft(projectId, prompt)) {
-          useChatStore.getState().addToast('Opened project — paste or send your answer in its chat.', 'info')
-        }
-      }, 450)
-    }
-  }
-
   if (totalCount === 0) return null
 
   const showNow = filter === 'all' || filter === 'now'
   const showTeam = filter === 'all' || filter === 'team'
-  const showTasks = filter === 'all' || filter === 'tasks'
 
-  const trayTitle = [
-    urgentCount > 0 ? `${urgentCount} ${urgentCount === 1 ? 'needs' : 'need'} you` : '',
-    taskCount > 0 ? `${taskCount} ${taskCount === 1 ? 'task needs' : 'tasks need'} you` : '',
-  ].filter(Boolean).join(' · ')
+  const trayTitle = `${urgentCount} ${urgentCount === 1 ? 'needs' : 'need'} you`
 
   return (
     <>
@@ -246,16 +216,7 @@ export const NeedsYouTray: React.FC<{
         }`}
       >
         <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[hsl(var(--warning))]" />
-        {urgentCount > 0 ? (
-          <>
-            <span className="text-[hsl(var(--warning))]">{urgentCount}</span>
-            {taskCount > 0 && (
-              <span className="text-[10.5px] text-muted-foreground">+{taskCount}</span>
-            )}
-          </>
-        ) : (
-          <span>{taskCount}</span>
-        )}
+        <span className="text-[hsl(var(--warning))]">{urgentCount}</span>
       </button>
 
       {open && createPortal(
@@ -275,10 +236,7 @@ export const NeedsYouTray: React.FC<{
             </span>
             <div className="flex items-center gap-2">
               <span className="text-[11px] text-muted-foreground">
-                {[
-                  urgentCount > 0 ? `${urgentCount} urgent` : '',
-                  taskCount > 0 ? `${taskCount} project ${taskCount === 1 ? 'task' : 'tasks'}` : '',
-                ].filter(Boolean).join(' · ')}
+                {urgentCount} urgent
               </span>
               <button
                 type="button"
@@ -311,7 +269,6 @@ export const NeedsYouTray: React.FC<{
               ['all', `All (${totalCount})`],
               ...(blockedNowCount > 0 ? [['now', `Blocked now (${blockedNowCount})`] as const] : []),
               ...(teamCount > 0 ? [['team', `Team (${teamCount})`] as const] : []),
-              ...(taskCount > 0 ? [['tasks', `Tasks (${taskCount})`] as const] : []),
             ] as readonly (readonly [TrayFilter, string])[]).map(([key, label]) => (
               <button
                 key={key}
@@ -410,104 +367,6 @@ export const NeedsYouTray: React.FC<{
               </section>
             )}
 
-            {showTasks && taskCount > 0 && (
-              <section aria-label="Tasks needing you" className="flex flex-col gap-2">
-                <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  <span>Tasks · {taskCount} across {taskGroups.length} {taskGroups.length === 1 ? 'project' : 'projects'}</span>
-                  <span className="font-normal normal-case tracking-normal">Click to expand</span>
-                </div>
-                {taskGroups.map((group, idx) => {
-                  const defaultOpen = filter === 'tasks' ? idx === 0 : urgentCount === 0 && idx === 0
-                  const isOpen = taskGroupOpenById[group.project_id] ?? defaultOpen
-                  return (
-                  <details
-                    key={group.project_id}
-                    open={isOpen}
-                    onToggle={event => {
-                      const nextOpen = (event.currentTarget as HTMLDetailsElement).open
-                      setTaskGroupOpenById(prev => (prev[group.project_id] === nextOpen ? prev : { ...prev, [group.project_id]: nextOpen }))
-                    }}
-                    className="group overflow-hidden rounded-lg border border-border bg-muted/20"
-                  >
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/40">
-                      <span className="min-w-0 truncate">{group.project_name}</span>
-                      <span className="shrink-0 text-[11px] font-semibold text-[hsl(var(--warning))]">
-                        {group.needs_count} {group.needs_count === 1 ? 'needs' : 'need'} you <span className="inline-block transition-transform group-open:rotate-90">▸</span>
-                      </span>
-                    </summary>
-                    <div className="divide-y divide-border border-t border-border bg-background/60">
-                      {group.tasks.map(task => (
-                        <div key={task.id} className="px-3 py-2 text-xs">
-                          <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
-                            <span>{task.due ? `Due ${task.due}` : (group.lead || 'Task')}{task.at ? ` · ${formatRelativeSeconds(task.at)}` : ''}</span>
-                            <button
-                              type="button"
-                              onClick={() => { onClose(); openSidebarProject('crew', group.project_id) }}
-                              className="text-[10.5px] text-muted-foreground hover:text-foreground"
-                            >
-                              Open project →
-                            </button>
-                          </div>
-                          <p className="mt-0.5 break-words text-[12.5px] font-semibold leading-snug text-foreground">{task.title}</p>
-                          {task.needs_you && (
-                            <p className="mt-0.5 line-clamp-3 whitespace-pre-line break-words text-[11.5px] text-[hsl(var(--warning))]">{task.needs_you}</p>
-                          )}
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            {task.yours && (
-                              <button
-                                type="button"
-                                onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('done', task))}
-                                className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
-                              >
-                                Done
-                              </button>
-                            )}
-                            {task.proposed && !task.held && (
-                              <button
-                                type="button"
-                                onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('approve', task))}
-                                className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
-                              >
-                                Approve
-                              </button>
-                            )}
-                            {task.choices?.slice(0, 3).map((choice, cIdx) => (
-                              <button
-                                key={choice}
-                                type="button"
-                                onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskAnswer(task, choice))}
-                                className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
-                                  cIdx === 0 && !task.proposed && !task.yours
-                                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                                    : 'border border-border bg-background hover:bg-muted'
-                                }`}
-                              >
-                                {choice}
-                              </button>
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() => { void dismissProjectTask(group.project_id, task) }}
-                              className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] hover:bg-muted"
-                            >
-                              Dismiss
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('reply', task))}
-                              className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] hover:bg-muted"
-                            >
-                              Reply…
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                  )
-                })}
-              </section>
-            )}
           </div>
         </div>,
         document.body,
