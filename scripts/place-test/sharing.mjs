@@ -195,7 +195,7 @@ async function pairedSessionForBen(ben, place) {
 }
 
 /** Ben opens the chat on the website, from the Team panel (or left sidebar for pair-only Mac/SSH chats, #8329), and reads it. */
-async function openAsBen({ ben, file, log }, place, { via = 'panel' } = {}) {
+async function openAsBen({ ben, file, log }, place, { via = 'panel', expectedText = inChat(place) } = {}) {
   const { page, api } = ben
   const seenSessions = new Set()
   const recordSession = request => {
@@ -209,11 +209,11 @@ async function openAsBen({ ben, file, log }, place, { via = 'panel' } = {}) {
   try {
     await page.reload()
     if (via === 'sidebar') {
-      await joinAsBen(page, place)
+      await joinAsBen(page, place, expectedText)
     } else {
       const row = await bensPanelRow(page, place)
       await row.click()
-      await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+      await page.getByText(expectedText).filter({ visible: true }).first().waitFor()
     }
     assert.ok(
       seenSessions.has(expectedSession),
@@ -231,13 +231,13 @@ async function openAsBen({ ben, file, log }, place, { via = 'panel' } = {}) {
 }
 
 // Check the recipient's *visible* list, not just a successful save on the owner.
-async function joinAsBen(page, place) {
+async function joinAsBen(page, place, expectedText = inChat(place)) {
   // Match the paired chat's exact name so Ben's own "${place.chat} (fork)" copy isn't counted as a duplicate.
   const rows = page.getByTestId('sidebar-agent').filter({ visible: true, has: page.getByText(place.chat, { exact: true }) })
   await rows.first().waitFor()
   assert.equal(await rows.count(), 1, 'A paired chat appears more than once')
   await rows.click()
-  await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+  await page.getByText(expectedText).filter({ visible: true }).first().waitFor()
   assert.equal(await rows.count(), 1, 'Opening a paired chat duplicated it')
 }
 
@@ -251,14 +251,21 @@ async function allRefused(context, place) {
 /** Ben, pairing, writes in the chat itself: it answers on his screen, and Anna sees his message in hers. */
 async function writeAsBen(context, place, message) {
   const { page } = context.ben
-  const replies = page.getByText(REPLY).filter({ visible: true })
+  const transcript = page.getByTestId('chat-messages').filter({ visible: true }).first()
   const box = page.getByRole('textbox', { name: /^Message in/ }).filter({ visible: true }).first()
   await box.waitFor({ timeout: 60_000 })
-  const before = await replies.count()
   await box.fill(message)
   await box.press('Enter')
-  await until('Ben sees no reply to his message', async () => await replies.count() > before, 120_000)
+  // Wait for REPLY rendered after Ben's exact message rather than counting visible REPLY nodes:
+  // TerminalEventTranscript is virtualized (Virtuoso), so appending a new turn can unmount an
+  // older REPLY above the viewport and leave the visible count unchanged.
+  await until('Ben sees no reply to his message', async () => {
+    const text = await transcript.innerText().catch(() => '')
+    const sentAt = text.lastIndexOf(message)
+    return sentAt !== -1 && text.slice(sentAt + message.length).includes(REPLY)
+  }, 120_000)
     .finally(() => page.screenshot({ path: context.file(`ben-pairing-${place.id}.png`) }))
+  place.latestMessage = message
   await openChat(context, place)
   await context.page.getByTestId('chat-messages').filter({ visible: true }).first().getByText(message).first().waitFor()
 }
@@ -429,11 +436,12 @@ export const sharing = [
       const row = await until('Ben cannot see View-only paired agent', () => bensRow(context, place), 60_000)
       place.address = row.address
       // #8329: pair-only Mac/SSH chats (Share off) live in Ben's left sidebar (joinAsBen), not the Team panel.
-      await openAsBen(context, place, { via: place.id === 'online' ? 'panel' : 'sidebar' })
+      const expectedVisible = place.latestMessage || inChat(place)
+      await openAsBen(context, place, { via: place.id === 'online' ? 'panel' : 'sidebar', expectedText: expectedVisible })
       assert.ok(place.session, 'No session was opened for View-only teammate')
       const events = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
       assert.ok(JSON.stringify(events).includes(inChat(place)), 'View-only session events did not contain this chat\'s history')
-      if (place.id === 'online') await joinAsBen(context.ben.page, place)
+      if (place.id === 'online') await joinAsBen(context.ben.page, place, expectedVisible)
       await assertViewOnlyUI(context.ben.page)
       let lastReadError
       await until('View-only teammate\'s agent cannot read history', async () => {
@@ -465,7 +473,7 @@ export const sharing = [
       assert.equal(upgraded.pair_access?.people?.[benId] ?? upgraded.pair_access?.default, 'type', 'Upgrade did not save type access for Ben')
       await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
       await context.ben.page.reload()
-      await joinAsBen(context.ben.page, place)
+      await joinAsBen(context.ben.page, place, place.latestMessage || inChat(place))
       const upgradedMessage = `Hello after upgrade to Can type in ${place.id}`
       await writeAsBen(context, place, upgradedMessage)
 
@@ -474,7 +482,7 @@ export const sharing = [
       assert.equal(downgraded.pair_access?.people?.[benId] ?? downgraded.pair_access?.default, 'view', 'Downgrade did not save view access for Ben')
       await checkAccess(context, place, false, true, { canWrite: false, canMessage: true })
       await context.ben.page.reload()
-      await joinAsBen(context.ben.page, place)
+      await joinAsBen(context.ben.page, place, upgradedMessage)
       await context.ben.page.getByText(upgradedMessage).filter({ visible: true }).first().waitFor()
       await assertViewOnlyUI(context.ben.page)
       const deniedAfterDowngrade = `Denied after downgrade in ${place.id}`
@@ -493,7 +501,7 @@ export const sharing = [
       await pairChosenPerson(context, place, 'Can type')
       await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
       await context.ben.page.reload()
-      await joinAsBen(context.ben.page, place)
+      await joinAsBen(context.ben.page, place, place.latestMessage || inChat(place))
       await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
       await stopPairing(context, place)
     },
