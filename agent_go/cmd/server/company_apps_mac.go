@@ -37,8 +37,14 @@ const companyAppsFailBackoff = 30 * time.Second
 var companyAppsCooldown = struct {
 	sync.Mutex
 	failUntil map[string]time.Time
+	// notOnServer remembers paired projects whose server project is not on that server (404 unknown_project), keyed
+	// like failUntil, with the Mac project they belong to. The Mac answers from its own list without asking again
+	// until that project's panel changes (pairing rewritten, moved online) or the person signs in again. Team health
+	// 16 Dec: the server still got 315 unknown_project asks a day after #8333, one per panel open.
+	notOnServer map[string]string
 }{
-	failUntil: map[string]time.Time{},
+	failUntil:   map[string]time.Time{},
+	notOnServer: map[string]string{},
 }
 
 func companyAppsCooldownKey(person, connID, crewID string) string {
@@ -54,11 +60,37 @@ func clearCompanyAppsCooldown(person, connID string) {
 			delete(companyAppsCooldown.failUntil, k)
 		}
 	}
+	for k := range companyAppsCooldown.notOnServer {
+		if strings.HasPrefix(k, prefix) {
+			delete(companyAppsCooldown.notOnServer, k)
+		}
+	}
+}
+
+// forgetCompanyAppsNotOnServer drops what was remembered for a Mac project when its panel changes, so the next
+// panel open asks the server again.
+func forgetCompanyAppsNotOnServer(project string) {
+	if project == "" {
+		return
+	}
+	companyAppsCooldown.Lock()
+	removed := 0
+	for k, p := range companyAppsCooldown.notOnServer {
+		if p == project {
+			delete(companyAppsCooldown.notOnServer, k)
+			removed++
+		}
+	}
+	companyAppsCooldown.Unlock()
+	if removed > 0 {
+		log.Printf("[COMPANY_APPS] event=not_on_server_forgotten project=%s entries=%d reason=crew_panel", project, removed)
+	}
 }
 
 func resetCompanyAppsCooldownForTest() {
 	companyAppsCooldown.Lock()
 	companyAppsCooldown.failUntil = map[string]time.Time{}
+	companyAppsCooldown.notOnServer = map[string]string{}
 	companyAppsCooldown.Unlock()
 }
 
@@ -199,6 +231,14 @@ func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspac
 	if !ok || src.crewID == "" {
 		return personCompanyAppsView{}, false, ""
 	}
+	key := companyAppsCooldownKey(person, src.conn.ID, src.crewID)
+	companyAppsCooldown.Lock()
+	_, remembered := companyAppsCooldown.notOnServer[key]
+	companyAppsCooldown.Unlock()
+	if remembered {
+		logOnChange("company_apps_nos|"+person+"|"+src.crewID, "[COMPANY_APPS] event=list_skipped source=paired_server person=%s crew=%s server=%s reason=not_on_server_remembered asked_server=false", logUsernameForUserID(person), src.crewID, src.conn.Name)
+		return personCompanyAppsView{}, false, "not_on_server"
+	}
 	started := time.Now()
 	view, result, skippedCooldown := src.fetchListWithCooldown(ctx, person)
 	elapsedMS := time.Since(started).Milliseconds()
@@ -207,7 +247,13 @@ func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspac
 		return personCompanyAppsView{}, true, result
 	}
 	if result == "not_on_server" {
-		// The paired server project doesn't exist there: answer from the Mac (handled=false), not with a 502.
+		// The paired server project doesn't exist there: answer from the Mac (handled=false), not with a 502, and
+		// don't ask again until this Mac project's panel changes.
+		if roots, found, err := crewStorageRoots(workspace); err == nil && found && roots.ID != "" {
+			companyAppsCooldown.Lock()
+			companyAppsCooldown.notOnServer[key] = roots.ID
+			companyAppsCooldown.Unlock()
+		}
 		logOnChange("company_apps_paired|"+person+"|"+src.crewID, "[COMPANY_APPS] event=list source=paired_server person=%s crew=%s server=%s result=not_on_server fallback=mac_list", logUsernameForUserID(person), src.crewID, src.conn.Name)
 		return personCompanyAppsView{}, false, result
 	}

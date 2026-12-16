@@ -17,6 +17,7 @@ func init() { crewroot.OnSyncWritten = publishCrewPanelChanged }
 // IDs only; current Crew admission is checked at delivery as well as on GET.
 func publishCrewPanelChanged(project string) {
 	if project != "" {
+		forgetCompanyAppsNotOnServer(project)
 		livefeed.Default.PublishProject(livefeed.CrewPanel, project)
 	}
 }

@@ -165,10 +165,25 @@ func TestCompanyAppsPairedProjectNotOnServerFallsBackToMac(t *testing.T) {
 			t.Fatalf("open %d: handled=%t result=%q, want the Mac to answer (handled=false, not_on_server)", i, handled, result)
 		}
 	}
-	if listCalls.Load() != 3 {
-		t.Fatalf("server list calls = %d, want 3 (reads stay live, nothing cached)", listCalls.Load())
+	// Team health 16 Dec: 315 unknown_project asks a day. The server is asked once; later opens answer from the Mac.
+	if listCalls.Load() != 1 {
+		t.Fatalf("server list calls = %d, want 1 (a project known not to be on the server is not asked again)", listCalls.Load())
+	}
+	// The project's panel changes (pairing rewritten, moved online): the next open asks the server again.
+	publishCrewPanelChanged(projectID)
+	if _, handled, result := api.pairedCompanyApps(context.Background(), owner, folder); handled || result != "not_on_server" {
+		t.Fatalf("after panel change: handled=%t result=%q", handled, result)
+	}
+	if listCalls.Load() != 2 {
+		t.Fatalf("server list calls after panel change = %d, want 2", listCalls.Load())
 	}
 	out := logs.String()
+	if n := strings.Count(out, "reason=not_on_server_remembered asked_server=false"); n != 1 {
+		t.Fatalf("want one remembered-skip line, got %d in:\n%s", n, out)
+	}
+	if !strings.Contains(out, "event=not_on_server_forgotten project="+projectID+" entries=1 reason=crew_panel") {
+		t.Fatalf("want the forget line on panel change, got:\n%s", out)
+	}
 	if n := strings.Count(out, "event=server_list_refused"); n != 1 || !strings.Contains(out, "crew=deleted-server-proj server=Company status=404 result=not_on_server reason=unknown_project") {
 		t.Fatalf("want one server_list_refused line with status and reason, got %d in:\n%s", n, out)
 	}
