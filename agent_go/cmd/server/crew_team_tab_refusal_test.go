@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // #5871: /tab and /terminal-agents answer 403 with a stable error.reason (and log reason=)
@@ -163,4 +164,134 @@ func TestDesktopProxyCacheInvalidationScopedOnTeam403(t *testing.T) {
 	if remaining != 0 {
 		t.Fatalf("expected full connection cache wipe on 401, remaining=%d", remaining)
 	}
+}
+
+// #8602: an online project member admitted solely via a company Team (team.json missing or On=false,
+// direct Users empty) must be able to read /tab and /terminal-agents without getting reason=not_team_project,
+// while /folders, team writes, and outsiders stay refused.
+func TestCrewTeamTabAndTerminalAgentsAdmitCompanyTeamMemberWhenTeamOff(t *testing.T) {
+	api, project, _ := companyTeamsTestProject(t, "customer")
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	bob := &UserClaims{UserID: "bob", Username: "bob"}
+	cara := &UserClaims{UserID: "cara", Username: "cara"}
+
+	created, refusal := api.companyTeamsDo(owner, "create", "", "Engineering", "")
+	if refusal != nil || created.Team == nil {
+		t.Fatalf("create company team: %+v", refusal)
+	}
+	teamID := created.Team.ID
+	if _, refusal := api.companyTeamsDo(owner, "add_person", teamID, "", "bob"); refusal != nil {
+		t.Fatalf("add bob to company team: %+v", refusal)
+	}
+	if code := companyTeamLink(t, api, project, teamID, apicontract.CrewPeopleMoveTeamAdd); code != http.StatusOK {
+		t.Fatalf("link company team to project: status=%d", code)
+	}
+
+	router := mux.NewRouter()
+	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+
+	call := func(method, path string, claims *UserClaims, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if claims != nil {
+			r = r.WithContext(context.WithValue(r.Context(), UserContextKey, claims))
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+
+	assertForbiddenReason := func(t *testing.T, w *httptest.ResponseRecorder, wantReason string) {
+		t.Helper()
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status=%d want 403 body=%s", w.Code, w.Body.String())
+		}
+		var errBody struct {
+			Error struct {
+				Reason string `json:"reason"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &errBody); err != nil {
+			t.Fatalf("decode 403 body %q: %v", w.Body.String(), err)
+		}
+		if wantReason != "" && errBody.Error.Reason != wantReason {
+			t.Fatalf("reason=%q want %q (body=%s)", errBody.Error.Reason, wantReason, w.Body.String())
+		}
+	}
+
+	checkMemberAllowedAndBoundaries := func(t *testing.T) {
+		t.Helper()
+		// Company-Team-only member reads /tab -> 200 online_team with owner + bob in People and TeamPanel populated.
+		tabW := call(http.MethodGet, "/api/crew-teams/"+project+"/tab", bob, "")
+		if tabW.Code != http.StatusOK {
+			t.Fatalf("bob GET /tab status=%d want 200 body=%s", tabW.Code, tabW.Body.String())
+		}
+		var tabReply crewTeamTabReply
+		if err := json.Unmarshal(tabW.Body.Bytes(), &tabReply); err != nil {
+			t.Fatalf("decode /tab reply: %v", err)
+		}
+		if tabReply.PanelKind != "online_team" {
+			t.Fatalf("panel_kind=%q want online_team", tabReply.PanelKind)
+		}
+		if tabReply.TeamPanel == nil {
+			t.Fatalf("expected team_panel populated for online_team member")
+		}
+		if tabReply.Team.CanManage {
+			t.Fatalf("expected non-builder company-Team member can_manage=false")
+		}
+		seenOwner, seenBob := false, false
+		for _, p := range tabReply.People {
+			if p.UserID == "owner" {
+				seenOwner = true
+			}
+			if p.UserID == "bob" {
+				seenBob = true
+			}
+		}
+		if !seenOwner || !seenBob {
+			t.Fatalf("expected owner and bob in tab.people, got %+v", tabReply.People)
+		}
+
+		// Company-Team-only member reads /terminal-agents -> 200 (not 403 reason=not_team_project).
+		termW := call(http.MethodGet, "/api/crew-teams/"+project+"/terminal-agents", bob, "")
+		if termW.Code != http.StatusOK {
+			t.Fatalf("bob GET /terminal-agents status=%d want 200 body=%s", termW.Code, termW.Body.String())
+		}
+		var termReply struct {
+			Agents []crewOwnTerminalAgent `json:"agents"`
+		}
+		if err := json.Unmarshal(termW.Body.Bytes(), &termReply); err != nil {
+			t.Fatalf("decode /terminal-agents reply: %v", err)
+		}
+
+		// /folders must stay refused for non-builder company-Team members (no folder browsing widening).
+		foldersW := call(http.MethodGet, "/api/crew-teams/"+project+"/folders", bob, "")
+		assertForbiddenReason(t, foldersW, "not_team_member")
+
+		// Team writes must stay refused for non-builder company-Team members.
+		writeW := call(http.MethodPut, "/api/crew-teams/"+project, bob, `{"on":true,"name":"Hijack"}`)
+		if writeW.Code != http.StatusForbidden {
+			t.Fatalf("bob PUT /crew-teams/%s status=%d want 403 body=%s", project, writeW.Code, writeW.Body.String())
+		}
+
+		// Outsider (not in company Team) still gets 403 reason=not_team_project on /tab and /terminal-agents.
+		assertForbiddenReason(t, call(http.MethodGet, "/api/crew-teams/"+project+"/tab", cara, ""), "not_team_project")
+		assertForbiddenReason(t, call(http.MethodGet, "/api/crew-teams/"+project+"/terminal-agents", cara, ""), "not_team_project")
+	}
+
+	t.Run("no team.json", checkMemberAllowedAndBoundaries)
+
+	if err := writeCrewTeam(crewTeam{ProjectID: project, OwnerID: "owner", Name: "Engineering Project", On: false, People: []crewTeamPerson{}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("team.json on=false", checkMemberAllowedAndBoundaries)
+
+	// Removing bob from the company Team revokes /tab and /terminal-agents immediately.
+	if _, refusal := api.companyTeamsDo(owner, "remove_person", teamID, "", "bob"); refusal != nil {
+		t.Fatalf("remove bob from company team: %+v", refusal)
+	}
+	t.Run("revoked after leaving company team", func(t *testing.T) {
+		assertForbiddenReason(t, call(http.MethodGet, "/api/crew-teams/"+project+"/tab", bob, ""), "not_team_project")
+		assertForbiddenReason(t, call(http.MethodGet, "/api/crew-teams/"+project+"/terminal-agents", bob, ""), "not_team_project")
+	})
 }

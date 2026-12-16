@@ -24,6 +24,20 @@ func crewServerProjectBuilder(project, user string) bool {
 	return root != "" && crewSeatBuilder(root, user)
 }
 
+// crewServerOnlineTeamMember says whether user is an active member of an online Team project (including via company
+// Team only, when team.json has On=false or does not exist yet). Used for read-only Team tab / terminal-agents
+// admission without widening write, folder, or builder permissions.
+func crewServerOnlineTeamMember(project, user string) bool {
+	user = strings.TrimSpace(user)
+	if IsLocalMode() || strings.TrimSpace(project) == "" || user == "" || !crewLivesOnServer(project) || !crewTeamAccountActive(user) {
+		return false
+	}
+	if onlineProjectSpace(project) != onlineSpaceTeam {
+		return false
+	}
+	return slices.Contains(projectAgentAudience(project), user)
+}
+
 // crewServerProjectAudiencePeople are the active people a Pair on an agent in a server project may include: active builders (main owner + co-owners) plus active members of every linked Team.
 func crewServerProjectAudiencePeople(project string) []string {
 	if IsLocalMode() || strings.TrimSpace(project) == "" || !crewLivesOnServer(project) {
@@ -285,8 +299,11 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	}
 
 	// Users' Team chats open through Project agents, not the builders' Pair directory.
+	// Non-builder Team members (e.g. company-Team-only users) do not run the builder Pair directory below, so they
+	// also see paired project agents owned by builders here.
+	viewerIsBuilder := crewServerProjectBuilder(t.ProjectID, viewer)
 	for _, reg := range t.Agents {
-		if !reg.canBeAsked(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || crewServerProjectBuilder(t.ProjectID, reg.OwnerID) {
+		if !reg.canBeAsked(viewer) || !strings.HasPrefix(reg.ChatKey, t.ProjectID+codeChatSideMarker) || (viewerIsBuilder && crewServerProjectBuilder(t.ProjectID, reg.OwnerID)) {
 			continue
 		}
 		binding, ok := projectTeamAgentFor(ctx, t, t.ProjectID, reg.ChatKey)
@@ -300,6 +317,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 				Team:             t.ProjectID, ID: reg.ID, Kind: "agent", Name: binding.Title,
 				PersonID: binding.StorageUser, Person: crewPersonShortName(binding.StorageUser),
 				Place: "server", Online: true, Audience: reg.audience(),
+				ChatReadable: reg.canRead(viewer),
 			},
 		})
 	}
@@ -362,6 +380,9 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	}
 
 	// 2. Other builders' visible agents (owner + co-owners), matching crewOwnerChatRecords & crewSeatReaches.
+	if !viewerIsBuilder {
+		return
+	}
 	tabs, err := crewOwnerChatRecords(ctx, viewer, crewProfileID, t.ProjectID, root)
 	if err != nil {
 		return

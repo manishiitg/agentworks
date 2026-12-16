@@ -347,9 +347,9 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	}
 	out.NewTeam = out.PanelKind == "" && crewTeamIsNew(t, viewer)
 	if !t.On {
-		// Online project (#4940): owner and co-owners get own agents + other builders'
-		// visible agents and unified sharing controls with no separate Team needed.
-		if crewServerProjectBuilder(t.ProjectID, viewer) {
+		// Online project (#4940, #8602): builders and online Team members (including company-Team-only members)
+		// get the online Team panel without requiring legacy team.json On=true.
+		if crewServerProjectBuilder(t.ProjectID, viewer) || crewServerOnlineTeamMember(t.ProjectID, viewer) {
 			crewServerTeamTabFor(ctx, t, viewer, setups, defaultKey, &out)
 			crewTeamFillDoing(t, viewer, out.People)
 			logCrewTeamShownRows(t, viewer, out.Agents)

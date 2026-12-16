@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -150,6 +151,21 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	}
 	// Re-read after metadata I/O; leaving or revoking membership cannot leave rows.
 	current, err := terminalCrewAdmission(t.ProjectID, claims.UserID)
+	if err != nil {
+		owner := ownerOfCrewProjectID(t.ProjectID)
+		if crewTeamAccountActive(owner) && (crewServerProjectBuilder(t.ProjectID, claims.UserID) || crewServerOnlineTeamMember(t.ProjectID, claims.UserID)) {
+			latest, readErr := readCrewTeam(t.ProjectID)
+			if os.IsNotExist(readErr) && owner != "" {
+				latest, readErr = crewTeam{ProjectID: t.ProjectID, OwnerID: owner, People: []crewTeamPerson{}}, nil
+			}
+			if readErr == nil {
+				if latest.OwnerID != owner && owner != "" {
+					latest.OwnerID = owner
+				}
+				current, err = latest, nil
+			}
+		}
+	}
 	if err != nil {
 		latest, readErr := readCrewTeamOrNew(t.ProjectID, claims.UserID)
 		reason := crewTeamTabRefusalReason(readErr, ownerOfCrewProjectID(t.ProjectID), latest)
