@@ -1,5 +1,5 @@
 import { SSHMachineBadge } from '../SSHMachineBadge'
-import { openConnectedServers } from './ConnectedServersMenuItem'
+import { ServerSignInNotice } from './ServerSignInNotice'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 import { useState, type ReactNode } from 'react'
 import type { DesktopConnection } from '../../services/desktopConnections'
@@ -135,11 +135,15 @@ export function SidebarProjectDirectory({ model, open, removeOnlineCopy, childre
     ? directoryGroups.map(group => ({ ...group, projects: group.projects.filter(needsInput) }))
     : directoryGroups
   const now = Date.now()
-  const unavailable = connections.filter(connection => connection.id !== active && inventory[connection.id]?.status && inventory[connection.id]?.status !== 'connected')
+  const unavailable = connections.filter(connection => {
+    const status = inventory[connection.id]?.status
+    return connection.id !== active && (status === 'unavailable' || (connection.kind === 'ssh' && status === 'sign_in'))
+  })
   const loadingPlaces = connections.filter(connection => connection.id !== active && !inventory[connection.id]?.status)
   // No projects anywhere: the welcome card above says so, so no search box or empty list (owner, 7 Dec).
   const nothingYet = rows.length === 0 && !normalizedQuery
   return <div aria-label="Project directory" className="space-y-4">
+    <ServerSignInNotice model={model} />
     {!nothingYet && <div className="flex flex-wrap items-center gap-2">
       <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
         <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -212,9 +216,7 @@ export function SidebarProjectDirectory({ model, open, removeOnlineCopy, childre
     </section>)}
     {children}
     {loadingPlaces.length > 0 && <p role="status" className="text-xs text-muted-foreground">Loading {loadingPlaces.map(connection => connection.name).join(', ')}…</p>}
-    {unavailable.map(connection => inventory[connection.id]?.status === 'sign_in'
-      ? <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => openConnectedServers(connection.server)}>{connection.name} · Sign in again</button>
-      : <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => void refresh(true)}>{connection.name} unavailable · Retry</button>)}
+    {unavailable.map(connection => <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => void refresh(true)}>{connection.name} unavailable · Retry</button>)}
     {!nothingYet && !groups.some(group => group.projects.length > 0) && !children && loadingPlaces.length === 0 &&
       <div className="space-y-2 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
         <p>{needsOnly ? 'No projects need your input in this view.' : normalizedQuery ? 'No matching projects.' : 'No projects yet.'}</p>

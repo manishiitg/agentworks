@@ -8,7 +8,7 @@ import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
 import type { ProviderManifestEntry } from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { takePendingServerAddress } from '../workspace/ConnectedServersMenuItem'
-import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { serversChanged, useDesktopSignIn } from '../../hooks/useDesktopSignIn'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
@@ -153,7 +153,7 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                             ? <span className="text-amber-600 dark:text-amber-400">● Connected, AI account status unavailable</span>
                             : <span className="text-amber-600 dark:text-amber-400">● {isSSH ? 'Offline' : 'Cannot reach'}</span>}
                     {!isRestarting && server.status === 'sign_in' && server.server && (
-                      <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(SIGN_IN_AGAIN_EVENT, { detail: { server: server.server } }))} className="ml-1.5 font-medium text-primary hover:underline">
+                      <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(SIGN_IN_AGAIN_EVENT, { detail: { server: server.server, id: server.id } }))} className="ml-1.5 font-medium text-primary hover:underline">
                         Sign in again
                       </button>
                     )}
@@ -289,18 +289,10 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
  *  saved connection is replaced, not duplicated). */
 const SIGN_IN_AGAIN_EVENT = 'servers-sign-in-again'
 
-/** Every place that shows servers refreshes after one is connected or disconnected. */
-function serversChanged() {
-  void useConnectedWorkStore.getState().refresh(true)
-  window.dispatchEvent(new Event('provider-connections-changed'))
-}
-
 /** Connect a server: its address, then sign in in the browser; the server's card appears when that finishes. */
 export function ConnectServerForm({ onConnected }: { onConnected?: () => void } = {}) {
   const [server, setServer] = useState(() => takePendingServerAddress())
-  const [pending, setPending] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, pending, error, connect } = useDesktopSignIn(() => { setServer(''); onConnected?.() })
   useEffect(() => {
     const prefill = (event: Event) => { const address = (event as CustomEvent<{ server?: string }>).detail?.server; if (address) setServer(address) }
     window.addEventListener('show-servers-page', prefill)
@@ -309,40 +301,14 @@ export function ConnectServerForm({ onConnected }: { onConnected?: () => void } 
   // Sign in again from a signed-out server card: start the browser sign-in for that address right away.
   useEffect(() => {
     const again = (event: Event) => {
-      const address = (event as CustomEvent<{ server?: string }>).detail?.server
-      if (address && !pending && !busy) { setServer(address); void connect(address) }
+      const { server: address, id } = (event as CustomEvent<{ server?: string; id?: string }>).detail ?? {}
+      if (address && !pending && !busy) { setServer(address); void connect(address, id) }
     }
     window.addEventListener(SIGN_IN_AGAIN_EVENT, again)
     return () => window.removeEventListener(SIGN_IN_AGAIN_EVENT, again)
   })
-  useEffect(() => {
-    if (!pending) return
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout>
-    const check = async () => {
-      try {
-        const data = await desktopRequest<{ connection_id: string; error: string }>(`/sign-in/${pending}`)
-        if (disposed) return
-        if (data.error) throw new Error(data.error)
-        if (data.connection_id) { setPending(null); setServer(''); serversChanged(); onConnected?.(); return }
-        timer = setTimeout(() => void check(), 1500)
-      } catch (checkError) { if (!disposed) { setPending(null); setError((checkError as Error).message) } }
-    }
-    void check()
-    return () => { disposed = true; clearTimeout(timer) }
-  }, [pending, onConnected])
-  const connect = async (address = server) => {
-    setBusy(true); setError('')
-    try {
-      const result = await desktopRequest<{ state: string; url: string }>('', 'POST', { server: address })
-      setPending(result.state)
-      if (window.electronAPI?.openExternal) await window.electronAPI.openExternal(result.url)
-      else window.open(result.url, '_blank', 'noopener,noreferrer')
-    } catch (connectError) { setPending(null); setError((connectError as Error).message) }
-    finally { setBusy(false) }
-  }
   return (
-    <form noValidate onSubmit={event => { event.preventDefault(); if (server.trim()) void connect() }} className="rounded-xl border border-dashed border-gray-300 p-4 dark:border-gray-700">
+    <form noValidate onSubmit={event => { event.preventDefault(); if (server.trim()) void connect(server) }} className="rounded-xl border border-dashed border-gray-300 p-4 dark:border-gray-700">
       <p className="flex items-center gap-2 text-sm font-medium text-foreground"><Plus className="h-4 w-4" />Connect a server</p>
       <p className="mt-1 text-xs text-muted-foreground">Paste any link from your server's website, then sign in in your browser.</p>
       <div className="mt-3 flex flex-wrap gap-2">
