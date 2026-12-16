@@ -33,7 +33,7 @@ func crewScriptFilesProxyWrite(w http.ResponseWriter, r *http.Request) bool {
 	if claims == nil || claims.AccessToken != nil {
 		return false
 	}
-	if access := userAccessForClaims(claims); access.Disabled || !access.CanEdit || !userAllowedProduct(claims, "work") || !crewProjectOwnedByCaller(claims.UserID, binding.CrewRoot) {
+	if access := userAccessForClaims(claims); access.Disabled || !access.CanEdit || !userAllowedProduct(claims, "work") || !crewScriptBuilder(binding.CrewRoot, claims.UserID) {
 		writeJSONError(w, http.StatusForbidden, "Only this project's Builder can edit its workflows. Ask in the project's chat instead.")
 		return true
 	}

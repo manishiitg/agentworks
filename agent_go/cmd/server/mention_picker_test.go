@@ -62,6 +62,7 @@ func TestMentionPickerScopesOrderAndExcludesUnlinked(t *testing.T) {
 	}
 
 	// Team on Project A with fixtureUserB.
+	shareCrewUsersForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: fixtureCrewID,
 		Name:      "Storefront Team",
@@ -74,6 +75,7 @@ func TestMentionPickerScopesOrderAndExcludesUnlinked(t *testing.T) {
 
 	// Team on linked Project B with fixtureUserC (must NEVER appear as a person in Project A's # picker).
 	const fixtureUserC = "user-c-linked-only"
+	shareCrewUsersForTest(t, "Crew/beta-folder", fixtureUserC)
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: "beta-crew",
 		Name:      "Backend Team",
@@ -178,6 +180,8 @@ func TestAdmitTurnAgentRefsRefusesPersonFromLinkedProject(t *testing.T) {
 
 	// Team on Alpha has fixtureUserB; Team on linked Beta has linkedOnlyUser.
 	const linkedOnlyUser = "linked-only-teammate"
+	shareCrewUsersForTest(t, "Crew/beta-folder", linkedOnlyUser)
+	shareCrewUsersForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
 	if err := writeCrewTeam(crewTeam{ProjectID: fixtureCrewID, Name: "Alpha Team", OwnerID: fixtureUserA, On: true, People: []crewTeamPerson{{UserID: fixtureUserB}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -307,6 +311,7 @@ func TestMentionPickerFooterAndSearchMissHints(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	shareCrewUsersForTest(t, "Crew/"+fixtureCrewFolder, fixtureUserB)
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: fixtureCrewID,
 		Name:      "Alpha Team",

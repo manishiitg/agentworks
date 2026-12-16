@@ -42,7 +42,7 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 		ctx = internalBotRequestContext(ctx, userID)
 		claims := GetUserFromContext(ctx)
 		root := canonicalCrewWorkspaceRoot(crewRoot)
-		if claims == nil || claims.UserID != userID || root == "" || !crewProjectOwnedByCaller(userID, root) {
+		if claims == nil || claims.UserID != userID || root == "" || !crewScriptBuilder(root, userID) {
 			return "", fmt.Errorf("only this project's owners can edit its workflows; open your project chat or dashboard instead")
 		}
 		if isExternalCrewDirectCall(ctx) && !api.externalCrewReferenceAllowed(ctx, claims, root, true) {

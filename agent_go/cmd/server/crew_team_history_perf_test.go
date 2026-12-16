@@ -26,7 +26,7 @@ func TestCrewTeamHistoryTargetedClashesAndEventsParityAndAllocs(t *testing.T) {
 	project := "history-perf"
 	crewTeamTestDocs(t, project, project)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"member","username":"member","can_create":true,"products":["work"]},{"id":"outsider","username":"outsider","can_create":true,"products":["work"]}]}`)
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project, Users: []string{"member"}}); err != nil {
 		t.Fatal(err)
 	}
 	folder := crewTeamFolder{ID: "f1", Folders: []string{"team"}}
