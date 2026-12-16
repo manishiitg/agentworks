@@ -40,7 +40,8 @@ async function dismissProfileNudge(menu) {
 async function openMenu(context, place, panel) {
   await openChat(context, place)
   await chip(context.page, panel).click()
-  const menu = context.page.getByRole('dialog', { name: panel, exact: true })
+  const dialogName = panel === 'Pairing' ? /^Pairing$/ : /^(Share|Team)$/
+  const menu = context.page.getByRole('dialog', { name: dialogName })
   await menu.waitFor()
   if (await dismissProfileNudge(menu) && !await menu.isVisible()) {
     // Clicking "Keep initials" closes the popover; reopen it for the actual control.
@@ -48,6 +49,28 @@ async function openMenu(context, place, panel) {
     await menu.waitFor()
   }
   return menu
+}
+
+async function teamShareSwitch(menu) {
+  const teamDest = menu.locator('button[data-share-dest="team"]').filter({ visible: true }).first()
+  if (await teamDest.isVisible().catch(() => false) && await teamDest.getAttribute('aria-pressed') !== 'true') {
+    await teamDest.click()
+  }
+  const sw = menu.getByRole('switch', { name: 'Share with Team' })
+  await sw.waitFor()
+  await until('Share with Team switch stayed disabled', async () => !await sw.isDisabled())
+  return sw
+}
+
+async function assertTeamShareSwitch(context, place, expected) {
+  const menu = await openMenu(context, place, 'Share')
+  try {
+    const sw = await teamShareSwitch(menu)
+    assert.equal(await sw.getAttribute('aria-checked'), String(expected), `Share with Team switch expected aria-checked=${expected}`)
+  } finally {
+    if (await menu.isVisible()) await context.page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+  }
 }
 
 async function save(context, place, panel, control) {
@@ -65,7 +88,7 @@ async function save(context, place, panel, control) {
   return payload
 }
 
-const toggleShare = (context, place) => save(context, place, 'Team', menu => menu.getByRole('switch', { name: 'Share with Team' }))
+const toggleShare = (context, place) => save(context, place, 'Share', menu => teamShareSwitch(menu))
 const pair = (context, place, label) => save(context, place, 'Pairing', async menu => {
   const option = menu.getByRole('radio', { name: new RegExp('^' + label) })
   await option.waitFor()
@@ -282,9 +305,8 @@ export const sharing = [
       const mine = await until('Missing owner row', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
       place.agentId = mine.id
       assert.ok(!mine.shared && mine.audience === 'only_me', 'A new chat was shared or paired')
-      for (const panel of ['Pairing', 'Team']) {
-        await chip(context.page, panel).and(context.page.locator('[aria-label$="· Off"]')).waitFor()
-      }
+      await chip(context.page, 'Pairing').and(context.page.locator('[aria-label="Pairing · Off"]')).waitFor()
+      await assertTeamShareSwitch(context, place, false)
     },
   },
   {
@@ -515,9 +537,8 @@ export const sharing = [
       needsAddress(place)
       await context.page.reload()
       await openChat(context, place)
-      for (const panel of ['Pairing', 'Team']) {
-        await chip(context.page, panel).and(context.page.locator('[aria-label$="· Off"]')).waitFor()
-      }
+      await chip(context.page, 'Pairing').and(context.page.locator('[aria-label="Pairing · Off"]')).waitFor()
+      await assertTeamShareSwitch(context, place, false)
       await allRefused(context, place)
     },
   },
