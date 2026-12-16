@@ -80,6 +80,8 @@ func crewTeamQuestionsOnlyLine(name string, questions []string) string {
 }
 
 // crewTeamQuestionsOnlyAdmits checks a message to a Team agent against its "Only these questions" switch.
+// Its own person (or online-project maker) and full-pair teammates who can type (canPairType) are exempt;
+// Share-only and View-only teammates must match a listed question (#8197, #8510).
 func crewTeamQuestionsOnlyAdmits(userID string, target triggerTarget, message string) error {
 	id := strings.TrimSpace(target.TeamAgentID)
 	if id == "" || IsLocalMode() {
@@ -98,7 +100,7 @@ func crewTeamQuestionsOnlyAdmits(userID string, target triggerTarget, message st
 		return nil
 	}
 	a := t.withProjectRecord(t.Agents[id])
-	if !a.Rule.QuestionsOnly || userID == "" || userID == a.OwnerID || userID == crewTeamProjectMaker(a.OwnerID) || a.canRead(userID) {
+	if !a.Rule.QuestionsOnly || userID == "" || userID == a.OwnerID || userID == crewTeamProjectMaker(a.OwnerID) || a.canPairType(userID) {
 		return nil
 	}
 	if crewTeamQuestionMatches(a.Examples, message) {
