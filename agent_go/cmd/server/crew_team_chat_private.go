@@ -53,7 +53,9 @@ func crewMacAnyConversation(ctx context.Context, project, conversation string) (
 func (api *StreamingAPI) crewMacChatLimit(r *http.Request, project, conversation string) *crewChatRefusal {
 	viewer := GetUserIDFromContext(r.Context())
 	t, err := readCrewTeam(project)
-	if os.IsNotExist(err) {
+	// A stopped Team has no Mac roster to search. Treat it like a missing
+	// Team before an unresolved conversation can look like the viewer's own.
+	if os.IsNotExist(err) || (err == nil && !t.On) {
 		if viewer != "" && viewer != ownerOfCrewProjectID(project) {
 			return &crewChatRefusal{project: project, person: ownerOfCrewProjectID(project), agent: conversation}
 		}
