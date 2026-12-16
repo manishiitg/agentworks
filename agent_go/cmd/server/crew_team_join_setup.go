@@ -104,7 +104,7 @@ func (api *StreamingAPI) crewTeamJoinSetup(ctx context.Context, claims *UserClai
 	}
 	targetID := ""
 	for _, t := range targets {
-		if main, _ := t["main"].(bool); main {
+		if main, _ := t["is_default"].(bool); main { // crewChecklistTargets names the default agent is_default (#8644: "main" never matched, so no Mac join sent its setup)
 			if online, _ := t["online"].(bool); online {
 				targetID, _ = t["id"].(string)
 			}
@@ -219,4 +219,25 @@ func (api *StreamingAPI) crewTeamJoinSetupPending(ctx context.Context, claims *U
 			api.crewTeamJoinSetup(ctx, claims, c, s.MemberOf, team.Name, id, true)
 		}()
 	}
+}
+
+// crewTeamOnlineJoinSetup: an accept on the website sends the same one-time setup request to the person's own default
+// agent in the Team's project, when they have one online. The submission ID matches the Mac and native joins', so a
+// later join sends nothing twice.
+func (api *StreamingAPI) crewTeamOnlineJoinSetup(ctx context.Context, claims *UserClaims, team crewTeam) {
+	targets, err := crewChecklistTargets(ctx, claims, team.ProjectID)
+	if err != nil {
+		log.Printf("[TEAM_SETUP] project=%q person=%q operation=join_setup outcome=skipped reason=agents_unavailable target=online", team.ProjectID, claims.UserID)
+		return
+	}
+	for _, t := range targets {
+		if main, _ := t["is_default"].(bool); main {
+			if online, _ := t["online"].(bool); online {
+				id, _ := t["id"].(string)
+				api.crewTeamNativeJoinSetup(ctx, claims, team, id)
+				return
+			}
+		}
+	}
+	log.Printf("[TEAM_SETUP] project=%q person=%q operation=join_setup outcome=skipped reason=no_agent_yet target=online agents=%d", team.ProjectID, claims.UserID, len(targets))
 }

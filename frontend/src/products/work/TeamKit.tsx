@@ -135,7 +135,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
     ? <details><summary className="cursor-pointer font-medium">Connections by person</summary><ByPerson view={view} /></details>
     : null
   return <div data-testid={TID.TEAM_KIT} className="min-w-0 text-sm">
-    <div className="mb-3 border-b border-border pb-3"><TeamOnboardingPlan target={target} projectId={projectId} /></div>
+    <TeamOnboardingPlan target={target} projectId={projectId}>
     <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress} pluginActions={pluginActions}
       optionalCount={sharedPlugins ? optionalCount : 0}
       optional={sharedPlugins && <TeamSharedPlugins key={[captureChatIdentity(), projectId, target.connection, target.sshConnection, target.project, workspacePath].join(':')}
@@ -155,5 +155,6 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
       </details>}
     </TeamSetups>
     {folder !== undefined && <TeamThemes target={target} folder={folder} />}
+    </TeamOnboardingPlan>
   </div>
 }

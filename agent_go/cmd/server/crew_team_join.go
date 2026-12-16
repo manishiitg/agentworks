@@ -202,6 +202,18 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 		externalError(w, 409, "team_connection_required", err.Error())
 		return
 	}
+	// A retry after an interrupted join (#8644, owner 16 Dec: "reuse an existing workspace on retry, never duplicate or
+	// move it"): this Mac already has the Team's copy, so Join opens it instead of making a second folder.
+	if local := crewTeamMemberCopy(project); local != "" && (input.LocalProject == "" || input.LocalProject == local) {
+		var team crewTeam
+		if err := crewTeamRemoteJSON(r.Context(), claims.UserID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/invite", map[string]bool{"accept": true}, &team); err != nil {
+			_ = crewTeamRemoteJSON(r.Context(), claims.UserID, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &team)
+		}
+		log.Printf("[TEAM_JOIN] request_id=%s project=%s person=%s local_project=%s event=join_reused place=mac machine_kind=%s", crewTeamJoinRequestID(r.Context()), project, claims.UserID, local, currentMachineKind())
+		go api.crewTeamJoinSetup(r.Context(), claims, c, project, team.Name, local, false)
+		externalJSON(w, map[string]any{"team": team, "project_id": local, "where": "mac", "reused": true})
+		return
+	}
 	// A place is required (owner, 7 Dec): New folder, a chosen folder, or one of the person's projects.
 	input.Folder = strings.TrimSpace(input.Folder)
 	mode := crewTeamJoinMode(input)

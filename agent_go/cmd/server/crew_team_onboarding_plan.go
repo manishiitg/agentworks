@@ -165,9 +165,12 @@ func crewOnboardingView(t crewTeam, viewer string) (map[string]any, error) {
 	for _, a := range featured {
 		ids = append(ids, a.ID)
 	}
-	logOnChange("team_onboarding_view|"+t.ProjectID+"|"+viewer, "[TEAM_ONBOARDING] project=%q person=%q event=plan_view saved=%t featured=%d candidates=%d first_task=%t owner=%t", t.ProjectID, viewer, saved, len(featured), len(candidates), plan.FirstTask != "", viewer == t.OwnerID)
-	out := map[string]any{"first_task": plan.FirstTask, "featured": ids, "agents": featured, "saved": saved, "can_edit": t.member(viewer) || viewer == t.OwnerID}
-	if t.member(viewer) || viewer == t.OwnerID {
+	// A project User (online projects) works in the existing project through chat: no own copy, Git or Team setup
+	// steps (owner, 16 Dec, #8644), so their onboarding is the plan alone.
+	user := crewOnboardingProjectUser(t.ProjectID, viewer)
+	logOnChange("team_onboarding_view|"+t.ProjectID+"|"+viewer, "[TEAM_ONBOARDING] project=%q person=%q event=plan_view saved=%t featured=%d candidates=%d first_task=%t owner=%t project_user=%t", t.ProjectID, viewer, saved, len(featured), len(candidates), plan.FirstTask != "", viewer == t.OwnerID, user)
+	out := map[string]any{"first_task": plan.FirstTask, "featured": ids, "agents": featured, "saved": saved, "can_edit": !user && t.member(viewer), "setup": !user}
+	if !user && t.member(viewer) {
 		out["candidates"] = candidates
 	}
 	if saved {
@@ -284,4 +287,13 @@ func crewTeamTabAccess(project, viewer string, rows []crewTeamTabAgent) {
 			logOnChange("team_agent_access|"+project+"|"+viewer+"|"+row.ID, "[TEAM_ONBOARDING] project=%q person=%q agent=%q event=agent_access access=%q chat_invited=%t can_pair_write=%t can_message=%t", project, viewer, row.ID, row.Access, row.ChatInvited, row.CanPairWrite, row.CanMessage)
 		}
 	}
+}
+
+// crewOnboardingProjectUser: the viewer is a User of this online project (not its owner or a co-owner).
+func crewOnboardingProjectUser(project, viewer string) bool {
+	if !crewLivesOnServer(project) {
+		return false
+	}
+	root := crewProjectRootByID(project)
+	return root != "" && crewIsProjectUser(root, viewer) && !crewIsCoOwner(root, viewer) && ownerOfCrewProjectID(project) != viewer
 }

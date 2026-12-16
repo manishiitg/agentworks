@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, Eye, MessageCircle, Pencil, Sparkles, SquarePen } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
@@ -10,7 +10,7 @@ import { teamFailure, teamRequest, useTeamTab, type TeamTarget } from './teamApi
  * the person who invites and the person who joins. The server drafts it, keeps it and decides who can reach which
  * agent; featuring an agent never changes access. */
 export type OnboardingAgent = { id: string; name: string; owner_id: string; owner_name: string; purpose?: string }
-export type OnboardingPlanView = { off?: boolean; first_task: string; featured: string[]; agents: OnboardingAgent[]; candidates?: OnboardingAgent[]; saved: boolean; can_edit: boolean; updated_by?: string; updated_at?: string }
+export type OnboardingPlanView = { off?: boolean; first_task: string; featured: string[]; agents: OnboardingAgent[]; candidates?: OnboardingAgent[]; saved: boolean; can_edit: boolean; setup?: boolean; updated_by?: string; updated_at?: string }
 
 const onboardingPlan = (target: TeamTarget) => teamRequest<OnboardingPlanView>(target, '/checklists', 'POST', { action: 'onboarding' })
 const saveOnboardingPlan = (target: TeamTarget, plan: { first_task: string; featured: string[] }) =>
@@ -98,17 +98,19 @@ const DRAFT_PROMPT = 'Prepare this Team\'s onboarding plan for the next person w
 
 /** Team › Onboarding: the plan everyone in the Team sees. The inviter edits it; a newcomer starts the first task and
  * meets the agents. Hidden while the feature is off on this server. */
-export function TeamOnboardingPlan({ target, projectId, compact = false }: { target?: TeamTarget; projectId: string; compact?: boolean }) {
+/** children: the Team's setup (Kit), shown under the plan except to a project User, who works in the existing project
+ * with no own copy or setup steps (the server says so with setup=false). */
+export function TeamOnboardingPlan({ target, projectId, compact = false, children }: { target?: TeamTarget; projectId: string; compact?: boolean; children?: ReactNode }) {
   const [{ view, error }, setView] = usePlan(target)
   const [editing, setEditing] = useState(false)
-  if (!target || view?.off) return null
-  if (!view) return error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null
+  if (!target || view?.off) return <>{children}</>
+  if (!view) return <>{error && <p role="alert" className="text-xs text-destructive">{error}</p>}{children}</>
   const draft = () => {
     const sent = sendToOpenChat(projectId, DRAFT_PROMPT)
     console.info('[TEAM_ONBOARDING]', { event: 'draft_asked', project: projectId, sent })
     if (!sent) useChatStore.getState().addToast('Open one of your own chats in this project, then try again. Nothing was sent.', 'info')
   }
-  return <section aria-label="Onboarding plan" className="space-y-2.5 text-sm">
+  return <><section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${children ? 'mb-3 border-b border-border pb-3' : ''}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="flex items-center gap-1.5 font-semibold"><Sparkles className="h-4 w-4 text-primary" aria-hidden />{compact ? 'Start here' : 'First day'}</h4>
       {view.can_edit && !compact && !editing && <span className="flex gap-2 text-xs">
@@ -128,5 +130,5 @@ export function TeamOnboardingPlan({ target, projectId, compact = false }: { tar
       <p className="text-xs font-semibold">Agents to meet</p>
       <AgentList projectId={projectId} plan={view} connection={target.connection} />
     </div>
-  </section>
+  </section>{view.setup !== false && children}</>
 }

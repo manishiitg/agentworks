@@ -1454,8 +1454,15 @@ func (api *StreamingAPI) answerCrewTeamInvite(w http.ResponseWriter, r *http.Req
 	}
 	defer unlock()
 	t, e := readCrewTeam(project)
+	if e == nil && input.Accept && claims.UserID != t.OwnerID && t.member(claims.UserID) && ownerOfCrewProjectID(project) == t.OwnerID {
+		// A retry after an interrupted accept (#8644): already in, so it is the same answer, not an error.
+		log.Printf("[CREW_TEAM] event=accepted_again project=%s actor=%s", project, logUsernameForUserID(claims.UserID))
+		externalJSON(w, t.viewLocked(claims.UserID))
+		return
+	}
 	if e != nil || ownerOfCrewProjectID(project) != t.OwnerID || !crewTeamAccountActive(t.OwnerID) || !t.invited(claims.UserID) {
-		externalError(w, 404, "invite_not_found", "There is no open invite to this team for you.")
+		log.Printf("[CREW_TEAM] event=answer_refused project=%s actor=%s accept=%t reason=invite_not_found", project, logUsernameForUserID(claims.UserID), input.Accept)
+		externalError(w, 404, "invite_not_found", "This invitation is no longer open. Nothing was connected. Ask the project owner for a new invitation.")
 		return
 	}
 	at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == claims.UserID })
@@ -1487,6 +1494,9 @@ func (api *StreamingAPI) answerCrewTeamInvite(w http.ResponseWriter, r *http.Req
 			_, _ = api.syncCrewTeamServerCopy(round, member, project, true)
 		}()
 	}
+	// The person's own agent gets the one Team setup request, as a Mac or native join does (#8644). Someone with no
+	// agent here yet gets nothing now; Team › Onboarding shows what is left and starts their first chat.
+	go api.crewTeamOnlineJoinSetup(context.WithoutCancel(r.Context()), claims, t)
 	externalJSON(w, t.viewLocked(claims.UserID))
 }
 
