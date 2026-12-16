@@ -13,7 +13,7 @@ export type ProjectWorkflowPage = {
   /** Optional specific run folder to inspect; defaults to the running or latest run. */
   runFolder?: string
   /** Optional starting tab; defaults to the live/latest run view. */
-  tab?: 'live' | 'runs' | 'steps'
+  tab?: 'live' | 'runs' | 'steps' | 'schedules'
 }
 
 export const useProjectWorkflowPage = create<{

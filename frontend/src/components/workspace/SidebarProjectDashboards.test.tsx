@@ -82,8 +82,8 @@ it('does not present failed apps as empty or keep apps from a previous account',
   }
 })
 
-// #8041: an app's saved links decide what shows under it in the left menu: its agent and schedules, never its tables.
-it('shows an app as a group with the agent and schedules from its saved links, without tables', async () => {
+// #8041: an app's saved links decide what shows under it in the left menu: its agent, never its tables.
+it('shows an app as a group with the agent from its saved links, without tables', async () => {
   const host = document.createElement('div')
   const root = createRoot(host)
   const listApps = vi.mocked(crewDashboardsTab).getMockImplementation()
@@ -92,7 +92,7 @@ it('shows an app as a group with the agent and schedules from its saved links, w
     items: [{ id: 'orders', kind: 'dashboard', title: 'Orders board', path: 'orders', workspace: 'Crew/shop' }],
   }) as never)
   apiGet.mockImplementation(async (url: string) => ({ data: url === '/api/crew-app-uses'
-    ? { apps: { orders: { agents: [{ id: 'helper', name: 'Orders helper' }], workflows: [], tables: 2, schedules: [{ id: 'daily', name: 'Daily refresh', cron: '0 8 * * *', enabled: true }] } } }
+    ? { apps: { orders: { agents: [{ id: 'helper', name: 'Orders helper' }], workflows: [], tables: 2 } } }
     : {} }))
   try {
     await act(async () => root.render(<SidebarProjectDashboards projectId="shop" connection="machine" preferences={{ account: 'groups', connection: 'machine' }} />))
@@ -103,7 +103,6 @@ it('shows an app as a group with the agent and schedules from its saved links, w
     await act(async () => group.click())
     expect(host.textContent).toContain('Orders helper')
     expect(host.textContent).not.toContain('table')
-    expect(host.textContent).toContain('Daily refresh')
   } finally {
     await act(async () => root.unmount())
     apiGet.mockImplementation(async () => ({ data: {} }))

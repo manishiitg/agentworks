@@ -26,7 +26,8 @@ import { failureLine, howStarted, runState } from './runDescriptions'
 import { useProjectWorkflowPage, type ProjectWorkflowPage as OpenWorkflowPage } from './projectWorkflowOpen'
 import { useRunWatch } from './useRunWatch'
 
-type PrimaryTab = 'runs' | 'setup'
+/** Runs, Schedules, Setup: a workflow's schedules sit on its own page, not in the left menu (owner, 16 Dec). */
+type PrimaryTab = 'runs' | 'schedules' | 'setup'
 type RunFilter = 'all' | 'failed' | 'running'
 
 function startedAt(folder: RunFolderInfo): string {
@@ -90,8 +91,8 @@ export default function ProjectWorkflowPage() {
 
 function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
   const close = useProjectWorkflowPage(state => state.close)
-  const [tab, setTab] = useState<PrimaryTab>(page.tab === 'steps' ? 'setup' : 'runs')
-  const [setupSection, setSetupSection] = useState<'steps' | 'starts' | 'files'>('steps')
+  const [tab, setTab] = useState<PrimaryTab>(page.tab === 'steps' ? 'setup' : page.tab === 'schedules' ? 'schedules' : 'runs')
+  const [setupSection, setSetupSection] = useState<'steps' | 'files'>('steps')
   const [showCosts, setShowCosts] = useState(false)
   const [runsView, setRunsView] = useState<RunsView>(noRunsView)
   const [pinnedRunFolder, setPinnedRunFolder] = useState<string | null>(page.runFolder ?? null)
@@ -440,6 +441,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
         <div className="inline-flex rounded-lg border border-border bg-muted p-0.5" role="tablist" aria-label="Workflow views">
           {([
             ['runs', folders.length > 0 ? `Runs (${folders.length})` : 'Runs'],
+            ['schedules', 'Schedules'],
             ['setup', 'Setup'],
           ] as const).map(([id, label]) => (
             <button
@@ -868,7 +870,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
                 <Workflow aria-hidden="true" className="mx-auto h-5 w-5 text-primary" />
                 <h2 className="mt-2 text-sm font-semibold text-foreground">No runs yet</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Start a run from the top bar, or configure a schedule in Setup. Live steps, agent activity, and created files appear here as it runs.
+                  Start a run from the top bar, or add one in Schedules. Live steps, agent activity, and created files appear here as it runs.
                 </p>
                 <button
                   type="button"
@@ -882,13 +884,12 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
             )
           )}
 
-          {tab === 'setup' && (
+          {(tab === 'setup' || tab === 'schedules') && (
             executable ? (
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center gap-1.5">
+                {tab === 'setup' && <div className="flex flex-wrap items-center gap-1.5">
                   {([
                     ['steps', 'Steps'],
-                    ['starts', 'Schedules & webhooks'],
                     ['files', 'Code'],
                   ] as const).map(([key, label]) => (
                     <button
@@ -904,12 +905,12 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
                       {label}
                     </button>
                   ))}
-                </div>
+                </div>}
                 <Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading…</p>}>
                   <CrewExecutableEditor
                     item={executable}
                     chatTabId={projectChatTabId}
-                    section={setupSection}
+                    section={tab === 'schedules' ? 'starts' : setupSection}
                     runs={runsView}
                     onRuns={setRunsView}
                     simplified
