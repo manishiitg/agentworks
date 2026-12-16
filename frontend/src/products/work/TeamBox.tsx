@@ -70,7 +70,7 @@ function SettingHelp({ label, children }: { label: string; children: string }) {
 function PersonInstructions({ people, lines, busy, save, prepare }: {
   prepare: (person: string) => void
   people: { user_id: string; name: string }[]
-  lines: { user_id: string; line: string }[]
+  lines: NonNullable<TeamTabAgent['when_asks']>
   busy: boolean
   save: (body: { when_asks: Record<string, string> }) => Promise<unknown>
 }) {
