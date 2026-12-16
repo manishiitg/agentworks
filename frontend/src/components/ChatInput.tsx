@@ -2398,6 +2398,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const withoutSlash = trimmedQuery.slice(1).trim()
     if (!withoutSlash) return false
     if (['goal', 'autopilot-goal'].includes(withoutSlash.split(/\s+/)[0]) && !nativeGoalSupported) return false
+    // "/autopilot-goal" alone turns the Autopilot goal mode on, so the next message is the objective. Sent as an empty
+    // /goal it only showed "No goal is set. Set one with /autopilot-goal" (owner, 16 Dec). The raw /goal still reaches the program.
+    if (withoutSlash === 'autopilot-goal') {
+      if (activeTabId) setTabConfig(activeTabId, { goalMode: true, planMode: false, planAwaitingStart: false })
+      clearInputState()
+      return true
+    }
     // "/plan <task>" is a message: routeSubmit sends the task as a plan turn. "/plan" alone runs the command (Plan on);
     // where the program has no plan mode it goes as typed and the server answers.
     if (withoutSlash.split(/\s+/)[0] === 'plan' && (!nativePlanSupported || /\s\S/.test(withoutSlash))) return false
@@ -2446,7 +2453,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     clearInputState()
     cmd.execute(ctx)
     return true
-  }, [activeTabId, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId, shortcutBlocked, chosen, shortcut, closeComposerPickers])
+  }, [activeTabId, setTabConfig, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId, shortcutBlocked, chosen, shortcut, closeComposerPickers])
 
   const getSubmitBlockReason = useCallback((): string | null => {
     if (!hasComposerContent) return null
