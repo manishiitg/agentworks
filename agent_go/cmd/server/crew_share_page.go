@@ -269,6 +269,7 @@ func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer st
 	owner := viewer == t.OwnerID
 	tab := crewTeamTabFor(ctx, t, viewer)
 	page := crewSharePage{Agents: []crewShareAgent{}}
+	placesFor := r.URL.Query().Get("places_for")
 
 	// Agents: the viewer's own agents with Ask. A project's functions are offered to others through bots, not the
 	// Team page (owner, 8 Dec): Team members already work in the project and ask its agents directly.
@@ -288,6 +289,9 @@ func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer st
 			continue
 		}
 		card := crewShareAgentCard(t, a)
+		if tab.SharePlacesEnabled && placesFor != "" && a.Key == placesFor && card.Ask != nil {
+			card.Ask.Places = crewSharePlacesFor(ctx, t, viewer, a)
+		}
 		if serverProject {
 			row := a
 			card.Row, card.Members = &row, tab.People

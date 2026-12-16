@@ -342,6 +342,12 @@
           },
           "type": "array"
         },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/CrewSharePlace"
+          },
+          "type": "array"
+        },
         "purpose": {
           "type": "string"
         },
@@ -516,6 +522,46 @@
         "options",
         "agents",
         "shared_with_you"
+      ],
+      "type": "object"
+    },
+    "CrewSharePlace": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "example": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "suggestion": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "suggestion",
+        "why",
+        "example",
+        "reply",
+        "enabled",
+        "action"
       ],
       "type": "object"
     },
@@ -3120,6 +3166,9 @@
             "$ref": "#/$defs/TeamPanelReachableAgent"
           },
           "type": "array"
+        },
+        "share_places_enabled": {
+          "type": "boolean"
         },
         "stop_confirm": {
           "$ref": "#/$defs/TeamConfirm"
