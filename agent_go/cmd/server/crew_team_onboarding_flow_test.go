@@ -89,7 +89,7 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 	}
 	decode(call("newbie", "GET", "/api/crew-teams", ""), &listed)
 	if len(listed.Invites) != 1 || listed.Invites[0].Onboarding == nil || listed.Invites[0].Onboarding.FirstTask != "Run the checkout test" || len(listed.Invites[0].Onboarding.Agents) != 1 {
-		t.Fatalf("invite preview: %s", mustJSON(listed))
+		t.Fatalf("invite preview: %s", mustJSON(t, listed))
 	}
 	// Before accepting there is no onboarding to read: the plan on the invitation is all they see.
 	if w := call("newbie", "POST", base+"/checklists", `{"action":"onboarding"}`); w.Code == 200 {
@@ -117,8 +117,7 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 	}
 	decode(call("late", "GET", "/api/crew-teams", ""), &listed)
 	if len(listed.Invites) != 0 {
-		t.Fatalf("a revoked invitation is still listed: %s", mustJSON(listed))
+		t.Fatalf("a revoked invitation is still listed: %s", mustJSON(t, listed))
 	}
 }
 
-func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
