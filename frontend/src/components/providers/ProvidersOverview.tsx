@@ -20,6 +20,8 @@ type OverviewPlace = {
   kind?: 'server' | 'ssh' | string
   target?: string
   signed_in_as?: string
+  /** The server's address (organization servers), for Sign in again. */
+  server?: string
   accent_color?: string
   /** The server answered at all (any status). */
   reachable: boolean
@@ -146,11 +148,16 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                       : server.status === 'connected'
                         ? <span className="text-emerald-600 dark:text-emerald-400">● Connected</span>
                         : server.status === 'sign_in'
-                          ? <span className="text-amber-600 dark:text-amber-400">● Signed out: use Connect a server below to sign in again</span>
+                          ? <span className="text-amber-600 dark:text-amber-400">● Signed out</span>
                           : server.status === 'status_unavailable'
                             ? <span className="text-amber-600 dark:text-amber-400">● Connected, AI account status unavailable</span>
                             : <span className="text-amber-600 dark:text-amber-400">● {isSSH ? 'Offline' : 'Cannot reach'}</span>}
-                    {!isRestarting && server.status !== 'connected' && (
+                    {!isRestarting && server.status === 'sign_in' && server.server && (
+                      <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(SIGN_IN_AGAIN_EVENT, { detail: { server: server.server } }))} className="ml-1.5 font-medium text-primary hover:underline">
+                        Sign in again
+                      </button>
+                    )}
+                    {!isRestarting && server.status !== 'connected' && server.status !== 'sign_in' && (
                       <button type="button" disabled={loading} onClick={reload} className="ml-1.5 font-medium text-primary hover:underline disabled:opacity-50">
                         {loading ? 'Checking…' : 'Check again'}
                       </button>
@@ -278,6 +285,10 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
   )
 }
 
+/** A signed-out server card asks the Connect form to sign in to that address again (same server and person: the
+ *  saved connection is replaced, not duplicated). */
+const SIGN_IN_AGAIN_EVENT = 'servers-sign-in-again'
+
 /** Every place that shows servers refreshes after one is connected or disconnected. */
 function serversChanged() {
   void useConnectedWorkStore.getState().refresh(true)
@@ -295,6 +306,15 @@ export function ConnectServerForm({ onConnected }: { onConnected?: () => void } 
     window.addEventListener('show-servers-page', prefill)
     return () => window.removeEventListener('show-servers-page', prefill)
   }, [])
+  // Sign in again from a signed-out server card: start the browser sign-in for that address right away.
+  useEffect(() => {
+    const again = (event: Event) => {
+      const address = (event as CustomEvent<{ server?: string }>).detail?.server
+      if (address && !pending && !busy) { setServer(address); void connect(address) }
+    }
+    window.addEventListener(SIGN_IN_AGAIN_EVENT, again)
+    return () => window.removeEventListener(SIGN_IN_AGAIN_EVENT, again)
+  })
   useEffect(() => {
     if (!pending) return
     let disposed = false
@@ -311,10 +331,10 @@ export function ConnectServerForm({ onConnected }: { onConnected?: () => void } 
     void check()
     return () => { disposed = true; clearTimeout(timer) }
   }, [pending, onConnected])
-  const connect = async () => {
+  const connect = async (address = server) => {
     setBusy(true); setError('')
     try {
-      const result = await desktopRequest<{ state: string; url: string }>('', 'POST', { server })
+      const result = await desktopRequest<{ state: string; url: string }>('', 'POST', { server: address })
       setPending(result.state)
       if (window.electronAPI?.openExternal) await window.electronAPI.openExternal(result.url)
       else window.open(result.url, '_blank', 'noopener,noreferrer')

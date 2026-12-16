@@ -35,7 +35,9 @@ type overviewPlace struct {
 	RelayServerID string `json:"relay_server_id,omitempty"`
 	Target        string `json:"target,omitempty"`
 	SignedInAs    string `json:"signed_in_as,omitempty"`
-	AccentColor   string `json:"accent_color,omitempty"`
+	// Server is the server's address, so a signed-out card can start Sign in again in one click.
+	Server      string `json:"server,omitempty"`
+	AccentColor string `json:"accent_color,omitempty"`
 	// Reachable is true when the server answered at all (any HTTP status). Status says what the card shows:
 	// connected, sign_in (the server refused this Mac's sign-in), status_unavailable (the server answers but its
 	// AI account list did not load) or unreachable (no answer).
@@ -100,7 +102,7 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 			})
 			continue
 		}
-		places = append(places, overviewPlace{ID: c.ID, Name: friendlyServerName(c.Name, c.Server), SignedInAs: firstNonEmptyTrimmed(c.User.Email, c.User.Username), AccentColor: c.AccentColor})
+		places = append(places, overviewPlace{ID: c.ID, Name: friendlyServerName(c.Name, c.Server), SignedInAs: firstNonEmptyTrimmed(c.User.Email, c.User.Username), Server: c.Server, AccentColor: c.AccentColor})
 	}
 	for index, c := range connections {
 		wg.Add(1)
@@ -209,10 +211,12 @@ func overviewCellForPlace(c desktopConnection, provider string, own []providerAc
 	}
 	cell := overviewCell{State: "absent", Detail: "Not on " + c.Name}
 	switch {
+	case status == overviewSignIn:
+		// The Mac's saved sign-in expired (7 days unused): no account there works, a company one included, until the
+		// person signs in again. A stale "company" box here made the card look half-working.
+		cell = overviewCell{State: "sign_in", Detail: "Sign in to " + c.Name + " again", Action: "sign_in_server"}
 	case status == overviewUnreachable && !company:
 		cell = overviewCell{State: "absent", Detail: "Cannot reach " + c.Name}
-	case status == overviewSignIn && !company:
-		cell = overviewCell{State: "absent", Detail: "Sign in to " + c.Name + " again"}
 	case status == overviewStatusUnavailable && !company:
 		cell = overviewCell{State: "absent", Detail: "Account status unavailable on " + c.Name}
 	case company && mineReady:
