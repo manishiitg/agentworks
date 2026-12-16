@@ -39,7 +39,11 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 		api.handleListAgentProfileSideChats(capture, req)
 		var rows []AgentProfileSideChat
 		if capture.status >= 300 || json.Unmarshal(capture.body.Bytes(), &rows) != nil {
-			log.Printf("[CREW_PLACE] project=%s event=online_chats_unavailable target_project=%s user=%s status=%d waited_ms=%d", project, online, logUsernameForUserID(person), capture.status, time.Since(started).Milliseconds())
+			reason := "invalid_response"
+			if capture.status >= 300 {
+				reason = "http_status"
+			}
+			log.Printf("[CREW_PLACE] project=%s event=online_chats_unavailable target_project=%s user=%s status=%d reason=%s waited_ms=%d", project, online, logUsernameForUserID(person), capture.status, reason, time.Since(started).Milliseconds())
 			continue
 		}
 		for _, row := range rows {

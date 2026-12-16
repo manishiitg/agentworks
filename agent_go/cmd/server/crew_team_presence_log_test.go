@@ -11,12 +11,9 @@ func TestCrewTeamPresenceNoteDeduplicatesMatchingMakerViewAndKeepsDivergence(t *
 	const project = "proj-t5-presence"
 	const agentID = "team-agent-t5"
 	sharedKey := project + "\x00" + agentID
-	makerKey := sharedKey + "\x00maker"
 	crewTeamPresenceLast.Delete(sharedKey)
-	crewTeamPresenceLast.Delete(makerKey)
 	t.Cleanup(func() {
 		crewTeamPresenceLast.Delete(sharedKey)
-		crewTeamPresenceLast.Delete(makerKey)
 	})
 
 	var buf bytes.Buffer
@@ -58,6 +55,20 @@ func TestCrewTeamPresenceNoteDeduplicatesMatchingMakerViewAndKeepsDivergence(t *
 	crewTeamPresenceNote(project, "owner", false, idle)
 	if got := strings.Count(buf.String(), "activity=idle"); got != 2 {
 		t.Fatalf("expected idle to log twice total (initial + return from working), got %d:\n%s", got, buf.String())
+	}
+	// #8534: repeating opposite Mac projections on successive polls is not a transition.
+	running := crewTeamAgent{ID: agentID, Activity: "running", Place: "mac"}
+	buf.Reset()
+	for range 5 {
+		crewTeamPresenceNote(project, "owner", true, running)
+		crewTeamPresenceNote(project, "owner", false, idle)
+	}
+	if strings.Count(buf.String(), "[TEAM_PRESENCE]") != 1 || !strings.Contains(buf.String(), "activity=running") {
+		t.Fatalf("unchanged projections repeated or lost a transition: %s", buf.String())
+	}
+	crewTeamPresenceNote(project, "owner", true, idle)
+	if strings.Count(buf.String(), "activity=idle") != 1 {
+		t.Fatalf("missing return to idle: %s", buf.String())
 	}
 }
 
