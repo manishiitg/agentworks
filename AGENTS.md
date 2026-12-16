@@ -210,7 +210,10 @@ backend reports.
    installed Mac app is a customer.
 2. A flag is `test` (test installations only) or `everyone`. Moving it to
    `everyone` is a one-line change the owner approves; delete the flag and its
-   "off" paths a few weeks later.
+   "off" paths a few weeks later. Only when the owner asks to try something on
+   their own laptop first, a flag starts at `local`: on only when run from
+   source on a laptop, never on a server (even a test one) or the installed
+   app.
 3. No per-feature environment variables for on/off switches.
 
 ## Logs: every decision can be explained from the server log
