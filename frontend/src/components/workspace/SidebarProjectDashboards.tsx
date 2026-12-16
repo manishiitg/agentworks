@@ -15,12 +15,10 @@ import { sidebarAgentDisclosureClass, sidebarNestedAgentRowClass } from './sideb
 import { startSidebarDraft, startSidebarProjectCreateDraft } from './sidebarProjectCreateDraft'
 import { sidebarGroupKey, useSidebarAppGroups, type AppGroup, type AppUse } from './sidebarAppGroups'
 import { openSidebarWorkflow, type WorkflowRowStatus } from './SidebarProjectWorkflows'
-import { useChatStore } from '../../stores/useChatStore'
-import { openAgentTab } from '../../utils/openAgentTab'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
-import { canPublishLocalApp } from '../../products/work/PublishApp'
-import { useAppMoveRequest } from '../../products/work/appOnlineMove'
+import { openAppAgent } from './appActions'
+import { SidebarAppMenu } from './SidebarAppMenu'
 
 type Row = ProjectDashboardPage & { motion?: boolean; space?: string }
 
@@ -180,30 +178,6 @@ export function dotClass(state: WorkflowRowStatus['state'] | undefined) {
   return state === 'running' ? 'bg-amber-500 animate-pulse' : state === 'failed' ? 'bg-destructive' : state === 'done' ? 'bg-emerald-500' : 'bg-muted-foreground/35'
 }
 
-/** Online 24/7 for an app (#8041, owner 16 Dec): its agent, or the project's main agent, moves itself online with
- *  Continue online and takes the app with it. The agent's chat shows the destination picker once it is open. */
-export function startAppMoveOnline(page: ProjectDashboardPage, agent?: { id: string }) {
-  if (!page.appId) return
-  const chatKey = agent ? `${page.projectId}:chat:${agent.id}` : page.projectId
-  sidebarEvent(`app_move_online=start agent=${agent ? 'linked' : 'main'}`, page.projectId, page.connection, sidebarCode(page.appId))
-  useAppMoveRequest.getState().ask({ project: page.projectId, chatKey, app: { id: page.appId, title: page.title } })
-  useProjectDashboardPage.getState().close()
-  if (agent) openAppAgent(page.projectId, agent.id, page.connection)
-  else openProjectInPlace(page.connection || getRawActiveWorkspaceId(), { surface: 'work', id: page.projectId }, 'app_move_online')
-}
-
-export function openAppAgent(projectId: string, agentId: string, connection?: string) {
-  const conversationKey = `${projectId}:chat:${agentId}`
-  const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileConversationKey === conversationKey)
-  sidebarEvent(`app_agent=open via=${tab ? 'tab' : 'route'}`, projectId, connection, sidebarCode(agentId))
-  if (tab) {
-    openAgentTab(tab.tabId)
-    return
-  }
-  useProjectDashboardPage.getState().close()
-  openProjectInPlace(connection || getRawActiveWorkspaceId(), { surface: 'work', id: projectId, agent: agentId }, 'left_menu_app_agent')
-}
-
 /** Open the project's Schedules panel on the right from a schedule under an app (owner, 15 Dec). */
 export function openAppSchedules(projectId: string, scheduleId: string, connection?: string) {
   sidebarEvent('app_schedule=open', projectId, connection, sidebarCode(scheduleId))
@@ -228,9 +202,10 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
   const schedules = group?.schedules ?? []
   const rowClass = `${sidebarNestedAgentRowClass} gap-1.5 pr-2 hover:bg-muted hover:text-foreground`
   const kind = 'shrink-0 text-[10.5px] text-muted-foreground/80'
-  // The app's ⋯ in the left menu (owner, 16 Dec: "easier to move from there"): Move online 24/7 for an app on this Mac.
-  const canMove = !!group && group.can_move !== false && !group.online && canPublishLocalApp(row)
+  // The app's ⋯ in the left menu holds every app action (owner, 16 Dec: the app page stays clean). It mounts on first
+  // open and stays mounted, so closing it never cancels a dialog or a video export in progress.
   const [menu, setMenu] = useState(false)
+  const [menuMounted, setMenuMounted] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!menu) return
@@ -253,15 +228,12 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
         {group?.online && <Cloud role="img" aria-label="Online" className="h-3 w-3 shrink-0 text-primary" />}
         <SidebarPlace connection={row.connection} space={row.space}/>
       </button>
-      {canMove && <button type="button" aria-label={`More for ${row.title}`} aria-expanded={menu} onClick={() => setMenu(value => !value)}
+      <button type="button" aria-label={`More for ${row.title}`} aria-expanded={menu} onClick={() => { setMenuMounted(true); setMenu(value => !value) }}
         className={`absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2 place-items-center rounded bg-muted text-muted-foreground hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
         <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-      </button>}
-      {menu && canMove && <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-48 rounded-xl border border-border bg-popover p-1 shadow-lg">
-        <button type="button" role="menuitem" onClick={() => { setMenu(false); startAppMoveOnline(row, group?.agents[0]) }}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
-          <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span>Move online 24/7</span>
-        </button>
+      </button>
+      {menuMounted && <div role="menu" hidden={!menu} className="absolute right-0 top-full z-50 mt-1 w-56 rounded-xl border border-border bg-popover p-1 shadow-lg">
+        <SidebarAppMenu page={row} group={group} onDone={() => setMenu(false)} />
       </div>}
     </div>
     {open && group && <div role="list" aria-label={`${row.title} uses`} className="ml-[15px] border-l border-border pl-1.5">

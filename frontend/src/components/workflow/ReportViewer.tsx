@@ -67,9 +67,6 @@ interface ReportViewProps {
   /** Extra header buttons, before Refresh (the left-menu dashboard page's Open in browser). */
   shareAction?: React.ReactNode
   headerActions?: React.ReactNode
-  /** One small floating menu instead of the full action bar (an app page, owner 15 Dec: people just use the page).
-   * Gets the page's reload so Refresh can live in the menu; Close stays beside it. */
-  compactActions?: (reload: () => void) => React.ReactNode
   /** A project's own dashboards and its workflows' dashboards live in separate folders; they share this one picker. */
   workspaceName?: string
   otherWorkspaces?: { workspace_path: string; name: string }[]
@@ -246,7 +243,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   return { path, html, label: title || 'App', published }
 }
 
-function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, shareAction, headerActions, compactActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
+function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, shareAction, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
   const [report, setReport] = useState<ReportDocument | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -354,12 +351,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {!hideToolbar && !publishedView && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={actions} />}
         <div ref={comments.container} className="relative flex min-h-0 flex-1">
-        {!hideToolbar && publishedView && compactActions && <div role="group" aria-label="Page actions" className={`absolute top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border/60 bg-popover/80 p-0.5 opacity-70 shadow-sm backdrop-blur-sm transition-opacity hover:opacity-100 focus-within:opacity-100 ${comments.sidebar ? 'right-[312px]' : 'right-2'}`}>
-          {typeof title === 'string' ? <span className="sr-only">{title}</span> : title}
-          {compactActions(reload)}
-          {onClose && <button type="button" onClick={onClose} aria-label="Close page" title="Close" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-base text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">×</button>}
-        </div>}
-        {!hideToolbar && publishedView && !compactActions && <div role="group" aria-label="Page actions" className={`absolute top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-xl border border-border bg-popover p-1 shadow-lg ${comments.sidebar ? 'right-[312px]' : 'right-3'}`}>
+        {!hideToolbar && publishedView && <div role="group" aria-label="Page actions" className={`absolute top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-xl border border-border bg-popover p-1 shadow-lg ${comments.sidebar ? 'right-[312px]' : 'right-3'}`}>
           {typeof title === 'string' ? <span className="sr-only">{title}</span> : title}
           {actions}
         </div>}
