@@ -117,7 +117,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 		person.Actions = crewServerPeopleActions(p, viewer, isOwner, isBuilder, id)
 		return person
 	}
-	view := crewPeopleView{Kind: crewKindServer, TeamOn: true, CanAdd: true, Owner: row(p.owner), People: []crewPeoplePerson{}, Teams: []apicontract.CrewPeopleTeam{}, CompanyTeams: companyTeamsOn()}
+	view := crewPeopleView{Kind: crewKindServer, TeamOn: true, CanAdd: true, Owner: row(p.owner), People: []crewPeoplePerson{}, Teams: []apicontract.CrewPeopleTeam{}, CompanyTeams: companyTeamsOn(), TeamSelection: teamSelectionOn()}
 	seen := []string{p.owner}
 	add := func(id string) {
 		if !containsID(seen, id) {
@@ -168,7 +168,7 @@ func crewServerPeopleView(project, viewer string) (crewPeopleView, bool) {
 	linked := []string{}
 	for _, t := range p.companyTeams {
 		linked = append(linked, t.ID)
-		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: t.ID, Name: t.Name, People: companyTeamActivePeople(t), CanRemove: true, Company: true})
+		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: t.ID, Name: t.Name, People: companyTeamActivePeople(t), CanRemove: true, Company: true, Selected: t.Selected})
 		names = append(names, t.Name)
 	}
 	if companyTeamsOn() {
@@ -299,7 +299,7 @@ func (api *StreamingAPI) changeCrewServerPerson(w http.ResponseWriter, claims *U
 		refuse(http.StatusForbidden, "not_in_project", "Only people who work in this project change its people. Ask its owner to add you.")
 		return
 	}
-	if !slices.Contains(apicontract.AllCrewPeopleMoveLevels(), level) {
+	if level == apicontract.CrewPeopleMoveTeamSelect || !slices.Contains(apicontract.AllCrewPeopleMoveLevels(), level) {
 		refuse(http.StatusBadRequest, "invalid_person", "Choose a change: works, none, co_owner, member, team_add, team_remove or files.")
 		return
 	}

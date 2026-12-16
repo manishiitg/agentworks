@@ -92,6 +92,9 @@ type projectOwnerRecord struct {
 	// CompanyTeams are the company Teams (company_teams.go, #8127) in a server project's People: everyone in each is a
 	// Member, read live from the Team, never copied per person. Server-controlled like CoOwners and Users.
 	CompanyTeams []string `json:"company_teams,omitempty"`
+	// TeamSelections are project-local lists of individual grants, grouped by their original Team
+	// for editing. Unlike CompanyTeams, they do not follow subsequent changes to its roster.
+	TeamSelections map[string]projectTeamPick `json:"team_selections,omitempty"`
 	// UserLockedPaths are, per user, the extra project paths the owner locked besides the instructions, skills and settings.
 	UserLockedPaths map[string][]string `json:"user_locked_paths,omitempty"`
 	// LegacySetupLocked is the 24 Nov co-owner switch that Users replaced. load turns each entry into a User; remove the
@@ -539,6 +542,9 @@ func (r *projectOwnerRegistry) SetCompanyTeam(product, folder, teamID string, on
 		current, exists := projects[key]
 		if !exists {
 			return false, fmt.Errorf("%s is not registered", key)
+		}
+		if _, picked := current.TeamSelections[teamID]; picked {
+			return false, fmt.Errorf("this project has a selection; use Edit access")
 		}
 		if slices.Contains(current.CompanyTeams, teamID) == on {
 			return false, nil

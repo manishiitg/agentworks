@@ -43,6 +43,7 @@ type Flag struct {
 
 // flags is every feature flag. Add new features at StageTest.
 var flags = []Flag{
+	{Name: "team_selection", Description: "Select individual people from a company Team in project People, with an access preview.", Issue: "#8652", Stage: StageTest},
 	{Name: "team_onboarding", Description: "Team onboarding from invitation to first task: an editable plan (first task, agents to meet), shown on the invitation, on joining and in Team > Onboarding.", Issue: "#8644", Stage: StageTest},
 	{Name: "live_shared_skills", Description: "Use the current shared skills and plugin guides without installing a copy.", Issue: "#8200", Stage: StageTest},
 	{Name: "app_groups", Description: "Apps in the left menu as one group each: page, agent and linked workflows together.", Issue: "#8041", Stage: StageTest},
