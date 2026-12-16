@@ -75,6 +75,11 @@ func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
 				ProfileID: crewProfileID, ConversationKey: chatKey, WorkspacePath: externalCommandCrewRoot, SessionID: "sess-qonly-target",
 			},
 		},
+		Agents: map[string]ProductAgentIdentity{
+			productConversationRegistryEntryKey(crewProfileID, chatKey): {
+				Name: "ReleaseHelper", Examples: []string{"Status of ticket ___?"},
+			},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
