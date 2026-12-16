@@ -104,7 +104,9 @@ export async function runNewMemberOnboarding({
       purpose: 'Shared onboarding agent.',
     })
     assert.equal(paired?.pair, 'whole_team', 'Onboarding agent did not save pair=whole_team')
-    assert.equal(paired?.pair_access?.default, 'type', 'Onboarding agent did not save Can type default')
+    // pairAccessForSave normalizes default='type' with no exceptions to omitted pair_access (Can type).
+    assert.equal(paired?.pair_access?.default ?? 'type', 'type', 'Onboarding agent did not save Can type default')
+    assert.notEqual(paired?.pair_access?.people?.[caraUser.id], 'view', 'Cara was unexpectedly marked view_only')
 
     // Confirm Cara sees the paired project agent and starts with zero personal chats.
     const projectAgents = await until('Cara cannot see the paired online project agent', async () => {
