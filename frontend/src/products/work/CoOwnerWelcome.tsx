@@ -48,7 +48,7 @@ export function WelcomeDialog({ children, dismiss, titleId = 'co-owner-title' }:
     return () => dialog.close()
   }, [])
   return createPortal(<dialog ref={ref} aria-labelledby={titleId} onCancel={dismiss}
-    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(32rem,94vw)] overflow-y-auto rounded-2xl border border-border bg-background p-0 text-left text-sm text-foreground shadow-2xl backdrop:bg-black/40">
+    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(48rem,94vw)] overflow-y-auto rounded-2xl border border-border bg-background p-0 text-left text-sm text-foreground shadow-2xl backdrop:bg-black/40">
     <div className="space-y-4 p-5 [overflow-wrap:anywhere] sm:p-6">{children}</div>
   </dialog>, document.body)
 }
@@ -123,7 +123,7 @@ export function CoOwnerWelcomeDialog({ name, info, failed, retry, repos, tools, 
 }) {
   const writable = chats.filter(chat => canType(chat.conversation_key)).length
   const accessLine = !loaded ? 'Loading chats…' : !chats.length ? 'No chats to show yet'
-    : [chats.length > writable && (chats.length - writable) + ' you can read', writable > 0 && writable + ' you can type in'].filter(Boolean).join(' · ')
+    : [chats.length > writable && 'Read only: ' + (chats.length - writable), writable > 0 && 'Read and reply: ' + writable].filter(Boolean).join(' · ')
   const changed = repos?.reduce((n, repo) => n + (repo.files?.length || 0), 0) || 0
   const git = repos === undefined ? 'Checking for changes…' : repos === null ? 'Couldn’t check Git' : !repos.length ? 'Shared folder · No Git repository found'
     : (repos.length === 1 ? repos[0].branch || 'No branch selected' : repos.length + ' repositories') + (changed ? ' · Uncommitted changes' : ' · No pending changes reported')
@@ -146,11 +146,11 @@ export function CoOwnerWelcomeDialog({ name, info, failed, retry, repos, tools, 
           <h3 className="mb-2 font-semibold">What’s already set up</h3>
           <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
             <Section icon={MessagesSquare} label={info.owner + '’s agents'} summary={accessLine}>
-              <p>An agent is an AI helper. You can read its work here. You can type in someone else’s chat only when they let you.</p>
+              <p>Each agent is an AI helper. Open a chat to follow its work. You can send messages in chats marked “Read and reply”.</p>
               {loaded && chats.map(chat => {
                 return <button type="button" key={chat.conversation_key} className="flex w-full items-center gap-2 rounded-lg border border-border p-2 text-left hover:bg-muted"
                   onClick={() => openChat(chat.conversation_key)}>
-                  <span className="min-w-0 flex-1 font-medium">{chat.name}<span className="block font-normal text-muted-foreground">{canType(chat.conversation_key) ? 'You can type here · Others can see your messages' : 'You can read this chat'}</span></span>
+                  <span className="min-w-0 flex-1 font-medium">{chat.name}<span className="block font-normal text-muted-foreground">{canType(chat.conversation_key) ? 'Read and reply · Others can see your messages' : 'You can read this chat, but not reply'}</span></span>
                   <ArrowUpRight aria-hidden className="h-4 w-4 shrink-0" />
                 </button>
               })}
@@ -172,7 +172,7 @@ export function CoOwnerWelcomeDialog({ name, info, failed, retry, repos, tools, 
         </div>
         {loaded && openPersonal && <p className="text-xs leading-relaxed">
           <button type="button" className="font-medium text-primary hover:underline" onClick={openPersonal}>{hasPersonal ? 'Resume my chat' : 'Start my own chat'}</button>
-          {' '}to work with your own AI helper without typing in someone else’s chat. Nothing is sent until you send it.
+          {' '}to work with your own AI helper in a separate conversation.
         </p>}
         {!!changed && <p className="text-xs font-medium">Some file changes haven’t been committed yet. Review them before editing the same files.</p>}
       </>}

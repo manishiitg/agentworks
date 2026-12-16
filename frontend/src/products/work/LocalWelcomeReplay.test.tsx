@@ -33,6 +33,7 @@ it('replays both first visits with no account, chat, Git or first-visit state ch
     await click('Close welcome')
     await click('Try co-owner welcome')
     expect(content()).toContain('You both edit the same files')
+    expect(content()).toContain('Read only: 1 · Read and reply: 1')
     await click('Release review')
     expect(content()).toContain('would open for reading only')
     await click('Open project')

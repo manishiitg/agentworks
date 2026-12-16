@@ -18,8 +18,8 @@ const saveOnboardingPlan = (target: TeamTarget, plan: { first_task: string; feat
 
 export const ACCESS_LABEL: Record<string, [string, string, typeof Eye]> = {
   ask: ['Ask through your agent', 'Your AI helper can ask a question for you. You won’t see the other person’s chat.', MessageCircle],
-  view: ['You can read this chat', 'You can follow the conversation, but you can’t type in it.', Eye],
-  type: ['You can type here', 'Everyone who can read this chat will see your messages.', SquarePen],
+  view: ['Read only', 'You can follow the conversation, but not send messages.', Eye],
+  type: ['Read and reply', 'Everyone who can read this chat will see your messages.', SquarePen],
 }
 
 function usePlan(target: TeamTarget | undefined) {
@@ -158,7 +158,7 @@ export function FirstDayActions({ plan: view, rows, onStart, onOpen }: DayAction
 export function OnboardingCard({ compact, hasSetup, controls, children }: {
   compact: boolean; hasSetup?: boolean; controls?: ReactNode; children: ReactNode
 }) {
-  return <section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${hasSetup ? 'mb-3 border-b border-border pb-3' : ''} ${compact ? 'w-full max-w-md rounded-xl border border-border bg-background p-3 text-left' : ''}`}>
+  return <section aria-label="Onboarding plan" className={`space-y-2.5 text-sm ${hasSetup ? 'mb-3 border-b border-border pb-3' : ''} ${compact ? 'w-full max-w-3xl rounded-xl border border-border bg-background p-3 text-left' : ''}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="flex items-center gap-1.5 font-semibold"><Sparkles className="h-4 w-4 text-primary" aria-hidden />{compact ? 'Start here' : 'First day'}</h4>
       {controls}
