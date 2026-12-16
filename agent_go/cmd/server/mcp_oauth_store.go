@@ -179,6 +179,10 @@ func prepareMCPOAuthDatabase(path string) (*sql.DB, error) {
 		`CREATE INDEX IF NOT EXISTS tokens_family ON tokens(family_id)`,
 		`CREATE INDEX IF NOT EXISTS tokens_user_expires ON tokens(user_id, expires_at)`,
 		`CREATE TABLE IF NOT EXISTS revoked_sessions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS desktop_session_grants (
+			session_id TEXT PRIMARY KEY, proof_hash TEXT NOT NULL UNIQUE,
+			user_id TEXT NOT NULL, username TEXT NOT NULL, email TEXT NOT NULL, provider TEXT NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS cli_devices (hash TEXT PRIMARY KEY, verification_hash TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL, polled_at INTEGER, user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '')`,
 		`INSERT OR IGNORE INTO clients (id,name,redirect_uris,created_at) VALUES ('agentworks-cli','AgentWorks CLI','[]',0)`,
 	} {
