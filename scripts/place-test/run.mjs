@@ -2,6 +2,7 @@
 // Starts the real desktop app, connects a machine the way a person does, then runs every check in checks.mjs on a chat
 // in each place. See README.md. Usage: node run.mjs --exe <app> --out <folder>
 import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -187,6 +188,15 @@ async function connectMachine() {
 
 async function launch(name, data, env = {}) {
   fs.mkdirSync(path.join(data, 'workspace-docs'), { recursive: true })
+  // Give each simulated desktop app its own minted device-id (desktop_install_id.go), so
+  // multiple apps and the SSH machine on the same GitHub runner never share /etc/machine-id
+  // and replace each other on the company server relay.
+  const stateDir = path.join(data, 'state')
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  const deviceIdFile = path.join(stateDir, 'device-id')
+  if (!fs.existsSync(deviceIdFile)) {
+    fs.writeFileSync(deviceIdFile, `${crypto.randomBytes(8).toString('hex')}\n`, { mode: 0o600 })
+  }
   const started = await _electron.launch({
     executablePath: exe, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'], timeout: 120_000,
     env: {
