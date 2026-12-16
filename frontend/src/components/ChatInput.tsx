@@ -2395,7 +2395,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
     const withoutSlash = trimmedQuery.slice(1).trim()
     if (!withoutSlash) return false
-    if (withoutSlash.split(/\s+/)[0] === 'goal' && !nativeGoalSupported) return false
+    if (['goal', 'autopilot-goal'].includes(withoutSlash.split(/\s+/)[0]) && !nativeGoalSupported) return false
     // "/plan <task>" is a message: routeSubmit sends the task as a plan turn. "/plan" alone runs the command (Plan on);
     // where the program has no plan mode it goes as typed and the server answers.
     if (withoutSlash.split(/\s+/)[0] === 'plan' && (!nativePlanSupported || /\s\S/.test(withoutSlash))) return false

@@ -155,7 +155,7 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 			message, outcome := "", ""
 			switch {
 			case previous == nil || previous.Goal == nil:
-				message, outcome = "There is no goal to resume. Set one with /goal and what to do.", "no_goal"
+				message, outcome = "There is no goal to resume. Set one with /autopilot-goal and what to do.", "no_goal"
 			case previous.Goal.Status == "complete":
 				message, outcome = "This goal is already done. Type the next task or set a new goal.", "already_done"
 			}

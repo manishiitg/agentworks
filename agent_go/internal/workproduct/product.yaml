@@ -102,8 +102,8 @@ profile:
       description: Set up Autopilot with this chat as the lead, or run a review now (goals, finish lines, stuck work)
       icon: list-checks
       file: commands/autopilot.md
-    - name: goal
-      description: The coding program's own goal for this chat (not an Autopilot goal; use /autopilot for project goals)
+    - name: autopilot-goal
+      description: Put this chat on autopilot until an objective is done (the coding program's own goal mode)
       icon: target
       file: commands/goal.md
   runtime:

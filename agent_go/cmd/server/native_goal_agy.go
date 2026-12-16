@@ -48,7 +48,7 @@ func (api *StreamingAPI) prepareAgyGoalCommand(w http.ResponseWriter, r *http.Re
 	switch command.Action {
 	case "show":
 		if previous == nil {
-			api.answerNativeGoalCommand(w, sessionID, "No goal is set. Set one with /goal and what to do.")
+			api.answerNativeGoalCommand(w, sessionID, "No goal is set. Set one with /autopilot-goal and what to do.")
 		} else {
 			api.answerNativeGoalCommand(w, sessionID, "Goal ("+agyGoalStatusLabel(previous.Goal.Status)+"): "+previous.Goal.Objective)
 		}
@@ -92,7 +92,7 @@ func (api *StreamingAPI) prepareAgyGoalCommand(w http.ResponseWriter, r *http.Re
 	case "resume":
 		switch {
 		case previous == nil:
-			api.answerNativeGoalCommand(w, sessionID, "There is no goal to start again. Set one with /goal and what to do.")
+			api.answerNativeGoalCommand(w, sessionID, "There is no goal to start again. Set one with /autopilot-goal and what to do.")
 			return true
 		case previous.Goal.Status == "complete":
 			api.answerNativeGoalCommand(w, sessionID, "This goal is already done. Type the next task or set a new goal.")
