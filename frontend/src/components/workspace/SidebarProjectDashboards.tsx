@@ -220,10 +220,10 @@ function WorkflowAppRow({ row, status, projectId, canMove }: { row: SidebarWorkf
         <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
       </button>}
       {menu && canMove && <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-56 rounded-xl border border-border bg-popover p-1 shadow-lg">
-        <button type="button" role="menuitem" title="The project’s agent moves online and takes this workflow with it"
+        <button type="button" role="menuitem" title="The project’s agent moves to the cloud and takes this workflow with it"
           onClick={() => { setMenu(false); startAppMoveOnline({ projectId, appId: `workflow:${row.id}`, title: row.title, workspace: row.workspacePath }) }}
           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
-          <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span>Move online 24/7</span>
+          <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span>Move to cloud</span>
         </button>
       </div>}
     </div>
