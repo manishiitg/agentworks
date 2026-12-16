@@ -576,7 +576,7 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
   // Attach stays available while model choices are loading.
   const attach = actions ? <ComposerAttachButton uploading={actions.uploading} onAttach={actions.onAttach} /> : null
   const fallbackMenu = actions ? <>{attach}<Chip label={label} ariaLabel="Chat menu" disabled={false} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose} triggerExtra={triggerExtra}>
-    <ComposerActionItems {...actions} commands={undefined} attachOnBar deferAction={action => { afterClose.current = action }} />
+    <ComposerActionItems {...actions} commands={undefined} sendOptions={actions.sendOptions ? { ...actions.sendOptions, onOpenCommands: undefined } : undefined} attachOnBar deferAction={action => { afterClose.current = action }} />
     <ComposerDisplayMenu busy={busy} />
   </Chip></> : fallback
   if (!selectedOption) return <>{fallbackMenu}</>
@@ -1241,7 +1241,7 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
       <ClaudeAILinkMenuItems sessionId={sessionId} accountId={currentAccountId} separator={separator} />
     )}
     {separator}
-    {actions && <ComposerActionItems {...actions} commands={undefined} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}
+    {actions && <ComposerActionItems {...actions} commands={undefined} sendOptions={actions.sendOptions ? { ...actions.sendOptions, onOpenCommands: undefined } : undefined} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}
     {!sessionId && <Menu.Item className={rowClass} onSelect={openUsage}><BarChart3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Usage history</Menu.Item>}
     {sshMachine
       ? <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>

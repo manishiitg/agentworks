@@ -207,6 +207,8 @@ export const ComposerActionsMenu = memo(function ComposerActionsMenu({ uploading
 /** Reuse the exact actions inside the chat's model/context menu. */
 export function ComposerActionItems({ uploading, onAttach, onHandOff, commands, sendOptions, deferAction, attachOnBar = false, showAccountLink = true, onOpenAccounts }: ComposerActions & { deferAction: (action: () => void) => void; attachOnBar?: boolean; showAccountLink?: boolean; onOpenAccounts?: () => void }) {
   const rowClass = 'flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
+  const hasPrimaryItems = Boolean((!attachOnBar && onAttach) || onHandOff || commands || showAccountLink)
+  const hasSendOptions = Boolean(sendOptions && (sendOptions.onNewChat || sendOptions.onOpenCommands || sendOptions.onStop))
   return <>
       {!attachOnBar && onAttach && <Menu.Item disabled={uploading} onSelect={onAttach} data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={uploading ? 'true' : undefined} className={rowClass}>
         <Paperclip className="h-4 w-4" aria-hidden="true" />{uploading ? 'Uploading files…' : 'Attach files'}
@@ -218,8 +220,8 @@ export function ComposerActionItems({ uploading, onAttach, onHandOff, commands, 
       {showAccountLink && <Menu.Item onSelect={() => deferAction(() => (onOpenAccounts ? onOpenAccounts() : openWorkspaceSettings('providers')))} className={rowClass}>
         <LogIn className="h-4 w-4" aria-hidden="true" />AI accounts / Sign in
       </Menu.Item>}
-      {sendOptions && <>
-        <Menu.Separator className="my-1.5 h-px bg-border" />
+      {hasSendOptions && sendOptions && <>
+        {hasPrimaryItems && <Menu.Separator className="my-1.5 h-px bg-border" />}
         <ChatSendOptions {...sendOptions} deferAction={deferAction} />
       </>}
   </>
