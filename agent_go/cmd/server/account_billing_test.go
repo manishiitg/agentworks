@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,5 +53,56 @@ func TestServerAccountBillingAgyCLI(t *testing.T) {
 	}
 	if got := serverAccountBilling("pi-cli", nil); got != billingAPIKey {
 		t.Fatalf("pi-cli = %q, want %q", got, billingAPIKey)
+	}
+}
+
+func TestAccountBillingSyncedPiGatewayAccount(t *testing.T) {
+	_ = newProviderAccountsEnv(t, "")
+	accountBillingCache.Lock()
+	accountBillingCache.values = map[string]accountBillingHit{}
+	accountBillingCache.Unlock()
+	t.Cleanup(func() {
+		accountBillingCache.Lock()
+		accountBillingCache.values = map[string]accountBillingHit{}
+		accountBillingCache.Unlock()
+	})
+
+	ctx := context.Background()
+	records := []storedProviderConnection{
+		{
+			ProviderConnection: ProviderConnection{
+				ID:            "acct-synced-pi",
+				Provider:      "pi-cli",
+				DisplayName:   "Org Pi Gateway",
+				OwnerUserID:   "alice",
+				Scope:         "user",
+				AuthMethod:    "api_key",
+				ViaConnection: "conn-org-1",
+			},
+			Credential: "sk-agentworks-pi-example",
+		},
+		{
+			ProviderConnection: ProviderConnection{
+				ID:            "acct-synced-codex",
+				Provider:      "codex-cli",
+				DisplayName:   "Org Codex",
+				OwnerUserID:   "alice",
+				Scope:         "user",
+				AuthMethod:    "api_key",
+				ViaConnection: "conn-org-1",
+			},
+			Credential: "sk-agentworks-example",
+		},
+	}
+	if err := saveProviderConnections(ctx, records); err != nil {
+		t.Fatalf("saveProviderConnections: %v", err)
+	}
+
+	if got := accountBilling(ctx, "pi-cli", "acct-synced-pi"); got != billingAPIKey {
+		t.Fatalf("synced pi-cli accountBilling = %q, want %q", got, billingAPIKey)
+	}
+	// Non-Pi synced proxy placeholders hold local api_key placeholders even for org subscriptions.
+	if got := accountBilling(ctx, "codex-cli", "acct-synced-codex"); got != "" {
+		t.Fatalf("synced codex-cli accountBilling = %q, want empty", got)
 	}
 }

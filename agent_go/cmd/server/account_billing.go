@@ -134,8 +134,11 @@ func accountBilling(ctx context.Context, provider, accountID string) string {
 		if err == nil {
 			for _, record := range records {
 				if record.ID == accountID {
-					if record.ViaConnection == "" {
+					if record.ViaConnection == "" || record.Provider == "pi-cli" {
 						billing = connectionBilling(record)
+						if record.ViaConnection != "" {
+							log.Printf("[ACCOUNT_BILLING] event=synced_pi_billing account=%s provider=%s billing=%s via=%s", accountID, record.Provider, billing, record.ViaConnection)
+						}
 					}
 					break
 				}
