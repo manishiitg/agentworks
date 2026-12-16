@@ -120,6 +120,7 @@ export function TeamInviteRow({invite}:{invite:TeamInvite}){
    {mac&&<button type="button" disabled={state.busy} onClick={()=>setPicking(true)} className="text-xs text-primary disabled:opacity-50">{copy?.existing}</button>}
   </>}
   {picking&&<ProjectPicker invite={invite}/>}
+  {!picking&&invite.onboarding&&<InvitePlan plan={invite.onboarding}/>}
  </div>
 }
 
@@ -147,5 +148,13 @@ function ProjectPicker({invite}:{invite:TeamInvite}){
     </button>}
    </div>
   </div>
+ </div>
+}
+
+/** The Team's onboarding plan before joining (#8644): the first task and who you'll meet, names and purposes only. */
+function InvitePlan({plan}:{plan:NonNullable<TeamInvite['onboarding']>}){
+ return <div className="basis-full text-xs text-muted-foreground">
+  {plan.first_task&&<p className="[overflow-wrap:anywhere]"><span className="font-medium text-foreground">First task:</span> {plan.first_task}</p>}
+  {plan.agents.length>0&&<p className="[overflow-wrap:anywhere]"><span className="font-medium text-foreground">You'll meet:</span> {plan.agents.map(agent=>`${agent.name} (${agent.owner_name.split('@')[0]})`).join(', ')}</p>}
  </div>
 }

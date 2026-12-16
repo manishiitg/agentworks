@@ -796,17 +796,21 @@ type TeamTabAgent struct {
 	WhenOthersAsk    string                 `json:"when_others_ask"`
 	// WhenAsks are its person's per-person lines (shown to its person only); QuestionsOnly: others may send only a
 	// listed question (#8197).
-	WhenAsks        []TeamWhenAsk  `json:"when_asks,omitempty"`
-	QuestionsOnly   bool           `json:"questions_only,omitempty"`
-	HasRule         bool           `json:"has_rule"`
-	CanEditRule     bool           `json:"can_edit_rule"`
-	WhenOthersLine  string         `json:"when_others_line"`
-	ChatShare       string         `json:"chat_share"`
-	ChatPrivateLine string         `json:"chat_private_line,omitempty"`
-	CanPairWrite    bool           `json:"can_pair_write,omitempty"`
-	Pair            *TeamPairState `json:"pair,omitempty"`
-	PresenceCount   int            `json:"presence_count,omitempty"`
-	WatchKey        string         `json:"watch_key,omitempty"`
+	WhenAsks        []TeamWhenAsk `json:"when_asks,omitempty"`
+	QuestionsOnly   bool          `json:"questions_only,omitempty"`
+	HasRule         bool          `json:"has_rule"`
+	CanEditRule     bool          `json:"can_edit_rule"`
+	WhenOthersLine  string        `json:"when_others_line"`
+	ChatShare       string        `json:"chat_share"`
+	ChatPrivateLine string        `json:"chat_private_line,omitempty"`
+	CanPairWrite    bool          `json:"can_pair_write,omitempty"`
+	// Access is what the viewer can do with someone else's agent (#8644): type (Paired · Can type), view (Paired ·
+	// View only) or ask (Ask agent: a separate question, the chat stays closed). Empty for the viewer's own agents and
+	// for agents they can't reach.
+	Access        string         `json:"access,omitempty"`
+	Pair          *TeamPairState `json:"pair,omitempty"`
+	PresenceCount int            `json:"presence_count,omitempty"`
+	WatchKey      string         `json:"watch_key,omitempty"`
 	// Watching is what its active ongoing Slack watches cover, as card lines ("Watching #releases · Draft & ask"):
 	// public channels only, on a shared agent (#8433).
 	Watching            []string            `json:"watching,omitempty"`

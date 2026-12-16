@@ -1048,7 +1048,7 @@ export async function teamSideChats(profileId: string, projectId: string, worksp
 }
 
 /** A Team invite as the invited person sees it (owner, 5 Nov): accept on the web or on this Mac, or decline. */
-export type TeamInvite = AvatarFields & { project_id: string; name: string; owner_name: string; connection?: string; can_add_to_mac?: boolean; folder?: TeamFolder; notice?: {line:string;multiple:string;joined:string;join:string;decline:string;join_all:string;review:string;open:string;connection_required:string;where?:string;new_folder?:string;choose_folder?:string;choose_hint?:string;choose_another?:string;place_question?:string;pin_question?:string;pin?:string;add_to_section?:string;new_section?:string;leave?:string} }
+export type TeamInvite = AvatarFields & { project_id: string; name: string; owner_name: string; connection?: string; can_add_to_mac?: boolean; folder?: TeamFolder; onboarding?: { first_task?: string; agents: { id: string; name: string; owner_name: string; purpose?: string }[] }; notice?: {line:string;multiple:string;joined:string;join:string;decline:string;join_all:string;review:string;open:string;connection_required:string;where?:string;new_folder?:string;choose_folder?:string;choose_hint?:string;choose_another?:string;place_question?:string;pin_question?:string;pin?:string;add_to_section?:string;new_section?:string;leave?:string} }
 /** The server's answer for a chosen folder: link the project already there, or make the Team's project there. */
 export type TeamJoinPreview = { kind: 'link' | 'new'; folder: string; project_id?: string; name?: string; confirm: string; use: string; move_notice?: string }
 
