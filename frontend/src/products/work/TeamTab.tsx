@@ -652,7 +652,7 @@ export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm,
         {error && <p role="alert" className="mt-3.5 text-xs text-destructive">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" size="sm" disabled={saving} onClick={onCancel}>Cancel</Button>
-          <Button size="sm" variant={confirm.button === 'Invite' ? 'default' : 'destructive'} disabled={saving} onClick={onConfirm}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}{confirm.button}</Button>
+          <Button size="sm" variant={confirm.button === 'Invite' || confirm.button === 'Make co-owner' || confirm.button === 'Add Team' ? 'default' : 'destructive'} disabled={saving} onClick={onConfirm}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}{confirm.button}</Button>
         </div>
       </div>
     </div>
@@ -662,7 +662,7 @@ export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm,
 type PeopleAsk = { person: string; level: CrewPeopleChange['level']; team?: string; preview: TeamConfirm }
 
 /** One People change: first the server's box (what happens, what stays); only its button saves it. */
-function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplied?: (ask: PeopleAsk) => Promise<string>) {
+function usePeopleChange(target: TeamTarget, onApplied: (view?: CrewPeopleView) => void, beforeApplied?: (ask: PeopleAsk) => Promise<string>) {
   const [note, setNote] = useState('')
   const [ask, setAsk] = useState<PeopleAsk>()
   const [askError, setAskError] = useState('')
@@ -672,13 +672,14 @@ function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplie
     setNote(''); setAskError('')
     const reply = await changeCrewPerson(target, { person, level: to, ...(team ? { team } : {}) })
     if (reply.confirm_needed && reply.preview) setAsk({ person, level: to, team, preview: reply.preview })
-    else setNote(reply.note || '')
+    else { setNote(reply.note || ''); if (reply.view) onApplied(reply.view) }
   })
   // A Member's locked files save at once: the list itself is what the owner reviews.
   const setFiles = (person: string, paths: string[]) => run(`change:${person}`, async () => {
     setNote('')
     const reply = await changeCrewPerson(target, { person, level: 'files', locked_paths: paths, confirm: true })
     setNote(reply.note || 'Saved.')
+    if (reply.view) onApplied(reply.view)
   })
   const apply = () => run('confirm', async () => {
     if (!ask) return
@@ -687,7 +688,7 @@ function usePeopleChange(target: TeamTarget, onApplied: () => void, beforeApplie
       const reply = await changeCrewPerson(target, { person: ask.person, level: ask.level, ...(ask.team ? { team: ask.team } : {}), confirm: true })
       // An invite also saves the inviter's "Share your agents" ticks; a refused share shows as the note.
       const shareFailure = beforeApplied ? await beforeApplied(ask) : ''
-      setAsk(undefined); setNote(shareFailure || reply.note || ''); onApplied()
+      setAsk(undefined); setNote(shareFailure || reply.note || ''); onApplied(reply.view)
     } catch (cause) {
       setAskError(teamFailure(cause).message)
     }
@@ -711,7 +712,7 @@ function usePeopleView(target: TeamTarget, onError: (message: string) => void, e
     return () => { active = false; reload.current = () => {}; window.removeEventListener('agentworks:team-updated', load) }
   }, [target.project, target.connection, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
   useLiveRefetch(() => reload.current(), { kinds: ['crew_panel'], project: target.project, scopeKey: `${target.connection || ''}:${target.project}`, fallbackMs: 15000, safetyMs: 60000, minIntervalMs: 3000 })
-  return people
+  return [people, setPeople] as const
 }
 
 /** The company's people, read once the "Add a person" box opens. */
@@ -740,7 +741,7 @@ function PersonLine({ connection, person, activity, pending, closed, onAction, o
     <span className="min-w-0 flex-1">
       <span className="block [overflow-wrap:anywhere]">{onPerson && activity && activity.note !== 'invited'
         ? <button type="button" aria-label={`Show ${person.name}'s agents`} className="text-left font-medium hover:text-primary hover:underline" onClick={() => onPerson(person.user_id)}>{person.name}<ChevronRight aria-hidden="true" className="inline h-3 w-3" /></button>
-        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
+        : person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.role === 'co_owner' && <span className="ml-1.5 rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">Co-owner</span>}{!person.owner && person.role === 'member' && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Member</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
       {person.note && <span className="block text-xs text-muted-foreground">{person.note}</span>}
       {/* Where they are and when (owner, 13 Nov): shown as text, not only as the dot's tooltip. */}
       {activity?.active_label && <span className="block [overflow-wrap:anywhere] text-xs text-muted-foreground">{activity.active_label}</span>}
@@ -770,17 +771,29 @@ function PersonMenu({ person, connection, pending, closed, onAction }: { person:
   </>
 }
 
-/** A person's actions inside their open row in the People list (#8102): the changes the server offers on them, and
- * Change photo on your own row. The row click opens them, so there is no second ••• button. */
+/** A person's actions inside their open row in the People list (#8102, #8609): existing server-permitted role
+ * changes (Make co-owner / Make member) stand out next to their current role, followed by other actions and Change photo. */
 function PersonActions({ person, connection, pending, closed, onAction }: { person: CrewPeoplePerson; connection?: string; pending: string; closed: boolean; onAction: (action: CrewPeopleAction) => void }) {
   const [photo, setPhoto] = useState(false)
   const actions = closed ? [] : person.actions || []
+  const roleActions = actions.filter(action => action.level === 'co_owner' || action.level === 'member')
+  const otherActions = actions.filter(action => action.level !== 'co_owner' && action.level !== 'member')
   if (!person.you && !actions.length) return null
-  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 pt-1 text-[11px]">
-    {person.you && <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" onClick={() => setPhoto(true)}>Change photo</button>}
-    {/* Plain small buttons; a removal turns red only on hover and always asks first in the server's confirm box (owner, 15 Dec 12:29). */}
-    {actions.map(action => <button key={action.level} type="button" disabled={Boolean(pending)} onClick={() => onAction(action)} title={action.danger ? `${action.label} ${person.name} from this project` : undefined}
-      className={`rounded-md border border-border px-2 py-0.5 text-muted-foreground disabled:opacity-50 ${action.danger ? 'hover:border-destructive/60 hover:text-destructive' : 'hover:bg-muted hover:text-foreground'}`}>{action.label}</button>)}
+  const saving = pending === `change:${person.user_id}`
+  const roleWord = person.owner || person.role === 'owner' ? 'Owner' : person.role === 'co_owner' ? 'Co-owner' : 'Member'
+  return <div className={`space-y-1 px-1.5 pt-1 text-[11px] ${saving ? 'opacity-60' : ''}`}>
+    {roleActions.length > 0 && <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-muted-foreground">Role: <span className="font-medium text-foreground">{roleWord}</span></span>
+      {roleActions.map(action => <button key={action.level} type="button" disabled={Boolean(pending)} onClick={() => onAction(action)}
+        title={`Change ${person.name}'s role (${action.label})`}
+        className="rounded-md border border-primary/40 bg-primary/5 px-2 py-0.5 font-medium text-foreground hover:bg-primary/15 disabled:opacity-50">{action.label}</button>)}
+    </div>}
+    {(person.you || otherActions.length > 0) && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {person.you && <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" onClick={() => setPhoto(true)}>Change photo</button>}
+      {/* Plain small buttons; a removal turns red only on hover and always asks first in the server's confirm box (owner, 15 Dec 12:29). */}
+      {otherActions.map(action => <button key={action.level} type="button" disabled={Boolean(pending)} onClick={() => onAction(action)} title={action.danger ? `${action.label} ${person.name} from this project` : undefined}
+        className={`rounded-md border border-border px-2 py-0.5 text-muted-foreground disabled:opacity-50 ${action.danger ? 'hover:border-destructive/60 hover:text-destructive' : 'hover:bg-muted hover:text-foreground'}`}>{action.label}</button>)}
+    </div>}
     {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
   </div>
 }
@@ -873,9 +886,11 @@ function usePeopleList(target: TeamTarget | null | undefined, view: TeamTabView 
   // follow the project (#7878), so there is nothing to tick there.
   const shares = useInviteShareTicks(shareableAgents(view?.agents || []))
   const [online, setOnline] = useState(false)
-  const change = usePeopleChange(at, () => undefined, ask => ask.level === 'works' && !online ? applyInviteShares(at, shares.agents, shares.ticked) : Promise.resolve(''))
+  const setPeopleRef = useRef<(view: CrewPeopleView) => void>(() => {})
+  const change = usePeopleChange(at, next => { if (next) setPeopleRef.current(next) }, ask => ask.level === 'works' && !online ? applyInviteShares(at, shares.agents, shares.ticked) : Promise.resolve(''))
   const { pending, error, setError, note, ask, askError, propose, setFiles, apply, cancel } = change
-  const people = usePeopleView(at, setError, enabled && !!target)
+  const [people, setPeople] = usePeopleView(at, setError, enabled && !!target)
+  setPeopleRef.current = setPeople
   useEffect(() => setOnline(people?.kind === 'server'), [people?.kind])
   const [files, setFilesFor] = useState<CrewPeoplePerson>()
   const everyone = people ? [people.owner, ...people.people] : []

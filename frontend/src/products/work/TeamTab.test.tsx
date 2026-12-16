@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TeamTab } from './TeamTab'
+import { TeamPanel } from './TeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
 import api from '../../services/api'
 import { crewPeople, changeCrewPerson } from './teamApi'
@@ -212,5 +213,160 @@ it('shows all own online-project agents in Always-on agents, Only-me ones marked
     teamViewOverride.online_projects = []
     await act(async () => root.unmount())
     host.remove()
+  }
+})
+
+// #8609: existing permitted role changes are clear from the expanded People row and immediately reflect the
+// server's updated role without adding new permissions for non-owners.
+it('shows permitted role change from expanded People row and reflects updated role immediately (#8609)', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const initialView = {
+    kind: 'server' as const,
+    team_on: true,
+    intro: '',
+    can_add: true,
+    company_teams: true,
+    owner: { user_id: 'owner-1', name: 'Jordan', owner: true, you: true, role: 'owner' as const },
+    people: [
+      {
+        user_id: 'direct-1',
+        name: 'Alex',
+        role: 'member' as const,
+        actions: [
+          { level: 'co_owner' as const, label: 'Make co-owner' },
+          { level: 'none' as const, label: 'Remove', danger: true },
+        ],
+      },
+      {
+        user_id: 'inherited-1',
+        name: 'Taylor',
+        role: 'member' as const,
+        via_team: 'team-1',
+        via_teams: ['Engineering'],
+        actions: [{ level: 'co_owner' as const, label: 'Make co-owner' }],
+      },
+    ],
+    teams: [{ team_id: 'team-1', name: 'Engineering', owner: '', people: 1, company: true, can_remove: true }],
+  }
+  const updatedView = {
+    ...initialView,
+    people: [
+      {
+        user_id: 'direct-1',
+        name: 'Alex',
+        role: 'co_owner' as const,
+        actions: [
+          { level: 'member' as const, label: 'Make member' },
+          { level: 'none' as const, label: 'Remove', danger: true },
+        ],
+      },
+      initialView.people[1],
+    ],
+  }
+  vi.mocked(crewPeople).mockResolvedValue(initialView)
+  vi.mocked(changeCrewPerson)
+    .mockResolvedValueOnce({
+      confirm_needed: true,
+      preview: {
+        title: 'Make Alex a co-owner?',
+        happens: ['They can change the setup and see other owners’ project chats.'],
+        stays: ['Their own chats and agents.'],
+        button: 'Make co-owner',
+      },
+    })
+    .mockResolvedValueOnce({ changed: true, view: updatedView })
+
+  function Host({ project }: { project: string }) {
+    const [selected, setSelected] = useState<string>()
+    return (
+      <TeamTab
+        projectId={project}
+        inline={{
+          roster: (_catchUp, list) => (
+            <TeamPanel
+              scope={project}
+              agents={[]}
+              selectedPerson={selected}
+              onPersonSelect={setSelected}
+              onAsk={vi.fn()}
+              list={list}
+            />
+          ),
+          select: setSelected,
+        }}
+      />
+    )
+  }
+
+  const clickButton = async (match: (b: HTMLButtonElement) => boolean, name: string) => {
+    await act(async () => {
+      const btn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(match)
+      expect(btn, `button ${name}`).toBeTruthy()
+      btn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+
+  try {
+    await act(async () => {
+      root.render(<Host project="server-team" />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const heading = host.querySelector<HTMLButtonElement>('button[aria-label="People (2)"]')!
+    expect(heading.textContent).toContain('Owner · You')
+    await clickButton(b => b.getAttribute('aria-label') === 'People (2)', 'People (2)')
+    expect(host.querySelector('[data-id="direct-1"]')?.textContent).toContain('Member')
+    expect(host.querySelector('[data-id="inherited-1"]')?.textContent).toContain('Member · Engineering')
+
+    // Expand direct member row -> shows current role and existing Make co-owner action.
+    await clickButton(b => b.getAttribute('data-id') === 'direct-1', 'Alex row')
+    expect(host.textContent).toContain('Role: Member')
+    await clickButton(b => b.textContent?.trim() === 'Make co-owner', 'Make co-owner')
+    expect(changeCrewPerson).toHaveBeenNthCalledWith(1, { project: 'server-team' }, { person: 'direct-1', level: 'co_owner' })
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog?.textContent).toContain('Make Alex a co-owner?')
+    await clickButton(b => dialog.contains(b) && b.textContent?.trim() === 'Make co-owner', 'confirm Make co-owner')
+    expect(changeCrewPerson).toHaveBeenNthCalledWith(2, { project: 'server-team' }, { person: 'direct-1', level: 'co_owner', confirm: true })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    // Updated role reflects immediately from reply.view without waiting for a second GET.
+    expect(host.querySelector('[data-id="direct-1"]')?.textContent).toContain('Co-owner')
+    expect(host.textContent).toContain('Role: Co-owner')
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Make member')).toBe(true)
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Make co-owner')).toBe(false)
+
+    // Non-owner viewer (no server-permitted role actions) never gets Make co-owner / Make member.
+    vi.mocked(crewPeople).mockResolvedValueOnce({
+      kind: 'server' as const,
+      team_on: true,
+      intro: '',
+      can_add: true,
+      company_teams: true,
+      owner: { user_id: 'owner-1', name: 'Jordan', owner: true, you: false, role: 'owner' as const },
+      people: [
+        { user_id: 'member-self', name: 'Taylor', you: true, role: 'member' as const, via_team: 'team-1', via_teams: ['Engineering'] },
+        { user_id: 'direct-1', name: 'Alex', role: 'member' as const, actions: [{ level: 'none' as const, label: 'Remove', danger: true }] },
+      ],
+    })
+    await act(async () => {
+      root.render(<Host key="member" project="server-team-member" />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="People (2)"]')?.textContent).toContain('Member · You')
+    await clickButton(b => b.getAttribute('aria-label') === 'People (2)', 'People (2) member view')
+    await clickButton(b => b.getAttribute('data-id') === 'direct-1', 'Alex row as member')
+    expect(host.textContent).not.toContain('Make co-owner')
+    expect(host.textContent).not.toContain('Make member')
+    expect(host.querySelector('[data-id="owner-1"]')?.textContent).toContain('Owner')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.mocked(crewPeople).mockImplementation(() => new Promise(() => {}))
+    vi.mocked(changeCrewPerson).mockReset()
   }
 })

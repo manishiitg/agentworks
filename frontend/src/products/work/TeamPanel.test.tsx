@@ -200,3 +200,59 @@ it('starts collapsed, shows recent online faces, and opens a searchable roster i
  expect(ids()).toHaveLength(8)
  expect(host.querySelector('[data-id="0"]')?.getAttribute('aria-expanded')).toBe('true')
 })
+
+// #8609: each People row shows Owner / Co-owner / Member alongside any inherited Team name, and the People
+// heading still identifies the owner and viewer's own role even when the self row is hidden.
+it('shows Owner, Co-owner, Member with Team source, and viewer role when self row is hidden (#8609)',async()=>{
+ const row=(id:string)=>host.querySelector(`[aria-label="Team people"] [data-id="${id}"]`)
+ const heading=(count:number)=>host.querySelector<HTMLButtonElement>(`button[aria-label="People (${count})"]`)!
+
+ // 1. Owner viewing their own project: self row hidden, heading shows Owner · You, rows show roles + Team source.
+ const ownerView=[
+  {user_id:'owner-1',name:'Jordan',owner:true,you:true,role:'owner' as const},
+  {user_id:'co-1',name:'Sam',role:'co_owner' as const},
+  {user_id:'direct-1',name:'Alex',role:'member' as const},
+  {user_id:'inherited-1',name:'Taylor',role:'member' as const,via_team:'team-1',via_teams:['Engineering']},
+ ]
+ await act(async()=>root.render(<TeamPanel scope="roles-owner" agents={[]} onAsk={ask}
+  list={{people:ownerView,teams:[{team_id:'team-1',name:'Engineering',owner:'',people:1,company:true}],menu:()=>null,teamMenu:()=>null,footer:null,companyTeams:true}}/>))
+ expect(heading(3).textContent).toContain('Owner · You')
+ await click('People (3)')
+ expect(row('owner-1')).toBeNull()
+ expect(row('co-1')?.textContent).toContain('Co-owner')
+ expect(row('direct-1')?.textContent).toContain('Member')
+ expect(row('direct-1')?.textContent).not.toContain('Engineering')
+ expect(row('inherited-1')?.textContent).toContain('Member · Engineering')
+
+ // 2. Owner viewing solo project (0 teammates): heading still shows Owner · You.
+ await act(async()=>root.render(<TeamPanel scope="roles-solo" agents={[]} onAsk={ask}
+  list={{people:[ownerView[0]],teams:[],menu:()=>null,teamMenu:()=>null,footer:null,companyTeams:true}}/>))
+ expect(heading(0).textContent).toContain('Owner · You')
+
+ // 3. Co-owner viewing the project: heading shows Co-owner · You and Owner row shows Owner.
+ const coOwnerView=[
+  {user_id:'owner-1',name:'Jordan',owner:true,you:false,role:'owner' as const},
+  {user_id:'co-1',name:'Sam',you:true,role:'co_owner' as const},
+  {user_id:'direct-1',name:'Alex',role:'member' as const},
+ ]
+ await act(async()=>root.render(<TeamPanel scope="roles-co" agents={[]} onAsk={ask}
+  list={{people:coOwnerView,teams:[],menu:()=>null,teamMenu:()=>null,footer:null,companyTeams:true}}/>))
+ expect(heading(2).textContent).toContain('Co-owner · You')
+ await click('People (2)')
+ expect(row('co-1')).toBeNull()
+ expect(row('owner-1')?.textContent).toContain('Owner')
+ expect(row('direct-1')?.textContent).toContain('Member')
+
+ // 4. Inherited Member viewing the project: heading shows Member · You with team hint, Owner row shows Owner.
+ const memberView=[
+  {user_id:'owner-1',name:'Jordan',owner:true,you:false,role:'owner' as const},
+  {user_id:'inherited-1',name:'Taylor',you:true,role:'member' as const,via_team:'team-1',via_teams:['Engineering']},
+ ]
+ await act(async()=>root.render(<TeamPanel scope="roles-member" agents={[]} onAsk={ask}
+  list={{people:memberView,teams:[],menu:()=>null,teamMenu:()=>null,footer:null,companyTeams:true}}/>))
+ expect(heading(1).textContent).toContain('Member · You')
+ expect(heading(1).querySelector('[title]')?.getAttribute('title')).toContain('Engineering')
+ await click('People (1)')
+ expect(row('inherited-1')).toBeNull()
+ expect(row('owner-1')?.textContent).toContain('Owner')
+})
