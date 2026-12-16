@@ -33,11 +33,11 @@ export function ThisMacSection({ enabled }: { enabled: boolean }) {
   const line = error ? 'Can’t read it' : health ? machineStateLine(health) : 'Checking…'
   const top = data?.top || []
   return <details open={open} onToggle={event => setOpen((event.target as HTMLDetailsElement).open)} data-testid="this-mac-section" className="group/thismac mt-2 border-t border-border pt-2 first:mt-0 first:border-t-0 first:pt-0">
-    <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <summary aria-label="This Mac" className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0 transition-transform group-open/thismac:rotate-90" />
       <Laptop aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="max-w-[40%] truncate">This Mac</span>
-      <span title={line} className={`ml-auto min-w-0 truncate font-normal tabular-nums group-open/thismac:hidden ${error ? 'text-warning' : ''}`}>{line}</span>
+      <span className="hidden group-open/thismac:inline">This Mac</span>
+      <span title={`This Mac · ${line}`} className={`min-w-0 truncate font-normal tabular-nums group-open/thismac:hidden ${error ? 'text-warning' : ''}`}>{line}</span>
     </summary>
     {open && <div className="pb-1 pl-1.5 pr-1 text-xs">
       {error && <p role="status" className="pt-1 text-[11px] text-warning">{error}</p>}
