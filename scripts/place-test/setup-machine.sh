@@ -17,6 +17,11 @@ sudo sed -i '/^XDG_CONFIG_HOME=/d' /etc/environment
 # Set for its user manager and for SSH sessions, so the app's own installer stays as it is.
 sudo -u machine mkdir -p /home/machine/.config/environment.d
 printf '%s\n' 'AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS=1' 'AGENTWORKS_INSTALL_RING=test' | sudo -u machine tee /home/machine/.config/environment.d/place-test.conf | sudo tee -a /etc/environment >/dev/null
+# Give the simulated SSH machine its own minted device-id (desktop_install_id.go), so it never
+# shares /etc/machine-id with Anna's desktop app on the same GitHub runner and collides on the relay.
+sudo -u machine mkdir -p -m 700 /home/machine/.config/AgentWorks/state
+openssl rand -hex 8 | sudo -u machine tee /home/machine/.config/AgentWorks/state/device-id >/dev/null
+sudo -u machine chmod 600 /home/machine/.config/AgentWorks/state/device-id
 sudo loginctl enable-linger machine
 
 mkdir -p -m 700 ~/.ssh
