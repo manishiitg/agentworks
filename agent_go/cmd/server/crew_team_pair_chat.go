@@ -75,6 +75,68 @@ func crewPairAttribution(senderID, senderName, msg, submissionID string) map[str
 	return attr
 }
 
+// crewPairQueuedTurnRecheck checks a teammate's waiting Chat together message again when it starts (#8602): the sender
+// must still have Can type on this exact chat of its maker, still bound to this session. A downgrade to View only or a
+// revoke while it waited fails only this message (team_pair turns are never batched, personQueuedRequest), keeps its
+// sender on the failed row and lets the queue move on. The maker's own and other messages are untouched.
+func crewPairQueuedTurnRecheck(ctx context.Context, turn queuedConversationTurn) error {
+	if IsLocalMode() {
+		return nil
+	}
+	stamp := queuedTurnDisplayAttribution(turn.SessionID, turn)
+	if stamp["source"] != "team_pair" {
+		return nil
+	}
+	sender, _ := stamp["sender_user_id"].(string)
+	key := strings.TrimSpace(turn.Request.AgentProfileConversationKey)
+	allowed, reason := crewPairTypingAllowed(ctx, turn.UserID, key, turn.SessionID, sender)
+	log.Printf("[CREW_PAIR] event=queued_recheck project=%s session=%s maker=%s sender=%s turn=%s allowed=%t reason=%s", crewResourceProjectID(key), turn.SessionID, logUsernameForUserID(turn.UserID), logUsernameForUserID(sender), turn.ID, allowed, reason)
+	if !allowed {
+		return fmt.Errorf("this message waited while its sender's access to type here changed, so it was not sent (%s)", reason)
+	}
+	return nil
+}
+
+// crewPairTypingAllowed: sender may type into maker's chat on key, bound to session, now. The Team record decides
+// (canWrite: Can type, not View only); being in the project or able to ask is not typing.
+func crewPairTypingAllowed(ctx context.Context, maker, key, session, sender string) (bool, string) {
+	maker, sender = strings.TrimSpace(maker), strings.TrimSpace(sender)
+	switch {
+	case sender == "":
+		return false, "no_sender"
+	case sender == maker:
+		return true, "maker"
+	case key == "" || session == "":
+		return false, "no_chat"
+	}
+	rec, _, found, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, maker, crewProfileID, key)
+	if err != nil || !found || rec.SessionID != session {
+		return false, "binding_changed"
+	}
+	project := crewResourceProjectID(key)
+	t, _ := readCrewTeam(project)
+	if t.ProjectID == "" {
+		t.ProjectID, t.OwnerID = project, ownerOfCrewProjectID(project)
+	}
+	var reg crewTeamRegisteredAgent
+	for _, a := range t.Agents {
+		if a.ID != "" && (a.ChatKey == key || a.ID == key) && (a.OwnerID == maker || crewTeamProjectMaker(a.OwnerID) == maker) {
+			reg = a
+			break
+		}
+	}
+	if reg.ID == "" {
+		return false, "not_registered"
+	}
+	if t.canWrite(reg.ID, sender, time.Now().UTC()) {
+		return true, "can_type"
+	}
+	if a, ok := t.sharedAgent(reg.ID); ok && a.canRead(sender) && crewPairViewerInScope(t, sender) {
+		return false, "view_only"
+	}
+	return false, "not_shared"
+}
+
 // crewPairChatPrompt stamps the verified teammate sender onto the model-facing turn without injecting when_others_ask
 // limits (owner decision 29 Nov, #4863: limits stay for unattended side asks, not live pairing).
 func crewPairChatPrompt(senderName, message string) string {

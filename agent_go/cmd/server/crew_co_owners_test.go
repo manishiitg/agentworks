@@ -760,6 +760,73 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	}
 }
 
+// #8602: a teammate's Chat together message that waited in the queue is checked again when it starts. A downgrade to
+// View only or a revoke fails only that message; the maker's own queued messages are untouched, and a pair message is
+// never combined with others, so it cannot hold them back.
+func TestQueuedPairMessageRechecksCanTypeWhenItStarts(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"other","username":"other","role":"member","products":["work"]}]}`)
+	activateTestAccounts(t, "other")
+	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	profile, err := f.api.agentProfiles.Resolve("work", 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := internalBotRequestContext(t.Context(), "owner")
+	binding, _, err := resolveConversationBindingForUser(ctx, "owner", profile, "team:chat:lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ctx, "team", "owner", chat.ConversationKey, "Lead")
+	rule := func(access string) {
+		t.Helper()
+		pair := crewTeamAudienceWholeTeam
+		change := crewTeamAgentRuleChange{Key: chat.ConversationKey, Pair: &pair, PairAccess: &crewPairAccess{Default: access}}
+		if access == "" {
+			pair = crewTeamAudienceOnlyMe
+			change.PairAccess = nil
+		}
+		if err := applyCrewTeamAgentRule(ctx, "team", "owner", change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued := func(sender, session string) queuedConversationTurn {
+		turn := queuedConversationTurn{ID: "q-" + sender, UserID: "owner", SessionID: session, Request: QueryRequest{AgentProfileConversationKey: chat.ConversationKey}}
+		if sender != "" {
+			turn.Principal = queuedConversationPrincipal{DeliveredMessage: crewPairAttribution(sender, sender, "hello", "pair-1"), DeliveredMessageUser: "owner", DeliveredMessageSession: session}
+		}
+		return turn
+	}
+	pairTurn, ownTurn := queued("other", chat.SessionID), queued("", chat.SessionID)
+	if f.api.queuedBatchEligible(pairTurn) {
+		t.Fatal("a pair message can be combined with other queued messages")
+	}
+	rule("type")
+	if err := crewPairQueuedTurnRecheck(ctx, pairTurn); err != nil {
+		t.Fatalf("a Can type teammate's waiting message was refused: %v", err)
+	}
+	if err := crewPairQueuedTurnRecheck(ctx, queued("other", "another-session")); err == nil {
+		t.Fatal("a waiting message ran in a different conversation of the chat")
+	}
+	for _, access := range []string{"view", ""} { // downgrade to View only, then revoke
+		rule(access)
+		if err := crewPairQueuedTurnRecheck(ctx, pairTurn); err == nil {
+			t.Fatalf("a waiting message ran after access changed to %q", access)
+		}
+		if err := crewPairQueuedTurnRecheck(ctx, ownTurn); err != nil {
+			t.Fatalf("the maker's own waiting message was held back: %v", err)
+		}
+	}
+}
+
 // #8444: online project rows must keep asking separate from reading the chat.
 func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)

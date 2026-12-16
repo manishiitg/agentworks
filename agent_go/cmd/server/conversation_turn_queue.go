@@ -1107,6 +1107,9 @@ func (api *StreamingAPI) recordFailedQueuedConversationUserMessage(turn queuedCo
 }
 
 func (api *StreamingAPI) queuedConversationTurnContext(turn queuedConversationTurn, reqMap map[string]interface{}) (context.Context, error) {
+	if err := crewPairQueuedTurnRecheck(context.Background(), turn); err != nil {
+		return nil, err
+	}
 	ctx := internalBotRequestContext(context.Background(), turn.UserID, reqMap)
 	claims := GetUserFromContext(ctx)
 	if claims == nil {
