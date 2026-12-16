@@ -406,6 +406,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "google-app.schema.json", schema: apicontract.GoogleAppSchema{}},
 		{name: "knowledgebase.schema.json", schema: apicontract.KnowledgebaseSchema{}},
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
+		{name: "long-file-notices.schema.json", schema: apicontract.LongFileNoticesSchema{}},
 		{name: "mcp-config.schema.json", schema: apicontract.MCPConfigSchema{}},
 		{name: "mcp-gateway-admin.schema.json", schema: apicontract.MCPGatewayAdminSchema{}},
 		{name: "needs-you.schema.json", schema: apicontract.NeedsYouSchema{}},

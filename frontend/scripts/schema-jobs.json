@@ -78,6 +78,12 @@
     "outputPath": "src/generated/livefeed.ts"
   },
   {
+    "name": "long-file-notices",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/long-file-notices.schema.json",
+    "outputPath": "src/generated/long-file-notices.ts"
+  },
+  {
     "name": "mcp-config",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/mcp-config.schema.json",

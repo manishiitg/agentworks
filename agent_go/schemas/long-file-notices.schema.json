@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "LongFileNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/LongFileNoticeKind"
+        },
+        "lines": {
+          "type": "integer"
+        },
+        "max_bytes": {
+          "type": "integer"
+        },
+        "max_lines": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "path",
+        "title",
+        "detail",
+        "request",
+        "lines",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "LongFileNoticeKind": {
+      "enum": [
+        "rules",
+        "rules_total",
+        "memory",
+        "skill"
+      ],
+      "title": "LongFileNoticeKind",
+      "type": "string"
+    },
+    "LongFileNoticesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "asked": {
+          "type": "string"
+        },
+        "dismiss": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_path"
+      ],
+      "type": "object"
+    },
+    "LongFileNoticesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/LongFileNotice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "notices"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/LongFileNoticesRequest"
+    },
+    "response": {
+      "$ref": "#/$defs/LongFileNoticesResponse"
+    }
+  },
+  "required": [
+    "request",
+    "response"
+  ],
+  "title": "LongFileNoticesSchema",
+  "type": "object"
+}
