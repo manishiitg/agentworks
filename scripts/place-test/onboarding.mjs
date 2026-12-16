@@ -69,13 +69,6 @@ export async function runNewMemberOnboarding({
 
     // Create Anna's chat with real non-empty history and pair it Whole Team · Can type.
     const conversationKey = `${projectId}:chat:${ONBOARDING_TAB}`
-    await online.api('POST', '/api/agent-profiles/work/chat-models', {
-      project_id: projectId,
-      conversation_key: conversationKey,
-      engine: 'pi-cli',
-      model_id: modelId,
-      connection_id: online.account,
-    })
     await online.api('POST', '/api/agent-profiles/work/query', {
       conversation_key: conversationKey,
       message: HISTORY_PROMPT,
@@ -91,6 +84,13 @@ export async function runNewMemberOnboarding({
       const serialized = JSON.stringify(events || {})
       return serialized.includes(HISTORY_PROMPT) && serialized.includes(REPLY) ? row : undefined
     }, 120_000)
+    await online.api('POST', '/api/agent-profiles/work/chat-models', {
+      project_id: projectId,
+      conversation_key: conversationKey,
+      engine: 'pi-cli',
+      model_id: modelId,
+      connection_id: online.account,
+    })
 
     const annaTab = await until('Anna\'s onboarding agent missing from online project tab', async () => {
       const tab = await online.api('GET', `/api/crew-teams/${projectId}/tab`)
