@@ -1389,15 +1389,14 @@ export function MobileCompanion({
                             : 'text-emerald-600 dark:text-emerald-400'
                         }
                       >
-                        {teammateIdentity.working
-                          ? 'Working'
-                          : teammateIdentity.online === false
-                            ? 'Offline'
-                            : teammateIdentity.canPairWrite
-                              ? 'Paired'
-                              : teammateIdentity.projectBuilderRead
-                                ? 'View only'
-                                : 'Online'}
+                        {(() => {
+                          const isViewOnly = !teammateIdentity.canPairWrite && Boolean(teammateIdentity.pairViewOnly || teammateIdentity.projectBuilderRead)
+                          if (teammateIdentity.working) return isViewOnly ? 'Working · View only' : 'Working'
+                          if (teammateIdentity.online === false) return isViewOnly ? 'Offline · View only' : 'Offline'
+                          if (teammateIdentity.canPairWrite) return 'Paired'
+                          if (isViewOnly) return 'View only'
+                          return 'Online'
+                        })()}
                       </span>
                     </>
                   ) : isMacProject ? (

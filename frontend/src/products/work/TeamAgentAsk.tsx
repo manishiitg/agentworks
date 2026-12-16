@@ -2,6 +2,7 @@ import { randomUUID } from '../../utils/randomUUID'
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Loader2, Square, WifiOff } from 'lucide-react'
 import { openAppProduct } from '../../utils/appNavigation'
+import { fillAskFromMyAgentDraft } from '../../utils/agentPurposeDraft'
 import { Button } from '../../components/ui/Button'
 import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatComposerControls, ChatComposerForm, ChatComposerTextarea, resizeChatComposerTextarea } from '../../components/chat/ChatComposer'
 import { ComposerAttachButton } from '../../components/chat/ComposerActionsMenu'
@@ -237,7 +238,7 @@ const CrewReferencePicker = lazy(() => import('../../components/CrewReferencePic
 const NativeSkillPicker = lazy(() => import('../../components/skills/NativeSkillPicker'))
 const EMPTY_PAIR_SKILLS: NativeSkillCatalog = { skills: [], provider: '', prepared: false, supported: false, message: '' }
 const noActiveOption = () => {}
-const PAIR_ENDED_CODES = new Set(['not_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
+const PAIR_ENDED_CODES = new Set(['not_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found', 'view_only', 'pair_view_only'])
 
 /** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
  * the durable team_pair event so useChatStore.reconcileDurableUserEchoes swaps it cleanly with zero duplicates. */
@@ -307,13 +308,6 @@ export function SharedChatComposer({
  const queued = projectQueue ?? pairQueue
  const [cancelling, setCancelling] = useState('')
  const [stopping, setStopping] = useState(false)
- // Anyone pairing may stop the running turn (owner, 7 Dec); the server runs it as the chat's own Stop.
- const stopTurn = async () => {
-  setStopping(true); setError('')
-  try { await crewPairAction(target, agentId, 'stop') }
-  catch (cause) { setError(teamFailure(cause).message || 'Could not stop this turn.') }
-  finally { setStopping(false) }
- }
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
  const isMobile = useMobileViewport()
@@ -417,6 +411,14 @@ export function SharedChatComposer({
   offlineNotifiedRef.current = offline
   return false
  }, [target.localProject, target.project])
+
+ // Anyone pairing may stop the running turn (owner, 7 Dec); the server runs it as the chat's own Stop.
+ const stopTurn = async () => {
+  setStopping(true); setError('')
+  try { await crewPairAction(target, agentId, 'stop') }
+  catch (cause) { if (!handlePairFailure(cause)) setError(teamFailure(cause).message || 'Could not stop this turn.') }
+  finally { setStopping(false) }
+ }
 
  const queueReqRef = useRef(0)
  const queueInFlightRef = useRef(false)
@@ -541,7 +543,7 @@ export function SharedChatComposer({
    await crewPairCancelQueued(target, agentId, id)
    loadQueue()
   } catch (cause) {
-   setError(teamFailure(cause).message)
+   if (!handlePairFailure(cause)) setError(teamFailure(cause).message)
   } finally {
    setCancelling('')
   }
@@ -653,36 +655,56 @@ function buildAskAboutPrompt(person: string, name: string, address: string, ques
  *   Ask to pair sits beside Send. There is no box that messages the teammate's agent directly. */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
- const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; isPrivate?: boolean } | null>(null)
+ const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; isPrivate?: boolean; viewOnly?: boolean } | null>(null)
  const wasPairScopeRef = useRef<string>('')
+ const wasViewOnlyScopeRef = useRef<string>('')
+ const sawNonWritableAfterRevokeRef = useRef(false)
  const pairScope = tabId
  const canPairWriteNow = Boolean(identity?.canPairWrite)
+ const pairViewOnlyNow = Boolean(identity?.pairViewOnly)
  const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked)
 
  useEffect(() => {
+  if (pairViewOnlyNow) wasViewOnlyScopeRef.current = pairScope
+  else if (wasViewOnlyScopeRef.current && wasViewOnlyScopeRef.current !== pairScope) wasViewOnlyScopeRef.current = ''
   if (canPairWriteNow) {
    wasPairScopeRef.current = pairScope
-   setPairEnded(old => (old && old.scope === pairScope && !old.revoked ? null : old))
+   wasViewOnlyScopeRef.current = ''
+   if (sawNonWritableAfterRevokeRef.current) {
+    sawNonWritableAfterRevokeRef.current = false
+    setPairEnded(old => (old && old.scope === pairScope ? null : old))
+   } else {
+    setPairEnded(old => (old && old.scope === pairScope && !old.revoked ? null : old))
+   }
    return
   }
+  sawNonWritableAfterRevokeRef.current = true
   if (identity && wasPairScopeRef.current === pairScope) {
    wasPairScopeRef.current = ''
    const owner = identity.person || 'The owner'
    const isPrivate = !identity.inTeam && !identity.readable
    const message = isPrivate
     ? `${owner} stopped pairing. This chat is private again.`
-    : identity.projectBuilderRead && !identity.ask.address
-     ? `${owner} stopped pairing — you can still read this chat.`
-     : identity.readable
-      ? `${owner} stopped pairing — teammates can still ask and read this chat.`
-      : `${owner} stopped pairing.`
-   setPairEnded(old => (old && old.scope === pairScope ? { scope: pairScope, message: old.message, isPrivate: old.isPrivate ?? isPrivate } : { scope: pairScope, message, isPrivate }))
+    : identity.pairViewOnly
+     ? `${owner} changed your access to View only.`
+     : identity.projectBuilderRead && !identity.ask.address
+      ? `${owner} stopped pairing — you can still read this chat.`
+      : identity.readable
+       ? `${owner} stopped pairing — teammates can still ask and read this chat.`
+       : `${owner} stopped pairing.`
+   setPairEnded(old => (old && old.scope === pairScope
+    ? { scope: pairScope, message: old.message, isPrivate: old.isPrivate ?? isPrivate, viewOnly: old.viewOnly ?? identity.pairViewOnly }
+    : { scope: pairScope, message, isPrivate, viewOnly: identity.pairViewOnly }))
   } else if (pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) {
-   setPairEnded({ scope: pairScope, message: pairEnded.message, isPrivate: pairEnded.isPrivate })
+   const isPrivate = identity ? (!identity.inTeam && !identity.readable) : pairEnded.isPrivate
+   const viewOnly = identity?.pairViewOnly ? true : isPrivate ? false : pairEnded.viewOnly
+   if (isPrivate !== pairEnded.isPrivate || viewOnly !== pairEnded.viewOnly) {
+    setPairEnded({ ...pairEnded, isPrivate, viewOnly })
+   }
   } else if (pairEnded && pairEnded.scope !== pairScope) {
    setPairEnded(null)
   }
- }, [canPairWriteNow, pairScope, identity?.person, identity?.readable, identity?.inTeam]) // eslint-disable-line react-hooks/exhaustive-deps
+ }, [canPairWriteNow, pairViewOnlyNow, pairScope, identity?.person, identity?.readable, identity?.inTeam]) // eslint-disable-line react-hooks/exhaustive-deps
 
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,sessionId}=identity
@@ -694,14 +716,30 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <SharedChatComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
-     const isPrivate = !identity.readable && (code === 'not_shared' || !identity.inTeam)
-     setPairEnded({ scope: pairScope, message: message || (isPrivate ? `${person || 'The owner'} stopped pairing. This chat is private again.` : identity.projectBuilderRead && !identity.ask.address ? `${person || 'The owner'} stopped pairing — you can still read this chat.` : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`), revoked: true, isPrivate })
+     sawNonWritableAfterRevokeRef.current = false
+     const downgradedToView = code === 'chat_not_writable' || code === 'view_only' || code === 'pair_view_only'
+     const revokedCode = code === 'not_shared' || code === 'chat_private' || code === 'chat_not_shared' || code === 'agent_not_found'
+     const isPrivate = !downgradedToView && (revokedCode || (!identity.readable && !identity.inTeam))
+     setPairEnded({
+      scope: pairScope,
+      message: message || (isPrivate
+       ? `${person || 'The owner'} stopped pairing. This chat is private again.`
+       : downgradedToView
+        ? `${person || 'The owner'} changed your access to View only.`
+        : identity.projectBuilderRead && !identity.ask.address
+         ? `${person || 'The owner'} stopped pairing — you can still read this chat.`
+         : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`),
+      revoked: true,
+      isPrivate,
+      viewOnly: downgradedToView,
+     })
     }} />
   </>
  }
  const activePairEnded = pairEnded && pairEnded.scope === pairScope ? pairEnded : null
+ const endedViewOnly = wasViewOnlyScopeRef.current === pairScope
  if (activePairEnded?.isPrivate || (!identity.inTeam && !canPairWrite && !readable)) {
-  return <div role="status" className="mx-3 my-3"><ModeStrip mode="private" title={activePairEnded?.message || `${person || 'The owner'} keeps this chat private.`} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>You see its card only.</ModeStrip></div>
+  return <div role="status" className="mx-3 my-3"><ModeStrip mode="private" title={activePairEnded?.message || (endedViewOnly ? `Access ended. Ask ${person || 'the owner'} to pair with you again.` : `${person || 'The owner'} keeps this chat private.`)} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>You see its card only.</ModeStrip></div>
  }
  const canQuick = Boolean(readable && ask.address && own.length)
  if (canPairWrite && !pairRevokedNow && online === false && !canQuick) {
@@ -716,17 +754,41 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  if (!canPairWrite && identity.hidden) {
   return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`} questions={identity.questions} questionsOnly={identity.questionsOnly}/>
  }
- // Online project owner/co-owner view-only read (#8491): no implicit Pair, Ask, or typing.
- if (identity.projectBuilderRead && !canPairWrite && !ask.address) {
+ // View-only flow (#8491 co-owner read & #8510 invited View only): no direct composer.
+ // Only explicitly invited View-only teammates with server can_message=true get "Ask through my agent"; co-owners without an invitation stay read-only.
+ const viewOnlyFlow = Boolean(
+  identity.pairViewOnly ||
+  (identity.projectBuilderRead && !canPairWrite && !ask.address) ||
+  (pairRevokedNow && !activePairEnded?.isPrivate && activePairEnded?.viewOnly)
+ )
+ if (viewOnlyFlow) {
+  const canAskViaOwnAgent = Boolean(identity.pairViewOnly && identity.canMessage && !identity.teamState.error)
+  const askThroughOwnAgent = (question = '') => {
+   const project = identity.project || ''
+   const drafted =
+    (project && fillAskFromMyAgentDraft(project, person, name, ask.address, question)) ||
+    fillAskFromMyAgentDraft('', person, name, ask.address, question)
+   if (!drafted) {
+    useChatStore.getState().addToast('Open one of your own agents first.', 'info')
+    if (project) openAppProduct({ surface: 'work', id: project })
+   }
+  }
   return <>
    {activePairEnded && <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
     <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
     <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
     <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
    </div>}
+   {canAskViaOwnAgent && !!identity.questions?.length && <div role="group" aria-label="Questions you can ask" className="mx-3 mt-2 flex flex-wrap items-center gap-1">
+    {identity.questionsOnly && <span className="text-[11px] text-muted-foreground">{name} answers only these:</span>}
+    {identity.questions.map(question => <button key={question} type="button" onClick={() => askThroughOwnAgent(question)}
+     className="max-w-full truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-muted">{question}</button>)}
+   </div>}
    <div role="status" className="mx-3 my-3">
-    <ModeStrip mode="view" title={`View only · ${person || 'Teammate'}’s chat`} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>
-     You can read this chat. Typing needs Pairing from {person || 'its owner'}.
+    <ModeStrip mode="view" title={`View only · ${person || 'Teammate'}’s chat`} actions={canAskViaOwnAgent
+     ? <button type="button" onClick={() => askThroughOwnAgent()} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Ask through my agent</button>
+     : identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>
+     {canAskViaOwnAgent ? 'No typing in this chat. Ask through your own agent.' : `You can read this chat. Typing needs Pairing from ${person || 'its owner'}.`}
     </ModeStrip>
    </div>
   </>

@@ -7,6 +7,8 @@ import { OverlapChip } from './OverlapChip'
 import { AgentDetailSection } from '../../components/chat/AgentDetailSection'
 import { Avatar } from '../../components/ui/Avatar'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
+import { PairAccessControls } from './PairAccessControls'
+import { isPairAccessEnabled, type CrewShareAskWithPairAccess } from './pairAccess'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
@@ -216,7 +218,8 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     }
   })
   const share = (value: string, people?: string[]) => save({ pair: value, ...(people ? { people } : {}) })
-  const ask = agent.ask
+  const ask = agent.ask as CrewShareAskWithPairAccess | undefined
+  const pairAccessEnabled = isPairAccessEnabled(ask)
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
   const row = agent.row || view?.agents.find(item => item.key === agent.key && item.mine)
   const busy = Boolean(pending)
@@ -235,17 +238,21 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // An online agent has no switch: the server's fixed line says how its project shares it (#7878).
   const shareChoice = ask && (ask.can_change || !ask.fixed) && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
+    {pairAccessEnabled ? <div className="w-full">
+      <PairAccessControls options={ask.share_options} audience={ask.pair} chosenPeople={ask.people || []} pairAccess={ask.pair_access} teammates={members} connection={target.connection} canChange={ask.can_change} busy={busy} cardRead onSave={payload => save(payload)} />
+    </div> : <>
     <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className={`flex overflow-hidden rounded-lg border border-border ${bare ? "" : "w-full"}`}>
       {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.pair === option.value ? 'true' : undefined} aria-checked={ask.pair === option.value} disabled={!ask.can_change || busy}
         onClick={() => choose(option.value)}
         className={`flex-1 border-r border-border last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60 ${segment(ask.pair === option.value)}`}>{option.label}</button>)}
     </div>
     {choice?.line && <p className="text-[11px] leading-snug text-muted-foreground">{ask.pair === 'chosen' && ask.line ? ask.line : choice.line}</p>}
+    {picking && <AudiencePeoplePicker members={members} chosen={(ask.people || []).map(person => person.user_id)} connection={target.connection} busy={busy} onSave={people => void share('chosen', people)} onCancel={() => setPicking(false)} />}
+    </>}
     <label className="flex w-full items-start justify-between gap-2 pt-1 text-xs">
       <span className="min-w-0"><span className="block font-medium text-foreground">Share with Team</span><span className="block text-[11px] leading-snug text-muted-foreground">The whole Team and their agents can ask it.</span></span>
       <input type="checkbox" role="switch" aria-label="Share with Team" checked={ask.shared} disabled={!ask.can_change || busy} onChange={event => void save({ share: event.target.checked })} className="mt-0.5 h-4 w-4 accent-primary" />
     </label>
-    {picking && <AudiencePeoplePicker members={members} chosen={(ask.people || []).map(person => person.user_id)} connection={target.connection} busy={busy} onSave={people => void share('chosen', people)} onCancel={() => setPicking(false)} />}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   // The card belongs only to an agent the Team can ask (#8197). The header's Team box shows its own card instead.
