@@ -83,8 +83,9 @@ func TestChatUnrelatedTaskDefaultsToAsk(t *testing.T) {
 	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "new_tab"}); !strings.Contains(line, "open a new tab") || !strings.Contains(line, "`sessions` action=open") {
 		t.Fatalf("new_tab is a prompt line naming how to open the tab, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "here", NextSteps: "off", TrackStepsOff: true}); line != "" {
-		t.Fatalf("here with card off adds nothing to the prompt, got %q", line)
+	// Asking the person is always on (86b665377b); with every other choice off it is all the prompt adds.
+	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "here", NextSteps: "off", TrackStepsOff: true}); line != chatAskPersonPrompt(false) {
+		t.Fatalf("here with card off adds only the ask-your-person rule, got %q", line)
 	}
 	if _, err := normalizeChatUnrelatedTask("sometimes"); err == nil {
 		t.Fatal("an unknown choice must be refused")
