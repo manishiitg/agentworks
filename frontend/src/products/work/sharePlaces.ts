@@ -1,31 +1,5 @@
-import type { CrewShareAsk, TeamTabView } from './teamApi'
-
-/**
- * Per-destination share suggestion owned by the server on CrewShareAsk (#8529).
- * Structural mirror until schema generation lands with the backend.
- */
-export interface CrewSharePlace {
-  id: string
-  title: string
-  suggestion: string
-  why: string
-  example: string
-  reply: string
-  enabled: boolean
-  action: string
-}
-
-export type CrewShareAskWithPlaces = CrewShareAsk & {
-  places?: CrewSharePlace[]
-}
-
-export type TeamTabViewWithSharePlaces = TeamTabView & {
-  share_places_enabled?: boolean
-}
-
-export function isSharePlacesEnabled(view?: TeamTabView): boolean {
-  return Boolean((view as TeamTabViewWithSharePlaces | undefined)?.share_places_enabled)
-}
+import type { CrewSharePlace } from '../../generated/team'
+export type { CrewSharePlace } from '../../generated/team'
 
 export const GOOGLE_PLACE_IDS = [
   'gmail',
@@ -51,13 +25,6 @@ const CANONICAL_TOP_ORDER = ['slack', 'google', 'linear', 'notion', 'github', 'm
 
 export function isGooglePlaceId(id: string): id is GooglePlaceId {
   return GOOGLE_ID_SET.has(id)
-}
-
-export function readSharePlaces(ask?: CrewShareAsk): CrewSharePlace[] | undefined {
-  const places = (ask as CrewShareAskWithPlaces | undefined)?.places
-  if (!Array.isArray(places)) return undefined
-  // Server places excludes Team; filter defensively if an entry with id "team" ever arrives.
-  return places.filter(item => item && typeof item.id === 'string' && item.id.trim() !== '' && item.id !== 'team')
 }
 
 export type ShareDestination =
@@ -156,5 +123,5 @@ export function buildPlaceSetupPrompt(place: CrewSharePlace, editedInstruction?:
  * Team sharing, and Pairing untouched.
  */
 export function buildPlacePausePrompt(place: CrewSharePlace): string {
-  return `Pause only the ${place.title} (${place.id}) watch or sharing setup for this agent. Do not stop, pause, or change any other watches, channels, Team sharing, or Pairing settings. Confirm which watch was paused or report any error.`
+  return `Pause only the ${place.title} (${place.id}) watch in this project and chat. List saved automations first. If multiple match, ask which one to pause. If none match, report that instead of changing anything. Verify the saved state. Do not stop, pause, or change any other watches, channels, Team sharing, or Pairing settings. Confirm which watch was paused or report any error.`
 }

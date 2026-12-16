@@ -301,6 +301,10 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeTruthy()
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Tracks release blockers')
 
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="mcp"]')!.click() })
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Show me how')
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Turn off')
+
     // Missing action (Linear): shows why and NO Turn on or Change button.
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="linear"]')!.click() })
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Connect Linear in Integrations first.')

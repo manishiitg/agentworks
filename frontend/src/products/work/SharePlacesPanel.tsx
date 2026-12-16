@@ -179,15 +179,15 @@ export function SharePlacesPanel({
   }
 
   return (
-    <section aria-label="Share your agent" className="text-xs [overflow-wrap:anywhere]">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(185px,0.78fr)_minmax(0,1.5fr)] sm:items-start">
+    <section aria-label="Share your agent" className="text-xs [container-type:inline-size] [overflow-wrap:anywhere]">
+      <div className="grid grid-cols-1 gap-3 [@container(min-width:560px)]:grid-cols-[minmax(185px,0.78fr)_minmax(0,1.5fr)] items-start">
         {/* Left destination list (2-column compact grid on narrow screens, stacked list on desktop) */}
         <div className="min-w-0 rounded-xl border border-border bg-card/40 p-2">
           <div className="px-1.5 pb-2">
             <p className="text-sm font-semibold text-foreground">Share your agent</p>
-            <p className="text-[11px] text-muted-foreground">Your chat stays private.</p>
+            <p className="text-[11px] text-muted-foreground">Chat access stays the same.</p>
           </div>
-          <div role="group" aria-label="Share destinations" className="grid grid-cols-2 gap-1 sm:grid-cols-1">
+          <div role="group" aria-label="Share destinations" className="grid grid-cols-2 gap-1 [@container(min-width:560px)]:grid-cols-1">
             {destinations.map(dest => {
               const isSelected = dest.kind === 'google' ? inGoogle : selected === dest.id
               let isOn = false
@@ -239,7 +239,7 @@ export function SharePlacesPanel({
                       <span className="truncate">{subLabel}</span>
                     </span>
                   </span>
-                  <ChevronRight aria-hidden="true" className={`hidden h-3.5 w-3.5 shrink-0 sm:block ${isSelected ? 'text-primary' : 'text-muted-foreground'}`} />
+                  <ChevronRight aria-hidden="true" className={`hidden h-3.5 w-3.5 shrink-0 [@container(min-width:560px)]:block ${isSelected ? 'text-primary' : 'text-muted-foreground'}`} />
                 </button>
               )
             })}
@@ -299,7 +299,7 @@ export function SharePlacesPanel({
                 <div className="mt-3 rounded-lg border border-dashed border-border p-3">
                   <p className="text-xs font-semibold text-foreground">{activePlace.suggestion || activePlace.title}</p>
                   {activePlace.why && <p className="mt-1 text-xs text-muted-foreground">{activePlace.why}</p>}
-                  {activePlace.enabled && (
+                  {activePlace.enabled && activePlace.id !== 'mcp' && (
                     <div className="mt-2.5">
                       <button
                         type="button"
@@ -316,7 +316,7 @@ export function SharePlacesPanel({
                 <div className="mt-3">
                   <div className={`flex items-center gap-1.5 text-xs font-semibold ${activePlace.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary'}`}>
                     <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    <span>{editing ? 'Change the instruction' : activePlace.enabled ? 'What it’s doing' : `Suggested by ${agentName || 'this agent'}`}</span>
+                    <span>{editing ? 'Change the instruction' : activePlace.id === 'mcp' ? 'Connect AI tools' : activePlace.enabled ? 'Suggested change' : `Suggested by ${agentName || 'this agent'}`}</span>
                   </div>
 
                   {editing ? (
@@ -362,7 +362,12 @@ export function SharePlacesPanel({
                         </p>
                       )}
                       <div className="mt-3 flex flex-wrap items-center gap-2">
-                        {activePlace.enabled ? (
+                        {activePlace.id === 'mcp' ? (
+                          <button type="button" disabled={busy} onClick={handleTurnOn}
+                            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+                            Show me how
+                          </button>
+                        ) : activePlace.enabled ? (
                           <>
                             <button
                               type="button"
@@ -427,7 +432,7 @@ export function SharePlacesPanel({
 
                   <p className="mt-3 flex items-start gap-1.5 text-[11px] text-muted-foreground">
                     <Lock aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>Your chat stays private. Only the selected setup runs through this agent.</span>
+                    <span>Chat access stays the same. Only the selected setup runs through this agent.</span>
                   </p>
                 </div>
               )}
