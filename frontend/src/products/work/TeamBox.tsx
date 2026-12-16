@@ -13,7 +13,7 @@ import { openCrewAccess } from './MacSharedAgents'
 import { PairAccessControls } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
-import { countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
+import { classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -416,10 +416,33 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   }
   const runPlacePrompt = (placeId: string, kind: SharePlaceAction, prompt: string): boolean => {
     if (!prompt.trim()) return false
+    const store = useChatStore.getState()
+    const tab = store.chatTabs[tabId]
+    const queueState = tab && !tab.metadata?.isViewOnly && tab.metadata?.agentProfileTabCanWrite !== false
+      ? classifyShareQueueState(
+          {
+            sessionId: tab.sessionId,
+            queuedMessages: tab.config?.queuedMessages,
+            queueError: tab.config?.queueError,
+            isQueueProcessing: tab.config?.isQueueProcessing,
+            queuedSubmission: tab.config?.queuedSubmission,
+          },
+          prompt,
+        )
+      : 'ready'
+    if (queueState === 'blocked') {
+      shareFetchFailed.current = false
+      setError('This chat has a failed queued message. Use Retry queue in the chat first, then try again.')
+      return false
+    }
     if (requestTeamCard(tabId, prompt)) {
-      const tab = useChatStore.getState().chatTabs[tabId]
-      const trackedInStore = Boolean(tab)
-      const queueBlocked = Boolean(tab?.config?.queueError)
+      if (queueState === 'retry_sole') {
+        // Retry only this exact sole failed prompt in place, preserving its queuedSubmission id without duplicates.
+        store.setTabConfig(tabId, { queueError: undefined })
+      }
+      const updatedTab = useChatStore.getState().chatTabs[tabId]
+      const trackedInStore = Boolean(updatedTab)
+      const queueBlocked = Boolean(updatedTab?.config?.queueError)
       if (placeId === 'mcp' || kind === 'change' || queueBlocked) {
         setPendingPlaces(old => {
           if (!(placeId in old)) return old

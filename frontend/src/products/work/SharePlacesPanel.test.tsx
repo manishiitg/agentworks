@@ -2,9 +2,12 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
+import { configureChatQueueController, resetChatQueueDeliveryReceiptsForTests } from '../../utils/chatQueueController'
+import type { ChatSubmissionOptions } from '../../utils/chatSubmissionTarget'
 import { crewSharePagePath, type CrewSharePage, type TeamTabAgent, type TeamTabState, type TeamTabView } from './teamApi'
-import { countEnabledSharePlaces, type CrewSharePlace } from './sharePlaces'
+import { buildPlaceSetupPrompt, countEnabledSharePlaces, type CrewSharePlace } from './sharePlaces'
 import { TeamBox } from './TeamBox'
 
 const mocks = vi.hoisted(() => ({
@@ -275,6 +278,8 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     mocks.teamRequest.mockResolvedValue({})
+    useAuthStore.setState({ isMultiUserModeChecked: false })
+    resetChatQueueDeliveryReceiptsForTests()
     useChatStore.setState({
       activeTabId: 'tab-other',
       chatTabs: {
@@ -287,6 +292,8 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     host.remove()
+    useAuthStore.setState({ isMultiUserModeChecked: false })
+    resetChatQueueDeliveryReceiptsForTests()
     useChatStore.setState({ activeTabId: null, chatTabs: {} })
     vi.clearAllMocks()
   })
@@ -649,5 +656,115 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(mocks.crewSharePage).toHaveBeenCalledTimes(4)
     expect(mocks.crewSharePage).toHaveBeenLastCalledWith({ project: 'proj' })
     expect(shareChip.getAttribute('aria-label')).toBe('Share · 2')
+  })
+
+  it('retries an identical sole failed Share prompt once preserving submissionId, and keeps Share/editor open with Retry queue on a blocked mixed queue (#8557)', async () => {
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    }
+    const send = vi.fn<(_message: string, _options: ChatSubmissionOptions) => Promise<boolean>>()
+    const notify = vi.fn()
+    useAuthStore.setState({ isMultiUserModeChecked: true, isLoading: false, isMultiUserMode: false, isAuthenticated: true })
+    configureChatQueueController(
+      send,
+      messages => ({ message: messages.join('\n\n'), isAutoNotification: false }),
+      notify,
+    )
+
+    const agent = makeAgent({ shared: false })
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(SAMPLE_PLACES, false))
+
+    await act(async () => root.render(
+      <div data-chat-header>
+        <TeamBox state={makeTeamState(agent, true)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+      </div>,
+    ))
+
+    const chip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
+    // 1. First Turn on for Slack fails delivery -> queue retains sole prompt + queuedSubmission.id + queueError.
+    send.mockResolvedValueOnce(false)
+    await act(async () => { chip.click() })
+    await act(flush)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
+    const turnOn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+    await act(async () => { turnOn.click() })
+    await act(flush)
+
+    expect(send).toHaveBeenCalledTimes(1)
+    const failedConfig = useChatStore.getState().getTabConfig('tab-rel')
+    const firstSubmissionId = failedConfig?.queuedSubmission?.id
+    expect(firstSubmissionId).toBeTruthy()
+    expect(failedConfig?.queueError).toBeTruthy()
+    expect(failedConfig?.queuedMessages).toEqual([SAMPLE_PLACES[0].action])
+    expect(send.mock.calls[0][1].submissionId).toBe(firstSubmissionId)
+
+    // Reopen Share -> Slack does NOT show stuck Setup pending because queueError is set.
+    await act(async () => { chip.click() })
+    await act(flush)
+    expect(document.querySelector('[data-share-dest="slack"]')?.textContent).not.toContain('Setup pending')
+
+    // 2. Clicking Turn on again for the identical sole failed prompt retries it ONCE with the exact same submissionId and zero duplicates.
+    send.mockResolvedValueOnce(true)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
+    const turnOnRetry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+    await act(async () => { turnOnRetry.click() })
+    await act(flush)
+
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][0]).toBe(SAMPLE_PLACES[0].action)
+    expect(send.mock.calls[1][1].submissionId).toBe(firstSubmissionId)
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual([])
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queueError).toBeUndefined()
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedSubmission).toBeUndefined()
+
+    // 3. Blocked different failed queue: clicking Turn on keeps dialog open with Retry queue instruction, does not clear error or restart unrelated work.
+    send.mockClear()
+    const unrelatedSub = { id: 'sub-unrelated', sessionId: 'sess-rel', messages: ['Unrelated user message'] }
+    useChatStore.getState().setTabConfig('tab-rel', {
+      queuedMessages: ['Unrelated user message'],
+      queuedSubmission: unrelatedSub,
+      queueError: 'Previous send failed',
+    })
+    await act(async () => { chip.click() })
+    await act(flush)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
+    const turnOnBlocked = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+    await act(async () => { turnOnBlocked.click() })
+    await act(flush)
+
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Retry queue')
+    expect(send).not.toHaveBeenCalled()
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual(['Unrelated user message'])
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queueError).toBe('Previous send failed')
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedSubmission).toEqual(unrelatedSub)
+
+    // 4. Blocked mixed queue during Share editor Send change: keeps editor + draft open with Retry queue instruction, appends nothing, restarts nothing.
+    const gmailPlace = SAMPLE_PLACES.find(p => p.id === 'gmail')!
+    const gmailEdit = 'Watch QA sign-off label only.'
+    const expectedGmailPrompt = buildPlaceSetupPrompt(gmailPlace, gmailEdit)
+    useChatStore.getState().setTabConfig('tab-rel', {
+      queuedMessages: ['Unrelated user message', expectedGmailPrompt],
+      queuedSubmission: { id: 'sub-mixed', sessionId: 'sess-rel', messages: ['Unrelated user message', expectedGmailPrompt] },
+      queueError: 'Previous mixed send failed',
+    })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+    const gmailChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
+    await act(async () => { gmailChange.click() })
+    const gmailBox = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Gmail"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(gmailBox, gmailEdit)
+      gmailBox.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sendChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Send change')!
+    await act(async () => { sendChange.click() })
+    await act(flush)
+
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Gmail"]')?.value).toBe(gmailEdit)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Retry queue')
+    expect(send).not.toHaveBeenCalled()
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queuedMessages).toEqual(['Unrelated user message', expectedGmailPrompt])
+    expect(useChatStore.getState().getTabConfig('tab-rel')?.queueError).toBe('Previous mixed send failed')
   })
 })
