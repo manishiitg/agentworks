@@ -107,6 +107,9 @@ const person = (row:TeamPanelAgent) => row.person
 const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you' : row.task_state==='blocked' ? 'blocked' : row.task_state==='stalled' ? 'stalled' : row.typing ? 'typing…' : row.activity==='waiting' ? `waiting for ${row.mine?'you':row.person}` : row.activity==='running' ? 'running' : row.mine||row.online ? 'idle' : 'offline'
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
+const personRoleLabel = (person?: CrewPeoplePerson) =>
+ !person ? '' : person.owner || person.role === 'owner' ? 'Owner' : person.role === 'co_owner' ? 'Co-owner' : 'Member'
+
 /** The one People list (#7981) the roster shows: everyone in the project with their role, each person's ••• menu, and
  * the list's end (the Teams in it, Add a person, Add a Team you're in). TeamTab reads it; the roster only lays it out. */
 /** The People list's rows from the server's /people: each person's actions (shown when their row is open), the Teams in
@@ -212,6 +215,10 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  }
  // Teammates only (owner, 22:53: "Hide myself from the list"): your own agents are in your left menu.
  const everyone=personGroups.filter(g=>!g.item?.you&&!g.person?.you).map(withAgents)
+ const selfPerson=list?.people.find(person=>person.you)
+ const selfRole=personRoleLabel(selfPerson)
+ const selfSummary=selfRole?`${selfRole} · You`:''
+ const selfHint=selfPerson?(tagged&&selfPerson.via_teams?.length?`${selfRole} via ${selfPerson.via_teams.join(', ')}`:selfPerson.note||undefined):undefined
  // Online first, most recent activity within each group, pending invites last.
  const sorted=everyone.sort((a,b)=>Number(a.invited)-Number(b.invited)
   || Number(!!b.item?.presence?.online)-Number(!!a.item?.presence?.online)
@@ -241,10 +248,11 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const groupRow=({id,label,item,person,project,members,when,invited,catchUp}:typeof shown[number])=>{
    const open=selectedPerson===id
    const face=item||person
-   // Second line (owner, 15 Dec): only the company Team(s) they are here through, e.g. "Sector 8"; empty when they
-   // are in no company Team.
+   // Show each person's project role (Owner / Co-owner / Member) along with any company Team(s) that brought them (#8609).
+   const role=personRoleLabel(person)
    const teams=tagged?(person?.via_teams||[]).join(', '):''
-   const sub=invited?'Invited, not joined yet':project?project.line:teams
+   const roleLine=[role,teams].filter(Boolean).join(' · ')
+   const sub=invited?'Invited, not joined yet':project?project.line:roleLine
    const time=invited?'':when
    return <div key={id} className="border-b border-border/60 pb-1">
     <div className="relative flex min-w-0 items-center gap-0.5">
@@ -290,10 +298,14 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
     {open&&<div className="ml-5 space-y-0.5">
      {members.map(member=>{
       const item=people.find(row=>row.user_id===member.user_id)
-      return <div key={member.user_id} className="flex min-w-0 items-center gap-2 px-1.5 py-1">
-       <Avatar {...(item||member)} name={member.name} connection={avatarConnection} className="h-5 w-5 rounded-full text-[9px]"/>
-       <span className="min-w-0 flex-1"><span className="block truncate">{member.name}</span>
-        <span className="block truncate text-[11px] text-muted-foreground">{item?.today||'Quiet today'}</span></span>
+      const memberSub=[personRoleLabel(member),item?.today||'Quiet today'].filter(Boolean).join(' · ')
+      return <div key={member.user_id} className="space-y-0.5 px-1.5 py-1">
+       <div className="flex min-w-0 items-center gap-2">
+        <Avatar {...(item||member)} name={member.name} connection={avatarConnection} className="h-5 w-5 rounded-full text-[9px]"/>
+        <span className="min-w-0 flex-1"><span className="block truncate">{member.name}{member.you?' (you)':''}</span>
+         <span className="block truncate text-[11px] text-muted-foreground">{memberSub}</span></span>
+       </div>
+       {!member.you&&list?.menu(member)}
       </div>})}
      {!members.length&&<p className="px-1.5 text-muted-foreground">No one has joined this Team yet.</p>}
     </div>}
@@ -306,7 +318,9 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    onClick={togglePeople} className={personRow}>
    <Users aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground"/>
    <span className="font-medium">People</span>
-   <span className="mr-auto text-[11px] tabular-nums text-muted-foreground">{sorted.length}</span>
+   <span className="text-[11px] tabular-nums text-muted-foreground">{sorted.length}</span>
+   {selfSummary&&<span title={selfHint} className="truncate text-[11px] text-muted-foreground">· {selfSummary}</span>}
+   <span className="mr-auto"/>
    {!peopleOpen&&faces.length>0&&<>
     <span className="flex -space-x-1.5">
      {faces.map(({id,label,item})=><span key={id} title={label+' · Online'} className="relative flex">
