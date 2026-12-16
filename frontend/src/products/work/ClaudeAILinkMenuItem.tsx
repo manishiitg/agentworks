@@ -20,7 +20,7 @@ const PATH = '/api/chat/claude-ai-link'
 /** Fired after the menu turns the link on or off, so the bar's dot re-reads the status. */
 const CHANGED_EVENT = 'agentworks:claude-ai-link-changed'
 
-/** Small dot on the chat input bar while Show on claude.ai is on (owner, 16 Dec): green when live, amber until the
+/** Small phone (remote control) icon on the chat input bar while Show on claude.ai is on (owner, 16 Dec): green when live, amber until the
  * next message. Clicking it opens the chat on claude.ai once live; turning it on or off stays in the model menu. */
 export function ClaudeAILinkDot({ sessionId, accountId }: { sessionId: string; accountId?: string }) {
   const [status, setStatus] = useState<ClaudeAILinkStatus | null>(null)
@@ -60,7 +60,7 @@ export function ClaudeAILinkDot({ sessionId, accountId }: { sessionId: string; a
       aria-label={live ? 'Open on claude.ai' : 'Shows on claude.ai from your next message'}
       onClick={() => { if (live) window.open(status.url, '_blank', 'noopener,noreferrer') }}
       className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" />
+      <Smartphone className={`h-3.5 w-3.5 ${live ? 'text-emerald-500' : 'text-amber-500'}`} aria-hidden="true" />
     </button>
   )
 }
