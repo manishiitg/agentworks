@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // #8483: files past the limits get one notice each (a CLAUDE.md link to
@@ -39,19 +40,48 @@ func TestLongFileNoticesLimitsAndSnooze(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
+	now := time.Now()
 	all := projectLongFileNotices(files, "")
 	if got := ids(all); got != "rules:AGENTS.md,memory,skill:skills/long/SKILL.md" {
 		t.Fatalf("notices = %s", got)
 	}
-	if got := ids(filterLongFileDismissed(private, "memory", all)); got != "rules:AGENTS.md,skill:skills/long/SKILL.md" {
+	if got := ids(filterLongFileHeld(private, "memory", "", now, all)); got != "rules:AGENTS.md,skill:skills/long/SKILL.md" {
 		t.Fatalf("after Not now = %s", got)
 	}
 	write("MEMORY.md", strings.Repeat(strings.Repeat("x", 299)+"\n", 110)) // +10%: still hidden
-	if got := ids(filterLongFileDismissed(private, "", projectLongFileNotices(files, ""))); strings.Contains(got, "memory") {
+	if got := ids(filterLongFileHeld(private, "", "", now, projectLongFileNotices(files, ""))); strings.Contains(got, "memory") {
 		t.Fatalf("memory shown after 10%% growth: %s", got)
 	}
 	write("MEMORY.md", strings.Repeat(strings.Repeat("x", 299)+"\n", 125)) // +25%: back
-	if got := ids(filterLongFileDismissed(private, "", projectLongFileNotices(files, ""))); !strings.Contains(got, "memory") {
+	if got := ids(filterLongFileHeld(private, "", "", now, projectLongFileNotices(files, ""))); !strings.Contains(got, "memory") {
 		t.Fatalf("memory hidden after 25%% growth: %s", got)
+	}
+}
+
+// #8526: Tidy up in one chat hides the notice in every chat until the file
+// changes (shown again if still over) or 30 minutes pass with no change.
+func TestLongFileTidyUpHoldsAcrossChats(t *testing.T) {
+	files, private := t.TempDir(), t.TempDir()
+	memory := filepath.Join(files, "MEMORY.md")
+	write := func(lines int) {
+		if err := os.WriteFile(memory, []byte(strings.Repeat(strings.Repeat("x", 299)+"\n", lines)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown := func(asked string, at time.Time) bool {
+		return len(filterLongFileHeld(private, "", asked, at, projectLongFileNotices(files, ""))) > 0
+	}
+	now := time.Now()
+	write(130)
+	if shown("memory", now) || shown("", now.Add(time.Minute)) {
+		t.Fatal("notice shown in another chat while a tidy-up runs")
+	}
+	if !shown("", now.Add(31*time.Minute)) {
+		t.Fatal("notice still hidden after a stalled tidy-up")
+	}
+	shown("memory", now)
+	write(100) // saved, still over 25 KB
+	if !shown("", now.Add(time.Minute)) {
+		t.Fatal("notice hidden after the tidy-up saved a file that is still over")
 	}
 }

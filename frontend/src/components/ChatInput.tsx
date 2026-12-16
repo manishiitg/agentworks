@@ -3798,7 +3798,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {agentProfileId === 'work' && agentProfileWorkspace && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
             <TeamOnboardingReminder project={agentProfileProjectId}>
               <CompanyAppsChatNotice workspacePath={agentProfileWorkspace}>
-              <LongFileChatNotice workspacePath={agentProfileWorkspace} busy={isTurnInFlight} onSendPrompt={msg => routeSubmit(msg, 'queue')}>
+              <LongFileChatNotice workspacePath={agentProfileWorkspace} chatId={activeTabId || undefined} busy={isTurnInFlight} onSendPrompt={msg => routeSubmit(msg, 'queue')}>
               <NewCompanySkillBanner
                 key={[captureChatIdentity(), activeTabId, agentProfileWorkspace].join(':')}
                 project={agentProfileProjectId}

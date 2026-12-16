@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
@@ -192,29 +193,43 @@ func projectLongFileNotices(files, resources string) []longFileNotice {
 	return out
 }
 
-var longFileDismissMu sync.Mutex
+var longFileHoldMu sync.Mutex
 
-func readLongFileDismissed(private string) map[string]int64 {
-	out := map[string]int64{}
+// longFileHold hides one notice in every chat of the project: "Not now" until
+// the file grows another 20%, a Tidy up while that chat works on it (#8526).
+type longFileHold struct {
+	Bytes int64     `json:"bytes"`
+	Asked time.Time `json:"asked,omitempty"`
+}
+
+const longFileTidyWait = 30 * time.Minute
+
+func readLongFileHolds(private string) map[string]longFileHold {
+	out := map[string]longFileHold{}
 	if data, err := os.ReadFile(filepath.Join(private, longFileDismissedName)); err == nil {
 		_ = json.Unmarshal(data, &out)
 	}
 	return out
 }
 
-// filterDismissed drops notices hidden with "Not now" until the file grows
-// another 20%, and records a new dismissal.
-func filterLongFileDismissed(private, dismiss string, notices []longFileNotice) []longFileNotice {
+// filterLongFileHeld records a "Not now" (dismiss) or a Tidy up (asked) and
+// drops the notices on hold. A Tidy up holds until the file changes (shown
+// again if still over) or longFileTidyWait passes with no change.
+func filterLongFileHeld(private, dismiss, asked string, now time.Time, notices []longFileNotice) []longFileNotice {
 	if private == "" {
 		return notices
 	}
-	longFileDismissMu.Lock()
-	defer longFileDismissMu.Unlock()
-	dismissed := readLongFileDismissed(private)
+	longFileHoldMu.Lock()
+	defer longFileHoldMu.Unlock()
+	holds := readLongFileHolds(private)
 	changed := false
 	for _, n := range notices {
-		if n.ID == dismiss {
-			dismissed[n.ID] = n.Bytes
+		switch n.ID {
+		case dismiss:
+			holds[n.ID] = longFileHold{Bytes: n.Bytes}
+			changed = true
+		case asked:
+			holds[n.ID] = longFileHold{Bytes: n.Bytes, Asked: now}
 			changed = true
 		}
 	}
@@ -222,19 +237,27 @@ func filterLongFileDismissed(private, dismiss string, notices []longFileNotice) 
 	live := map[string]bool{}
 	for _, n := range notices {
 		live[n.ID] = true
-		if at, ok := dismissed[n.ID]; ok && float64(n.Bytes) < float64(at)*longFileSnoozeGrowth {
+		hold, ok := holds[n.ID]
+		if ok && hold.Asked.IsZero() && float64(n.Bytes) < float64(hold.Bytes)*longFileSnoozeGrowth {
 			continue
+		}
+		if ok && !hold.Asked.IsZero() && n.Bytes == hold.Bytes && now.Sub(hold.Asked) < longFileTidyWait {
+			continue
+		}
+		if ok && !hold.Asked.IsZero() {
+			delete(holds, n.ID) // the tidy-up saved and it is still over, or it stalled: offer it again
+			changed = true
 		}
 		kept = append(kept, n)
 	}
-	for id := range dismissed {
+	for id := range holds {
 		if !live[id] { // back under the limit: a later growth past it shows again
-			delete(dismissed, id)
+			delete(holds, id)
 			changed = true
 		}
 	}
 	if changed {
-		if data, err := json.Marshal(dismissed); err == nil {
+		if data, err := json.Marshal(holds); err == nil {
 			_ = os.MkdirAll(private, 0o700)
 			_ = os.WriteFile(filepath.Join(private, longFileDismissedName), data, 0o600)
 		}
@@ -251,6 +274,7 @@ func (api *StreamingAPI) handleLongFileNotices(w http.ResponseWriter, r *http.Re
 	var in struct {
 		Workspace string `json:"workspace_path"`
 		Dismiss   string `json:"dismiss,omitempty"`
+		Asked     string `json:"asked,omitempty"` // Tidy up was pressed in one chat; hide it in all of them
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, longFileNoticesBody)).Decode(&in) != nil {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Choose a project")
@@ -282,9 +306,12 @@ func (api *StreamingAPI) handleLongFileNotices(w http.ResponseWriter, r *http.Re
 		return
 	}
 	all := projectLongFileNotices(roots.Files, roots.Resources)
-	shown := filterLongFileDismissed(roots.Private, in.Dismiss, all)
+	shown := filterLongFileHeld(roots.Private, in.Dismiss, in.Asked, time.Now(), all)
 	if in.Dismiss != "" {
 		log.Printf("[FILE_SIZE] event=dismissed person=%q project=%q notice=%q", claims.UserID, crew.Root, in.Dismiss)
+	}
+	if in.Asked != "" {
+		log.Printf("[FILE_SIZE] event=tidy_asked person=%q project=%q notice=%q hold=%s", claims.UserID, crew.Root, in.Asked, longFileTidyWait)
 	}
 	parts := make([]string, 0, len(all))
 	for _, n := range all {

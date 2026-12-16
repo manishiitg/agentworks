@@ -12,6 +12,12 @@ export type LongFileNotice = {
   bytes: number
 }
 
-/** The notices to show in this project's chat; dismiss hides one until the file grows another 20%. */
-export const longFileNotices = async (workspace: string, dismiss?: string): Promise<LongFileNotice[]> =>
-  (await api.post('/api/project-files/long-notices', { workspace_path: workspace, dismiss })).data.notices ?? []
+/**
+ * The notices to show in this project's chats. dismiss ("Not now") hides one until the file grows another 20%;
+ * asked (Tidy up) hides it in every chat while one agent works on it (#8526).
+ */
+export const longFileNotices = async (workspace: string, hold?: { dismiss?: string; asked?: string }): Promise<LongFileNotice[]> =>
+  (await api.post('/api/project-files/long-notices', { workspace_path: workspace, ...hold })).data.notices ?? []
+
+/** Another chat changed a hold: open notices recheck. */
+export const LONG_FILE_NOTICES_CHANGED = 'agentworks:long-file-notices-changed'
