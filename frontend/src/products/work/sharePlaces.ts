@@ -27,6 +27,15 @@ export function isGooglePlaceId(id: string): id is GooglePlaceId {
   return GOOGLE_ID_SET.has(id)
 }
 
+export type PendingPlaceAction = 'setup' | 'pause'
+export type SharePlaceAction = PendingPlaceAction | 'change'
+
+export interface PendingPlaceEntry {
+  kind: PendingPlaceAction
+  prompt: string
+  trackedInStore: boolean
+}
+
 export type ShareDestination =
   | { kind: 'team'; id: 'team'; title: string }
   | { kind: 'google'; id: 'google'; title: 'Google Apps'; services: CrewSharePlace[] }
@@ -44,6 +53,7 @@ export function buildShareDestinations(places: CrewSharePlace[]): ShareDestinati
   const extraOrder: string[] = []
 
   for (const place of places) {
+    if (!place?.id?.trim() || place.id === 'team') continue
     if (isGooglePlaceId(place.id)) {
       if (!googleById.has(place.id)) googleById.set(place.id, place)
     } else if (!othersById.has(place.id)) {
@@ -89,7 +99,7 @@ export function countEnabledSharePlaces(sharedWithTeam: boolean, places: CrewSha
   let googleOn = false
   const seen = new Set<string>()
   for (const place of places) {
-    if (!place.enabled) continue
+    if (!place?.id?.trim() || place.id === 'team' || !place.enabled) continue
     if (isGooglePlaceId(place.id)) {
       googleOn = true
     } else if (!seen.has(place.id)) {
@@ -124,4 +134,37 @@ export function buildPlaceSetupPrompt(place: CrewSharePlace, editedInstruction?:
  */
 export function buildPlacePausePrompt(place: CrewSharePlace): string {
   return `Pause only the ${place.title} (${place.id}) watch in this project and chat. List saved automations first. If multiple match, ask which one to pause. If none match, report that instead of changing anything. Verify the saved state. Do not stop, pause, or change any other watches, channels, Team sharing, or Pairing settings. Confirm which watch was paused or report any error.`
+}
+
+/**
+ * Reconciles pending Share place actions against fresh server places and live target-tab delivery state (#8557).
+ * Clears entries once the server confirms the new state, the place disappears or loses its setup action, or
+ * (when tracked in the chat store) the queued prompt is no longer in flight or errored.
+ */
+export function reconcilePendingPlaces(
+  current: Record<string, PendingPlaceEntry>,
+  latestPlaces: CrewSharePlace[],
+  isPromptInFlight: (prompt: string) => boolean,
+): Record<string, PendingPlaceEntry> {
+  const keys = Object.keys(current)
+  if (keys.length === 0) return current
+  const byId = new Map(latestPlaces.map(place => [place.id, place]))
+  let changed = false
+  const next: Record<string, PendingPlaceEntry> = {}
+  for (const id of keys) {
+    const entry = current[id]
+    const place = byId.get(id)
+    const clear =
+      !place ||
+      id === 'mcp' ||
+      (entry.kind === 'setup' && (place.enabled || !place.action.trim())) ||
+      (entry.kind === 'pause' && !place.enabled) ||
+      (entry.trackedInStore && !isPromptInFlight(entry.prompt))
+    if (clear) {
+      changed = true
+    } else {
+      next[id] = entry
+    }
+  }
+  return changed ? next : current
 }

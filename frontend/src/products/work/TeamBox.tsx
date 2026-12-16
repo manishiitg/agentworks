@@ -12,8 +12,8 @@ import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { openCrewAccess } from './MacSharedAgents'
 import { PairAccessControls } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
-import { SharePlacesPanel, type PendingPlaceAction } from './SharePlacesPanel'
-import { countEnabledSharePlaces } from './sharePlaces'
+import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
+import { countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -22,6 +22,17 @@ const ProfileNudge = lazy(() => import('./ProfileNudge'))
 
 const item = 'flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const sub = 'block text-xs text-muted-foreground'
+
+/** Whether a queued Share setup/pause prompt is still active in the target chat tab (#8557). */
+function isPlacePromptInFlight(tabId: string, prompt: string): boolean {
+  const tab = useChatStore.getState().chatTabs[tabId]
+  if (!tab || tab.config?.queueError) return false
+  if (tab.isStreaming || tab.config?.isQueueProcessing) return true
+  if (tab.config?.queuedMessages?.includes(prompt)) return true
+  if (tab.config?.queuedSubmission?.messages?.includes(prompt)) return true
+  if (tab.config?.pendingSubmission?.message === prompt) return true
+  return false
+}
 
 /** Puts "#" in this chat's message box so the # picker opens (the open composer, else its saved draft). */
 function askTeammate(tabId: string, text = '#') {
@@ -155,7 +166,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const [cardRead, setCardRead] = useState(false)
   const cardLoadedKey = useRef('')
   const [savedPair, setSavedPair] = useState<{ pair: string; people: { user_id: string; name: string }[]; pair_access?: PairAccessInput }>()
-  const [pendingPlaces, setPendingPlaces] = useState<Record<string, PendingPlaceAction>>({})
+  const [pendingPlaces, setPendingPlaces] = useState<Record<string, PendingPlaceEntry>>({})
+  const shareFetchFailed = useRef(false)
   const [savedRules, setSavedRules] = useState<TeamTabAgent['when_asks']>()
   const [savedCard, setSavedCard] = useState<AgentCard>()
   const [preview, setPreview] = useState(false)
@@ -231,31 +243,26 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
       })
       cardLoadedKey.current = fetchKey
       setSavedPair(undefined)
+      if (placesFor && shareFetchFailed.current) {
+        shareFetchFailed.current = false
+        setError('')
+      }
       const latestPlaces = matched?.ask?.places
       if (latestPlaces) {
-        setPendingPlaces(old => {
-          const next = { ...old }
-          let changed = false
-          for (const item of latestPlaces) {
-            if ((next[item.id] === 'setup' && item.enabled) || (next[item.id] === 'pause' && !item.enabled)) {
-              delete next[item.id]
-              changed = true
-            }
-          }
-          return changed ? next : old
-        })
+        setPendingPlaces(old => reconcilePendingPlaces(old, latestPlaces, prompt => isPlacePromptInFlight(tabId, prompt)))
       }
     }).catch(cause => {
       if (active && placesFor) {
+        shareFetchFailed.current = true
         setCard(undefined)
         setError(teamFailure(cause).message)
       }
     }).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
-  }, [open, target, mine, agentKey, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
+  }, [open, target, mine, agentKey, tabId, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
   useEffect(() => { if (open !== 'team') setPreview(false) }, [open])
-  useEffect(() => { if (!open) { setPage('menu'); setError(''); setPicking(false) } }, [open])
+  useEffect(() => { if (!open) { setPage('menu'); setError(''); shareFetchFailed.current = false; setPicking(false) } }, [open])
 
   useEffect(() => {
     setSavedCard(undefined)
@@ -407,13 +414,34 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     if (requestTeamCard(tabId, request)) setOpenPanel(null)
     else setError('Reopen this chat to prepare the card.')
   }
-  const runPlacePrompt = (placeId: string, kind: PendingPlaceAction, prompt: string) => {
-    if (!prompt.trim()) return
+  const runPlacePrompt = (placeId: string, kind: SharePlaceAction, prompt: string): boolean => {
+    if (!prompt.trim()) return false
     if (requestTeamCard(tabId, prompt)) {
-      if (placeId !== 'mcp') setPendingPlaces(old => ({ ...old, [placeId]: kind }))
+      const tab = useChatStore.getState().chatTabs[tabId]
+      const trackedInStore = Boolean(tab)
+      const queueBlocked = Boolean(tab?.config?.queueError)
+      if (placeId === 'mcp' || kind === 'change' || queueBlocked) {
+        setPendingPlaces(old => {
+          if (!(placeId in old)) return old
+          const next = { ...old }
+          delete next[placeId]
+          return next
+        })
+      } else {
+        setPendingPlaces(old => ({ ...old, [placeId]: { kind, prompt, trackedInStore } }))
+      }
       setOpenPanel(null)
-    } else {
-      setError('Reopen this chat to update this sharing setup.')
+      return true
+    }
+    shareFetchFailed.current = false
+    setError('Reopen this chat to update this sharing setup.')
+    return false
+  }
+  const currentTabQueueError = Boolean(useChatStore.getState().chatTabs[tabId]?.config?.queueError)
+  const visiblePendingPlaces: Record<string, PendingPlaceAction> = {}
+  if (!currentTabQueueError) {
+    for (const [id, entry] of Object.entries(pendingPlaces)) {
+      visiblePendingPlaces[id] = entry.kind
     }
   }
   const shownLines: AgentCard = { purpose: savedCard?.purpose || identity?.purpose || card?.ask?.purpose || agent?.purpose || '', questions: savedCard?.questions?.length ? savedCard.questions : identity?.examples?.length ? identity.examples : agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
@@ -606,7 +634,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
       <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : showShareChip ? 'Share' : 'Team'} data-workspace-collapse-ignore="true"
         className={`fixed z-[110] overflow-y-auto overscroll-contain border border-border bg-popover text-popover-foreground shadow-xl outline-none ${compact ? 'rounded-xl p-3' : 'rounded-b-2xl p-4'}`}>
         {page === 'nudge' && me ? <Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense>
-          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : sharePlacesEnabled && !hasPlaces && !cardRead ? <p className="py-2 text-xs text-muted-foreground">Loading share options…</p> : hasPlaces ? <SharePlacesPanel agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} places={sharePlaces!} pending={pendingPlaces} busy={busy} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : teamPanel}
+          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : sharePlacesEnabled && !hasPlaces && !cardRead ? <p className="py-2 text-xs text-muted-foreground">Loading share options…</p> : hasPlaces ? <SharePlacesPanel agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} places={sharePlaces!} pending={visiblePendingPlaces} busy={busy || !cardRead} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : teamPanel}
         {error && <p role="alert" className="pt-2 text-xs text-destructive">{error}</p>}
       </div>, document.body)}
     {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} tab={agent.tab} name={agent.name} close={() => setSheet(null)} />}
