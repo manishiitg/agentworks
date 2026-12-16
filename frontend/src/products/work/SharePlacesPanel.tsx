@@ -191,14 +191,14 @@ export function SharePlacesPanel({
 
   return (
     <section aria-label="Share your agent" className="text-xs [container-type:inline-size] [overflow-wrap:anywhere]">
-      <div className="grid grid-cols-1 gap-3 [@container(min-width:560px)]:grid-cols-[minmax(185px,0.78fr)_minmax(0,1.5fr)] items-start">
-        {/* Left destination list (2-column compact grid on narrow screens, stacked list on desktop) */}
-        <div className="min-w-0 rounded-xl border border-border bg-card/40 p-2">
+      <div className="grid grid-cols-1 [@container(min-width:560px)]:grid-cols-[minmax(184px,0.7fr)_minmax(0,1.6fr)]">
+        {/* Left destination list (scrollable on narrow screens, stacked list on desktop) */}
+        <div className="min-w-0 border-b border-border pb-2 [@container(min-width:560px)]:border-b-0 [@container(min-width:560px)]:border-r [@container(min-width:560px)]:pr-2">
           <div className="px-1.5 pb-2">
             <p className="text-sm font-semibold text-foreground">Share your agent</p>
             <p className="text-[11px] text-muted-foreground">Chat access stays the same.</p>
           </div>
-          <div role="group" aria-label="Share destinations" className="grid grid-cols-2 gap-1 [@container(min-width:560px)]:grid-cols-1">
+          <div role="group" aria-label="Share destinations" className="flex gap-1 overflow-x-auto [@container(min-width:560px)]:flex-col">
             {destinations.map(dest => {
               const isSelected = dest.kind === 'google' ? inGoogle : selected === dest.id
               let isOn = false
@@ -243,7 +243,7 @@ export function SharePlacesPanel({
                   data-share-dest={dest.id}
                   aria-pressed={isSelected}
                   onClick={() => selectDestination(dest.id)}
-                  className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`flex max-w-full shrink-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                     isSelected
                       ? 'border-primary/40 bg-primary/10 text-foreground'
                       : 'border-transparent hover:bg-muted'
@@ -265,7 +265,7 @@ export function SharePlacesPanel({
         </div>
 
         {/* Right detail pane */}
-        <div className="min-w-0 rounded-xl border border-border bg-card/40 p-3" aria-live="polite">
+        <div className="min-w-0 pt-3 [@container(min-width:560px)]:pl-4 [@container(min-width:560px)]:pt-0" aria-live="polite">
           {selected === 'team' ? (
             teamPanel
           ) : activePlace ? (

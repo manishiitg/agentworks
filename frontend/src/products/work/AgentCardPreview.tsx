@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { MessageCircle } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { WorkContext } from './teamApi'
 import { WorkContextChip } from './WorkContextChip'
@@ -26,12 +27,15 @@ export type AgentCardFields = {
  * see") and when pointing at an agent in the Team panel. Two parts are written once (line, limits); Working on and
  * Ask it to come from its work. Every value is the server's.
  */
-export function AgentCardPreview({ card, className = '', teammate = false }: { card: AgentCardFields; className?: string; /** A teammate's card leaves out parts its person hasn't written. */ teammate?: boolean }) {
+export function AgentCardPreview({ card, className = '', teammate = false, profileActions }: { profileActions?: ReactNode; card: AgentCardFields; className?: string; /** A teammate's card leaves out parts its person hasn't written. */ teammate?: boolean }) {
   const examples = (card.examples || []).map(item => item.trim()).filter(Boolean)
   const working = card.workContext?.team_issue && card.workContext.issue_ref ? card.workContext : undefined
   return <div data-testid="agent-card" className={`min-w-0 space-y-1.5 text-xs ${className}`}>
     <div className="min-w-0">
-      <div className="truncate text-sm font-semibold text-foreground">{card.name}</div>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="min-w-0 truncate text-sm font-semibold text-foreground">{card.name}</span>
+        {profileActions}
+      </div>
       {card.owner && <div className="truncate text-[11px] text-muted-foreground">{card.owner}'s agent</div>}
       <div className={`break-words ${card.purpose ? 'text-foreground' : 'italic text-muted-foreground'}`}>{card.purpose || 'No line yet'}</div>
     </div>
@@ -39,7 +43,15 @@ export function AgentCardPreview({ card, className = '', teammate = false }: { c
     {card.responsibilities && <p className="break-words">{card.responsibilities}</p>}
     {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive /></div>}
     {(card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="truncate text-[11px] text-muted-foreground">{line}</div>)}
-    {examples.length > 0 && <div className="break-words"><span className="text-[11px] text-muted-foreground">Ask it to: </span>{examples.join(' · ')}</div>}
+    {examples.length > 0 && (profileActions ? <div className="pt-2">
+      <p className="mb-1.5 font-medium">What teammates can ask</p>
+      <ul className="space-y-1" aria-label="Example questions">
+        {examples.map((question, i) => <li key={i} className="flex items-start gap-2 rounded-md bg-muted/60 px-2.5 py-2">
+          <MessageCircle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-primary" />
+          <span className="min-w-0 break-words">{question}</span>
+        </li>)}
+      </ul>
+    </div> : <div className="break-words"><span className="text-[11px] text-muted-foreground">Ask it to: </span>{examples.join(' · ')}</div>)}
     {(card.limits || !teammate) && <div className="break-words"><span className="text-[11px] text-muted-foreground">For teammates: </span>{card.limits || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}
   </div>
 }
