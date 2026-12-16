@@ -151,20 +151,28 @@ it('bounds the invite confirmation independently of utility sizing and preserves
  } finally {await act(async()=>root.unmount());host.remove();directory.mockRestore();vi.mocked(crewPeople).mockImplementation(()=>new Promise(()=>{}));vi.mocked(changeCrewPerson).mockReset()}
 })
 
-// #8127: where the server has company Teams on, the Add button offers a person or Team and holds the Teams already in
-// the project, each with Remove.
-it('offers a person or Team and lists the project\'s Teams in the Add box where company Teams are on',async()=>{
+// #8127, #8492: one + Add a person or Team control holds linked Teams (with Remove), company Teams, and eligible Teams
+// you're in — never a duplicate Add a Team you're in select outside it.
+it('offers one Add a person or Team box holding linked Teams, company Teams, and eligible Teams you are in',async()=>{
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  const directory=vi.spyOn(api,'get').mockResolvedValue({data:{users:[]}})
- vi.mocked(crewPeople).mockResolvedValue({kind:'server',team_on:true,intro:'',can_add:true,company_teams:true,owner:{user_id:'owner',name:'Owner',owner:true,role:'owner'},people:[],teams:[{team_id:'team-1',name:'Engineering',owner:'',people:2,company:true,can_remove:true}]})
+ vi.mocked(crewPeople).mockResolvedValue({kind:'server',team_on:true,intro:'',can_add:true,company_teams:true,owner:{user_id:'owner',name:'Owner',owner:true,role:'owner'},people:[],teams:[{team_id:'team-1',name:'Engineering',owner:'',people:2,company:true,can_remove:true}],team_choices:[{team_id:'team-project',name:'Core',owner:'Alex',people:2,company:false},{team_id:'team-company',name:'Design',owner:'',people:3,company:true}]})
  vi.mocked(changeCrewPerson).mockResolvedValue({changed:true})
  const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()===label)
  try {
   await act(async()=>{openCrewAccess('company-project','','team','people');root.render(<TeamTab projectId="company-project"/>);await Promise.resolve()})
   expect(button('+ Add a person')).toBeUndefined()
+  expect(host.querySelector('select[aria-label="Add a Team you\'re in"]')).toBeNull()
   await act(async()=>{button('+ Add a person or Team')!.click();await Promise.resolve()})
   expect(host.textContent).toContain('Engineering · in this project')
-  await act(async()=>{button('Remove')!.click();await Promise.resolve()})
+  expect(host.textContent).toContain('Design · 3 people')
+  expect(host.textContent).toContain("Core · Alex's Team · 2 people")
+  const projectTeamBtn=[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes("Core · Alex's Team"))!
+  expect(projectTeamBtn).toBeTruthy()
+  await act(async()=>{projectTeamBtn.click();await Promise.resolve();await Promise.resolve()})
+  expect(changeCrewPerson).toHaveBeenLastCalledWith({project:'company-project'},{person:'',level:'team_add',team:'team-project'})
+  await act(async()=>{button('+ Add a person or Team')!.click();await Promise.resolve()})
+  await act(async()=>{button('Remove')!.click();await Promise.resolve();await Promise.resolve()})
   expect(changeCrewPerson).toHaveBeenLastCalledWith({project:'company-project'},{person:'',level:'team_remove',team:'team-1'})
  } finally {await act(async()=>root.unmount());host.remove();directory.mockRestore();vi.mocked(crewPeople).mockImplementation(()=>new Promise(()=>{}));vi.mocked(changeCrewPerson).mockReset()}
 })
