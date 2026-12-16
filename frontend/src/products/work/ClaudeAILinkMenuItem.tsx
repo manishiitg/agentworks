@@ -17,6 +17,53 @@ type ClaudeAILinkStatus = {
 }
 
 const PATH = '/api/chat/claude-ai-link'
+/** Fired after the menu turns the link on or off, so the bar's dot re-reads the status. */
+const CHANGED_EVENT = 'agentworks:claude-ai-link-changed'
+
+/** Small dot on the chat input bar while Show on claude.ai is on (owner, 16 Dec): green when live, amber until the
+ * next message. Clicking it opens the chat on claude.ai once live; turning it on or off stays in the model menu. */
+export function ClaudeAILinkDot({ sessionId, accountId }: { sessionId: string; accountId?: string }) {
+  const [status, setStatus] = useState<ClaudeAILinkStatus | null>(null)
+
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const params = new URLSearchParams({ session_id: sessionId })
+    if (accountId) params.set('account_id', accountId)
+    try {
+      const { data } = await api.get<ClaudeAILinkStatus>(`${PATH}?${params.toString()}`, { connection: 'local', signal })
+      if (!signal?.aborted) setStatus(data)
+    } catch {
+      if (!signal?.aborted) setStatus(null)
+    }
+  }, [sessionId, accountId])
+
+  useEffect(() => {
+    const abort = new AbortController()
+    void refresh(abort.signal)
+    const onChanged = (event: Event) => { if ((event as CustomEvent<string>).detail === sessionId) void refresh() }
+    window.addEventListener(CHANGED_EVENT, onChanged)
+    return () => { abort.abort(); window.removeEventListener(CHANGED_EVENT, onChanged) }
+  }, [refresh, sessionId])
+
+  // Just turned on: re-check briefly so the dot turns green once the link attaches (~1–2s).
+  useEffect(() => {
+    if (!status?.enabled || status.connected) return
+    const t1 = window.setTimeout(() => { void refresh() }, 1500)
+    const t2 = window.setTimeout(() => { void refresh() }, 4000)
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2) }
+  }, [status?.enabled, status?.connected, refresh])
+
+  if (!status?.visible || !status.eligible || !status.enabled) return null
+  const live = status.connected === true && Boolean(status.url)
+  return (
+    <button type="button" data-testid="chat-claude-ai-link-dot" data-connected={live ? 'true' : 'false'}
+      title={live ? 'On claude.ai — click to open' : 'Shows on claude.ai from your next message'}
+      aria-label={live ? 'Open on claude.ai' : 'Shows on claude.ai from your next message'}
+      onClick={() => { if (live) window.open(status.url, '_blank', 'noopener,noreferrer') }}
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" />
+    </button>
+  )
+}
 
 /** "Show on claude.ai" (#8241) rows inside the model menu, for eligible personal Mac Claude chats (owner, 15 Dec:
  * moved off the chat input bar into the menu). Off by default: one click turns it on; when on, a dot shows the live
@@ -57,6 +104,7 @@ export function ClaudeAILinkMenuItems({ sessionId, accountId, separator }: { ses
         { connection: 'local' },
       )
       setStatus(data)
+      window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: sessionId }))
     } catch (cause) {
       const data = (cause as { response?: { data?: { error?: { message?: string } } } })?.response?.data
       setError(data?.error?.message || 'Could not update Show on claude.ai.')
