@@ -98,8 +98,12 @@ profile:
     # itself and are not governed by this list.
   # Product slash commands submit instructions in the current chat.
   commands:
+    - name: autopilot
+      description: Set up Autopilot with this chat as the lead, or run a review now (goals, finish lines, stuck work)
+      icon: list-checks
+      file: commands/autopilot.md
     - name: goal
-      description: Work toward an objective using the program’s native goal feature
+      description: The coding program's own goal for this chat (not an Autopilot goal; use /autopilot for project goals)
       icon: target
       file: commands/goal.md
   runtime:
