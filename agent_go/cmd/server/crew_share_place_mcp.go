@@ -29,8 +29,20 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 	if !ordinaryProjectChatKey(project, chatKey) || hiddenFromTabStrip(chatKey) {
 		return false, "", "Other AI apps reach your ordinary agents. Choose one of your agents in this project instead of a function, worker or copy chat.", "not_ordinary_chat"
 	}
-	if !IsLocalMode() && crewRelayTwin(project) {
-		return false, "", "This agent runs on your Mac. Open AgentWorks on that Mac and connect your AI app there with Connect AI tools.", "runs_on_mac"
+	if !IsLocalMode() {
+		// A Mac agent's chat lives on that Mac, so its server address is its Team address. The owner's own AI app reaches
+		// it there (crewTeamBridgeTarget admits the agent's own person, Only me and Team off included) and it answers
+		// when the Mac is on.
+		if t, err := readCrewTeamReadOnly(project); err == nil {
+			if a, ok := t.registeredAgent(user, chatKey); ok && a.OwnerID == user && a.Place == "mac" && a.Kind != "terminal" {
+				if address := crewTeamAgentBridgeAddress(user, a.ID); address != "" {
+					return true, crewShareMCPAction(address), "Your AI apps signed in to AgentWorks can message this agent by its address. It answers while your Mac is on.", "team_address"
+				}
+			}
+		}
+		if crewRelayTwin(project) {
+			return false, "", "Your Mac hasn't listed this agent yet. Open AgentWorks on your Mac, then try again.", "mac_agent_unlisted"
+		}
 	}
 	records, err := defaultProductConversationRegistryStore().projectChats(ctx, user, crewProfileID, project)
 	if err != nil {
@@ -51,10 +63,7 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 		return false, "", "Your AI apps can reach agents only in projects you own or co-own. Use this agent here, or ask the project's owner to add you as a co-owner.", "not_builder"
 	}
 	address := bridgeChatAddress(user, crewProfileID, project, chatKey)
-	action := "Help the person reach only this agent from another AI app (for example Claude, ChatGPT or Cursor). " +
-		"Point them to Connect AI tools in AgentWorks: they add AgentWorks as a connector, sign in as themselves and allow messaging; never ask for, print or paste a token or key." +
-		"Then have that app use the AgentWorks messages tool with action=send and target=" + address + "; this agent answers in the returned inbox_id, and the first message lists it in that app's list_agents. " +
-		"Don't change who can use this agent, don't publish it to the network and don't connect the whole project."
+	action := crewShareMCPAction(address)
 	snapshot, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
 		return false, action, "Couldn't check whether your AI apps can see this agent yet. You can still connect one.", "mailbox_unreadable"
@@ -65,4 +74,12 @@ func crewShareMCPPlaceDecide(ctx context.Context, user, project, chatKey string)
 		return true, action, "Your AI apps signed in to AgentWorks can message this agent by its address.", "registered"
 	}
 	return false, action, "Not connected yet. Your AI apps can reach this agent once you sign one in to AgentWorks and send it a first message.", "not_registered"
+}
+
+// crewShareMCPAction is the agent's instruction for connecting one AI app to exactly one agent address.
+func crewShareMCPAction(address string) string {
+	return "Help the person reach only this agent from another AI app (for example Claude, ChatGPT or Cursor). " +
+		"Point them to Connect AI tools in AgentWorks: they add AgentWorks as a connector, sign in as themselves and allow messaging; never ask for, print or paste a token or key. " +
+		"Then have that app use the AgentWorks messages tool with action=send and target=" + address + "; this agent answers in the returned inbox_id. " +
+		"Don't change who can use this agent, don't publish it to the network and don't connect the whole project."
 }
