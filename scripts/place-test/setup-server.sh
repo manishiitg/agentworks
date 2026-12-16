@@ -19,12 +19,12 @@ MODEL
 # Anna uses the app and owns the project; Ben is a teammate in Place test; Cara is an isolated member for new-user
 # online project onboarding (#8602). The passwords live only on this runner.
 secret() { local value; value="$(openssl rand -hex 24)"; echo "::add-mask::$value" >&2; printf %s "$value"; }
-anna="$(secret)" ben="$(secret)" cara="$(secret)"
-(umask 077; printf '{"server":"http://127.0.0.1:%s","people":{"anna":"%s","ben":"%s","cara":"%s"}}\n' "$agent" "$anna" "$ben" "$cara" > ~/.place-test-server.json)
+anna="$(secret)" ben="$(secret)" cara="$(secret)" builder="$(secret)"
+(umask 077; printf '{"server":"http://127.0.0.1:%s","people":{"anna":"%s","ben":"%s","cara":"%s","builder":"%s"}}\n' "$agent" "$anna" "$ben" "$cara" "$builder" > ~/.place-test-server.json)
 sudo -u company tee "$app/env" >/dev/null <<ENV
 MULTI_USER_MODE=true
 AUTH_PROVIDERS=simple
-AUTH_USERS=anna:$anna,ben:$ben,cara:$cara
+AUTH_USERS=anna:$anna,ben:$ben,cara:$cara,builder:$builder
 ADMIN_USERS=anna
 AUTH_SECRET=$(secret)
 WORKSPACE_API_TOKEN=$(secret)

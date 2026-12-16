@@ -12,6 +12,10 @@ archived online chat leaves the active roster but stays recoverable. Ben also ha
 folder, where he accepts the invitation and forks Anna's chats. The people and their passwords are made up on the
 runner.
 
+Two more fresh desktop profiles check the first visit to standalone online projects. A member with no personal chats
+opens a paired agent and gets a reply. A co-owner opens an unpaired fork and reads its existing messages without
+a composer; the same history must be unavailable after demotion.
+
 - Runs on GitHub Actions: `.github/workflows/place-test.yml`, nightly, after merges that touch chats, and by hand
   (Actions › App test › Run workflow). It is not a gate for merges.
 - Needs no secret, login or paid AI: `fake-ai.mjs` is a small OpenAI-compatible endpoint that every place uses.
