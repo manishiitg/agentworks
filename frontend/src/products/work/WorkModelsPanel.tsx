@@ -23,6 +23,7 @@ import type { WorkRuntimeSelection } from './workTabs'
 import { ProviderChangeNotice } from '../../components/chat/ProviderChangeNotice'
 import { allowedModelOrFirst } from '../../utils/allowedModels'
 import { isAccountListedProvider, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+import { saveRememberedModelPick } from './rememberedModelPick'
 import { SharedTokenUsageNotice } from '../../components/providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../../utils/tokenLimits'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
@@ -105,7 +106,15 @@ export function WorkModelsPanel({
       setChatModelError(cause instanceof Error ? cause.message : 'Could not save this chat model.')
     } finally { setChatModelSaving(false) }
   }
-  const changeSelection = (selection: WorkRuntimeSelection) => modelTarget ? saveChatModel(selection) : onRuntimeChange(selection)
+  const changeSelection = (selection: WorkRuntimeSelection) => {
+    if (selection.engine && selection.modelId) {
+      saveRememberedModelPick(
+        { scope: sshMachine?.id || 'local', provider: selection.engine, connectionId: selection.connectionId },
+        { modelId: selection.modelId, reasoningEffort: selection.reasoningEffort },
+      )
+    }
+    return modelTarget ? saveChatModel(selection) : onRuntimeChange(selection)
+  }
   const events = useChatStore(state => tab?.sessionId ? state.tabEvents[tab.sessionId] : undefined)
   const activeRuntime = useChatStore(state => tab?.sessionId
     ? state.activeSessionsCache.find(session => session.session_id === tab.sessionId)?.runtime

@@ -22,6 +22,7 @@ import { AccountModelPicker } from '../../components/ui/AccountModelPicker'
 import { SharedTokenUsageItems } from '../../components/providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../../utils/tokenLimits'
 import { fetchAccountModelsCached, isAccountListedProvider, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+import { saveRememberedModelPick } from './rememberedModelPick'
 import { fetchChatContextShared, useChatContextView } from './useChatContextView'
 import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../../utils/agyModels'
 import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
@@ -640,14 +641,31 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
     providerId && sources.providerManifest.find(provider => provider.id === providerId)?.runtime_available === false,
   )
 
+  const memoryScope = sourceConnection || macProject || 'local'
+  const rememberSwitch = (option: AgentProfileProviderOption, modelId: string, reasoningEffort: string | undefined, targetConnectionId?: string) => {
+    const resolvedAccount = targetConnectionId || (option.id === selectedOption.id && !unavailable ? currentAccountId : switchAccountFor(option))
+    // When leaving another CLI/account, also remember what this chat was running so switching back restores it (#8637).
+    if (!unavailable && currentModel && (option.id !== selectedOption.id || (resolvedAccount && resolvedAccount !== currentAccountId))) {
+      saveRememberedModelPick(
+        { scope: memoryScope, provider: selectedOption.provider || selectedOption.id, connectionId: currentAccountId },
+        { modelId: currentModel, reasoningEffort: currentEffort },
+      )
+    }
+    saveRememberedModelPick(
+      { scope: memoryScope, provider: option.provider || option.id, connectionId: resolvedAccount },
+      { modelId, reasoningEffort },
+    )
+  }
   const save = async (option: AgentProfileProviderOption, modelId: string, reasoningEffort: string | undefined, targetConnectionId?: string) => {
     const current = option.id === selectedOption.id
     if (saving || (current && modelId === currentModel && reasoningEffort === currentEffort && (!targetConnectionId || targetConnectionId === currentAccountId))) return
     setSaving(true)
     try {
+      const nextConnectionId = targetConnectionId || (current && !unavailable ? connectionId : switchAccountFor(option))
       await agentApi.setAgentProfileChatModel(profileId, projectId, {
-        conversation_key: conversationKey, engine: option.id, model_id: modelId, reasoning_effort: reasoningEffort, connection_id: targetConnectionId || (current && !unavailable ? connectionId : switchAccountFor(option)),
+        conversation_key: conversationKey, engine: option.id, model_id: modelId, reasoning_effort: reasoningEffort, connection_id: nextConnectionId,
       }, sourceConnection)
+      rememberSwitch(option, modelId, reasoningEffort, nextConnectionId)
       await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
     } catch (cause) {
       const reason = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -692,6 +710,7 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
         account = pending.connectionId || connectionId
       }
       await changeChatContext(sessionId, { action: 'switch_after_reply', switch: { project_id: projectId, engine: pending.option.id, model_id: model, reasoning_effort: effort, connection_id: account, label, compact: compactFirst } })
+      rememberSwitch(pending.option, model, effort, account)
       return
     }
     if (pending.option.id !== selectedOption.id) {
@@ -773,7 +792,10 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
   const currentCLI = selectedOption.label || selectedOption.provider || ''
   const pendingKeepsAccount = !pendingSwitch?.connectionId || pendingSwitch.connectionId === currentAccountId
   const pendingModelID = pendingSwitch ? pendingSwitch.modelId || (!changesCLI && pendingKeepsAccount
-    ? currentModel : defaultForOption(pendingSwitch.option, pendingSwitch.connectionId || switchAccountFor(pendingSwitch.option)).modelId) : ''
+    ? currentModel
+    : (changesCLI
+      ? destination.defaultForOption(pendingSwitch.option, destinationConnection).modelId
+      : defaultForOption(pendingSwitch.option, pendingSwitch.connectionId || switchAccountFor(pendingSwitch.option)).modelId)) : ''
   const pendingModelLabel = destination.selectableModels.find(model => model.model_id === pendingModelID)?.model_name || models.find(model => model.id === pendingModelID)?.label
     || sources.providerManifest.find(provider => provider.id === pendingSwitch?.option.provider)?.models?.find(model => model.model_id === pendingModelID)?.model_name
     || pendingModelID || 'Default model'
@@ -787,8 +809,7 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
   const destinationReady = !destination.accountSelectionDisabled && destinationModels.some(model => model.model_id === pendingModelID)
   const stageDestination = (option: AgentProfileProviderOption, account?: string) => {
     const nextAccount = account || switchAccountFor(option) || `global:${option.provider}`
-    const defaults = defaultForOption(option, nextAccount)
-    setPendingSwitch({ option, connectionId: nextAccount, modelId: defaults.modelId, effort: defaults.reasoningEffort })
+    setPendingSwitch({ option, connectionId: nextAccount, modelId: undefined, effort: undefined })
   }
   const fieldClass = 'flex items-center justify-between gap-3 border-b border-border px-2.5 py-2 text-xs last:border-0'
   const selectClass = 'min-w-0 max-w-[190px] rounded bg-popover p-1 text-right text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'

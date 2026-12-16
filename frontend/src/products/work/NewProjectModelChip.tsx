@@ -13,6 +13,7 @@ import { Chip, ChoiceItems, contentClass, CliAccountMenu, RefreshAccountsButton,
 import { menuLabelClass, menuRowClass } from './ChatContextItems'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+import { saveRememberedModelPick } from './rememberedModelPick'
 
 /**
  * New project's model menu (owner, 7 Dec, #6225): the same choices as a chat's model chip, before the project exists:
@@ -80,6 +81,8 @@ export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, o
   const refreshButton = <RefreshAccountsButton refreshingAccounts={refreshing} refreshAccountsNow={refresh} />
   const pickModel = (id: string) => {
     setPick(previous => ({ ...previous, modelId: id, effort: undefined }))
+    const pickedEffort = option?.provider === 'agy-cli' ? (agyModelParts(id).effort || undefined) : choices.effortForModel(id, undefined)
+    saveRememberedModelPick({ scope: connection || 'local', provider: option?.provider || option?.id, connectionId }, { modelId: id, reasoningEffort: pickedEffort })
     setOpen(false)
   }
   return <div className="flex min-w-0 items-center gap-1">
@@ -124,9 +127,13 @@ export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, o
     </Chip>
     {effortChoices.length > 1 && <Chip label={effortLabel || 'Effort'} ariaLabel={`Effort: ${effortLabel || 'Default'}`} disabled={false}
       testId={TID.COMPOSER_EFFORT_CHIP} triggerData={{ 'data-effort': effort }}>
-      <ChoiceItems title="Effort" choices={effortChoices} value={effort} onPick={id => setPick(previous => ({
-        ...previous, ...(agy?.effort ? { modelId: agyModelId(models, agy.base, id) } : {}), effort: id,
-      }))} />
+      <ChoiceItems title="Effort" choices={effortChoices} value={effort} onPick={id => {
+        const nextModelId = agy?.effort ? agyModelId(models, agy.base, id) : modelId
+        setPick(previous => ({
+          ...previous, ...(agy?.effort ? { modelId: nextModelId } : {}), effort: id,
+        }))
+        saveRememberedModelPick({ scope: connection || 'local', provider: option?.provider || option?.id, connectionId }, { modelId: nextModelId, reasoningEffort: id })
+      }} />
     </Chip>}
     {manage && ssh && <MachineAIAccountsModal server={ssh} initialAddProvider={manage.provider}
       onClose={() => { setManage(null); void refresh() }} onChanged={() => void refresh()} />}

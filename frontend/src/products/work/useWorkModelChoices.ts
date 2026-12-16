@@ -4,10 +4,11 @@ import { buildAgentProfileEngineGroups, loadAgentProfileProviderOptions, modelRe
 import { llmConfigService, type ByokModel, type DynamicModelEntry, type ModelMetadata, type ProviderConnection, type ProviderManifestEntry } from '../../services/llm-config-api'
 import { byokServiceOf } from '../../utils/byok'
 import { readyCodingProviders } from '../../utils/providerCatalogFilter'
-import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedModels'
+import { filterAllowedModels } from '../../utils/allowedModels'
 import { agyModelParts } from '../../utils/agyModels'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { useMacProjectModelSourcesStore } from './useWorkChatModels'
+import { resolveDefaultModelPick } from './rememberedModelPick'
 
 /** Fallback set of programs whose models come from the selected account itself; servers also advertise `account_models` in `providerManifest[].capabilities` (#6808). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
@@ -413,17 +414,6 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   const allowedModelsFor = useCallback((provider: string | undefined, connectionId: string | undefined) => (
     provider ? accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models : undefined
   ), [accounts])
-  const defaultForOption = useCallback((option: AgentProfileProviderOption | undefined, connectionId?: string) => {
-    if (!option) return { modelId: '', reasoningEffort: undefined as string | undefined }
-    const defaults = providerManifest.find(provider => provider.id === option.provider)?.default_tier_models?.main
-    const profileEffort = typeof option.options?.reasoning_effort === 'string' ? option.options.reasoning_effort : undefined
-    const manifestEffort = typeof defaults?.options?.reasoning_effort === 'string' ? defaults.options.reasoning_effort : undefined
-    return {
-      modelId: allowedModelOrFirst(defaults?.model_id || option.model_id || '', allowedModelsFor(option.provider, connectionId)) || '',
-      reasoningEffort: [profileEffort, manifestEffort, option.reasoning_efforts?.[0]]
-        .find(effort => effort && option.reasoning_efforts?.includes(effort)),
-    }
-  }, [providerManifest, allowedModelsFor])
 
   const currentGroup = engineGroups.find(group => group.option.id === selectedOption?.id)
   const selectedAllowedModels = keyService ? inUseAccount?.allowed_models : allowedModelsFor(selectedOption?.provider, selectedConnectionId)
@@ -464,6 +454,30 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
       output_cost_per_1m: 0,
     })), selectedAllowedModels)
   }, [keyModelChoices, currentGroup?.models, modelCatalog, selectedOption?.provider, inUseAccount?.via_connection, selectedAllowedModels])
+  const memoryScope = connection || macProject || 'local'
+  const defaultForOption = useCallback((option: AgentProfileProviderOption | undefined, connectionId?: string) => {
+    if (!option) return { modelId: '', reasoningEffort: undefined as string | undefined }
+    const defaults = providerManifest.find(provider => provider.id === option.provider)?.default_tier_models?.main
+    const profileEffort = typeof option.options?.reasoning_effort === 'string' ? option.options.reasoning_effort : undefined
+    const manifestEffort = typeof defaults?.options?.reasoning_effort === 'string' ? defaults.options.reasoning_effort : undefined
+    const sameSelectedAccount = option.id === selectedOption?.id
+      && (!connectionId || connectionId === selectedConnectionId || connectionId === inUseConnectionId)
+    let availableModelIds: string[] | undefined
+    if (sameSelectedAccount && selectableModels.length > 0) {
+      availableModelIds = selectableModels.map(model => model.model_id)
+    } else if (!isAccountListedProvider(option.provider, providerManifest) && option.provider !== 'pi-cli') {
+      const groupModels = engineGroups.find(candidate => candidate.option.id === option.id)?.models
+      if (groupModels?.length) availableModelIds = groupModels.map(model => model.id)
+    }
+    return resolveDefaultModelPick({
+      target: { scope: memoryScope, provider: option.provider || option.id, connectionId },
+      fallbackModelId: defaults?.model_id || option.model_id || '',
+      allowedModels: allowedModelsFor(option.provider, connectionId),
+      availableModelIds,
+      supportedEfforts: option.reasoning_efforts,
+      fallbackEfforts: [profileEffort, manifestEffort, option.reasoning_efforts?.[0]],
+    })
+  }, [providerManifest, allowedModelsFor, memoryScope, selectedOption?.id, selectedConnectionId, inUseConnectionId, selectableModels, engineGroups])
   // The account a switch to another provider names: the person's own, else none (the server's, which the server
   // picks), else one shared with them, which the server only uses when named.
   const switchAccountFor = (option: AgentProfileProviderOption) => {
@@ -491,9 +505,10 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
       : (option ? accounts?.find(account => account.id === (switchAccountFor(option) || `global:${option.provider}`)) : undefined)
     return filterReasoningLevelsByMaxEffort(base, activeAccount?.max_effort)
   }
-  const effortForModel = (modelId: string, requested: string | undefined, option = selectedOption) => {
+  const effortForModel = (modelId: string, requested: string | undefined, option = selectedOption, targetConnectionId?: string) => {
     const levels = levelsForModel(modelId, option)
-    return resolveEffortForLevels(levels, requested, defaultForOption(option).reasoningEffort)
+    const conn = targetConnectionId ?? (option?.id === selectedOption?.id ? (selectedConnectionId || inUseConnectionId) : undefined)
+    return resolveEffortForLevels(levels, requested, defaultForOption(option, conn).reasoningEffort)
   }
   // The reasoning level saved with a newly picked model; Antigravity encodes it in the model id.
   const effortForPick = (modelId: string, requested: string | undefined, option = selectedOption) => option?.provider === 'agy-cli'
