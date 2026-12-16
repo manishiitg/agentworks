@@ -100,7 +100,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   const places = starting && projectId && tabId ? <AgentPlaces key={tabId} tabId={tabId} projectId={projectId} projectName={projectName} current={place} /> : null
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
-    {firstDay && <div className="mx-auto w-full max-w-xl px-6 pb-4">{firstDay}</div>}
+    {firstDay && <div className="mx-auto w-full max-w-3xl px-6 pb-4">{firstDay}</div>}
     {places && <div className="mx-auto w-full max-w-xl px-6 pb-4">{places}</div>}
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
