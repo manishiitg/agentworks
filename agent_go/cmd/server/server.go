@@ -2021,14 +2021,28 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	if projectOwned {
 		sender := currentUserID
+		typed := false
 		if ask, _ := r.Context().Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); ask != nil && ask.Sender != "" {
-			sender = ask.Sender
+			sender, typed = ask.Sender, ask.Typed
 		}
 		project := crewResourceProjectID(req.AgentProfileConversationKey)
 		if !containsID(projectAgentAudience(project), sender) {
 			log.Printf("[PROJECT_AGENT] event=refused session=%q reason=project_access", sessionID)
 			externalError(w, 403, "project_access", "Open a project you have access to.")
 			return
+		}
+		// A teammate's typed message runs as the maker's own chat (owner, 16 Dec, #8602): the company account is
+		// checked for the maker, rechecked here at send and again when a queued turn starts.
+		typedByTeammate := typed && sender != currentUserID
+		if typedByTeammate {
+			ok, why := projectAgentCanType(r.Context(), project, req.AgentProfileConversationKey, sessionID, currentUserID, sender)
+			log.Printf("[PROJECT_AGENT] event=typed_turn project=%q session=%q maker=%q sender=%q allowed=%t reason=%s queued=%t", project, sessionID, logUsernameForUserID(currentUserID), logUsernameForUserID(sender), ok, why, conversationTurnQueueExecution(r.Context()))
+			if !ok {
+				status, code, msg := projectAgentTypeRefusal(why)
+				externalError(w, status, code, msg)
+				return
+			}
+			accountScope.AccountAccessFor = currentUserID
 		}
 		req.AskedBy = sender
 		// A Team server agent is used by everyone in the project as if they were its maker (owner, 13 Dec,
@@ -3753,6 +3767,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 	resolverScope := queryProviderAccountScope(req, currentUserID, resolvedProfile)
 	resolverScope.TokenOwner = botTokenOwner
+	resolverScope.AccountAccessFor = accountScope.AccountAccessFor
 	if accountScope.Principal != resolverScope.Principal && botTokenOwner != "" && accountScope.Principal == botTokenOwner {
 		resolverScope.Principal = botTokenOwner
 	}
