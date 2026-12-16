@@ -945,6 +945,9 @@ test('#8241 claude.ai link helper: close codes and refused credentials', async (
   assert.equal(credentialsRefusal({ terminal: true, reason: 'session_stale_relogin' }).sign_in, true);
   assert.equal(credentialsRefusal({ terminal: true, reason: 'request_rejected', status: 404, sessionNotBridge: true }).forget, true);
   assert.equal(credentialsRefusal(null).retry, true);
+  // A session claude.ai no longer has is forgotten, so the standby stops restarting for it every 30 s.
+  assert.deepEqual(credentialsRefusal({ terminal: true, reason: 'request_rejected', status: 404 }), { reason: 'session_gone', forget: true });
+  assert.equal(credentialsRefusal({ terminal: true, reason: 'request_rejected', status: 403 }).forget, undefined);
 });
 
 test('#8241 claude.ai link: a message typed on claude.ai reaches the host once and its echo is not written back', async () => {

@@ -35,6 +35,9 @@ export function credentialsRefusal(result) {
   if (result.terminal === false) return { reason: 'oauth_rejected', sign_in: true };
   if (TERMINAL_SIGN_IN.has(result.reason)) return { reason: result.reason, sign_in: true };
   if (result.reason === 'request_rejected' && result.sessionNotBridge) return { reason: 'session_not_bridge', forget: true };
+  // claude.ai no longer has the saved session (deleted there): forget it so the standby stops retrying it every 30 s;
+  // the chat links a new session on its next turn.
+  if (result.reason === 'request_rejected' && result.status === 404) return { reason: 'session_gone', forget: true };
   return { reason: result.reason || 'refused', status: result.status };
 }
 
@@ -117,10 +120,10 @@ async function main() {
 
   const handleRefusal = refused => {
     if (refused.forget) {
-      log('closed', { session: state.session_id, reason: 'session_not_bridge' });
+      log('closed', { session: state.session_id, reason: refused.reason });
       state = { session_id: '', sequence_num: 0, epoch: undefined };
       try { saveState(start.state_path, state); } catch {}
-      return stop('session_not_bridge');
+      return stop(refused.reason);
     }
     return stop(refused.sign_in ? 'sign_in_again' : refused.reason, refused.sign_in ? { sign_in: true } : {});
   };
