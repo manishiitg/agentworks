@@ -45,3 +45,26 @@ func TestDesktopOverviewSSHClassifiesCompanyAndLocalAccounts(t *testing.T) {
 		t.Fatalf("own_on_server on SSH = %+v, want ready/Yours", cell)
 	}
 }
+
+// A Mac whose saved server sign-in expired (401 after a week unused) showed "Cannot reach" with a stale
+// "Cursor ✓ company" box (#8592). 401 is Signed out with no company box; 403 is not a sign-in problem, so it never
+// offers Sign in again (no re-sign-in loop).
+func TestDesktopOverviewExpiredSignInIsSignedOutNotUnreachable(t *testing.T) {
+	server := desktopConnection{ID: "srv-1", Name: "Example", Server: "https://agents.example.com"}
+	if status, _ := overviewServerStatus("owner", server, 401, nil); status != overviewSignIn {
+		t.Fatalf("401 = %s, want %s", status, overviewSignIn)
+	}
+	if status, _ := overviewServerStatus("owner", server, 403, nil); status != overviewStatusUnavailable {
+		t.Fatalf("403 = %s, want %s", status, overviewStatusUnavailable)
+	}
+	if status, _ := overviewServerStatus("owner", server, 500, nil); status != overviewStatusUnavailable {
+		t.Fatalf("500 = %s, want %s", status, overviewStatusUnavailable)
+	}
+	company := []storedProviderConnection{{ProviderConnection: ProviderConnection{OwnerUserID: "owner", ViaConnection: "srv-1", Provider: "cursor"}}}
+	if cell := overviewCellForPlace(server, "cursor", nil, company, "owner", overviewSignIn); cell.State != "sign_in" {
+		t.Fatalf("company account while signed out = %+v, want sign_in", cell)
+	}
+	if cell := overviewCellForPlace(server, "cursor", nil, company, "owner", overviewConnected); cell.State != "ready" || cell.Use != "Company" {
+		t.Fatalf("company account while connected = %+v, want ready/Company", cell)
+	}
+}
