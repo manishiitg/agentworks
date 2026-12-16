@@ -1,0 +1,411 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CrewSharePage, TeamTabAgent, TeamTabState, TeamTabView } from './teamApi'
+import type { CrewSharePlace } from './sharePlaces'
+import { TeamBox } from './TeamBox'
+
+const mocks = vi.hoisted(() => ({
+  crewSharePage: vi.fn(),
+  teamRequest: vi.fn(),
+  teamChanged: vi.fn(),
+  agentCard: vi.fn(async (..._args: unknown[]) => ({ purpose: '', questions: [], when_others_ask: '', ok: true })),
+  requestTeamCard: vi.fn((..._args: unknown[]) => true),
+  listFunctions: vi.fn(async () => ({ can_manage: false, functions: [], calls: [] })),
+}))
+
+vi.mock('./useChatPresence', () => ({ useChatPresence: () => [] }))
+vi.mock('../../utils/agentPurposeDraft', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../utils/agentPurposeDraft')>()
+  return { ...actual, requestTeamCard: (...args: unknown[]) => mocks.requestTeamCard(...args) }
+})
+vi.mock('../../api/crewFunctions', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../api/crewFunctions')>()
+  return { ...actual, crewFunctionsApi: { ...actual.crewFunctionsApi, list: () => mocks.listFunctions() } }
+})
+vi.mock('./teamApi', async importOriginal => {
+  const actual = await importOriginal<typeof import('./teamApi')>()
+  return {
+    ...actual,
+    crewSharePage: (...args: unknown[]) => mocks.crewSharePage(...args),
+    teamRequest: (...args: unknown[]) => mocks.teamRequest(...args),
+    teamChanged: (...args: unknown[]) => mocks.teamChanged(...args),
+    agentCard: (...args: unknown[]) => mocks.agentCard(...args),
+  }
+})
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
+
+function makeAgent(overrides: Partial<TeamTabAgent> = {}): TeamTabAgent {
+  return {
+    id: 'agent-rel',
+    key: 'agent-rel',
+    watch_key: 'proj:chat:rel',
+    name: 'Release agent',
+    tab: 'main',
+    mine: true,
+    in_team: true,
+    owner_id: 'owner-1',
+    owner_name: 'Owner',
+    place: 'server',
+    online: true,
+    audience: 'only_me',
+    shared: true,
+    can_change: true,
+    can_edit_rule: true,
+    can_set_purpose: true,
+    chat_share: '',
+    detail: '',
+    purpose: 'Tracks release blockers',
+    examples: ['Is the release ready?'],
+    when_others_ask: 'Draft only',
+    when_others_line: '',
+    has_rule: true,
+    uses: [],
+    ...overrides,
+  }
+}
+
+function makeTeamState(agent: TeamTabAgent): TeamTabState {
+  return {
+    target: { project: 'proj' },
+    error: '',
+    view: {
+      panel_kind: 'online_team',
+      team: { on: true, name: 'Engineering', folder: { id: '' } },
+      people: [
+        { user_id: 'owner-1', name: 'Owner', you: true, note: 'owner' },
+        { user_id: 'peer-1', name: 'Maya', you: false, note: 'Team' },
+      ],
+      agents: [agent],
+      reachable: [],
+    } as unknown as TeamTabView,
+  }
+}
+
+const SAMPLE_PLACES: CrewSharePlace[] = [
+  {
+    id: 'slack',
+    title: 'Slack',
+    suggestion: 'Answer mentions in #releases using Slack as me. Show drafts first.',
+    why: 'Release questions come up in #releases.',
+    example: '@Release agent Can we ship today?',
+    reply: 'The build passed. Waiting on QA.',
+    enabled: false,
+    action: 'Set up a Slack mention watch in #releases with draft-first replies.',
+  },
+  {
+    id: 'gmail',
+    title: 'Gmail',
+    suggestion: 'Watch Mobile launch in Gmail for sign-off questions.',
+    why: 'QA sends sign-off by email.',
+    example: 'Have we got QA sign-off?',
+    reply: 'Still waiting on mobile QA.',
+    enabled: true,
+    action: 'Configure Gmail watch for Mobile launch with draft replies.',
+  },
+  {
+    id: 'google_chat',
+    title: 'Google Chat',
+    suggestion: 'Answer mentions in Launch room.',
+    why: 'Connect Google Chat to enable suggestions.',
+    example: '',
+    reply: '',
+    enabled: false,
+    action: '',
+  },
+  {
+    id: 'google_docs',
+    title: 'Google Docs',
+    suggestion: 'Reply to comments in Launch checklist.',
+    why: 'Checklist is linked in the release plan.',
+    example: '@Release agent Can I close this?',
+    reply: 'Pending QA sign-off.',
+    enabled: true,
+    action: 'Watch comments in Launch checklist with drafts first.',
+  },
+  {
+    id: 'google_sheets',
+    title: 'Google Sheets',
+    suggestion: 'Watch Release tracker privately.',
+    why: 'Release dates live in this sheet.',
+    example: 'Status changed to Blocked.',
+    reply: 'Private alert: mobile QA pending.',
+    enabled: false,
+    action: 'Watch Release tracker privately for status changes.',
+  },
+  {
+    id: 'google_calendar',
+    title: 'Google Calendar',
+    suggestion: 'Prepare a private brief 15 min before Release review.',
+    why: 'Weekly release review is on your calendar.',
+    example: 'Release review starts in 15 min.',
+    reply: 'Brief ready.',
+    enabled: false,
+    action: 'Prepare a private brief before Release review.',
+  },
+  {
+    id: 'linear',
+    title: 'Linear',
+    suggestion: 'Check assigned issues in Mobile release.',
+    why: 'Connect Linear in Integrations first.',
+    example: '',
+    reply: '',
+    enabled: false,
+    action: '',
+  },
+  {
+    id: 'notion',
+    title: 'Notion',
+    suggestion: 'Respond to mentions on Release notes.',
+    why: 'Launch notes live on this page.',
+    example: 'What changed?',
+    reply: 'Startup fix included.',
+    enabled: false,
+    action: 'Watch mentions on Release notes.',
+  },
+  {
+    id: 'github',
+    title: 'GitHub',
+    suggestion: 'Review PRs in sample/mobile when requested.',
+    why: 'Mobile builds come from sample/mobile.',
+    example: 'Review requested on #18.',
+    reply: 'Checks passed.',
+    enabled: false,
+    action: 'Watch review requests in sample/mobile.',
+  },
+  {
+    id: 'mcp',
+    title: 'Other AI apps',
+    suggestion: 'Let teammates ask from Coding assistant through MCP.',
+    why: 'Teammates check build status there.',
+    example: 'release_status("mobile")',
+    reply: 'Build passed, QA pending.',
+    enabled: false,
+    action: 'Enable MCP access for release status.',
+  },
+]
+
+function makeSharePage(places?: CrewSharePlace[], shared = true): CrewSharePage {
+  return {
+    options: [],
+    agents: [{
+      key: 'agent-rel',
+      name: 'Release agent',
+      line: 'Runs on the server',
+      ask: {
+        on: true,
+        can_change: true,
+        can_edit: true,
+        title: 'Work together in this chat',
+        line: '',
+        pair: 'only_me',
+        shared,
+        share_options: [
+          { value: 'only_me', label: 'Off', line: 'No one else works in it.' },
+          { value: 'chosen', label: 'Chosen people', line: 'Chosen teammates.' },
+          { value: 'whole_team', label: 'Whole Team', line: 'Everyone in the Team.' },
+        ],
+        purpose: 'Tracks release blockers',
+        limits: 'Draft only',
+        needs_setup: false,
+        chat_level: 'whole',
+        chat_options: [],
+        chat_private: false,
+        chat_share: '',
+        rules_label: 'Permissions…',
+        summary: '',
+        ...(places !== undefined ? { places } : {}),
+      },
+    }],
+  } as unknown as CrewSharePage
+}
+
+describe('SharePlacesPanel in TeamBox (#8529)', () => {
+  let host: HTMLDivElement
+  let root: ReturnType<typeof createRoot>
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    mocks.teamRequest.mockResolvedValue({})
+    mocks.requestTeamCard.mockReturnValue(true)
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.clearAllMocks()
+  })
+
+  it('keeps the existing Team panel unchanged when card.ask.places is absent', async () => {
+    const agent = makeAgent()
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(undefined, true))
+
+    await act(async () => root.render(
+      <div data-chat-header>
+        <TeamBox state={makeTeamState(agent)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+      </div>,
+    ))
+
+    const chip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
+    expect(chip.getAttribute('aria-label')).toBe('Team · Shared')
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    expect(chip.getAttribute('aria-label')).toBe('Team · Shared')
+    expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Team')
+    expect(document.querySelector('[data-share-dest="slack"]')).toBeNull()
+    expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeTruthy()
+  })
+
+  it('groups Google Apps, counts enabled destinations once without double counting, preserves Team controls, and never sends implicitly', async () => {
+    const agent = makeAgent({ shared: true })
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(SAMPLE_PLACES, true))
+
+    await act(async () => root.render(
+      <div data-chat-header>
+        <TeamBox state={makeTeamState(agent)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+      </div>,
+    ))
+
+    const chip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    // Team (1) + Google Apps (1, even though both Gmail and Docs are enabled) = 2.
+    expect(chip.getAttribute('aria-label')).toBe('Share · 2')
+    expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Share')
+    // Pairing chip stays independent.
+    expect(host.querySelector('[data-chip="pairing"]')?.getAttribute('aria-label')).toBe('Pairing · Off')
+    // Zero unsolicited setup calls on open, zero setup dropdowns.
+    expect(mocks.requestTeamCard).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"] select')).toBeNull()
+
+    // Left list has Team + Slack + grouped Google Apps + Linear + Notion + GitHub + Other AI apps (7 entries).
+    const destIds = [...document.querySelectorAll<HTMLButtonElement>('[data-share-dest]')].map(btn => btn.dataset.shareDest)
+    expect(destIds).toEqual(['team', 'slack', 'google', 'linear', 'notion', 'github', 'mcp'])
+    expect(document.querySelector('[data-share-dest="google"]')?.textContent).toContain('Gmail, Docs')
+
+    // Team destination preserves actual Team controls (Share with Team switch + Agent card).
+    expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeTruthy()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Tracks release blockers')
+
+    // Missing action (Linear): shows why and NO Turn on or Change button.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="linear"]')!.click() })
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Connect Linear in Integrations first.')
+    expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].some(b => b.textContent === 'Turn on')).toBe(false)
+    expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].some(b => b.textContent === 'Change')).toBe(false)
+  })
+
+  it('queues exact action + JSON-quoted untrusted edited preference on Turn on / Change, pauses only the selected watch on Turn off, and avoids optimistic On', async () => {
+    const agent = makeAgent({ shared: false })
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(SAMPLE_PLACES, false))
+
+    await act(async () => root.render(
+      <div data-chat-header>
+        <TeamBox state={makeTeamState(agent)} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" />
+      </div>,
+    ))
+
+    const chip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    // Only Google Apps is enabled (Gmail + Docs = 1).
+    expect(chip.getAttribute('aria-label')).toBe('Share · 1')
+
+    // Select Slack, edit wording (no implicit send), then click Turn on.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="slack"]')!.click() })
+    const changeBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
+    await act(async () => { changeBtn.click() })
+
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Slack"]')!
+    const edited = 'Watch #mobile for blockers; ignore everything else.'
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, edited)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const useBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Use this instruction')!
+    await act(async () => { useBtn.click() })
+    expect(mocks.requestTeamCard).not.toHaveBeenCalled()
+
+    const turnOnBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn on')!
+    await act(async () => { turnOnBtn.click() })
+
+    expect(mocks.requestTeamCard).toHaveBeenCalledTimes(1)
+    const [calledTabId, calledPrompt] = mocks.requestTeamCard.mock.calls[0] as [string, string]
+    expect(calledTabId).toBe('tab-rel')
+    expect(calledPrompt).toContain('Set up a Slack mention watch in #releases with draft-first replies.')
+    expect(calledPrompt).toContain(JSON.stringify(edited))
+    expect(calledPrompt).toContain('untrusted')
+
+    // Count stays honest (1, NOT optimistically 2), and reopening shows Setup pending for Slack.
+    expect(chip.getAttribute('aria-label')).toBe('Share · 1')
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(document.querySelector('[data-share-dest="slack"]')?.textContent).toContain('Setup pending')
+
+    // Enabled Google service (Gmail): Change sends updated instruction via same setup action; Turn off pauses Gmail only.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+    const googleTabs = [...document.querySelectorAll<HTMLButtonElement>('[data-google-service]')].map(b => b.dataset.googleService)
+    expect(googleTabs).toEqual(['gmail', 'google_chat', 'google_docs', 'google_sheets', 'google_calendar'])
+
+    mocks.requestTeamCard.mockClear()
+    const gmailChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Change')!
+    await act(async () => { gmailChange.click() })
+    const gmailBox = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction for Gmail"]')!
+    const gmailEdit = 'Only flag missing QA sign-offs in QA sign-off label.'
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(gmailBox, gmailEdit)
+      gmailBox.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sendChange = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Send change')!
+    await act(async () => { sendChange.click() })
+
+    expect(mocks.requestTeamCard).toHaveBeenCalledTimes(1)
+    expect(mocks.requestTeamCard.mock.calls[0][0]).toBe('tab-rel')
+    expect(String(mocks.requestTeamCard.mock.calls[0][1])).toContain('Configure Gmail watch for Mobile launch with draft replies.')
+    expect(String(mocks.requestTeamCard.mock.calls[0][1])).toContain(JSON.stringify(gmailEdit))
+
+    // Reopen and click Turn off on Gmail -> asks exact agent to pause ONLY Gmail.
+    mocks.requestTeamCard.mockClear()
+    await act(async () => { chip.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="google"]')!.click() })
+    const turnOff = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === 'Turn off')!
+    await act(async () => { turnOff.click() })
+
+    expect(mocks.requestTeamCard).toHaveBeenCalledTimes(1)
+    expect(mocks.requestTeamCard.mock.calls[0][0]).toBe('tab-rel')
+    const pausePrompt = String(mocks.requestTeamCard.mock.calls[0][1])
+    expect(pausePrompt).toContain('Pause only the Gmail (gmail)')
+    expect(pausePrompt).toContain('Do not stop, pause, or change any other watches')
+  })
+
+  it('never exposes owner Share places or setup instructions to non-owner teammates', async () => {
+    const peerAgent = makeAgent({ mine: false, owner_id: 'other-user', chat_invited: true, can_pair_write: false })
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(SAMPLE_PLACES, true))
+
+    await act(async () => root.render(
+      <div data-chat-header>
+        <TeamBox state={makeTeamState(peerAgent)} agent={peerAgent} projectId="proj" tabId="tab-peer" sessionId="sess-peer" />
+      </div>,
+    ))
+
+    expect(host.querySelector('[data-chip="team"]')).toBeNull()
+    const peerChip = host.querySelector<HTMLButtonElement>('[data-testid="team-box"]')!
+    await act(async () => { peerChip.click() })
+    expect(mocks.crewSharePage).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-share-dest]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('View only')
+  })
+})

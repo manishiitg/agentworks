@@ -1,7 +1,7 @@
 import { requestTeamCard } from '../../utils/agentPurposeDraft'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, CircleHelp, GitFork, Plus, Users, X } from 'lucide-react'
+import { ChevronDown, CircleHelp, GitFork, Plus, Share2, Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
@@ -12,6 +12,8 @@ import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { openCrewAccess } from './MacSharedAgents'
 import { PairAccessControls } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
+import { SharePlacesPanel, type PendingPlaceAction } from './SharePlacesPanel'
+import { countEnabledSharePlaces, readSharePlaces } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -153,6 +155,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const [cardRead, setCardRead] = useState(false)
   const cardLoadedKey = useRef('')
   const [savedPair, setSavedPair] = useState<{ pair: string; people: { user_id: string; name: string }[]; pair_access?: PairAccessInput }>()
+  const [pendingPlaces, setPendingPlaces] = useState<Record<string, PendingPlaceAction>>({})
   const [savedRules, setSavedRules] = useState<TeamTabAgent['when_asks']>()
   const [savedCard, setSavedCard] = useState<AgentCard>()
   const [preview, setPreview] = useState(false)
@@ -201,6 +204,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
+  useEffect(() => { setCard(undefined); setPendingPlaces({}) }, [agentKey])
   useEffect(() => { setPreview(false); setSavedRules(undefined); setSavedPair(undefined) }, [agentKey, open])
   useEffect(() => {
     if (!open || !target || !mine || !agentKey) {
@@ -214,9 +218,24 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     void crewSharePage(target).then(value => {
       if (!active) return
       const cards = value.agents.filter(entry => entry.key === agentKey)
-      setCard(cards.find(entry => !entry.team || entry.team === target.project) || cards[0])
+      const matched = cards.find(entry => !entry.team || entry.team === target.project) || cards[0]
+      setCard(matched)
       cardLoadedKey.current = fetchKey
       setSavedPair(undefined)
+      const latestPlaces = readSharePlaces(matched?.ask)
+      if (latestPlaces) {
+        setPendingPlaces(old => {
+          const next = { ...old }
+          let changed = false
+          for (const item of latestPlaces) {
+            if ((next[item.id] === 'setup' && item.enabled) || (next[item.id] === 'pause' && !item.enabled)) {
+              delete next[item.id]
+              changed = true
+            }
+          }
+          return changed ? next : old
+        })
+      }
     }).catch(() => {}).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
   }, [open, target, mine, agentKey, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
@@ -233,8 +252,11 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     }).catch(() => { /* The listed identity remains available. */ })
     return () => { current = false }
   }, [preview, sessionId, mine, open, agentKey])
+  const sharePlaces = readSharePlaces(card?.ask)
+  const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
   const compact = mine && open === 'team'
-  // Anchor the smaller Team menu to its chip, keeping it within the chat.
+  const teamPanelMaxWidth = hasPlaces ? 760 : 400
+  // Anchor the Share/Team menu to its chip, keeping it within the chat.
   useLayoutEffect(() => {
     const chip = anchor.current
     const box = panel.current
@@ -249,7 +271,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
       const bounds = body?.width ? body : area
       const start = Math.max(8, bounds.left)
       const end = Math.min(window.innerWidth - 8, bounds.right)
-      const width = Math.min(compact ? 400 : Infinity, Math.max(0, end - start))
+      const width = Math.min(compact ? teamPanelMaxWidth : Infinity, Math.max(0, end - start))
       const left = compact ? Math.max(start, Math.min(rect.left, end - width)) : start
       box.style.left = left + 'px'
       box.style.width = width + 'px'
@@ -285,7 +307,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', escape, true)
     }
-  }, [open, anchor, compact])
+  }, [open, anchor, compact, teamPanelMaxWidth])
 
   const close = () => { const chip = anchor.current; setOpenPanel(null); chip?.focus() }
   const openSheet = (which: 'fork') => { setOpenPanel(null); setSheet(which) }
@@ -370,6 +392,15 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     if (requestTeamCard(tabId, request)) setOpenPanel(null)
     else setError('Reopen this chat to prepare the card.')
   }
+  const runPlacePrompt = (placeId: string, kind: PendingPlaceAction, prompt: string) => {
+    if (!prompt.trim()) return
+    if (requestTeamCard(tabId, prompt)) {
+      setPendingPlaces(old => ({ ...old, [placeId]: kind }))
+      setOpenPanel(null)
+    } else {
+      setError('Reopen this chat to update this sharing setup.')
+    }
+  }
   const shownLines: AgentCard = { purpose: savedCard?.purpose || identity?.purpose || card?.ask?.purpose || agent?.purpose || '', questions: savedCard?.questions?.length ? savedCard.questions : identity?.examples?.length ? identity.examples : agent?.examples || [], when_others_ask: card?.ask?.limits || agent?.when_others_ask || '', ok: true }
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
@@ -386,6 +417,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const chipFaces = chipChosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
   const pairLabel = chipAudience === 'whole_team' ? 'Whole Team' : chipAudience === 'chosen' ? (chipChosen.length > 2 ? `${chipChosen.length} people` : chipChosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
   const teamLabel = sharedNow ? 'Shared' : 'Off'
+  const shareEnabledCount = hasPlaces ? countEnabledSharePlaces(sharedNow, sharePlaces!) : 0
+  const shareChipLabel = shareEnabledCount > 0 ? String(shareEnabledCount) : 'Off'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-6 min-w-0 shrink items-center gap-1 rounded-full border px-2 text-[11px] leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
@@ -539,19 +572,25 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
           <span className="min-w-0 max-w-40 truncate">{pairLabel}</span>
           <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
         </button>
-        <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'} aria-label={`Team · ${teamLabel}`} title={`Team · ${teamLabel}`}
-          onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(sharedNow, 'team', 'team')}`}>
-          <span className="font-medium max-sm:hidden">Team</span><span aria-hidden="true" className="max-sm:hidden">·</span>
-          {sharedNow && <Users aria-hidden="true" className="h-3 w-3 shrink-0" />}
-          <span className="min-w-0 truncate">{teamLabel}</span>
+        <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'} aria-label={hasPlaces ? `Share · ${shareChipLabel}` : `Team · ${teamLabel}`} title={hasPlaces ? `Share · ${shareChipLabel}` : `Team · ${teamLabel}`}
+          onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(hasPlaces ? shareEnabledCount > 0 : sharedNow, 'team', 'team')}`}>
+          {hasPlaces ? <>
+            <Share2 aria-hidden="true" className="h-3 w-3 shrink-0" />
+            <span className="font-medium max-sm:hidden">Share</span><span aria-hidden="true" className="max-sm:hidden">·</span>
+            <span className="min-w-0 truncate">{shareChipLabel}</span>
+          </> : <>
+            <span className="font-medium max-sm:hidden">Team</span><span aria-hidden="true" className="max-sm:hidden">·</span>
+            {sharedNow && <Users aria-hidden="true" className="h-3 w-3 shrink-0" />}
+            <span className="min-w-0 truncate">{teamLabel}</span>
+          </>}
           <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
         </button>
       </>}
     {open && createPortal(
-      <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : 'Team'} data-workspace-collapse-ignore="true"
+      <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : hasPlaces ? 'Share' : 'Team'} data-workspace-collapse-ignore="true"
         className={`fixed z-[110] overflow-y-auto overscroll-contain border border-border bg-popover text-popover-foreground shadow-xl outline-none ${compact ? 'rounded-xl p-3' : 'rounded-b-2xl p-4'}`}>
         {page === 'nudge' && me ? <Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense>
-          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : teamPanel}
+          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : hasPlaces ? <SharePlacesPanel agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} places={sharePlaces!} pending={pendingPlaces} busy={busy} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : teamPanel}
         {error && <p role="alert" className="pt-2 text-xs text-destructive">{error}</p>}
       </div>, document.body)}
     {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} tab={agent.tab} name={agent.name} close={() => setSheet(null)} />}
