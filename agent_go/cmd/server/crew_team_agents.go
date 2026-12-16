@@ -405,11 +405,35 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			// the Team issue it works on. Its chat preview, changed files and other work details stay with the people
 			// its Pair lets read the chat (#8444).
 			askOnly := crewTeamKeepAskOnlyCards(t, caller, out[i].Agents, pairNow)
-			logOnChangeEvery("teammate_rows|"+t.ProjectID+"|"+caller+"|"+out[i].UserID, logOnChangeSteady, "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d ask_only=%d hidden=%d reason=not_shared",
-				t.ProjectID, logUsernameForUserID(caller), logUsernameForUserID(out[i].UserID), len(out[i].Agents), askOnly, hidden)
+			logTeammateRows(t.ProjectID, caller, out[i].UserID, len(out[i].Agents), askOnly, hidden)
 		}
 	}
 	return out
+}
+
+// Count real filtering decisions, not empty roster slots or successful polls.
+// Record the transition back to no hidden agents once, without a refusal reason.
+func logTeammateRows(project, viewer, person string, shown, askOnly, hidden int) {
+	key := "teammate_rows|" + project + "|" + viewer + "|" + person
+	if hidden == 0 {
+		if _, hadHidden := logOnChangeLast.LoadAndDelete(key); !hadHidden {
+			return
+		}
+	}
+	// Some legacy IDs are themselves email addresses. Never resolve IDs to
+	// display names, and give those legacy values a stable opaque label.
+	id := func(value string) string {
+		if strings.ContainsAny(value, "@\r\n") {
+			return shortHash(value)
+		}
+		return value
+	}
+	const line = "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d ask_only=%d hidden=%d"
+	if hidden == 0 {
+		log.Printf(line, id(project), id(viewer), id(person), shown, askOnly, hidden)
+		return
+	}
+	logOnChangeEvery(key, 0, line+" reason=not_shared", id(project), id(viewer), id(person), shown, askOnly, hidden)
 }
 
 // crewTeamKeepAskOnlyCards reduces each teammate row the caller may ask but not read to its public card; it returns

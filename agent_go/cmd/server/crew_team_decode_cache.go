@@ -13,25 +13,56 @@ import (
 // membership or sharing applies on the very next read. Callers change what they
 // get back, so each one receives its own deep copy.
 type crewTeamDecodedRecord struct {
-	raw  []byte
-	team crewTeam
+	raw    []byte
+	team   crewTeam
+	legacy bool
 }
 
 var crewTeamDecoded sync.Map // team.json path -> *crewTeamDecodedRecord
 
 func decodeCrewTeamRecord(path string, raw []byte) (crewTeam, error) {
+	t, _, err := decodeCrewTeamRecordVersion(path, raw)
+	return t, err
+}
+
+func decodeCrewTeamRecordVersion(path string, raw []byte) (crewTeam, bool, error) {
 	if cached, ok := crewTeamDecoded.Load(path); ok {
 		if record := cached.(*crewTeamDecodedRecord); bytes.Equal(record.raw, raw) {
-			return cloneCrewTeamRecord(record.team), nil
+			return cloneCrewTeamRecord(record.team), record.legacy, nil
 		}
 	}
 	var t crewTeam
 	if err := json.Unmarshal(raw, &t); err != nil {
-		return t, err
+		return t, false, err
 	}
-	t = t.withSharingModel(crewTeamSavedPairs(raw, t))
-	crewTeamDecoded.Store(path, &crewTeamDecodedRecord{raw: raw, team: t})
-	return cloneCrewTeamRecord(t), nil
+	legacy := t.SharingModel == 0
+	if legacy {
+		// Don't rewrite records with unrecognized fields or unreadable old
+		// pairs on a read. Keep the normal in-memory fallback for those.
+		// The retired session also contained joiners and timestamps. Only its
+		// scope and chosen IDs are part of Pair today (#8197).
+		var old struct {
+			crewTeam
+			Pairs        json.RawMessage `json:"pairs"`
+			PairRequests json.RawMessage `json:"pair_requests"`
+			Agents       map[string]struct {
+				crewTeamRegisteredAgent
+				ChatTeam   bool     `json:"chat_team"`
+				ChatPeople []string `json:"chat_people"`
+			} `json:"agents"`
+		}
+		var pairs map[string]crewTeamOldPair
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&old) != nil || (len(old.Pairs) > 0 && json.Unmarshal(old.Pairs, &pairs) != nil) {
+			legacy = false
+			logOnChangeEvery("sharing_model_skip|"+t.ProjectID, logOnChangeSteady, "[CREW_TEAM] event=sharing_model_skipped project=%s reason=unrecognized_record", t.ProjectID)
+			pairs = crewTeamSavedPairs(raw, t)
+		}
+		t = t.withSharingModel(pairs)
+	}
+	crewTeamDecoded.Store(path, &crewTeamDecodedRecord{raw: raw, team: t, legacy: legacy})
+	return cloneCrewTeamRecord(t), legacy, nil
 }
 
 // cloneCrewTeamRecord walks the type, so a field added to the record later is

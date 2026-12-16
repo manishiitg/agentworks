@@ -30,10 +30,28 @@ func logOnChange(key, format string, args ...any) bool {
 }
 
 // logOnChangeEvery is logOnChange with its own repeat for an unchanged line (use logOnChangeSteady for lines keyed by
-// agent, viewer or client).
+// agent, viewer or client). Zero means transitions only, including concurrent first reads.
 func logOnChangeEvery(key string, every time.Duration, format string, args ...any) bool {
 	line := fmt.Sprintf(format, args...)
 	now := time.Now()
+	if every == 0 {
+		// Claim the change atomically: several panel reads can start together.
+		next := logOnChangeEntry{line: line, at: now}
+		for {
+			old, loaded := logOnChangeLast.LoadOrStore(key, next)
+			if !loaded {
+				break
+			}
+			if old.(logOnChangeEntry).line == line {
+				return false
+			}
+			if logOnChangeLast.CompareAndSwap(key, old, next) {
+				break
+			}
+		}
+		log.Print(line)
+		return true
+	}
 	if v, ok := logOnChangeLast.Load(key); ok {
 		if last := v.(logOnChangeEntry); last.line == line && now.Sub(last.at) < every {
 			return false
