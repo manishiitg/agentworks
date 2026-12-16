@@ -398,7 +398,7 @@ it.each([false, true])('reviews only chosen project members before saving (linke
   const check = (label: string) => document.querySelector<HTMLInputElement>('input[aria-label="' + label + '"]')!
   try {
     await act(async () => { openCrewAccess(project, '', 'team', 'people'); root.render(<TeamTab projectId={project}/>); await Promise.resolve() })
-    await click(button('+ Add a person or Team'))
+    if (!linked) await click(button('+ Add a person or Team'))
     await click(linked ? button('Edit access') : [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Design · 3 people'))!)
     const base = {level: 'team_select', person: '', team: 'team-1'}
     expect(change).toHaveBeenLastCalledWith({project}, base)
@@ -417,8 +417,8 @@ it.each([false, true])('reviews only chosen project members before saving (linke
     await click(button('Save changes'))
     expect(change).toHaveBeenLastCalledWith({project}, {...request, confirm: true, review_key: 'review-1'})
     expect(document.querySelector('[aria-label="Team access"]')).toBeNull()
-    await click(button('+ Add a person or Team'))
-    expect(host.textContent).toContain('Design · 1 selected')
+    expect(host.textContent).toContain('1 selected · Added directly')
+    expect(button('Edit access')).toBeTruthy()
   } finally {
     await act(async () => root.unmount())
     host.remove(); directory.mockRestore(); change.mockReset()

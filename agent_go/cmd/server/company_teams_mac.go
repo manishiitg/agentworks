@@ -46,7 +46,7 @@ func crewMacShareRefusal(ctx context.Context, project string, raw []byte) string
 	if t, err := readCrewTeamReadOnlyErr(project); err == nil && t.On {
 		return ""
 	}
-	if rec, ok := crewOwnerRecord(project); ok && len(rec.CompanyTeams) > 0 {
+	if rec, ok := crewOwnerRecord(project); ok && (len(rec.CompanyTeams) > 0 || len(rec.TeamSelections) > 0) {
 		return ""
 	}
 	return crewMacShareLine
@@ -115,6 +115,10 @@ func (api *StreamingAPI) changeCompanyTeamInMacProject(w http.ResponseWriter, r 
 	}
 	linked := false
 	if rec, ok := crewOwnerRecord(project); ok {
+		if _, selected := rec.TeamSelections[teamID]; selected {
+			refuse(409, "edit_selection", "This project uses selected people. Use Edit access in People to change the selection.")
+			return
+		}
 		linked = slices.Contains(rec.CompanyTeams, teamID)
 	}
 	if linked == adding {

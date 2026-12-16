@@ -193,6 +193,11 @@ func companyTeamsLinked(rec projectOwnerRecord) []companyTeam {
 		logOnChange("company_teams_read_failed", "[COMPANY_TEAMS] event=refused reason=read_failed err=%q", err.Error())
 		return nil
 	}
+	return linkedProjectTeams(rec, teams)
+}
+
+// Use the same roster snapshot for the selected Team and all overlapping grants.
+func linkedProjectTeams(rec projectOwnerRecord, teams []companyTeam) []companyTeam {
 	out := []companyTeam{}
 	for _, id := range rec.CompanyTeams {
 		if t, ok := findCompanyTeam(teams, id); ok {
@@ -1064,6 +1069,10 @@ func (api *StreamingAPI) changeCompanyTeamInProject(w http.ResponseWriter, claim
 	team, exists := findCompanyTeam(teams, teamID)
 	if !exists {
 		refuse(http.StatusNotFound, "team_not_found", "That Team doesn't exist any more. Pick one from Organization › Teams.")
+		return
+	}
+	if _, selected := rec.TeamSelections[teamID]; selected {
+		refuse(409, "edit_selection", "This project uses selected people. Use Edit access in People to change the selection.")
 		return
 	}
 	linked := slices.Contains(rec.CompanyTeams, teamID)

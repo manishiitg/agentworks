@@ -88,7 +88,7 @@ func projectSelectionView(rec projectOwnerRecord, t crewTeam, online bool, id st
 		}
 	}
 	other[rec.OwnerID] = "Owner"
-	for _, linked := range companyTeamsLinked(rec) {
+	for _, linked := range linkedProjectTeams(rec, teams) {
 		if linked.ID == id {
 			continue
 		}
@@ -99,7 +99,7 @@ func projectSelectionView(rec projectOwnerRecord, t crewTeam, online bool, id st
 		}
 	}
 	for _, user := range current {
-		if other[user] == "" {
+		if _, known := other[user]; !known {
 			other[user] = ""
 		}
 	}
@@ -150,7 +150,7 @@ func selectionPlan(v *apicontract.ProjectTeamSelection, in crewPeopleChange) (pr
 		if len(in.SelectedPeople) == 0 {
 			return p, errors.New("Choose at least one person.")
 		}
-		p.Preview.Happens = []string{"Only the selected people get individual access here. Future Team members won’t be added."}
+		p.Preview.Happens = []string{"Only the selected people get individual access here. Joining or leaving the Team later won’t change this list."}
 	case "remove":
 		if v.Mode == "none" || len(in.SelectedPeople) > 0 {
 			return p, errors.New("Choose a Team already in this project.")

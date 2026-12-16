@@ -841,13 +841,21 @@ function AddPerson({ target, pending, known, onPick, teams = [], onPickTeam, lin
   const withTeams = orTeam || teams.length > 0
   // Server-offered Teams (#8127, #8492) are listed first so a whole Team is one pick.
   const matching = teams.filter(team => `${team.name} ${team.owner || ''}`.toLowerCase().includes(search.toLowerCase()))
+  const editable = linked.filter(t => t.company && t.can_remove && onEditTeam)
+  const remaining = linked.filter(t => !editable.includes(t))
   return <>
+    {editable.map(team => <div key={team.team_id} className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs">
+      <span className="min-w-0 flex-1"><strong className="block truncate">{team.name}</strong>
+        <span className="text-muted-foreground">{team.selected ? team.people + ' selected · Added directly' : 'Everyone · ' + team.people + (team.people === 1 ? ' person' : ' people')}</span>
+      </span>
+      <button type="button" disabled={Boolean(pending)} onClick={() => pickTeam(team)} className="shrink-0 text-primary hover:underline">Edit access</button>
+    </div>)}
     <span className="inline-flex items-center gap-2"><button type="button" disabled={Boolean(pending)} onClick={() => setAdding(!adding)} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">{withTeams ? '+ Add a person or Team' : '+ Add a person'}</button></span>
     {adding && <div className="rounded-xl border border-border bg-popover">
       <input aria-label="Find a person" placeholder={withTeams ? 'Find a person or Team…' : 'Find a person…'} className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
-      {linked.length > 0 && <div className="border-b border-border py-1">{linked.map(team => <div key={team.team_id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+      {remaining.length > 0 && <div className="border-b border-border py-1">{remaining.map(team => <div key={team.team_id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
         <span className="min-w-0 flex-1 truncate">{team.name} · {team.selected ? team.people + ' selected' : 'in this project'}</span>
-        {team.can_remove && team.company && onEditTeam ? <button type="button" disabled={Boolean(pending)} onClick={() => pickTeam(team)} className="shrink-0 text-primary hover:underline">Edit access</button> : team.can_remove && <button type="button" disabled={Boolean(pending)} onClick={() => removeTeam(team.team_id)} className="shrink-0 text-destructive hover:underline disabled:opacity-50">Remove</button>}
+        {team.can_remove && <button type="button" disabled={Boolean(pending)} onClick={() => removeTeam(team.team_id)} className="shrink-0 text-destructive hover:underline disabled:opacity-50">Remove</button>}
       </div>)}</div>}
       <div className="max-h-48 overflow-auto">{matching.map(team => <button key={team.team_id} type="button" disabled={Boolean(pending)} onClick={() => pickTeam(team)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Team</span>{team.name}{!team.company && team.owner ? ` · ${team.owner}'s Team` : ''} · {team.people} {team.people === 1 ? 'person' : 'people'}</button>)}{directory.filter(p => !known.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p => <button key={p.id} type="button" disabled={Boolean(pending)} onClick={() => pick(p.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><Avatar {...p} name={p.username} connection={target.connection} />{shortName(p.username)}</button>)}</div>
       {failure && <p role="alert" className="px-3 py-2 text-xs text-destructive">{failure}</p>}
