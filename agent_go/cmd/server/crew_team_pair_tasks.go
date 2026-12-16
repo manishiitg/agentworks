@@ -51,13 +51,16 @@ func (api *StreamingAPI) handleCrewTeamPairTasks(w http.ResponseWriter, r *http.
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
 	viewer := GetUserIDFromContext(r.Context())
 	logKey := "pair_tasks|" + project + "|" + agentID + "|" + viewer
+	started := time.Now()
 	admitted, status, code, reason := admitCrewPairChat(r, project, agentID)
 	if status != 0 {
 		logOnChange(logKey, "[CREW_PAIR] event=pair_tasks_refused project=%s agent=%s teammate=%s reason=%s", project, agentID, logUsernameForUserID(viewer), code)
 		externalError(w, status, code, reason)
 		return
 	}
+	admitDone := time.Now()
 	shown := func(items []SessionBackgroundWorkItem, source string) {
+		defer recordCrewPairTiming("pair_tasks", project, agentID, admitted.agent.Place, source, admitDone.Sub(started), time.Since(admitDone), time.Since(started))
 		reply := crewPairTasksReply{Items: crewPairTaskItems(items)}
 		stoppable := 0
 		for _, item := range reply.Items {
