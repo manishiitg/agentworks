@@ -38,6 +38,9 @@ func TestPermissionsSaveAppliesImmediatelyAndRevokeAPI(t *testing.T) {
 	if got := request(http.MethodGet, "/api/admin/access/history", nil); got.Code != http.StatusOK || !bytes.Contains(got.Body.Bytes(), []byte(`"events":[]`)) {
 		t.Fatalf("empty history must be an array: %d %s", got.Code, got.Body.String())
 	}
+	if got := request(http.MethodGet, "/api/admin/access/packages", nil); got.Code != http.StatusOK || !bytes.Contains(got.Body.Bytes(), []byte(`"packages":[]`)) {
+		t.Fatalf("empty packages must be an array: %d %s", got.Code, got.Body.String())
+	}
 	p := access.Package{ID: "pkg", GroupID: "g", Name: "one project", Rules: []access.ToolRule{{PublicName: "p__read", Fingerprint: "v1", Conditions: []access.Condition{{Path: "/project", Op: "equals", Value: "one"}}}}}
 	if got := request(http.MethodPost, "/api/admin/access/packages", p); got.Code != http.StatusOK {
 		t.Fatalf("save permissions: %d %s", got.Code, got.Body.String())
@@ -89,6 +92,16 @@ func TestPermissionsSaveAppliesImmediatelyAndRevokeAPI(t *testing.T) {
 	p.Rules[0].Conditions[0].Path = "/unknown"
 	if got := request(http.MethodPost, "/api/admin/access/packages", p); got.Code != http.StatusBadRequest {
 		t.Fatalf("unknown schema path accepted: %d", got.Code)
+	}
+	// A rule saved without conditions lists them as [], never null: the admin screen reads the
+	// generated GatewayAccessPackage type as-is, with no client-side null patching (#5139).
+	open := access.Package{ID: "open", GroupID: "g", Name: "any project", Rules: []access.ToolRule{{PublicName: "p__read", Fingerprint: "v1"}}}
+	if got := request(http.MethodPost, "/api/admin/access/packages", open); got.Code != http.StatusOK {
+		t.Fatalf("save without conditions: %d %s", got.Code, got.Body.String())
+	}
+	listed := request(http.MethodGet, "/api/admin/access/packages", nil)
+	if listed.Code != http.StatusOK || bytes.Contains(listed.Body.Bytes(), []byte("null")) || !bytes.Contains(listed.Body.Bytes(), []byte(`"conditions":[]`)) {
+		t.Fatalf("package lists must be arrays: %d %s", listed.Code, listed.Body.String())
 	}
 }
 
