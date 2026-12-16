@@ -369,34 +369,37 @@ type ProjectDeleteInfo struct {
 	WorkflowCheckFailed bool     `json:"workflow_check_failed,omitempty"`
 }
 
-func (api *StreamingAPI) resolveDeletableProject(r *http.Request) (userID, actingFor string, coOwner bool, profile agentprofiles.Profile, binding productConversationBinding, status int, errMsg string) {
+func (api *StreamingAPI) resolveDeletableProject(r *http.Request) (userID string, profile agentprofiles.Profile, binding productConversationBinding, status int, errMsg string) {
 	if api.agentProfiles == nil {
-		return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusServiceUnavailable, "agent profiles are unavailable"
+		return "", agentprofiles.Profile{}, productConversationBinding{}, http.StatusServiceUnavailable, "agent profiles are unavailable"
 	}
 	userID = productWorkspaceUserID(r.Context())
 	var err error
 	profile, err = api.agentProfiles.Resolve(strings.TrimSpace(mux.Vars(r)["id"]), 0, userID)
 	if err != nil || !userAllowedProduct(GetUserFromContext(r.Context()), profile.Product) {
-		return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "agent profile not found"
+		return "", agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "agent profile not found"
 	}
 	projectID := strings.TrimSpace(mux.Vars(r)["project_id"])
-	// actingFor is whose Crew this is: the caller, or the MAIN owner when the caller deletes as a co-owner (owner,
-	// 2026-10-16: co-owners may delete). Its chats, registry entry and connections are the main owner's.
-	actingFor, coOwner = userID, false
-	binding, err = resolveProductConversationBinding(r.Context(), userID, profile, projectID)
-	if err != nil && isProjectProfileID(profile.ID) {
-		if crew, crewErr := resolveCrewProjectBinding(r.Context(), userID, profile, projectID, ""); crewErr == nil {
-			if !crew.CoOwner {
-				log.Printf("[CREW_DELETE] event=delete_refused project=%s caller=%s reason=not_builder", projectID, userID)
-				return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusForbidden, "Only the project's owner or co-owners can delete it."
-			}
-			binding, err, actingFor, coOwner = crew.Binding, nil, crew.OwnerID, true
+	// Builder access includes co-owners, but only the registered owner may
+	// inspect deletion details or delete the project (#8634).
+	if isProjectProfileID(profile.ID) {
+		if !productConversationKeyPattern.MatchString(projectID) {
+			return "", agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "project not found"
 		}
+		var crew crewProjectBinding
+		crew, err = resolveCrewProjectBinding(r.Context(), userID, profile, projectID, "")
+		if err == nil && !crew.isMainOwner(userID) {
+			log.Printf("[CREW_DELETE] event=delete_refused project=%s caller=%s co_owner=%t reason=not_owner", projectID, userID, crew.CoOwner)
+			return "", agentprofiles.Profile{}, productConversationBinding{}, http.StatusForbidden, "Only the project's owner can delete it."
+		}
+		binding = crew.Binding
+	} else {
+		binding, err = resolveProductConversationBinding(r.Context(), userID, profile, projectID)
 	}
 	if err != nil {
-		return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "project not found"
+		return "", agentprofiles.Profile{}, productConversationBinding{}, http.StatusNotFound, "project not found"
 	}
-	return userID, actingFor, coOwner, profile, binding, 0, ""
+	return userID, profile, binding, 0, ""
 }
 
 // handleGetAgentProfileProjectDeleteInfo returns preflight facts for the Delete
@@ -407,7 +410,7 @@ func (api *StreamingAPI) handleGetAgentProfileProjectDeleteInfo(w http.ResponseW
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	_, actingFor, _, profile, binding, status, errMsg := api.resolveDeletableProject(r)
+	userID, profile, binding, status, errMsg := api.resolveDeletableProject(r)
 	if status != 0 {
 		writeAgentProfileError(w, status, errMsg)
 		return
@@ -428,7 +431,7 @@ func (api *StreamingAPI) handleGetAgentProfileProjectDeleteInfo(w http.ResponseW
 	}
 
 	store := defaultProductConversationRegistryStore()
-	if current, hasCurrent, previous, err := store.history(r.Context(), actingFor, profile, binding); err == nil {
+	if current, hasCurrent, previous, err := store.history(r.Context(), userID, profile, binding); err == nil {
 		records := append([]ProductConversationRecord(nil), previous...)
 		if hasCurrent {
 			records = append([]ProductConversationRecord{current}, records...)
@@ -465,7 +468,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	userID, actingFor, coOwner, profile, binding, status, errMsg := api.resolveDeletableProject(r)
+	userID, profile, binding, status, errMsg := api.resolveDeletableProject(r)
 	if status != 0 {
 		writeAgentProfileError(w, status, errMsg)
 		return
@@ -475,7 +478,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 	deleteFolder := strings.EqualFold(deleteFolderRaw, "true") || deleteFolderRaw == "1"
 
 	store := defaultProductConversationRegistryStore()
-	current, hasCurrent, previous, err := store.history(r.Context(), actingFor, profile, binding)
+	current, hasCurrent, previous, err := store.history(r.Context(), userID, profile, binding)
 	if err != nil {
 		writeAgentProfileError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -516,7 +519,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 			return
 		}
 	}
-	publicationRoot := agentProfileRuntimeWorkspace(actingFor, binding.WorkspacePath)
+	publicationRoot := agentProfileRuntimeWorkspace(userID, binding.WorkspacePath)
 	defer lockPublication("target:" + canonicalCrewWorkspaceRoot(publicationRoot))()
 	deleteCtx := context.WithValue(r.Context(), publicationLifecycleKey{}, publicationRoot)
 	historyRoot, err := scheduleHistoryRemovalScope(publicationRoot)
@@ -529,7 +532,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 		// Read before the folder goes: a Mac Crew's Team lives on its server (#3577).
 		serverTeam, _ = crewroot.ReadSync(binding.ResourceID)
 	}
-	client := workspace.NewClient(getWorkspaceAPIURL(), workspace.WithUserID(actingFor))
+	client := workspace.NewClient(getWorkspaceAPIURL(), workspace.WithUserID(userID))
 	var deleteErr error
 	if bound {
 		deleteErr = removeLocalCrew(binding.WorkspacePath)
@@ -550,7 +553,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 			writeAgentProfileError(w, http.StatusInternalServerError, "The project was removed, but its Team state needs cleanup.")
 			return
 		}
-		deleteMacCrewServerTeam(r.Context(), actingFor, binding.ResourceID, serverTeam)
+		deleteMacCrewServerTeam(r.Context(), userID, binding.ResourceID, serverTeam)
 	}
 	if err := purgeRemovedScheduleHistory(r.Context(), historyRoot); err != nil {
 		writeAgentProfileError(w, 500, "Folder removed; run history cleanup failed: "+err.Error())
@@ -583,7 +586,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 			log.Printf("[OWNER_REGISTRY] could not remove %s/%s: %v", id.Product, id.Folder, err)
 		}
 	}
-	removed, err := store.removeSlot(r.Context(), actingFor, profile, binding)
+	removed, err := store.removeSlot(r.Context(), userID, profile, binding)
 	if err != nil {
 		writeAgentProfileError(w, http.StatusInternalServerError, "remove project conversation binding: "+err.Error())
 		return
@@ -592,26 +595,23 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 	for _, record := range removed {
 		// The project folder deletion normally removed the transcript itself;
 		// this also clears any durable index or compatibility copy elsewhere.
-		_, _ = DeleteChatHistorySession(actingFor, record.SessionID, "")
+		_, _ = DeleteChatHistorySession(userID, record.SessionID, "")
 		removedIDs = append(removedIDs, record.SessionID)
 	}
 	api.deleteDurableChatSessionsAfterBulkDelete("project delete", codeSessionPinCaller(r.Context()), removedIDs)
 	removeCrewOfflineSourceJournals(removed) // #7895
 	if strings.EqualFold(profile.ID, crewProfileID) {
 		// Older context-path references do not prevent deletion.
-		go pruneDeletedCrewReferences(context.WithoutCancel(r.Context()), actingFor, binding.WorkspacePath)
+		go pruneDeletedCrewReferences(context.WithoutCancel(r.Context()), userID, binding.WorkspacePath)
 	}
 	if isProjectProfileID(profile.ID) {
 		// A deleted Crew or Code takes its MCP connections, and their logins,
 		// with it.
-		forgetPlaceConnections(agentProfileRuntimeWorkspace(actingFor, binding.WorkspacePath))
+		forgetPlaceConnections(agentProfileRuntimeWorkspace(userID, binding.WorkspacePath))
 	}
 	if strings.EqualFold(profile.ID, workproduct.ProfileID) {
 		// A deleted Code takes its shells with it.
-		stopCodeShellsFor(sanitizeUserIDForPath(actingFor), projectID, nil)
-	}
-	if coOwner {
-		log.Printf("[CREW_DELETE] project=%s deleted by=%s as co-owner of %s", projectID, sanitizeUserIDForPath(userID), actingFor)
+		stopCodeShellsFor(sanitizeUserIDForPath(userID), projectID, nil)
 	}
 	folderDeleted, folderTrashed, folderDeleteErr := !bound, false, ""
 	if bound && deleteFolder {
@@ -625,7 +625,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileProject(w http.ResponseWriter, 
 		}
 	}
 	log.Printf("[CREW_DELETE] event=project_deleted project=%s profile=%s folder_backed=%t delete_folder=%t folder_deleted=%t folder_trashed=%t actor=%s",
-		binding.ResourceID, profile.ID, bound, deleteFolder, folderDeleted, folderTrashed, sanitizeUserIDForPath(actingFor))
+		binding.ResourceID, profile.ID, bound, deleteFolder, folderDeleted, folderTrashed, sanitizeUserIDForPath(userID))
 	resp := map[string]interface{}{
 		"success":        true,
 		"folder_deleted": folderDeleted,

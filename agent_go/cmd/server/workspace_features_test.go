@@ -171,6 +171,30 @@ func TestCrewDeletionRemovesOnlyItsExecutableBindings(t *testing.T) {
 	if rec := call(fixtureUserB); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "Only the project's owner") {
 		t.Fatalf("Run deletion must refuse at owner check: %d %s", rec.Code, rec.Body.String())
 	}
+	// Promotion grants editing, not the main owner's destructive action.
+	stopCrewUsersForTest(t, "Crew/"+fixtureCrewFolder)
+	joinCrewTeam(t, fixtureCrewFolder, fixtureUserB)
+	resetCrewOwnerCache()
+	co, err := resolveCrewProjectBinding(f.Ctx(fixtureUserB), fixtureUserB, profile, fixtureCrewID, "")
+	if err != nil || !co.CoOwner || !co.OwnedByCaller {
+		t.Fatalf("expected an admitted co-owner with builder access: %v", err)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		req := httptest.NewRequest(method, "/?delete_folder=true", nil).WithContext(f.Ctx(fixtureUserB))
+		req = mux.SetURLVars(req, map[string]string{"id": profile.ID, "project_id": fixtureCrewID})
+		rec := httptest.NewRecorder()
+		if method == http.MethodGet {
+			f.API.handleGetAgentProfileProjectDeleteInfo(rec, req)
+		} else {
+			f.API.handleDeleteAgentProfileProject(rec, req)
+		}
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "Only the project's owner can delete it.") {
+			t.Fatalf("co-owner %s must fail the ownership check, status=%d", method, rec.Code)
+		}
+	}
+	if rec := call(fixtureUserB); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "Only the project's owner") {
+		t.Fatalf("co-owner external deletion must fail the ownership check, status=%d", rec.Code)
+	}
 	if bindings, err := readCrewExecutables(); err != nil || len(bindings) != 3 {
 		t.Fatalf("refused delete changed bindings: %v %v", bindings, err)
 	}

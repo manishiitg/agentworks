@@ -247,7 +247,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
   onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>
   onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>
   onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>
-  onDeleteRequest: () => void
+  onDeleteRequest?: () => void
 }) {
   const product = useProjectProduct()
   const sessionId = useChatStore(state => state.chatTabs[tabId]?.sessionId || '')
@@ -307,7 +307,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
         {activeTab === 'general' && !shared && <div className="mt-4"><ProjectInstructionsCard workspacePath={workspacePath} projectId={projectId} provider={projectLLMConfig?.mode === 'explicit' ? projectLLMConfig.builder_llm?.provider : projectLLMConfig?.provider} model={projectLLMConfig?.builder_llm?.model_id} /></div>}
         {activeTab === 'general' && developerTools && <div className="mt-4"><DeveloperToolsSetting state={developerTools} onChange={shared ? undefined : onDeveloperToolsChange} shared={shared} /></div>}
         {activeTab === 'general' && product.hasNativeAgentToolsSetting && <div className="mt-4"><NativeAgentToolsSetting enabled={!!nativeAgentTools} onChange={onNativeAgentToolsChange} /></div>}
-        {activeTab === 'general' && product.hasIdentity && <div className="mt-4">
+        {activeTab === 'general' && product.hasIdentity && onDeleteRequest && <div className="mt-4">
           <SettingsCard
             icon={<Trash2 aria-hidden="true" className="h-4 w-4 text-primary" />}
             title="Delete project"

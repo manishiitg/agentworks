@@ -41,6 +41,12 @@ type crewProjectBinding struct {
 	Binding       productConversationBinding
 }
 
+// OwnedByCaller includes co-owners for editing. Destructive project
+// actions belong to the single registered owner.
+func (c crewProjectBinding) isMainOwner(caller string) bool {
+	return c.OwnedByCaller && !c.CoOwner && c.OwnerID != "" && c.OwnerID == sanitizeUserIDForPath(caller)
+}
+
 // crewProjectOwnerID returns the owning user ID of a crew workspace path.
 //
 //   - Crew/<id> (shared root): the owner is the server's registry entry (PLAT-449), never the path or the manifest;

@@ -5,6 +5,7 @@ import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remo
 import { CREW_PRODUCT } from './projectProduct'
 import {
   cachedRemoteWorkSession,
+  deleteWorkSession,
   invalidateRemoteWorkSession,
   loadRemoteWorkSession,
   warmRemoteWorkSession,
@@ -98,6 +99,10 @@ describe('loadRemoteWorkSession (#7089)', () => {
     expect(loaded?.connectionId).toBe('srv-1')
     expect(fileSpy).not.toHaveBeenCalled()
     expect(sharedSpy).toHaveBeenCalledTimes(1)
+    expect(loaded?.shared?.canBuild).toBe(true)
+    const remove = vi.spyOn(agentApi, 'deleteAgentProfileProject')
+    await expect(deleteWorkSession(loaded!)).rejects.toThrow('Only the project owner')
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('serves stale cached sessions immediately after 60s while revalidating in the background (#7114)', async () => {

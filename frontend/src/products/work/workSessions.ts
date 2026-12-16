@@ -104,7 +104,7 @@ export async function deleteWorkSession(
   session: WorkSession,
   options?: { deleteFolder?: boolean },
 ): Promise<DeleteWorkSessionResult> {
-  if (isWorkSessionRun(session)) throw new Error('Shared projects can only be deleted by their owner.')
+  if (session.shared) throw new Error('Only the project owner can delete this project.')
   const connection = session.connectionId || remoteProjectConnection(session.id)
   invalidateRemoteWorkSession(session.id)
   try {
