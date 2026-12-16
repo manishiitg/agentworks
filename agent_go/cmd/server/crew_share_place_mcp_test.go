@@ -47,8 +47,8 @@ func TestCrewShareMCPPlaceIsOneOwnChatByAddress(t *testing.T) {
 		t.Fatalf("registration exposed the owner's agent to a co-owner: enabled=%t action=%q", enabled, action)
 	}
 
-	// #8557: a Mac agent's chat is on the Mac, so its one address is its Team address. The owner's own send resolves to
-	// exactly that agent (Only me included); a co-owner gets no setup and no address.
+	// #8557: the server delivers to the owner's Mac agent only from their own Crew agents or Team panel, never from
+	// their other AI apps (macSharedAudience reason=owner), so the place gives no address; the owner connects on the Mac.
 	const macKey = "beta:chat:mac-notes"
 	agents := crewTeamAgentFixtures("beta", map[string]map[string]bool{"owner": {macKey: false}})
 	var macID string
@@ -59,13 +59,8 @@ func TestCrewShareMCPPlaceIsOneOwnChatByAddress(t *testing.T) {
 	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "beta", OwnerID: "owner", On: true, SharingModel: crewTeamSharingModel, Agents: agents}); err != nil {
 		t.Fatal(err)
 	}
-	macAddress := crewTeamAgentBridgeAddress("owner", macID)
-	enabled, action, _ = crewShareMCPPlace(ctx, "owner", "beta", macKey)
-	if !enabled || macAddress == "" || !strings.Contains(action, macAddress) {
-		t.Fatalf("own Mac agent: enabled=%t action=%q", enabled, action)
-	}
-	if target, err := crewTeamBridgeTarget(ctx, "owner", macAddress); err != nil || target.TeamAgentID != macID {
-		t.Fatalf("the owner's send to the Mac agent's address did not resolve to it: %+v %v", target, err)
+	if enabled, action, _ = crewShareMCPPlace(ctx, "owner", "beta", macKey); enabled || action != "" || macID == "" {
+		t.Fatalf("own Mac agent got a server address its AI apps can't use: enabled=%t action=%q", enabled, action)
 	}
 	if enabled, action, _ := crewShareMCPPlace(ctx, "other", "beta", macKey); enabled || action != "" {
 		t.Fatalf("a co-owner got setup for the owner's Mac agent: enabled=%t action=%q", enabled, action)
