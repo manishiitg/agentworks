@@ -54,18 +54,6 @@ export function getAuditSettings(base: string): Promise<GatewayAuditSettings> {
   return request(base, '/api/admin/audit/settings')
 }
 
-// Go's nil slices and older saved policies can encode empty rules/conditions
-// as null. Normalize at the API boundary for every permission-review consumer.
-type GatewayAccessPackageResponse = Omit<GatewayAccessPackage, 'rules'> & {
-  rules?: (Omit<GatewayAccessPackage['rules'][number], 'conditions'> & {
-    conditions?: GatewayAccessCondition[] | null
-  })[] | null
-}
-
-function normalizeAccessPackage(policy: GatewayAccessPackageResponse): GatewayAccessPackage {
-  return { ...policy, rules: (policy.rules ?? []).map(rule => ({ ...rule, conditions: rule.conditions ?? [] })) }
-}
-
 export class GatewayApiError extends Error {
   status: number
 
@@ -275,9 +263,9 @@ export function listCatalog(base: string): Promise<{ providers: GatewayProvider[
   return request(base, '/api/admin/catalog')
 }
 
-export async function listAccessPackages(base: string): Promise<{ packages: GatewayAccessPackage[] }> {
-  const result = await request<{ packages?: GatewayAccessPackageResponse[] | null }>(base, '/api/admin/access/packages')
-  return { packages: (result.packages ?? []).map(normalizeAccessPackage) }
+// The gateway always lists packages, rules and conditions as arrays (pinned by TestPermissionsSaveAppliesImmediatelyAndRevokeAPI).
+export function listAccessPackages(base: string): Promise<{ packages: GatewayAccessPackage[] }> {
+  return request(base, '/api/admin/access/packages')
 }
 
 export function listGroupPermissions(base: string, groupId: string): Promise<{ permissions: GatewayGroupPermission[] }> {
