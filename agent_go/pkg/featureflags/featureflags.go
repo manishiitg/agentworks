@@ -52,7 +52,7 @@ var flags = []Flag{
 	{Name: "claude_ai_link", Description: "Claude chats on a personal claude.ai login show on claude.ai and the Claude app (Remote Control): two-way, approvals answered on either side.", Issue: "#8241", Stage: StageEveryone},
 	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online and Mac projects' People; Pair (Only me / Chosen people / Whole Team) and Share (Let the Team ask it) are independent (#8197).", Issue: "#8127", Stage: StageEveryone},
 	{Name: "pair_access", Description: "Set View only or Can type for each person invited to a chat.", Issue: "#8510", Stage: StageEveryone},
-	{Name: "share_places", Description: "Suggest places to use this agent from its Share menu.", Issue: "#8529", Stage: StageTest},
+	{Name: "share_places", Description: "Suggest places to use this agent from its Share menu.", Issue: "#8529", Stage: StageEveryone},
 	{Name: "smart_watchers", Description: "Smart Watchers: ongoing Slack watches of online and dev-box agents, shown on their Team card as the public channels they cover.", Issue: "#8433", Stage: StageTest},
 	{Name: "autopilot_linked_asks", Description: "Autopilot tasks follow the ask that hands them out: linked when sent, moved on when the agent says done, marked stuck when it stalls.", Issue: "#8416", Stage: StageEveryone},
 	{Name: "long_file_nudge", Description: "A chat notice when a project's rules files, MEMORY.md or a skill grow past the recommended size, with one click to ask the agent to tidy them.", Issue: "#8483", Stage: StageLocal},
