@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
@@ -277,6 +278,143 @@ func writeSharedGuidance(w http.ResponseWriter, ctx context.Context, id, file st
 	externalJSON(w, result)
 }
 
+type remoteSharedGuidanceCacheEntry struct {
+	at    time.Time
+	reply sharedReply
+}
+
+var (
+	remoteSharedGuidanceCache      sync.Map // "owner|connID|server|account" -> remoteSharedGuidanceCacheEntry
+	remoteSharedGuidanceRefreshing sync.Map // key -> struct{}
+	remoteSharedGuidanceFlight     singleflight.Group
+	remoteSharedGuidanceInvalidGen uint64
+)
+
+func remoteSharedGuidanceCacheKey(person string, conn desktopConnection) string {
+	return person + "|" + conn.ID + "|" + conn.Server + "|" + conn.User.ID
+}
+
+func invalidateRemoteSharedGuidanceCache(owner, connID string) {
+	prefix := owner + "|" + connID + "|"
+	atomic.AddUint64(&remoteSharedGuidanceInvalidGen, 1)
+	remoteSharedGuidanceCache.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) {
+			remoteSharedGuidanceCache.Delete(ks)
+			remoteSharedGuidanceFlight.Forget(ks)
+		}
+		return true
+	})
+}
+
+func resetRemoteSharedGuidanceCacheForTest() {
+	remoteSharedGuidanceCache.Range(func(k, _ any) bool {
+		remoteSharedGuidanceCache.Delete(k)
+		return true
+	})
+	remoteSharedGuidanceRefreshing.Range(func(k, _ any) bool {
+		remoteSharedGuidanceRefreshing.Delete(k)
+		return true
+	})
+	atomic.StoreUint64(&remoteSharedGuidanceInvalidGen, 0)
+}
+
+func remoteSharedGuidanceListFresh(ctx context.Context, person string, conn desktopConnection) (sharedReply, error) {
+	started := time.Now()
+	startInvalidGen := atomic.LoadUint64(&remoteSharedGuidanceInvalidGen)
+	q := url.Values{"id": {""}, "file": {""}}
+	status, data, err := remoteCompanySkillsDo(ctx, person, conn, http.MethodGet, "/api"+sharedGuidancePath+"?"+q.Encode(), nil, remoteCompanySkillsPkgTimeout)
+	if err != nil {
+		log.Printf("[SKILLS] event=shared_remote_fetch owner=%s server=%s result=unreachable ms=%d", logUsernameForUserID(person), conn.Name, time.Since(started).Milliseconds())
+		return sharedReply{}, errSharedUnavailable
+	}
+	if status == http.StatusUnauthorized {
+		invalidateRemoteCompanySkillsCache(person, conn.ID)
+		log.Printf("[SKILLS] event=shared_remote_fetch owner=%s server=%s result=sign_in ms=%d", logUsernameForUserID(person), conn.Name, time.Since(started).Milliseconds())
+		return sharedReply{}, errSharedUnavailable
+	}
+	var result sharedReply
+	if status != http.StatusOK || json.Unmarshal(data, &result) != nil || result.Version == "" {
+		log.Printf("[SKILLS] event=shared_remote_fetch owner=%s server=%s result=refused status=%d ms=%d", logUsernameForUserID(person), conn.Name, status, time.Since(started).Milliseconds())
+		return sharedReply{}, errSharedUnavailable
+	}
+	if atomic.LoadUint64(&remoteSharedGuidanceInvalidGen) == startInvalidGen {
+		remoteSharedGuidanceCache.Store(remoteSharedGuidanceCacheKey(person, conn), remoteSharedGuidanceCacheEntry{
+			at:    time.Now(),
+			reply: result,
+		})
+	}
+	log.Printf("[SKILLS] event=shared_remote_fetch owner=%s server=%s result=ok guides=%d ms=%d", logUsernameForUserID(person), conn.Name, len(result.Guides), time.Since(started).Milliseconds())
+	return result, nil
+}
+
+func remoteSharedGuidanceListSingleflight(ctx context.Context, key, person string, conn desktopConnection) (sharedReply, error) {
+	ch := remoteSharedGuidanceFlight.DoChan(key, func() (any, error) {
+		return remoteSharedGuidanceListFresh(context.Background(), person, conn)
+	})
+	select {
+	case <-ctx.Done():
+		return sharedReply{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return sharedReply{}, res.Err
+		}
+		reply, _ := res.Val.(sharedReply)
+		return reply, nil
+	}
+}
+
+// remoteSharedGuidanceListCached serves local-mode slash/$ picker discovery
+// using bounded stale-while-revalidate (same TTL bounds as Company Skills) so
+// opening the picker never blocks on cross-network HTTPS latency. Actual guide
+// reads (read_skill) and explicit skill dispatch stay live via appSharedGuidance.
+func remoteSharedGuidanceListCached(ctx context.Context, person string, conn desktopConnection, allowBlocking bool) (sharedReply, bool, string) {
+	key := remoteSharedGuidanceCacheKey(person, conn)
+	var stale remoteSharedGuidanceCacheEntry
+	hasStale := false
+	if raw, ok := remoteSharedGuidanceCache.Load(key); ok {
+		entry := raw.(remoteSharedGuidanceCacheEntry)
+		age := time.Since(entry.at)
+		if age < remoteCompanySkillsFresh {
+			return entry.reply, true, "cache_fresh"
+		}
+		if age < remoteCompanySkillsStaleMax {
+			stale = entry
+			hasStale = true
+		}
+	}
+	triggerBg := func() {
+		if _, already := remoteSharedGuidanceRefreshing.LoadOrStore(key, struct{}{}); !already {
+			go func(key, person string, conn desktopConnection) {
+				defer remoteSharedGuidanceRefreshing.Delete(key)
+				_, _ = remoteSharedGuidanceListSingleflight(context.Background(), key, person, conn)
+			}(key, person, conn)
+		}
+	}
+	if hasStale {
+		triggerBg()
+		return stale.reply, true, "cache_stale"
+	}
+	if !allowBlocking {
+		triggerBg()
+		return sharedReply{}, false, "cold_async"
+	}
+	reply, err := remoteSharedGuidanceListSingleflight(ctx, key, person, conn)
+	if err != nil {
+		return sharedReply{}, false, "unavailable"
+	}
+	return reply, true, "live"
+}
+
+func warmRemoteSkillCatalogsAsync(person string, conn desktopConnection) {
+	if !IsLocalMode() || strings.TrimSpace(person) == "" || conn.ID == "" {
+		return
+	}
+	_, _, _, _ = remoteCompanySkillsListCachedSource(context.Background(), person, conn, false)
+	if liveSharedSkills() {
+		_, _, _ = remoteSharedGuidanceListCached(context.Background(), person, conn, false)
+	}
+}
+
 func appSharedGuidance(ctx context.Context, person, workspace, id, file string) (sharedReply, error) {
 	if !liveSharedSkills() || person == "" {
 		return sharedReply{}, errSharedUnavailable
@@ -317,6 +455,42 @@ func appendSharedChoices(r *http.Request, out *nativeSkillCatalog, provider stri
 	}
 	mergeSharedChoices(out, reply.Guides, firstNonEmptyTrimmed(provider, out.Provider))
 	logOnChange("shared_choices|"+person+"|"+root, "[SKILLS] event=discovery person=%s project=%q revision=%s guides=%d reason=current", person, root, reply.Version, len(reply.Guides))
+}
+
+func appendSharedChoicesForPicker(r *http.Request, out *nativeSkillCatalog, provider string, allowBlocking bool) (string, bool) {
+	if !liveSharedSkills() {
+		return "disabled", false
+	}
+	root := r.URL.Query().Get("workspace_path")
+	person := personalPluginActor(r.Context(), root)
+	if person == "" {
+		return "no_actor", false
+	}
+	if !IsLocalMode() {
+		reply, err := serveSharedGuidance(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: person}), "", "")
+		if err != nil {
+			logOnChange("shared_choices|"+person+"|"+root, "[SKILLS] event=discovery_skipped person=%s project=%q reason=unavailable", person, root)
+			return "unavailable", false
+		}
+		mergeSharedChoices(out, reply.Guides, firstNonEmptyTrimmed(provider, out.Provider))
+		logOnChange("shared_choices|"+person+"|"+root, "[SKILLS] event=discovery person=%s project=%q revision=%s guides=%d reason=current", person, root, reply.Version, len(reply.Guides))
+		return "server", false
+	}
+	conn, ok, reason := companySkillsRemoteServerFor(person, root)
+	if !ok {
+		return firstNonEmptyTrimmed(reason, "no_server"), false
+	}
+	reply, ready, source := remoteSharedGuidanceListCached(r.Context(), person, conn, allowBlocking)
+	if source == "cold_async" {
+		return source, true
+	}
+	if !ready {
+		logOnChange("shared_choices|"+person+"|"+root, "[SKILLS] event=discovery_skipped person=%s project=%q reason=unavailable", person, root)
+		return source, false
+	}
+	mergeSharedChoices(out, reply.Guides, firstNonEmptyTrimmed(provider, out.Provider))
+	logOnChange("shared_choices|"+person+"|"+root, "[SKILLS] event=discovery person=%s project=%q revision=%s guides=%d reason=current", person, root, reply.Version, len(reply.Guides))
+	return source, false
 }
 
 func mergeSharedChoices(out *nativeSkillCatalog, guides []sharedGuide, provider string) {
