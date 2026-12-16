@@ -48,6 +48,17 @@ func TestAccountAvailabilityMCPUsesAdminHandler(t *testing.T) {
 	if err != nil || !current.AvailableTo.admits("bob") || !current.AvailableTo.admits("admin") || current.AvailableTo.admits("alice") {
 		t.Fatalf("saved audience not applied: %+v %v", current, err)
 	}
+	// #8602: a teammate's typed turn in a chosen person's Team agent is checked as that chat's maker; the same
+	// person's own turns stay refused, so the company account's audience is not widened for them.
+	if _, err := api.admitProviderAccount(context.Background(), providerAccountScope{Principal: "alice"}, "codex-cli", "global:codex-cli"); err == nil {
+		t.Fatal("a person not chosen used the company account")
+	}
+	if _, err := api.admitProviderAccount(context.Background(), providerAccountScope{Principal: "alice", TokenOwner: "alice", AccountAccessFor: "bob"}, "codex-cli", "global:codex-cli"); err != nil {
+		t.Fatalf("a typed turn in a chosen maker's chat was refused: %v", err)
+	}
+	if _, err := api.admitProviderAccount(context.Background(), providerAccountScope{Principal: "bob", AccountAccessFor: "alice"}, "codex-cli", "global:codex-cli"); err == nil {
+		t.Fatal("the maker check let a turn through for a maker who is not chosen")
+	}
 	args["available_to"] = map[string]any{"products": []any{"work"}}
 	if w := accountActionCall(api, admin, "set_availability", args); w.Code != http.StatusBadRequest {
 		t.Fatalf("retired product audience accepted: %d %s", w.Code, w.Body.String())

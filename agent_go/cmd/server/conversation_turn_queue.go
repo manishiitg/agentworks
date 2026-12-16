@@ -211,6 +211,7 @@ func queuedPrincipalFromContext(ctx context.Context) queuedConversationPrincipal
 			Sender:        strings.TrimSpace(ask.Sender),
 			SenderName:    strings.TrimSpace(ask.SenderName),
 			WhenOthersAsk: strings.TrimSpace(ask.WhenOthersAsk),
+			Typed:         ask.Typed,
 		}
 	}
 	return principal
@@ -1140,6 +1141,7 @@ func (api *StreamingAPI) queuedConversationTurnContext(turn queuedConversationTu
 			Sender:        ask.Sender,
 			SenderName:    ask.SenderName,
 			WhenOthersAsk: ask.WhenOthersAsk,
+			Typed:         ask.Typed,
 		})
 	}
 	ctx = context.WithValue(ctx, UserContextKey, &copy)

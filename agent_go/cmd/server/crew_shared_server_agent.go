@@ -134,6 +134,46 @@ func projectAgentSession(key, session string) bool {
 	return ok && a.Session == session
 }
 
+// projectAgentCanType: sender may type into maker's Team agent chat on key now (#8602). The chat must still be the
+// current Team agent bound to session and stored under maker, and sender must have Can type on it in the Team record
+// (Pairing access, rechecked on every send and queued turn). Project seats, View only and asks never count as typing.
+// reason is "maker", "can_type", or why not.
+func projectAgentCanType(ctx context.Context, project, key, session, maker, sender string) (bool, string) {
+	t, ok := readCrewServerTeamCached(project)
+	if !ok {
+		return false, "no_team"
+	}
+	b, ok := projectTeamAgentFor(ctx, t, project, key)
+	if !ok || b.Session == "" || b.Session != session || b.StorageUser != maker {
+		return false, "binding_changed"
+	}
+	if sender == maker {
+		return true, "maker"
+	}
+	reg, ok := t.registeredAgent(maker, key)
+	if !ok || reg.ID == "" {
+		return false, "not_registered"
+	}
+	if t.canWrite(reg.ID, sender, time.Now().UTC()) {
+		return true, "can_type"
+	}
+	if a, ok := t.sharedAgent(reg.ID); ok && a.canRead(sender) && crewPairViewerInScope(t, sender) {
+		return false, "view_only"
+	}
+	return false, "not_shared"
+}
+
+// projectAgentTypeRefusal is what a person who may not type in the chat is told.
+func projectAgentTypeRefusal(reason string) (int, string, string) {
+	switch reason {
+	case "view_only":
+		return 403, "view_only", "You can view this chat. Ask through your own agent or ask its owner to let you type."
+	case "binding_changed", "no_team", "not_registered":
+		return 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents."
+	}
+	return 403, "not_shared", "This chat isn't open for you to type in. Ask its owner to let you type."
+}
+
 // projectAgentForViewer is the Team agent on key, for someone in the project.
 func projectAgentForViewer(ctx context.Context, project, person, key string) (projectAgentBinding, bool) {
 	if !slices.Contains(projectAgentAudience(project), person) {

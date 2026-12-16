@@ -821,9 +821,11 @@ type crewMacSharedAsk struct {
 	Sender string `json:"sender,omitempty"`
 	// SenderName is how the server named the sender; WhenOthersAsk is the owner's rule for this agent from the
 	// server's Team record. Both reach this turn's "When others ask" note (askerIsNotAgentOwner).
-	SenderName    string                    `json:"sender_name,omitempty"`
-	WhenOthersAsk string                    `json:"when_others_ask,omitempty"`
-	Owner         ProductConversationRecord `json:"-"`
+	SenderName    string `json:"sender_name,omitempty"`
+	WhenOthersAsk string `json:"when_others_ask,omitempty"`
+	// Typed: the sender typed this message into the chat (a Can type teammate on /project-agents), not an ask (#8602).
+	Typed bool                      `json:"typed,omitempty"`
+	Owner ProductConversationRecord `json:"-"`
 }
 
 // crewMacSharedAgentText frames another person's message as their words, never the owner's.

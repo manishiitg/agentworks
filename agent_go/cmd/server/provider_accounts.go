@@ -551,6 +551,10 @@ type providerAccountScope struct {
 	// when that is not Principal: the target owner of a Slack channel turn
 	// (botRouteTokenOwner). Empty resolves it from ctx, else Principal.
 	TokenOwner string
+	// AccountAccessFor is whose access to a company (server) account is checked, when not Principal: the maker of a
+	// Team agent whose chat a Can type teammate typed into (#8602, owner: "it's my chat that is paired"). Token
+	// limits, costs and every personal account still go by Principal and TokenOwner.
+	AccountAccessFor string
 }
 
 // providerAccountRun is what admission needs to know about a scope.
@@ -670,7 +674,13 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 			log.Printf("[PROVIDER_ACCOUNT] event=denied provider=%s account=global:%s person=%s reason=policy_unreadable error=%v", provider, provider, scope.Principal, err)
 			return nil, fmt.Errorf("the %s server account policy cannot be read", provider)
 		}
-		if !availability.AvailableTo.admits(scope.Principal) {
+		accessFor := firstNonEmptyTrimmed(scope.AccountAccessFor, scope.Principal)
+		if accessFor != scope.Principal {
+			logOnChange("provider_account|access_for|"+provider+"|"+scope.Principal+"|"+accessFor,
+				"[PROVIDER_ACCOUNT] event=access_checked_as_maker provider=%s account=global:%s person=%s maker=%s allowed=%t",
+				provider, provider, scope.Principal, accessFor, availability.AvailableTo.admits(accessFor))
+		}
+		if !availability.AvailableTo.admits(accessFor) {
 			name, audience, reason := providerAccountProductName(provider), "chosen people", "not_chosen"
 			if len(availability.AvailableTo.Users) == 0 {
 				audience, reason = "admins", "admins_only"

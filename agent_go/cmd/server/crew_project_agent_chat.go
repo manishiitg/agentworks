@@ -156,9 +156,12 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		}
 		queue := api.projectChatQueue(ctx, a.StorageUser, a.Session, claims.UserID, represented)
 		logOnChange("project_agent_history|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=history project=%q session=%q viewer=%q lines=%d working=%t model=%q activity=%d receipts=%d saved_events=%d live_events=%d queued=%d", project, a.Session, claims.UserID, len(lines), working, model, activity, receipts, len(saved.Events), len(tail), len(queue))
+		// The composer follows the same check a send gets (#8602): Can type on this chat, or its maker.
+		canType, typeReason := projectAgentCanType(ctx, project, key, a.Session, a.StorageUser, claims.UserID)
+		logOnChange("project_agent_can_type|"+a.Session+"|"+claims.UserID, "[PROJECT_AGENT] event=can_pair_write project=%q session=%q viewer=%q allowed=%t reason=%s", project, a.Session, claims.UserID, canType, typeReason)
 		rev := appDigest(lines)
 		out := map[string]any{"model_id": model, "cli": runtime.CLI, "engine": runtime.Engine, "reasoning_effort": runtime.ReasoningEffort,
-			"purpose": redaction.Text(identity.Purpose), "queue": queue, "working": working, "partial": partial, "revision": rev, "cursor": cursor}
+			"purpose": redaction.Text(identity.Purpose), "queue": queue, "working": working, "partial": partial, "revision": rev, "cursor": cursor, "can_pair_write": canType}
 		if r.URL.Query().Get("revision") != rev {
 			out["lines"] = lines
 		}
@@ -181,13 +184,19 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	sender := claims.UserID
+	if ok, why := projectAgentCanType(ctx, project, key, a.Session, a.StorageUser, sender); !ok {
+		log.Printf("[PROJECT_AGENT] event=refused project=%q user=%q chat=%q reason=%s", project, sender, key, why)
+		status, code, msg := projectAgentTypeRefusal(why)
+		externalError(w, status, code, msg)
+		return
+	}
 	name := firstNonEmptyTrimmed(crewPersonShortName(sender), sender)
 	id := "project-" + uuid.NewString()
 	if parsed, err := uuid.Parse(strings.TrimPrefix(in.SubmissionID, "pair-")); err == nil {
 		id = "project-" + sender + "-" + parsed.String()
 	}
 	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: a.StorageUser, Username: a.StorageUser})
-	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec})
+	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec, Typed: true})
 	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q submission=%q mode=%q", project, sender, key, id, in.DeliveryMode)
 	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key, DeliveryMode: apicontract.ChatDeliveryMode(in.DeliveryMode)})
 }

@@ -674,6 +674,35 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 	if a, ok := projectAgentForViewer(otherCtx, "team", "other", ownerChat.ConversationKey); !ok || a.StorageUser != "owner" || a.Session != ownerChat.SessionID {
 		t.Fatal("a User cannot use the owner's Team agent")
 	}
+	// #8602: typing follows Can type on this exact chat and maker, never project seats; View only can't type, and the
+	// transcript says so for the composer.
+	if ok, why := projectAgentCanType(otherCtx, "team", ownerChat.ConversationKey, ownerChat.SessionID, "owner", "other"); !ok {
+		t.Fatalf("a Whole Team teammate cannot type: %s", why)
+	}
+	for _, c := range []struct{ session, maker string }{{otherChat.SessionID, "owner"}, {ownerChat.SessionID, "other"}} {
+		if ok, _ := projectAgentCanType(otherCtx, "team", ownerChat.ConversationKey, c.session, c.maker, "other"); ok {
+			t.Fatalf("typing accepted for a different chat or maker: %+v", c)
+		}
+	}
+	if w := projectRequest("owner", "GET", "?tab=helper"); !strings.Contains(w.Body.String(), `"can_pair_write":true`) {
+		t.Fatalf("Can type teammate's transcript: %d %s", w.Code, w.Body.String())
+	}
+	whole := crewTeamAudienceWholeTeam
+	if err := applyCrewTeamAgentRule(otherCtx, "team", "other", crewTeamAgentRuleChange{Key: otherChat.ConversationKey, Pair: &whole, PairAccess: &crewPairAccess{Default: "view"}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := projectAgentCanType(ownerCtx, "team", otherChat.ConversationKey, otherChat.SessionID, "other", "owner"); ok || why != "view_only" {
+		t.Fatalf("View only could type: %t %s", ok, why)
+	}
+	if w := projectRequest("owner", "GET", "?tab=helper"); w.Code != 200 || !strings.Contains(w.Body.String(), `"can_pair_write":false`) {
+		t.Fatalf("View only transcript: %d %s", w.Code, w.Body.String())
+	}
+	if w := projectRequest("owner", "POST", "?tab=helper"); w.Code != 403 || !strings.Contains(w.Body.String(), "view_only") {
+		t.Fatalf("View only typed a message: %d %s", w.Code, w.Body.String())
+	}
+	if err := applyCrewTeamAgentRule(otherCtx, "team", "other", crewTeamAgentRuleChange{Key: otherChat.ConversationKey, Pair: &whole, PairAccess: &crewPairAccess{Default: "type"}}); err != nil {
+		t.Fatal(err)
+	}
 	// Live 14 Dec: a chat made with the app's plain New chat (not opened from another agent) was never registered,
 	// so it had no sharing controls. Register it without granting access.
 	req := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(otherCtx)
