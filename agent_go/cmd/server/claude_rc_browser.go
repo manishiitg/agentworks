@@ -176,8 +176,13 @@ func claudeAIBrowserSDKDir() string {
 }
 
 func claudeAIBrowserRuntime(sdkDir string) (string, string) {
+	if bun := os.Getenv("AGENTWORKS_CLAUDE_BUN"); filepath.IsAbs(bun) {
+		if _, err := exec.LookPath(bun); err == nil {
+			return bun, "bun_bundled"
+		}
+	}
 	if sdkDir != "" {
-		bundled := filepath.Join(sdkDir, "..", "..", "..", "bin", "bun")
+		bundled := filepath.Join(sdkDir, "..", "..", "..", "..", "bin", "bun")
 		if _, err := os.Stat(bundled); err == nil {
 			return bundled, "bun_bundled"
 		}

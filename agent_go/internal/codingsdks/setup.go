@@ -270,6 +270,13 @@ func (m *Manager) prepare(provider string, run *setup, trigger string) {
 
 	durationMS := time.Since(started).Milliseconds()
 	if run.err == nil {
+		// SDK discovery can select a different prefix. Both Claude helpers
+		// need the verified app-owned runtime, not a change to the user's PATH.
+		if provider == "claude-code" && m.allowInstall && (result.Bun == "installed" || result.Bun == "present") {
+			if err := os.Setenv("AGENTWORKS_CLAUDE_BUN", filepath.Join(m.root, provider, "bin", "bun")); err != nil {
+				m.report("[CODING SDK] event=bun_unavailable reason=setenv_error")
+			}
+		}
 		m.report("[CODING SDK] event=prepare_done provider=%s trigger=%s node=%q npm=%q source=%q ready=true reason=%s duration_ms=%d bun=%q",
 			provider, trigger, result.Node, result.NPM, source, reason, durationMS, result.Bun)
 		return

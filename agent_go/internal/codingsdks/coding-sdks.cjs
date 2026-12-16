@@ -155,15 +155,19 @@ function main(args) {
       result.entries[sdk.variable] = entry;
       result.sources[sdk.provider] = source;
       result.ready.push(sdk.label);
-      if (sdk.provider === 'claude-code' && process.platform === 'darwin' && (source === 'prefix' || source === 'installed') && !args.includes('--check-only')) {
-        const bunBin = path.join(prefix, 'bin', 'bun');
-        const bunReady = () => spawnSync(bunBin, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout?.trim() === bun.version;
-        if (bunReady()) result.bun = 'present';
-        else {
-          cleanStagingDirs(modules, bun.package);
-          runNpm(['install', '--global', '--prefix', prefix, '--include=optional', '--no-audit', '--no-fund', '--allow-scripts=bun', `${bun.package}@${bun.version}`], 600000);
-          result.bun = bunReady() ? 'installed' : 'failed';
-        }
+      // The SDK can be global, managed or overridden. Bun always belongs to
+      // the app prefix; never install beside a third-party SDK.
+      if (sdk.provider === 'claude-code' && process.platform === 'darwin' && !args.includes('--check-only')) {
+        try {
+          const bunBin = path.join(prefix, 'bin', 'bun');
+          const bunReady = () => spawnSync(bunBin, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout?.trim() === bun.version;
+          if (bunReady()) result.bun = 'present';
+          else {
+            cleanStagingDirs(modules, bun.package);
+            runNpm(['install', '--global', '--prefix', prefix, '--include=optional', '--no-audit', '--no-fund', '--allow-scripts=bun', `${bun.package}@${bun.version}`], 60000);
+            result.bun = bunReady() ? 'installed' : 'failed';
+          }
+        } catch { result.bun = 'failed'; } // Only the optional link needs Bun.
       }
     } catch (error) {
       if (!result.reason) result.reason = error instanceof SetupError ? 'setup_error' : 'unexpected_error';

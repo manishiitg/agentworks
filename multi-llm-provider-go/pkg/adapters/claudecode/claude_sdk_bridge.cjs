@@ -4,7 +4,7 @@ const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { rmSync, writeFileSync, readdirSync, existsSync, statSync, openSync, readSync, closeSync } = require('node:fs');
-const { join, resolve } = require('node:path');
+const { isAbsolute, join, resolve } = require('node:path');
 // Native user echoes may include image bytes. They stay inside the SDK's own
 // conversation, never in the host event stream or its JSON/history buffers.
 const emit = value => process.stdout.write(JSON.stringify(value, (key, entry) =>
@@ -441,6 +441,8 @@ function readClaudeAILoginToken(env, { readFile = require('node:fs').readFileSyn
 }
 // Bun from the coding SDK install (<prefix>/bin/bun beside <prefix>/lib/node_modules/...), else Bun on PATH.
 function findBun(sdkEntry, env, exists = existsSync) {
+  const runtime = env.AGENTWORKS_CLAUDE_BUN;
+  if (runtime && isAbsolute(runtime) && exists(runtime)) return runtime;
   const prefix = resolve(sdkEntry, '..', '..', '..', '..', '..');
   const bundled = join(prefix, 'bin', 'bun');
   if (exists(bundled)) return bundled;

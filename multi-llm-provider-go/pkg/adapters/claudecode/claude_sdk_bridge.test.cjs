@@ -1126,3 +1126,11 @@ test('#8241 claude.ai link: a message typed while the standby held the session i
   assert.equal(fs.existsSync(`${statePath}.typed`), false);
   assert.equal(sent[0].standby, undefined);
 });
+
+test('#8557 a global SDK can use app-owned Bun without Bun on PATH', () => {
+  const { findBun } = require('./claude_sdk_bridge.cjs');
+  const sdk = join(tmpdir(), 'global', 'lib/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs');
+  const runtime = join(tmpdir(), 'app prefix', 'bin', 'bun');
+  assert.equal(findBun(sdk, { AGENTWORKS_CLAUDE_BUN: runtime, PATH: '' }, p => p === runtime), runtime);
+  assert.equal(findBun(sdk, { AGENTWORKS_CLAUDE_BUN: runtime, PATH: '' }, () => false), '');
+});
