@@ -24,17 +24,33 @@ func TestCrewDashboardDiscoveryKeepsProjectAccessWithoutTrackingStore(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"runner","username":"runner","role":"member"},{"id":"stranger","username":"stranger","role":"member"}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"},{"id":"coowner","username":"coowner","role":"member"},{"id":"runner","username":"runner","role":"member"},{"id":"stranger","username":"stranger","role":"member"}]}`)
 	for _, binding := range []crewExecutableBinding{
 		{ID: "report", CrewID: crew.CrewID, CrewRoot: crew.WorkspacePath, Root: "Workflow/report", Kind: "script"},
+		{ID: "missing", CrewID: crew.CrewID, CrewRoot: crew.WorkspacePath, Root: "Workflow/missing", Kind: "script"},
 		{ID: "foreign", CrewID: "another", CrewRoot: "Crew/another", Root: "Workflow/foreign", Kind: "script"},
 	} {
 		if err := registerCrewExecutable(binding); err != nil {
 			t.Fatal(err)
 		}
-		files.files[binding.Root+"/workflow.json"] = `{"id":"` + binding.ID + `","label":"Progress report"}`
-		files.files[binding.Root+"/db/reports/index.html"] = "<h1>Progress</h1>"
+		if binding.ID != "missing" {
+			files.files[binding.Root+"/code/script.json"] = `{"id":"` + binding.ID + `","name":"Progress report"}`
+		}
 	}
+	// #8602: managed output survives even when the script definition is gone.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/dashboards" {
+			files.ServeHTTP(w, r)
+			return
+		}
+		var req struct {
+			Root string `json:"root"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"has_any": strings.HasPrefix(req.Root, "Workflow/")})
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("WORKSPACE_API_URL", server.URL)
 	api := &StreamingAPI{projectActions: svc}
 	call := func(user string, want int) string {
 		t.Helper()
@@ -47,22 +63,26 @@ func TestCrewDashboardDiscoveryKeepsProjectAccessWithoutTrackingStore(t *testing
 		return response.Body.String()
 	}
 	body := call("owner", 200)
-	if !strings.Contains(body, "Workflow/report") || strings.Contains(body, "foreign") {
+	if !strings.Contains(body, "Workflow/report") || strings.Contains(body, "foreign") || strings.Contains(body, "missing") {
 		t.Fatal("incorrect admitted catalog", body)
 	}
 	call("stranger", 403)
 	identity, _ := projectIdentityOf(crew.WorkspacePath)
 	if err := defaultProjectOwners().modify(func(records map[string]projectOwnerRecord) (bool, error) {
 		record := records[identity.Product+"/"+identity.Folder]
+		record.CoOwners = []string{"coowner"}
 		record.Private = true
 		record.AudienceConfigured = true
-		record.RunPeople = []string{"runner"}
+		record.Users = []string{"runner"}
 		records[identity.Product+"/"+identity.Folder] = record
 		return true, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()
+	if got := call("coowner", 200); got != body {
+		t.Fatal("co-owner without chats got a different catalog", got)
+	}
 	call("runner", 200)
 	call("stranger", 403)
 	private, err := crewroot.PrivateRoot(docs, crew.CrewID)

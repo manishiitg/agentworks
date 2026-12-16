@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -31,6 +32,8 @@ func initializeCrewScriptSource(ctx context.Context, binding crewExecutableBindi
 	return writeFileToWorkspace(ctx, sourceRoot+"/main.py", "import json, os\nfrom pathlib import Path\ninputs = json.loads(os.environ.get('STEP_PARAMS_JSON', '{}'))\nPath(os.environ['STEP_OUTPUT_DIR'], 'result.json').write_text(json.dumps(inputs))\n")
 }
 
+var errCrewScriptMissing = errors.New("saved script is unavailable")
+
 func readCrewScript(ctx context.Context, root string) (*workflow.CrewScriptDefinition, error) {
 	if binding, err := findCrewExecutable(root); err != nil {
 		return nil, err
@@ -43,7 +46,7 @@ func readCrewScript(ctx context.Context, root string) (*workflow.CrewScriptDefin
 			return "", err
 		}
 		if !found {
-			return "", fmt.Errorf("saved script is unavailable")
+			return "", errCrewScriptMissing
 		}
 		return raw, nil
 	})
