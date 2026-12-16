@@ -39,6 +39,7 @@ const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5
 const rowClass = menuRowClass
 const labelClass = menuLabelClass
 export const contentClass = 'z-[100] max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] w-[min(260px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg'
+const tallContentClass = 'z-[100] max-h-[min(640px,var(--radix-dropdown-menu-content-available-height))] w-[min(260px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg'
 
 function formatWorkedAgo(iso?: string): string {
   if (!iso) return ''
@@ -260,8 +261,9 @@ export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = fa
   </>
 }
 
-export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange, wide, tag, accentColor, triggerExtra, onCloseAutoFocus, testId, menuTestId, triggerData }: { label: string; ariaLabel: string; disabled: boolean; children: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; wide?: boolean; tag?: 'mac' | 'server'; accentColor?: string; triggerExtra?: ReactNode; onCloseAutoFocus?: (event: Event) => void; testId?: string; menuTestId?: string; triggerData?: Record<string, string | undefined> }) {
+export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange, wide, tall, tag, accentColor, triggerExtra, onCloseAutoFocus, testId, menuTestId, triggerData }: { label: string; ariaLabel: string; disabled: boolean; children: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; wide?: boolean; tall?: boolean; tag?: 'mac' | 'server'; accentColor?: string; triggerExtra?: ReactNode; onCloseAutoFocus?: (event: Event) => void; testId?: string; menuTestId?: string; triggerData?: Record<string, string | undefined> }) {
   const width = wide ? ' w-[min(340px,calc(100vw-24px))]' : ''
+  const heightClass = tall ? tallContentClass : contentClass
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const isOpen = open ?? uncontrolledOpen
   const handleOpenChange = (next: boolean) => {
@@ -302,7 +304,7 @@ export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange,
       {triggerExtra}
       <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
     </Menu.Trigger>
-    <Menu.Portal><Menu.Content data-testid={menuTestId} onCloseAutoFocus={onCloseAutoFocus} side="top" align="start" sideOffset={8} collisionPadding={12} className={`${contentClass}${width}`}>{children}</Menu.Content></Menu.Portal>
+    <Menu.Portal><Menu.Content data-testid={menuTestId} onCloseAutoFocus={onCloseAutoFocus} side="top" align="start" sideOffset={8} collisionPadding={12} className={`${heightClass}${width}`}>{children}</Menu.Content></Menu.Portal>
   </Menu.Root>
 }
 
@@ -571,10 +573,10 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
   const onMenuClose = (event: Event) => { const action = afterClose.current; afterClose.current = null; if (action) { event.preventDefault(); action() } }
   const triggerExtra = <>
   </>
-  // Attach and commands stay available while model choices are loading.
+  // Attach stays available while model choices are loading.
   const attach = actions ? <ComposerAttachButton uploading={actions.uploading} onAttach={actions.onAttach} /> : null
   const fallbackMenu = actions ? <>{attach}<Chip label={label} ariaLabel="Chat menu" disabled={false} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose} triggerExtra={triggerExtra}>
-    <ComposerActionItems {...actions} attachOnBar deferAction={action => { afterClose.current = action }} />
+    <ComposerActionItems {...actions} commands={undefined} attachOnBar deferAction={action => { afterClose.current = action }} />
     <ComposerDisplayMenu busy={busy} />
   </Chip></> : fallback
   if (!selectedOption) return <>{fallbackMenu}</>
@@ -1080,16 +1082,16 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
   return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
     testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU}
     triggerData={{ 'data-cli': selectedOption.provider || selectedOption.id, 'data-model': currentModel, 'data-account-kind': accountKind }}
-    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === machine.shortName ? 'mac' : 'server') : undefined} accentColor={chipAccentColor}>
+    triggerExtra={triggerExtra} wide tall={Boolean(pendingSwitch)} tag={sourceTag ? (sourceTag === machine.shortName ? 'mac' : 'server') : undefined} accentColor={chipAccentColor}>
     {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model" data-testid={TID.MODEL_SWITCH_PANEL} data-target-cli={pendingSwitch.option.provider || pendingSwitch.option.id} data-target-model={pendingModelID} onKeyDown={event => event.stopPropagation()}>
-      <Menu.Label className="mb-1 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
-      <p className="mb-4 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
-      <div className="mb-3.5 flex items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-xs">
+      <Menu.Label className="mb-0.5 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
+      <p className="mb-2.5 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
+      <div className="mb-2.5 flex items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
         <div className="min-w-0 flex-1"><span className="block text-[10px] text-muted-foreground">Current</span><span>{changesCLI ? `${currentCLI} · ` : ''}{modelLabel}</span></div>
         <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1"><span className="block text-[10px] text-muted-foreground">Next reply</span><span>{changesCLI ? `${pendingCLI} · ` : ''}{pendingModelLabel}</span></div>
       </div>
-      {changesCLI && <div className="mb-3.5 rounded-md border border-border">
+      {changesCLI && <div className="mb-2.5 rounded-md border border-border">
         <label className={fieldClass}><span className="text-muted-foreground">CLI</span><select data-testid={TID.MODEL_SWITCH_CLI} name="model-switch-cli" aria-label="CLI" className={selectClass} value={pendingSwitch.option.id} onChange={event => {
           const option = cliGroups.find(group => group.option.id === event.target.value)?.option
           if (option) stageDestination(option)
@@ -1116,14 +1118,18 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
           </button>}
         </div>}
       </div>}
-      <p className="mb-4 text-xs leading-relaxed text-muted-foreground">{changesCLI
+      <p className="mb-3 text-xs leading-relaxed text-muted-foreground">{changesCLI
         ? `${pendingCLI} starts with recent messages and access to the full saved conversation. It can search older history when needed—not load it all upfront.`
         : `${contextTokens > 0 ? `This chat has ${formatTokens(contextTokens)} tokens. ` : ''}Continue with the current context, or summarize it first to make it smaller.`}</p>
-      <button type="button" data-testid={TID.MODEL_SWITCH_CONFIRM} disabled={confirmDisabled} data-disabled={confirmDisabled ? 'true' : undefined} ref={confirmSwitchRef} className={`${switchActionClass} mb-2 border-foreground/80 bg-foreground text-background hover:opacity-90`}
-        onClick={() => void finishSwitch(!changesCLI)}>{changesCLI ? `Switch to ${pendingCLI}` : 'Summarize & switch'}</button>
-      {!changesCLI && <button type="button" className={`${switchActionClass} border-border hover:bg-muted`} onClick={() => void finishSwitch(false)}>Keep full history & switch</button>}
-      <p className="mt-2 text-[11px] text-muted-foreground">{changesCLI ? 'Your chat stays here. No automatic summary.' : 'A summary keeps the key context, not every detail.'}{busy ? ' It happens when the current reply finishes.' : ''}</p>
-      <button type="button" data-testid={TID.MODEL_SWITCH_CANCEL} className="ml-auto mt-3 block w-fit cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPendingSwitch(null)}>Cancel</button>
+      <div className="sticky bottom-0 -mx-2.5 -mb-2.5 border-t border-border bg-popover px-2.5 pb-2.5 pt-2.5">
+        <button type="button" data-testid={TID.MODEL_SWITCH_CONFIRM} disabled={confirmDisabled} data-disabled={confirmDisabled ? 'true' : undefined} ref={confirmSwitchRef} className={`${switchActionClass} mb-1.5 border-foreground/80 bg-foreground text-background hover:opacity-90`}
+          onClick={() => void finishSwitch(!changesCLI)}>{changesCLI ? `Switch to ${pendingCLI}` : 'Summarize & switch'}</button>
+        {!changesCLI && <button type="button" className={`${switchActionClass} border-border hover:bg-muted`} onClick={() => void finishSwitch(false)}>Keep full history & switch</button>}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <p className="min-w-0 text-[11px] text-muted-foreground">{changesCLI ? 'Your chat stays here. No automatic summary.' : 'A summary keeps the key context, not every detail.'}{busy ? ' Happens after this reply.' : ''}</p>
+          <button type="button" data-testid={TID.MODEL_SWITCH_CANCEL} className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPendingSwitch(null)}>Cancel</button>
+        </div>
+      </div>
     </div> : <div className="min-w-0">
     {sourceText && <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
       {sshMachine?.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sshMachine.accent_color }} aria-hidden="true" />}
@@ -1235,7 +1241,7 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
       <ClaudeAILinkMenuItems sessionId={sessionId} accountId={currentAccountId} separator={separator} />
     )}
     {separator}
-    {actions && <ComposerActionItems {...actions} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}
+    {actions && <ComposerActionItems {...actions} commands={undefined} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}
     {!sessionId && <Menu.Item className={rowClass} onSelect={openUsage}><BarChart3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Usage history</Menu.Item>}
     {sshMachine
       ? <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
