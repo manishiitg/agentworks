@@ -477,6 +477,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
       placeLabel: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? tab.metadata.agentProfileOnlineProject.machineName : chat?.machine_name,
       space: tab.metadata?.agentProfileOnlineProject?.space,
       ownerId: mine ? undefined : tabOwnerId(tab), owner: mine ? undefined : personName(tabOwnerId(tab)),
+      coOwnerRead: !mine && (chat?.co_owner_read === true || tab.metadata?.agentProfileCoOwnerRead === true) || undefined,
       // A teammate's agent with a private chat can be asked, not added to your groups (owner, 28 Nov).
       messageOnly: !mine
         && !isOnlineProjectBuilderRead({
@@ -487,6 +488,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
           place: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' || chat?.machine_name ? 'ssh' : tab.metadata?.agentProfileOnlineProject?.kind === 'mac' ? 'laptop' : tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
           chatLocation: tab.metadata?.agentProfileChatLocation,
           onlineProject: tab.metadata?.agentProfileOnlineProject,
+          rowCoOwnerRead: chat?.co_owner_read === true || tab.metadata?.agentProfileCoOwnerRead === true,
         })
         && !!teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_private_line || undefined,
       // Hiding only affects the sidebar, never the tab, keyboard order or agent's work.
@@ -559,10 +561,11 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, restoringT
     ownerId: chat.can_write === false ? (chat.tab_owner_id || undefined) : undefined,
     owner: chat.can_write === false ? ownerShortName(chat.tab_owner_name || '') || 'Teammate' : undefined,
     place: chat.machine_name || chat.online_project?.kind === 'ssh' ? 'ssh' : chat.online_project?.kind === 'mac' ? 'laptop' : chat.online_project ? 'server' : chat.chat_location === 'mac' ? 'mac' : undefined,
+    coOwnerRead: chat.can_write === false && chat.co_owner_read === true ? true : undefined,
     forkedFrom: chat.forked_from, continuedFromMac: chat.continued_from_mac, continuedOnline: chat.continued_online, teamShare: chat.can_write === true ? teamShareFor(chat.conversation_key, !!chat.is_default_agent) : undefined, key: chat.conversation_key, name: workSideChatDisplayName(chat.name), purpose: chat.purpose, examples: chat.examples,
     sidebarHidden: chat.can_write !== false && chat.pinned === false, sidebarOrder: sidebarOrder.get(chat.conversation_key),
     open: () => (onReopen ? onReopen(chat) : onOpen(chat.name)).catch(cause => { useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open this agent.', 'error') }) }))
-  const crewKey = JSON.stringify([placeProject, projectName, sideChatsHere, opening, canImportChat, canDiscoverSkills, ownedListed.map(chat => chat.conversation_key), closedAgents.map(agent => [agent.key, agent.ownerId, agent.owner, agent.place, agent.continuedFromMac, agent.continuedOnline, agent.name, agent.purpose, agent.teamShare, agent.sidebarHidden, agent.sidebarOrder]), crewAgents.map(agent => [agent.tabId, agent.key, agent.source, agent.continuedFromMac, agent.continuedOnline, agent.forkedFrom, agent.worker, agent.lastMessageAt, agent.teamShare, agent.place, agent.placeLabel, agent.shortcut, agent.name, agent.ownerId, agent.owner, agent.sidebarHidden, agent.sidebarOrder, Boolean(agent.actions?.setSidebarHidden), agent.info?.onRemove ? 1 : 0, agent.actions?.rename ? 1 : 0, agent.asking, agent.activity, agent.info?.purpose, agent.info?.examples, agent.info?.sharedWith, agent.info?.teamShare, agent.info?.lastAsked?.when, agent.info?.setup, agent.info?.presence, agent.info?.onAutomations ? 1 : 0])])
+  const crewKey = JSON.stringify([placeProject, projectName, sideChatsHere, opening, canImportChat, canDiscoverSkills, ownedListed.map(chat => chat.conversation_key), closedAgents.map(agent => [agent.key, agent.ownerId, agent.owner, agent.place, agent.coOwnerRead, agent.continuedFromMac, agent.continuedOnline, agent.name, agent.purpose, agent.teamShare, agent.sidebarHidden, agent.sidebarOrder]), crewAgents.map(agent => [agent.tabId, agent.key, agent.source, agent.continuedFromMac, agent.continuedOnline, agent.forkedFrom, agent.worker, agent.lastMessageAt, agent.teamShare, agent.place, agent.placeLabel, agent.shortcut, agent.name, agent.ownerId, agent.owner, agent.coOwnerRead, agent.sidebarHidden, agent.sidebarOrder, Boolean(agent.actions?.setSidebarHidden), agent.info?.onRemove ? 1 : 0, agent.actions?.rename ? 1 : 0, agent.asking, agent.activity, agent.info?.purpose, agent.info?.examples, agent.info?.sharedWith, agent.info?.teamShare, agent.info?.lastAsked?.when, agent.info?.setup, agent.info?.presence, agent.info?.onAutomations ? 1 : 0])])
   useEffect(() => {
     if (!placeProject) return
     // Don't overwrite the sidebar's already-loaded renamed agent row with a placeholder 'Agent' while listed is still loading.

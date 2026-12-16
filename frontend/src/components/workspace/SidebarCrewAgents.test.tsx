@@ -1069,32 +1069,17 @@ it('shows Pick for live pairs only and keeps ask-only agents out of paired chats
  }
 })
 
-// #8491: in a shared online project, owners and co-owners see each other's unpaired/unregistered direct project chats
-// view-only with an owner label in both active and inactive left menus, while paired rows stay once and non-builder/Mac/remote rows stay hidden.
-it('shows unpaired online project builder chats view-only in active and inactive left menus without duplicating pairs (#8491)', async () => {
+// #8491: in a shared online project (both team.on false and team.on true), owners and co-owners see each other's unpaired/unregistered
+// direct project chats view-only with an owner label in both active and inactive left menus, while paired rows stay once and non-builder/Mac/remote rows stay hidden.
+it('shows unpaired online project builder chats view-only in active and inactive left menus for both team.on true and false without duplicating pairs (#8491)', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  const builderRows = [
-  { tabId: 'b-unreg', key: 'crew:chat:bob-unreg', name: 'Release plan', isDefault: false, ownerId: 'bob', owner: 'Bob' },
-  { tabId: 'b-paired', key: 'crew:chat:bob-paired', name: 'Live pair', isDefault: false, ownerId: 'bob', owner: 'Bob' },
+  { tabId: 'b-unreg', key: 'crew:chat:bob-unreg', name: 'Release plan', isDefault: false, ownerId: 'bob', owner: 'Bob', coOwnerRead: true },
+  { tabId: 'b-paired', key: 'crew:chat:bob-paired', name: 'Live pair', isDefault: false, ownerId: 'bob', owner: 'Bob', coOwnerRead: true },
   { tabId: 'm-chat', key: 'crew:chat:dan-member', name: 'Member chat', isDefault: false, ownerId: 'dan', owner: 'Dan' },
   { tabId: 'mac-chat', key: 'crew:chat:bob-mac', name: 'Mac chat', isDefault: false, ownerId: 'bob', owner: 'Bob', place: 'mac' as const },
   { tabId: 'team-link', key: 'crew:team:other:chat:x', name: 'Remote linked', isDefault: false, ownerId: 'bob', owner: 'Bob' },
  ]
- f.team = {
-  view: {
-   panel_kind: 'online_team',
-   team: { on: false },
-   people: [
-    { user_id: 'sidebar-owner', name: 'Alice', note: 'owner', you: true },
-    { user_id: 'bob', name: 'Bob', note: 'co-owner', you: false },
-    { user_id: 'dan', name: 'Dan', note: 'Team', you: false },
-   ],
-   agents: [
-    { id: 'a-pair', key: 'a-pair', watch_key: 'crew:chat:bob-paired', name: 'Live pair', owner_id: 'bob', owner_name: 'Bob', chat_invited: true, can_pair_write: true },
-   ],
-   reachable: [{ agent_id: 'a-pair', online: true }],
-  },
- }
  f.teamAgentsByKey = {
   'crew:chat:bob-paired': { id: 'a-pair', can_pair_write: true, chat_invited: true },
  }
@@ -1114,12 +1099,31 @@ it('shows unpaired online project builder chats view-only in active and inactive
   expect(host.textContent).not.toContain('Remote linked')
  }
  try {
-  // Active left menu
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
-  assertMenu()
-  // Inactive (loaded) left menu
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected={false} loaded={{ local: false, connectionId: 'srv-1', closed: [], agents: builderRows }} />))
-  assertMenu()
+  for (const teamOn of [false, true]) {
+   f.team = {
+    view: {
+     panel_kind: 'online_team',
+     co_owner_read_ids: ['bob'],
+     team: { on: teamOn },
+     people: [
+      { user_id: 'sidebar-owner', name: 'Alice', note: 'owner', you: true },
+      // Team-on leaves co-owner note blank on the server; co_owner_read_ids must drive visibility.
+      { user_id: 'bob', name: 'Bob', note: teamOn ? '' : 'co-owner', you: false },
+      { user_id: 'dan', name: 'Dan', note: teamOn ? '' : 'Team', you: false },
+     ],
+     agents: [
+      { id: 'a-pair', key: 'a-pair', watch_key: 'crew:chat:bob-paired', name: 'Live pair', owner_id: 'bob', owner_name: 'Bob', chat_invited: true, can_pair_write: true },
+     ],
+     reachable: [{ agent_id: 'a-pair', online: true }],
+    },
+   }
+   // Active left menu
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
+   assertMenu()
+   // Inactive (loaded) left menu
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected={false} loaded={{ local: false, connectionId: 'srv-1', closed: [], agents: builderRows }} />))
+   assertMenu()
+  }
  } finally {
   f.extra = []
   f.team = {}

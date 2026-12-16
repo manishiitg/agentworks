@@ -299,17 +299,17 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     return 'view'
   }
-  const isBuilderReadRow = (key?: string, ownerId?: string, place?: string) =>
-    isOnlineProjectBuilderRead({ view: team, projectId, key, ownerId, place })
+  const isBuilderReadRow = (key?: string, ownerId?: string, place?: string, rowCoOwnerRead?: boolean) =>
+    isOnlineProjectBuilderRead({ view: team, projectId, key, ownerId, place, rowCoOwnerRead })
   // Your own agents show their one shared icon from the server's audience (#8197), not a separate pairing mark.
   // In a shared online project, another builder's direct project chat is readable view-only without Pair (#8491).
   const pairJoinFor = (agent: CrewAgentRow): 'live' | 'joined' | 'offline' | 'view' | undefined => {
     if (!agent.ownerId) return undefined
     const key = teammateKeys[agent.tabId] || agent.key
-    return pairJoinForKey(key) ?? (isBuilderReadRow(key, agent.ownerId, agent.place) ? 'view' : undefined)
+    return pairJoinForKey(key) ?? (isBuilderReadRow(key, agent.ownerId, agent.place, agent.coOwnerRead) ? 'view' : undefined)
   }
   const pairJoinForClosed = (agent: CrewClosedAgent): 'live' | 'joined' | 'offline' | 'view' | undefined =>
-    pairJoinForKey(agent.key) ?? (isBuilderReadRow(agent.key, agent.ownerId, agent.place) ? 'view' : undefined)
+    pairJoinForKey(agent.key) ?? (isBuilderReadRow(agent.key, agent.ownerId, agent.place, agent.coOwnerRead) ? 'view' : undefined)
   // Explicitly shared teammate chats (Pair and View, #6037 / #7540) and online project builder chats (#8491) live
   // directly in the normal reorderable left menu so people can open, drag, reorder, or place them into any group (#6007).
   const existingSharedKeys = new Set<string>([
@@ -342,7 +342,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       }
     })
   const closedBuilderRows: CrewAgentRow[] = theirClosed
-    .filter(agent => !groups[agent.key] && !existingSharedKeys.has(agent.key) && !pairJoinForKey(agent.key) && isBuilderReadRow(agent.key, agent.ownerId, agent.place))
+    .filter(agent => !groups[agent.key] && !existingSharedKeys.has(agent.key) && !pairJoinForKey(agent.key) && isBuilderReadRow(agent.key, agent.ownerId, agent.place, agent.coOwnerRead))
     .map(agent => ({
       tabId: `builder-closed:${agent.key}`,
       key: agent.key,
@@ -351,6 +351,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       ownerId: agent.ownerId,
       owner: agent.owner,
       place: agent.place,
+      coOwnerRead: agent.coOwnerRead,
       onOpen: () => { void agent.open(); closeDrawer(); onClosedOpened?.() },
     }))
   const pairedTeammates = [...teammates.filter(agent => Boolean(pairJoinFor(agent))), ...invitedSharedRows, ...closedBuilderRows].map((agent): CrewAgentRow => {

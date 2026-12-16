@@ -30,8 +30,9 @@ type crewTeamTabAgent = apicontract.TeamTabAgent
 type crewTeamTabSync = apicontract.TeamTabSync
 
 type crewTeamTabReply struct {
-	PanelKind string               `json:"panel_kind,omitempty"`
-	Reachable []crewTeamPanelReach `json:"reachable"`
+	PanelKind      string               `json:"panel_kind,omitempty"`
+	CoOwnerReadIDs []string             `json:"co_owner_read_ids,omitempty"`
+	Reachable      []crewTeamPanelReach `json:"reachable"`
 	// OnlineProjects are the server projects with this Team in their Users (#4087), for the panel's Team section; their
 	// agents are the Reachable rows whose person_id is the project's ID.
 	OnlineProjects []crewTeamTabOnlineProject `json:"online_projects,omitempty"`
@@ -310,6 +311,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	if out.PanelKind != "" {
 		logOnChange("panel_kind|"+t.ProjectID, "[CREW_TEAM] event=panel_kind project=%s kind=%s", t.ProjectID, out.PanelKind)
 	}
+	out.CoOwnerReadIDs = crewCoOwnerReadPeerIDs(t.ProjectID, viewer)
 	if out.CanLeave {
 		out.LeaveConfirm = crewTeamLeaveConfirm(t)
 	}

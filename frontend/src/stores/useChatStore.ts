@@ -457,6 +457,7 @@ export interface ChatTab {
     agentProfileTabOwnerID?: string
     agentProfileTabOwnerName?: string
     agentProfileTabCanWrite?: boolean
+    agentProfileCoOwnerRead?: boolean
     agentProfileIsDefaultAgent?: boolean
     // Where the person put this side tab in the strip, as the server saved it (1 is first; 0/absent = not placed).
     agentProfileTabPosition?: number

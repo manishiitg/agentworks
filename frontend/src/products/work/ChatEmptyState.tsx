@@ -38,6 +38,7 @@ export function useChatShareLines(tabId?: string | null) {
     place: agent?.place,
     chatLocation: tab?.metadata?.agentProfileChatLocation,
     onlineProject: tab?.metadata?.agentProfileOnlineProject,
+    rowCoOwnerRead: tab?.metadata?.agentProfileCoOwnerRead === true,
   })
   // A chat its owner is pairing with you, or a fellow builder's online project chat (#8491), shows in full.
   if (watching && !team.error && (agent?.chat_invited || agent?.can_pair_write || builderRead)) return { private: '' }

@@ -216,6 +216,9 @@
         "chat_location": {
           "$ref": "#/$defs/SidebarChatLocation"
         },
+        "co_owner_read": {
+          "type": "boolean"
+        },
         "connection_id": {
           "type": "string"
         },

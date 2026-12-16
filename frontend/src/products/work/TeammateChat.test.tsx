@@ -276,9 +276,9 @@ it('shows clickable Next steps card in live paired chats without Dismiss or Turn
  resetDismissedNextStepsForTest()
 })
 
-// #8491: an unregistered or unpaired co-owner chat in a shared online project opens view-only with owner label and no typing,
-// and immediately locks when builder roles are revoked.
-it('renders an unregistered online project co-owner chat view-only with owner label and no typing, and locks on role revocation (#8491)', async () => {
+// #8491: an unregistered or unpaired co-owner chat in a shared online project (both team.on false and team.on true)
+// opens view-only with owner label and no typing, and immediately locks when co_owner_read_ids drops the role.
+it('renders an unregistered online project co-owner chat view-only for both team.on true and false, and locks on role revocation (#8491)', async () => {
  f.tabs.watch = {
   name: 'Release plan',
   sessionId: 'sess-bob',
@@ -286,45 +286,50 @@ it('renders an unregistered online project co-owner chat view-only with owner la
    agentProfileId: 'work',
    agentProfileProjectId: 'crew',
    agentProfileTabCanWrite: false,
+   agentProfileCoOwnerRead: true,
    agentProfileTabOwnerID: 'bob',
    agentProfileTabOwnerName: 'Bob Smith',
    agentProfileConversationKey: 'crew:chat:bob-unreg',
-  },
- }
- f.team = {
-  target: { project: 'crew' },
-  view: {
-   panel_kind: 'online_team',
-   team: { on: false },
-   people: [
-    { user_id: 'viewer', name: 'Alice', note: 'owner', you: true },
-    { user_id: 'bob', name: 'Bob', note: 'co-owner', you: false },
-   ],
-   agents: [],
-   reachable: [],
   },
  }
  function Probe() {
   const lines = useChatShareLines('watch')
   return <><span data-testid="private">{lines.private || 'visible'}</span><TeammateChatIdentity tabId="watch" /><TeamAgentAsk tabId="watch" /></>
  }
- await act(async () => root.render(<Probe />))
- expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
- const header = host.querySelector('[data-agent-header]')!
- expect(header.textContent).toContain('Release plan')
- expect(header.textContent).toContain('Bob')
- expect(header.textContent).toContain('the server')
- expect(header.querySelector('[data-mode="view"]')?.textContent).toContain('View only')
- const strip = host.querySelector('[data-testid="teammate-mode-strip"][data-mode="view"]')!
- expect(strip.textContent).toContain('Bob')
- expect(host.querySelector('textarea')).toBeNull()
- expect(host.querySelector('[data-testid="team-ask-input"]')).toBeNull()
+ for (const teamOn of [false, true]) {
+  f.team = {
+   target: { project: 'crew' },
+   view: {
+    panel_kind: 'online_team',
+    co_owner_read_ids: ['bob'],
+    team: { on: teamOn },
+    people: [
+     { user_id: 'viewer', name: 'Alice', note: 'owner', you: true },
+     { user_id: 'bob', name: 'Bob', note: teamOn ? '' : 'co-owner', you: false },
+    ],
+    agents: [],
+    reachable: [],
+   },
+  }
+  await act(async () => root.render(<Probe />))
+  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+  const header = host.querySelector('[data-agent-header]')!
+  expect(header.textContent).toContain('Release plan')
+  expect(header.textContent).toContain('Bob')
+  expect(header.textContent).toContain('the server')
+  expect(header.querySelector('[data-mode="view"]')?.textContent).toContain('View only')
+  const strip = host.querySelector('[data-testid="teammate-mode-strip"][data-mode="view"]')!
+  expect(strip.textContent).toContain('Bob')
+  expect(host.querySelector('textarea')).toBeNull()
+  expect(host.querySelector('[data-testid="team-ask-input"]')).toBeNull()
+ }
 
- // Revoking co-owner role to regular Member locks read access immediately.
+ // Revoking co-owner role removes bob from co_owner_read_ids and locks read access immediately (even with stale tab metadata).
  f.team = {
   ...f.team,
   view: {
    ...f.team.view,
+   co_owner_read_ids: [],
    people: [
     { user_id: 'viewer', name: 'Alice', note: 'owner', you: true },
     { user_id: 'bob', name: 'Bob', note: 'Team', you: false },

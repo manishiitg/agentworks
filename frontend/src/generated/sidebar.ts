@@ -36,6 +36,7 @@ export interface SidebarAgent {
   agent_id?: string;
   can_write: boolean;
   chat_location?: SidebarChatLocation;
+  co_owner_read?: boolean;
   connection_id?: string;
   continued_from_mac?: string;
   continued_online?: string;

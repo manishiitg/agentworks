@@ -807,6 +807,7 @@ export interface TeamTabView {
   can_leave: boolean;
   can_remove_folder: boolean;
   can_switch: boolean;
+  co_owner_read_ids?: string[];
   help: TeamHelpLine[];
   help_ask?: string;
   intro: string;

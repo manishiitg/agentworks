@@ -204,6 +204,8 @@ type SidebarAgent struct {
 	TabOwnerID      string               `json:"tab_owner_id,omitempty"`
 	TabOwnerName    string               `json:"tab_owner_name,omitempty"`
 	CanWrite        bool                 `json:"can_write"`
+	// CoOwnerRead marks another online project builder's direct chat readable view-only without Pair (#8491).
+	CoOwnerRead     bool                 `json:"co_owner_read,omitempty"`
 	ConversationKey string               `json:"conversation_key"`
 	ConversationID  string               `json:"conversation_id,omitempty"`
 	SessionID       string               `json:"session_id"`
