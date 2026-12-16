@@ -57,7 +57,17 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 	if w := call("owner", "PUT", base, `{"name":"Example","on":true,"people":[{"user_id":"newbie"},{"user_id":"late"}],"folder":{"folders":[{"path":"team"}]}}`); w.Code != 200 {
 		t.Fatalf("owner config: %d %s", w.Code, w.Body.String())
 	}
-	if err := writeMacSharedAgents("team-test", []macSharedAgent{{Tab: "team01", Name: "Guide", Purpose: "Project questions", Audience: "team"}}); err != nil {
+	// One agent the whole Team can ask (Share), plus one only its owner uses: only the first may be introduced.
+	team := mustReadCrewTeam(t, "team-test")
+	team.Agents = crewTeamAgentFixtures("team-test", map[string]map[string]bool{"owner": {"guide": false, "notes": false}})
+	for id, a := range team.Agents {
+		a.Name, a.Purpose, a.Shared = "Notes", "Personal notes", false
+		if a.Tab == "guide" {
+			a.Name, a.Purpose, a.Shared = "Guide", "Project questions", true
+		}
+		team.Agents[id] = a
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
 
