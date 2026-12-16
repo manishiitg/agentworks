@@ -26,6 +26,7 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	newOwnerVaultFake(t) // setup_get checks requirement metadata, never a real Vault service.
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]},{"id":"other","products":["work"]},{"id":"invited","products":["work"]},{"id":"outsider","products":["work"]},{"id":"team-team","products":["work"]}]}`)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}, {UserID: "invited", Invited: true}}, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"one": true}, "other": {"two": true}})}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
@@ -222,6 +223,7 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 		}
 	}
 	// Real admission is re-evaluated after removal, not a stored setup grant.
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	team.People = nil
 	if err = writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
@@ -234,6 +236,7 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	if rec = request(member, progress); rec.Code != 403 {
 		t.Fatal("removed member retained checklist access", rec.Body.String())
 	}
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team.People = []crewTeamPerson{{UserID: "other"}}
 	team.On = false
 	if err = writeCrewTeamAgentFixture(team); err != nil {
@@ -443,6 +446,7 @@ func TestCrewChecklistSkipClearsToDoWithoutCompletingAndSurvivesEdit(t *testing.
 	f, _ := newExternalCrewCommandFixture(t)
 	newOwnerVaultFake(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]},{"id":"other","products":["work"]},{"id":"team-team","products":["work"]}]}`)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"one": true}, "other": {"two": true}})}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)

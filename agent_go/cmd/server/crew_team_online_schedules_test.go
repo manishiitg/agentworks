@@ -145,6 +145,7 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write online project record: %v", err)
 	}
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "teammate")
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: "team",
 		OwnerID:   "owner",

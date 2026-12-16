@@ -275,9 +275,9 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		projGamma = "proj-all-gamma"
 	)
 	for _, rec := range []projectOwnerRecord{
-		{Product: "work", Folder: projAlpha, OwnerID: "u-manager", ProjectID: projAlpha},
-		{Product: "work", Folder: projBeta, OwnerID: "u-manager", ProjectID: projBeta},
-		{Product: "work", Folder: projGamma, OwnerID: "u-outsider", ProjectID: projGamma},
+		{Product: "work", Folder: projAlpha, OwnerID: "u-manager", ProjectID: projAlpha, Users: []string{"u-asha", "u-ravi"}},
+		{Product: "work", Folder: projBeta, OwnerID: "u-manager", ProjectID: projBeta, Users: []string{"u-asha"}},
+		{Product: "work", Folder: projGamma, OwnerID: "u-outsider", ProjectID: projGamma, Users: []string{"u-ravi"}},
 	} {
 		if err := defaultProjectOwners().Register(rec); err != nil {
 			t.Fatal(err)
