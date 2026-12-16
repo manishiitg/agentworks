@@ -13,6 +13,11 @@ export const isSidebarMenuListed = (project: Pick<DesktopProject, 'role' | 'owne
     ? project.role !== 'none' && project.role !== 'reader'
     : !(project.owned_by_caller === false && project.mode === 'run')
 
+// A co-owner builds too. Use the server's ownership bit on local rows
+// without a role, and never treat a missing role and bit as ownership.
+export const ownsSidebarProject = (project: Pick<DesktopProject, 'role' | 'owned_by_caller'>): boolean =>
+  project.role ? project.role === 'owner' && project.owned_by_caller !== false : project.owned_by_caller === true
+
 export function isOpenSidebarProject(
   project: Pick<MenuProject, 'id' | 'kind' | 'selected'> & { connection: { id: string } },
   activeConnectionId: string,

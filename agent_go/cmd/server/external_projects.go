@@ -132,7 +132,7 @@ func (api *StreamingAPI) externalCrewProjectCall(w http.ResponseWriter, r *http.
 		externalJSON(w, map[string]any{"crew_id": crewID, "owner": summary["owner"], "my_access": map[bool]string{true: "owner", false: "member"}[crew.OwnedByCaller]})
 		return
 	}
-	if !crew.OwnedByCaller {
+	if !crew.OwnedByCaller || (action == "delete" && !crew.isMainOwner(claims.UserID)) {
 		externalError(w, 403, "forbidden", "Only the project's owner can "+action+" it.")
 		return
 	}

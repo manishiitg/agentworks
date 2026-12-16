@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { registerRemoteProject, remoteRequestConnection, setServerProjectList, setWindowProjectList, unregisterRemoteProject } from '../../utils/remoteSessions'
-import { collectSidebarMenuProjects, isOpenSidebarProject } from './sidebarMenuProjects'
+import { collectSidebarMenuProjects, isOpenSidebarProject, ownsSidebarProject } from './sidebarMenuProjects'
 
 it('scopes a linked machine copy to its own connection, preserving same-name peers and Projects browsing', () => {
   const project = { id: 'shared', kind: 'crew' as const, name: 'Notes' }
@@ -56,4 +56,13 @@ it('offers only routable same-name projects in the menu, Projects and switcher w
     setServerProjectList('online', [])
     setWindowProjectList([])
   }
+})
+
+it('shows project removal only to the owner, not other builders or unresolved rows', () => {
+  expect(ownsSidebarProject({ role: 'owner', owned_by_caller: true })).toBe(true)
+  expect(ownsSidebarProject({ owned_by_caller: true })).toBe(true)
+  expect(ownsSidebarProject({ role: 'co_owner', owned_by_caller: true })).toBe(false)
+  expect(ownsSidebarProject({ role: 'user' })).toBe(false)
+  expect(ownsSidebarProject({ role: 'owner', owned_by_caller: false })).toBe(false)
+  expect(ownsSidebarProject({})).toBe(false)
 })

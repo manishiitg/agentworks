@@ -2375,10 +2375,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const changeSelectedSkills = useCallback((skills: string[]) => updateSelections(workspaceProjectId!, { selectedSkills: skills }), [workspaceProjectId, updateSelections])
   const changeSelectedGlobalSecrets = useCallback((secrets: string[]) => updateSelections(workspaceProjectId!, { selectedGlobalSecrets: secrets }), [workspaceProjectId, updateSelections])
   const changeProjectIdentity = useCallback((patch: ProductIdentityPatch) => updateIdentity(workspaceProjectId!, patch), [workspaceProjectId, updateIdentity])
-  const requestDeleteProject = useCallback(() => {
-    setDeleteError(null)
-    setDeleteCandidate(selected ?? null)
-  }, [selected])
 
   useEffect(() => {
     useModeStore.getState().setModeCategory('multi-agent')
@@ -3020,7 +3016,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         onSelectedSkillsChange={changeSelectedSkills}
                         onSelectedGlobalSecretsChange={changeSelectedGlobalSecrets}
                         onUpdateIdentity={changeProjectIdentity}
-                        onDeleteRequest={requestDeleteProject}
+                        onDeleteRequest={panelProject.id === selected.id && !panelProject.shared && !selected.shared ? openProjectDeleteDialog : undefined}
                       /></>
                   ) : (
                     <div className="grid h-full place-items-center text-sm text-muted-foreground">Opening workspace…</div>

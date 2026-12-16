@@ -38,7 +38,7 @@ func crewSyncStatePaths(id string) ([]string, error) {
 	return paths, nil
 }
 
-// Called only after the existing owner/co-owner Crew-delete admission.
+// Called only after the project owner has been authorized to delete the project.
 func removeCrewSyncState(id string) error {
 	paths, err := crewSyncStatePaths(id)
 	if err != nil {
