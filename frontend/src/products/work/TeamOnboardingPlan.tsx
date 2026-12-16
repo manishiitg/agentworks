@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, Eye, MessageCircle, Pencil, Sparkles, SquarePen } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { START_PROJECT_CHAT_EVENT } from './startProjectChat'
 import { openTeammateAgent } from './openTeammateAgent'
 import { teamFailure, teamRequest, useTeamTab, type TeamTarget } from './teamApi'
 
@@ -34,12 +35,11 @@ function usePlan(target: TeamTarget | undefined) {
   return [state, (view: OnboardingPlanView) => setState({ view })] as const
 }
 
-/** Start the first task in the person's own agent here. Nothing is sent when none of their chats is open. */
-export function startFirstTask(projectId: string, task: string): boolean {
-  const sent = sendToOpenChat(projectId, task)
-  console.info('[TEAM_ONBOARDING]', { event: 'first_task_start', project: projectId, sent })
-  if (!sent) useChatStore.getState().addToast('Open your own chat in this project, then try again. Nothing was sent.', 'info')
-  return sent
+/** Start the first task in a new chat of the person's own here (WorkSurface opens it, as New does), so it works with no
+ * chats yet. */
+export function startFirstTask(projectId: string, task: string) {
+  console.info('[TEAM_ONBOARDING]', { event: 'first_task_start', project: projectId })
+  window.dispatchEvent(new CustomEvent(START_PROJECT_CHAT_EVENT, { detail: { projectId, text: task } }))
 }
 
 /** The agents this person can work with: featured first. Access comes from the server's Team view for this person,

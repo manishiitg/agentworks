@@ -135,6 +135,7 @@ import { getActiveWorkspaceProfile, getWorkspaceScopedStorageKey, useWorkspaceCo
 import { EntityIdentityIcon } from '../../components/ui/EntityIdentityIcon'
 import DeleteProjectDialog, { type DeleteProjectInfo, type DeleteProjectPlaceKind } from './DeleteProjectDialog'
 import { ProjectAgentTabs } from '../../components/chat/ProjectAgentTabs'
+import { START_PROJECT_CHAT_EVENT } from './startProjectChat'
 
 const WORK_SPLIT_PREFERENCE_KEY = 'work_workspace_split_ratio'
 const WORK_VIEW_PREFERENCE_KEY = 'work_workspace_view'
@@ -1569,6 +1570,16 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const [projectRequest, setProjectRequest] = useState<ProjectStartRequest | null>(null)
   const requestFor = useCallback((kind: ProjectStartRequest['kind']) => { if (selected) setProjectRequest({ projectId: selected.id, kind }) }, [selected])
   const clearProjectRequest = useCallback(() => setProjectRequest(null), [])
+  // Team onboarding's first task (#8644): a new chat of the person's own in this project, with the task as its first
+  // message, even when they have no chats yet. The same start path as New.
+  useEffect(() => {
+    const start = (event: Event) => {
+      const { projectId, text } = (event as CustomEvent<{ projectId?: string; text?: string }>).detail || {}
+      if (projectId && text?.trim()) setProjectRequest({ projectId, kind: 'start', firstMessage: text, destination: getRawActiveWorkspaceId() })
+    }
+    window.addEventListener(START_PROJECT_CHAT_EVENT, start)
+    return () => window.removeEventListener(START_PROJECT_CHAT_EVENT, start)
+  }, [])
   // A failed location switch must not leave a draft armed for a later visit.
   useEffect(() => {
     if (!projectRequest?.firstMessage) return
