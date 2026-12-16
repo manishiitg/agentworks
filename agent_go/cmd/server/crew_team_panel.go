@@ -25,13 +25,19 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	panel := &apicontract.TeamPanelView{Menu: []apicontract.TeamPanelMenuItem{}}
 	today := 0
 	byPerson := make([]string, 0, len(out.People))
+	onlinePeople := []string{}
 	for _, p := range out.People {
 		byPerson = append(byPerson, fmt.Sprintf("%s:%d", p.UserID, counts[p.UserID]))
-		if p.You {
-			continue // the panel lists teammates only (owner, 22:53: "Hide myself from the list"); counts follow it
+		if p.You || p.Note == "invited" {
+			continue // the panel lists joined teammates only (owner, 22:53: "Hide myself from the list"); counts follow it
 		}
 		if p.Presence != nil && p.Presence.Online {
 			panel.Online++
+			src := "twin"
+			if live, liveSrc, _, _, _ := crewProjectPersonOnline(t.ProjectID, p.UserID); live && liveSrc != "" {
+				src = liveSrc
+			}
+			onlinePeople = append(onlinePeople, fmt.Sprintf("%s:%s", p.UserID, src))
 		}
 		if p.Today != "" {
 			today++
@@ -85,7 +91,7 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	for _, item := range panel.Menu {
 		keys = append(keys, item.Key)
 	}
-	logOnChange("team_panel|"+t.ProjectID+"|"+viewer, "[CREW_TEAM] event=team_panel project=%s viewer=%s kind=%s people=%d active_today=%d online=%d today_by_person=%s menu=%s onboarding=%d set_up_onboarding=%t steps=%d running=%d running_people=%s", t.ProjectID, viewer, out.PanelKind, len(out.People), today, panel.Online, strings.Join(byPerson, ","), strings.Join(keys, ","), panel.Onboarding, panel.SetUpOnboarding, steps, running, strings.Join(runningNames, ","))
+	logOnChange("team_panel|"+t.ProjectID+"|"+viewer, "[CREW_TEAM] event=team_panel project=%s viewer=%s kind=%s people=%d active_today=%d online=%d online_people=%s today_by_person=%s menu=%s onboarding=%d set_up_onboarding=%t steps=%d running=%d running_people=%s", t.ProjectID, viewer, out.PanelKind, len(out.People), today, panel.Online, strings.Join(onlinePeople, ","), strings.Join(byPerson, ","), strings.Join(keys, ","), panel.Onboarding, panel.SetUpOnboarding, steps, running, strings.Join(runningNames, ","))
 	return panel
 }
 
@@ -155,6 +161,16 @@ func crewTeamMarkRunning(out *crewTeamTabReply, people []crewTeamAgentsPerson) (
 				running[p.UserID] = true
 				break
 			}
+		}
+	}
+	for _, row := range out.Agents {
+		if row.Activity == "running" && row.OwnerID != "" {
+			running[row.OwnerID] = true
+		}
+	}
+	for _, row := range out.Reachable {
+		if row.Activity == "running" && row.PersonID != "" {
+			running[row.PersonID] = true
 		}
 	}
 	ids := []string{}

@@ -410,15 +410,20 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			CanRemove: removable && view.CanManage && id != viewer, You: id == viewer, Presence: crewTeamPersonPresence(t, p, viewer)})
 	}
 	person(t.OwnerID, "owner", false) // the owner is never removed
+	direct := map[string]crewTeamPerson{}
 	for _, p := range t.People {
+		direct[p.UserID] = p
+	}
+	for _, p := range t.peopleRows() {
+		raw, isDirect := direct[p.UserID]
 		note := ""
 		switch {
-		case t.waitsToJoin(p):
+		case isDirect && t.waitsToJoin(raw):
 			note = "invited"
 		case p.UserID == viewer:
 			note = "you" // they leave with Leave Team, not a remove button
 		}
-		person(p.UserID, note, true)
+		person(p.UserID, note, isDirect)
 	}
 	crewTeamFillDoing(t, viewer, out.People)
 	uses, usesNote := crewTeamUses(ctx, t)
@@ -647,9 +652,13 @@ func crewTeamPersonPresence(t crewTeam, p crewTeamAgentsPerson, viewer string) *
 	if p.UserID == "" || p.UserID == viewer {
 		return nil
 	}
-	// The green dot means this person's Mac is on now (owner, 18 Nov, replacing the 10 Nov dot for server people):
-	// a person whose agents work only on the server has no Mac to be on, so no dot, only the line.
+	// Offline server-only teammates keep no green dot (owner, 18 Nov: server availability alone is not online).
+	// A teammate actively present in this project's chat, connected on a desktop/Mac app, or active in the app/web
+	// is genuinely online even without own chats or a local relay copy (#8602).
 	if !crewTeamAgentOnMac(t, p.UserID) {
+		if online, _, liveLine, dKind, dName := crewProjectPersonOnline(t.ProjectID, p.UserID); online {
+			return &crewTeamTabPresence{Online: true, Line: p.Name + " · " + liveLine, Tone: "on", MachineKind: dKind, MachineName: dName}
+		}
 		return &crewTeamTabPresence{Line: p.Name + "'s agents work on the server · always available", Tone: "server"}
 	}
 	machineKind, machineName := p.MachineKind, p.MachineName
@@ -665,6 +674,9 @@ func crewTeamPersonPresence(t crewTeam, p crewTeamAgentsPerson, viewer string) *
 			line += " · AgentWorks " + p.AppVersion // which app each teammate runs (owner, 10 Nov)
 		}
 		return &crewTeamTabPresence{Online: true, Line: line, Tone: "on", MachineKind: machineKind, MachineName: machineName}
+	}
+	if online, _, liveLine, _, _ := crewProjectPersonOnline(t.ProjectID, p.UserID); online {
+		return &crewTeamTabPresence{Online: true, Line: p.Name + " · " + liveLine, Tone: "on", MachineKind: machineKind, MachineName: machineName}
 	}
 	for _, a := range p.Agents {
 		if a.Place == "server" || a.PlaceServer {

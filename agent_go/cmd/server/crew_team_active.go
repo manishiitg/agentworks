@@ -183,6 +183,89 @@ func teamActive(user string, macOn bool) (bool, string) {
 	return false, "Last seen " + roughAgo(time.Since(at))
 }
 
+// crewUserDesktopOnline reports whether user has a live desktop app connection to this server:
+// either a fresh Mac/desktop relay socket or an active local-device socket (desktop_this_mac).
+// It does not require the user to own chats or have a relayed copy of a specific project (#8602).
+func crewUserDesktopOnline(user string) (online bool, app, machineKind, machineName string) {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		return false, "", "", ""
+	}
+	crewMacSockets.Lock()
+	var best *crewMacSocket
+	var bestSeen time.Time
+	for _, sock := range crewMacSockets.byDevice {
+		if sock.owner != user {
+			continue
+		}
+		sock.mu.Lock()
+		seen := sock.lastSeen
+		sock.mu.Unlock()
+		if time.Since(seen) <= crewRelayDropAfter && seen.After(bestSeen) {
+			best, bestSeen = sock, seen
+		}
+	}
+	crewMacSockets.Unlock()
+	if best != nil {
+		return true, firstNonEmptyTrimmed(best.app, "Mac app"), best.kind, best.name
+	}
+	if api := runningServerAPI; api != nil {
+		api.localDevices.Range(func(_, value any) bool {
+			device, ok := value.(*localDeviceConnection)
+			if !ok || device == nil || device.owner != user {
+				return true
+			}
+			select {
+			case <-device.done:
+				return true
+			default:
+				online = true
+				app = "Desktop app"
+				return false
+			}
+		})
+	}
+	return online, app, machineKind, machineName
+}
+
+// crewProjectPersonOnline reports live presence for a member of project regardless of whether they
+// own chats or run a local Mac relay twin (#8602): active presence in a project chat room, a live
+// desktop app connection to this server, or an active web/app live-feed session.
+func crewProjectPersonOnline(project, user string) (online bool, source, line, machineKind, machineName string) {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		return false, "", "", "", ""
+	}
+	if crewChatPresence.userPresentInProject(project, user) {
+		if desktopOn, desktopApp, dKind, dName := crewUserDesktopOnline(user); desktopOn {
+			return true, "chat", "Active now in this project · " + desktopApp, dKind, dName
+		}
+		return true, "chat", "Active now in this project", "", ""
+	}
+	if desktopOn, desktopApp, dKind, dName := crewUserDesktopOnline(user); desktopOn {
+		return true, "mac", desktopApp + " connected", dKind, dName
+	}
+	if webOn, places, _ := webActive(user); webOn {
+		where := strings.Join(places, " and ")
+		if where != "" {
+			return true, "web", "Active now · " + where, "", ""
+		}
+		return true, "web", "Active now", "", ""
+	}
+	return false, "", "", "", ""
+}
+
+// teamActiveForProject computes the person's Active flag and label using both live server/desktop
+// signals and active presence in this project's chats (#8602).
+func teamActiveForProject(project, user string, macOn bool) (bool, string) {
+	desktopOn, _, _, _ := crewUserDesktopOnline(user)
+	active, label := teamActive(user, macOn || desktopOn)
+	if !active && crewChatPresence.userPresentInProject(project, user) {
+		return true, "Active now · in this project"
+	}
+	return active, label
+}
+
 func roughAgo(d time.Duration) string {
 	switch {
 	case d < time.Hour:

@@ -78,7 +78,8 @@ func crewChatPresenceRoomFor(project, agentID string) (string, string) {
 }
 
 func (h *crewChatPresenceHub) join(project, agentID string, person crewChatPresencePerson) (<-chan []crewChatPresencePerson, func()) {
-	key := crewChatPresenceKey(project, agentID)
+	roomProject, roomAgent := crewChatPresenceRoomFor(strings.TrimSpace(project), strings.TrimSpace(agentID))
+	key := roomProject + "\x00" + roomAgent
 	if strings.TrimSpace(project) == "" || strings.TrimSpace(agentID) == "" || strings.TrimSpace(person.UserID) == "" {
 		return nil, func() {}
 	}
@@ -91,10 +92,12 @@ func (h *crewChatPresenceHub) join(project, agentID string, person crewChatPrese
 	}
 	entry := room.entries[person.UserID]
 	changed := false
+	entered := false
 	if entry == nil {
 		entry = &crewChatPresenceEntry{person: person, count: 1}
 		room.entries[person.UserID] = entry
 		changed = true
+		entered = true
 	} else {
 		if entry.timer != nil {
 			entry.timer.Stop()
@@ -114,14 +117,18 @@ func (h *crewChatPresenceHub) join(project, agentID string, person crewChatPrese
 		h.pushSubLocked(room, sub)
 	}
 	h.mu.Unlock()
+	if entered {
+		publishCrewPanelChanged(roomProject)
+	}
 
 	var once sync.Once
 	leave := func() {
 		once.Do(func() {
+			exited := false
 			h.mu.Lock()
-			defer h.mu.Unlock()
 			room := h.rooms[key]
 			if room == nil {
+				h.mu.Unlock()
 				return
 			}
 			delete(room.subs, sub)
@@ -130,44 +137,74 @@ func (h *crewChatPresenceHub) join(project, agentID string, person crewChatPrese
 				if len(room.entries) == 0 && len(room.subs) == 0 {
 					delete(h.rooms, key)
 				}
+				h.mu.Unlock()
 				return
 			}
 			entry.count--
 			if entry.count > 0 {
+				h.mu.Unlock()
 				return
 			}
 			grace := h.leaveGrace
 			if grace <= 0 {
 				delete(room.entries, person.UserID)
+				exited = true
 				if len(room.entries) == 0 && len(room.subs) == 0 {
 					delete(h.rooms, key)
 				} else {
 					h.broadcastLocked(room)
 				}
+				h.mu.Unlock()
+				if exited {
+					publishCrewPanelChanged(roomProject)
+				}
 				return
 			}
 			userID := person.UserID
 			entry.timer = time.AfterFunc(grace, func() {
+				removed := false
 				h.mu.Lock()
-				defer h.mu.Unlock()
 				r := h.rooms[key]
-				if r == nil {
-					return
+				if r != nil {
+					if e := r.entries[userID]; e != nil && e.count == 0 {
+						delete(r.entries, userID)
+						removed = true
+						if len(r.entries) == 0 && len(r.subs) == 0 {
+							delete(h.rooms, key)
+						} else {
+							h.broadcastLocked(r)
+						}
+					}
 				}
-				e := r.entries[userID]
-				if e == nil || e.count > 0 {
-					return
+				h.mu.Unlock()
+				if removed {
+					publishCrewPanelChanged(roomProject)
 				}
-				delete(r.entries, userID)
-				if len(r.entries) == 0 && len(r.subs) == 0 {
-					delete(h.rooms, key)
-					return
-				}
-				h.broadcastLocked(r)
 			})
+			h.mu.Unlock()
 		})
 	}
 	return sub.ch, leave
+}
+
+func (h *crewChatPresenceHub) userPresentInProject(project, userID string) bool {
+	project = strings.TrimSpace(project)
+	userID = strings.TrimSpace(userID)
+	if project == "" || userID == "" {
+		return false
+	}
+	prefix := project + "\x00"
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for key, room := range h.rooms {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if room.entries[userID] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *crewChatPresenceHub) snapshotFor(project, agentID, excludeUserID string) []crewChatPresencePerson {
@@ -310,9 +347,19 @@ func (api *StreamingAPI) crewServerStreamPresence(r *http.Request, sessionID str
 			if a, ok := t.registeredAgent(owner, record.ConversationKey); ok && a.ID != "" {
 				return project, a.ID, crewPresencePersonFor(t, a, viewer), true
 			}
-		} else if !IsLocalMode() && crewLivesOnServer(project) && crewServerProjectBuilder(project, viewer) {
-			if st, sa, _, found := crewServerPairAgent(r.Context(), project, viewer, record.ConversationKey); found {
-				return project, sa.ID, crewPresencePersonFor(st, sa, viewer), true
+		} else if !IsLocalMode() && crewLivesOnServer(project) {
+			// On an online project with Team off, any paired participant (including a non-builder
+			// Team member or User without own chats) still joins the registered chat's presence room (#8602).
+			if err == nil {
+				if a, ok := t.registeredAgent(owner, record.ConversationKey); ok && a.ID != "" &&
+					(viewer == owner || (crewProjectPeopleHas(project, viewer) && (a.pairedWithWholeTeam() || t.chatInvite(a.ID, viewer, time.Now().UTC())))) {
+					return project, a.ID, crewPresencePersonFor(t, a, viewer), true
+				}
+			}
+			if crewServerProjectBuilder(project, viewer) {
+				if st, sa, _, found := crewServerPairAgent(r.Context(), project, viewer, record.ConversationKey); found {
+					return project, sa.ID, crewPresencePersonFor(st, sa, viewer), true
+				}
 			}
 		}
 		if err != nil || !t.On {

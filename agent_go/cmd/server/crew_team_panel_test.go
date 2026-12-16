@@ -1,9 +1,11 @@
 package server
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
@@ -51,5 +53,248 @@ func TestTeamPanelTodayLineIsNewestWorkFromThePastDay(t *testing.T) {
 	crewTeamFillToday(&out, nil, now)
 	if got := out.People[1]; got.Today != "" || got.TodayAt != "" {
 		t.Fatalf("work older than a day should read Quiet today, got %q", got.Today)
+	}
+}
+
+// #8602: an online project's Team panel must count joined teammates who are genuinely active
+// (in a paired chat, on a connected Mac/desktop app, or on an active app/web session) even when
+// they have no own chats in the project, while keeping offline server teammates, invited people,
+// the viewer themselves, and outsiders out of the online count.
+func TestOnlineProjectTeamPanelCountsMembersWithoutOwnChats(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"coowner","username":"coowner","role":"member","products":["work"]},
+		{"id":"member","username":"member","role":"member","products":["work"]},
+		{"id":"offline","username":"offline","role":"member","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"member","products":["work"]}
+	]}`)
+	if _, err := defaultProjectOwners().AddCoOwner(crewProfileID, "test-team", "coowner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser(crewProfileID, "test-team", "member"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser(crewProfileID, "test-team", "offline"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+
+	// Isolate global live-presence state for deterministic assertions.
+	prevAPI := runningServerAPI
+	runningServerAPI = f.api
+	t.Cleanup(func() { runningServerAPI = prevAPI })
+
+	crewChatPresence.mu.Lock()
+	origRooms := crewChatPresence.rooms
+	origGrace := crewChatPresence.leaveGrace
+	crewChatPresence.rooms = map[string]*crewChatPresenceRoom{}
+	crewChatPresence.leaveGrace = 0
+	crewChatPresence.mu.Unlock()
+	t.Cleanup(func() {
+		crewChatPresence.mu.Lock()
+		crewChatPresence.rooms = origRooms
+		crewChatPresence.leaveGrace = origGrace
+		crewChatPresence.mu.Unlock()
+	})
+
+	webSeen.Lock()
+	origAt, origOpen, origVia, origLast := webSeen.at, webSeen.open, webSeen.via, webSeen.last
+	origLoaded, origSaved, origSaving, origDirty := webSeen.loaded, webSeen.saved, webSeen.saving, webSeen.dirty
+	webSeen.at = map[string]time.Time{}
+	webSeen.open = map[string]int{}
+	webSeen.via = map[string]map[string]int{}
+	webSeen.last = map[string]string{}
+	webSeen.loaded = true
+	webSeen.saved = time.Now() // suppress background disk flush during test
+	webSeen.saving = false
+	webSeen.dirty = false
+	webSeen.Unlock()
+	t.Cleanup(func() {
+		webSeen.Lock()
+		webSeen.at, webSeen.open, webSeen.via, webSeen.last = origAt, origOpen, origVia, origLast
+		webSeen.loaded, webSeen.saved, webSeen.saving, webSeen.dirty = origLoaded, origSaved, origSaving, origDirty
+		webSeen.Unlock()
+	})
+
+	// Create only an owner chat (member and offline have zero own chats in this project).
+	ownerCtx := internalBotRequestContext(t.Context(), "owner")
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, owned, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, "team"+codeChatSideMarker+"lead")
+	if err != nil || !owned {
+		t.Fatalf("resolve owner chat binding: owned=%t err=%v", owned, err)
+	}
+	ownerChat, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.api.activeSessions = map[string]*ActiveSessionInfo{
+		ownerChat.SessionID: {SessionID: ownerChat.SessionID, UserID: "owner"},
+	}
+
+	ownerAgentID := crewTeamAgentIDPrefix + uuid.NewSHA1(uuid.NameSpaceOID, []byte("team/owner/lead")).String()
+	writeTeam := func(on bool) crewTeam {
+		t.Helper()
+		rec := crewTeam{
+			ProjectID:    "team",
+			Name:         "Example Online",
+			OwnerID:      "owner",
+			On:           on,
+			SharingModel: crewTeamSharingModel,
+			Folder:       crewTeamFolder{ID: "shared", Folders: []string{"team"}},
+			Agents: map[string]crewTeamRegisteredAgent{
+				ownerAgentID: {
+					ID: ownerAgentID, OwnerID: "owner", Tab: "lead", ChatKey: ownerChat.ConversationKey,
+					Name: "Lead", Purpose: "Project triage", Place: "server", InTeam: true,
+				},
+			},
+		}
+		if err := writeCrewTeamAgentFixture(rec); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := readCrewTeam("team")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+
+	readOwnerTab := func(rec crewTeam) crewTeamTabReply {
+		t.Helper()
+		return crewTeamTabFor(ownerCtx, rec, "owner")
+	}
+	findPerson := func(reply crewTeamTabReply, id string) *crewTeamTabPerson {
+		for i := range reply.People {
+			if reply.People[i].UserID == id {
+				return &reply.People[i]
+			}
+		}
+		return nil
+	}
+
+	// 1. Online project with Team off (the default online_team path): everyone offline -> 0 online, no fake green dots.
+	offTeam := writeTeam(false)
+	tab := readOwnerTab(offTeam)
+	if tab.PanelKind != "online_team" || tab.TeamPanel == nil {
+		t.Fatalf("expected online_team panel, got kind=%q panel=%+v", tab.PanelKind, tab.TeamPanel)
+	}
+	if len(tab.People) != 4 || findPerson(tab, "outsider") != nil {
+		t.Fatalf("expected 4 project people (no outsider), got %+v", tab.People)
+	}
+	if tab.TeamPanel.Online != 0 {
+		t.Fatalf("offline project online count = %d, want 0", tab.TeamPanel.Online)
+	}
+	if mp := findPerson(tab, "member"); mp == nil || mp.Presence == nil || mp.Presence.Online || mp.Presence.Tone != "server" {
+		t.Fatalf("offline server member presence = %+v, want online=false tone=server", mp)
+	}
+
+	// 2. Outsider and viewer themselves being online must not increment teammate online count.
+	outsiderSock := &crewMacSocket{owner: "outsider", device: "mac-out", app: "Mac app", kind: "mac", lastSeen: time.Now()}
+	ownerSock := &crewMacSocket{owner: "owner", device: "mac-owner", app: "Mac app", kind: "mac", lastSeen: time.Now()}
+	crewMacSockets.Lock()
+	crewMacSockets.byDevice["outsider/mac-out"] = outsiderSock
+	crewMacSockets.byDevice["owner/mac-owner"] = ownerSock
+	crewMacSockets.Unlock()
+	t.Cleanup(func() {
+		crewMacSockets.Lock()
+		delete(crewMacSockets.byDevice, "outsider/mac-out")
+		delete(crewMacSockets.byDevice, "owner/mac-owner")
+		crewMacSockets.Unlock()
+	})
+	noteWebOpen("outsider", "Mac app", 1)
+	noteWebOpen("owner", "Mac app", 1)
+	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 0 {
+		t.Fatalf("outsider/self online incremented count to %d, want 0", tab.TeamPanel.Online)
+	}
+
+	// 3. New online member without own chats actively viewing owner's paired chat via SSE stream presence.
+	outsiderReq := adminRequest(http.MethodGet, "/api/events/stream", "", &UserClaims{UserID: "outsider", Username: "outsider"}, nil)
+	if _, _, _, ok := f.api.crewServerStreamPresence(outsiderReq, ownerChat.SessionID); ok {
+		t.Fatal("outsider joined paired chat presence on online project")
+	}
+	memberReq := adminRequest(http.MethodGet, "/api/events/stream", "", &UserClaims{UserID: "member", Username: "member"}, nil)
+	pProj, pAgent, pPerson, ok := f.api.crewServerStreamPresence(memberReq, ownerChat.SessionID)
+	if !ok || pProj != "team" || pAgent != ownerAgentID || pPerson.UserID != "member" {
+		t.Fatalf("paired non-builder member stream presence failed: ok=%t proj=%q agent=%q person=%+v", ok, pProj, pAgent, pPerson)
+	}
+	_, leaveChat := crewChatPresence.join(pProj, pAgent, pPerson)
+	tab = readOwnerTab(offTeam)
+	if tab.TeamPanel.Online != 1 {
+		t.Fatalf("online count while member in paired chat = %d, want 1", tab.TeamPanel.Online)
+	}
+	if mp := findPerson(tab, "member"); mp == nil || !mp.Active || mp.Presence == nil || !mp.Presence.Online || mp.Presence.Tone != "on" {
+		t.Fatalf("member in paired chat presence = %+v, want active+online", mp)
+	}
+	if op := findPerson(tab, "offline"); op == nil || op.Presence == nil || op.Presence.Online {
+		t.Fatalf("offline member unexpectedly marked online: %+v", op)
+	}
+	leaveChat()
+	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 0 {
+		t.Fatalf("online count after leaving paired chat = %d, want 0", tab.TeamPanel.Online)
+	}
+
+	// 4. Member without own chats with connected Mac via local-device socket (desktop_this_mac).
+	dev := &localDeviceConnection{owner: "member", done: make(chan struct{})}
+	f.api.localDevices.Store("member/dev-mac-1", dev)
+	t.Cleanup(func() { f.api.localDevices.Delete("member/dev-mac-1") })
+	tab = readOwnerTab(offTeam)
+	if tab.TeamPanel.Online != 1 {
+		t.Fatalf("online count with connected local device = %d, want 1", tab.TeamPanel.Online)
+	}
+	if mp := findPerson(tab, "member"); mp == nil || !mp.Active || mp.Presence == nil || !mp.Presence.Online {
+		t.Fatalf("member with local device presence = %+v, want online", mp)
+	}
+	close(dev.done)
+	f.api.localDevices.Delete("member/dev-mac-1")
+	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 0 {
+		t.Fatalf("online count after local device disconnect = %d, want 0", tab.TeamPanel.Online)
+	}
+
+	// 5. Member without own chats with connected Mac relay socket (0 relayed twins).
+	memberSock := &crewMacSocket{owner: "member", device: "mac-member", app: "Mac app", kind: "mac", lastSeen: time.Now()}
+	crewMacSockets.Lock()
+	crewMacSockets.byDevice["member/mac-member"] = memberSock
+	crewMacSockets.Unlock()
+	t.Cleanup(func() {
+		crewMacSockets.Lock()
+		delete(crewMacSockets.byDevice, "member/mac-member")
+		crewMacSockets.Unlock()
+	})
+	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 1 {
+		t.Fatalf("online count with connected Mac socket = %d, want 1", tab.TeamPanel.Online)
+	}
+
+	// 6. Online project with Team on (t.On=true, company_teams on): project People rows (not in t.People)
+	// still appear in out.People and count toward TeamPanel.Online.
+	onTeam := writeTeam(true)
+	tab = readOwnerTab(onTeam)
+	if mp := findPerson(tab, "member"); mp == nil || !mp.Active || mp.Presence == nil || !mp.Presence.Online {
+		t.Fatalf("t.On=true online project member presence = %+v, want listed and online", mp)
+	}
+	if tab.TeamPanel == nil || tab.TeamPanel.Online != 1 {
+		t.Fatalf("t.On=true online project count = %+v, want 1", tab.TeamPanel)
+	}
+
+	crewMacSockets.Lock()
+	delete(crewMacSockets.byDevice, "member/mac-member")
+	crewMacSockets.Unlock()
+
+	// 7. Member without own chats active via live-feed session (website/app).
+	noteWebOpen("member", "Mac app", 1)
+	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 1 {
+		t.Fatalf("online count with active live-feed = %d, want 1", tab.TeamPanel.Online)
+	}
+	noteWebOpen("member", "Mac app", -1)
+	webSeen.Lock()
+	webSeen.at["member"] = time.Now().Add(-10 * time.Minute)
+	webSeen.Unlock()
+	if tab := readOwnerTab(offTeam); tab.TeamPanel.Online != 0 {
+		t.Fatalf("online count after live-feed expired = %d, want 0", tab.TeamPanel.Online)
 	}
 }
