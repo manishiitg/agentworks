@@ -65,6 +65,7 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
           kind: 'ssh',
           target: 'dev@box.example.com',
           reachable: true,
+          status: 'connected',
           sandbox: { level: 'reduced', reason: 'no_passwordless_sudo', fix_command: fixCmd },
         },
         {
@@ -73,6 +74,7 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
           kind: 'ssh',
           target: 'alex@office.example.com',
           reachable: false,
+          status: 'unreachable',
           sandbox: { level: 'reduced', reason: 'no_passwordless_sudo', fix_command: fixCmd },
         },
         {
@@ -81,6 +83,7 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
           kind: 'ssh',
           target: 'ops@gpu.example.com',
           reachable: true,
+          status: 'connected',
           sandbox: { level: 'full', reason: 'installed' },
         },
       ],
