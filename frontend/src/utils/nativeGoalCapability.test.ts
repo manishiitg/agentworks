@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { supportsNativeGoal, visibleNativeGoalCommands } from './nativeGoalCapability'
 it('offers goal only when the selected chat program has server-reported support (PLAT-746)', () => {
   const programs = { first: true, second: false }
-  const commands = [{ command: 'goal' }, { command: 'compact' }]
+  const commands = [{ command: 'autopilot-goal' }, { command: 'compact' }]
   expect(visibleNativeGoalCommands(commands, supportsNativeGoal(programs, 'first'))).toEqual(commands)
   for (const provider of ['second', 'unknown', null]) expect(visibleNativeGoalCommands(commands, supportsNativeGoal(programs, provider))).toEqual([{ command: 'compact' }])
   expect(supportsNativeGoal(undefined, 'first')).toBe(false)

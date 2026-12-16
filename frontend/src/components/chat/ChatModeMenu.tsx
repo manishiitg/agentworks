@@ -27,7 +27,7 @@ const ROWS: Row[] = [
   { id: 'auto_review', label: 'Auto-review', chip: 'Auto-review', short: 'App checks each action', detail: 'The coding app’s own reviewer approves each action and refuses risky ones.' },
   { id: 'plan', label: 'Plan', chip: 'Plan', short: 'Proposes a plan first', detail: 'Proposes a plan and changes nothing until you approve it.' },
   // Goal (#4604): the coding app's own goal command; the next message is the goal. Only apps the server says have one.
-  { id: 'goal', label: 'Goal', chip: '🎯 Goal', short: 'Runs until goal is done', detail: 'Keeps working until a goal you set is done. Your next message is the goal.' },
+  { id: 'goal', label: 'Autopilot goal', chip: '🎯 Autopilot goal', short: 'Runs until the objective is done', detail: 'Keeps working on its own until an objective you set is done. Your next message is the objective.' },
 ]
 
 // Reply style (owner, 26 Nov, like Claude Desktop's Output style), for every coding app.
