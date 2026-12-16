@@ -242,6 +242,7 @@ func TestValidateFilePath(t *testing.T) {
 
 	testCases := []struct {
 		name      string
+		step      string
 		fileName  string
 		want      string
 		wantError bool
@@ -281,11 +282,29 @@ func TestValidateFilePath(t *testing.T) {
 			fileName:  "../knowledgebase/research/global_trends.json",
 			wantError: true,
 		},
+		// The workflow folder can't be resolved: absolute paths into other
+		// workflows in the docs root used to pass (fail-open), now refused.
+		{
+			name:      "unknown workflow folder (docs root) refuses absolute path",
+			step:      ".",
+			fileName:  docs + "/Workflow/social-media/knowledgebase/research/global_trends.json",
+			wantError: true,
+		},
+		{
+			name:      "unresolvable workflow folder refuses absolute path",
+			step:      "../outside/runs/iteration-0",
+			fileName:  docs + "/Workflow/social-media/knowledgebase/research/global_trends.json",
+			wantError: true,
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := validateFilePath(stepExecutionPath, tc.fileName)
+			step := stepExecutionPath
+			if tc.step != "" {
+				step = tc.step
+			}
+			got, err := validateFilePath(step, tc.fileName)
 			if tc.wantError {
 				if err == nil {
 					t.Fatalf("expected error, got path %q", got)
