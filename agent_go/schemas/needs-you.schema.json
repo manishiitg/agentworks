@@ -81,17 +81,10 @@
             "$ref": "#/$defs/SoloNeedItem"
           },
           "type": "array"
-        },
-        "project_tasks": {
-          "items": {
-            "$ref": "#/$defs/ProjectTaskNeedGroup"
-          },
-          "type": "array"
         }
       },
       "required": [
-        "needs",
-        "project_tasks"
+        "needs"
       ],
       "type": "object"
     },
@@ -401,36 +394,6 @@
       ],
       "type": "object"
     },
-    "ProjectTaskNeedGroup": {
-      "additionalProperties": false,
-      "properties": {
-        "lead": {
-          "type": "string"
-        },
-        "needs_count": {
-          "type": "integer"
-        },
-        "project_id": {
-          "type": "string"
-        },
-        "project_name": {
-          "type": "string"
-        },
-        "tasks": {
-          "items": {
-            "$ref": "#/$defs/ProjectTask"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "project_id",
-        "project_name",
-        "needs_count",
-        "tasks"
-      ],
-      "type": "object"
-    },
     "ProjectTaskRef": {
       "additionalProperties": false,
       "properties": {
@@ -659,9 +622,6 @@
     "project_task_event": {
       "$ref": "#/$defs/ProjectTaskEvent"
     },
-    "project_task_need_group": {
-      "$ref": "#/$defs/ProjectTaskNeedGroup"
-    },
     "project_task_ref": {
       "$ref": "#/$defs/ProjectTaskRef"
     },
@@ -691,7 +651,6 @@
     "project_feed_move",
     "project_feed_item",
     "project_task",
-    "project_task_need_group",
     "list_response"
   ],
   "title": "NeedsYouSchema",

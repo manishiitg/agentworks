@@ -205,20 +205,9 @@ type ProjectTask struct {
 	Yours       bool                    `json:"yours,omitempty"`      // open work the project owner does themselves (assignee "you")
 }
 
-// ProjectTaskNeedGroup groups open project tasks that need the signed-in person
-// under their owning project (GET /api/needs-you).
-type ProjectTaskNeedGroup struct {
-	ProjectID   string        `json:"project_id"`
-	ProjectName string        `json:"project_name"`
-	Lead        string        `json:"lead,omitempty"`
-	NeedsCount  int           `json:"needs_count"`
-	Tasks       []ProjectTask `json:"tasks"`
-}
-
 // NeedsYouListResponse is the response of GET /api/needs-you.
 type NeedsYouListResponse struct {
-	Needs        []SoloNeedItem         `json:"needs"`
-	ProjectTasks []ProjectTaskNeedGroup `json:"project_tasks"`
+	Needs []SoloNeedItem `json:"needs"`
 }
 
 // NeedsYouSchema is the root container reflected by cmd/schema-gen into
@@ -239,6 +228,5 @@ type NeedsYouSchema struct {
 	ProjectFeedMove        ProjectFeedMove        `json:"project_feed_move"`
 	ProjectFeedItem        ProjectFeedItem        `json:"project_feed_item"`
 	ProjectTask            ProjectTask            `json:"project_task"`
-	ProjectTaskNeedGroup   ProjectTaskNeedGroup   `json:"project_task_need_group"`
 	ListResponse           NeedsYouListResponse   `json:"list_response"`
 }
