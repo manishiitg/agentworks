@@ -3,7 +3,7 @@ import type {
   DesktopProject as WireDesktopProject,
 } from '../generated/sidebar'
 import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
-import { getDesktopApiBaseUrl, getAuthToken } from './api'
+import { getDesktopApiBaseUrl, getAuthToken, getLocalApiBaseUrl } from './api'
 import type { AuthUser } from './api'
 
 export type DesktopSSHInfo = {
@@ -281,6 +281,26 @@ export async function getSSHMachineHealth(connectionId: string): Promise<SSHMach
     { headers: { ...admissionWindowHeaders(), Authorization: `Bearer ${getAuthToken() || ''}` } },
   ).catch(() => { throw new Error('Could not read machine health.') })
   if (!response.ok) throw new Error(`Could not read machine health (HTTP ${response.status}).`)
+  return response.json()
+}
+
+export type MachineProcessGroup = {
+  label: string
+  kind: 'chat' | 'agentworks' | 'tool' | 'app'
+  session_id?: string
+  cpu_percent: number
+  mem_bytes: number
+  processes: number
+}
+
+export type ThisMacResources = { on: boolean; health?: SSHMachineHealth; top?: MachineProcessGroup[] }
+
+/** This Mac's load and what uses it (#8617); `on` is false unless the server's flag is on for this personal Mac. */
+export async function getThisMacResources(): Promise<ThisMacResources> {
+  const response = await fetch(`${getLocalApiBaseUrl()}/api/machine/this-mac`, {
+    headers: { ...admissionWindowHeaders(), Authorization: `Bearer ${getAuthToken() || ''}` },
+  }).catch(() => { throw new Error('Could not read this Mac’s load.') })
+  if (!response.ok) throw new Error(`Could not read this Mac’s load (HTTP ${response.status}).`)
   return response.json()
 }
 

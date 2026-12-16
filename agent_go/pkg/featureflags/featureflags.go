@@ -55,6 +55,7 @@ var flags = []Flag{
 	{Name: "share_places", Description: "Suggest places to use this agent from its Share menu.", Issue: "#8529", Stage: StageEveryone},
 	{Name: "smart_watchers", Description: "Smart Watchers: ongoing Slack watches of online and dev-box agents, shown on their Team card as the public channels they cover.", Issue: "#8433", Stage: StageTest},
 	{Name: "autopilot_linked_asks", Description: "Autopilot tasks follow the ask that hands them out: linked when sent, moved on when the agent says done, marked stuck when it stalls.", Issue: "#8416", Stage: StageEveryone},
+	{Name: "mac_resource_row", Description: "A This Mac row in a chat's right panel (Expert mode): CPU, memory and disk, and which chats and apps use them.", Issue: "#8617", Stage: StageLocal},
 	{Name: "long_file_nudge", Description: "A chat notice when a project's rules files, MEMORY.md or a skill grow past the recommended size, with one click to ask the agent to tidy them.", Issue: "#8483", Stage: StageLocal},
 	{Name: "autopilot_goals", Description: "Autopilot works from goals: every task has a done-when, the lead proposes 1-3 goals (outcome goals allowed) and plans tasks toward them.", Issue: "#8482", Stage: StageEveryone},
 }

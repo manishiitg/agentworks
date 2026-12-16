@@ -9,6 +9,8 @@ import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
 import { ProjectActionsRow } from '../../components/workspace/ProjectActionsRow'
 import { ChatContextSection } from '../../components/workspace/ChatContextSection'
 import { MachineStateSection } from './MachineStateSection'
+import { ThisMacSection } from './ThisMacSection'
+import { useDeveloperMode } from './useDeveloperTools'
 import { WorkContextBrowser } from './WorkContextBrowser'
 import { WorkspaceContextCard, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { WorkspaceDashboardMenu } from '../../components/workspace/WorkspaceDashboardMenu'
@@ -70,6 +72,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
+  const expertMode = useDeveloperMode()
   const user = useAuthStore(state => state.user)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const scope = projectMenuHistoryScope(server || 'local', user?.id || 'pending', profileId, projectId || workspacePath)
@@ -448,9 +451,11 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     hideFooter
-    endContent={!restrictedContext && ((!macElsewhere && reviewSessionId) || sshMachine) ? <>
+    endContent={!restrictedContext && ((!macElsewhere && reviewSessionId) || sshMachine || (onThisMac && expertMode)) ? <>
       {!macElsewhere && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
       {sshMachine && <MachineStateSection key={sshMachine.id} connectionId={sshMachine.id} machineName={sshMachine.name} enabled={panelVisible} />}
+      {/* This Mac's load, Expert mode only (#8617); the server hides it until its flag is on. */}
+      {onThisMac && expertMode && <ThisMacSection enabled={panelVisible} />}
     </> : undefined}
     toolsContent={!restrictedContext ? <>
       {sshMachine ? <WorkContextBrowser detail="None on this machine" note="This agent has no browser. Your computer’s browser is not used." />

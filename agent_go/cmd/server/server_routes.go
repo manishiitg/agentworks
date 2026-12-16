@@ -137,6 +137,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/ssh-preview/proxy/{port}", api.handleSSHPreviewProxy)
 	apiRouter.HandleFunc("/ssh-preview/proxy/{port}/{path:.*}", api.handleSSHPreviewProxy)
 	apiRouter.HandleFunc("/machine/health", api.handleMachineHealth).Methods("GET")
+	apiRouter.HandleFunc("/machine/this-mac", api.handleThisMacResources).Methods("GET") // #8617
 	apiRouter.HandleFunc("/machine/logs", api.handleMachineLogs).Methods("GET")
 	apiRouter.HandleFunc("/machine/restart", api.handleMachineSelfRestart).Methods("POST")
 	apiRouter.HandleFunc("/remote-machine/install.sh", api.handleRemoteMachineInstallScript).Methods("GET")
