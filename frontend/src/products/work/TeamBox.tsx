@@ -13,7 +13,7 @@ import { openCrewAccess } from './MacSharedAgents'
 import { PairAccessControls } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction } from './SharePlacesPanel'
-import { countEnabledSharePlaces, isSharePlacesEnabled, readSharePlaces } from './sharePlaces'
+import { countEnabledSharePlaces } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
@@ -204,8 +204,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
-  const sharePlacesEnabled = isSharePlacesEnabled(view)
-  useEffect(() => { setCard(undefined); setPendingPlaces({}) }, [agentKey])
+  const sharePlacesEnabled = Boolean(mine && view?.share_places_enabled)
+  useEffect(() => { setCard(undefined); setPendingPlaces({}) }, [agentKey, projectId, tabId])
   useEffect(() => { setPreview(false); setSavedRules(undefined); setSavedPair(undefined) }, [agentKey, open])
   useEffect(() => {
     if (!open || !target || !mine || !agentKey) {
@@ -224,14 +224,14 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
       const matched = cards.find(entry => !entry.team || entry.team === target.project) || cards[0]
       setCard(previous => {
         if (!matched) return matched
-        if (!placesFor && previous && previous.key === matched.key && readSharePlaces(previous.ask) && !readSharePlaces(matched.ask)) {
-          return { ...matched, ask: matched.ask ? { ...matched.ask, places: readSharePlaces(previous.ask) } : matched.ask } as CrewShareAgent
+        if (sharePlacesEnabled && !placesFor && previous && previous.key === matched.key && previous.ask?.places && matched.ask && !matched.ask.places) {
+          return { ...matched, ask: { ...matched.ask, places: previous.ask.places } }
         }
         return matched
       })
       cardLoadedKey.current = fetchKey
       setSavedPair(undefined)
-      const latestPlaces = readSharePlaces(matched?.ask)
+      const latestPlaces = matched?.ask?.places
       if (latestPlaces) {
         setPendingPlaces(old => {
           const next = { ...old }
@@ -245,7 +245,12 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
           return changed ? next : old
         })
       }
-    }).catch(() => {}).finally(() => { if (active) setCardRead(true) })
+    }).catch(cause => {
+      if (active && placesFor) {
+        setCard(undefined)
+        setError(teamFailure(cause).message)
+      }
+    }).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
   }, [open, target, mine, agentKey, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
@@ -261,7 +266,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     }).catch(() => { /* The listed identity remains available. */ })
     return () => { current = false }
   }, [preview, sessionId, mine, open, agentKey])
-  const sharePlaces = readSharePlaces(card?.ask)
+  const sharePlaces = card?.key === agentKey ? card?.ask?.places : undefined
   const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
   const showShareChip = sharePlacesEnabled || hasPlaces
   const compact = mine && open === 'team'
@@ -405,7 +410,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const runPlacePrompt = (placeId: string, kind: PendingPlaceAction, prompt: string) => {
     if (!prompt.trim()) return
     if (requestTeamCard(tabId, prompt)) {
-      setPendingPlaces(old => ({ ...old, [placeId]: kind }))
+      if (placeId !== 'mcp') setPendingPlaces(old => ({ ...old, [placeId]: kind }))
       setOpenPanel(null)
     } else {
       setError('Reopen this chat to update this sharing setup.')
