@@ -2,7 +2,7 @@ import { accountConfigured, accountOptionLabel, accountRelation, accountUsable, 
 import { AccountColorSwatches, canEditAccountColor, saveAccountAccentColor } from '../../components/providers/AccountColorPicker'
 import { ComposerActionItems, ComposerAttachButton, type ComposerActions } from '../../components/chat/ComposerActionsMenu'
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
-import { ClaudeAILinkMenuItems } from './ClaudeAILinkMenuItem'
+import { ClaudeAILinkDot, ClaudeAILinkMenuItems } from './ClaudeAILinkMenuItem'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -1220,7 +1220,9 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
       ? <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
       : <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>}
     </div>}
-  </Chip>{effortChip}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
+  </Chip>{effortChip}{sessionId && !sshMachine && !companyServer && !serverConnection && selectedOption.provider === 'claude-code' && (
+    <ClaudeAILinkDot sessionId={sessionId} accountId={currentAccountId} />
+  )}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
     <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label} after this reply`}</span>
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
   </span>}
