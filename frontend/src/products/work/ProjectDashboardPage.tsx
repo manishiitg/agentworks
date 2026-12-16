@@ -78,7 +78,7 @@ function DashboardPage({ page }: { page: OpenPage }) {
       <Ellipsis className="h-4 w-4" />
     </summary>
     <div className="absolute right-0 top-9 z-50 flex w-64 max-w-[85vw] flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg [&>button]:justify-start [&>button]:border-0 [&>button]:text-left [&>button]:shadow-none">
-      <AppAnswersFrom page={page} onStart={close} />
+      <AppAnswersFrom page={page} />
       <AppUsesChips page={page} inMenu />
       <button type="button" onClick={() => { if (more.current) more.current.open = false; reload() }} className="flex h-8 items-center gap-2 rounded-md px-2 text-xs hover:bg-muted">
         <RefreshCw className="h-3.5 w-3.5" />Refresh
