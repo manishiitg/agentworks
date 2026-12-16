@@ -12,7 +12,11 @@ const isPersonal = (row: Place) => row.kind === 'server' && row.space === 'mine'
 const route = '/continue-online/destinations'
 
 class StepTimeout extends Error {
-  constructor(readonly step: string) { super(step) }
+  readonly step: string
+  constructor(step: string) {
+    super(step)
+    this.step = step
+  }
 }
 /** A press never stays busy forever (#8041: Move to cloud hung with the rows greyed out and nothing in the log). */
 function withLimit<T>(work: Promise<T>, ms: number, step: string): Promise<T> {
