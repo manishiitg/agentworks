@@ -483,8 +483,9 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     expect(host.textContent?.match(/New question/g)).toHaveLength(3)
     expect(host.textContent).toContain('Peer answer')
     expect(host.textContent).toContain('New answer')
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Summarize Shared agent"]')!.click())
-    expect(input.value).not.toBe('')
+    // The composer no longer offers Summarize. An acknowledged send leaves a clean draft.
+    expect(host.querySelector('[aria-label="Summarize Shared agent"]')).toBeNull()
+    expect(host.querySelector('textarea')?.value).toBe('')
   } finally {
     await act(async () => root.unmount())
     follow.mockRestore()

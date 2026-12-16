@@ -163,13 +163,15 @@ it('opens a project agent with the Pair identity header and live state, not a se
   await act(async () => root.render(<TerminalConversationHeader selection={{...selection,owner:false,kind:'project'}} close={close}
     projectName="Example" status={{canPairWrite:true, working:true, online:true, purpose:'Check totals'}} />))
   const header = host.querySelector('[data-agent-header]')!
-  expect(header.querySelector('[data-mode="pairing"]')).toBeTruthy()
+  // The first-visit help dialog also contains example chips. Check only the live mode.
+  const liveModes = () => Array.from(header.querySelectorAll('[data-mode]'))
+    .filter(chip => !chip.closest('[role="dialog"]')).map(chip => chip.getAttribute('data-mode'))
+  expect(liveModes()).toEqual(['pairing'])
   expect(header.textContent).toContain('Working')
   expect(header.textContent).toContain('Check totals')
   host.querySelector<HTMLButtonElement>('[aria-label="Back to chat"]')!.click()
   expect(close).toHaveBeenCalledTimes(1)
   await act(async () => root.render(<TerminalConversationHeader selection={{...selection,owner:false,kind:'project'}} close={close}
     projectName="Example" status={{canPairWrite:false, working:false, online:true}} />))
-  expect(host.querySelector('[data-mode="view"]')).toBeTruthy()
-  expect(host.querySelector('[data-mode="pairing"]')).toBeNull()
+  expect(liveModes()).toEqual(['view'])
 })
