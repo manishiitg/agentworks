@@ -58,14 +58,17 @@ func crewTeamForTab(w http.ResponseWriter, r *http.Request, write bool) (crewTea
 	}
 	owner := ownerOfCrewProjectID(project)
 	t, err := readCrewTeamOrNewCtx(r.Context(), project, claims.UserID)
-	serverBuilder := !write && crewServerProjectBuilder(project, claims.UserID)
-	if serverBuilder && err == nil && t.OwnerID != owner && owner != "" {
+	serverReader := !write && (crewServerProjectBuilder(project, claims.UserID) || crewServerOnlineTeamMember(project, claims.UserID))
+	if serverReader && os.IsNotExist(err) && owner != "" {
+		t, err = crewTeam{ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}}, nil
+	}
+	if serverReader && err == nil && t.OwnerID != owner && owner != "" {
 		t.OwnerID = owner
 	}
-	if err != nil || (!crewTeamCanManage(t, claims.UserID) && !serverBuilder) || t.OwnerID != owner || !crewTeamAccountActive(owner) {
+	if err != nil || (!crewTeamCanManage(t, claims.UserID) && !serverReader) || t.OwnerID != owner || !crewTeamAccountActive(owner) {
 		reason := crewTeamTabRefusalReason(err, owner, t)
 		// err names why the Team could not be read (it was only read_err=true, and stayed unexplained for days).
-		logOnChange("tab_refused|"+project+"|"+claims.UserID+"|"+reason, "[CREW_TEAM] project=%s event=tab_refused user=%s reason=%s read_err=%t err=%q can_manage=%t owner_match=%t owner_active=%t", project, claims.UserID, reason, err != nil, crewTeamErrText(err), err == nil && crewTeamCanManage(t, claims.UserID), t.OwnerID == owner, crewTeamAccountActive(owner))
+		logOnChange("tab_refused|"+project+"|"+claims.UserID+"|"+reason, "[CREW_TEAM] project=%s event=tab_refused user=%s reason=%s read_err=%t err=%q can_manage=%t server_reader=%t owner_match=%t owner_active=%t", project, claims.UserID, reason, err != nil, crewTeamErrText(err), err == nil && crewTeamCanManage(t, claims.UserID), serverReader, t.OwnerID == owner, crewTeamAccountActive(owner))
 		externalErrorWithReason(w, 403, "team_forbidden", reason, "The Team tab is for people in this project's Team. Ask its owner to add you.")
 		return crewTeam{}, nil, false
 	}
@@ -114,8 +117,13 @@ func crewTeamTooBigLine(what string, count, bytes int64) string {
 
 // handleCrewTeamFolders is GET /crew-teams/{project}/folders?path=, the Team tab's folder picker and sizes.
 func (api *StreamingAPI) handleCrewTeamFolders(w http.ResponseWriter, r *http.Request) {
-	t, _, ok := crewTeamForTab(w, r, false)
+	t, claims, ok := crewTeamForTab(w, r, false)
 	if !ok {
+		return
+	}
+	if !crewTeamCanManage(t, claims.UserID) && !crewServerProjectBuilder(t.ProjectID, claims.UserID) {
+		logOnChange("folders_refused|"+t.ProjectID+"|"+claims.UserID+"|not_team_member", "[CREW_TEAM] project=%s event=folders_refused user=%s reason=not_team_member", t.ProjectID, claims.UserID)
+		externalErrorWithReason(w, 403, "team_forbidden", "not_team_member", "Only project builders can browse project folders.")
 		return
 	}
 	rel := strings.Trim(strings.TrimSpace(r.URL.Query().Get("path")), "/")
