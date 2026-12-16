@@ -871,7 +871,8 @@ type TeamHelpLine struct {
 
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
-	PanelKind string `json:"panel_kind,omitempty"`
+	SharePlacesEnabled bool   `json:"share_places_enabled,omitempty"`
+	PanelKind          string `json:"panel_kind,omitempty"`
 	// CoOwnerReadIDs lists other active builders (owner/co-owners) whose direct online project chats this builder reads view-only without Pair (#8491), for both team.on true and false.
 	CoOwnerReadIDs  []string                  `json:"co_owner_read_ids,omitempty"`
 	Reachable       []TeamPanelReachableAgent `json:"reachable"`
@@ -1010,18 +1011,32 @@ type TeamPairAccess struct {
 	People  map[string]string `json:"people,omitempty"`
 }
 
+// CrewSharePlace is a suggestion for one service. Enabled reflects saved state,
+// not a connection or a pending request. An empty Action means unavailable.
+type CrewSharePlace struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Suggestion string `json:"suggestion"`
+	Why        string `json:"why"`
+	Example    string `json:"example"`
+	Reply      string `json:"reply"`
+	Enabled    bool   `json:"enabled"`
+	Action     string `json:"action"`
+}
+
 type CrewShareAsk struct {
-	PairAccessEnabled bool            `json:"pair_access_enabled,omitempty"`
-	PairAccess        *TeamPairAccess `json:"pair_access,omitempty"`
-	On                bool            `json:"on"`
-	CanChange         bool            `json:"can_change"`
-	Title             string          `json:"title"`
-	Line              string          `json:"line"`
-	Summary           string          `json:"summary"`
-	Fixed             string          `json:"fixed,omitempty"`
-	Note              string          `json:"note,omitempty"`
-	CanEdit           bool            `json:"can_edit"`
-	ChatShare         string          `json:"chat_share"`
+	Places            []CrewSharePlace `json:"places,omitempty"`
+	PairAccessEnabled bool             `json:"pair_access_enabled,omitempty"`
+	PairAccess        *TeamPairAccess  `json:"pair_access,omitempty"`
+	On                bool             `json:"on"`
+	CanChange         bool             `json:"can_change"`
+	Title             string           `json:"title"`
+	Line              string           `json:"line"`
+	Summary           string           `json:"summary"`
+	Fixed             string           `json:"fixed,omitempty"`
+	Note              string           `json:"note,omitempty"`
+	CanEdit           bool             `json:"can_edit"`
+	ChatShare         string           `json:"chat_share"`
 	// Pair is who works in its chat (only_me, chosen or whole_team); Shared is "Let the Team ask it" (#8197).
 	Pair         string                     `json:"pair"`
 	Shared       bool                       `json:"shared"`

@@ -205,6 +205,7 @@ export interface CrewShareAsk {
   pair_access?: TeamPairAccess;
   pair_access_enabled?: boolean;
   people?: TeamAudiencePerson[];
+  places?: CrewSharePlace[];
   purpose: string;
   rules_label: string;
   setup_ask?: string;
@@ -224,6 +225,16 @@ export interface TeamPairAccess {
   people?: {
     [k: string]: string;
   };
+}
+export interface CrewSharePlace {
+  action: string;
+  enabled: boolean;
+  example: string;
+  id: string;
+  reply: string;
+  suggestion: string;
+  title: string;
+  why: string;
 }
 export interface CrewShareChatOption {
   label: string;
@@ -827,6 +838,7 @@ export interface TeamTabView {
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
   reachable: TeamPanelReachableAgent[];
+  share_places_enabled?: boolean;
   stop_confirm?: TeamConfirm;
   sync?: TeamTabSync;
   team: Team;
