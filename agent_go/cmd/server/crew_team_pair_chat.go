@@ -627,15 +627,22 @@ func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.
 	}
 	project := strings.TrimSpace(mux.Vars(r)["project"])
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
+	started := time.Now()
 	admitted, status, code, reason := admitCrewPairChat(r, project, agentID)
 	if status != 0 {
 		externalError(w, status, code, reason)
 		return
 	}
+	admitDone, source := time.Now(), "server"
+	defer func() {
+		recordCrewPairTiming("pair_queue", project, agentID, admitted.agent.Place, source, admitDone.Sub(started), time.Since(admitDone), time.Since(started))
+	}()
 	if admitted.agent.Place == "mac" {
+		source = "mac"
 		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
 		if sock == nil {
 			// The Mac is off: the Pair messages waiting for it (#8241).
+			source = "mac_offline"
 			externalJSON(w, map[string]any{"messages": crewPairHeldRows(project, admitted.agent.ID, admitted.senderID)})
 			return
 		}
@@ -647,6 +654,7 @@ func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.
 		defer cancel()
 		res, _, err := sock.command(ctx, project, crewChatCall{ID: uuid.NewString(), Operation: "pair_queue", Tab: tab, Caller: admitted.senderID})
 		if err != nil {
+			source = "mac_timeout"
 			logOnChange("pair_queue_mac|"+project+"|"+agentID, "[CREW_PAIR] event=pair_queue project=%s agent=%s owner=%s place=mac source=mac_timeout shown=0", project, agentID, logUsernameForUserID(admitted.ownerID))
 			externalJSON(w, map[string]any{"messages": []crewPairQueuedRow{}})
 			return
