@@ -436,12 +436,12 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
       await new Promise<void>(resolve => {finish = resolve})
       return {delivery_status:complete?'sent':'queued_for_turn'}
     }
-    if (modelOnly) return {cursor:2,revision:'four',working:false,queue:[],lines:[...old,
+    if (modelOnly) return {can_pair_write:true,cursor:2,revision:'four',working:false,queue:[],lines:[...old,
       {role:'user',mine:true,client_id:id+'-earlier',text:'New question',activity},{role:'assistant',text:'Latest answer'},
       {role:'user',sender:'Teammate',at:'2026-01-01T00:00:00Z',text:'New question'},{role:'assistant',text:'Peer answer'},
       {role:'user',text:'New question'},{role:'assistant',text:'New answer'}]}
     const answer = complete ? [{role:'assistant',text:'Latest answer'}] : []
-    return {model_id:'example-model', cursor:1, revision:complete?'three':fresh?'two':'one', working:!complete,
+    return {can_pair_write:true,model_id:'example-model', cursor:1, revision:complete?'three':fresh?'two':'one', working:!complete,
       lines:fresh ? [...old,{role:'user',mine:true,client_id:id,text:'New question',activity},...answer] : old}
   })
   const host = document.createElement('div')
@@ -493,6 +493,38 @@ it('keeps a shared send across a stale read, then replaces it once with the attr
     host.remove()
   }
 }, 20000) // Imports the full chat surface on a cold build host.
+
+it('changes typing access without another transcript or a personal chat', async () => {
+  const { ProjectAgentChat } = await import('../products/work/ProjectAgents')
+  const team = await import('../products/work/teamApi')
+  const snapshot = { cursor: 1, revision: 'same', working: false }
+  const read = vi.spyOn(team, 'teamRequest')
+    .mockResolvedValueOnce({ ...snapshot, can_pair_write: false, lines: [{ role: 'assistant', text: 'Shared history' }] })
+    .mockResolvedValueOnce({ ...snapshot, can_pair_write: true })
+    .mockResolvedValue({ ...snapshot, can_pair_write: false })
+  const status = vi.fn()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<ProjectAgentChat onStatus={status} target={{project:'example'}} selection={{tab:'example',title:'Shared agent'}}/>))
+    expect(host.querySelector('[data-mode="view"]')).toBeTruthy()
+    expect(host.querySelector('textarea')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ canPairWrite: true }))
+    expect(host.querySelector('textarea')).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ canPairWrite: false }))
+    expect(host.querySelector('textarea')).toBeNull()
+    expect(host.textContent).toContain('Shared history')
+  } finally {
+    await act(async () => root.unmount())
+    read.mockRestore()
+    vi.useRealTimers()
+    host.remove()
+  }
+}, 20000)
 
 // #7835: the chat visible over a paired Mac tab owns both media requests.
 it.each(['linked-server', undefined])('opens project attachments on the displayed server (%s), not the paired Mac', async connection => {

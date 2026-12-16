@@ -163,9 +163,9 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
 /** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
  * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
  * (#6242); a teammate's agent keeps the back arrow its app chats have. Fork uses the same server eligibility as the app header. */
-export type ProjectChatStatus = { working: boolean; online: boolean; purpose?: string }
+export type ProjectChatStatus = { canPairWrite: boolean; working: boolean; online: boolean; purpose?: string }
 export function TerminalConversationHeader({ selection, close, projectName, status }: { selection: TerminalConversationSelection; close: () => void; projectName?: string; status?: ProjectChatStatus }) {
-  if (selection.kind === 'project') return <SharedChatHeader onBack={close} mode="pairing" identity={{
+  if (selection.kind === 'project') return <SharedChatHeader onBack={close} mode={status?.canPairWrite ? 'pairing' : 'view'} identity={{
     name: selection.agent.name, person: projectName || 'Project', place: 'Shared with the project',
     working: status?.working, online: status?.online, purpose: status?.purpose || 'Shared with project',
   }}/>

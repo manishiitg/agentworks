@@ -1,3 +1,4 @@
+import { ModeStrip } from './TeammateChatMode'
 import { teamRoster } from './teamRoster'
 import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SharedChatComposer, type AskAgentRuntime } from './TeamAgentAsk'
@@ -20,7 +21,7 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 type Activity = {type: string; timestamp?: string; data: Record<string, unknown>}
 type Line = { activity?: Activity[]; role: string; text: string; sender?: string; mine?: boolean; at?: string; client_id?: string; delivery?: string }
 type PendingLine = Line & { client_id: string; after: number }
-type Transcript = AskAgentRuntime & { lines?: Line[]; purpose?: string; queue?: PairQueuedMessage[]; working: boolean; partial?: string; revision: string; cursor: number }
+type Transcript = AskAgentRuntime & { can_pair_write?: boolean; lines?: Line[]; purpose?: string; queue?: PairQueuedMessage[]; working: boolean; partial?: string; revision: string; cursor: number }
 
 // Feed only the project's display projection into the normal chat renderer.
 // Do not borrow the personal tab's session, controls, tools or event store.
@@ -150,19 +151,20 @@ export function ProjectAgents({ project, connection, label, pairedKeys, reportRo
 export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status:ProjectChatStatus)=>void; target: TeamTarget; selection: Selection}) {
   const {project,connection} = target
   const scrollKey = JSON.stringify(['project-chat', captureChatIdentity(), connection, project, selection.tab])
+  const [canPairWrite,setCanPairWrite] = useState(false)
   const [lines,setLines] = useState<Line[]>()
   const [outgoing,setOutgoing] = useState<PendingLine[]>([])
   const [runtime,setRuntime] = useState<AskAgentRuntime>()
   const [purpose,setPurpose] = useState<string>()
   const [queue,setQueue] = useState<PairQueuedMessage[]>([])
   const events = useMemo(() => lines && sharedEvents([...lines, ...outgoing.filter(row=>row.delivery!=='Queued')]), [lines, outgoing])
-  const clearChat = () => { setLines(undefined); setOutgoing([]); setRuntime(undefined); setQueue([]); setPurpose(undefined) }
+  const clearChat = () => { setCanPairWrite(false); setLines(undefined); setOutgoing([]); setRuntime(undefined); setQueue([]); setPurpose(undefined) }
   const [working,setWorking] = useState(false)
   const [partial,setPartial] = useState('')
   const [error,setError] = useState('')
   const [retry,setRetry] = useState(0)
   const online = !!lines && !error
-  useEffect(() => { onStatus?.({working,online,purpose}) }, [onStatus,working,online,purpose])
+  useEffect(() => { onStatus?.({working,online,purpose,canPairWrite}) }, [onStatus,working,online,purpose,canPairWrite])
   const tab = encodeURIComponent(selection.tab)
   const path = '/project-agents?tab=' + tab
   useEffect(() => {
@@ -177,6 +179,8 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
       try {
         const data = await teamRequest<Transcript>({project,connection},path+since,'GET',undefined,false,signal)
         if (!live) return
+        // Permission may change even when the transcript revision has not.
+        setCanPairWrite(data.can_pair_write === true)
         const queued = data.queue ?? []
         setQueue(queued)
         if (data.lines) {
@@ -270,7 +274,8 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
       </ProjectMediaConnection.Provider>
     </div>
     {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
-    {events && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
+    {events && !canPairWrite && <ModeStrip mode="view" title="View only">The owner can let you type under Pairing.</ModeStrip>}
+    {events && canPairWrite && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
       person="Project owners" place="online" runtime={runtime} working={working} joined sendProject={sendProject} projectEvents={events}
       projectQueue={[...queue,...outgoing.filter(row=>row.delivery==='Queued').map(row=>({
         id:row.client_id,message:row.text,sender_label:'You',can_cancel:false,started:false,

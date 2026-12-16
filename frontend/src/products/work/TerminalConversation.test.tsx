@@ -161,11 +161,15 @@ it('hides offline terminal agents without hiding live ones', async () => {
 it('opens a project agent with the Pair identity header and live state, not a separate title bar', async () => {
   const close = vi.fn()
   await act(async () => root.render(<TerminalConversationHeader selection={{...selection,owner:false,kind:'project'}} close={close}
-    projectName="Example" status={{working:true, online:true, purpose:'Check totals'}} />))
+    projectName="Example" status={{canPairWrite:true, working:true, online:true, purpose:'Check totals'}} />))
   const header = host.querySelector('[data-agent-header]')!
   expect(header.querySelector('[data-mode="pairing"]')).toBeTruthy()
   expect(header.textContent).toContain('Working')
   expect(header.textContent).toContain('Check totals')
   host.querySelector<HTMLButtonElement>('[aria-label="Back to chat"]')!.click()
   expect(close).toHaveBeenCalledTimes(1)
+  await act(async () => root.render(<TerminalConversationHeader selection={{...selection,owner:false,kind:'project'}} close={close}
+    projectName="Example" status={{canPairWrite:false, working:false, online:true}} />))
+  expect(host.querySelector('[data-mode="view"]')).toBeTruthy()
+  expect(host.querySelector('[data-mode="pairing"]')).toBeNull()
 })
