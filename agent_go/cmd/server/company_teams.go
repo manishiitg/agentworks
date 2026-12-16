@@ -52,6 +52,7 @@ func companyTeamsOn() bool { return !IsLocalMode() && featureflags.On(companyTea
 
 // companyTeam is one company Team as saved.
 type companyTeam struct {
+	Selected  bool     `json:"-"` // project view only; never a company roster
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
 	Members   []string `json:"members"`
@@ -184,7 +185,7 @@ func findCompanyTeam(teams []companyTeam, id string) (companyTeam, bool) {
 // companyTeamsLinked are the company Teams in an online project's People that still exist, in the order added. None
 // while the flag is off.
 func companyTeamsLinked(rec projectOwnerRecord) []companyTeam {
-	if len(rec.CompanyTeams) == 0 || !companyTeamsOn() {
+	if (len(rec.CompanyTeams) == 0 && len(rec.TeamSelections) == 0) || !companyTeamsOn() {
 		return nil
 	}
 	teams, err := readCompanyTeams()
@@ -197,6 +198,16 @@ func companyTeamsLinked(rec projectOwnerRecord) []companyTeam {
 		if t, ok := findCompanyTeam(teams, id); ok {
 			out = append(out, t)
 		}
+	}
+	// Resolve fixed grants through the same project membership checks as everyone else.
+	// A rename, deletion or later join to the source Team cannot change this list.
+	for _, id := range sortedSelectionIDs(rec) {
+		pick := rec.TeamSelections[id]
+		name := pick.Name
+		if t, ok := findCompanyTeam(teams, id); ok {
+			name = t.Name
+		}
+		out = append(out, companyTeam{ID: id, Name: name, Members: pick.People, Selected: true})
 	}
 	return out
 }
@@ -1129,5 +1140,5 @@ func withCompanyTeamsChatProps(props map[string]any) map[string]any {
 			level["enum"] = append(slices.Clone(enum), "team_add", "team_remove")
 		}
 	}
-	return props
+	return withTeamSelectionProps(props)
 }

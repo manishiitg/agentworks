@@ -717,7 +717,7 @@ func (api *StreamingAPI) crewTeamConfigureChat(ctx context.Context, caller *User
 		if externalArg(args, "person") != "" || externalArg(args, "team_id") != "" {
 			method = http.MethodPost
 			in := map[string]any{"person": externalArg(args, "person"), "level": externalArg(args, "level"), "team": externalArg(args, "team_id")}
-			for _, key := range []string{"confirm"} {
+			for _, key := range []string{"confirm", "selected_people", "team_mode", "review_key"} {
 				if value, ok := args[key]; ok {
 					in[key] = value
 				}

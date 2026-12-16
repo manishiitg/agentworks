@@ -37,6 +37,7 @@ const (
 	CrewPeopleMoveNone       CrewPeopleMoveLevel = "none"
 	CrewPeopleMoveCoOwner    CrewPeopleMoveLevel = "co_owner"
 	CrewPeopleMoveMember     CrewPeopleMoveLevel = "member"
+	CrewPeopleMoveTeamSelect CrewPeopleMoveLevel = "team_select"
 	CrewPeopleMoveTeamAdd    CrewPeopleMoveLevel = "team_add"
 	CrewPeopleMoveTeamRemove CrewPeopleMoveLevel = "team_remove"
 	CrewPeopleMoveFiles      CrewPeopleMoveLevel = "files"
@@ -48,6 +49,7 @@ func AllCrewPeopleMoveLevels() []CrewPeopleMoveLevel {
 		CrewPeopleMoveNone,
 		CrewPeopleMoveCoOwner,
 		CrewPeopleMoveMember,
+		CrewPeopleMoveTeamSelect,
 		CrewPeopleMoveTeamAdd,
 		CrewPeopleMoveTeamRemove,
 		CrewPeopleMoveFiles,
@@ -238,18 +240,36 @@ type CrewPeopleTeam struct {
 	Invited   int  `json:"invited,omitempty"`
 	CanRemove bool `json:"can_remove,omitempty"`
 	// Company marks a company Team (Organization › Teams, #8127) rather than a project's own Team.
-	Company bool `json:"company,omitempty"`
+	Company  bool `json:"company,omitempty"`
+	Selected bool `json:"selected,omitempty"`
+}
+
+// ProjectTeamSelection is returned on demand, never with each People refresh.
+type ProjectTeamSelection struct {
+	Name      string                 `json:"name"`
+	Mode      string                 `json:"mode"`
+	Members   []ProjectTeamCandidate `json:"members"`
+	Count     int                    `json:"count"`
+	Available bool                   `json:"available"`
+}
+type ProjectTeamCandidate struct {
+	UserID   string `json:"user_id"`
+	Name     string `json:"name"`
+	Selected bool   `json:"selected,omitempty"`
+	Other    string `json:"other,omitempty"`
+	Former   bool   `json:"former,omitempty"`
 }
 
 type CrewPeopleView struct {
-	Kind        string             `json:"kind" jsonschema:"enum=server,enum=mac_online,enum=mac_never_online"`
-	TeamOn      bool               `json:"team_on"`
-	Intro       string             `json:"intro"`
-	Blocked     string             `json:"blocked,omitempty"`
-	ChangeOnMac string             `json:"change_on_mac,omitempty"`
-	CanAdd      bool               `json:"can_add"`
-	Owner       CrewPeoplePerson   `json:"owner"`
-	People      []CrewPeoplePerson `json:"people"`
+	TeamSelection bool               `json:"team_selection,omitempty"`
+	Kind          string             `json:"kind" jsonschema:"enum=server,enum=mac_online,enum=mac_never_online"`
+	TeamOn        bool               `json:"team_on"`
+	Intro         string             `json:"intro"`
+	Blocked       string             `json:"blocked,omitempty"`
+	ChangeOnMac   string             `json:"change_on_mac,omitempty"`
+	CanAdd        bool               `json:"can_add"`
+	Owner         CrewPeoplePerson   `json:"owner"`
+	People        []CrewPeoplePerson `json:"people"`
 	// Teams used by an online project, and the Teams the viewer may add (online projects only).
 	Teams       []CrewPeopleTeam `json:"teams,omitempty"`
 	TeamChoices []CrewPeopleTeam `json:"team_choices,omitempty"`
@@ -261,21 +281,26 @@ type CrewPeopleView struct {
 }
 
 type CrewPeopleChange struct {
-	Person  string              `json:"person"`
-	Level   CrewPeopleMoveLevel `json:"level"`
-	Confirm bool                `json:"confirm,omitempty"`
+	TeamMode       string              `json:"team_mode,omitempty"`
+	SelectedPeople []string            `json:"selected_people,omitempty"`
+	ReviewKey      string              `json:"review_key,omitempty"`
+	Person         string              `json:"person"`
+	Level          CrewPeopleMoveLevel `json:"level"`
+	Confirm        bool                `json:"confirm,omitempty"`
 	// Team is the Team for team_add and team_remove; LockedPaths the complete list for files.
 	Team        string   `json:"team,omitempty"`
 	LockedPaths []string `json:"locked_paths,omitempty"`
 }
 
 type CrewPeopleReply struct {
-	ConfirmNeeded bool            `json:"confirm_needed,omitempty"`
-	Preview       *TeamConfirm    `json:"preview,omitempty"`
-	Changed       *bool           `json:"changed,omitempty"`
-	Note          string          `json:"note,omitempty"`
-	View          *CrewPeopleView `json:"view,omitempty"`
-	Next          string          `json:"next,omitempty"`
+	Selection     *ProjectTeamSelection `json:"selection,omitempty"`
+	ReviewKey     string                `json:"review_key,omitempty"`
+	ConfirmNeeded bool                  `json:"confirm_needed,omitempty"`
+	Preview       *TeamConfirm          `json:"preview,omitempty"`
+	Changed       *bool                 `json:"changed,omitempty"`
+	Note          string                `json:"note,omitempty"`
+	View          *CrewPeopleView       `json:"view,omitempty"`
+	Next          string                `json:"next,omitempty"`
 }
 
 // --- Team Folders, Wizard, Way, & Kit ---

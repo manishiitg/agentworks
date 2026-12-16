@@ -5,7 +5,15 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type CrewPeopleMoveLevel = "works" | "none" | "co_owner" | "member" | "team_add" | "team_remove" | "files";
+export type CrewPeopleMoveLevel =
+  | "works"
+  | "none"
+  | "co_owner"
+  | "member"
+  | "team_select"
+  | "team_add"
+  | "team_remove"
+  | "files";
 export type TeamDigestCadence = "daily" | "weekdays" | "weekly";
 
 export interface TeamSubdomainsSchema {
@@ -51,7 +59,10 @@ export interface CrewPeopleChange {
   level: CrewPeopleMoveLevel;
   locked_paths?: string[];
   person: string;
+  review_key?: string;
+  selected_people?: string[];
   team?: string;
+  team_mode?: string;
 }
 export interface CrewPeoplePerson {
   actions?: CrewPeopleAction[];
@@ -81,6 +92,8 @@ export interface CrewPeopleReply {
   next?: string;
   note?: string;
   preview?: TeamConfirm;
+  review_key?: string;
+  selection?: ProjectTeamSelection;
   view?: CrewPeopleView;
 }
 export interface TeamConfirm {
@@ -88,6 +101,20 @@ export interface TeamConfirm {
   happens: string[];
   stays: string[];
   title: string;
+}
+export interface ProjectTeamSelection {
+  available: boolean;
+  count: number;
+  members: ProjectTeamCandidate[];
+  mode: string;
+  name: string;
+}
+export interface ProjectTeamCandidate {
+  former?: boolean;
+  name: string;
+  other?: string;
+  selected?: boolean;
+  user_id: string;
 }
 export interface CrewPeopleView {
   always_locked?: string[];
@@ -101,6 +128,7 @@ export interface CrewPeopleView {
   people: CrewPeoplePerson[];
   team_choices?: CrewPeopleTeam[];
   team_on: boolean;
+  team_selection?: boolean;
   teams?: CrewPeopleTeam[];
 }
 export interface CrewPeopleTeam {
@@ -110,6 +138,7 @@ export interface CrewPeopleTeam {
   name: string;
   owner: string;
   people: number;
+  selected?: boolean;
   team_id: string;
 }
 export interface TeamDigestConfig {

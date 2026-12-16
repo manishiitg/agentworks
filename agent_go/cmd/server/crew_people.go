@@ -89,7 +89,7 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 		}
 		return ""
 	}
-	view := crewPeopleView{Kind: kind, TeamOn: t.On, CanAdd: kind != crewKindMacNever && canManage, People: []crewPeoplePerson{}, CompanyTeams: companyTeamsOn()}
+	view := crewPeopleView{Kind: kind, TeamOn: t.On, CanAdd: kind != crewKindMacNever && canManage, People: []crewPeoplePerson{}, CompanyTeams: companyTeamsOn(), TeamSelection: teamSelectionOn() && canManage}
 	if kind == crewKindMacNever {
 		view.Blocked = crewPeopleNeverOnlineLine
 	}
@@ -125,7 +125,7 @@ func crewMacPeopleViewTeams(view *crewPeopleView, t crewTeam, viewer string, can
 	for _, team := range linked {
 		ids = append(ids, team.ID)
 		names = append(names, team.Name)
-		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: team.ID, Name: team.Name, People: companyTeamActivePeople(team), CanRemove: canManage, Company: true})
+		view.Teams = append(view.Teams, apicontract.CrewPeopleTeam{TeamID: team.ID, Name: team.Name, People: companyTeamActivePeople(team), CanRemove: canManage, Company: true, Selected: team.Selected})
 	}
 	if canManage {
 		all, _ := readCompanyTeams()
@@ -261,6 +261,14 @@ func crewTeamStopConfirm(t crewTeam) *crewTeamConfirm {
 
 // changeCrewPerson adds (invites) or removes one person. Nothing is saved until the person confirms what it does.
 func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request, claims *UserClaims, project string, in crewPeopleChange) {
+	if in.Level == apicontract.CrewPeopleMoveTeamSelect {
+		api.changeProjectTeamSelection(w, r, claims, project, in)
+		return
+	}
+	if in.TeamMode != "" || in.SelectedPeople != nil || in.ReviewKey != "" {
+		externalError(w, 400, "invalid_selection", "Choose people using team_select, not a whole Team change.")
+		return
+	}
 	if crewLivesOnServer(project) {
 		api.changeCrewServerPerson(w, claims, project, in)
 		return

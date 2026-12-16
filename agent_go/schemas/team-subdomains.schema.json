@@ -37,7 +37,19 @@
         "person": {
           "type": "string"
         },
+        "review_key": {
+          "type": "string"
+        },
+        "selected_people": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "team": {
+          "type": "string"
+        },
+        "team_mode": {
           "type": "string"
         }
       },
@@ -53,6 +65,7 @@
         "none",
         "co_owner",
         "member",
+        "team_select",
         "team_add",
         "team_remove",
         "files"
@@ -148,6 +161,12 @@
         "preview": {
           "$ref": "#/$defs/TeamConfirm"
         },
+        "review_key": {
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/ProjectTeamSelection"
+        },
         "view": {
           "$ref": "#/$defs/CrewPeopleView"
         }
@@ -174,6 +193,9 @@
         },
         "people": {
           "type": "integer"
+        },
+        "selected": {
+          "type": "boolean"
         },
         "team_id": {
           "type": "string"
@@ -237,6 +259,9 @@
         "team_on": {
           "type": "boolean"
         },
+        "team_selection": {
+          "type": "boolean"
+        },
         "teams": {
           "items": {
             "$ref": "#/$defs/CrewPeopleTeam"
@@ -251,6 +276,62 @@
         "can_add",
         "owner",
         "people"
+      ],
+      "type": "object"
+    },
+    "ProjectTeamCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "former": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "other": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ProjectTeamSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/ProjectTeamCandidate"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mode",
+        "members",
+        "count",
+        "available"
       ],
       "type": "object"
     },
