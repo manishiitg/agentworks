@@ -140,9 +140,60 @@ func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("paired teammate initial send should succeed: %v", err)
 	}
-	if pInbox, _ := pReceipt["inbox_id"].(string); pInbox != "" {
-		if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Another freeform follow-up", pInbox, ""); err != nil {
-			t.Fatalf("paired teammate follow-up send should succeed: %v", err)
-		}
+	pInbox, _ := pReceipt["inbox_id"].(string)
+	if pInbox == "" {
+		t.Fatalf("expected inbox_id for paired teammate: %#v", pReceipt)
+	}
+	if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Another freeform follow-up", pInbox, ""); err != nil {
+		t.Fatalf("paired teammate follow-up send should succeed: %v", err)
+	}
+
+	// #8510: downgrading a paired teammate to View only enforces QuestionsOnly on follow-up asks
+	// (and keeps WhenOthersAsk/WhenAsks guidance active), while upgrading back to Can type lifts it.
+	downgraded := team
+	ag := downgraded.Agents[agentID]
+	ag.PairAccess = &crewPairAccess{Default: "view"}
+	ag.Rule.WhenOthersAsk = "Answer status only."
+	ag.Rule.WhenAsks = map[string]string{"u-priya": "Keep it brief."}
+	downgraded.Agents[agentID] = ag
+	if err := writeCrewTeamAgentFixture(downgraded); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Unlisted prompt after view-only downgrade", pInbox, ""); err == nil || !strings.Contains(err.Error(), "answers only its listed questions") {
+		t.Fatalf("expected questions_only refusal for view-only teammate follow-up, got %v", err)
+	}
+	if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Status of ticket ABC-3?", pInbox, ""); err != nil {
+		t.Fatalf("view-only teammate listed follow-up should succeed: %v", err)
+	}
+	// Verify WhenOthersAsk + per-person WhenAsks instructions apply to View-only asks.
+	conv := agentConversation{
+		ID: pInbox,
+		Endpoints: [2]agentMessageEndpoint{
+			{UserID: "u-priya", Kind: triggerCallerCrew, ID: project},
+			{UserID: "owner", Kind: triggerCallerCrew, ID: project, TeamAgentID: agentID, ChatKey: chatKey},
+		},
+	}
+	if note := crewTeamMessageInstructions(priyaCtx, conv, agentMessage{From: 0}); !strings.Contains(note, "Answer status only.") || !strings.Contains(note, "Keep it brief.") {
+		t.Fatalf("expected when_others_ask + when_asks note for view-only ask, got %q", note)
+	}
+	// Upgrading u-priya back to Can type via per-person exception lifts QuestionsOnly.
+	ag.PairAccess = &crewPairAccess{Default: "view", People: map[string]string{"u-priya": "type"}}
+	downgraded.Agents[agentID] = ag
+	if err := writeCrewTeamAgentFixture(downgraded); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Freeform again after Can type", pInbox, ""); err != nil {
+		t.Fatalf("upgraded Can-type teammate follow-up should succeed: %v", err)
+	}
+	// Removing u-priya from pairing (and Share=false) revokes messaging completely.
+	ag.People = nil
+	ag.Shared = false
+	ag.PairAccess = nil
+	downgraded.Agents[agentID] = ag
+	if err := writeCrewTeamAgentFixture(downgraded); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Status of ticket ABC-4?", pInbox, ""); err == nil {
+		t.Fatal("revoked teammate should be refused even for a listed question")
 	}
 }

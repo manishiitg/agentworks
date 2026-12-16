@@ -294,7 +294,8 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 		t.Fatal("unchosen teammate read Chosen+Share chat history; expected refusal")
 	}
 
-	// Explicit pair invite without Share (invitedChatHistory) works for chosen, refuses unchosen, and stops once revoked.
+	// Explicit pair invite without Share (invitedChatHistory) works for chosen (including View only, #8510),
+	// refuses unchosen, and stops once revoked.
 	inviteAddr := crewTeamAgentAddress(project, idInviteOnly)
 	if res, err := crewTeamReadChat(priyaCtx, "u-priya", inviteAddr, map[string]any{"query": "invite-marker"}); err != nil || res["agent"] != "InvitedOnly" {
 		t.Fatalf("explicit invite read failed: res=%#v err=%v", res, err)
@@ -302,9 +303,23 @@ func TestCrewTeamReadChatAndChatReadableRespectPairOverShare(t *testing.T) {
 	if _, err := crewTeamReadChat(charlieCtx, "u-charlie", inviteAddr, map[string]any{"query": "invite-marker"}); err == nil {
 		t.Fatal("unchosen teammate read invite-only chat; expected refusal")
 	}
-	revoked := team
+	viewOnly := team
+	viewAg := viewOnly.Agents[idInviteOnly]
+	viewAg.PairAccess = &crewPairAccess{Default: "view"}
+	viewOnly.Agents[idInviteOnly] = viewAg
+	if err := writeCrewTeamAgentFixture(viewOnly); err != nil {
+		t.Fatal(err)
+	}
+	if !crewTeamChatReadable(viewOnly, viewOnly.Agents[idInviteOnly], "u-priya") {
+		t.Fatal("view-only teammate must still see paired chat as readable")
+	}
+	if res, err := crewTeamReadChat(priyaCtx, "u-priya", inviteAddr, map[string]any{"query": "invite-marker"}); err != nil || res["agent"] != "InvitedOnly" {
+		t.Fatalf("view-only teammate read failed: res=%#v err=%v", res, err)
+	}
+	revoked := viewOnly
 	ag := revoked.Agents[idInviteOnly]
 	ag.People = nil
+	ag.PairAccess = nil
 	ag.Shared = true // revoked pair while still shared
 	revoked.Agents[idInviteOnly] = ag
 	if err := writeCrewTeamAgentFixture(revoked); err != nil {
