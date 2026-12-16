@@ -79,7 +79,7 @@ func teamBrainOn() bool { return featureflags.On("team_brain") }
 func teamBrainGuide(sources []teamSource) string {
 	for _, s := range sources {
 		if s.Kind == teamBrainKind {
-			return "Team brain: the Brain folder " + s.Path + " holds what this Team knows. For Team questions, search it first (brain_read action=search folder_path=" + s.Path + "), then the whole Brain without folder_path; dedupe by entry, and say which pages came from the Team brain and which from the company Brain. Read its README.md for the Team's filing rules before saving. Save there only when the person asks, and only to this Team's brain unless they name another Team: draft the page, show it, and save when they agree. Keep replaced pages; mark them status: replaced and link the new page with replaces: \"[[path]]\". If a request goes against an active decision page, say so once with its link, then do what was asked. For what changed, use brain_browse action=changes folder_path=" + s.Path + ". To share a Team page with the company when asked, move it (brain_update action=move, which keeps its history) to a folder under Shared/ they choose (default Shared/Company/), then save a one-line page at the old path linking to the new one. Kind \"Brain page\" sources are company pages this Team relies on; check them too."
+			return "Team brain: the Brain folder " + s.Path + " holds what this Team knows. For Team questions, search it first (brain_read action=search folder_path=" + s.Path + "), then the whole Brain without folder_path; dedupe by entry, and say which pages came from the Team brain and which from the company Brain. Read its README.md for the Team's filing rules before saving. When an important decision is made, proactively offer to save a short, non-private draft. Show the exact draft and destination in chat with Save / Skip. Never write without explicit approval. Save only to this Team unless another is named. Keep replaced pages; mark them status: replaced and link the new page with replaces: \"[[path]]\". If a request goes against an active decision page, say so once with its link, then do what was asked. For what changed, use brain_browse action=changes folder_path=" + s.Path + ". To share a Team page with the company when asked, move it (brain_update action=move, which keeps its history) to a folder under Shared/ they choose (default Shared/Company/), then save a one-line page at the old path linking to the new one. Kind \"Brain page\" sources are company pages this Team relies on; check them too."
 		}
 	}
 	return ""
@@ -377,7 +377,7 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 		return nil, err
 	}
 	if action == "context_version" {
-		return map[string]uint64{"version": b.Version}, nil
+		return map[string]any{"version": b.Version, "has_knowledge": teamBrainOn() && knowledgeFolder(b.Sources) != ""}, nil
 	}
 	v := b.view(since, args["context_since"] == nil)
 	if v.Full {
@@ -514,30 +514,40 @@ func (api *StreamingAPI) appendSourceNotice(ctx context.Context, req *QueryReque
 		return
 	}
 	key := sourceSession{c.UserID, crewProjectIDOfRoot(req.SelectedFolder), session}
-	val, ok := sourceSessions.Load(key)
-	if !ok {
+	if session == "" || key.Project == "" {
 		return
 	}
-	prior := val.(sourceCursor)
+	val, ok := sourceSessions.Load(key)
+	if !ok && !teamBrainOn() {
+		return
+	}
+	prior := sourceCursor{Team: key.Project}
+	if ok {
+		prior = val.(sourceCursor)
+	}
+	hasKnowledge := false
 	ctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()
 	var version uint64
 	if IsLocalMode() {
 		b, err := crewroot.ReadSync(key.Project)
-		if err != nil || b == nil || b.Side != "local" || b.PeerProjectID != prior.Team {
+		if err != nil || b == nil || b.Side != "local" || b.PeerProjectID == "" || (ok && b.PeerProjectID != prior.Team) {
 			return
 		}
+		prior.Team = b.PeerProjectID
 		conn, err := desktopConnectionFor(c.UserID, b.ConnectionID)
 		if err != nil {
 			return
 		}
 		var result struct {
-			Version uint64 `json:"version"`
+			Knowledge bool   `json:"has_knowledge"`
+			Version   uint64 `json:"version"`
 		}
 		if crewTeamRemoteJSON(ctx, c.UserID, conn, http.MethodPost, "/api/crew-teams/"+url.PathEscape(prior.Team)+"/checklists", map[string]any{"action": "context_version"}, &result) != nil {
 			return
 		}
 		version = result.Version
+		hasKnowledge = result.Knowledge
 	} else {
 		if key.Project != prior.Team {
 			return
@@ -554,8 +564,24 @@ func (api *StreamingAPI) appendSourceNotice(ctx context.Context, req *QueryReque
 			return
 		}
 		version = b.Version
+		hasKnowledge = teamBrainOn() && knowledgeFolder(b.Sources) != ""
+	}
+	if !ok {
+		// A metadata check is not a source read. Do not advance the read cursor.
+		prior.Notified = version
+		if _, loaded := sourceSessions.LoadOrStore(key, prior); loaded {
+			return
+		}
+		if hasKnowledge {
+			req.Query = appendTurnContextNote(req.Query, knowledgePointer)
+			log.Printf("[TEAM_KNOWLEDGE] event=pointer project=%s viewer=%s", key.Project, c.UserID)
+		}
+		return
 	}
 	if note := sourceNotice(key, prior, version); note != "" {
+		if hasKnowledge {
+			note += " " + knowledgePointer
+		}
 		req.Query = appendTurnContextNote(req.Query, note)
 		log.Printf("[TEAM_CONTEXT] event=turn_hint project=%s person=%s from=%d to=%d", key.Project, c.UserID, prior.Read, version)
 	}
