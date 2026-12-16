@@ -92,6 +92,13 @@ type workspaceGitRepo struct {
 	common     string // The repository's shared Git folder, for FetchedAt.
 }
 
+// workspaceGitStatusReply is op=status with the server's repo record; it mirrors apicontract.GitStatusResponse.
+type workspaceGitStatusReply struct {
+	Repos          []workspaceGitRepo `json:"repos"`
+	MoreRepos      bool               `json:"more_repos"`
+	GitUnavailable bool               `json:"git_unavailable,omitempty"`
+}
+
 type workspaceGitBranch = apicontract.GitBranch
 type workspaceGitStash = apicontract.GitStash
 type workspaceGitBlameLine = apicontract.GitBlameLine
@@ -855,10 +862,10 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if res.Unavailable {
-			writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"repos": res.Repos, "git_unavailable": true})
+			writeWorkspaceGitJSON(w, http.StatusOK, workspaceGitStatusReply{Repos: res.Repos, GitUnavailable: true})
 			return
 		}
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"repos": res.Repos, "more_repos": res.More})
+		writeWorkspaceGitJSON(w, http.StatusOK, workspaceGitStatusReply{Repos: res.Repos, MoreRepos: res.More})
 		return
 	}
 	base, ok := workspaceGitPhysicalPath(r, requestWorkflowWorkspacePath(r))
@@ -873,7 +880,7 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		// Nothing on disk yet: not an error, just no repos.
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"repos": []workspaceGitRepo{}})
+		writeWorkspaceGitJSON(w, http.StatusOK, workspaceGitStatusReply{Repos: []workspaceGitRepo{}})
 		return
 	}
 	if op == "developer_tools_status" {
@@ -883,7 +890,7 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"repos": []workspaceGitRepo{}, "git_unavailable": true})
+		writeWorkspaceGitJSON(w, http.StatusOK, workspaceGitStatusReply{Repos: []workspaceGitRepo{}, GitUnavailable: true})
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), workspaceGitRootKey{}, realBase), workspaceGitTimeout)
@@ -1143,7 +1150,7 @@ func serveWorkspaceGitRead(w http.ResponseWriter, r *http.Request, ctx context.C
 		if len(out) > workspaceGitMaxDiffBytes {
 			out, truncated = out[:workspaceGitMaxDiffBytes], true
 		}
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"diff": string(out), "truncated": truncated})
+		writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitDiffResponse{Diff: string(out), Truncated: truncated})
 	case "branch_compare":
 		serveWorkspaceGitBranchCompare(w, ctx, repoDir, query.Get("base"), githubOwner)
 	case "branch_diff":
@@ -1164,7 +1171,7 @@ func serveWorkspaceGitRead(w http.ResponseWriter, r *http.Request, ctx context.C
 		if len(out) > workspaceGitMaxDiffBytes {
 			out, truncated = out[:workspaceGitMaxDiffBytes], true
 		}
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"diff": string(out), "truncated": truncated})
+		writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitDiffResponse{Diff: string(out), Truncated: truncated})
 	case "commit":
 		serveWorkspaceGitCommit(w, ctx, repoDir, query.Get("commit"))
 	case "branches":
@@ -1173,7 +1180,7 @@ func serveWorkspaceGitRead(w http.ResponseWriter, r *http.Request, ctx context.C
 			writeWorkspaceGitJSON(w, http.StatusInternalServerError, map[string]string{"error": "git failed"})
 			return
 		}
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"branches": parseWorkspaceGitBranches(string(out))})
+		writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitBranchesResponse{Branches: parseWorkspaceGitBranches(string(out))})
 	case "stashes":
 		out, _ := workspaceGitCommand(ctx, repoDir, "stash", "list", "--max-count=50", "--format=%gd%x1f%gs%x1f%cI").Output()
 		stashes := []workspaceGitStash{}
@@ -1183,7 +1190,7 @@ func serveWorkspaceGitRead(w http.ResponseWriter, r *http.Request, ctx context.C
 				stashes = append(stashes, workspaceGitStash{Ref: parts[0], Message: parts[1], Date: parts[2]})
 			}
 		}
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"stashes": stashes})
+		writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitStashesResponse{Stashes: stashes})
 	case "blame":
 		if file == "" {
 			writeWorkspaceGitJSON(w, http.StatusBadRequest, map[string]string{"error": "file is required"})
@@ -1195,7 +1202,7 @@ func serveWorkspaceGitRead(w http.ResponseWriter, r *http.Request, ctx context.C
 			return
 		}
 		lines, truncated := parseWorkspaceGitBlame(out)
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"lines": lines, "truncated": truncated})
+		writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitBlameResponse{Lines: lines, Truncated: truncated})
 	case "log":
 		args := []string{"log", "--no-color", "-n", strconv.Itoa(workspaceGitMaxCommits), "--date=iso-strict", "--format=%H%x1f%an%x1f%ad%x1f%s%x1f%D%x1e"}
 		if file != "" {
@@ -1228,7 +1235,7 @@ func serveWorkspaceGitRead(w http.ResponseWriter, r *http.Request, ctx context.C
 				}
 			}
 		}
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"commits": commits})
+		writeWorkspaceGitJSON(w, http.StatusOK, apicontract.GitLogResponse{Commits: commits})
 	default:
 		writeWorkspaceGitJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown op"})
 	}

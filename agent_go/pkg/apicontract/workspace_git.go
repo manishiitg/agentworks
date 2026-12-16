@@ -381,6 +381,41 @@ type ReviewThreadsResponse struct {
 	CanReview bool           `json:"can_review"`
 }
 
+// GitStatusResponse is op=status: the workspace's repositories. MoreRepos is true when the repository limit left
+// some out; GitUnavailable when Git is not installed.
+type GitStatusResponse struct {
+	Repos          []GitRepo `json:"repos"`
+	MoreRepos      bool      `json:"more_repos"`
+	GitUnavailable bool      `json:"git_unavailable,omitempty"`
+}
+
+// GitDiffResponse is one file's diff (op=diff, show and branch_diff), cut off at the size limit when Truncated.
+type GitDiffResponse struct {
+	Diff      string `json:"diff"`
+	Truncated bool   `json:"truncated"`
+}
+
+// GitBranchesResponse is op=branches.
+type GitBranchesResponse struct {
+	Branches []GitBranch `json:"branches"`
+}
+
+// GitStashesResponse is op=stashes.
+type GitStashesResponse struct {
+	Stashes []GitStash `json:"stashes"`
+}
+
+// GitBlameResponse is op=blame.
+type GitBlameResponse struct {
+	Lines     []GitBlameLine `json:"lines"`
+	Truncated bool           `json:"truncated"`
+}
+
+// GitLogResponse is op=log.
+type GitLogResponse struct {
+	Commits []GitCommit `json:"commits"`
+}
+
 // WorkspaceGitSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/workspace-git.schema.json -> frontend/src/generated/workspace-git.ts.
 type WorkspaceGitSchema struct {
@@ -421,4 +456,10 @@ type WorkspaceGitSchema struct {
 	ReviewThread               ReviewThread               `json:"review_thread"`
 	ReviewThreadRequest        ReviewThreadRequest        `json:"review_thread_request"`
 	ReviewThreadsResponse      ReviewThreadsResponse      `json:"review_threads_response"`
+	GitStatusResponse          GitStatusResponse          `json:"git_status_response"`
+	GitDiffResponse            GitDiffResponse            `json:"git_diff_response"`
+	GitBranchesResponse        GitBranchesResponse        `json:"git_branches_response"`
+	GitStashesResponse         GitStashesResponse         `json:"git_stashes_response"`
+	GitBlameResponse           GitBlameResponse           `json:"git_blame_response"`
+	GitLogResponse             GitLogResponse             `json:"git_log_response"`
 }
