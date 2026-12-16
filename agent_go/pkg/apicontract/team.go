@@ -872,6 +872,8 @@ type TeamHelpLine struct {
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
 	PanelKind       string                    `json:"panel_kind,omitempty"`
+	// CoOwnerReadIDs lists other active builders (owner/co-owners) whose direct online project chats this builder reads view-only without Pair (#8491), for both team.on true and false.
+	CoOwnerReadIDs  []string                  `json:"co_owner_read_ids,omitempty"`
 	Reachable       []TeamPanelReachableAgent `json:"reachable"`
 	OnlineProjects  []TeamOnlineProject       `json:"online_projects,omitempty"`
 	Team            Team                      `json:"team"`

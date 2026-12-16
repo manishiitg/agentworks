@@ -101,6 +101,37 @@ const (
 	crewViewTabs
 )
 
+func crewRecordBuilder(rec projectOwnerRecord, id string) bool {
+	return id != "" && (id == rec.OwnerID || (containsID(rec.CoOwners, id) && !containsID(rec.Users, id))) && crewTeamAccountActive(id)
+}
+
+// crewCoOwnerReadPeerIDs returns the other active project builders (owner + co-owners)
+// whose direct online project chats viewer may read view-only without Pair (#8491).
+// Applies regardless of whether team.json has On true or false.
+func crewCoOwnerReadPeerIDs(project, viewer string) []string {
+	if IsLocalMode() || project == "" || viewer == "" {
+		return nil
+	}
+	rec, ok := crewOwnerRecord(project)
+	if !ok || rec.MineFor != "" || rec.Product != crewProfileID || rec.ProjectID != project || !crewRecordLivesOnServer(rec) {
+		return nil
+	}
+	if !crewRecordBuilder(rec, viewer) {
+		return nil
+	}
+	var out []string
+	add := func(id string) {
+		if id != "" && id != viewer && crewRecordBuilder(rec, id) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	add(rec.OwnerID)
+	for _, id := range rec.CoOwners {
+		add(id)
+	}
+	return out
+}
+
 // #8491: use the current project roles, not a saved Pair or a rewritten
 // audience. Both people must build this exact online project. A Member's
 // personal thread, a Mac relay and internal scratch tabs do not qualify.
@@ -114,10 +145,7 @@ func crewCoOwnerReadsChat(project, owner, viewer string, record ProductConversat
 	if !ok || rec.MineFor != "" || rec.Product != crewProfileID || rec.ProjectID != project || !crewRecordLivesOnServer(rec) {
 		return false
 	}
-	builder := func(id string) bool {
-		return (id == rec.OwnerID || (containsID(rec.CoOwners, id) && !containsID(rec.Users, id))) && crewTeamAccountActive(id)
-	}
-	if !builder(owner) || !builder(viewer) {
+	if !crewRecordBuilder(rec, owner) || !crewRecordBuilder(rec, viewer) {
 		return false
 	}
 	logOnChange("co_owner_read|"+project+"|"+key+"|"+viewer, "[CREW_TEAM] event=co_owner_chat_read project=%s tab=%s owner=%s viewer=%s", project, key, owner, viewer)

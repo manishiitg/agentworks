@@ -3043,6 +3043,12 @@
         "can_switch": {
           "type": "boolean"
         },
+        "co_owner_read_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "help": {
           "items": {
             "$ref": "#/$defs/TeamHelpLine"

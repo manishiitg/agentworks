@@ -18,34 +18,39 @@ it('keeps same-name siblings distinct and stops suppressing the linked row after
   expect(teamRowAction(ask)).toBe('Ask')
 })
 
-// #8491: only actual owners and co-owners of a shared online project read each other's direct project chats without Pair.
-it('admits only direct online project builder chats for owners and co-owners (#8491)', () => {
-  const onlineBuilderView = {
+// #8491: only the server's explicit co_owner_read_ids (Team-on or Team-off) or side-chat co_owner_read admits direct online project builder chats without Pair.
+it('admits only direct online project builder chats via explicit server signal for both team.on true and false (#8491)', () => {
+  const teamOffView = {
     panel_kind: 'online_team',
     team: { on: false },
-    people: [
-      { user_id: 'owner-1', name: 'Alice', note: 'owner', you: false },
-      { user_id: 'co-1', name: 'Bob', note: 'you', you: true },
-      { user_id: 'co-2', name: 'Cara', note: 'co-owner', you: false },
-      { user_id: 'member-1', name: 'Dan', note: 'Team', you: false },
-    ],
+    co_owner_read_ids: ['owner-1', 'co-2'],
+    people: [],
+  } as unknown as TeamTabView
+  const teamOnView = {
+    panel_kind: 'online_team',
+    team: { on: true },
+    co_owner_read_ids: ['owner-1', 'co-2'],
+    // Team-on people rows carry blank notes for co-owners — must not depend on person.note.
+    people: [{ user_id: 'co-2', name: 'Cara', note: '', you: false }],
   } as unknown as TeamTabView
 
-  // Co-owner reading owner and another co-owner's direct online project chats (including main project key).
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj', ownerId: 'owner-1' })).toBe(true)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1' })).toBe(true)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:owner-123', ownerId: 'co-2', place: 'server' })).toBe(true)
+  // Both team.on false and team.on true admit listed builders on direct project keys.
+  for (const view of [teamOffView, teamOnView]) {
+    expect(isOnlineProjectBuilderRead({ view, projectId: 'proj', key: 'proj', ownerId: 'owner-1' })).toBe(true)
+    expect(isOnlineProjectBuilderRead({ view, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1' })).toBe(true)
+    expect(isOnlineProjectBuilderRead({ view, projectId: 'proj', key: 'proj:chat:owner-123', ownerId: 'co-2', place: 'server' })).toBe(true)
+    expect(isOnlineProjectBuilderRead({ view, projectId: 'proj', key: 'proj:chat:dan', ownerId: 'member-1' })).toBe(false)
+  }
 
-  // Non-builder Member chat owner, or Member viewer (empty people).
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:dan', ownerId: 'member-1' })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: { ...onlineBuilderView, people: [] } as unknown as TeamTabView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1' })).toBe(false)
+  // Before Team tab loads, side-chat co_owner_read admits direct rows; once loaded, Team tab revocation wins.
+  expect(isOnlineProjectBuilderRead({ projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', rowCoOwnerRead: true })).toBe(true)
+  expect(isOnlineProjectBuilderRead({ projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', rowCoOwnerRead: false })).toBe(false)
+  expect(isOnlineProjectBuilderRead({ view: { panel_kind: 'online_team', team: { on: true } } as unknown as TeamTabView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', rowCoOwnerRead: true })).toBe(false)
 
-  // Mac Team, personal space, or Mac/SSH/remote-linked tabs are never treated as online builders.
-  expect(isOnlineProjectBuilderRead({ view: { ...onlineBuilderView, panel_kind: 'mac_team', team: { on: true } } as unknown as TeamTabView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1' })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: { ...onlineBuilderView, panel_kind: 'own_space' } as unknown as TeamTabView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1' })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:team:other:chat:abc', ownerId: 'owner-1' })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', chatLocation: 'mac' })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', place: 'ssh' })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', onlineProject: { id: 'other' } })).toBe(false)
-  expect(isOnlineProjectBuilderRead({ view: onlineBuilderView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'project:other/owner-1' })).toBe(false)
+  // Mac/SSH/remote-linked tabs are never treated as online builders even if a flag is present.
+  expect(isOnlineProjectBuilderRead({ view: teamOnView, projectId: 'proj', key: 'proj:team:other:chat:abc', ownerId: 'owner-1', rowCoOwnerRead: true })).toBe(false)
+  expect(isOnlineProjectBuilderRead({ view: teamOnView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', chatLocation: 'mac', rowCoOwnerRead: true })).toBe(false)
+  expect(isOnlineProjectBuilderRead({ view: teamOnView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', place: 'ssh', rowCoOwnerRead: true })).toBe(false)
+  expect(isOnlineProjectBuilderRead({ view: teamOnView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'owner-1', onlineProject: { id: 'other' }, rowCoOwnerRead: true })).toBe(false)
+  expect(isOnlineProjectBuilderRead({ view: teamOnView, projectId: 'proj', key: 'proj:chat:abc', ownerId: 'project:other/owner-1', rowCoOwnerRead: true })).toBe(false)
 })

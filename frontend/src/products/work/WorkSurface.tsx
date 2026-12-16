@@ -1185,7 +1185,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
             const location = chat.chat_location === 'mac' ? 'mac' : undefined
             if (existing.metadata?.agentProfileChatLocation !== location) state.setTabMetadata(existing.tabId, { agentProfileChatLocation: location })
             retireWorkActivityCopies(existing.tabId)
-            if (existing.metadata?.agentProfileTabOwnerID !== chat.tab_owner_id || existing.metadata?.agentProfileTabOwnerName !== chat.tab_owner_name || existing.metadata?.agentProfileTabCanWrite !== chat.can_write) state.setTabMetadata(existing.tabId, { agentProfileTabOwnerID: chat.tab_owner_id, agentProfileTabOwnerName: chat.tab_owner_name, agentProfileTabCanWrite: chat.can_write })
+            const coOwnerRead = chat.co_owner_read === true ? true : undefined
+            if (existing.metadata?.agentProfileTabOwnerID !== chat.tab_owner_id || existing.metadata?.agentProfileTabOwnerName !== chat.tab_owner_name || existing.metadata?.agentProfileTabCanWrite !== chat.can_write || existing.metadata?.agentProfileCoOwnerRead !== coOwnerRead) state.setTabMetadata(existing.tabId, { agentProfileTabOwnerID: chat.tab_owner_id, agentProfileTabOwnerName: chat.tab_owner_name, agentProfileTabCanWrite: chat.can_write, agentProfileCoOwnerRead: coOwnerRead })
             if (JSON.stringify(existing.metadata?.agentProfileOnlineProject ?? null) !== JSON.stringify(chat.online_project ?? null)) {
               state.setTabMetadata(existing.tabId, { agentProfileOnlineProject: chat.online_project })
             }
@@ -1194,6 +1195,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
             if (existing.metadata?.agentProfileConversationKey !== chat.conversation_key || !!existing.metadata?.agentProfileIsDefaultAgent !== (chat.is_default_agent === true) || existing.metadata?.agentProfileId !== profileId || existing.metadata?.agentProfileProjectId !== projectId) state.setTabMetadata(existing.tabId, { agentProfileTabOwnerID: chat.tab_owner_id,
             agentProfileTabOwnerName: chat.tab_owner_name,
             agentProfileTabCanWrite: chat.can_write,
+            agentProfileCoOwnerRead: coOwnerRead,
             agentProfileConversationKey: chat.conversation_key, agentProfileIsDefaultAgent: chat.is_default_agent === true, agentProfileId: profileId, agentProfileProjectId: projectId })
             if (chat.agent_id) {
               state.setTabMetadata(existing.tabId, { agentProfileEngine: chat.provider, agentProfileModelID: chat.model_id, agentProfileConnectionID: chat.connection_id, agentProfileChatProvider: chat.provider, agentProfileChatConnectionID: chat.connection_id })
@@ -1213,6 +1215,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
             agentProfileTabOwnerID: chat.tab_owner_id,
             agentProfileTabOwnerName: chat.tab_owner_name,
             agentProfileTabCanWrite: chat.can_write,
+            agentProfileCoOwnerRead: chat.co_owner_read === true ? true : undefined,
             agentProfileConversationKey: chat.conversation_key,
             agentProfileConversationId: chat.conversation_id,
             agentProfileTabPosition: chat.position || 0,

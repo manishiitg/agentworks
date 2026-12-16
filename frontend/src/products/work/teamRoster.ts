@@ -23,9 +23,9 @@ export function isDirectOnlineProjectChatKey(projectId?: string, key?: string): 
 }
 
 /**
- * Whether the server's Team view confirms a shared online project where the viewer is a project builder
- * (owner or co-owner) reading another project builder's direct project chat without requiring Pair (#8491).
- * Never treats Mac Teams, personal spaces, regular Members, SSH/Mac tabs, or linked remote tabs as online builders.
+ * Whether the server explicitly grants online project co-owner view-only read for this direct project chat (#8491).
+ * Uses only the server's co_owner_read_ids (Team tab, for both team.on true and false) or co_owner_read
+ * (side-chat row before Team tab loads) — never guesses from team.on or person.note, and rejects Mac/SSH/remote tabs.
  */
 export function isOnlineProjectBuilderRead(args: {
   view?: TeamTabView
@@ -35,19 +35,16 @@ export function isOnlineProjectBuilderRead(args: {
   place?: string
   chatLocation?: string
   onlineProject?: unknown
+  rowCoOwnerRead?: boolean
 }): boolean {
-  const { view, projectId, key, ownerId, place, chatLocation, onlineProject } = args
-  if (!view || view.panel_kind !== 'online_team' || view.team?.on || view.team?.change_on_mac) return false
+  const { view, projectId, key, ownerId, place, chatLocation, onlineProject, rowCoOwnerRead } = args
   if (!ownerId || ownerId.startsWith('project:')) return false
   if (chatLocation === 'mac' || onlineProject) return false
   if (place && place !== 'server') return false
   if (!isDirectOnlineProjectChatKey(projectId, key)) return false
-  const people = view.people || []
-  // crewServerTeamTabFor only populates people (with you: true) for actual project builders (owner + co-owners).
-  if (!people.some(person => person.you)) return false
-  const ownerPerson = people.find(person => person.user_id === ownerId)
-  if (!ownerPerson || ownerPerson.you) return false
-  return ownerPerson.note === 'owner' || ownerPerson.note === 'co-owner'
+  // When the live Team tab has loaded, its server-computed co_owner_read_ids is authoritative (reflects live revocations).
+  if (view) return Boolean(view.co_owner_read_ids?.includes(ownerId))
+  return Boolean(rowCoOwnerRead)
 }
 
 export function teamRowAction(row: Access) {

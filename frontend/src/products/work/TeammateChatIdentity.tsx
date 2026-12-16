@@ -30,6 +30,7 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   place:agent?.place,
   chatLocation:tab?.metadata?.agentProfileChatLocation,
   onlineProject:tab?.metadata?.agentProfileOnlineProject,
+  rowCoOwnerRead:tab?.metadata?.agentProfileCoOwnerRead===true,
  })
  const ownerPerson=team.view?.people?.find(row=>row.user_id===tab?.metadata?.agentProfileTabOwnerID)
  const person=teamAgentPerson(agent?.owner_name,agent?.online_project)||ownerShortName(ownerPerson?.name||tab?.metadata?.agentProfileTabOwnerName||'another person')

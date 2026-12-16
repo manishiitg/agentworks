@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,7 +386,7 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		relay.ServeHTTP(w, reqFor(user, session))
 		return w.Code
 	}
-	sideKeys := func(user string) map[string]bool {
+	sideRows := func(user string) map[string]AgentProfileSideChat {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "/api/agent-profiles/work/side-chats?project_id=beta", nil)
 		r = mux.SetURLVars(r.WithContext(internalBotRequestContext(r.Context(), user)), map[string]string{"id": "work"})
@@ -398,23 +399,49 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
 			t.Fatal(err)
 		}
-		got := map[string]bool{}
+		got := map[string]AgentProfileSideChat{}
 		for _, row := range rows {
-			if got[row.ConversationKey] || row.CanWrite != (row.TabOwnerID == user) {
+			if _, dup := got[row.ConversationKey]; dup || row.CanWrite != (row.TabOwnerID == user) {
 				t.Fatalf("duplicate or wrong control on %q for %s", row.ConversationKey, user)
 			}
-			got[row.ConversationKey] = true
+			got[row.ConversationKey] = row
+		}
+		return got
+	}
+	sideKeys := func(user string) map[string]bool {
+		t.Helper()
+		got := map[string]bool{}
+		for k := range sideRows(user) {
+			got[k] = true
 		}
 		return got
 	}
 	for _, user := range []string{"chosen", "uninvited", "owner"} {
-		tabs := sideKeys(user)
-		if !tabs[wholeKey] || !tabs[chosenKey] || !tabs[unregKey] {
-			t.Fatalf("project chats missing for %s: %v", user, tabs)
+		rows := sideRows(user)
+		for _, k := range []string{wholeKey, chosenKey, unregKey} {
+			row, ok := rows[k]
+			if !ok {
+				t.Fatalf("project chat %s missing for %s", k, user)
+			}
+			wantCoOwner := user != "owner"
+			if row.CoOwnerRead != wantCoOwner {
+				t.Fatalf("side-chats %s for %s: CoOwnerRead=%t, want %t", k, user, row.CoOwnerRead, wantCoOwner)
+			}
 		}
 	}
 	if sideKeys("member")[unregKey] {
 		t.Fatal("a Member gained the co-owner view")
+	}
+	// Team-on tab reply also emits explicit CoOwnerReadIDs for builders and omits them for Members (#8491).
+	betaTeam, err := readCrewTeam("beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := crewTeamTabFor(t.Context(), betaTeam, "uninvited").CoOwnerReadIDs; !slices.Contains(got, "owner") || !slices.Contains(got, "chosen") || slices.Contains(got, "uninvited") || slices.Contains(got, "member") {
+		t.Fatalf("Team-on CoOwnerReadIDs for uninvited = %v, want owner+chosen only", got)
+	}
+	if got := crewTeamTabFor(t.Context(), betaTeam, "member").CoOwnerReadIDs; len(got) != 0 {
+		t.Fatalf("Team-on CoOwnerReadIDs for member = %v, want empty", got)
 	}
 	// Reading a tab must not grant a sender access to its agent.
 	for _, user := range []string{"chosen", "uninvited"} {
@@ -525,6 +552,9 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	if got := relayCode("chosen", crewChatSessionID("beta", macWholeConv)); got != http.StatusForbidden {
 		t.Fatalf("Mac tab with Team off: %d, want 403", got)
 	}
+	if got := crewCoOwnerReadPeerIDs("beta", "chosen"); len(got) != 0 {
+		t.Fatalf("Mac relay CoOwnerReadIDs = %v, want empty", got)
+	}
 
 	// Existing chats without team.json follow role changes without rewriting the chat.
 	const noTeamKey, noTeamSess = "delta:chat:solo-tab", "sess-no-team"
@@ -542,11 +572,17 @@ func TestCrewSessionAndSideTabReadsEnforcePairedAndUnregistered(t *testing.T) {
 	if !env.api.crewSessionTabView(reqFor("chosen", noTeamSess), noTeamSess) || relayCode("chosen", noTeamSess) != http.StatusOK {
 		t.Fatal("co-owner lost an existing chat without team.json")
 	}
+	if got := crewTeamTabFor(t.Context(), crewTeam{ProjectID: "delta", OwnerID: "owner", On: false}, "chosen").CoOwnerReadIDs; !slices.Contains(got, "owner") {
+		t.Fatalf("Team-off CoOwnerReadIDs for chosen = %v, want owner", got)
+	}
 	if _, err := defaultProjectOwners().AddUser("work", "delta", "chosen"); err != nil {
 		t.Fatal(err)
 	}
 	if env.api.crewSessionTabView(reqFor("chosen", noTeamSess), noTeamSess) || relayCode("chosen", noTeamSess) != http.StatusForbidden {
 		t.Fatal("a former co-owner kept their co-owner view as a Member")
+	}
+	if got := crewTeamTabFor(t.Context(), crewTeam{ProjectID: "delta", OwnerID: "owner", On: false}, "chosen").CoOwnerReadIDs; len(got) != 0 {
+		t.Fatalf("revoked co-owner CoOwnerReadIDs = %v, want empty", got)
 	}
 	if got := relayCode("owner", noTeamSess); got != http.StatusOK {
 		t.Fatalf("owner lost own session when team.json absent: %d, want 200", got)

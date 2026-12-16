@@ -578,6 +578,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     space: chat.online_project?.space,
     ownerId: chat.can_write === false ? (chat.tab_owner_id || 'teammate') : undefined,
     owner: chat.can_write === false ? (ownerShortName(chat.tab_owner_name || '') || 'Teammate') : undefined,
+    coOwnerRead: chat.can_write === false && chat.co_owner_read === true ? true : undefined,
     sessionId: chat.session_id,
     session: sessions.find(item => item.session_id === chat.session_id),
     provider: chat.provider,

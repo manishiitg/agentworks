@@ -958,7 +958,7 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
       // Teammates' chats there come with the Team's own list (teamSideChats).
       if (row.can_write === false) continue
       registerRemoteSession(row.session_id, connection)
-      out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
+      out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, co_owner_read: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
         online_project: { id: online.project_id, name: online.name, connection: connection, space: online.space } })
     }
   }
@@ -1000,7 +1000,8 @@ export async function teamSideChats(profileId: string, projectId: string, worksp
   return (rows || []).filter(row => row.can_write === false && !row.on_your_mac && row.tab_owner_id && row.session_id && row.conversation_key.includes(':chat:')).map(row => {
     registerRemoteSession(row.session_id, binding.connection)
     // A teammate's chat in an online project already comes as <team>:team:<its key> (#6793).
-    return { ...row, conversation_key: `${projectId}:team:${row.conversation_key.split(':team:').pop()}`, chat_location: undefined, agent_id: undefined }
+    // Never carry direct online co-owner read onto a Mac project's :team: mirror (#8491).
+    return { ...row, conversation_key: `${projectId}:team:${row.conversation_key.split(':team:').pop()}`, chat_location: undefined, agent_id: undefined, co_owner_read: undefined }
   })
 }
 

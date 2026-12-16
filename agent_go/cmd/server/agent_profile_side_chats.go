@@ -214,6 +214,7 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		row := AgentProfileSideChat{
 			ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID,
 			TabOwnerID: tab.OwnerID, CanWrite: tab.OwnerID == userID,
+			CoOwnerRead: tab.OwnerID != userID && crewCoOwnerReadsChat(projectID, tab.OwnerID, userID, record),
 			Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples,
 			Pinned: !tab.Identity.Unpinned, Position: tab.Identity.Position,
 			HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != "",
