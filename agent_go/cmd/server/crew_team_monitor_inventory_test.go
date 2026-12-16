@@ -19,7 +19,7 @@ func TestCrewTeamMonitorIncludesJoinedTeamsOutsideOwnNavigation(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member","products":["work"]},{"id":"member","username":"member","role":"member","products":["work"]},{"id":"invited","username":"invited","role":"member","products":["work"]}]}`)
 	for _, id := range []string{"joined-a", "joined-b", "joined-c", "joined-d"} {
-		if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: id, ProjectID: id, OwnerID: "owner", Shared: true}); err != nil {
+		if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: id, ProjectID: id, OwnerID: "owner", Shared: true, Users: []string{"member"}}); err != nil {
 			t.Fatal(err)
 		}
 		team := crewTeam{ProjectID: id, Name: id, OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}, {UserID: "invited", Invited: true}}}

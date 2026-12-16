@@ -228,6 +228,7 @@ func TestCrewAgentForkHTTPNamedRecipientBoundary(t *testing.T) {
 // audience-admitted source may be copied, including when its Mac is offline.
 func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other", Where: "mac", MacPair: "recipient-pair"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"source": true}})}
 	var source crewTeamRegisteredAgent
 	for _, a := range team.Agents {
@@ -413,6 +414,8 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 			case "only_me":
 				a.InTeam = false
 			case "removed":
+				stopCrewUsersForTest(t, externalCommandCrewRoot)
+				t.Cleanup(func() { shareCrewUsersForTest(t, externalCommandCrewRoot, "other") })
 				current.People = nil
 			}
 			current.Agents[source.ID] = a
@@ -739,6 +742,7 @@ func TestCrewAgentForkDirectUploadAllowsPrivateAgentAndRejectsNonSender(t *testi
 func TestCompleteCrewAgentForkAcceptsMemberMacPrefixedChatKey(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	newExternalCrewCommandFixture(t)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "member")
 	now := time.Now().UTC()
 	sourceID := crewTeamAgentIDPrefix + "11111111-1111-4111-8111-111111111111"
 	copyID := crewTeamAgentIDPrefix + "22222222-2222-4222-8222-222222222222"
@@ -850,6 +854,7 @@ func TestCrewTeamReadChatOwnChatHint(t *testing.T) {
 func TestCrewAgentForkToTeammateAutoPairsAndLinksParent(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"recipient","role":"member","products":["work"]},{"id":"other","role":"member","products":["work"]}]}`)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "recipient", "other")
 	team := crewTeam{
 		RegistryVersion: 1,
 		ProjectID:       "team",

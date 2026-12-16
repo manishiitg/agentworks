@@ -30,6 +30,7 @@ func TestTeamChecklistApplyStaysOwnAndKeyStatusIsLiveMetadata(t *testing.T) {
 		t.Fatal(historyErr)
 	}
 	f.api.chatStore = history
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Folder: crewTeamFolder{ID: "files", Folders: []string{"team"}}}
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)

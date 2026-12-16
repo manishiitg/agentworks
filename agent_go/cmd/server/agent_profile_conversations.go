@@ -385,7 +385,11 @@ func (api *StreamingAPI) resolveDeletableProject(r *http.Request) (userID, actin
 	actingFor, coOwner = userID, false
 	binding, err = resolveProductConversationBinding(r.Context(), userID, profile, projectID)
 	if err != nil && isProjectProfileID(profile.ID) {
-		if crew, crewErr := resolveCrewProjectBinding(r.Context(), userID, profile, projectID, ""); crewErr == nil && crew.CoOwner {
+		if crew, crewErr := resolveCrewProjectBinding(r.Context(), userID, profile, projectID, ""); crewErr == nil {
+			if !crew.CoOwner {
+				log.Printf("[CREW_DELETE] event=delete_refused project=%s caller=%s reason=not_builder", projectID, userID)
+				return "", "", false, agentprofiles.Profile{}, productConversationBinding{}, http.StatusForbidden, "Only the project's owner or co-owners can delete it."
+			}
 			binding, err, actingFor, coOwner = crew.Binding, nil, crew.OwnerID, true
 		}
 	}

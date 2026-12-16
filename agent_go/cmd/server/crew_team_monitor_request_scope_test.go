@@ -152,6 +152,10 @@ func TestCrewTeamMonitorRequestScopeParityAndRefusals(t *testing.T) {
 	writeTeam("team-b", teamB)
 	writeTeam("team-closed", teamClosed)
 	writeTeam("team-outsider", teamOutsider)
+	shareCrewUsersForTest(t, "Crew/team-a", "member", "observer")
+	shareCrewUsersForTest(t, "Crew/team-b", "member")
+	shareCrewUsersForTest(t, "Crew/team-closed", "member")
+	shareCrewUsersForTest(t, "Crew/team-outsider", "observer")
 
 	// Bridge stamps (including two Teams sharing one conversation).
 	stampA := &crewTeamActivityStamp{
@@ -552,6 +556,7 @@ func TestCrewTeamMonitorRequestScopeParityAndRefusals(t *testing.T) {
 
 	// 5. Removal from Team takes effect on the very next request (no cross-request cache).
 	teamBRemoved := teamBBoth
+	stopCrewUsersForTest(t, "Crew/team-b")
 	teamBRemoved.People = nil
 	writeTeam("team-b", teamBRemoved)
 	afterViews, err := crewTeamMonitorFor(ctx, "member", "day")

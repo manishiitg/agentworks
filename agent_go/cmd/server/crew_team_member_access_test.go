@@ -328,7 +328,7 @@ func TestCrewTeamAgentRulePersistsAndReturnsPurpose(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"member","username":"member","products":["work"]}]}`)
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "rule-purpose", OwnerID: "owner", ProjectID: "rule-purpose"}); err != nil {
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "rule-purpose", OwnerID: "owner", Users: []string{"member"}, ProjectID: "rule-purpose"}); err != nil {
 		t.Fatal(err)
 	}
 	ws, documents := newFakeWorkspaceServer(t)

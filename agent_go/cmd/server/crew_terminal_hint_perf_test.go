@@ -94,6 +94,15 @@ func TestCrewTeamTerminalHintAdmissionAndWakeDedup(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// Online membership comes from the project roster. Replace it with
+		// the fixture on each write so revocation is real, not just a UI edit.
+		root := "Crew/" + project
+		stopCrewUsersForTest(t, root)
+		for _, p := range team.People {
+			if p.UserID != team.OwnerID && !p.Invited {
+				shareCrewUsersForTest(t, root, p.UserID)
+			}
+		}
 		dir, err := crewTeamDir(project)
 		if err != nil {
 			t.Fatal(err)

@@ -35,7 +35,7 @@ func TestResolveCrewPathOwner(t *testing.T) {
 	}
 }
 
-// The project's People and bots open it; its dashboard's audience (open to the company here) opens the pages only (#4545).
+// The project's People open it; its dashboard's audience (open to the company here) opens the pages only (#4545).
 func TestCrewAccessFor(t *testing.T) {
 	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","products":["work"]},{"id":"bob","username":"bob","products":["work"]},{"id":"carol","username":"carol","products":["agentworks"]}]}`)
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())

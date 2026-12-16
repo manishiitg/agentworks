@@ -49,6 +49,7 @@ func TestAgentRuntimeInfoUsesCanonicalTeamReachForInternalNames(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	_, _ = newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", Name: "Internal Crew", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"worker": true}})}
 	for id, a := range team.Agents {
 		a.Place = "mac"
@@ -97,8 +98,10 @@ func TestAgentRuntimeInfoUsesCanonicalTeamReachForInternalNames(t *testing.T) {
 		}
 		switch scenario {
 		case "invited":
+			stopCrewUsersForTest(t, externalCommandCrewRoot)
 			team.People[0].Invited = true
 		case "only_me":
+			shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 			for id, a := range team.Agents {
 				a.InTeam = false
 				team.Agents[id] = a

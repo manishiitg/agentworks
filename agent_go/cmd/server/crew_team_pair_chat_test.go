@@ -29,7 +29,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		{"id":"sam","username":"sam","role":"member","products":["work"]},
 		{"id":"outsider","username":"outsider","role":"member","products":["work"]}
 	]}`)
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-proj", OwnerID: "owner", ProjectID: "pair-proj"}); err != nil {
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-proj", OwnerID: "owner", ProjectID: "pair-proj", Users: []string{"priya", "sam"}}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

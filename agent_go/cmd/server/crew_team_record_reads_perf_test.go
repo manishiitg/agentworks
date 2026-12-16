@@ -96,6 +96,10 @@ func TestCrewTeamHeaderFirstScanParityAndInstantRevocation(t *testing.T) {
 	registerTeam("team-off-1", "owner", false, []crewTeamPerson{{UserID: "member"}}, makeAgents("owner", 30))
 	registerTeam("team-off-2", "owner", false, []crewTeamPerson{{UserID: "member"}}, makeAgents("owner", 30))
 
+	for _, project := range []string{"team-admit-1", "team-admit-2", "team-off-1", "team-off-2"} {
+		shareCrewUsersForTest(t, "Crew/"+project, "member")
+	}
+
 	// 1. crewTeamMonitorFor: full-decodes ONLY the 2 admitted Teams, skips 7 via header.
 	fullBefore := crewTeamRecordFullDecodes.Load()
 	hdrBefore := crewTeamRecordHeaderOnly.Load()
@@ -126,6 +130,7 @@ func TestCrewTeamHeaderFirstScanParityAndInstantRevocation(t *testing.T) {
 	}
 
 	// 3. Instant revocation (zero auth cache): removing member takes effect on the very next request.
+	stopCrewUsersForTest(t, "Crew/team-admit-2")
 	writeFixtureTeam(crewTeam{
 		ProjectID: "team-admit-2",
 		OwnerID:   "owner",

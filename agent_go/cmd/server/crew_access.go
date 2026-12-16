@@ -34,13 +34,11 @@ import (
 // and never adopts the owner's live session.
 type crewProjectBinding struct {
 	OwnerID string
-	// OwnedByCaller is the permission to build: the main owner, or a joined Team member (crew_co_owners.go). OwnerID stays the main
-	// owner either way.
+	// Only the main owner and co-owners manage the project. A User gets
+	// a verified binding for their own chat, never the owner's session.
 	OwnedByCaller bool
-	// CoOwner is true when the caller builds as a joined Team member. Such a binding is the reader-style one (no manifest coupling,
-	// no authoritative session of the main owner's): each person keeps their own conversations.
-	CoOwner bool
-	Binding productConversationBinding
+	CoOwner       bool
+	Binding       productConversationBinding
 }
 
 // crewProjectOwnerID returns the owning user ID of a crew workspace path.
@@ -207,14 +205,17 @@ func readCrewProjectBinding(ctx context.Context, callerID string, profile agentp
 	if !projectSharingEnabled() {
 		return denied()
 	}
-	// A Crew its owner made private resolves for nobody else.
+	// Join by the current role, not just the right to work in this project.
 	reader := func(ownerID string, binding productConversationBinding) (crewProjectBinding, error) {
-		if crewIsCoOwner(binding.WorkspacePath, callerID) {
-			co := readerCrewProjectBinding(ownerID, binding)
-			co.OwnedByCaller, co.CoOwner = true, true
-			return co, nil
+		access := crewNonOwnerAccess(binding.WorkspacePath, callerID)
+		if access == crewAccessNone {
+			return denied()
 		}
-		return denied()
+		result := readerCrewProjectBinding(ownerID, binding)
+		result.CoOwner = access == crewAccessOwner
+		result.OwnedByCaller = result.CoOwner
+		logOnChangeEvery("project_binding|"+binding.ResourceID+"|"+callerID, logOnChangeSteady, "[CREW_ACCESS] event=project_binding project=%s caller=%s co_owner=%t", binding.ResourceID, callerID, result.CoOwner)
+		return result, nil
 	}
 	// A Crew at the shared root (PLAT-442 step 4) has its owner in the server's registry: one listing of Crew/ finds
 	// it whoever the owner is (not the caller, whose own were tried above).

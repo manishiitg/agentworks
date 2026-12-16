@@ -96,9 +96,18 @@ const (
 	crewAccessOwner
 )
 
-// crewAccessFor is Crew Run mode: the owner has full access, any other user
-// with the Crew product reads (while project sharing is on), everyone else has none. A crew whose owner
-// cannot be established is nobody's.
+// The binding and raw project routes must agree. Working in a project is
+// not permission to manage it (#8494). A dashboard grant alone is neither.
+func crewNonOwnerAccess(root, caller string) crewAccessLevel {
+	switch crewRoleOf(root, caller) {
+	case crewRoleCoOwner:
+		return crewAccessOwner
+	case crewRoleUser:
+		return crewAccessReader
+	}
+	return crewAccessNone
+}
+
 func crewAccessFor(claims *UserClaims, ref crewPathRef) crewAccessLevel {
 	if claims == nil || ref.OwnerID == "" {
 		return crewAccessNone
@@ -111,16 +120,7 @@ func crewAccessFor(claims *UserClaims, ref crewPathRef) crewAccessLevel {
 		return crewAccessNone
 	}
 
-	// A joined Team member builds with the same rights as the main owner (crew_co_owners.go); identity stays the main owner's.
-	if crewIsCoOwner(ref.Root, claims.UserID) {
-		return crewAccessOwner
-	}
-	// Another user's Crew is read while it is shared (the default, DECISIONS 2026-10-08); when sharing is off or the
-	// owner made the Crew private, nobody else sees even that the Crew exists or is working.
-	if crewSharedWith(ref.Root, claims.UserID) {
-		return crewAccessReader
-	}
-	return crewAccessNone
+	return crewNonOwnerAccess(ref.Root, claims.UserID)
 }
 
 // crewPageAccess says whether the caller may open the project's dashboard pages and their live data: anyone with

@@ -37,6 +37,8 @@ func TestNativeChatJoinsOnlyTeamsItsPersonIsIn(t *testing.T) {
 	seed(crewTeam{RegistryVersion: 1, ProjectID: "invited", OwnerID: "owner", Name: "Invited", On: true, People: []crewTeamPerson{{UserID: "member", Invited: true}}})
 	seed(crewTeam{RegistryVersion: 1, ProjectID: "off", OwnerID: "owner", Name: "Off", On: false, People: []crewTeamPerson{{UserID: "member"}}})
 
+	shareCrewUsersForTest(t, "Crew/joined", "member")
+	shareCrewUsersForTest(t, "Crew/off", "member")
 	if ids, _ := terminalTeamsOfPerson(t.Context(), "member"); !slices.Equal(ids, []string{"joined"}) {
 		t.Fatalf("member's Teams = %v, want only the joined, switched-on one", ids)
 	}

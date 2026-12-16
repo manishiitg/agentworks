@@ -145,6 +145,7 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write online project record: %v", err)
 	}
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "teammate")
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: "team",
 		OwnerID:   "owner",
@@ -398,7 +399,7 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + disabledJob.Schedule.ID + " viewer=teammate event=run_refused reason=schedule_disabled",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + workflowJob.Schedule.ID + " viewer=teammate event=run_refused reason=workflow_owner_only",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + enabledJob.Schedule.ID + " viewer=teammate event=run_refused reason=scheduler_paused",
-		"[CREW_TEAM] project=team event=online_schedules_filtered online_project=online-ops viewer=teammate hidden=1 reason=chat_not_shared",
+		"[CREW_TEAM] project=team event=online_schedules_filtered online_project=online-ops viewer=teammate hidden=1 names_only=0 reason=chat_not_paired",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + privateJob.Schedule.ID + " viewer=teammate event=run_refused reason=chat_not_shared",
 	} {
 		if !strings.Contains(logs, want) {

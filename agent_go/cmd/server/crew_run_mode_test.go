@@ -641,7 +641,7 @@ func newCrewRunModeFixture(t *testing.T) *crewRunModeFixture {
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"aman","can_create":true},{"id":"reader","username":"vaibhav","can_create":true},{"id":"stranger","username":"stranger","can_create":true}]}`)
 	registerTestCrew(t, "alpha", "owner", true, "crew-aaa")
 	registerTestCrew(t, "beta", "reader", true, "crew-bbb")
-	// The reader uses Alpha in Run mode through a bot; its open dashboard alone would give its pages only (#4545).
+	// This User works in their own chat; an open dashboard alone grants only its pages (#4545).
 	shareCrewUsersForTest(t, crewRunModeOwnerRoot, "reader")
 
 	shared := NewWorkflowManifest("Shared")
