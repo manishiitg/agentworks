@@ -268,11 +268,24 @@ func TestCrewTeamTabAndTerminalAgentsAdmitCompanyTeamMemberWhenTeamOff(t *testin
 		foldersW := call(http.MethodGet, "/api/crew-teams/"+project+"/folders", bob, "")
 		assertForbiddenReason(t, foldersW, "not_team_member")
 
-		// Team writes must stay refused for non-builder company-Team members.
+		// Online projects refuse the Mac Team toggle before it reaches a role check.
 		writeW := call(http.MethodPut, "/api/crew-teams/"+project, bob, `{"on":true,"name":"Hijack"}`)
-		if writeW.Code != http.StatusForbidden {
-			t.Fatalf("bob PUT /crew-teams/%s status=%d want 403 body=%s", project, writeW.Code, writeW.Body.String())
+		var denied struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
 		}
+		if writeW.Code != http.StatusConflict || json.Unmarshal(writeW.Body.Bytes(), &denied) != nil || denied.Error.Code != "server_crew" {
+			t.Fatalf("member PUT status=%d want 409 server_crew body=%s", writeW.Code, writeW.Body.String())
+		}
+		// Exercise the authorization check itself, not just the unsupported toggle.
+		put := httptest.NewRequest(http.MethodPut, "/api/crew-teams/"+project, nil)
+		put = mux.SetURLVars(put.WithContext(context.WithValue(put.Context(), UserContextKey, bob)), map[string]string{"project": project})
+		refused := httptest.NewRecorder()
+		if _, _, ok := crewTeamForTab(refused, put, true); ok {
+			t.Fatal("company Team reader admitted to Team writes")
+		}
+		assertForbiddenReason(t, refused, "not_team_project")
 
 		// Outsider (not in company Team) still gets 403 reason=not_team_project on /tab and /terminal-agents.
 		assertForbiddenReason(t, call(http.MethodGet, "/api/crew-teams/"+project+"/tab", cara, ""), "not_team_project")
