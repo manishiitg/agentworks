@@ -16,6 +16,7 @@ const virtuosoContextRefs: unknown[] = []
 const virtuosoItemContentRefs: unknown[] = []
 const virtuosoDataSnapshots: { key: string }[][] = []
 let latestAtBottomStateChange: ((atBottom: boolean) => void) | undefined
+let latestRangeChanged: ((range: { startIndex: number; endIndex: number }) => void) | undefined
 
 vi.mock('react-virtuoso', () => ({
   Virtuoso: ({
@@ -25,6 +26,7 @@ vi.mock('react-virtuoso', () => ({
     itemContent,
     computeItemKey,
     atBottomStateChange,
+    rangeChanged,
     firstItemIndex = 0,
   }: {
     data: { key: string }[]
@@ -34,11 +36,13 @@ vi.mock('react-virtuoso', () => ({
     itemContent: (index: number, item: { key: string }) => React.ReactNode
     computeItemKey: (index: number, item: { key: string }) => string
     atBottomStateChange?: (atBottom: boolean) => void
+    rangeChanged?: (range: { startIndex: number; endIndex: number }) => void
   }) => {
     virtuosoContextRefs.push(context)
     virtuosoItemContentRefs.push(itemContent)
     virtuosoDataSnapshots.push(data)
     latestAtBottomStateChange = atBottomStateChange
+    latestRangeChanged = rangeChanged
     const Footer = components?.Footer
     return (
       <div data-testid="mock-virtuoso" data-first-item-index={String(firstItemIndex)}>
@@ -113,6 +117,7 @@ describe('message_list timer and nested-update regressions (#7593)', () => {
     virtuosoItemContentRefs.length = 0
     virtuosoDataSnapshots.length = 0
     latestAtBottomStateChange = undefined
+    latestRangeChanged = undefined
     vi.mocked(describeToolStepMod.describeToolStep).mockClear()
     useChatDisplayStore.setState({ showThinking: false, showTools: false })
   })
@@ -577,5 +582,107 @@ describe('message_list timer and nested-update regressions (#7593)', () => {
     } finally {
       await act(async () => root.unmount())
     }
+  })
+
+  it('keeps Virtuoso itemContent referentially stable across event-only streaming appends (#8517)', async () => {
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const u1 = makeEvent('u1', 'user_message', { content: 'First' }, 1, '2026-12-16T10:00:00.000Z')
+    const tc1Start = makeEvent('tc1-s', 'tool_call_start', { tool_call_id: 'tc1', tool_name: 'read_file', tool_params: { arguments: '{"path":"a.ts"}' } }, 2, '2026-12-16T10:00:01.000Z')
+    const tc1End = makeEvent('tc1-e', 'tool_call_end', { tool_call_id: 'tc1', tool_name: 'read_file', result: 'ok' }, 3, '2026-12-16T10:00:02.000Z')
+    const tc2Start = makeEvent('tc2-s', 'tool_call_start', { tool_call_id: 'tc2', tool_name: 'read_file', tool_params: { arguments: '{"path":"b.ts"}' } }, 4, '2026-12-16T10:00:03.000Z')
+
+    try {
+      const runtime = { state: 'running' as const, label: 'running' }
+      await act(async () => {
+        root.render(
+          <TerminalEventTranscript
+            terminal={null}
+            events={[u1, tc1Start]}
+            runtimeActivity={runtime}
+            scrollKey="perf-item-content-stable"
+          />,
+        )
+      })
+      const firstItemContent = virtuosoItemContentRefs.at(-1)
+      expect(firstItemContent).toBeTypeOf('function')
+
+      await act(async () => {
+        root.render(
+          <TerminalEventTranscript
+            terminal={null}
+            events={[u1, tc1Start, tc1End]}
+            runtimeActivity={runtime}
+            scrollKey="perf-item-content-stable"
+          />,
+        )
+      })
+      expect(virtuosoItemContentRefs.at(-1)).toBe(firstItemContent)
+
+      await act(async () => {
+        root.render(
+          <TerminalEventTranscript
+            terminal={null}
+            events={[u1, tc1Start, tc1End, tc2Start]}
+            runtimeActivity={runtime}
+            scrollKey="perf-item-content-stable"
+          />,
+        )
+      })
+      expect(virtuosoItemContentRefs.at(-1)).toBe(firstItemContent)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('skips hidden ChatTurnRail rangeChanged measurements and logs rail_measure_summary (#8517)', async () => {
+    vi.useFakeTimers()
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const phases: string[] = []
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const events: PollingEvent[] = [
+      makeEvent('u1', 'user_message', { content: 'Turn 1' }, 1, '2026-12-16T10:00:00.000Z'),
+      makeEvent('a1', 'unified_completion', { final_result: 'Reply 1' }, 2, '2026-12-16T10:00:01.000Z'),
+      makeEvent('u2', 'user_message', { content: 'Turn 2' }, 3, '2026-12-16T10:00:02.000Z'),
+      makeEvent('a2', 'unified_completion', { final_result: 'Reply 2' }, 4, '2026-12-16T10:00:03.000Z'),
+      makeEvent('u3', 'user_message', { content: 'Turn 3' }, 5, '2026-12-16T10:00:04.000Z'),
+      makeEvent('a3', 'unified_completion', { final_result: 'Reply 3' }, 6, '2026-12-16T10:00:05.000Z'),
+    ]
+
+    try {
+      await act(async () => {
+        root.render(
+          <Profiler id="message_list" onRender={(_id, phase) => phases.push(phase)}>
+            <TerminalEventTranscript
+              terminal={null}
+              events={events}
+              searchable
+              scrollKey="perf-hidden-rail"
+            />
+          </Profiler>,
+        )
+        vi.advanceTimersByTime(50)
+      })
+      expect(latestRangeChanged).toBeTypeOf('function')
+      phases.length = 0
+
+      // Rail is hidden (neither scrolling nor edge-hovered): rangeChanged must skip
+      // DOM measurements and produce zero transcript re-renders.
+      await act(async () => {
+        latestRangeChanged!({ startIndex: 1_000_000, endIndex: 1_000_002 })
+        latestRangeChanged!({ startIndex: 1_000_001, endIndex: 1_000_004 })
+        latestRangeChanged!({ startIndex: 1_000_002, endIndex: 1_000_005 })
+        vi.advanceTimersByTime(50)
+      })
+      expect(phases).toEqual([])
+    } finally {
+      await act(async () => root.unmount())
+    }
+
+    const railLogs = infoSpy.mock.calls
+      .map(args => String(args[0] ?? ''))
+      .filter(line => line.includes('[MESSAGE_LIST_PERF] event=rail_measure_summary'))
+    expect(railLogs.some(line => line.includes('measured=0 skipped_hidden=3 item_content_rebuilds=0'))).toBe(true)
   })
 })

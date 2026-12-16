@@ -2116,7 +2116,7 @@ interface TerminalEventTranscriptProps {
   quoteTabId?: string
 }
 
-const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { readingState: TranscriptReadingState; readingKey?: string }> = ({
+const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { readingState: TranscriptReadingState; readingKey?: string; serverPhase?: TurnPhase }> = ({
   events,
   terminal,
   siblingTerminals,
@@ -2156,6 +2156,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   searchable = false,
   readingState,
   readingKey,
+  serverPhase: serverPhaseProp,
 }) => {
   const showThinking = useChatDisplayStore(state => state.showThinking)
   const showTurnRailPref = useChatDisplayStore(state => state.showTurnRail)
@@ -2474,8 +2475,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     [searchable, items],
   )
   const showTurnRail = searchable && showTurnRailPref && turnRailEntries.length >= CHAT_TURN_RAIL_MIN_TURNS
-  const showTurnRailRef = useRef(showTurnRail)
-  showTurnRailRef.current = showTurnRail
+  const railRevealed = showTurnRail && (railScrollActive || railEdgeHovered)
+  const railRevealedRef = useRef(railRevealed)
+  railRevealedRef.current = railRevealed
+  const railMeasurePerfRef = useRef({ measured: 0, skippedHidden: 0, itemContentRebuilds: 0 })
   const turnRailScopeKey = useMemo(
     () => terminal?.session_id || events?.find(event => event.session_id)?.session_id || readingKey || '',
     [events, readingKey, terminal?.session_id],
@@ -2499,6 +2502,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     quoteTabId,
   }), [savedTurnPoints, handleToggleSavePoint, onForkFromMessage, forkingFromMessage, searchable, turnRailScopeKey, quoteTabId])
   const measureVisibleViewportRange = useCallback((fallback?: VisibleIndexRange) => {
+    railMeasurePerfRef.current.measured += 1
     const scroller = railScrollerRef.current
     if (scroller) {
       const scrollerRect = scroller.getBoundingClientRect()
@@ -2563,7 +2567,13 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   }, [clearRailRevealTimers, showTurnRail, turnRailScopeKey])
   useEffect(() => {
     if (!showTurnRail || !railScrollerEl) return
-    const onScroll = () => scheduleViewportMeasure()
+    const onScroll = () => {
+      if (!railRevealedRef.current) {
+        railMeasurePerfRef.current.skippedHidden += 1
+        return
+      }
+      scheduleViewportMeasure()
+    }
     const onWheel = (event: WheelEvent) => {
       if (Math.abs(event.deltaY) > 0) revealRailForScroll()
     }
@@ -2577,7 +2587,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     railScrollerEl.addEventListener('wheel', onWheel, { passive: true })
     railScrollerEl.addEventListener('touchmove', onTouchMove, { passive: true })
     railScrollerEl.addEventListener('keydown', onKeyDown)
-    scheduleViewportMeasure()
+    if (railRevealedRef.current) scheduleViewportMeasure()
     return () => {
       railScrollerEl.removeEventListener('scroll', onScroll)
       railScrollerEl.removeEventListener('wheel', onWheel)
@@ -2585,6 +2595,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       railScrollerEl.removeEventListener('keydown', onKeyDown)
     }
   }, [showTurnRail, railScrollerEl, scheduleViewportMeasure, revealRailForScroll])
+  useEffect(() => {
+    if (railRevealed) scheduleViewportMeasure()
+  }, [railRevealed, scheduleViewportMeasure])
   // Keep scrollerRef and rangeChanged referentially stable across event updates:
   // react-virtuoso puts scrollerRef in its scroll-listener useEffect deps, so
   // changing its identity on every event tears down (scrollerRef(null)) and
@@ -2594,7 +2607,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     railScrollerRef.current = next
     setRailScrollerEl(prev => (prev === next ? prev : next))
     scroll.scrollerRef(element)
-    if (showTurnRailRef.current && next) scheduleViewportMeasure()
+    if (railRevealedRef.current && next) scheduleViewportMeasure()
   }, [scroll.scrollerRef, scheduleViewportMeasure])
   const handleRailZoneMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!showTurnRail) return
@@ -2622,6 +2635,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     setRailEdgeHovered(false)
   }, [])
   const handleRangeChanged = useCallback((range: { startIndex: number; endIndex: number }) => {
+    if (!railRevealedRef.current) {
+      railMeasurePerfRef.current.skippedHidden += 1
+      return
+    }
     const base = firstItemIndexRef.current
     const startIndex = Math.max(0, range.startIndex - base)
     const endIndex = Math.max(startIndex, range.endIndex - base)
@@ -2675,7 +2692,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const turnActivity = useMemo(() => currentTurnActivity(events), [events])
   const turnStartedAt = turnActivity?.turnStartedAt
   const lastOutputAt = turnActivity?.lastActivityAt
-  const serverPhase = useMemo(() => currentTurnPhase(events), [events])
+  const serverPhase = useMemo(
+    () => (serverPhaseProp !== undefined ? serverPhaseProp : currentTurnPhase(events)),
+    [serverPhaseProp, events],
+  )
   // A quiet turn names the step it waits on, unless that step is already a running row at the end of the chat:
   // then the working line would repeat it (owner, 5 Dec), so it says only how long nothing has changed.
   const runningStepShown = useMemo(() => {
@@ -2759,6 +2779,15 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         sharing.reused = 0
         sharing.rebuilt = 0
       }
+      const railPerf = railMeasurePerfRef.current
+      if (railPerf.measured + railPerf.skippedHidden + railPerf.itemContentRebuilds > 0) {
+        console.info(
+          `[MESSAGE_LIST_PERF] event=rail_measure_summary measured=${railPerf.measured} skipped_hidden=${railPerf.skippedHidden} item_content_rebuilds=${railPerf.itemContentRebuilds}`,
+        )
+        railPerf.measured = 0
+        railPerf.skippedHidden = 0
+        railPerf.itemContentRebuilds = 0
+      }
     }
     perf.wasWorking = workingNow
   }, [workingNow])
@@ -2769,19 +2798,75 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       sharing.reused = 0
       sharing.rebuilt = 0
     }
+    const railPerf = railMeasurePerfRef.current
+    if (railPerf.measured + railPerf.skippedHidden + railPerf.itemContentRebuilds > 0) {
+      console.info(
+        `[MESSAGE_LIST_PERF] event=rail_measure_summary measured=${railPerf.measured} skipped_hidden=${railPerf.skippedHidden} item_content_rebuilds=${railPerf.itemContentRebuilds}`,
+      )
+      railPerf.measured = 0
+      railPerf.skippedHidden = 0
+      railPerf.itemContentRebuilds = 0
+    }
   }, [])
 
   const hasRuntimeActivity = Boolean(runtimeActivity)
   const itemsCount = items.length
   const streamingNativeBlock = streamingGeneration?.nativeBlock
   const terminalSessionId = terminal?.session_id
+  // Keep Virtuoso's itemContent callback referentially stable across event-only
+  // streaming appends: Virtuoso already re-renders changed rows when data={listData}
+  // updates, whereas changing itemContent on every event forces Virtuoso to re-render
+  // mounted rows and run internal useLayoutEffect measurement passes (#8517).
+  const renderDataRef = useRef({
+    firstItemIndex,
+    turnSlots,
+    questions,
+    itemsCount,
+    hasLiveText,
+    retryItem,
+    listData,
+    latestUserIndex,
+    latestUserKey,
+    replyAliases,
+    fileChanges,
+    linkedPullRequests,
+    reviewOutcomes,
+    slackWaitRows,
+    slackReadOfferRows,
+    emailSendOfferRows,
+    linkWatchOfferRows,
+    turnStartedAt,
+    setupMode,
+  })
+  renderDataRef.current = {
+    firstItemIndex,
+    turnSlots,
+    questions,
+    itemsCount,
+    hasLiveText,
+    retryItem,
+    listData,
+    latestUserIndex,
+    latestUserKey,
+    replyAliases,
+    fileChanges,
+    linkedPullRequests,
+    reviewOutcomes,
+    slackWaitRows,
+    slackReadOfferRows,
+    emailSendOfferRows,
+    linkWatchOfferRows,
+    turnStartedAt,
+    setupMode,
+  }
   const renderTranscriptItem = useCallback((absoluteIndex: number, item: TranscriptRenderItem) => {
-    const index = absoluteIndex - firstItemIndex
+    const rd = renderDataRef.current
+    const index = absoluteIndex - rd.firstItemIndex
     // Contain message margins inside the measured row. Collapsed margins
     // otherwise leave unmeasured space at the end of the virtual list.
-    const slot = turnSlots[index]
+    const slot = rd.turnSlots[index]
     const testId = item.kind === 'event' ? `terminal-clear-event-${item.event.id || item.key}` : undefined
-    const question = item.kind === 'event' ? questions.cards.get(item.event.id) : undefined
+    const question = item.kind === 'event' ? rd.questions.cards.get(item.event.id) : undefined
     const questionPrompt = question ? withClosedQuestions(question, closedCodingAgentQuestions) : question
     const planChanges = questionPrompt ? planChangesText(questionPrompt) : ''
     const body = questionPrompt
@@ -2792,15 +2877,15 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       : item.kind === 'live'
       ? <LiveAssistantTranscript nativeBlock={streamingNativeBlock} chatUIStreamMode={streamingChatUIMode} sessionId={item.sessionId} text={item.text} status={item.status} showWriting={!hasRuntimeActivity} />
       : item.kind === 'message_group'
-      ? <CompactMessages item={item} setupMode={index > latestUserIndex ? setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />
+      ? <CompactMessages item={item} setupMode={index > rd.latestUserIndex ? rd.setupMode : undefined} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />
       : item.kind === 'shell_group'
       ? <CompactShells item={item} />
       : item.kind === 'working'
-      ? <WorkingGroup item={item} live={workingNow && index === itemsCount - 1 && !hasLiveText} phase={workingNow && index === itemsCount - 1 && !hasLiveText ? turnPhase : undefined} toolLayout={toolLayout} />
+      ? <WorkingGroup item={item} live={workingNow && index === rd.itemsCount - 1 && !rd.hasLiveText} phase={workingNow && index === rd.itemsCount - 1 && !rd.hasLiveText ? turnPhase : undefined} toolLayout={toolLayout} />
       : item.kind === 'tools'
-      ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === itemsCount - 1 && !hasLiveText} turnWorking={workingNow && index > latestUserIndex} />
+      ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === rd.itemsCount - 1 && !rd.hasLiveText} turnWorking={workingNow && index > rd.latestUserIndex} />
       : item.kind === 'thinking'
-        ? <ThinkingBatch item={item} live={index === itemsCount - 1 && !hasLiveText} showText={searchable && showThinking} />
+        ? <ThinkingBatch item={item} live={index === rd.itemsCount - 1 && !rd.hasLiveText} showText={searchable && showThinking} />
         : (
           <TranscriptEvent
             event={item.event}
@@ -2808,30 +2893,30 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             onSendMessage={onSendMessage}
             onResendMessage={onResendMessage}
             onFixVisual={onFixVisual}
-            onRetryLastMessage={item === retryItem ? onRetryLastMessage : undefined}
-            latestFailure={item === retryItem}
-            compactUserBottom={listData[index + 1]?.kind === 'tools' || listData[index + 1]?.kind === 'working'}
+            onRetryLastMessage={item === rd.retryItem ? onRetryLastMessage : undefined}
+            latestFailure={item === rd.retryItem}
+            compactUserBottom={rd.listData[index + 1]?.kind === 'tools' || rd.listData[index + 1]?.kind === 'working'}
             inTurn={Boolean(slot?.agent)}
             renderInteraction={renderInteraction}
             assistantLabel={assistantLabel}
             assistantIcon={assistantIcon}
             hideTimestamp={!(slot?.showTime ?? true)}
-            setupMode={index > latestUserIndex ? setupMode : undefined}
-            latestUser={item.key === latestUserKey}
+            setupMode={index > rd.latestUserIndex ? rd.setupMode : undefined}
+            latestUser={item.key === rd.latestUserKey}
             turnUserEventId={slot?.turnUserEventId}
             turnSavedKey={slot?.turnSavedKey}
           />
         )
     const match = searchMatch?.key === item.key ? searchMatch.query : null
-    const origins = item.kind === 'event' ? replyAliases.get(item.event.id) || [item.event.id] : []
-    const changeRef = origins.map(id => fileChanges.get(id)).find(Boolean)
-    const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
-    const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
-    const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
-    const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
-    const emailSendOffersHere = item.kind === 'event' ? origins.map(id => emailSendOfferRows.get(id)).find(Boolean) : undefined
-    const linkWatchOffersHere = item.kind === 'event' ? origins.map(id => linkWatchOfferRows.get(id)).find(Boolean) : undefined
-    const turnStreamingNow = Boolean(workingNow && index === turnSlots.length - 1)
+    const origins = item.kind === 'event' ? rd.replyAliases.get(item.event.id) || [item.event.id] : []
+    const changeRef = origins.map(id => rd.fileChanges.get(id)).find(Boolean)
+    const linkedPRs = origins.map(id => rd.linkedPullRequests.get(id)).find(Boolean)
+    const reviewOutcome = origins.map(id => rd.reviewOutcomes.get(id)).find(Boolean)
+    const slackWaitsHere = item.kind === 'event' && item.event.id ? rd.slackWaitRows.get(item.event.id) : undefined
+    const slackReadOffersHere = item.kind === 'event' ? origins.map(id => rd.slackReadOfferRows.get(id)).find(Boolean) : undefined
+    const emailSendOffersHere = item.kind === 'event' ? origins.map(id => rd.emailSendOfferRows.get(id)).find(Boolean) : undefined
+    const linkWatchOffersHere = item.kind === 'event' ? origins.map(id => rd.linkWatchOfferRows.get(id)).find(Boolean) : undefined
+    const turnStreamingNow = Boolean(workingNow && index === rd.turnSlots.length - 1)
     const replySessionId = item.kind === 'event' ? item.event.session_id || terminalSessionId || '' : ''
     const displayedBody = (
       <SearchMatchContext.Provider value={match}>
@@ -2896,22 +2981,17 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             {displayedBody}
           </ChatElementDisclosureContext.Provider>
           {/* The server's active turn also owns replies before a queued user bubble. */}
-          {slot.last && slot.done && !(turnStartedAt !== undefined && Date.parse(slot.done.at) >= turnStartedAt) && !(workingNow && index === turnSlots.length - 1) && <TurnDoneSummary done={slot.done} />}
+          {slot.last && slot.done && !(rd.turnStartedAt !== undefined && Date.parse(slot.done.at) >= rd.turnStartedAt) && !(workingNow && index === rd.turnSlots.length - 1) && <TurnDoneSummary done={slot.done} />}
         </div>
       </div>
     )
   }, [
-    firstItemIndex,
-    turnSlots,
-    questions,
     closedCodingAgentQuestions,
     onAnswerCodingAgentQuestion,
     dockedCodingAgentQuestion,
     streamingNativeBlock,
     streamingChatUIMode,
     hasRuntimeActivity,
-    latestUserIndex,
-    setupMode,
     onSendMessage,
     onResendMessage,
     onFixVisual,
@@ -2919,32 +2999,27 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     assistantLabel,
     assistantIcon,
     workingNow,
-    itemsCount,
-    hasLiveText,
     turnPhase,
     toolLayout,
     searchable,
     showThinking,
-    retryItem,
     onRetryLastMessage,
-    listData,
-    latestUserKey,
     searchMatch,
-    replyAliases,
-    fileChanges,
-    linkedPullRequests,
-    reviewOutcomes,
-    slackWaitRows,
-    slackReadOfferRows,
-    emailSendOfferRows,
-    linkWatchOfferRows,
+    slackWaits,
+    projectTriggers,
     terminalSessionId,
     slackSessionId,
     refreshSlackWaits,
     railJumpKey,
     disclosureValues,
-    turnStartedAt,
   ])
+  const prevRenderItemRef = useRef<typeof renderTranscriptItem | null>(null)
+  useEffect(() => {
+    if (prevRenderItemRef.current !== null && prevRenderItemRef.current !== renderTranscriptItem) {
+      railMeasurePerfRef.current.itemContentRebuilds += 1
+    }
+    prevRenderItemRef.current = renderTranscriptItem
+  }, [renderTranscriptItem])
 
   if (listData.length === 0) {
     const state = (terminal?.state || '').trim().toLowerCase()
@@ -3152,7 +3227,7 @@ export const TerminalEventTranscript = memo(function TerminalEventTranscript(pro
   const compacting = turnPhase?.phase === 'compacting' ? (turnPhase.text || 'Compacting this chat') : ''
   return <ChatCompactingContext.Provider value={compacting}><DisclosureContext.Provider value={readingState.disclosures}>
     <MessageEditContext.Provider value={props.messageEdit ?? null}>
-      <TerminalEventTranscriptInner key={key ?? 'unscoped'} {...props} readingState={readingState} readingKey={key} />
+      <TerminalEventTranscriptInner key={key ?? 'unscoped'} {...props} readingState={readingState} readingKey={key} serverPhase={turnPhase} />
     </MessageEditContext.Provider>
   </DisclosureContext.Provider></ChatCompactingContext.Provider>
 })
