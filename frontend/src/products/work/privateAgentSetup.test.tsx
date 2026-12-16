@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import { AgentSetupMark } from '../../components/chat/AgentIcon'
-import { agentSetupForTab, teamAgentForTab, useTeamTab } from './teamApi'
+import { agentSetupForTab, crewSharePage, teamAgentForTab, useTeamTab, type TeamTarget } from './teamApi'
 import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
@@ -87,6 +87,48 @@ it('merges local Mac automations into agent setup when joined to a remote Team',
     await act(async () => root.render(<Probe />))
     expect(host.querySelector('[role="img"]')?.getAttribute('title')).toContain('Cursor check')
     expect(host.querySelector('.lucide-clock')).not.toBeNull()
+  } finally { await act(async () => root.unmount()) }
+})
+
+// #8557: a Team mirror returned runs_on_mac and no active watches even for a
+// Mac chat with its own saved setup. Same tab names do not imply same owner.
+it('checks Share on the owning machine only for the exact linked chat', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { binding: { connection_id: 'server', peer_project_id: 'crew', side: 'local' } } } as never)
+  const own = { mine: true, tab: 'main', place: 'mac', key: 'mirror' }
+  const places = (here: boolean) => [
+    { id: 'slack', enabled: here, suggestion: here ? 'local' : 'team hint' },
+    { id: 'mcp', enabled: here, action: here ? 'local address' : 'team address' },
+  ]
+  const fetchTeam = vi.fn(async (url: string) => ({
+    ok: true, status: 200, json: async () => url.endsWith('/tab')
+      ? { team: { folder: { id: 'folder' } }, share_places_enabled: true, agents: [
+          own, { ...own, key: 'peer', mine: false }, { ...own, key: 'online', place: 'server' },
+        ] }
+      : { agents: [{ key: 'mirror', ask: { shared: true, places: places(false) } }] },
+  }))
+  vi.stubGlobal('fetch', fetchTeam)
+  vi.mocked(api.request).mockResolvedValueOnce({ data: { share_places_enabled: true, agents: [
+    { ...own, key: 'on-device' }, { ...own, key: 'other', mine: false },
+  ] } } as never)
+  let target: TeamTarget | undefined
+  function Probe() { target = useTeamTab('local-share').target; return null }
+  const root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => root.render(<Probe />))
+    expect(target).toBeDefined()
+    await crewSharePage(target!)
+    await crewSharePage(target!, 'online')
+    await crewSharePage(target!, 'peer')
+    expect(api.request).toHaveBeenCalledTimes(1) // /tab only
+    vi.mocked(api.request).mockResolvedValueOnce({ data: { agents: [
+      { key: 'on-device', ask: { shared: false, places: places(true) } },
+    ] } } as never)
+    const page = await crewSharePage(target!, 'mirror')
+    expect(api.request).toHaveBeenLastCalledWith(expect.objectContaining({ url: '/api/crew-teams/local-share/share?places_for=on-device' }))
+    expect(fetchTeam.mock.calls.at(-1)?.[0]).toBe('/api/connections/server/api/crew-teams/crew/share?places_for=mirror')
+    expect(page.agents[0].ask).toMatchObject({
+      shared: true, places: [{ id: 'slack', enabled: true, suggestion: 'team hint' }, { id: 'mcp', enabled: true, action: 'local address' }],
+    })
   } finally { await act(async () => root.unmount()) }
 })
 

@@ -175,7 +175,11 @@ export type {
 }
 export type WorkContext = SidebarWorkContext
 export type TeamReachableAgent = TeamPanelReachableAgent
-export type TeamTarget = { project: string; connection?: string; sshConnection?: string; localProject?: string; folderId?: string }
+export type TeamTarget = {
+  project: string; connection?: string; sshConnection?: string; localProject?: string; folderId?: string
+  // The Team and the machine have independent agent registries. Never send this map to the Team.
+  localShareKeys?: Record<string, string>
+}
 
 export function isSSHConnectionId(connectionId?: string): boolean {
   if (!connectionId || connectionId === 'local') return false
@@ -524,6 +528,16 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
           const localSetups = local?.agents?.length
             ? Object.fromEntries(local.agents.filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!]))
             : undefined
+          if (remote.target && remote.view?.share_places_enabled && local?.share_places_enabled) {
+            const keys = new Map((local.agents || []).filter(a => a.mine && a.tab && a.key && a.kind !== 'terminal').map(a => [a.tab, a.key]))
+            // Same owner tab correspondence as agentSetupForTab. A peer or an online agent
+            // may have the same tab ID (notably "main") but never owns this machine's setup.
+            const pairs = (remote.view.agents || []).flatMap(a => {
+              const key = a.mine && a.place === 'mac' && !a.online_project && a.kind !== 'terminal' && a.tab && keys.get(a.tab)
+              return key ? [[a.key, key]] : []
+            })
+            if (pairs.length) remote.target.localShareKeys = Object.fromEntries(pairs)
+          }
           publish(localSetups ? { ...remote, localSetups } : remote)
         }
       } catch (e) {
@@ -826,8 +840,32 @@ export function crewSharePagePath(placesFor?: string): string {
   const scoped = placesFor?.trim()
   return scoped ? `/share?places_for=${encodeURIComponent(scoped)}` : '/share'
 }
-export function crewSharePage(target: TeamTarget, placesFor?: string): Promise<CrewSharePage> {
-  return teamRequest<CrewSharePage>(teamBaseTarget(target), crewSharePagePath(placesFor))
+export async function crewSharePage(target: TeamTarget, placesFor?: string): Promise<CrewSharePage> {
+  const remote = teamRequest<CrewSharePage>(teamBaseTarget(target), crewSharePagePath(placesFor))
+  const key = placesFor && target.localShareKeys?.[placesFor]
+  if (!target.localProject || !key) return remote
+  // #8557: saved watches and the MCP address live where this chat runs.
+  // Keep Team suggestions and permissions from the server. Query the machine only
+  // when the owner opens Share, never on a roster refresh or when opening Pairing.
+  const [page, machine] = await Promise.all([
+    remote,
+    teamRequest<CrewSharePage>({ project: target.localProject, sshConnection: target.sshConnection }, crewSharePagePath(key)),
+  ])
+  const local = machine.agents.find(a => a.key === key)?.ask?.places
+  if (!local?.length) throw new Error('Could not check sharing on this machine. Reopen the chat and try again.')
+  const card = page.agents.find(a => a.key === placesFor && (!a.team || a.team === target.project))
+  if (card?.ask?.places) {
+    const byID = new Map(local.map(p => [p.id, p]))
+    const places = card.ask.places.map(p => {
+      const saved = byID.get(p.id)
+      if (!saved) return p
+      return p.id === 'mcp' ? saved : { ...p, enabled: saved.enabled }
+    })
+    const changed = card.ask.places.filter((p, i) => p.enabled !== places[i].enabled || !!p.action !== !!places[i].action)
+    if (changed.length) console.info('[CREW_TEAM] event=share_places_machine', { project: target.localProject, agent: placesFor, changed: changed.length })
+    card.ask.places = places
+  }
+  return page
 }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<ChatPresencePayload> {
