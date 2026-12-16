@@ -171,8 +171,8 @@ async function pairedSessionForBen(ben, place) {
   })
 }
 
-/** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
-async function openAsBen({ ben, file, log }, place) {
+/** Ben opens the chat on the website, from the Team panel (or left sidebar for pair-only Mac/SSH chats, #8329), and reads it. */
+async function openAsBen({ ben, file, log }, place, { via = 'panel' } = {}) {
   const { page, api } = ben
   const seenSessions = new Set()
   const recordSession = request => {
@@ -181,13 +181,17 @@ async function openAsBen({ ben, file, log }, place) {
   }
   const expectedSession = await pairedSessionForBen(ben, place)
   // Attach before reload: when this is Ben's first/active paired chat, reload restores and fetches its events
-  // before the Team panel click runs (which then keeps the already-open tab active without re-fetching).
+  // before the Team panel or sidebar click runs (which then keeps the already-open tab active without re-fetching).
   page.on('request', recordSession)
   try {
     await page.reload()
-    const row = await bensPanelRow(page, place)
-    await row.click()
-    await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+    if (via === 'sidebar') {
+      await joinAsBen(page, place)
+    } else {
+      const row = await bensPanelRow(page, place)
+      await row.click()
+      await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+    }
     assert.ok(
       seenSessions.has(expectedSession),
       `Expected session ${expectedSession} to be opened (saw: ${[...seenSessions].join(', ') || 'none'})`,
@@ -402,11 +406,12 @@ export const sharing = [
       await checkAccess(context, place, false, true, { canWrite: false, canMessage: true })
       const row = await until('Ben cannot see View-only paired agent', () => bensRow(context, place), 60_000)
       place.address = row.address
-      await openAsBen(context, place)
+      // #8329: pair-only Mac/SSH chats (Share off) live in Ben's left sidebar (joinAsBen), not the Team panel.
+      await openAsBen(context, place, { via: place.id === 'online' ? 'panel' : 'sidebar' })
       assert.ok(place.session, 'No session was opened for View-only teammate')
       const events = await context.ben.api('GET', `/api/sessions/${encodeURIComponent(place.session)}/events?since=0`)
       assert.ok(JSON.stringify(events).includes(inChat(place)), 'View-only session events did not contain this chat\'s history')
-      await joinAsBen(context.ben.page, place)
+      if (place.id === 'online') await joinAsBen(context.ben.page, place)
       await assertViewOnlyUI(context.ben.page)
       let lastReadError
       await until('View-only teammate\'s agent cannot read history', async () => {
