@@ -28,6 +28,7 @@ const (
 type Stage string
 
 const (
+	StageLocal    Stage = "local"    // run from source on a laptop only; never a server or the installed app
 	StageTest     Stage = "test"     // test installations only
 	StageEveryone Stage = "everyone" // every installation; delete the flag soon
 )
@@ -52,6 +53,7 @@ var flags = []Flag{
 	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online and Mac projects' People; Pair (Only me / Chosen people / Whole Team) and Share (Let the Team ask it) are independent (#8197).", Issue: "#8127", Stage: StageEveryone},
 	{Name: "smart_watchers", Description: "Smart Watchers: ongoing Slack watches of online and dev-box agents, shown on their Team card as the public channels they cover.", Issue: "#8433", Stage: StageTest},
 	{Name: "autopilot_linked_asks", Description: "Autopilot tasks follow the ask that hands them out: linked when sent, moved on when the agent says done, marked stuck when it stalls.", Issue: "#8416", Stage: StageEveryone},
+	{Name: "long_file_nudge", Description: "A chat notice when a project's rules files, MEMORY.md or a skill grow past the recommended size, with one click to ask the agent to tidy them.", Issue: "#8483", Stage: StageLocal},
 	{Name: "autopilot_goals", Description: "Autopilot works from goals: every task has a done-when, the lead proposes 1-3 goals (outcome goals allowed) and plans tasks toward them.", Issue: "#8482", Stage: StageEveryone},
 }
 
@@ -65,11 +67,24 @@ func Ring() string {
 	return RingCustomer
 }
 
+// runFromSourceLaptop is a test installation running on a laptop: servers run
+// in "server" mode even when their ring is test, so a local-stage feature never
+// reaches them.
+func runFromSourceLaptop() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("AGENTWORKS_DEPLOYMENT_MODE")), "local")
+}
+
 // On reports whether the named flag's feature is on here. An unknown name is off.
 func On(name string) bool {
 	for _, flag := range flags {
 		if flag.Name == name {
-			return flag.Stage == StageEveryone || Ring() == RingTest
+			switch flag.Stage {
+			case StageEveryone:
+				return true
+			case StageLocal:
+				return Ring() == RingTest && runFromSourceLaptop()
+			}
+			return Ring() == RingTest
 		}
 	}
 	return false

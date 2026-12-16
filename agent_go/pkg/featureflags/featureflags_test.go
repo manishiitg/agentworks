@@ -29,3 +29,26 @@ func TestFlagsReachTestInstallationsFirstThenEveryone(t *testing.T) {
 		t.Fatalf("statuses on a test install = %+v", got)
 	}
 }
+
+// #8483: a local-stage feature is on only when run from source on a laptop; a
+// server with ring test (deployment mode server) and the installed app stay off.
+func TestLocalStageReachesOnlyRunFromSourceLaptops(t *testing.T) {
+	saved := flags
+	t.Cleanup(func() { flags = saved })
+	flags = []Flag{{Name: "laptop_thing", Stage: StageLocal}}
+	for _, tc := range []struct {
+		ring, mode string
+		want       bool
+	}{
+		{"test", "local", true},
+		{"test", "server", false},
+		{"test", "", false},
+		{"", "local", false},
+	} {
+		t.Setenv(RingEnv, tc.ring)
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", tc.mode)
+		if got := On("laptop_thing"); got != tc.want {
+			t.Fatalf("ring=%q mode=%q: On=%t want %t", tc.ring, tc.mode, got, tc.want)
+		}
+	}
+}
