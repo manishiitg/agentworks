@@ -17,6 +17,7 @@ import api, { agentApi } from '../../services/api'
 import { useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
 
 const f = vi.hoisted(() => ({
+  desktop: true,
   open: vi.fn(),
   sideChats: vi.fn(async () => []),
   user: { id: 'owner', allowed_products: ['work'] },
@@ -48,7 +49,7 @@ vi.mock('../../stores/useConnectedWorkStore', async () => {
     status: 'connected', projects: [{ id: 'gamma', kind: 'crew', name: 'Gamma' }],
   } } })
   return {
-    hasDesktopConnections: () => true,
+    hasDesktopConnections: () => f.desktop,
     connectedLocations: () => connections,
     useConnectedWorkPolling: () => {},
     useConnectedWorkStore: (select?: (value: unknown) => unknown) => select ? select(state()) : state(),
@@ -103,6 +104,33 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const row = (id: string, name: string, fields = {}) => ({
   id, name, profile_id: 'work' as const, kind: 'crew' as const, mode: 'builder' as const,
   owned_by_caller: true, workspace_id: 'local', workspace_path: '', ...fields,
+})
+
+it('previews admitted web projects once on first visit without fetching chats or changing shortcuts', async () => {
+  f.desktop = false
+  const previous = localStorage.getItem('auth-storage')
+  localStorage.setItem('auth-storage', JSON.stringify({ state: { user: { id: 'web' } } }))
+  const scope = connectedWorkHistoryScope()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const chats = vi.spyOn(chatReader, 'sidebarChats').mockResolvedValue([])
+  const projects = Array.from({ length: 12 }, (_, i) => row(String(i), 'Workspace ' + i))
+  try {
+    await act(async () => root.render(<DesktopConnections projects={projects} />))
+    const starters = host.querySelector('section[aria-label="Projects"]')!
+    const names = [...starters.querySelectorAll('span')].map(el => el.textContent).filter(name => name?.startsWith('Workspace '))
+    expect(names).toHaveLength(8)
+    expect(new Set(names).size).toBe(8)
+    expect(host.querySelector('section[aria-label="All projects"]')?.textContent).toContain('12')
+    expect(chats).not.toHaveBeenCalled()
+    expect(useProjectMenuHistoryStore.getState().pinned[scope]).toBeUndefined()
+    expect(useProjectMenuHistoryStore.getState().recent[scope]).toBeUndefined()
+  } finally {
+    f.desktop = true
+    await act(async () => root.unmount())
+    if (previous !== null) localStorage.setItem('auth-storage', previous)
+    else localStorage.removeItem('auth-storage')
+  }
 })
 
 it('opens Projects from the sidebar and keeps browsing, pins and recent shortcuts distinct', async () => {
