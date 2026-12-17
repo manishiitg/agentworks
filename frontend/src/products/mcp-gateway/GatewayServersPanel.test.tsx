@@ -106,7 +106,13 @@ beforeEach(() => {
     available_users: [{ id: 'u1', name: 'Alex' }],
     available_keys: ['SENTRY_AUTH_TOKEN', 'LINEAR_API_KEY'],
   })
-  mocks.updateCompanyMCPAccess.mockResolvedValue({ connector_id: 'shared-sentry', access: 'organization', read_only: false, audience_label: 'Everyone', linked_key: 'LINEAR_API_KEY' })
+  mocks.updateCompanyMCPAccess.mockResolvedValue({
+    connector_id: 'shared-sentry',
+    access: 'organization',
+    read_only: false,
+    audience_label: 'Everyone',
+    linked_key: 'LINEAR_API_KEY',
+  })
   mocks.addApp.mockResolvedValue(undefined)
 })
 
@@ -127,44 +133,48 @@ async function render(view: 'connected' | 'available' = 'connected') {
 const findButton = (el: HTMLElement, text: string) =>
   Array.from(el.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement
 
-it('hides personal VaultID connectors, merges Each-person and Shared MCPs, and saves linked_key (#8818)', async () => {
+it('renders clean Organization MCPs list without tool browser/menus, hides VaultID connectors, and saves linked_key (#8818)', async () => {
   const { host, unmount } = await render('connected')
 
-  // Personal connector (VaultID != "") must be hidden from Organization › Vault › MCPs.
+  // Personal connector (VaultID != "") is hidden, and tools are never fetched or rendered in Org mode.
   expect(host.textContent).not.toContain('My Dropbox')
-  expect(host.textContent).toContain('1 personal user connection is hidden here')
+  expect(mocks.listTools).not.toHaveBeenCalled()
+  expect(host.textContent).not.toContain('View tools')
+  expect(host.textContent).not.toContain('Refresh tool list')
+  expect(host.textContent).not.toContain('Manage in chat')
+  expect(host.textContent).not.toContain('Sort A–Z')
 
-  // Both Shared account (Sentry Prod) and Each person signs in (Notion) appear in one unified list with linked keys.
+  // Both Shared (Sentry Prod) and Each signs in (Notion) appear in one clean list with linked keys.
   expect(host.textContent).toContain('Sentry Prod')
-  expect(host.textContent).toContain('Shared account')
+  expect(host.textContent).toContain('Shared')
   expect(host.textContent).toContain('Key: SENTRY_AUTH_TOKEN')
   expect(host.textContent).toContain('Notion')
-  expect(host.textContent).toContain('Each person signs in')
+  expect(host.textContent).toContain('Each signs in')
   expect(host.textContent).toContain('Key: LINEAR_API_KEY')
 
-  // Filter to Each person signs in
+  // Mode filter pills appear when both modes exist and filter cleanly.
   await act(async () => {
-    findButton(host, 'Each person signs in · 1').click()
+    findButton(host, 'Each signs in · 1').click()
   })
   expect(host.textContent).toContain('Notion')
   expect(host.textContent).not.toContain('Sentry Prod')
 
-  // Filter back to All and edit linked_key on Sentry Prod
+  // Filter back to All and edit linked_key on Sentry Prod.
   await act(async () => {
     findButton(host, 'All · 2').click()
   })
-  const sentryCard = host.querySelector('article[aria-label="Sentry Prod server"]') as HTMLElement
+  const sentryRow = host.querySelector('[data-testid="org-mcp-shared-sentry"]') as HTMLElement
   await act(async () => {
-    findButton(sentryCard, 'Access').click()
+    findButton(sentryRow, 'Access').click()
   })
-  const keySelect = sentryCard.querySelector('select[aria-label="Linked Vault key for Sentry Prod"]') as HTMLSelectElement
+  const keySelect = sentryRow.querySelector('select[aria-label="Linked Vault key for Sentry Prod"]') as HTMLSelectElement
   expect(keySelect.value).toBe('SENTRY_AUTH_TOKEN')
   await act(async () => {
     keySelect.value = 'LINEAR_API_KEY'
     keySelect.dispatchEvent(new Event('change', { bubbles: true }))
   })
   await act(async () => {
-    findButton(sentryCard, 'Save access').click()
+    findButton(sentryRow, 'Save access').click()
   })
   expect(mocks.updateCompanyMCPAccess).toHaveBeenCalledWith('shared-sentry', {
     access: 'organization',
@@ -173,6 +183,16 @@ it('hides personal VaultID connectors, merges Each-person and Shared MCPs, and s
     read_only: false,
     linked_key: 'LINEAR_API_KEY',
   })
+
+  await unmount()
+})
+
+it('hides mode filter pills when only one sign-in mode exists', async () => {
+  mocks.adminList.mockResolvedValueOnce({ apps: [], catalog: [], available_keys: [] })
+  const { host, unmount } = await render('connected')
+
+  expect(host.textContent).toContain('Sentry Prod')
+  expect(host.querySelector('[aria-label="Filter by sign-in mode"]')).toBeNull()
 
   await unmount()
 })

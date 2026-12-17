@@ -1,8 +1,11 @@
 import { useVaultSetupDraft } from '../../components/integrations/useVaultSetupDraft'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { KeyRound, Plus, RefreshCw, Trash2, UserCheck, Users } from 'lucide-react'
+import { CheckCircle2, KeyRound, Lock, Plus, RefreshCw, Search, Trash2, UserCheck, X } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
+import { Input } from '../../components/ui/Input'
 import ConfirmationDialog from '../../components/ui/ConfirmationDialog'
+import ConnectionIcon from '../../components/connectors/ConnectionIcon'
+import { brandSlugFor } from '../../components/connectors/brandSlug'
 import { McpConnectionsPanel, type McpConnectionRow, type McpCatalogRow } from '../../components/integrations/McpConnectionsPanel'
 import { McpNamedConnectionForm } from '../../components/integrations/McpConnectionForms'
 import { descriptionFor, groupFor } from '../../components/connectors/catalog'
@@ -32,13 +35,30 @@ function displayName(row: ServerRow): string {
 }
 
 function gatewayStatusDot(status: string): string {
-  if (status === 'active') return 'bg-green-500'
+  if (status === 'active') return 'bg-emerald-500'
   if (status === 'quarantined') return 'bg-red-500'
-  return 'bg-gray-400'
+  if (status === 'authentication_required') return 'bg-amber-500'
+  return 'bg-muted-foreground'
 }
 
 type AuthModeFilter = 'all' | 'each' | 'shared'
-type TaggedRow = { row: McpConnectionRow; mode: 'each' | 'shared' }
+
+interface OrgMcpEntry {
+  id: string
+  name: string
+  provider: string
+  mode: 'each' | 'shared'
+  statusLabel: string
+  statusDot: string
+  audienceScoped: boolean
+  audienceLabel?: string
+  readOnlyGrant?: boolean
+  linkedKey?: string
+  connector?: GatewayConnector
+  accessItem?: CompanyMCPAccessItem
+  switchCandidate?: AdminCatalogApp
+  companyApp?: AdminCompanyApp
+}
 
 export function GatewayServersPanel({ base, standalone = false, view = 'connected', onConnected, onBrowse, onAddCustom, revision }: {
   base: string
@@ -58,7 +78,7 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
     const [connectors, catalog, tools, mcpAccess, companyApps] = await Promise.all([
       listConnectors(base),
       listCatalog(base),
-      listTools(base),
+      standalone ? listTools(base) : Promise.resolve({ tools: [] as GatewayTool[], access: [] }),
       standalone ? Promise.resolve<CompanyMCPAccessView | null>(null) : getCompanyMCPAccess().catch(() => null),
       standalone ? Promise.resolve<AdminCompanyApps | null>(null) : companyAppsApi.adminList().catch(() => null),
     ])
@@ -79,6 +99,7 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
     if (!standalone) void refreshTools()
   }, [refreshTools, standalone])
 
+  const [query, setQuery] = useState('')
   const [modeFilter, setModeFilter] = useState<AuthModeFilter>('all')
   const [namingKey, setNamingKey] = useState<string | null>(null)
   const [catalogAddMode, setCatalogAddMode] = useState<'each' | 'shared'>('each')
@@ -147,6 +168,7 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
         linked_key: accessLinkedKey,
       })
       setEditingAccessKey(null)
+      setActionNotice('Access settings saved.')
       bump()
     } catch (err: unknown) {
       setActionError(gatewayErrorMessage(err))
@@ -190,8 +212,8 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
       setCatalogLinkedKey('')
       setActionNotice(
         needsCompanyApp
-          ? `${appName} enabled (Each person signs in). Set up its OAuth app below so people can connect.`
-          : `${appName} enabled (Each person signs in). Everyone can now connect their own account in projects.`,
+          ? `${appName} enabled (Each signs in). Set up its OAuth app below so people can connect.`
+          : `${appName} enabled (Each signs in). People can now connect their own account in projects.`,
       )
       if (needsCompanyApp) setOauthSetupApp(appName)
       bump()
@@ -222,11 +244,9 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
 
   // Organization › Vault › MCPs only shows shared organization connectors (VaultID === "");
   // personal / project-vault connectors belong to individual users and stay hidden here (#8818).
-  const { orgConnectors, hiddenPersonalCount } = useMemo(() => {
+  const orgConnectors = useMemo(() => {
     const all = data?.connectors ?? []
-    if (standalone) return { orgConnectors: all, hiddenPersonalCount: 0 }
-    const shared = all.filter(c => !c.VaultID)
-    return { orgConnectors: shared, hiddenPersonalCount: all.length - shared.length }
+    return standalone ? all : all.filter(c => !c.VaultID)
   }, [data, standalone])
 
   const rows = useMemo(() => {
@@ -342,381 +362,84 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
     return map
   }, [companyAppsView])
 
-  const taggedServers: TaggedRow[] = useMemo(() => {
-    const list: TaggedRow[] = []
+  const orgEntries: OrgMcpEntry[] = useMemo(() => {
+    if (standalone) return []
+    const list: OrgMcpEntry[] = []
 
-    // 1. Shared organization gateway connectors (VaultID === "")
     for (const row of rows) {
       for (const c of row.gateway) {
         const accessItem = mcpAccessView?.items?.[c.ID]
-        if (!standalone && teamFilter) {
+        if (teamFilter) {
           const matchesTeam = !accessItem || accessItem.access === 'organization' || (accessItem.allowed_teams ?? []).some(t => t.id === teamFilter.id)
           if (!matchesTeam) continue
         }
-        const tools = toolsByConnector.get(c.ID) ?? []
         const name = c.Label || displayName(row)
-        const needsReview = tools.filter(tool => tool.Status === 'quarantined').length
-        const approved = tools.filter(tool => tool.Status === 'active').length
-        const isEditingAccess = editingAccessKey === `mcp:${c.ID}`
-        const canEditAccess = !readOnly && !standalone && mcpAccessView?.admin === true
         const providerName = row.catalogMatch?.Name ?? c.Provider
-        const switchCandidate = !standalone ? companyAppCatalogByLower.get(providerName.toLowerCase()) : undefined
-
         list.push({
+          id: c.ID,
+          name,
+          provider: providerName,
           mode: 'shared',
-          row: {
-            id: c.ID,
-            name,
-            provider: providerName,
-            source: c.OAuthCredentialID ? c.OAuthServer : undefined,
-            status:
-              c.Status === 'active'
-                ? 'Connected'
-                : c.Status === 'disabled'
-                  ? 'Disabled'
-                  : c.Status === 'quarantined'
-                    ? 'Connection needs review'
-                    : c.Status === 'authentication_required'
-                      ? 'Sign-in required'
-                      : c.Status,
-            statusDot: gatewayStatusDot(c.Status),
-            toolCount: c.Status === 'authentication_required' ? undefined : tools.length,
-            controls: (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {!standalone && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
-                    Shared account
-                  </span>
-                )}
-                {accessItem && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                      accessItem.access === 'organization'
-                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-muted text-foreground'
-                    }`}
-                  >
-                    <Users aria-hidden="true" className="h-3 w-3 opacity-75" />
-                    {accessItem.audience_label}
-                    {accessItem.read_only ? ' · Read-only' : ''}
-                  </span>
-                )}
-                {accessItem?.linked_key && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
-                    <KeyRound aria-hidden="true" className="h-3 w-3 opacity-80" />
-                    Key: {accessItem.linked_key}
-                  </span>
-                )}
-                {canEditAccess && (
-                  <Button
-                    size="sm"
-                    variant={isEditingAccess ? 'default' : 'outline'}
-                    onClick={() => openConnectorAccessEditor(c.ID, accessItem)}
-                  >
-                    Access
-                  </Button>
-                )}
-                {!readOnly && c.Status === 'authentication_required' && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      void setup.open(
-                        `Finish Vault sign-in for connection ${c.ID}. Guide OAuth app setup in chat if needed and return the real provider link.`,
-                      )
-                    }
-                  >
-                    Finish setup in chat
-                  </Button>
-                )}
-              </div>
-            ),
-            settings: isEditingAccess ? (
-              <OrgMcpAccessEditor
-                testId={`mcp-access-editor-${c.ID}`}
-                name={name}
-                accessMode={accessMode}
-                onAccessModeChange={setAccessMode}
-                accessTeams={accessTeams}
-                onAccessTeamsChange={setAccessTeams}
-                accessUsers={accessUsers}
-                onAccessUsersChange={setAccessUsers}
-                linkedKey={accessLinkedKey}
-                onLinkedKeyChange={setAccessLinkedKey}
-                availableTeams={availableTeams}
-                availableUsers={availableUsers}
-                availableKeys={availableKeys}
-                showReadOnly
-                readOnly={accessReadOnly}
-                onReadOnlyChange={setAccessReadOnly}
-                legacyGroups={accessItem?.legacy_groups}
-                saving={savingAccess}
-                onSave={() => saveConnectorAccess(c.ID)}
-                onCancel={() => setEditingAccessKey(null)}
-                switchToEachLabel={switchCandidate ? 'Also enable Each person signs in' : undefined}
-                onSwitchToEach={
-                  switchCandidate
-                    ? async () => {
-                        setSavingAccess(true)
-                        setActionError(null)
-                        try {
-                          await companyAppsApi.add(switchCandidate.name, {
-                            signs_in: 'each',
-                            access: accessMode,
-                            allowed_teams: accessMode === 'scoped' ? accessTeams : [],
-                            allowed_users: accessMode === 'scoped' ? accessUsers : [],
-                            linked_key: accessLinkedKey,
-                          })
-                          setEditingAccessKey(null)
-                          setActionNotice(`${switchCandidate.name} enabled for each person to sign in with their own account.`)
-                          bump()
-                        } catch (err: unknown) {
-                          setActionError(gatewayErrorMessage(err))
-                        } finally {
-                          setSavingAccess(false)
-                        }
-                      }
-                    : undefined
-                }
-              />
-            ) : undefined,
-            toolsLabel: (open: boolean) => `${open ? 'Hide' : 'Show'} ${plural(tools.length, 'tool')} on ${name}`,
-            tools:
-              c.Status === 'authentication_required' && tools.length === 0
-                ? undefined
-                : tools.map(tool => ({
-                    id: tool.PublicName,
-                    name: tool.UpstreamName,
-                    description: tool.Description,
-                    schema: tool.InputSchema,
-                    status:
-                      tool.Status === 'quarantined'
-                        ? 'Needs review'
-                        : tool.Status === 'active'
-                          ? 'Approved'
-                          : tool.Status === 'disabled'
-                            ? 'Disabled'
-                            : tool.Status,
-                    details: (
-                      <GatewayToolReviewActions
-                        tool={tool}
-                        base={base}
-                        onApprove={onApprove}
-                        approving={approving === tool.PublicName}
-                        access={data?.access.get(tool.PublicName)?.access}
-                        label={data?.access.get(tool.PublicName)?.label}
-                        onAccessChanged={bump}
-                      />
-                    ),
-                  })),
-            toolsNotice: (
-              <>
-                {needsReview > 0 && (
-                  <p className="text-muted-foreground">
-                    {needsReview} need review. Tools changed since connection. Review before approving.
-                  </p>
-                )}
-                {approved > 0 && <p className="text-muted-foreground">{approved} approved</p>}
-              </>
-            ),
-            actions: readOnly
-              ? []
-              : [
-                  {
-                    label: 'Refresh tool list',
-                    ariaLabel: `Sync ${name}`,
-                    icon: <RefreshCw />,
-                    disabled: syncing === c.ID,
-                    run: () => onSync(c.ID),
-                  },
-                  {
-                    label: 'Manage in chat',
-                    icon: <KeyRound />,
-                    run: () =>
-                      setup.open(
-                        `Manage Vault connection ${c.ID}. Help me update its credentials or sign in again through the current Vault tools. Never repeat credential values.`,
-                      ),
-                  },
-                  { label: 'Disconnect server', icon: <Trash2 />, destructive: true, run: () => setDeleting(c) },
-                ],
-          },
+          statusLabel:
+            c.Status === 'active'
+              ? 'Connected'
+              : c.Status === 'disabled'
+                ? 'Disabled'
+                : c.Status === 'quarantined'
+                  ? 'Needs review'
+                  : c.Status === 'authentication_required'
+                    ? 'Sign-in required'
+                    : c.Status,
+          statusDot: gatewayStatusDot(c.Status),
+          audienceScoped: accessItem?.access === 'scoped',
+          audienceLabel: accessItem?.audience_label,
+          readOnlyGrant: accessItem?.read_only === true,
+          linkedKey: accessItem?.linked_key,
+          connector: c,
+          accessItem,
+          switchCandidate: companyAppCatalogByLower.get(providerName.toLowerCase()),
         })
       }
     }
 
-    // 2. Per-person organization MCPs from company_apps.json (plus legacy shared_secret bindings)
-    if (!standalone && companyAppsView) {
+    if (companyAppsView) {
       for (const app of companyAppsView.apps) {
-        if (app.signs_in === 'company' && app.vault_kind === 'mcp') {
-          // Already represented by its shared gateway connector above.
-          continue
-        }
+        if (app.signs_in === 'company' && app.vault_kind === 'mcp') continue
         if (teamFilter) {
           const matchesTeam = app.access !== 'scoped' || (app.allowed_teams ?? []).some(t => t.id === teamFilter.id)
           if (!matchesTeam) continue
         }
         const isSharedKey = app.signs_in === 'company'
         const needsOAuth = !isSharedKey && app.needs_company_app && !app.ready
-        const canConfigureOAuth = !readOnly && !isSharedKey && app.needs_company_app && !!app.app_key
-        const isEditingAccess = editingAccessKey === `app:${app.name}`
-        const isEditingOAuth = oauthSetupApp === app.name
-        const audienceLabel = app.audience_label || 'Everyone'
-
         list.push({
+          id: `company-app:${app.name}`,
+          name: app.name,
+          provider: app.name,
           mode: isSharedKey ? 'shared' : 'each',
-          row: {
-            id: `company-app:${app.name}`,
-            name: app.name,
-            provider: app.name,
-            source: isSharedKey ? (app.vault_label || app.vault_item) : undefined,
-            status: isSharedKey
-              ? 'Shared Vault key'
-              : !app.in_catalog
-                ? 'Unavailable on this server'
-                : needsOAuth
-                  ? 'OAuth app setup needed'
-                  : 'Ready for 1-click sign-in',
-            statusDot: isSharedKey
-              ? 'bg-green-500'
-              : !app.in_catalog
-                ? 'bg-gray-400'
-                : needsOAuth
-                  ? 'bg-amber-500'
-                  : 'bg-green-500',
-            controls: (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    isSharedKey
-                      ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                  }`}
-                >
-                  {!isSharedKey && <UserCheck aria-hidden="true" className="h-3 w-3 opacity-80" />}
-                  {isSharedKey ? 'Shared account' : 'Each person signs in'}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    app.access !== 'scoped'
-                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-muted text-foreground'
-                  }`}
-                >
-                  <Users aria-hidden="true" className="h-3 w-3 opacity-75" />
-                  {audienceLabel}
-                </span>
-                {app.linked_key && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
-                    <KeyRound aria-hidden="true" className="h-3 w-3 opacity-80" />
-                    Key: {app.linked_key}
-                  </span>
-                )}
-                {canConfigureOAuth && (
-                  <Button
-                    size="sm"
-                    variant={needsOAuth ? 'default' : isEditingOAuth ? 'default' : 'outline'}
-                    onClick={() => {
-                      setEditingAccessKey(null)
-                      setOauthSetupApp(cur => (cur === app.name ? null : app.name))
-                    }}
-                  >
-                    {needsOAuth ? 'Set up OAuth' : 'OAuth app'}
-                  </Button>
-                )}
-                {!readOnly && !isSharedKey && (
-                  <Button
-                    size="sm"
-                    variant={isEditingAccess ? 'default' : 'outline'}
-                    onClick={() => openAppAccessEditor(app)}
-                  >
-                    Access
-                  </Button>
-                )}
-              </div>
-            ),
-            settings: isEditingOAuth && app.app_key ? (
-              <OrgAppOAuthSetupForm
-                name={app.name}
-                appKey={app.app_key}
-                configured={app.ready}
-                redirectURI={companyAppsView.redirect_uri || ''}
-                onSaved={async () => {
-                  setOauthSetupApp(null)
-                  setActionNotice(`${app.name} OAuth app saved. People can now connect ${app.name} in any project.`)
-                  bump()
-                }}
-                onCancel={() => setOauthSetupApp(null)}
-              />
-            ) : isEditingAccess ? (
-              <OrgMcpAccessEditor
-                testId={`company-app-access-editor-${app.name}`}
-                name={app.name}
-                accessMode={accessMode}
-                onAccessModeChange={setAccessMode}
-                accessTeams={accessTeams}
-                onAccessTeamsChange={setAccessTeams}
-                accessUsers={accessUsers}
-                onAccessUsersChange={setAccessUsers}
-                linkedKey={accessLinkedKey}
-                onLinkedKeyChange={setAccessLinkedKey}
-                availableTeams={availableTeams}
-                availableUsers={availableUsers}
-                availableKeys={availableKeys}
-                saving={savingAccess}
-                onSave={() => saveAppAccess(app.name)}
-                onCancel={() => setEditingAccessKey(null)}
-              />
-            ) : undefined,
-            actions: readOnly
-              ? []
-              : [
-                  {
-                    label: 'Remove from organization',
-                    icon: <Trash2 />,
-                    destructive: true,
-                    run: () => setRemovingApp(app.name),
-                  },
-                ],
-          },
+          statusLabel: isSharedKey
+            ? 'Shared key'
+            : !app.in_catalog
+              ? 'Unavailable'
+              : needsOAuth
+                ? 'Needs OAuth app'
+                : 'Ready',
+          statusDot: isSharedKey
+            ? 'bg-emerald-500'
+            : !app.in_catalog
+              ? 'bg-muted-foreground'
+              : needsOAuth
+                ? 'bg-amber-500'
+                : 'bg-emerald-500',
+          audienceScoped: app.access === 'scoped',
+          audienceLabel: app.audience_label || 'Everyone',
+          linkedKey: app.linked_key,
+          companyApp: app,
         })
       }
     }
 
-    return list
-  }, [
-    rows,
-    mcpAccessView,
-    companyAppsView,
-    standalone,
-    teamFilter,
-    toolsByConnector,
-    editingAccessKey,
-    oauthSetupApp,
-    readOnly,
-    companyAppCatalogByLower,
-    accessMode,
-    accessTeams,
-    accessUsers,
-    accessReadOnly,
-    accessLinkedKey,
-    availableTeams,
-    availableUsers,
-    availableKeys,
-    savingAccess,
-    approving,
-    syncing,
-    base,
-    data,
-    setup,
-    bump,
-  ])
-
-  const eachCount = taggedServers.filter(item => item.mode === 'each').length
-  const sharedCount = taggedServers.filter(item => item.mode === 'shared').length
-  const servers: McpConnectionRow[] = useMemo(() => {
-    if (standalone || modeFilter === 'all') return taggedServers.map(item => item.row)
-    return taggedServers.filter(item => item.mode === modeFilter).map(item => item.row)
-  }, [taggedServers, standalone, modeFilter])
+    return list.sort((a, b) => a.name.localeCompare(b.name))
+  }, [standalone, rows, mcpAccessView, companyAppsView, teamFilter, companyAppCatalogByLower])
 
   const catalog: McpCatalogRow[] = useMemo(() => {
     const gatewayItems = rows.filter(row => row.catalogMatch)
@@ -853,7 +576,7 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
         result.push({
           id: key,
           name: app.name,
-          description: descriptionFor(app.name) || (app.needs_company_app ? 'Each person signs in · requires organization OAuth app' : 'Each person signs in · ready right away'),
+          description: descriptionFor(app.name) || (app.needs_company_app ? 'Each person signs in · requires OAuth app' : 'Each person signs in'),
           category: groupFor(app.name),
           testId: `gateway-add-${lower}`,
           connect:
@@ -876,107 +599,481 @@ export function GatewayServersPanel({ base, standalone = false, view = 'connecte
     return result
   }, [rows, standalone, companyAppsView, companyAppCatalogByLower, namingKey, addingKey, catalogAddMode, catalogLinkedKey, availableKeys])
 
-  const orgHintNotice =
-    !standalone && view === 'connected'
-      ? [
-          {
-            tone: 'info' as const,
-            message:
-              hiddenPersonalCount > 0
-                ? `Google, Slack, and GitHub live in Organization › Connections. ${hiddenPersonalCount} personal user ${hiddenPersonalCount === 1 ? 'connection is' : 'connections are'} hidden here.`
-                : 'Google, Slack, and GitHub live in Organization › Connections. Personal user connections are hidden here.',
-          },
-        ]
-      : []
+  const confirmDialogs = (
+    <>
+      <ConfirmationDialog
+        isOpen={deleting !== null}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => void onDelete()}
+        title="Remove MCP"
+        message={`Disconnect "${deleting?.Label || deleting?.Provider}" from Organization Vault? Its access settings will be removed.`}
+        confirmText="Remove"
+        loadingText="Removing…"
+        isLoading={deleteBusy}
+      />
+      <ConfirmationDialog
+        isOpen={removingApp !== null}
+        onClose={() => setRemovingApp(null)}
+        onConfirm={() => void onRemoveCompanyApp()}
+        title={`Remove ${removingApp ?? ''} from organization MCPs?`}
+        message="It stops showing in projects’ Connections lists. Accounts people already connected keep working."
+        confirmText="Remove"
+        loadingText="Removing…"
+        isLoading={deleteBusy}
+      />
+    </>
+  )
+
+  // Organization › Vault › MCPs (connected view): simplified card list matching Organization › Vault › Keys.
+  // No tool browser, no Refresh tool list, no per-row Manage in chat menu, no Sort dropdown, no stacked bars.
+  if (!standalone && view === 'connected') {
+    const eachCount = orgEntries.filter(e => e.mode === 'each').length
+    const sharedCount = orgEntries.filter(e => e.mode === 'shared').length
+    const showModePills = eachCount > 0 && sharedCount > 0
+    const q = query.trim().toLowerCase()
+    const visible = orgEntries.filter(entry => {
+      if (showModePills && modeFilter !== 'all' && entry.mode !== modeFilter) return false
+      if (!q) return true
+      return `${entry.name} ${entry.provider} ${entry.audienceLabel || ''} ${entry.linkedKey || ''}`.toLowerCase().includes(q)
+    })
+
+    return (
+      <section className="space-y-4" aria-label="Organization MCPs" data-testid="organization-mcps-panel">
+        {actionNotice && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+          >
+            <span className="flex items-center gap-2">
+              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              {actionNotice}
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss status"
+              className="p-0.5 opacity-70 hover:opacity-100"
+              onClick={() => setActionNotice(null)}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="flex-1 text-base font-semibold">Organization MCPs</h2>
+          {!readOnly && onBrowse && (
+            <Button size="sm" onClick={onBrowse}>
+              <Plus aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+              Add MCP
+            </Button>
+          )}
+        </div>
+
+        <p className="text-sm text-muted-foreground">
+          MCPs available across your organization. Choose per-person or shared sign-in, scope access, or link a Vault key.
+        </p>
+
+        {(error || actionError || setup.error || agentWorksError) && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <span>{actionError || setup.error || error || agentWorksError}</span>
+            <Button variant="ghost" size="xs" onClick={bump}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {loading && !data ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            Loading organization MCPs…
+          </p>
+        ) : orgEntries.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border p-8 text-center">
+            <p className="text-sm font-medium">No organization MCPs yet</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Add an MCP like Notion, Dropbox, Linear, Sentry, or a custom server for your organization.
+            </p>
+            {!readOnly && onBrowse && (
+              <Button size="sm" className="mt-3" onClick={onBrowse}>
+                <Plus aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+                Add MCP
+              </Button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="relative min-w-44 flex-1 sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input
+                  aria-label="Search MCPs"
+                  placeholder="Search MCPs…"
+                  value={query}
+                  onChange={event => setQuery(event.target.value)}
+                  className="pl-8"
+                  data-testid="gateway-servers-search"
+                />
+              </span>
+              {showModePills && (
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by sign-in mode">
+                  {(
+                    [
+                      { id: 'all', label: `All · ${orgEntries.length}` },
+                      { id: 'each', label: `Each signs in · ${eachCount}` },
+                      { id: 'shared', label: `Shared · ${sharedCount}` },
+                    ] as const
+                  ).map(pill => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      aria-pressed={modeFilter === pill.id}
+                      onClick={() => setModeFilter(pill.id)}
+                      className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        modeFilter === pill.id
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <Button size="icon" variant="ghost" className="ml-auto h-7 w-7" aria-label="Refresh MCPs" disabled={loading} onClick={bump}>
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
+
+            <div className="divide-y divide-border rounded-lg border border-border bg-card">
+              {visible.length === 0 ? (
+                <p className="p-6 text-center text-xs text-muted-foreground">No organization MCPs match “{query}”.</p>
+              ) : (
+                visible.map(entry => {
+                  const isConnector = Boolean(entry.connector)
+                  const isApp = Boolean(entry.companyApp)
+                  const isSharedKey = entry.companyApp?.signs_in === 'company'
+                  const canEditAccess =
+                    !readOnly &&
+                    ((isConnector && mcpAccessView?.admin === true) || (isApp && !isSharedKey))
+                  const isEditingAccess = isConnector
+                    ? editingAccessKey === `mcp:${entry.connector!.ID}`
+                    : isApp
+                      ? editingAccessKey === `app:${entry.companyApp!.name}`
+                      : false
+                  const needsOAuth =
+                    !readOnly && isApp && !isSharedKey && entry.companyApp!.needs_company_app && !!entry.companyApp!.app_key && !entry.companyApp!.ready
+                  const canEditOAuth =
+                    !readOnly && isApp && !isSharedKey && entry.companyApp!.needs_company_app && !!entry.companyApp!.app_key
+                  const isEditingOAuth = isApp && oauthSetupApp === entry.companyApp!.name
+                  const needsSignIn = !readOnly && isConnector && entry.connector!.Status === 'authentication_required'
+                  const showProviderSub = entry.provider && entry.provider.toLowerCase() !== entry.name.toLowerCase()
+
+                  return (
+                    <div key={entry.id} data-testid={`org-mcp-${entry.id}`} aria-label={`${entry.name} server`}>
+                      <div className="flex flex-wrap items-center gap-3 px-3.5 py-3">
+                        <ConnectionIcon icon={brandSlugFor(entry.provider || entry.name)} name={entry.name} size="xs" />
+
+                        <div className="min-w-[160px] flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="break-words text-sm font-semibold text-foreground">{entry.name}</span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                entry.mode === 'each'
+                                  ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                  : 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                              }`}
+                            >
+                              {entry.mode === 'each' && <UserCheck aria-hidden="true" className="h-3 w-3 opacity-80" />}
+                              {entry.mode === 'each' ? 'Each signs in' : 'Shared'}
+                            </span>
+                            {entry.audienceLabel && (
+                              entry.audienceScoped ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                                  <Lock aria-hidden="true" className="h-2.5 w-2.5" />
+                                  {entry.audienceLabel}
+                                  {entry.readOnlyGrant ? ' · Read-only' : ''}
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                                  {entry.audienceLabel}
+                                  {entry.readOnlyGrant ? ' · Read-only' : ''}
+                                </span>
+                              )
+                            )}
+                            {entry.linkedKey && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                                <KeyRound aria-hidden="true" className="h-3 w-3 opacity-80" />
+                                Key: {entry.linkedKey}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${entry.statusDot}`} aria-hidden />
+                              {entry.statusLabel}
+                            </span>
+                            {showProviderSub && (
+                              <>
+                                <span aria-hidden>·</span>
+                                <span>{entry.provider}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {needsSignIn && (
+                            <Button
+                              size="xs"
+                              onClick={() =>
+                                void setup.open(
+                                  `Finish Vault sign-in for connection ${entry.connector!.ID}. Guide OAuth app setup in chat if needed and return the real provider link.`,
+                                )
+                              }
+                            >
+                              Finish setup
+                            </Button>
+                          )}
+                          {canEditOAuth && (
+                            <Button
+                              size="xs"
+                              variant={needsOAuth || isEditingOAuth ? 'default' : 'outline'}
+                              onClick={() => {
+                                setEditingAccessKey(null)
+                                setOauthSetupApp(cur => (cur === entry.companyApp!.name ? null : entry.companyApp!.name))
+                              }}
+                            >
+                              {needsOAuth ? 'Set up OAuth' : 'OAuth app'}
+                            </Button>
+                          )}
+                          {canEditAccess && (
+                            <Button
+                              size="xs"
+                              variant={isEditingAccess ? 'default' : 'outline'}
+                              onClick={() =>
+                                isConnector
+                                  ? openConnectorAccessEditor(entry.connector!.ID, entry.accessItem)
+                                  : openAppAccessEditor(entry.companyApp!)
+                              }
+                            >
+                              Access
+                            </Button>
+                          )}
+                          {!readOnly && (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              aria-label={`Remove ${entry.name}`}
+                              className="text-muted-foreground hover:text-destructive"
+                              onClick={() => (isConnector ? setDeleting(entry.connector!) : setRemovingApp(entry.companyApp!.name))}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditingOAuth && entry.companyApp?.app_key && (
+                        <div className="border-t border-border px-3.5 pb-3.5">
+                          <OrgAppOAuthSetupForm
+                            name={entry.companyApp.name}
+                            appKey={entry.companyApp.app_key}
+                            configured={entry.companyApp.ready}
+                            redirectURI={companyAppsView?.redirect_uri || ''}
+                            onSaved={async () => {
+                              setOauthSetupApp(null)
+                              setActionNotice(`${entry.companyApp!.name} OAuth app saved.`)
+                              bump()
+                            }}
+                            onCancel={() => setOauthSetupApp(null)}
+                          />
+                        </div>
+                      )}
+
+                      {isEditingAccess && (
+                        <div className="border-t border-border px-3.5 pb-3.5">
+                          <OrgMcpAccessEditor
+                            testId={isConnector ? `mcp-access-editor-${entry.connector!.ID}` : `company-app-access-editor-${entry.companyApp!.name}`}
+                            name={entry.name}
+                            accessMode={accessMode}
+                            onAccessModeChange={setAccessMode}
+                            accessTeams={accessTeams}
+                            onAccessTeamsChange={setAccessTeams}
+                            accessUsers={accessUsers}
+                            onAccessUsersChange={setAccessUsers}
+                            linkedKey={accessLinkedKey}
+                            onLinkedKeyChange={setAccessLinkedKey}
+                            availableTeams={availableTeams}
+                            availableUsers={availableUsers}
+                            availableKeys={availableKeys}
+                            showReadOnly={isConnector}
+                            readOnly={accessReadOnly}
+                            onReadOnlyChange={setAccessReadOnly}
+                            legacyGroups={entry.accessItem?.legacy_groups}
+                            saving={savingAccess}
+                            onSave={() => (isConnector ? saveConnectorAccess(entry.connector!.ID) : saveAppAccess(entry.companyApp!.name))}
+                            onCancel={() => setEditingAccessKey(null)}
+                            switchToEachLabel={isConnector && entry.switchCandidate ? 'Also enable Each signs in' : undefined}
+                            onSwitchToEach={
+                              isConnector && entry.switchCandidate
+                                ? async () => {
+                                    setSavingAccess(true)
+                                    setActionError(null)
+                                    try {
+                                      await companyAppsApi.add(entry.switchCandidate!.name, {
+                                        signs_in: 'each',
+                                        access: accessMode,
+                                        allowed_teams: accessMode === 'scoped' ? accessTeams : [],
+                                        allowed_users: accessMode === 'scoped' ? accessUsers : [],
+                                        linked_key: accessLinkedKey,
+                                      })
+                                      setEditingAccessKey(null)
+                                      setActionNotice(`${entry.switchCandidate!.name} enabled for each person to sign in.`)
+                                      bump()
+                                    } catch (err: unknown) {
+                                      setActionError(gatewayErrorMessage(err))
+                                    } finally {
+                                      setSavingAccess(false)
+                                    }
+                                  }
+                                : undefined
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </>
+        )}
+
+        {confirmDialogs}
+      </section>
+    )
+  }
+
+  // Standalone Vault console (full tool browser) OR Organization catalog picker (view === 'available')
+  const standaloneServers: McpConnectionRow[] = standalone
+    ? rows.flatMap(row =>
+        row.gateway.map(c => {
+          const tools = toolsByConnector.get(c.ID) ?? []
+          const name = c.Label || displayName(row)
+          const needsReview = tools.filter(tool => tool.Status === 'quarantined').length
+          const approved = tools.filter(tool => tool.Status === 'active').length
+          return {
+            id: c.ID,
+            name,
+            provider: row.catalogMatch?.Name ?? c.Provider,
+            source: c.OAuthCredentialID ? c.OAuthServer : undefined,
+            status:
+              c.Status === 'active'
+                ? 'Connected'
+                : c.Status === 'disabled'
+                  ? 'Disabled'
+                  : c.Status === 'quarantined'
+                    ? 'Connection needs review'
+                    : c.Status === 'authentication_required'
+                      ? 'Sign-in required'
+                      : c.Status,
+            statusDot: gatewayStatusDot(c.Status),
+            toolCount: c.Status === 'authentication_required' ? undefined : tools.length,
+            controls:
+              !readOnly && c.Status === 'authentication_required' ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void setup.open(
+                      `Finish Vault sign-in for connection ${c.ID}. Guide OAuth app setup in chat if needed and return the real provider link.`,
+                    )
+                  }
+                >
+                  Finish setup in chat
+                </Button>
+              ) : undefined,
+            toolsLabel: (open: boolean) => `${open ? 'Hide' : 'Show'} ${plural(tools.length, 'tool')} on ${name}`,
+            tools:
+              c.Status === 'authentication_required' && tools.length === 0
+                ? undefined
+                : tools.map(tool => ({
+                    id: tool.PublicName,
+                    name: tool.UpstreamName,
+                    description: tool.Description,
+                    schema: tool.InputSchema,
+                    status:
+                      tool.Status === 'quarantined'
+                        ? 'Needs review'
+                        : tool.Status === 'active'
+                          ? 'Approved'
+                          : tool.Status === 'disabled'
+                            ? 'Disabled'
+                            : tool.Status,
+                    details: (
+                      <GatewayToolReviewActions
+                        tool={tool}
+                        base={base}
+                        onApprove={onApprove}
+                        approving={approving === tool.PublicName}
+                        access={data?.access.get(tool.PublicName)?.access}
+                        label={data?.access.get(tool.PublicName)?.label}
+                        onAccessChanged={bump}
+                      />
+                    ),
+                  })),
+            toolsNotice: (
+              <>
+                {needsReview > 0 && (
+                  <p className="text-muted-foreground">
+                    {needsReview} need review. Tools changed since connection. Review before approving.
+                  </p>
+                )}
+                {approved > 0 && <p className="text-muted-foreground">{approved} approved</p>}
+              </>
+            ),
+            actions: readOnly
+              ? []
+              : [
+                  {
+                    label: 'Refresh tool list',
+                    ariaLabel: `Sync ${name}`,
+                    icon: <RefreshCw />,
+                    disabled: syncing === c.ID,
+                    run: () => onSync(c.ID),
+                  },
+                  {
+                    label: 'Manage in chat',
+                    icon: <KeyRound />,
+                    run: () =>
+                      setup.open(
+                        `Manage Vault connection ${c.ID}. Help me update its credentials or sign in again through the current Vault tools. Never repeat credential values.`,
+                      ),
+                  },
+                  { label: 'Disconnect server', icon: <Trash2 />, destructive: true, run: () => setDeleting(c) },
+                ],
+          }
+        }),
+      )
+    : []
 
   return (
-    <div className="space-y-3">
-      {!standalone && view === 'connected' && taggedServers.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Filter organization MCPs by sign-in mode">
-          {(
-            [
-              { id: 'all', label: `All · ${taggedServers.length}` },
-              { id: 'each', label: `Each person signs in · ${eachCount}` },
-              { id: 'shared', label: `Shared account · ${sharedCount}` },
-            ] as const
-          ).map(pill => (
-            <button
-              key={pill.id}
-              type="button"
-              aria-pressed={modeFilter === pill.id}
-              onClick={() => setModeFilter(pill.id)}
-              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                modeFilter === pill.id
-                  ? 'border-primary bg-primary/10 text-primary'
-                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {actionNotice && (
-        <p role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-          {actionNotice}
-        </p>
-      )}
-
-      <McpConnectionsPanel
-        servers={servers}
-        catalog={readOnly ? [] : catalog}
-        view={view}
-        loading={loading}
-        refresh={bump}
-        searchTestId="gateway-servers-search"
-        density="directory"
-        description={
-          view === 'connected'
-            ? standalone
-              ? 'Apps and tools your agents can use.'
-              : 'Organization MCPs — choose whether each person signs in or uses a shared account, and optionally link a Vault key.'
-            : 'Choose an MCP to enable for your organization.'
-        }
-        headerActions={
-          view === 'connected' && !readOnly && onBrowse ? (
-            <Button size="sm" onClick={onBrowse}>
-              <Plus />
-              {standalone ? 'Connect MCP' : 'Add MCP'}
-            </Button>
-          ) : undefined
-        }
-        notices={[
-          ...orgHintNotice,
-          ...(error ? [{ message: data ? `Could not refresh: ${error}. Saved data may be outdated.` : error, retry: bump }] : []),
-          ...(actionError || setup.error ? [{ message: actionError || setup.error, retry: bump }] : []),
-          ...(!standalone && agentWorksError
-            ? [{ message: `This place's connections could not be refreshed: ${agentWorksError}`, retry: () => void refreshTools() }]
-            : []),
-        ]}
-        addCustom={readOnly ? undefined : { label: 'Add custom server', disabled: !onAddCustom || chatRequestBusy, run: requestCustomServer }}
-      >
-        <ConfirmationDialog
-          isOpen={deleting !== null}
-          onClose={() => setDeleting(null)}
-          onConfirm={() => void onDelete()}
-          title="Disconnect server"
-          message={`Disconnect "${deleting?.Label || deleting?.Provider}" from Vault? Its tools will become unavailable, and its access settings will be removed.`}
-          confirmText="Disconnect"
-          loadingText="Disconnecting…"
-          isLoading={deleteBusy}
-        />
-        <ConfirmationDialog
-          isOpen={removingApp !== null}
-          onClose={() => setRemovingApp(null)}
-          onConfirm={() => void onRemoveCompanyApp()}
-          title={`Remove ${removingApp ?? ''} from organization MCPs?`}
-          message="It stops showing in projects’ Connections lists. Accounts people already connected keep working."
-          confirmText="Remove"
-          loadingText="Removing…"
-          isLoading={deleteBusy}
-        />
-      </McpConnectionsPanel>
-    </div>
+    <McpConnectionsPanel
+      servers={standaloneServers}
+      catalog={readOnly ? [] : catalog}
+      view={view}
+      loading={loading}
+      refresh={bump}
+      searchTestId="gateway-servers-search"
+      density="directory"
+      description={view === 'connected' ? 'Apps and tools your agents can use.' : 'Choose an MCP to add for your organization.'}
+      headerActions={view === 'connected' && !readOnly && onBrowse ? <Button size="sm" onClick={onBrowse}><Plus />Connect MCP</Button> : undefined}
+      notices={[
+        ...(error ? [{ message: data ? `Could not refresh: ${error}. Saved data may be outdated.` : error, retry: bump }] : []),
+        ...(actionError || setup.error ? [{ message: actionError || setup.error, retry: bump }] : []),
+      ]}
+      addCustom={readOnly ? undefined : { label: 'Add custom server', disabled: !onAddCustom || chatRequestBusy, run: requestCustomServer }}
+    >
+      {confirmDialogs}
+    </McpConnectionsPanel>
   )
 }

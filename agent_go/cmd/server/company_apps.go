@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -468,6 +469,19 @@ func removeCompanyApp(actor, name, via string) (bool, error) {
 
 // GET /api/admin/company-apps
 func (api *StreamingAPI) handleListCompanyApps(w http.ResponseWriter, r *http.Request) {
+	person := GetUserIDFromContext(r.Context())
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodGet, "/api/admin/company-apps", nil)
+			if err == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(status)
+				_, _ = w.Write(data)
+				return
+			}
+		}
+	}
 	view, err := api.adminCompanyApps()
 	if err != nil {
 		writeAgentProfileError(w, http.StatusInternalServerError, err.Error())
@@ -480,7 +494,29 @@ func (api *StreamingAPI) handleListCompanyApps(w http.ResponseWriter, r *http.Re
 // PUT /api/admin/company-apps/{name} adds the catalog app; DELETE removes it.
 func (api *StreamingAPI) handlePutCompanyApp(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(mux.Vars(r)["name"])
-	actor := sanitizeUserIDForPath(strings.TrimSpace(GetUserIDFromContext(r.Context())))
+	person := GetUserIDFromContext(r.Context())
+	actor := sanitizeUserIDForPath(strings.TrimSpace(person))
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			var payload any
+			if r.Method == http.MethodPut && r.ContentLength != 0 {
+				var who companyAppSignIn
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&who) == nil {
+					payload = who
+				}
+			}
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, r.Method, "/api/admin/company-apps/"+url.PathEscape(name), payload)
+			if err != nil {
+				writeAgentProfileError(w, http.StatusBadGateway, "Your company server could not be reached.")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(status)
+			_, _ = w.Write(data)
+			return
+		}
+	}
 	if r.Method == http.MethodDelete {
 		removed, err := removeCompanyApp(actor, name, "web")
 		if err != nil {
