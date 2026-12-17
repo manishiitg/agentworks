@@ -53,6 +53,7 @@ func (j *SQLiteEventJournal) DeleteFromSequence(sessionID string, fromSequence i
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	j.revisions.bump(sessionID)
 	return deleted, nil
 }
 

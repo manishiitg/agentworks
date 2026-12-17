@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,9 @@ type processMonitorCostSnapshot struct {
 	totalTokens int64
 	costUSD     float64
 	fetchedAt   time.Time
+	// revision and settled: see cachedUserInputState. settled also needs a clean ledger read.
+	revision uint64
+	settled  bool
 }
 
 type processMonitorGitSnapshot struct {
@@ -46,10 +50,10 @@ type processMonitorGitSnapshot struct {
 }
 
 var (
-	processMonitorCostCache      sync.Map // sessionID -> processMonitorCostSnapshot
-	processMonitorGitCache       sync.Map // dir -> processMonitorGitSnapshot
-	processMonitorGitRefreshing  sync.Map // dir -> struct{}
-	processMonitorGitColdFlight  singleflight.Group
+	processMonitorCostCache     sync.Map // sessionID -> processMonitorCostSnapshot
+	processMonitorGitCache      sync.Map // dir -> processMonitorGitSnapshot
+	processMonitorGitRefreshing sync.Map // dir -> struct{}
+	processMonitorGitColdFlight singleflight.Group
 )
 
 // populateProcessMonitorTelemetry fills the live Process Monitor fields on
@@ -75,7 +79,7 @@ func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo
 			}
 		}
 		if (strings.TrimSpace(info.CurrentExecutionName) == "" || isSyntheticRestartNotice(info.CurrentExecutionName)) && api.eventStore != nil {
-			info.CurrentExecutionName = deriveLiveExecutionStep(api.eventStore.LastEventsRaw(info.SessionID, processMonitorLoopTailEvents))
+			info.CurrentExecutionName = api.liveTail(info.SessionID).step
 		}
 	}
 }
@@ -130,7 +134,7 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 		// ledgerRev (bumped only on cost writes) rather than streaming event seq,
 		// which advances dozens of times per second during an active turn and used
 		// to bust the cache on every header-summary poll.
-		ledgerFresh := hasLedger && snap.hasLedger && snap.ledgerRev == ledgerRev && (snap.turnCount > 0 || now.Sub(snap.fetchedAt) < ttl)
+		ledgerFresh := hasLedger && snap.hasLedger && snap.ledgerRev == ledgerRev && (snap.turnCount > 0 || now.Sub(snap.fetchedAt) < ttl || api.turnScanStillHolds(sessionID, snap, seq, inMemory))
 		seqFresh := !hasLedger && !snap.hasLedger && snap.seq == seq && snap.inMemory == inMemory && now.Sub(snap.fetchedAt) < ttl
 		if snap.since.Equal(since) && (ledgerFresh || seqFresh) {
 			info.TurnCount = snap.turnCount
@@ -148,8 +152,11 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	snap.hasLedger = hasLedger
 	snap.fetchedAt = now
 
+	ledgerRead := true
 	if api.costLedger != nil {
-		if activity, err := api.costLedger.SessionActivitySince(sessionID, since); err == nil {
+		activity, err := api.costLedger.SessionActivitySince(sessionID, since)
+		ledgerRead = err == nil
+		if ledgerRead {
 			snap.costUSD = activity.TotalUSD
 			snap.totalTokens = activity.TotalTokens
 			snap.turnCount = activity.Calls
@@ -159,7 +166,8 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	if snap.turnCount == 0 && api.eventStore != nil {
 		// Scan bounded tail without hydrating evicted sessions from SQLite.
 		turns := 0
-		api.eventStore.VisitLastEventsNoHydrate(sessionID, processMonitorTurnCountScanEvents, func(ev events.Event) bool {
+		revision, hasRevision := api.eventStore.DurableRevision(sessionID)
+		_, _, err := api.eventStore.VisitLastEventsNoHydrateChecked(sessionID, processMonitorTurnCountScanEvents, func(ev events.Event) bool {
 			if !since.IsZero() && !ev.Timestamp.IsZero() && ev.Timestamp.Before(since) {
 				return false
 			}
@@ -170,12 +178,26 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 			return true
 		})
 		snap.turnCount = turns
+		snap.revision = revision
+		snap.settled = hasRevision && err == nil && ledgerRead
 	}
 
 	processMonitorCostCache.Store(sessionID, snap)
 	info.TurnCount = snap.turnCount
 	info.TotalTokens = snap.totalTokens
 	info.CostUSD = snap.costUSD
+}
+
+// turnScanStillHolds reports whether a zero turn count still stands because the chat's events have not changed. Without
+// it every idle chat with no turns today had 500 saved events read again each time the count expired (#8700).
+func (api *StreamingAPI) turnScanStillHolds(sessionID string, snap processMonitorCostSnapshot, seq int64, inMemory bool) bool {
+	if !snap.settled || snap.inMemory != inMemory {
+		return false
+	}
+	if inMemory {
+		return snap.seq == seq
+	}
+	return api.eventStore.DiskTailUnchanged(sessionID, snap.revision)
 }
 
 func countSessionTurnsFromEvents(raw []events.Event, since time.Time) int {
@@ -281,7 +303,7 @@ func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now t
 	}
 
 	if api.eventStore != nil {
-		if detectToolCallLoop(api.eventStore.LastEventsRaw(info.SessionID, processMonitorLoopTailEvents)) {
+		if api.liveTail(info.SessionID).looping {
 			return "Looping"
 		}
 	}
@@ -305,6 +327,40 @@ func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now t
 		return "No progress >10m"
 	}
 	return ""
+}
+
+// liveTailState is what the newest events of a live chat say: the same tool failing over and over, and the current step.
+type liveTailState struct {
+	looping  bool
+	step     string
+	revision uint64
+}
+
+// processMonitorLiveTails holds the answer for live chats whose events are only on disk, until their journal changes.
+// Both callers run on every poll, so each poll read and decoded the same 40 saved events twice (#8700).
+var processMonitorLiveTails sync.Map // sessionUserInputCacheKey -> liveTailState
+
+func (api *StreamingAPI) liveTail(sessionID string) liveTailState {
+	key := sessionUserInputCacheKey{store: api.eventStore, sessionID: sessionID}
+	if _, inMemory := api.eventStore.LastSequenceNoHydrate(sessionID); inMemory {
+		processMonitorLiveTails.Delete(key)
+	} else if cached, ok := processMonitorLiveTails.Load(key); ok {
+		if state := cached.(liveTailState); api.eventStore.DiskTailUnchanged(sessionID, state.revision) {
+			return state
+		}
+	}
+	revision, hasRevision := api.eventStore.DurableRevision(sessionID)
+	tail := make([]events.Event, 0, processMonitorLoopTailEvents)
+	inMemory, _, err := api.eventStore.VisitLastEventsNoHydrateChecked(sessionID, processMonitorLoopTailEvents, func(ev events.Event) bool {
+		tail = append(tail, ev)
+		return true
+	})
+	slices.Reverse(tail)
+	state := liveTailState{looping: detectToolCallLoop(tail), step: deriveLiveExecutionStep(tail), revision: revision}
+	if !inMemory && hasRevision && err == nil {
+		processMonitorLiveTails.Store(key, state)
+	}
+	return state
 }
 
 // detectToolCallLoop returns true when the tail of a session's events shows the

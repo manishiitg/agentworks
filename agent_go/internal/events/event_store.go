@@ -1487,46 +1487,8 @@ func (es *EventStore) LastSequenceNoHydrate(sessionID string) (int64, bool) {
 // EventStore memory when it is only in the durable journal.
 // Returning false from visit stops the scan early.
 func (es *EventStore) VisitLastEventsNoHydrate(sessionID string, n int, visit func(Event) bool) (inMemory bool, seq int64) {
-	if es == nil || strings.TrimSpace(sessionID) == "" || n <= 0 || visit == nil {
-		return false, 0
-	}
-	es.mu.RLock()
-	if es.hydratedSessions[sessionID] || len(es.events[sessionID]) > 0 {
-		src := es.events[sessionID]
-		seq = es.nextSequence[sessionID]
-		start := len(src) - n
-		if start < 0 {
-			start = 0
-		}
-		for i := len(src) - 1; i >= start; i-- {
-			if !visit(src[i]) {
-				break
-			}
-		}
-		es.mu.RUnlock()
-		return true, seq
-	}
-	journal := es.durableJournal
-	es.mu.RUnlock()
-
-	if journal == nil {
-		return false, 0
-	}
-	es.adoptJournaledSession(sessionID)
-	if !es.sessionUsesDurableChatJournal(sessionID) {
-		return false, 0
-	}
-	persisted, err := journal.LoadTail(sessionID, n)
-	if err != nil || len(persisted) == 0 {
-		return false, 0
-	}
-	seq = persisted[len(persisted)-1].Sequence
-	for i := len(persisted) - 1; i >= 0; i-- {
-		if !visit(persisted[i]) {
-			break
-		}
-	}
-	return false, seq
+	inMemory, seq, _ = es.VisitLastEventsNoHydrateChecked(sessionID, n, visit)
+	return inMemory, seq
 }
 
 // LastEventsRaw returns up to n of the newest events for sessionID in
@@ -1563,7 +1525,9 @@ func (es *EventStore) LastEventsRaw(sessionID string, n int) []Event {
 	if !es.sessionUsesDurableChatJournal(sessionID) {
 		return nil
 	}
+	started := time.Now()
 	persisted, err := journal.LoadTail(sessionID, n)
+	noteDiskTailRead(len(persisted), time.Since(started))
 	if err != nil || len(persisted) == 0 {
 		return nil
 	}
