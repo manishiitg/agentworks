@@ -501,6 +501,24 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 		t.Fatal("removed member carol's queued turn still ran")
 	}
 
+	// Role drift refusal: if a User is promoted to co-owner before apply, none/ask for them is refused.
+	coownerChat := createChat("c6", "Coowner Floor Agent")
+	_ = coownerChat
+	if _, err := defaultProjectOwners().AddCoOwner(crewProfileID, "test-team", "dave"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	if err := applyContinuedAccess("team", "owner", "c6", "custom", map[string]string{
+		"alice": "ask", "bob": "read", "dave": "none",
+	}); err == nil || !strings.Contains(err.Error(), "co-owners automatically have read access") {
+		t.Fatalf("expected co_owner_exclusion refusal for builder set to none, got: %v", err)
+	}
+	if err := applyContinuedAccess("team", "owner", "c6", "custom", map[string]string{
+		"alice": "ask", "bob": "read", "dave": "read",
+	}); err != nil {
+		t.Fatalf("expected co-owner with read to succeed, got: %v", err)
+	}
+
 	// Own-space refusal: a personal online project with no other people refuses applyContinuedAccess.
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
 		Product: crewProfileID, Folder: "solo-online", OwnerID: "owner", ProjectID: "solo-online", Shared: true,
