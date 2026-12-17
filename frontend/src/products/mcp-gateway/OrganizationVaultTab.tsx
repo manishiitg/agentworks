@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BarChart3, PlugZap, ScrollText, UserRound, UsersRound, X } from 'lucide-react'
+import { ArrowLeft, BarChart3, KeyRound, PlugZap, ScrollText, Server, ShieldCheck, UserRound, UsersRound, type LucideIcon } from 'lucide-react'
 import { gatewayBaseUrl } from '../productSurfaceConfig'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
@@ -18,11 +18,11 @@ const GatewayUsersPanel = lazy(() => import('./GatewayUsersPanel').then(m => ({ 
 const GatewayAuditPanel = lazy(() => import('./GatewayAuditPanel').then(m => ({ default: m.GatewayAuditPanel })))
 const GatewayConnectPanel = lazy(() => import('./GatewayConnectPanel').then(m => ({ default: m.GatewayConnectPanel })))
 
-const VAULT_VIEWS: ReadonlyArray<readonly [CompanyVaultView, string]> = [
-  ['keys', 'Keys'],
-  ['mcps', 'MCPs'],
-  ['access', 'Access'],
-  ['audit', 'Audit'],
+const VAULT_VIEWS: ReadonlyArray<{ id: CompanyVaultView; label: string; icon: LucideIcon }> = [
+  { id: 'keys', label: 'Keys', icon: KeyRound },
+  { id: 'mcps', label: 'MCPs', icon: Server },
+  { id: 'access', label: 'Access', icon: ShieldCheck },
+  { id: 'audit', label: 'Audit', icon: ScrollText },
 ]
 
 function Loading() {
@@ -39,9 +39,10 @@ function MissingEndpoint() {
 
 /**
  * Unified Organization › Vault tab (#8752).
- * Regular members see only Organization keys (no sub-tab bar).
- * Administrators and Vault readers manage Keys, MCPs, Access, Audit and the Vault MCP endpoint
- * directly inside Organization without opening a separate Vault screen.
+ * Regular members see only Organization keys (no sub-navigation).
+ * Administrators and Vault readers get a slim left navigation rail (collapsing to a flush
+ * horizontal strip on narrow viewports) so Vault sub-sections never stack as boxy tabs under
+ * the main Organization tab bar.
  */
 export function OrganizationVaultTab() {
   const user = useAuthStore(state => state.user)
@@ -105,68 +106,79 @@ export function OrganizationVaultTab() {
     )
   }
 
+  const railItemClass = (active: boolean) =>
+    `inline-flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors md:w-full ${
+      active
+        ? 'bg-muted text-foreground'
+        : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+    }`
+
+  const inlineTabClass = (active: boolean) =>
+    `-mb-px inline-flex items-center gap-1.5 border-b-2 pb-2 text-xs font-medium transition-colors ${
+      active
+        ? 'border-primary text-foreground'
+        : 'border-transparent text-muted-foreground hover:text-foreground'
+    }`
+
   return (
     <VaultReadOnlyContext.Provider value={readOnly}>
-      <div className="flex min-h-0 flex-1 flex-col" data-testid="organization-vault-tab">
-        <div className="mx-auto flex w-full max-w-6xl shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-3 sm:px-7">
-          <span role="radiogroup" aria-label="Vault sections" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-            {VAULT_VIEWS.map(([id, label]) => (
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row" data-testid="organization-vault-tab">
+        <nav
+          aria-label="Vault sections"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-3 py-2 md:w-44 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-visible md:border-b-0 md:border-r md:px-2.5 md:py-3"
+        >
+          {VAULT_VIEWS.map(({ id, label, icon: Icon }) => {
+            const active = activeView === id && !showEndpoint
+            return (
               <button
                 key={id}
                 type="button"
-                role="radio"
-                aria-checked={activeView === id && !showEndpoint}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setVaultView(id)}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${activeView === id && !showEndpoint ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                className={railItemClass(active)}
               >
-                {label}
+                <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                <span>{label}</span>
               </button>
-            ))}
-          </span>
+            )
+          })}
+          <div aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/60 md:mx-1.5 md:my-2 md:h-px md:w-auto" />
           <button
             type="button"
-            aria-expanded={showEndpoint}
+            aria-current={showEndpoint ? 'page' : undefined}
             onClick={() => setVaultEndpoint(!vaultEndpoint)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${showEndpoint ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-foreground hover:bg-muted'}`}
+            className={railItemClass(showEndpoint)}
           >
-            <PlugZap aria-hidden="true" className="h-3.5 w-3.5" />
-            MCP endpoint
+            <PlugZap aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-80" />
+            <span>MCP endpoint</span>
           </button>
-        </div>
+        </nav>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
-          {showEndpoint && (
-            <div className="mx-auto mb-5 max-w-6xl rounded-lg border border-border bg-card p-4" data-testid="org-vault-endpoint-drawer">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold">Vault MCP endpoint</h2>
-                  <p className="text-xs text-muted-foreground">Connect Claude Code, Codex, or another MCP client directly to your organization’s Vault.</p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close MCP endpoint"
-                  onClick={() => setVaultEndpoint(false)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <X aria-hidden="true" className="h-4 w-4" />
-                </button>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+          {showEndpoint ? (
+            <div className="mx-auto max-w-5xl" data-testid="org-vault-endpoint-drawer">
+              <div className="mb-4">
+                <h2 className="text-sm font-semibold">Vault MCP endpoint</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Connect Claude Code, Codex, or another MCP client directly to your organization’s Vault.
+                </p>
               </div>
               {base ? (
-                <GatewayFeedbackBoundary>
-                  <Suspense fallback={<Loading />}>
-                    <GatewayConnectPanel base={base} />
-                  </Suspense>
-                </GatewayFeedbackBoundary>
+                <SettingsCardLayout unboxed>
+                  <GatewayFeedbackBoundary>
+                    <Suspense fallback={<Loading />}>
+                      <GatewayConnectPanel base={base} />
+                    </Suspense>
+                  </GatewayFeedbackBoundary>
+                </SettingsCardLayout>
               ) : (
                 <MissingEndpoint />
               )}
             </div>
-          )}
-
-          {activeView === 'keys' && <CompanyKeysPanel />}
-
-          {activeView === 'mcps' && (
-            <div className="mx-auto max-w-6xl">
+          ) : activeView === 'keys' ? (
+            <CompanyKeysPanel />
+          ) : activeView === 'mcps' ? (
+            <div className="mx-auto max-w-5xl">
               {!base ? (
                 <MissingEndpoint />
               ) : (
@@ -202,37 +214,33 @@ export function OrganizationVaultTab() {
                 </SettingsCardLayout>
               )}
             </div>
-          )}
-
-          {activeView === 'access' && (
-            <div className="mx-auto max-w-6xl space-y-4">
+          ) : activeView === 'access' ? (
+            <div className="mx-auto max-w-5xl space-y-4">
               {!base ? (
                 <MissingEndpoint />
               ) : (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span role="radiogroup" aria-label="Access views" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={accessTab === 'groups'}
-                        onClick={() => setAccessTab('groups')}
-                        className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium ${accessTab === 'groups' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        <UsersRound aria-hidden="true" className="h-3.5 w-3.5" />
-                        Groups
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={accessTab === 'users'}
-                        onClick={() => setAccessTab('users')}
-                        className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium ${accessTab === 'users' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        <UserRound aria-hidden="true" className="h-3.5 w-3.5" />
-                        Users
-                      </button>
-                    </span>
+                  <div role="radiogroup" aria-label="Access views" className="flex items-center gap-5 border-b border-border/60">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={accessTab === 'groups'}
+                      onClick={() => setAccessTab('groups')}
+                      className={inlineTabClass(accessTab === 'groups')}
+                    >
+                      <UsersRound aria-hidden="true" className="h-3.5 w-3.5" />
+                      Groups
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={accessTab === 'users'}
+                      onClick={() => setAccessTab('users')}
+                      className={inlineTabClass(accessTab === 'users')}
+                    >
+                      <UserRound aria-hidden="true" className="h-3.5 w-3.5" />
+                      Users
+                    </button>
                   </div>
                   <SettingsCardLayout unboxed>
                     <GatewayFeedbackBoundary>
@@ -252,37 +260,33 @@ export function OrganizationVaultTab() {
                 </>
               )}
             </div>
-          )}
-
-          {activeView === 'audit' && (
-            <div className="mx-auto max-w-6xl space-y-4">
+          ) : (
+            <div className="mx-auto max-w-5xl space-y-4">
               {!base ? (
                 <MissingEndpoint />
               ) : (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span role="radiogroup" aria-label="Audit views" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={auditTab === 'logs'}
-                        onClick={() => setAuditTab('logs')}
-                        className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium ${auditTab === 'logs' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
-                        Logs
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={auditTab === 'analysis'}
-                        onClick={() => setAuditTab('analysis')}
-                        className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium ${auditTab === 'analysis' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" />
-                        Analysis
-                      </button>
-                    </span>
+                  <div role="radiogroup" aria-label="Audit views" className="flex items-center gap-5 border-b border-border/60">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={auditTab === 'logs'}
+                      onClick={() => setAuditTab('logs')}
+                      className={inlineTabClass(auditTab === 'logs')}
+                    >
+                      <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
+                      Logs
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={auditTab === 'analysis'}
+                      onClick={() => setAuditTab('analysis')}
+                      className={inlineTabClass(auditTab === 'analysis')}
+                    >
+                      <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" />
+                      Analysis
+                    </button>
                   </div>
                   <SettingsCardLayout unboxed>
                     <GatewayFeedbackBoundary>
