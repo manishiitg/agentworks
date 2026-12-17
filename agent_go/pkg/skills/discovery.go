@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -227,6 +228,10 @@ func (c *WorkspaceAPIClient) DeleteFolder(folderPath string) error {
 	return nil
 }
 
+// ErrSkillNotInstalled indicates that a requested skill folder is absent from
+// the target workspace's installed skills.
+var ErrSkillNotInstalled = errors.New("not installed in this workspace")
+
 // GetSkillIn resolves only skills owned by this workspace. Discovery performs
 // the one-time migration of saved legacy attachments before returning files.
 func GetSkillIn(workspaceAPIURL, workspacePath, folderName string) (*Skill, error) {
@@ -247,5 +252,5 @@ func getSkillFor(ctx context.Context, workspaceAPIURL, workspacePath, folderName
 			return &skill, nil
 		}
 	}
-	return nil, fmt.Errorf("skill %q is not installed in this workspace", name)
+	return nil, fmt.Errorf("skill %q is %w", name, ErrSkillNotInstalled)
 }
