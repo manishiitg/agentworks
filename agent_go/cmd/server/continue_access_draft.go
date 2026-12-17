@@ -60,7 +60,7 @@ type continueAccessDraftRecord struct {
 	targetProject string
 	defaultLevel  string
 	exceptions    []continueAccessDraftException
-	effective     map[string]string // eligible non-self server user_id => ask|read|reply (omitted = none)
+	effective     map[string]string // eligible non-self server user_id => none|ask|read|reply
 	errMsg        string
 	createdAt     time.Time
 	expiresAt     time.Time
@@ -565,6 +565,10 @@ func (api *StreamingAPI) continueAccessDraftTool(ctx context.Context, userID, ma
 		buckets.self = dedupSelf
 	}
 
+	if len(buckets.eligible) == 0 {
+		return recordErr("no_eligible_teammates", "Add teammates to this Team before drafting custom access.")
+	}
+
 	sort.Slice(buckets.eligible, func(i, j int) bool {
 		li, lj := strings.ToLower(buckets.eligible[i].name), strings.ToLower(buckets.eligible[j].name)
 		if li != lj {
@@ -588,7 +592,7 @@ func (api *StreamingAPI) continueAccessDraftTool(ctx context.Context, userID, ma
 		explicitByID[cand.id] = ex.Level
 	}
 
-	effective := make(map[string]string)
+	effective := make(map[string]string, len(buckets.eligible))
 	exceptions := make([]continueAccessDraftException, 0, len(explicitByID))
 	for _, cand := range buckets.eligible {
 		level := defaultLevel
@@ -596,15 +600,11 @@ func (api *StreamingAPI) continueAccessDraftTool(ctx context.Context, userID, ma
 		if isExplicit {
 			level = explicitLevel
 		}
-		inheritedFloor := false
-		if cand.coOwnerRead && (level == continueAccessLevelNone || level == continueAccessLevelAsk) {
-			level = continueAccessLevelRead
-			inheritedFloor = true
-		}
-		if level != continueAccessLevelNone {
-			effective[cand.id] = level
-		}
-		if isExplicit || inheritedFloor {
+		// Include every eligible non-maker (including "none") so handoff verifies exact membership.
+		// Never auto-elevate inherited owner/co-owner read to "read" (which grants Pair + Ask):
+		// co-owners keep inherited read-only project access without silently gaining Ask.
+		effective[cand.id] = level
+		if isExplicit {
 			exceptions = append(exceptions, continueAccessDraftException{
 				Name:  firstNonEmptyTrimmed(cand.name, cand.id),
 				Level: level,
@@ -683,7 +683,7 @@ func (api *StreamingAPI) handleContinueAccessDraft(w http.ResponseWriter, r *htt
 
 // reviewedContinueAccess resolves a short-lived reviewed custom-access draft bound to the exact
 // local actor, project, chat, server connection, linked Team, and destination online project.
-// Returned map holds eligible non-self server user IDs mapped to ask|read|reply (omitted = none).
+// Returned map holds every eligible non-self server user ID mapped to none|ask|read|reply.
 func reviewedContinueAccess(user, project, chatKey, connection, team, targetProject, draftRef string) (map[string]string, error) {
 	user = strings.TrimSpace(user)
 	project = strings.TrimSpace(project)
@@ -711,8 +711,8 @@ func reviewedContinueAccess(user, project, chatKey, connection, team, targetProj
 	}
 	out := make(map[string]string, len(rec.effective))
 	for id, level := range rec.effective {
-		if level == continueAccessLevelAsk || level == continueAccessLevelRead || level == continueAccessLevelReply {
-			out[id] = level
+		if validLevel, ok := validContinueAccessLevel(level); ok {
+			out[id] = validLevel
 		}
 	}
 	log.Printf("[CONTINUE_ACCESS_DRAFT] event=resolve_ready project=%s team=%s target_project=%s actor=%s effective=%d",
