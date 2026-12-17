@@ -2761,7 +2761,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               </div>
               <div className="min-h-0 flex-1">
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
-                  servers={startServers} projects={startProjects}
+                  servers={startServers} projects={startProjects} defaultProjectId={selected?.id}
+                  onImportDone={(projectId, connectionId) => {
+                    if (projectId) {
+                      setCreateOpen(false)
+                      openProjectInPlace(connectionId || getRawActiveWorkspaceId(), { surface: 'work', id: projectId }, 'import_claude')
+                    }
+                  }}
                   onThread={(text, project, runsOn) => {
                     setCreateError(null)
                     setProjectRequest({ projectId: project.id, kind: 'start', firstMessage: text, destination: project.connection || getRawActiveWorkspaceId(), runsOn })

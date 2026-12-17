@@ -102,10 +102,13 @@ export const TID = {
   ADD_AGENT_NAME_INPUT: 'add-agent-name-input',
   ADD_AGENT_CREATE: 'add-agent-create',
   ADD_AGENT_CANCEL: 'add-agent-cancel',
+  NEW_MODE_NEW_PROJECT: 'new-mode-new-project',
+  NEW_MODE_EXISTING_PROJECT: 'new-mode-existing-project',
   NEW_PROJECT_INPUT: 'new-project-input',
   NEW_PROJECT_FOLDER: 'new-project-folder',
   NEW_PROJECT_LOCATION: 'new-project-location',
   NEW_PROJECT_SEND: 'new-project-send',
+  NEW_PROJECT_IMPORT_CLAUDE: 'new-project-import-claude',
   AGENT_TAB: 'agent-tab',
 
   // P4. Sidebar
