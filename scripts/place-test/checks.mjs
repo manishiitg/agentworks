@@ -145,8 +145,17 @@ export const checks = [
       const pill = page.locator('[data-chat-place]').filter({ visible: true })
       if (place !== context.places[0]) {
         await pill.first().waitFor()
-        const text = await pill.first().innerText()
-        assert.ok(place.ssh ? text.includes(place.name) && text.includes('place-folder') : text.startsWith('Online · '), `The header says "${text}"`)
+        if (place.ssh) {
+          const text = await pill.first().innerText()
+          assert.ok(text.includes(place.name) && text.includes('place-folder'), `The header says "${text}"`)
+        } else {
+          const online = pill.first()
+          assert.equal(await online.getAttribute('data-chat-place'), 'online')
+          assert.match(await online.getAttribute('aria-label') || '', /^Online 24\/7 · .+ · Runs with your Mac closed$/)
+          assert.equal(await online.innerText(), '', 'The online location should take one icon, not a full label')
+          await online.hover()
+          await page.getByRole('tooltip').filter({ hasText: 'Online 24/7' }).waitFor()
+        }
         assert.equal(await page.getByRole('button', { name: /^Continue on this/ }).filter({ visible: true }).count(), 0, 'It offers Continue on this computer')
       } else {
         await sleep(1000)

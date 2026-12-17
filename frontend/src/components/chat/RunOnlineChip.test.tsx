@@ -26,7 +26,11 @@ it('needs no Team, leaves blank placement alone and starts only after confirmati
   await act(async () => root.render(chip(false)))
   expect(button()).toBeNull()
   await act(async () => root.render(chip(true)))
-  expect(button().textContent).toBe('Run online')
+  expect(button().getAttribute('aria-label')).toBe('Run online')
+  expect(button().textContent).toBe('')
+  expect(button().querySelector('svg')).not.toBeNull()
+  await act(async () => button().focus())
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Run online')
   const dialogButton = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('dialog button')).find(b => b.textContent === label)!
   await act(async () => button().click())
   expect(document.querySelector('dialog')?.textContent).toContain('separate chat')
@@ -46,7 +50,10 @@ it('points to this tab’s plan instead of starting a second transfer or claimin
   }
   for (const phase of ['moving', 'failed', 'moved'] as const) {
     await act(async () => root.render(<WithPlan phase={phase} />))
-    expect(button().textContent).not.toContain('Online 24/7')
+    expect(button().getAttribute('aria-label')).toBe({
+      moving: 'Transferring…', failed: 'Transfer stopped', moved: 'View transfer',
+    }[phase])
+    expect(button().textContent).toBe('')
     await act(async () => button().click())
     expect(document.activeElement?.id).toBe('online-plan-my-chat')
     expect(document.querySelector('dialog')).toBeNull()

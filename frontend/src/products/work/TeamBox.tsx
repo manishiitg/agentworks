@@ -1,8 +1,9 @@
 import { requestTeamCard } from '../../utils/agentPurposeDraft'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, CircleHelp, GitFork, Plus, Share2, Users, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, CircleHelp, GitFork, Plus, Share2, Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
+import { HeaderIconHint } from '../../components/chat/HeaderIconHint'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { useChatStore } from '../../stores/useChatStore'
@@ -482,13 +483,13 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const chipAudience = savedPair?.pair || audience
   const chipChosen = savedPair?.people || chosen
   const chipPaired = chipAudience !== 'only_me'
-  const chipFaces = chipChosen.slice(0, 3).map(person => ({ ...(teammates.find(t => t.user_id === person.user_id) || {}), ...person }))
   const pairLabel = chipAudience === 'whole_team' ? 'Whole Team' : chipAudience === 'chosen' ? (chipChosen.length > 2 ? `${chipChosen.length} people` : chipChosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
   const teamLabel = sharedNow ? 'Shared' : 'Off'
   const shareEnabledCount = hasPlaces ? countEnabledSharePlaces(sharedNow, sharePlaces!) : 0
   const shareChipLabel = shareEnabledCount > 0 ? String(shareEnabledCount) : 'Off'
   const shareChipAria = hasPlaces ? `Share · ${shareChipLabel}` : 'Share'
-  const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex h-6 min-w-0 shrink items-center gap-1 rounded-full border px-2 text-[11px] leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
+  const chipSize = mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
+  const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex ${chipSize} items-center rounded-full border leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
   const option = (selected: boolean) => `flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60 ${selected ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`
@@ -634,31 +635,18 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         <Users aria-hidden="true" className="h-3 w-3" /><span className="max-sm:hidden">Shared with you</span><ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
       </button>
       : <>
-        <button ref={pairChip} type="button" data-testid="team-box" data-chip="pairing" aria-haspopup="dialog" aria-expanded={open === 'pair'} aria-label={`Pairing · ${pairLabel}`} title={`Pairing · ${pairLabel}`}
-          onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(chipPaired, 'pair', 'pair')}>
-          <span className="font-medium max-sm:hidden">Pairing</span><span aria-hidden="true" className="max-sm:hidden">·</span>
-          {chipAudience === 'chosen' && chipFaces.length > 0
-            ? <span className="flex shrink-0 items-center -space-x-1.5">{chipFaces.map(person => <span key={person.user_id} className="relative inline-flex rounded-full ring-2 ring-background">
-              <Avatar {...person} connection={target?.connection} className="h-3.5 w-3.5 text-[7px]" />
-              {here.has(person.user_id) && <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />}
-            </span>)}</span>
-            : chipAudience === 'whole_team' ? <Users aria-hidden="true" className="h-3 w-3 shrink-0" /> : null}
-          <span className="min-w-0 max-w-40 truncate">{pairLabel}</span>
-          <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
-        </button>
-        <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'} aria-label={showShareChip ? shareChipAria : `Team · ${teamLabel}`} title={showShareChip ? shareChipAria : `Team · ${teamLabel}`}
-          onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(hasPlaces ? shareEnabledCount > 0 : sharedNow, 'team', 'team')}`}>
-          {showShareChip ? <>
-            <Share2 aria-hidden="true" className="h-3 w-3 shrink-0" />
-            <span className={hasPlaces ? 'font-medium max-sm:hidden' : 'font-medium'}>Share</span>
-            {hasPlaces && <><span aria-hidden="true" className="max-sm:hidden">·</span><span className="min-w-0 truncate">{shareChipLabel}</span></>}
-          </> : <>
-            <span className="font-medium max-sm:hidden">Team</span><span aria-hidden="true" className="max-sm:hidden">·</span>
-            {sharedNow && <Users aria-hidden="true" className="h-3 w-3 shrink-0" />}
-            <span className="min-w-0 truncate">{teamLabel}</span>
-          </>}
-          <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 max-sm:hidden" />
-        </button>
+        <HeaderIconHint label={`Pairing · ${pairLabel}`}>
+          <button ref={pairChip} type="button" data-testid="team-box" data-chip="pairing" aria-haspopup="dialog" aria-expanded={open === 'pair'}
+            onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(chipPaired, 'pair', 'pair')}>
+            <ArrowLeftRight aria-hidden="true" className="size-3.5" />
+          </button>
+        </HeaderIconHint>
+        <HeaderIconHint label={showShareChip ? shareChipAria : `Team · ${teamLabel}`}>
+          <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'}
+            onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(hasPlaces ? shareEnabledCount > 0 : sharedNow, 'team', 'team')}`}>
+            <Share2 aria-hidden="true" className="size-3.5" />
+          </button>
+        </HeaderIconHint>
       </>}
     {open && createPortal(
       <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : showShareChip ? 'Share' : 'Team'} data-workspace-collapse-ignore="true"
