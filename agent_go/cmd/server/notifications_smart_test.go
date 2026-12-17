@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -753,5 +755,47 @@ func TestNotifySmartScheduleDoesNotBlockOnUserDirectoryStore(t *testing.T) {
 	stub.mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("expected 0 userDirectoryStore calls on notification timer schedule/cancel paths, got %d", calls)
+	}
+}
+
+// An open chat re-sends its focus every minute. Those repeats filled the server log (PLAT-746-2041): they must stay
+// quiet but still keep the focus fresh, and every focus or chat change must still be logged, by user ID.
+func TestNotifyFocusLogsChangesNotHeartbeats(t *testing.T) {
+	const user, device = "u-focus-log", "focus-log-device"
+	api, _ := setupSmartNotifyEnv(t, user, notifyPrefs{}, nil)
+	logOnChangeLast.Delete("notify_focus|" + user + "|" + device)
+	t.Cleanup(func() { logOnChangeLast.Delete("notify_focus|" + user + "|" + device) })
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	post := func(session string) {
+		t.Helper()
+		body, _ := json.Marshal(apicontract.NotifyFocusRequest{Device: device, Session: session})
+		req := httptest.NewRequest(http.MethodPost, "/api/notifications/focus", bytes.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: user, Username: "person@example.com"}))
+		rec := httptest.NewRecorder()
+		api.handleNotifyFocus(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("focus status=%d", rec.Code)
+		}
+	}
+	lines := func() int { return strings.Count(buf.String(), "[NOTIFY_FOCUS] user="+user+" ") }
+
+	post("chat-a")
+	notifyFocus.Store(device, notifyFocusEntry{user: user, session: "chat-a", at: time.Now().Add(-notifyFocusTTL)})
+	post("chat-a")
+	if got := lines(); got != 1 {
+		t.Fatalf("an unchanged focus logged again: %d lines", got)
+	}
+	if !notifyFocused(device, user, "chat-a", false) {
+		t.Fatal("a quiet repeat must still keep the focus fresh")
+	}
+	post("chat-b")
+	post("")
+	post("chat-b")
+	if got := lines(); got != 4 {
+		t.Fatalf("want a line for each chat and focus change, got %d: %s", got, buf.String())
 	}
 }
