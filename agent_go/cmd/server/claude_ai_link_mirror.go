@@ -706,10 +706,6 @@ func (api *StreamingAPI) ensureClaudeMirrorFanout(chatSessionID, ownerName strin
 // notice, revoked viewers disconnect immediately, and Can-type messages relay into the owner's
 // single running Claude agent through dispatchSharedChat.
 func (api *StreamingAPI) handleClaudeAIMirrorInbound(in claudecode.ClaudeAIMirrorInbound) {
-	if in.Kind != "message" {
-		// Teammates never change the owner's model or rename the owner's chat from a mirror.
-		return
-	}
 	chatSessionID := strings.TrimSpace(in.ChatSessionID)
 	viewerID := strings.TrimSpace(in.ViewerID)
 	text := strings.TrimSpace(in.Text)
