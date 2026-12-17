@@ -38,8 +38,10 @@ function distinguishProjects(projects: FolderProject[]) {
   })))
 }
 
-export function FolderChoice({ projects, selectedProject, onProject, managed = false, value, onChange, newFolderLine = 'named from your first message', disabled = false, connection, machineName, newFolderName, inline = false }: {
+export function FolderChoice({ projects, projectsOnly = false, selectedProject, onProject, managed = false, value, onChange, newFolderLine = 'named from your first message', disabled = false, connection, machineName, newFolderName, inline = false }: {
   projects?: FolderProject[]
+  /** When true, only lists searchable existing projects (no New folder / Choose a folder items). */
+  projectsOnly?: boolean
   selectedProject?: FolderProject
   onProject?: (project: FolderProject) => void
   managed?: boolean
@@ -76,7 +78,7 @@ export function FolderChoice({ projects, selectedProject, onProject, managed = f
   }, [connection])
   // The folder AgentWorks makes new projects in, as the server says.
   useEffect(() => {
-    if (managed) return
+    if (managed || projectsOnly) return
     let active = true
     void agentApi.getProjectCreationLocation('work', newFolderName ?? '', connection).then(data => {
       if (!active) return
@@ -97,7 +99,7 @@ export function FolderChoice({ projects, selectedProject, onProject, managed = f
   }, [open])
   // Recent folders are the folders of this computer's (or SSH machine's) recent Claude and Codex chats.
   useEffect(() => {
-    if (managed || !open || recent !== null) return
+    if (managed || projectsOnly || !open || recent !== null) return
     const abort = new AbortController()
     void api.get('/api/agent-profiles/work/local-project', { params: { all_folders: true, sessions: true }, connection, signal: abort.signal })
       .then(({ data }) => { if (!abort.signal.aborted) setRecent([...new Set<string>((data.sessions || []).map((chat: { folder?: string }) => chat.folder).filter(Boolean))].slice(0, 6)) })
@@ -135,14 +137,14 @@ export function FolderChoice({ projects, selectedProject, onProject, managed = f
   const needed = value === null
   return <div ref={box} className={inline ? 'relative w-full' : 'relative inline-flex max-w-full'}>
     <button type="button" disabled={disabled} aria-expanded={open} onClick={() => { setSearch(''); setOpen(!open) }} data-testid={TID.NEW_PROJECT_FOLDER}
-      title={selectedLabel || (value === 'new' ? (parent ? `A new folder in ${parent}` : 'A new folder for this project') : value || 'Choose where this project lives')}
-      className={`${inline ? 'flex w-full text-left' : 'inline-flex max-w-full'} items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${needed ? 'text-foreground ring-1 ring-primary/60 hover:bg-primary/10' : `text-muted-foreground hover:bg-muted hover:text-foreground ${inline ? 'ring-1 ring-border' : ''}`}`}>
-      {!selectedProject && value === 'new' ? <FolderPlus className="h-3.5 w-3.5" /> : <Folder className="h-3.5 w-3.5" />}
-      <span className='min-w-0 flex-1 truncate'>{selectedLabel || (value === 'new' ? (inline && newFolder ? `New folder · ${homeFolder(newFolder)}` : 'New folder') : value ? (inline ? homeFolder(value) : folderName(value)) : 'Choose a folder')}</span><ChevronDown className="h-3 w-3" />
+      title={selectedLabel || (projectsOnly ? 'Choose a project' : value === 'new' ? (parent ? `A new folder in ${parent}` : 'A new folder for this project') : value || 'Choose where this project lives')}
+      className={`${inline ? 'flex w-full text-left' : 'inline-flex max-w-full'} items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${needed ? 'text-foreground ring-1 ring-primary/60 hover:bg-primary/10' : projectsOnly ? 'bg-card font-medium text-foreground ring-1 ring-border hover:bg-muted' : `text-muted-foreground hover:bg-muted hover:text-foreground ${inline ? 'ring-1 ring-border' : ''}`}`}>
+      {!selectedProject && !projectsOnly && value === 'new' ? <FolderPlus className="h-3.5 w-3.5" /> : <Folder className="h-3.5 w-3.5" />}
+      <span className='min-w-0 flex-1 truncate'>{selectedLabel || (projectsOnly ? 'Choose a project' : value === 'new' ? (inline && newFolder ? `New folder · ${homeFolder(newFolder)}` : 'New folder') : value ? (inline ? homeFolder(value) : folderName(value)) : 'Choose a folder')}</span><ChevronDown className="h-3 w-3" />
     </button>
     {open && <div ref={list} role="menu" className={inline ? 'mt-1.5 max-h-60 w-full overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground' : 'absolute bottom-full left-0 z-30 mb-1.5 max-h-[min(48vh,26rem)] scroll-pt-14 scroll-pb-24 overflow-y-auto w-[min(24rem,80vw)] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl'}>
       {projects && <div className="sticky -top-1.5 z-10 bg-popover pb-1.5 pt-1.5">
-        <input type="search" autoFocus aria-label="Search projects and folders" placeholder="Search projects and folders" value={search}
+        <input type="search" autoFocus aria-label={projectsOnly ? 'Search projects' : 'Search projects and folders'} placeholder={projectsOnly ? 'Search projects' : 'Search projects and folders'} value={search}
           onChange={event => { setSearch(event.target.value); if (list.current) list.current.scrollTop = 0 }}
           className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary" />
       </div>}
@@ -157,8 +159,8 @@ export function FolderChoice({ projects, selectedProject, onProject, managed = f
         </button>)}
       </>}
       {projects && !results?.length && <p className="px-3 py-2 text-xs text-muted-foreground">{query ? 'No matching projects' : 'No available projects'}</p>}
-      {projects && recentRows}
-      <div className={projects ? 'sticky -bottom-1.5 border-t border-border bg-popover py-1' : ''}>
+      {!projectsOnly && projects && recentRows}
+      {!projectsOnly && <div className={projects ? 'sticky -bottom-1.5 border-t border-border bg-popover py-1' : ''}>
       <button type="button" role="menuitem" className={item} onClick={() => choose('new')} title={parent || undefined}><FolderPlus className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">New folder{!projects && <span className={`${sub} truncate`}>{managed ? 'Named from your first message' : newLine}</span>}</span></button>
       {!managed && <>
       {typing ? <form className="flex gap-1.5 p-1" onSubmit={event => { event.preventDefault(); if (typed.trim()) choose(typed.trim()) }}>
@@ -166,8 +168,8 @@ export function FolderChoice({ projects, selectedProject, onProject, managed = f
         <button type="submit" className="rounded-md bg-primary px-2.5 text-sm text-primary-foreground">Use</button>
       </form> : <button type="button" role="menuitem" className={item} onClick={() => void browse()}><Folder className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">Choose a folder…{!projects && <span className={sub}>Work or code you already have</span>}</span></button>}
       </>}
-      </div>
-      {!projects && recentRows}
+      </div>}
+      {!projectsOnly && !projects && recentRows}
     </div>}
     {remoteBrowseOpen && connection && (
       <RemoteFolderPickerModal
