@@ -5,7 +5,6 @@ import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from '../../productSurfaceConfig'
 import { useConnectedBrainServers } from './ConnectedBrains'
-import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { OrganizationMcpEndpointTab, OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
@@ -14,7 +13,6 @@ import { CompanySkillsPanel } from './CompanySkillsPanel'
 import { CompanyTeamsSection } from './CompanyTeamsSection'
 import { OrganizationBotsPanel } from './OrganizationBotsPanel'
 
-const KnowledgebaseSurface = lazy(() => import('../../knowledgebase/KnowledgebaseSurface').then(module => ({ default: module.KnowledgebaseSurface })))
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
 const TeamsOverviewPage = lazy(() => import('../../../components/workspace/TeamsOverviewPage'))
@@ -31,10 +29,6 @@ export default function CompanyPage() {
   const show = useCompanyPageStore(state => state.show)
   const teamsView = useCompanyPageStore(state => state.teamsView)
   const setTeamsView = useCompanyPageStore(state => state.setTeamsView)
-  const brainView = useCompanyPageStore(state => state.brainView)
-  const brainFolder = useCompanyPageStore(state => state.brainFolder)
-  const brainConnection = useCompanyPageStore(state => state.brainConnection)
-  const setBrainConnection = useCompanyPageStore(state => state.setBrainConnection)
   const close = useCompanyPageStore(state => state.setOpen)
   const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowed = useAuthStore(state => state.user?.allowed_products)
@@ -42,14 +36,9 @@ export default function CompanyPage() {
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
   const local = isLocalDeployment()
   const products = navigationProductSurfaceIDs(allowed, serverBrain)
-  const { servers: connectedBrains, loading: brainLoading, hasConnectedNetwork } = useConnectedBrainServers(local)
-  // Brain is always network-backed (never local): on Mac show it only when a connected network provides Brain.
-  const hasBrain = local ? connectedBrains.length > 0 : products.includes('knowledgebase')
+  const { hasConnectedNetwork } = useConnectedBrainServers(local)
   // Organization skills & plugins also live on the connected company server (proxied via /api/company-skills on Mac).
   const hasSkills = !local || hasConnectedNetwork
-  const activeBrainConnection = local
-    ? (connectedBrains.find(server => server.id === brainConnection)?.id ?? connectedBrains[0]?.id)
-    : undefined
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   // MCP endpoint belongs to the organization server (never local Mac) and is available to all org members.
   const hasEndpoint = local ? hasConnectedNetwork : hasVault
@@ -62,16 +51,9 @@ export default function CompanyPage() {
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(isAdmin ? [{ id: 'signin' as const, label: 'Connections', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasEndpoint ? [{ id: 'endpoint' as const, label: 'MCP endpoint', icon: <PlugZap aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
-    ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
   ]
-  const waitingForNetworkBrain = local && tab === 'brain' && brainLoading
-  const current = waitingForNetworkBrain ? 'brain' : (tabs.some(item => item.id === tab) ? tab : tabs[0].id)
-  useEffect(() => { if (!waitingForNetworkBrain && current !== tab) show(current) }, [waitingForNetworkBrain, current, tab, show])
-  useEffect(() => {
-    if (local && current === 'brain' && activeBrainConnection) {
-      console.info(`[PRODUCT_SURFACE] event=brain_open connection=${activeBrainConnection} target=organization_tab`)
-    }
-  }, [local, current, activeBrainConnection])
+  const current = tabs.some(item => item.id === tab) ? tab : tabs[0].id
+  useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])
   // The server says whether this person may see the Teams overview (admins only where company Teams are on, #8127);
   // without it the Teams tab is only the Teams list, with no Teams/Overview switch.
   const [overview, setOverview] = useState(false)
@@ -95,22 +77,6 @@ export default function CompanyPage() {
       {tabs.map(tabButton)}
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
-      {current === 'brain' && (waitingForNetworkBrain ? <Loading /> : <Suspense fallback={<Loading />}><KnowledgebaseSurface
-        embedded
-        connection={activeBrainConnection}
-        networkSwitcher={local && connectedBrains.length > 1 ? (
-          <select
-            aria-label="Brain network"
-            value={activeBrainConnection || ''}
-            onChange={event => setBrainConnection(event.target.value)}
-            className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground"
-          >
-            {connectedBrains.map(server => <option key={server.id} value={server.id}>{server.label}</option>)}
-          </select>
-        ) : undefined}
-        initialView={brainView || undefined}
-        initialFolder={brainFolder || undefined}
-      /></Suspense>)}
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'bots' && <OrganizationBotsPanel />}
       {current === 'vault' && <OrganizationVaultTab />}

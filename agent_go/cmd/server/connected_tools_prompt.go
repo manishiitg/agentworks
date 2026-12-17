@@ -212,12 +212,7 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 		}
 	}
 
-	// 6. Company Brain: compact, cache-safe folder map when enabled on this project.
-	if brainLine := connectedBrainPromptLine(ctx, claims, workspacePath, crewAskOnly, readOnly); brainLine != "" {
-		lines = append(lines, brainLine)
-	}
-
-	// 7. GitHub-backed Knowledge Bases: deterministic local mirror paths & README summaries.
+	// 6. GitHub-backed Knowledge Bases: deterministic local mirror paths & README summaries.
 	if brainReposLine := connectedBrainReposPromptLine(ctx, workspacePath); brainReposLine != "" {
 		lines = append(lines, brainReposLine)
 	}

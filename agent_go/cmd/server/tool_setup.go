@@ -311,14 +311,6 @@ func createCustomTools(workflowMode bool, sessionInfo ...string) ([]llmtypes.Too
 	if len(sessionInfo) > 2 {
 		kbWorkspace = sessionInfo[2]
 	}
-	kbTools, kbExecutors, kbCategories := createKnowledgebaseTools(userID, sessionID, kbWorkspace)
-	allTools = append(allTools, kbTools...)
-	for name, execute := range kbExecutors {
-		allExecutors[name] = execute
-	}
-	for name, category := range kbCategories {
-		toolCategories[name] = category
-	}
 	brTools, brExecutors, brCategories := createBrainRepoTools(userID, kbWorkspace)
 	allTools = append(allTools, brTools...)
 	for name, execute := range brExecutors {

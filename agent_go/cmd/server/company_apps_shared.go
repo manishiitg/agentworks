@@ -173,15 +173,12 @@ func adminBuiltinApps() []adminBuiltinApp {
 		app, err := readMCPApp(builtin.Key)
 		out = append(out, adminBuiltinApp{Name: builtin.Name, Kind: "sign_in", Ready: err == nil && app != nil})
 	}
-	if productEnabled("knowledgebase") {
-		out = append(out, adminBuiltinApp{Name: companyBrainName, Kind: "brain", Ready: true})
-	}
 	return out
 }
 
-// companyBrainOffered: Brain is on here and the person has the Brain product.
-func companyBrainOffered(person string) bool {
-	return productEnabled("knowledgebase") && knowledgebaseProductAllowed(&UserClaims{UserID: person})
+// companyBrainOffered: legacy custom Brain is retired in favor of GitHub-backed Knowledge Bases (#8859).
+func companyBrainOffered(_ string) bool {
+	return false
 }
 
 // companyBrainRow is Brain for the person in one project: connected (they have a folder role and the project uses

@@ -79,15 +79,7 @@ func (api *StreamingAPI) buildCompanyTeamDefaultsSummary(teamID, person string) 
 		}
 	}
 
-	// 4. Organization Brain folders granted to this Team (Org-wide + Team-scoped).
-	if productEnabled("knowledgebase") {
-		out.Links["brain"] = companyTeamDefaultsSummaryLink{Tab: "brain", TeamID: teamID}
-		if kbSvc, err := knowledgebaseService(); err == nil {
-			out.BrainFoldersCount = kbSvc.TeamFolderCount(teamID)
-		}
-	}
-
-	// 5. Explicit Team Onboarding items across projects linked to this Company Team.
+	// 4. Explicit Team Onboarding items across projects linked to this Company Team.
 	if projMap := companyTeamsProjects(person); len(projMap[teamID]) > 0 {
 		for _, proj := range projMap[teamID] {
 			if bundle, err := readTeamOnboardingBundle(proj.ID); err == nil {

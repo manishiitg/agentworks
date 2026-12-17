@@ -8,11 +8,10 @@
 // Workflows keep their richer registry in
 // components/workflow/workspaceViews.ts (VIEWS); WORKFLOW_PANELS re-exports it.
 import {
-  Archive, BookOpen, Brain, BrainCircuit, Database, DollarSign, Files, Fingerprint, KeyRound, LayoutDashboard,
+  Brain, BrainCircuit, Database, DollarSign, Files, Fingerprint, KeyRound, LayoutDashboard,
   Monitor, Plus, Route, Server, ShieldCheck, Terminal, UsersRound, Zap, type LucideIcon,
 } from 'lucide-react'
 import type { WorkWorkspaceView } from './work/WorkWorkspacePane'
-import type { KnowledgebaseView } from './knowledgebase/KnowledgebaseWorkspacePane'
 import { PROJECT_INTEGRATION_SECTIONS } from '../components/integrations/integrationSections'
 import { projectPluginTabs } from '../components/integrations/ProjectPluginsPanel'
 
@@ -41,16 +40,6 @@ export const WORK_PANELS: Record<'views' | 'ops' | 'setup', ProductPanel<WorkWor
     { id: 'mcp', label: 'Integrations', icon: Server },
   ],
 }
-
-/** Brain (KnowledgebaseSurface). */
-export const BRAIN_PANELS: ProductPanel<KnowledgebaseView>[] = [
-  { id: 'library', label: 'Library', icon: BookOpen },
-  { id: 'access', label: 'Folder access', icon: ShieldCheck },
-  { id: 'models', label: 'Assistant model', icon: BrainCircuit },
-  { id: 'secrets', label: 'Brain secrets', icon: KeyRound },
-  { id: 'backup', label: 'Backup', icon: Archive },
-  { id: 'crew', label: 'Use in a project', icon: UsersRound },
-]
 
 /** Vault (GatewaySurface). */
 export const VAULT_PANELS = [

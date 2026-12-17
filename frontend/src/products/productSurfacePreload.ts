@@ -3,4 +3,3 @@
 export const loadWorkSurface = () => import('./work/WorkSurface')
 export const loadBullpenSurface = () => import('./bullpen/BullpenSurface')
 export const loadGatewaySurface = () => import.meta.env.VITE_DEPLOYMENT_MODE === 'local' ? Promise.reject(new Error('Vault requires a server deployment')) : import('./mcp-gateway/GatewaySurface')
-export const loadKnowledgebaseSurface = () => import('./knowledgebase/KnowledgebaseSurface')

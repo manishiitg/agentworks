@@ -29,7 +29,7 @@ import { useModeStore } from "./stores/useModeStore";
 import { useProductSurfaceStore } from "./stores/useProductSurfaceStore";
 import { useAuthStore } from "./stores/useAuthStore";
 import { deploymentDefaultProductSurface, enabledProductSurfaces, isEnabledProductSurface, intersectAllowedProductSurfaces } from "./products/productSurfaceConfig";
-import { loadWorkSurface, loadGatewaySurface, loadKnowledgebaseSurface, loadBullpenSurface } from './products/productSurfacePreload';
+import { loadWorkSurface, loadGatewaySurface, loadBullpenSurface } from './products/productSurfacePreload';
 import { useLLMStore } from "./stores/useLLMStore";
 import { useLLMDefaults } from "./hooks/useLLMDefaults";
 import { ProductSurfaceSwitcher } from './components/ProductSurfaceSwitcher';
@@ -61,7 +61,6 @@ const AdminPages = lazy(() => import('./components/AdminPages'))
 const ConnectAiAppDialog = lazy(() => import('./components/ConnectAiAppDialog'))
 const WorkSurface = lazy(() => loadWorkSurface().then(module => ({ default: module.WorkSurface })))
 const GatewaySurface = lazy(() => loadGatewaySurface().then(module => ({ default: module.GatewaySurface })))
-const KnowledgebaseSurface = lazy(() => loadKnowledgebaseSurface().then(module => ({ default: module.KnowledgebaseSurface })))
 const BullpenSurface = lazy(() => loadBullpenSurface().then(module => ({ default: module.BullpenSurface })))
 
 const FileSurfaceFallback = () => (
@@ -697,9 +696,7 @@ function AppWorkspace() {
         ) : productSurface === 'bullpen' ? (
           <Suspense fallback={<ProductSurfaceFallback label="AgentBridge" />}><BullpenSurface /></Suspense>
         ) : productSurface === 'knowledgebase' ? (
-          enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'knowledgebase'
-            ? <Suspense fallback={<FileSurfaceFallback />}><KnowledgebaseSurface /></Suspense>
-            : <BrainOrganizationRedirect />
+          <BrainOrganizationRedirect />
         ) : productSurface === 'work' ? (
           <Suspense fallback={<ProductSurfaceFallback label="Project" />}><WorkSurface key="work" /></Suspense>
         ) : productSurface === 'llm-gateway' ? (

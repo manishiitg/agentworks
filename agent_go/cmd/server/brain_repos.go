@@ -14,7 +14,6 @@ import (
 	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -54,7 +53,7 @@ func brainRepoManager() (*brainrepo.Manager, error) {
 	defer brainRepoInstance.Unlock()
 	if brainRepoInstance.manager == nil || brainRepoInstance.baseDir != dir {
 		brainRepoInstance.baseDir = dir
-		brainRepoInstance.manager = brainrepo.NewManager(dir, knowledgebase.AutoEmbedderFromEnv())
+		brainRepoInstance.manager = brainrepo.NewManager(dir, brainrepo.AutoEmbedderFromEnv())
 	}
 	return brainRepoInstance.manager, nil
 }
