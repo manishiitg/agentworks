@@ -84,6 +84,7 @@ func add(m map[string]*tally, key string, elapsed time.Duration) {
 var helperFrames = []string{
 	"workspacereads.", "readFileFromWorkspace", "readWorkspaceFile", "ReadWorkspaceFile",
 	"loadDocument", "readFileFromWorkspaceQuery", "readJSONFromWorkspace", "readWorkspaceJSON",
+	"(*conditionService).Load", "conditiontrigger.(*Engine).Read",
 }
 
 func callerName() string {

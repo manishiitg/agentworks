@@ -503,6 +503,7 @@ func (c *conditionService) drain(ctx context.Context, job productScheduleJob) {
 			if at.IsZero() {
 				at = l.CompletedAt
 			}
+			c.markWatchersCompleted([]completedWatcher{{Job: job, At: at}})
 			if _, err := c.s.SetEnabled(conditionContext(ctx, job), job.UserID, job.ID(), false); err != nil {
 				scheduleLogf("[CONDITION] %s complete: disable failed: %v", job.ID(), err)
 			} else {

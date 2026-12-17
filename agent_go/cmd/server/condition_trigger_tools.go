@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -313,11 +314,19 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 			return nil, err
 		}
 		out := []apicontract.ConditionTrigger{}
+		watchers, finishedSkipped, ledgerReads := 0, 0, 0
+		var completedNow []completedWatcher
 		for _, j := range jobs {
 			if j.Profile.ID == base.Profile.ID && j.ProjectID == base.ProjectID && j.Schedule.Condition != nil {
+				watchers++
+				if !includeCompleted && watcherKnownCompleted(j) {
+					finishedSkipped++
+					continue
+				}
 				v := conditionJobView(j)
 				v.Enabled = j.Effective().Enabled
 				if j.Schedule.Condition.Once || j.Schedule.Condition.Native() {
+					ledgerReads++
 					l, err := c.engine.Read(ctx, conditionKey(j))
 					if err != nil {
 						return nil, err
@@ -329,12 +338,15 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 						v.ReplyWaitReplies = &delivered // for the chat's row: "Waiting · 2 so far", "Done · 3 replies"
 					}
 					if !l.OnceCompletedAt.IsZero() || !l.CompletedAt.IsZero() {
-						if !includeCompleted {
-							continue
-						}
 						completed := l.OnceCompletedAt
 						if completed.IsZero() {
 							completed = l.CompletedAt
+						}
+						if !watcherKnownCompleted(j) {
+							completedNow = append(completedNow, completedWatcher{Job: j, At: completed})
+						}
+						if !includeCompleted {
+							continue
 						}
 						v.CompletedAt = completed.Format(time.RFC3339)
 						v.Enabled = false
@@ -357,6 +369,10 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 				out = append(out, v)
 			}
 		}
+		c.markWatchersCompleted(completedNow)
+		logOnChange("watcher-list|"+owner+"|"+base.ProjectID+"|"+strconv.FormatBool(includeCompleted),
+			"[CONDITION] event=watcher_list project=%s watchers=%d listed=%d finished_skipped=%d ledger_reads=%d include_completed=%t",
+			base.ProjectID, watchers, len(out), finishedSkipped, ledgerReads, includeCompleted)
 		madeBy := make([]string, 0, len(out))
 		for _, item := range out {
 			madeBy = append(madeBy, item.MadeBy)
