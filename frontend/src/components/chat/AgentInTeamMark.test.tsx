@@ -14,7 +14,7 @@ vi.mock('../../products/work/ShareCrew', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 describe('AgentInTeamMark', () => {
-  // #8197 (owner, 15 Dec 10:03): Private shows nothing; Pair and Share are separate marks.
+  // #8197 (owner, 15 Dec 10:03): Private shows nothing. Pair wins the single icon slot when both permissions are set (#8705).
   it('marks only agents that are paired or that the Team can ask', async () => {
     const privateRow = { mine: true, in_team: true, audience: 'only_me' }
     expect(agentTeamShareFromRow(privateRow)).toBeUndefined()
@@ -30,6 +30,15 @@ describe('AgentInTeamMark', () => {
 
       await act(async () => root.render(<AgentInTeamMark share={askOnly} />))
       expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('The Team can ask it')
+      expect(host.querySelector('svg.lucide-users')).not.toBeNull()
+
+      for (const audience of ['chosen', 'whole_team']) {
+        const both = agentTeamShareFromRow({ mine: true, audience, shared: true })
+        await act(async () => root.render(<AgentInTeamMark share={both} />))
+        expect(host.querySelectorAll('svg')).toHaveLength(1)
+        expect(host.querySelector('svg.lucide-arrow-left-right')).not.toBeNull()
+        expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('The Team can ask it')
+      }
     } finally {
       await act(async () => root.unmount())
     }
