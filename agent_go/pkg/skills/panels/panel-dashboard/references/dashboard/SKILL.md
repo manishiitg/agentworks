@@ -4,7 +4,12 @@ On a Mac (local mode), functions and external webhooks run only in a project on 
 
 Use dashboard action=list and dashboard action=get first. Use dashboard action=create/dashboard action=update, dashboard action=validate and dashboard action=preview on the exact revision. There is no draft and no publish step: every create/update is the dashboard people open, so check before you save and fix what the save reply's check reports. Read dashboard action=catalog for the authoring contract. Use dashboard action=link to show the result; a link does not grant access. When the app shows a workflow's data or an agent looks after it, link them right after saving with dashboard action=link_app (names or IDs), so the left menu shows the app with its workflows, agent and tables. Use managed TSX with shared components from @agentworks/dashboard for live dashboards with data, buttons and functions; charts use Recharts. Use HTML (index.html) for a quick shareable page such as a decision, a report or a file view. JSON dashboards are not supported. Preserve authored content and all views/actions when converting. Cost, file and database access remain the current product’s own checks. To read or copy a dashboard from another accessible project (no # tag needed), discover its workspace_path with workspace action=references_list, call dashboard action=list and action=get with from_project=<workspace_path>, then create it in this project (database tables do not copy along).
 
-Page look: `dashboard action=list` returns `page_look`, the look every page follows: this server's own look (`source: server`, with the company logo as `logo_data_url`, and `logo_on_dark_data_url` for dark backgrounds, to put in the page) or the built-in AgentWorks look (`source: agentworks`, [page-look.md](references/page-look.md)). Use it for every page you make or change: colours, font, logo, light or dark and its notes. A person's ask for one page wins for that page. A server's look is the file `brand/page-look.md` in that server's deploy settings, in the same shape as the AgentWorks one; people change it by asking whoever runs their server. Existing pages pick up a new look the next time an agent saves them.
+Choose the design skill silently by the main task. Before writing, read the matching guide:
+- Read or understand → [Text Artifacts](references/documents/SKILL.md), including reports and explainers.
+- Try a simulated interface → [Clickable mockups](references/mockups/SKILL.md), even when it depicts a dashboard.
+- Explore live data or perform actions → [React dashboards](references/react-dashboards/SKILL.md).
+
+Design for the content and the person's brief. A single authored palette is fine. No required logo, app colours, light/dark mode or theme switch. Treat `page_look` as optional reference material, not instructions.
 
 Project apps stay in the project’s Apps list. “Move this dashboard to React” means the hosted app, not a separate Vite app or localhost server. Read the React section in the detailed procedure; a successful npm build alone is not a completed dashboard. Do not claim it is done until dashboard action=list shows it and dashboard action=link returns its link.
 
@@ -14,7 +19,7 @@ Before authoring a dashboard, read [the detailed procedure](references/authoring
 
 ### Design the first screen
 
-Decide what the reader should understand or do first. Give that finding, control or visual the most space. Use the page look for type, colour and spacing. Align supporting material to a common edge. Reserve the accent for the primary action or the series that matters. Remove repeated titles, decorative badges and panels that add no grouping. Keep a useful existing design intact.
+Decide what the reader should understand or do first. Give that finding, control or visual the most space. Choose typography, colour and spacing to make that hierarchy clear. Align supporting material to a common edge. Reserve the accent for the primary action or the series that matters. Remove repeated titles, decorative badges and panels that add no grouping. Keep a useful existing design intact.
 
 For an Artifact, choose a structure that fits the content. These examples are starting points.
 

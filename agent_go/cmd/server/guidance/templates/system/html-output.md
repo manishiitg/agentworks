@@ -34,10 +34,9 @@ The host supplies:
 - `window.report` for data, workspace files, actions and optional widgets.
   Use these APIs inside `window.report.ready(fn)` so they are available at
   initial load and rerun on data refresh.
-- App theme state as `class="dark"`, `data-theme="dark"`, CSS palette variables
-  such as `hsl(var(--background))`, and the `report:theme` event. If styling
-  depends on theme, use these signals; `prefers-color-scheme` alone follows
-  the OS rather than the app setting.
+- The page owns its colours and mode. Set foreground and background together.
+  For optional host integration use HSL palette variables or read
+  `window.report.theme` on ready and on `report:theme`.
 - Frame height and page scrolling. Avoid fixed body/html heights and nested
   page scroll containers that conflict with the host.
 - Workspace file previews and anchor navigation.

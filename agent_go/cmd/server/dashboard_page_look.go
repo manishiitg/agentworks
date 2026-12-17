@@ -9,14 +9,14 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 )
 
-// The page look (#7189) is what every agent follows for dashboards and Artifacts: the server's
+// The page look (#7189) is optional inspiration for dashboards and Artifacts: the server's
 // own brand/page-look.md, shipped with its deploy beside the brand logo, or else the built-in
 // AgentWorks look. The dashboard list hands it to the agent before it makes a page.
 const (
 	dashboardPageLookMaxText = 8 << 10
 	dashboardPageLookMaxLogo = 32 << 10
 	dashboardPageLookDefault = "references/dashboard/references/page-look.md"
-	dashboardPageLookUse     = "Use this look for every page you make or change: colours, font, logo, light or dark and the notes. The person's ask for one page wins for that page."
+	dashboardPageLookUse     = "Optional visual reference only. Choose the page's own palette, typography and layout. No logo or light/dark mode is required. Follow the person's brief."
 )
 
 func dashboardPageLook() map[string]any {

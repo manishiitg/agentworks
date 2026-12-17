@@ -110,8 +110,7 @@ finished first design. Infer the composition from the task and available data;
 do not ask them to choose fonts, spacing, card layouts or a template. Ask only
 for missing business meaning or data access that changes what the page can show.
 A dashboard request includes designing the page, not just arranging text blocks.
-Follow the page look (`page_look` from dashboard action=list) unless the person asks for
-something else or supplies an existing visual direction. Review the chosen theme first, then refine
+Choose a visual direction for the task. Server branding and app theme are optional. Refine
 the composition after seeing desktop and mobile previews. Their explicit preferences always take priority.
 
 Choose an editable starting composition, then adapt or combine it:
@@ -170,7 +169,7 @@ For “How are orders doing?”, lead with the measured period and result. Plot 
 
 1. Read the existing page and the user's design references. Keep their content,
    visual identity, data sources and chosen layout. When no direction is given,
-   use the platform's default theme and make the layout fit the task; do not
+   choose a palette and layout that fit the task; do not
    invent brand rules, required sections, or sample business data.
 2. Read `dashboard action=catalog` for supported props. Choose components for the
    content: readable text, metrics, charts, forms or tables as needed. A catalog

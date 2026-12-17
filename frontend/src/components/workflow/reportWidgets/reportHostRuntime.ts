@@ -54,11 +54,8 @@ export const REPORT_STATE_ATTR = 'data-report-state'
 // correctly too, not just the documented one — the report doesn't need to know
 // injection is asynchronous at all, regardless of which lifecycle hook it used.
 //
-// The theme comes from the document bootstrap configuration and is stamped
-// onto <html> before the
-// report's own CSS applies. A report reading window.report.theme at top level,
-// or styling off :root.dark, used to see "light" for one paint even in dark
-// mode.
+// Expose the host preference early to pages reading window.report.theme.
+// Leave the root classes and attributes to the author.
 //
 // This is deliberately platform-owned rather than documented guidance: the report
 // HTML is authored per workflow by an agent that never renders its own output, so
@@ -98,8 +95,6 @@ export const REPORT_BOOTSTRAP = `<script>(function(){
   api.theme = theme;
   try {
     var root = document.documentElement;
-    if (theme === 'dark') root.classList.add('dark');
-    root.setAttribute('data-theme', theme);
     root.setAttribute('${REPORT_STATE_ATTR}', 'loading');
   } catch (e) {}
   // A page that never listens for fresh data is loaded again instead (reportRefreshes, #7153).
@@ -140,20 +135,23 @@ export const REPORT_THEME_VARS = [
 
 export function injectThemeTokens(host: HTMLElement, doc: Document) {
   const cs = getComputedStyle(host)
-  const decls = REPORT_THEME_VARS
-    .map((v) => {
-      const val = cs.getPropertyValue(`--${v}`).trim()
-      return val ? `--${v}:${val};` : ''
-    })
-    .join('')
-  if (!decls) return
+  installReportPalette(doc, name => cs.getPropertyValue('--' + name))
+}
+
+// Offer HSL defaults for widgets without overriding page-owned variables such
+// as --accent: #2563eb, including on refresh and inside author cascade layers.
+export function installReportPalette(doc: Document, read: (name: string) => string | undefined) {
   let style = doc.getElementById('__report_theme_tokens') as HTMLStyleElement | null
   if (!style) {
     style = doc.createElement('style')
     style.id = '__report_theme_tokens'
-    doc.head?.appendChild(style)
+    doc.head?.prepend(style)
   }
-  style.textContent = `:root{${decls}}`
+  const decls = REPORT_THEME_VARS.map(name => {
+    const value = read(name)?.trim()
+    return value && !/[{};]/.test(value) ? '--' + name + ':' + value + ';' : ''
+  }).join('')
+  style.textContent = `@layer awPaletteDefaults { :where(html){${decls}} }`
 }
 
 // Drop the document UA default `body{margin:8px}` so an HTML report renders
@@ -212,7 +210,7 @@ function setLifecycle(doc: Document, state: ReportHostLifecycle) {
   }
 }
 
-/** Mirror a theme onto the report document (class + data attribute, the
+/** Expose the host preference without changing page classes or attributes (the
  * value on window.report, and the app palette tokens read from `tokenSource`).
  * Fires `report:theme` inside the frame only when asked, so an initial
  * application does not double-render a report that also renders on
@@ -221,8 +219,6 @@ function setLifecycle(doc: Document, state: ReportHostLifecycle) {
 export function applyReportDocumentTheme(doc: Document, tokenSource: HTMLElement | null, theme: ReportHostTheme, emitChange: boolean): void {
   const win = doc.defaultView as AnyWindow
   if (!win || !doc?.documentElement) return
-  doc.documentElement.classList.toggle('dark', theme === 'dark')
-  doc.documentElement.setAttribute('data-theme', theme)
   if (win.report) win.report.theme = theme
   if (tokenSource) injectThemeTokens(tokenSource, doc)
   if (emitChange) {

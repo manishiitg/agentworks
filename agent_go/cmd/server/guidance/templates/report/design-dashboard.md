@@ -41,9 +41,9 @@ runtime; a dashboard edit does not authorize workflow source or execution change
   The runtime supports browser-compatible CSS, component and charting libraries.
   For daisyUI, `data-report-ui="daisyui"` on `<html>` enables the host's pinned
   stylesheet; that stylesheet alone does not provide Tailwind utilities.
-- The host mirrors the app theme through `:root.dark`, `[data-theme="dark"]`,
-  CSS palette variables, and `report:theme`. OS `prefers-color-scheme` alone
-  does not follow the app toggle.
+- The page owns its colours and mode. Set foreground and background together.
+  For optional host integration use HSL palette variables or read
+  `window.report.theme` on ready and on `report:theme`.
 - If the document has internal tabs, it can handle `report:focus` and read
   `window.report.focus` to respond to agent navigation requests.
 

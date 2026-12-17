@@ -1,5 +1,5 @@
 import { ReportDocumentBridge } from './reportDocumentBridge'
-import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, reportFillsViewport, reportRefreshes, REPORT_THEME_VARS } from './reportHostRuntime'
+import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, reportFillsViewport, reportRefreshes, installReportPalette } from './reportHostRuntime'
 import { renderReportMarkdown } from './reportMarkdown'
 import { readReportTheme } from './reportTheme'
 import { installDashboardActionButtons } from './reportActionButtons'
@@ -83,7 +83,7 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
     context = next
     api.workspacePath = next.workspacePath
     api.getCosts = next.dataMethods.includes('getCosts') ? options => call('getCosts', [options]) as ReturnType<NonNullable<ReportDataApi['getCosts']>> : undefined
-    for (const name of REPORT_THEME_VARS) document.documentElement.style.setProperty('--' + name, next.tokens[name] || '')
+    installReportPalette(document, name => next.tokens[name])
     if (next.kind === 'report') {
       if (!actions) actions = installDashboardActionButtons(document, { available: next.functionsAvailable, open: request => { void bridge.request('action.open', [request]) } })
       actions.setBlocked(next.blockedFunctions)
