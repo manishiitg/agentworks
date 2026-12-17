@@ -197,10 +197,13 @@ func (api *StreamingAPI) withOwnChatKeys(ctx context.Context, person, workspaceP
 		}
 	}
 	// Read as the typing person, never as the Crew vault reader (a User's turn reads the project vault as its owner).
+	// Precedence: Project vault > Personal vault > Scoped/Org company keys (#8697).
+	scoped := scopedCompanyKeysForPerson(person)
+	out := mergeOwnChatKeys(turn, scoped, projectNames)
 	personal := personalVaultSecrets(context.Background(), person)
-	out := mergeOwnChatKeys(turn, personal, projectNames)
-	if added := len(out) - len(turn); len(personal) > 0 {
-		log.Printf("[CREW_OWN_KEYS] project=%s person=%s own_keys=%d added=%d", project, logUsernameForUserID(person), len(personal), added)
+	out = mergeOwnChatKeys(out, personal, projectNames)
+	if added := len(out) - len(turn); len(personal) > 0 || len(scoped) > 0 {
+		log.Printf("[CREW_OWN_KEYS] project=%s person=%s own_keys=%d scoped_org_keys=%d added=%d", project, logUsernameForUserID(person), len(personal), len(scoped), added)
 	}
 	return out
 }

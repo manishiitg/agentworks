@@ -1,10 +1,16 @@
 import axios from 'axios';
 import { getApiBaseUrl, getAuthToken } from '../services/api';
 import type {
+  CompanyKeyItem,
+  CompanyKeyNotice,
+  CompanyKeyNoticesRequest,
+  CompanyKeyNoticesResponse,
+  CompanyKeyTarget,
   CompanyKeys,
   CompanyKeysMoveRequest,
   CompanyKeysMoveResponse,
   GlobalSecretEntry,
+  SaveCompanyKeyRequest,
   SaveGlobalSecretRequest,
   SecretDecryptRequest,
   SecretEncryptRequest,
@@ -13,10 +19,21 @@ import type {
   SecretValueResponse,
   SecretsSuccessResponse,
   StoreProjectSecretRequest,
+  UpdateCompanyKeyAccessRequest,
 } from '../generated/secrets';
 
 // Wire types are generated from agent_go/pkg/apicontract/secrets.go.
-export type { CompanyKeys, GlobalSecretEntry, SecretSourceRow, SecretSources } from '../generated/secrets';
+export type {
+  CompanyKeyItem,
+  CompanyKeyNotice,
+  CompanyKeyNoticesRequest,
+  CompanyKeyNoticesResponse,
+  CompanyKeyTarget,
+  CompanyKeys,
+  GlobalSecretEntry,
+  SecretSourceRow,
+  SecretSources,
+} from '../generated/secrets';
 
 const API_BASE_URL = getApiBaseUrl();
 
@@ -50,6 +67,46 @@ export const secretsApi = {
   moveCompanyKeys: async (leaveOut: string[]): Promise<CompanyKeysMoveResponse> => {
     const body: CompanyKeysMoveRequest = { leave_out: leaveOut };
     const response = await api.post('/api/vault/company-keys', body);
+    return response.data;
+  },
+  /** Save or rotate an Organization Vault key with optional Org / Team / User access scope (#8697). */
+  saveCompanyKey: async (
+    name: string,
+    value: string,
+    scope?: { access?: 'organization' | 'scoped'; allowed_teams?: string[]; allowed_users?: string[] },
+  ): Promise<CompanyKeyItem> => {
+    const { encrypted } = await secretsApi.encrypt(value);
+    const body: SaveCompanyKeyRequest = {
+      encrypted_value: encrypted,
+      access: scope?.access,
+      allowed_teams: scope?.allowed_teams,
+      allowed_users: scope?.allowed_users,
+    };
+    const response = await api.put(`/api/vault/company-keys/${encodeURIComponent(name)}`, body);
+    return response.data;
+  },
+  /** Update who can use an Organization Vault key without modifying its value (#8697). */
+  updateCompanyKeyAccess: async (
+    name: string,
+    access: 'organization' | 'scoped',
+    allowedTeams: string[] = [],
+    allowedUsers: string[] = [],
+  ): Promise<CompanyKeyItem> => {
+    const body: UpdateCompanyKeyAccessRequest = {
+      access,
+      allowed_teams: allowedTeams,
+      allowed_users: allowedUsers,
+    };
+    const response = await api.put(`/api/vault/company-keys/${encodeURIComponent(name)}/access`, body);
+    return response.data;
+  },
+  /** Delete an Organization Vault key (#8697). */
+  deleteCompanyKey: async (name: string): Promise<void> => {
+    await api.delete(`/api/vault/company-keys/${encodeURIComponent(name)}`);
+  },
+  /** Read or dismiss/apply pending chat-area notices for Organization Vault keys (#8697). */
+  companyKeyNotices: async (req: CompanyKeyNoticesRequest): Promise<CompanyKeyNoticesResponse> => {
+    const response = await api.post('/api/vault/company-keys/notices', req);
     return response.data;
   },
   saveGlobalSecret: async (name: string, value: string): Promise<void> => {

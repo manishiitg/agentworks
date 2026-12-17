@@ -90,7 +90,7 @@ func (api *StreamingAPI) crewVaultSecretSources(ctx context.Context, userID, pro
 	}
 	vaultID := crewVaultID(project)
 	vaultCtx := withCrewVaultScope(ctx, vaultID)
-	selected := withProjectCompanyKeys(contents.SecretNames)
+	selected := withProjectCompanyKeysFor(project, contents.SecretNames)
 	reader := crewVaultReader(vaultCtx, userID)
 	globals, globalErr := permittedGlobalSecrets(vaultCtx, reader)
 	if globalErr != nil {

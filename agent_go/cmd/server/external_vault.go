@@ -285,6 +285,33 @@ func (api *StreamingAPI) vaultManagementCall(w http.ResponseWriter, r *http.Requ
 			}
 			externalJSON(w, view)
 			return
+		case "set_access":
+			if !canManageGlobalSecrets(claims.UserID) {
+				externalError(w, 403, "forbidden", "Only Vault admins can change Organization key access.")
+				return
+			}
+			secret := externalArg(args, "name")
+			if secret == "" {
+				fail("set_access requires name.")
+				return
+			}
+			rawAccess := externalArg(args, "access")
+			rawTeams := parseStringSliceArg(args["allowed_teams"])
+			rawUsers := parseStringSliceArg(args["allowed_users"])
+			if rawAccess == "" && (len(rawTeams) > 0 || len(rawUsers) > 0) {
+				rawAccess = companyKeyAccessScoped
+			}
+			if _, err := recordCompanyKeyAccess(secret, claims.UserID, rawAccess, rawTeams, rawUsers); err != nil {
+				vaultSecretFail(w, err)
+				return
+			}
+			items := companyKeyItemsFor(claims.UserID, true, []string{secret})
+			var updated any
+			if len(items) > 0 {
+				updated = items[0]
+			}
+			externalJSON(w, map[string]any{"updated": secret, "key": updated})
+			return
 		case "move_company_keys":
 			leaveOut := []string{}
 			if raw, ok := args["leave_out"].([]any); ok {

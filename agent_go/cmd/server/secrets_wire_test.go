@@ -21,6 +21,9 @@ func TestSecretsWireContractsMatch(t *testing.T) {
 		reflect.TypeOf(apicontract.SecretSourceRow{}),
 		reflect.TypeOf(apicontract.SecretSources{}),
 		reflect.TypeOf(apicontract.CompanyKeys{}),
+		reflect.TypeOf(apicontract.CompanyKeyItem{}),
+		reflect.TypeOf(apicontract.CompanyKeyTarget{}),
+		reflect.TypeOf(apicontract.CompanyKeyNotice{}),
 		reflect.TypeOf(apicontract.CompanyKeyMoveRow{}),
 	} {
 		for i := 0; i < typ.NumField(); i++ {

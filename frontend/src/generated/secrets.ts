@@ -6,7 +6,12 @@
  */
 
 export interface SecretsSchema {
+  company_key_item: CompanyKeyItem;
   company_key_move_row: CompanyKeyMoveRow;
+  company_key_notice: CompanyKeyNotice;
+  company_key_notices_request: CompanyKeyNoticesRequest;
+  company_key_notices_response: CompanyKeyNoticesResponse;
+  company_key_target: CompanyKeyTarget;
   company_keys: CompanyKeys;
   company_keys_move_request: CompanyKeysMoveRequest;
   company_keys_move_response: CompanyKeysMoveResponse;
@@ -14,19 +19,58 @@ export interface SecretsSchema {
   encrypt_request: SecretEncryptRequest;
   encrypt_response: SecretEncryptResponse;
   global_secret: GlobalSecretEntry;
+  save_company_key_request: SaveCompanyKeyRequest;
   save_global_secret_request: SaveGlobalSecretRequest;
   secret_source_row: SecretSourceRow;
   secret_sources: SecretSources;
   store_project_secret: StoreProjectSecretRequest;
   success: SecretsSuccessResponse;
+  update_company_key_access_request: UpdateCompanyKeyAccessRequest;
   value_response: SecretValueResponse;
+}
+export interface CompanyKeyItem {
+  access: "organization" | "scoped";
+  allowed_teams?: CompanyKeyTarget[];
+  allowed_users?: CompanyKeyTarget[];
+  audience_label?: string;
+  name: string;
+  revision?: number;
+  updated_at?: string;
+  updated_by?: string;
+}
+export interface CompanyKeyTarget {
+  email?: string;
+  id: string;
+  name: string;
 }
 export interface CompanyKeyMoveRow {
   groups: string[] | null;
   name: string;
 }
+export interface CompanyKeyNotice {
+  audience: string;
+  automatic?: boolean;
+  kind: "available" | "removed";
+  name: string;
+  notice_id: string;
+  revision: number;
+  updated_by?: string;
+}
+export interface CompanyKeyNoticesRequest {
+  apply?: string;
+  apply_all?: boolean;
+  dismiss?: string;
+  project?: string;
+  workspace_path?: string;
+}
+export interface CompanyKeyNoticesResponse {
+  notices: CompanyKeyNotice[];
+}
 export interface CompanyKeys {
   admin: boolean;
+  available_teams?: CompanyKeyTarget[];
+  available_users?: CompanyKeyTarget[];
+  items?: CompanyKeyItem[];
   keys: string[];
   note?: string;
   on: boolean;
@@ -53,6 +97,12 @@ export interface GlobalSecretEntry {
   managed: boolean;
   name: string;
 }
+export interface SaveCompanyKeyRequest {
+  access?: string;
+  allowed_teams?: string[];
+  allowed_users?: string[];
+  encrypted_value: string;
+}
 export interface SaveGlobalSecretRequest {
   encrypted_value: string;
   name: string;
@@ -77,6 +127,11 @@ export interface StoreProjectSecretRequest {
 }
 export interface SecretsSuccessResponse {
   success: boolean;
+}
+export interface UpdateCompanyKeyAccessRequest {
+  access: string;
+  allowed_teams?: string[];
+  allowed_users?: string[];
 }
 export interface SecretValueResponse {
   value: string;

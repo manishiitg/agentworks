@@ -1034,6 +1034,46 @@
   },
   {
     "family": "vault",
+    "name": "company_secrets_list",
+    "member": "company_secrets__list",
+    "description": "List accessible Organization Vault secret names and access scopes (never values).",
+    "source": "company_secrets",
+    "source_action": "list"
+  },
+  {
+    "family": "vault",
+    "name": "company_secrets_targets",
+    "member": "company_secrets__list_targets",
+    "description": "List active Company Teams and people that can be granted access to an Organization Vault secret (Vault admins).",
+    "source": "company_secrets",
+    "source_action": "list_targets"
+  },
+  {
+    "family": "vault",
+    "name": "company_secrets_set",
+    "member": "company_secrets__set",
+    "description": "Add or rotate an Organization Vault secret with organization or Team/User-scoped access (Vault admins; never repeat values).",
+    "source": "company_secrets",
+    "source_action": "set"
+  },
+  {
+    "family": "vault",
+    "name": "company_secrets_set_access",
+    "member": "company_secrets__set_access",
+    "description": "Change who can use an Organization Vault secret: organization (everyone) or scoped (allowed_teams / allowed_users).",
+    "source": "company_secrets",
+    "source_action": "set_access"
+  },
+  {
+    "family": "vault",
+    "name": "company_secrets_delete",
+    "member": "company_secrets__delete",
+    "description": "Delete an Organization Vault secret (Vault admins; repeat its name in confirm).",
+    "source": "company_secrets",
+    "source_action": "delete"
+  },
+  {
+    "family": "vault",
     "name": "tools_list",
     "member": "manage_vault_tools__list",
     "description": "List a Vault connection's tools with their status and read or write label.",

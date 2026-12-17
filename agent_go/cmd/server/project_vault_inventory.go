@@ -653,11 +653,13 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			}
 		}
 	}
-	// Company keys reach everyone on the server (#4148): every one is listed under Company, and an online project uses
-	// them automatically (nothing to tick); its own key wins on the same name.
+	// Company keys (#4148, #8697): org-wide keys and Team/User-scoped keys allowed for this person appear under Company.
 	if companyKeysOn() {
 		company := &headings[1]
 		for _, name := range companyKeyNames() {
+			if !companyKeyAllowedForPerson(name, person) {
+				continue
+			}
 			if !slices.ContainsFunc(company.Items, func(i projectVaultItem) bool { return i.Kind == "shared_secret" && i.ID == name }) {
 				company.Items = append(company.Items, projectVaultItem{ID: name, Name: name, Kind: "shared_secret", Status: "stored", Source: "Everyone", Location: "server", Selected: secretUsed(name), CanSelect: true, CanReveal: isAdmin})
 			}
@@ -796,6 +798,9 @@ func (api *StreamingAPI) serverCrewVaultInventory(ctx context.Context, r *http.R
 	isAdmin := canManageGlobalSecrets(person)
 	if companyKeysOn() {
 		for _, name := range companyKeyNames() {
+			if !companyKeyAllowedForProject(name, project) {
+				continue
+			}
 			companyGroup.Items = append(companyGroup.Items, projectVaultItem{
 				ID:                  name,
 				Name:                name,

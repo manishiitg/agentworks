@@ -62,7 +62,11 @@ func canManageGlobalSecrets(userID string) bool {
 
 // Persist first, then publish to the process-wide snapshot used by every
 // existing global-secret consumer. Values never appear in API/tool responses.
-func (api *StreamingAPI) saveManagedGlobalSecret(ctx context.Context, userID, name, value string, createOnly bool) (resultErr error) {
+func (api *StreamingAPI) saveManagedGlobalSecret(ctx context.Context, userID, name, value string, createOnly bool) error {
+	return api.saveManagedGlobalSecretWithPolicy(ctx, userID, name, value, createOnly, "", nil, nil, false)
+}
+
+func (api *StreamingAPI) saveManagedGlobalSecretWithPolicy(ctx context.Context, userID, name, value string, createOnly bool, access string, teams, users []string, updateAccess bool) (resultErr error) {
 	defer func() {
 		if resultErr == nil {
 			if err := syncVaultSecretMetadata(ctx, userID); err != nil {
@@ -76,7 +80,18 @@ func (api *StreamingAPI) saveManagedGlobalSecret(ctx context.Context, userID, na
 	if isVaultSecretName(name) {
 		return errors.New("Names starting with VLT_ are reserved for vault secrets")
 	}
-	return api.storeManagedGlobalSecret(ctx, name, value, createOnly)
+	if updateAccess {
+		if _, _, _, err := normalizeCompanyKeyAccess(access, teams, users); err != nil {
+			return err
+		}
+	}
+	if err := api.storeManagedGlobalSecret(ctx, name, value, createOnly); err != nil {
+		return err
+	}
+	if _, err := recordCompanyKeySaved(name, userID, access, teams, users, updateAccess); err != nil {
+		return err
+	}
+	return nil
 }
 
 // storeManagedGlobalSecret encrypts and stores one value in the managed global store, with no role check: the platform
@@ -134,18 +149,22 @@ func (api *StreamingAPI) deleteManagedGlobalSecret(ctx context.Context, userID, 
 		return errors.New("Names starting with VLT_ are reserved for vault secrets")
 	}
 	managedGlobalsMu.Lock()
-	defer managedGlobalsMu.Unlock()
 	if _, exists := managedGlobals[name]; !exists {
+		managedGlobalsMu.Unlock()
 		return errGlobalNotFound
 	}
 	if err := revokeVaultSecret(ctx, userID, name); err != nil {
+		managedGlobalsMu.Unlock()
 		return err
 	}
 	if err := api.chatStore.DeleteUserSecret(ctx, managedGlobalSecretsUserID, name); err != nil {
+		managedGlobalsMu.Unlock()
 		return errors.New("Could not delete global secret")
 	}
 	delete(managedGlobals, name)
 	markSecretStateChanged()
+	managedGlobalsMu.Unlock()
+	recordCompanyKeyDeleted(name, userID)
 	return nil
 }
 
