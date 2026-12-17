@@ -168,9 +168,10 @@ func crewOnboardingView(t crewTeam, viewer string) (map[string]any, error) {
 	// A project User (online projects) works in the existing project through chat: no own copy, Git or Team setup
 	// steps (owner, 16 Dec, #8644), so their onboarding is the plan alone.
 	user := crewOnboardingProjectUser(t.ProjectID, viewer)
-	logOnChange("team_onboarding_view|"+t.ProjectID+"|"+viewer, "[TEAM_ONBOARDING] project=%q person=%q event=plan_view saved=%t featured=%d candidates=%d first_task=%t owner=%t project_user=%t", t.ProjectID, viewer, saved, len(featured), len(candidates), plan.FirstTask != "", viewer == t.OwnerID, user)
-	out := map[string]any{"first_task": plan.FirstTask, "featured": ids, "agents": featured, "saved": saved, "can_edit": !user && t.member(viewer), "setup": !user, "welcome": viewer != t.OwnerID}
-	if !user && t.member(viewer) {
+	canEdit := crewOnboardingCanEdit(t, viewer)
+	logOnChange("team_onboarding_view|"+t.ProjectID+"|"+viewer, "[TEAM_ONBOARDING] project=%q person=%q event=plan_view saved=%t featured=%d candidates=%d first_task=%t owner=%t project_user=%t can_edit=%t", t.ProjectID, viewer, saved, len(featured), len(candidates), plan.FirstTask != "", viewer == t.OwnerID, user, canEdit)
+	out := map[string]any{"first_task": plan.FirstTask, "featured": ids, "agents": featured, "saved": saved, "can_edit": canEdit, "setup": !user, "welcome": viewer != t.OwnerID}
+	if canEdit {
 		out["candidates"] = candidates
 	}
 	if saved {
@@ -182,6 +183,10 @@ func crewOnboardingView(t crewTeam, viewer string) (map[string]any, error) {
 // saveCrewOnboardingPlan is onboarding_save: first_task and featured replace the saved plan. An agent the whole Team
 // can't reach is refused by name, never featured silently: featuring must not show a private agent.
 func saveCrewOnboardingPlan(t crewTeam, person string, args map[string]any) (map[string]any, error) {
+	if !crewOnboardingCanEdit(t, person) {
+		log.Printf("[TEAM_ONBOARDING] project=%q person=%q event=plan_save outcome=refused reason=cannot_edit", t.ProjectID, person)
+		return nil, crewChecklistRefusal{"cannot_edit", "Only Team members can edit the onboarding plan"}
+	}
 	plan, saved, _, candidates, err := crewOnboardingFor(t)
 	if err != nil {
 		return nil, fmt.Errorf("Couldn't read the onboarding plan. Try again")
@@ -290,10 +295,20 @@ func crewTeamTabAccess(project, viewer string, rows []crewTeamTabAgent) {
 }
 
 // crewOnboardingProjectUser: the viewer is a User of this online project (not its owner or a co-owner).
+// Note: crewIsCoOwner includes project Users for seat access, so exclude builders via crewServerProjectBuilder.
 func crewOnboardingProjectUser(project, viewer string) bool {
 	if !crewLivesOnServer(project) {
 		return false
 	}
 	root := crewProjectRootByID(project)
-	return root != "" && crewIsProjectUser(root, viewer) && !crewIsCoOwner(root, viewer) && ownerOfCrewProjectID(project) != viewer
+	return root != "" && crewIsProjectUser(root, viewer) && !crewServerProjectBuilder(project, viewer) && ownerOfCrewProjectID(project) != viewer
+}
+
+// crewOnboardingCanEdit is the single rule for editing the Team's onboarding plan: Team members and online project
+// builders (owner or co-owners) may edit; project Users only read it.
+func crewOnboardingCanEdit(t crewTeam, viewer string) bool {
+	if viewer == "" || crewOnboardingProjectUser(t.ProjectID, viewer) {
+		return false
+	}
+	return t.member(viewer) || crewServerProjectBuilder(t.ProjectID, viewer)
 }
