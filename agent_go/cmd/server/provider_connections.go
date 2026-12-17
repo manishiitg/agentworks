@@ -445,7 +445,7 @@ func personalProviderConnectionsLocked(provider string) bool {
 // (ViaConnection != "") when a chat names no account (#8711, matching frontend switchAccountFor / #6224).
 // Swappable in tests.
 var localServerAccountReadyForDefault = func(ctx context.Context, provider string) bool {
-	if availability, err := effectiveServerAccountAvailability(ctx, provider); err == nil && availability.Paused {
+	if settings, err := loadProviderAccountSettings(ctx); err == nil && settings.Paused[provider] {
 		return false
 	}
 	configured, _ := providerAuthConfigured(provider, MergedProviderAPIKeys(ctx))
