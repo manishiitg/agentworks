@@ -49,11 +49,13 @@ const memoryLogInterval = time.Minute
 func startMemoryLog(store *events.EventStore, api *StreamingAPI) {
 	cpuprofile.Start("agent")
 	profiler := newAutoProfiler()
+	goroutines := newGoroutineLogger()
 	go func() {
 		ticker := time.NewTicker(memoryLogInterval)
 		defer ticker.Stop()
 		for now := range ticker.C {
 			log.Print(memoryLogLine(store, api))
+			goroutines.log(runtime.NumGoroutine(), now)
 			if profiler != nil {
 				var mem runtime.MemStats
 				runtime.ReadMemStats(&mem)
