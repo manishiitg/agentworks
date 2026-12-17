@@ -7,7 +7,6 @@ import (
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/agentworksproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/projectfunctions"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools/catalog"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -48,9 +47,7 @@ func ValidateCustomToolSelection(selection string) error {
 	case virtualtools.WorkflowDBToolCategory:
 		names = virtualtools.WorkflowDBToolNames()
 	case "knowledgebase":
-		for _, tool := range knowledgebase.ToolNames() {
-			names[tool] = true
-		}
+		names["brain_search"] = true
 	case virtualtools.GetSubAgentToolCategory():
 		definitions = virtualtools.CreateSubAgentTools()
 	case projectfunctions.ExecutionTools().Category:

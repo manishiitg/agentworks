@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/secretscan"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/redaction"
 	"log"
 	"net/http"
 	"path"
@@ -79,7 +79,7 @@ func setupGroups(sources []skills.NativeSource) []setupGroup {
 // Narrower than manual ZIP import: only text from inside ordinary skill
 // folders. Account config, registry data, hooks and login files stay out.
 func setupAsset(name string, data []byte) bool {
-	if !utf8.Valid(data) || secretscan.ContainsCredential(data) || bytes.IndexByte(data, 0) >= 0 {
+	if !utf8.Valid(data) || redaction.ContainsCredential(data) || bytes.IndexByte(data, 0) >= 0 {
 		return false
 	}
 	for _, part := range strings.Split(strings.ToLower(name), "/") {
