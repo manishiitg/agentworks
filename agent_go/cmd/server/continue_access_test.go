@@ -1,0 +1,221 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/mux"
+)
+
+func TestContinuedAccessBoundPick(t *testing.T) {
+	place := continuePlace{Connection: "cloud", Team: "team", Project: "target", Kind: "server", Space: "team"}
+	for _, c := range []continuedChoice{{Mode: "ask"}, {Mode: "collaborate"}, {Mode: "custom", Draft: "review"}} {
+		if !c.valid(place) {
+			t.Fatal("valid Team pick refused")
+		}
+		bad := place
+		bad.Space = "mine"
+		if c.valid(bad) {
+			t.Fatal("personal access")
+		}
+		bad = place
+		bad.Kind = "ssh"
+		if c.valid(bad) {
+			t.Fatal("machine access")
+		}
+	}
+	for _, c := range []continuedChoice{{Mode: "custom"}, {Mode: "ask", Draft: "other"}, {Mode: "private"}, {Mode: "unknown"}} {
+		if c.valid(place) {
+			t.Fatal("invalid review")
+		}
+	}
+	src := continueSource{"user", "mac", "mac:chat:source"}
+	a := &continuedSelection{src, place, "https://example.com", "maker", "hidden-ticket"}
+	p := &continueOnlinePlan{access: a, accessReceipt: "hidden-receipt", team: "team", Space: "team", ProjectID: "target", macProject: "mac", sourceKey: src.chat}
+	p.conn.ID, p.conn.Server, p.conn.User.ID = "cloud", a.server, "maker"
+	if !a.matches(src, p) {
+		t.Fatal("pick not matched")
+	}
+	body, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(body), "hidden-") {
+		t.Fatal("card exposed review")
+	}
+	for _, change := range []func(*continueOnlinePlan){
+		func(q *continueOnlinePlan) { q.conn.User.ID = "another" },
+		func(q *continueOnlinePlan) { q.team = "another" },
+		func(q *continueOnlinePlan) { q.App = "app" },
+		func(q *continueOnlinePlan) { q.ProjectID = "other" },
+		func(q *continueOnlinePlan) { q.sourceKey = "other" },
+	} {
+		q := *p
+		change(&q)
+		if a.matches(src, &q) {
+			t.Fatal("changed pick matched")
+		}
+	}
+}
+
+func TestContinuedAccessExactGrantAndReplay(t *testing.T) {
+	r := &continuedReview{team: "team", maker: "maker", source: "mac", key: "source", target: "target", mode: "custom", scope: map[string]string{"maker": "owner", "a": "member", "b": "member"}, grants: map[string]string{"a": "ask", "b": "none"}}
+	if !r.valid() {
+		t.Fatal("exact review refused")
+	}
+	for _, grants := range []map[string]string{{"a": "ask"}, {"a": "ask", "b": "none", "extra": "read"}, {"a": "all", "b": "none"}} {
+		bad := *r
+		bad.grants = grants
+		if bad.valid() {
+			t.Fatal("accepted changed roster or level")
+		}
+	}
+	id := storeContinuedReview(r)
+	for _, mismatch := range [][5]string{{"other", "maker", "target", "mac", "source"}, {"team", "other", "target", "mac", "source"}, {"team", "maker", "other", "mac", "source"}, {"team", "maker", "target", "mac", "other"}} {
+		if takeContinuedReview(id, mismatch[0], mismatch[1], mismatch[2], mismatch[3], mismatch[4], "") != nil {
+			t.Fatal("changed binding")
+		}
+	}
+	if takeContinuedReview(id, "team", "maker", "target", "mac", "source", "") != r || takeContinuedReview(id, "team", "maker", "target", "mac", "source", "") != nil {
+		t.Fatal("ticket not single-use")
+	}
+	receipt := *r
+	receipt.chat = "new"
+	id = storeContinuedReview(&receipt)
+	for _, chat := range []string{"", "old", "target:chat:new"} {
+		if takeContinuedReview(id, "team", "maker", "target", "", "", chat) != nil {
+			t.Fatal("substituted sibling")
+		}
+	}
+	if takeContinuedReview(id, "team", "maker", "target", "", "", "new") != &receipt || takeContinuedReview(id, "team", "maker", "target", "", "", "new") != nil {
+		t.Fatal("receipt not single-use")
+	}
+}
+
+func TestContinuedAccessNotReady(t *testing.T) {
+	key := continueOnlineCardKey("maker", "access-test")
+	defer func() {
+		continueOnlineCards.Lock()
+		delete(continueOnlineCards.plans, key)
+		continueOnlineCards.Unlock()
+	}()
+	for _, why := range []string{"missing", "failed_step", "no_receipt", "incomplete"} {
+		p := &continueOnlinePlan{access: &continuedSelection{}, accessReceipt: "unused", macProject: "mac", ProjectID: "srv", Status: "moved", Done: &continueOnlineDone{ChatID: "new", SetupState: "checking"}}
+		switch why {
+		case "failed_step":
+			p.Steps = []continueOnlineStep{{State: "failed"}}
+		case "no_receipt":
+			p.accessReceipt = ""
+		case "incomplete":
+			p.setupIncomplete = true
+		}
+		continueOnlineCards.Lock()
+		continueOnlineCards.plans[key] = p
+		continueOnlineCards.Unlock()
+		state := "ready"
+		if why == "missing" {
+			state = "missing"
+		}
+		if err := recordContinueSetup("maker", "access-test", "mac", "srv", "new", state); err != nil {
+			t.Fatal(err)
+		}
+		result := new(StreamingAPI).finishContinuationReview(context.Background(), "maker", "access-test", "mac", "srv", "new")
+		if result["failed"] != 1 || result["setup_state"] != "missing" || p.Status != "moved" || p.Done.SetupState != "missing" || p.accessReceipt != "" || len(p.Steps) == 0 || p.Steps[len(p.Steps)-1].State != "failed" {
+			t.Fatalf("%s: failure not surfaced", why)
+		}
+	}
+}
+
+func TestContinuedAccessOnlySelectedTeam(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	activateTestAccounts(t, "owner", "other")
+	registry := defaultProjectOwners()
+	for _, id := range []string{"mac", "other-team"} {
+		if err := registry.Register(projectOwnerRecord{Product: "work", Folder: id + "-12345678", OwnerID: "owner", Shared: true, ProjectID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resetCrewOwnerCache()
+	macCrewOnlineCopy(t, "mac")
+	team := crewTeam{ProjectID: "mac", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Projects: []crewTeamProject{{ProjectID: "team"}}}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	r := &continuedReview{team: "mac", maker: "owner", scope: continuedScope("mac", "owner", "team")}
+	if !maps.Equal(r.scope, map[string]string{"owner": "owner", "other": "member"}) {
+		t.Fatal("wrong roster")
+	}
+	// Use the actual authenticated route, with only the fresh side-open step
+	// represented by a fixture. A receipt cannot authorize another caller or tab.
+	call := func(actor string, in continuedAccessRequest, status int) continuedAccessResult {
+		body, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		req = mux.SetURLVars(req, map[string]string{"project": "mac"})
+		if actor != "" {
+			req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: actor}))
+		}
+		w := httptest.NewRecorder()
+		f.api.handleContinuedAccess(w, req)
+		if w.Code != status {
+			t.Fatalf("access got %d, want %d: %s", w.Code, status, w.Body.String())
+		}
+		var result continuedAccessResult
+		if status == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	prepare := continuedAccessRequest{Project: "team", Source: "local", Key: "local:chat:original", Mode: "ask"}
+	call("", prepare, 403)
+	out := call("owner", prepare, 200)
+	fork := consumeContinuedReview(out.Ticket, "mac", "owner", "team", prepare.Source, prepare.Key)
+	if fork == nil {
+		t.Fatal("matching reviewed fork refused")
+	}
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := internalBotRequestContext(t.Context(), "owner")
+	const tab = "abcd1234"
+	key := "team" + codeChatSideMarker + tab
+	binding, _, err := resolveConversationBindingForUser(ctx, "owner", profile, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, "owner", profile, binding, ""); err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ctx, "team", "owner", key, "Example")
+	fork.chat = tab
+	apply := continuedAccessRequest{Project: "team", Receipt: storeContinuedReview(fork), Chat: "other"}
+	call("owner", apply, 409)
+	apply.Chat = tab
+	call("other", apply, 409)
+	if row, ok := crewTeamProjectRecordAgent("team", "owner", key); !ok || !row.private() {
+		t.Fatal("sibling was not private before confirmation")
+	}
+	if !call("owner", apply, 200).Applied {
+		t.Fatal("missing acknowledgement")
+	}
+	call("owner", apply, 409)
+	if row, ok := crewTeamProjectRecordAgent("team", "owner", key); !ok || !row.Shared || row.InTeam || len(row.People) > 0 {
+		t.Fatal("ask must not grant chat access")
+	}
+	team.ProjectID = "other-team"
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if r.current("team") {
+		t.Fatal("second Team with identical members widened scope")
+	}
+}

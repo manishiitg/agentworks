@@ -375,5 +375,9 @@ func (api *StreamingAPI) finishContinuationReview(ctx context.Context, user, ses
 		continueOnlineCards.Unlock()
 		log.Printf("[AGENT_DESTINATION] event=schedule_review source=%s destination=%s tab=%s schedule=%s outcome=%s", source, dest, tab, row.ref, step)
 	}
+	if p.access != nil && !finishContinuedAccess(ctx, user, key, p, state, failed) {
+		state = "missing"
+		failed++
+	}
 	return map[string]any{"setup_state": state, "schedules": results, "failed": failed, "slack_watchers_moved": moved}
 }

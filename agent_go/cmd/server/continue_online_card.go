@@ -206,6 +206,15 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		plan.Status = "proposed"
 	}
 	continueOnlineCards.Lock()
+	if plan.access != nil {
+		pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
+		src := continueSource{userID, macProject, chatKey}
+		if !plan.access.matches(src, plan) || !continuePicks.CompareAndDelete(src, pick) {
+			continueOnlineCards.Unlock()
+			log.Printf("[CONTINUE_ONLINE] event=access_refused project=%s reason=selection_changed", macProject)
+			return nil, fmt.Errorf("review the Team destination again")
+		}
+	}
 	continueOnlineCards.plans[key] = plan
 	continueOnlineCards.Unlock()
 	log.Printf("[CONTINUE_ONLINE] event=proposed project=%s online_project=%s new_project=%t repos=%d files=%d changes=%d needs_key=%t auto_start=%t", macProject, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), len(changes), plan.needsKey(), autoStart)
@@ -811,7 +820,11 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		if doc, loadErr := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(userID)); loadErr == nil {
 			card = doc.Agents[productConversationRegistryEntryKey(crewProfileID, plan.sourceKey)]
 		}
-		err = api.continueOnlineRemote(ctx, userID, conn, plan.team, continuationInput{ProjectID: plan.ProjectID, Name: plan.Chat, Purpose: card.Purpose, Examples: card.Examples, Source: plan.macName, SourceKey: plan.sourceKey, MacProject: plan.macProject, Branches: metaBranches, Message: message, History: history, AI: plan.model}, &reply)
+		var ticket string
+		if plan.access != nil {
+			ticket = plan.access.ticket
+		}
+		err = api.continueOnlineRemote(ctx, userID, conn, plan.team, continuationInput{AccessTicket: ticket, ProjectID: plan.ProjectID, Name: plan.Chat, Purpose: card.Purpose, Examples: card.Examples, Source: plan.macName, SourceKey: plan.sourceKey, MacProject: plan.macProject, Branches: metaBranches, Message: message, History: history, AI: plan.model}, &reply)
 	}
 	if err != nil {
 		errDetail := laptopActionErrorText(err.Error())
@@ -860,6 +873,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		return
 	}
 	plan.Steps[n] = continueOnlineStep{Text: text, State: "done"}
+	plan.accessReceipt = reply.AccessReceipt
 	plan.Done, plan.Status = done, "moved"
 	continueOnlineCards.Unlock()
 	log.Printf("[CONTINUE_ONLINE] event=move_finished project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d still_working=%t follow_up=%t", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems), reply.StillWorking, done.FollowUp != "")

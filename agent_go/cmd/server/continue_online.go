@@ -130,6 +130,8 @@ type continueOnlinePlan struct {
 	history         []llmtypes.MessageContent
 	conn            desktopConnection
 	team            string
+	access          *continuedSelection
+	accessReceipt   string
 	macProject      string
 	macName         string
 	macRoot         string // the Mac project's virtual root: its GitHub connection
@@ -235,6 +237,7 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
 	if pick != nil {
 		plan.App = pick.app
+		plan.access = pick.access
 	}
 	if pick != nil && pick.place.Kind == "ssh" {
 		conn, err := handoffMachine(ctx, userID, macProject, pick.place.Connection, pick.place.Project)
@@ -996,8 +999,9 @@ func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, sessi
 }
 
 type continueOnlineReply struct {
-	ChatID string `json:"chat_id"`
-	Name   string `json:"name"`
+	AccessReceipt string `json:"access_receipt,omitempty"`
+	ChatID        string `json:"chat_id"`
+	Name          string `json:"name"`
 	// Address is the online agent's Team message address, so its Mac chat can reach its sibling (#8053).
 	Address      string `json:"address,omitempty"`
 	Reply        string `json:"reply"`
@@ -1142,19 +1146,21 @@ func (api *StreamingAPI) continueOnlineRemote(ctx context.Context, userID string
 }
 
 type continuationInput struct {
-	Purpose    string                    `json:"purpose,omitempty"`
-	Examples   []string                  `json:"examples,omitempty"`
-	space      string                    // resolved from the admitted destination, never from request JSON
-	AI         *destinationModel         `json:"ai,omitempty"`
-	ProjectID  string                    `json:"project_id"`
-	ChatID     string                    `json:"chat_id"`
-	Name       string                    `json:"name"`
-	Source     string                    `json:"source"`
-	SourceKey  string                    `json:"source_key"`
-	MacProject string                    `json:"mac_project"`
-	Branches   []continueOnlineMetaRepo  `json:"branches"`
-	Message    string                    `json:"message"`
-	History    []llmtypes.MessageContent `json:"history"`
+	AccessTicket string `json:"access_ticket,omitempty"`
+	reviewed     *continuedReview
+	Purpose      string                    `json:"purpose,omitempty"`
+	Examples     []string                  `json:"examples,omitempty"`
+	space        string                    // resolved from the admitted destination, never from request JSON
+	AI           *destinationModel         `json:"ai,omitempty"`
+	ProjectID    string                    `json:"project_id"`
+	ChatID       string                    `json:"chat_id"`
+	Name         string                    `json:"name"`
+	Source       string                    `json:"source"`
+	SourceKey    string                    `json:"source_key"`
+	MacProject   string                    `json:"mac_project"`
+	Branches     []continueOnlineMetaRepo  `json:"branches"`
+	Message      string                    `json:"message"`
+	History      []llmtypes.MessageContent `json:"history"`
 }
 
 // handleContinueFromMac is POST /crew-teams/{team}/continue-from-mac on the server. Without chat_id it opens the
@@ -1204,6 +1210,16 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		return
 	}
 	log.Printf("[ONLINE_SPACE] event=continuation_choice team=%s project=%s actor=%s space=%s new=%t", team, project, claims.UserID, in.space, in.ChatID == "")
+	if in.AccessTicket != "" {
+		if personalContinuationCaller(claims, team) && in.ChatID == "" && in.space == onlineSpaceTeam {
+			in.reviewed = consumeContinuedReview(in.AccessTicket, team, claims.UserID, project, in.MacProject, in.SourceKey)
+		}
+		if in.reviewed == nil {
+			log.Printf("[CONTINUE_ONLINE] event=access_refused project=%s reason=review_changed", project)
+			externalError(w, 409, "access_review", "Access changed. Review the destination again.")
+			return
+		}
+	}
 	api.startContinuedChat(w, r, claims, team, project, in)
 }
 
@@ -1377,6 +1393,11 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		answer <- reply
 	}()
 	out := continueOnlineReply{ChatID: chatID, Name: name, Address: onlineAddress}
+	if in.reviewed != nil && in.ChatID == "" && chatID != "" {
+		review := *in.reviewed
+		review.target, review.chat = project, chatID
+		out.AccessReceipt = storeContinuedReview(&review)
+	}
 	select {
 	case out.Reply = <-answer:
 		if runes := []rune(out.Reply); len(runes) > continueOnlineReplyMaxChars {
