@@ -272,3 +272,43 @@ it('latestPlanReplyEvent extracts latest assistant plan reply and stops at user_
   expect(planReplyText(found)).toBe('# My Plan\n\n1. Step one.')
   expect(latestPlanReplyEvent([...events, { id: 'u2', type: 'user_message', session_id: 's1', data: {} } as PollingEvent])).toBeUndefined()
 })
+
+// #8780: Optional free-form MCP form fields (only option is "(leave empty)" + allowOther) must show an open
+// textarea immediately instead of hiding it behind a radio list, and submit "(leave empty)" when left blank.
+it('renders optional free-form fields directly as a textarea and submits typed or empty answers', async () => {
+  const makePrompt = (): CodingAgentQuestionPrompt => ({
+    provider: 'agy-cli', promptId: 'form:opt-free-text', state: 'pending', requestKind: 'form', answers: [],
+    questions: [
+      { id: 'notes', header: '', question: 'Extra notes\n(optional)', multiSelect: false, allowOther: true, options: [{ label: '(leave empty)', description: '' }] },
+    ],
+  })
+  const replies: CodingAgentChoiceAnswer[][] = []
+  const host = document.createElement('div'), root = createRoot(host)
+  document.body.append(host)
+  const setTextarea = (el: HTMLTextAreaElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    setter.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  try {
+    await act(async () => root.render(<ComposerPendingPrompt prompt={makePrompt()} onAnswer={async (_p, _id, answers) => { replies.push(answers) }} />))
+    expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(0)
+    const textarea = host.querySelector('textarea')
+    expect(textarea).not.toBeNull()
+    // Leaving blank is immediately ready and submits "(leave empty)" for the backend form validator.
+    const sendBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Send answer') as HTMLButtonElement
+    expect(sendBtn.disabled).toBe(false)
+    await act(async () => sendBtn.click())
+    expect(replies).toEqual([[{ id: 'notes', selectedLabels: ['(leave empty)'] }]])
+
+    // Typing text submits otherText instead of "(leave empty)".
+    replies.length = 0
+    await act(async () => root.render(<ComposerPendingPrompt key="typed" prompt={{ ...makePrompt(), promptId: 'form:opt-free-text-2' }} onAnswer={async (_p, _id, answers) => { replies.push(answers) }} />))
+    const input = host.querySelector('textarea')!
+    await act(async () => setTextarea(input, 'Keep it minimal'))
+    await act(async () => ([...host.querySelectorAll('button')].find(b => b.textContent === 'Send answer') as HTMLButtonElement).click())
+    expect(replies).toEqual([[{ id: 'notes', selectedLabels: [], otherText: 'Keep it minimal' }]])
+  } finally {
+    await act(async () => root.unmount()); host.remove()
+  }
+})

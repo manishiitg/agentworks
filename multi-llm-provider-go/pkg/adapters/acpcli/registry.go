@@ -43,8 +43,8 @@ type Agent struct {
 	// FullToolsConfig is a session config option set to On for "full" native
 	// tools and Off otherwise, when the agent offers it (Kiro's autopilot).
 	FullToolsConfig *ConfigToggle
-	// QuestionForm marks agents that ask questions as a qN / qN_custom
-	// elicitation form (OpenCode).
+	// QuestionForm marks agents that ask questions as paired qN + companion
+	// elicitation forms (OpenCode: qN_custom; Antigravity: qN_other).
 	QuestionForm bool
 
 	// Provider, when set, is the provider id of a provider with its own name
@@ -304,6 +304,7 @@ var registry = map[string]Agent{
 		Binary: "agy", Args: []string{"acp", "--disable-telemetry"},
 		Provider: "agy-cli", MetaPrefix: "agy", ResponseMeta: map[string]any{"agy_cli_mode": "acp"},
 		LoginCommand: "agy",
+		QuestionForm: true,
 		// The service's Gemini key, when the chat's account gives one, signs
 		// in; otherwise agy uses its stored login.
 		APIKeyEnv:        []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},

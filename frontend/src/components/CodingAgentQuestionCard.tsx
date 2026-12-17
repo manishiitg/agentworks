@@ -4,6 +4,12 @@ import { SKIPPED_QUESTION_ANSWER, takesTypedAnswer, typedAnswers, type CodingAge
 import { PlanLine } from './chat/PlanModeControls'
 import { planFromQuestion } from '../utils/planSummary'
 
+const LEAVE_EMPTY_LABEL = '(leave empty)'
+
+function isOptionalFreeText(question: CodingAgentQuestionPrompt['questions'][number]): boolean {
+  return Boolean(question.allowOther && !question.multiSelect && question.options.length === 1 && question.options[0].label === LEAVE_EMPTY_LABEL)
+}
+
 export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
   prompt: CodingAgentQuestionPrompt
   onAnswer?: (provider: string, promptId: string, answers: CodingAgentChoiceAnswer[], auto?: boolean) => Promise<void>
@@ -22,6 +28,7 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
     ? { min: Math.max(1, question.minSelections || 1), max: question.maxSelections || question.options.length + (question.allowOther ? 1 : 0) }
     : { min: 1, max: 1 }
   const questionReady = (question: CodingAgentQuestionPrompt['questions'][number]) => {
+    if (isOptionalFreeText(question)) return true
     const count = (selected[question.id]?.length || 0) + ((useOther[question.id] || question.options.length === 0) ? 1 : 0)
     const { min, max } = bounds(question)
     return count >= min && count <= max && (!(useOther[question.id] || question.options.length === 0) || !!otherText[question.id]?.trim())
@@ -45,11 +52,17 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
     setSubmitting(true)
     setError('')
     try {
-      await onAnswer(prompt.provider, prompt.promptId, auto ? [] : prompt.questions.map((question) => ({
-        id: question.id,
-        selectedLabels: question.options.filter((option) => (selected[question.id] || []).includes(option.label)).map((option) => option.label),
-        ...((useOther[question.id] || question.options.length === 0) ? { otherText: otherText[question.id].trim() } : {}),
-      })), auto)
+      await onAnswer(prompt.provider, prompt.promptId, auto ? [] : prompt.questions.map((question) => {
+        if (isOptionalFreeText(question)) {
+          const typed = (otherText[question.id] || '').trim()
+          return typed ? { id: question.id, selectedLabels: [], otherText: typed } : { id: question.id, selectedLabels: [LEAVE_EMPTY_LABEL] }
+        }
+        return {
+          id: question.id,
+          selectedLabels: question.options.filter((option) => (selected[question.id] || []).includes(option.label)).map((option) => option.label),
+          ...((useOther[question.id] || question.options.length === 0) ? { otherText: otherText[question.id].trim() } : {}),
+        }
+      }), auto)
       // The settled event is the acknowledgement; keep controls
       // disabled until that durable event reaches the conversation.
     } catch (cause) {
@@ -98,7 +111,7 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
   }
   return <section className={`w-full rounded-xl border border-border bg-card p-3 text-card-foreground ${pending ? 'flex max-h-[min(320px,40dvh)] flex-col' : ''}`} data-testid="coding-agent-question-card" tabIndex={pending ? 0 : undefined} onKeyDown={event => {
     // Shortcuts belong to this focused card, never the chat's typing box.
-    if (!pending || !activeQuestion || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    if (!pending || !activeQuestion || isOptionalFreeText(activeQuestion) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]'))) return
     const index = Number(event.key) - 1
     const option = /^[1-9]$/.test(event.key) ? activeQuestion.options[index] : undefined
@@ -114,7 +127,7 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
     {(pending ? (activeQuestion ? [activeQuestion] : []) : prompt.questions).map((question) => <fieldset key={question.id} className="mb-3 space-y-1" disabled={!pending || submitting || !onAnswer}>
       <legend className="mb-1.5 whitespace-pre-wrap text-[13px] font-medium">{question.question}</legend>
       {question.multiSelect && <p className="mb-2 text-xs text-muted-foreground">{question.maxSelections || (question.minSelections || 0) > 1 ? selectionHint(bounds(question)) : 'Select all that apply.'}</p>}
-      {question.options.map((option, optionIndex) => {
+      {!isOptionalFreeText(question) && question.options.map((option, optionIndex) => {
         const checked = pending ? (selected[question.id] || []).includes(option.label) : prompt.answers.some((answer) => answer.id === question.id && answer.selectedLabels.includes(option.label))
         const full = question.multiSelect && !checked && (selected[question.id]?.length || 0) + ((useOther[question.id] || question.options.length === 0) ? 1 : 0) >= bounds(question).max
         const disabled = !pending || submitting || !onAnswer || full
@@ -128,13 +141,15 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
         </label>
       })}
       {question.allowOther && (() => {
+        const optionalFreeText = isOptionalFreeText(question)
+        const directText = optionalFreeText || question.options.length === 0
         const submitted = prompt.answers.find(answer => answer.id === question.id)?.otherText || ''
-        const checked = pending ? (question.options.length === 0 || !!useOther[question.id]) : !!submitted
+        const checked = pending ? (directText || !!useOther[question.id]) : (optionalFreeText || !!submitted)
         const full = question.multiSelect && !checked && (selected[question.id]?.length || 0) >= bounds(question).max
         const disabled = !pending || submitting || !onAnswer || full
         return <div className={`rounded-md border px-3 py-2.5 sm:px-2.5 sm:py-1.5 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-card ${checked ? 'border-primary/40 bg-primary/10' : 'border-border bg-background/30'}`}>
-          <label className={`flex min-h-6 items-center gap-2 text-sm sm:min-h-0 sm:text-xs ${disabled ? 'cursor-default' : 'cursor-pointer'}`}>
-            {question.options.length > 0 && <>
+          <label className={`flex min-h-6 items-center gap-2 text-sm sm:min-h-0 sm:text-xs ${disabled || directText ? 'cursor-default' : 'cursor-pointer'}`}>
+            {!directText && <>
             <input className="sr-only" type={question.multiSelect ? 'checkbox' : 'radio'} name={`${prompt.provider}:${prompt.promptId}:${question.id}`} checked={checked} disabled={disabled} onChange={() => {
               setUseOther(current => ({ ...current, [question.id]: !checked }))
               if (!question.multiSelect) setSelected(current => ({ ...current, [question.id]: [] }))
@@ -143,9 +158,9 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
               {checked && (question.multiSelect ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />)}
             </span>
             </>}
-            <span className="font-medium">{question.options.length ? 'Other' : 'Your answer'}</span>
+            <span className="font-medium">{directText ? (optionalFreeText ? 'Your answer (optional)' : 'Your answer') : 'Other'}</span>
           </label>
-          {checked && (pending ? <textarea aria-label={`${question.options.length ? 'Other answer' : 'Answer'} for ${question.question}`} maxLength={2000} value={otherText[question.id] || ''} disabled={disabled} onChange={event => setOtherText(current => ({ ...current, [question.id]: event.target.value }))} placeholder="Type your answer" className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /> : <p className="ml-7 mt-1 text-sm">{submitted}</p>)}
+          {checked && (pending ? <textarea autoFocus={!directText} aria-label={`${directText ? 'Answer' : 'Other answer'} for ${question.question}`} maxLength={2000} value={otherText[question.id] || ''} disabled={disabled} onChange={event => setOtherText(current => ({ ...current, [question.id]: event.target.value }))} placeholder={optionalFreeText ? 'Type your answer, or leave empty' : 'Type your answer'} className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /> : <p className={`${directText ? '' : 'ml-7 '}mt-1 text-sm ${submitted ? '' : 'text-muted-foreground'}`}>{submitted || 'Left empty'}</p>)}
         </div>
       })()}
     </fieldset>)}
