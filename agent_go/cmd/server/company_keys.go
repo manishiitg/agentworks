@@ -342,7 +342,7 @@ func (api *StreamingAPI) handleCompanyKeyItem(w http.ResponseWriter, r *http.Req
 					return
 				}
 				// Local browser encrypted with local key: decrypt locally and re-encrypt on the company server.
-				plaintext, err := decryptSecretValue(in.EncryptedValue)
+				plaintext, err := decryptSecretValue(in.EncryptedValue, person)
 				if err != nil || plaintext == "" {
 					writeUsersError(w, http.StatusBadRequest, "Invalid encrypted secret value.")
 					return
@@ -394,7 +394,7 @@ func (api *StreamingAPI) handleCompanyKeyItem(w http.ResponseWriter, r *http.Req
 		writeUsersError(w, http.StatusBadRequest, "Invalid key request.")
 		return
 	}
-	plaintext, err := decryptSecretValue(in.EncryptedValue)
+	plaintext, err := decryptSecretValue(in.EncryptedValue, person)
 	if err != nil || plaintext == "" {
 		writeUsersError(w, http.StatusBadRequest, "A valid encrypted value is required.")
 		return
