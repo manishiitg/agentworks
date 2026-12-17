@@ -1,10 +1,9 @@
 package server
 
 import (
-	"log"
 	"sort"
 	"strings"
-	"sync"
+	"time"
 )
 
 // defaultAccountAccentPalette matches ACCOUNT_ACCENT_COLORS in the frontend swatch picker so every
@@ -35,15 +34,15 @@ type accountAccentColorResult struct {
 	Default bool
 }
 
-var (
-	loggedAccountDefaultColorsMu sync.Mutex
-	loggedAccountDefaultColors   = map[string]string{}
-)
+const accountColorLogKeyPrefix = "account_color|"
 
 func resetLoggedAccountDefaultColorsForTest() {
-	loggedAccountDefaultColorsMu.Lock()
-	loggedAccountDefaultColors = map[string]string{}
-	loggedAccountDefaultColorsMu.Unlock()
+	logOnChangeLast.Range(func(k, _ any) bool {
+		if key, ok := k.(string); ok && strings.HasPrefix(key, accountColorLogKeyPrefix) {
+			logOnChangeLast.Delete(key)
+		}
+		return true
+	})
 }
 
 func isActiveAccountForAccentColor(item accountAccentColorInput) bool {
@@ -61,6 +60,10 @@ func isActiveAccountForAccentColor(item accountAccentColorInput) bool {
 //   - A provider with a single active account gets no default colour (empty string, no dot).
 //   - Logs [ACCOUNT_COLOR] when a default is assigned, changes, or clears — quiet on unchanged polls.
 func resolveAccountAccentColors(userID string, items []accountAccentColorInput) map[string]accountAccentColorResult {
+	return resolveAccountAccentColorsForScope(userID, "", items)
+}
+
+func resolveAccountAccentColorsForScope(userID, scopeKey string, items []accountAccentColorInput) map[string]accountAccentColorResult {
 	result := make(map[string]accountAccentColorResult, len(items))
 	byProvider := map[string][]accountAccentColorInput{}
 	for _, item := range items {
@@ -74,12 +77,13 @@ func resolveAccountAccentColors(userID string, items []accountAccentColorInput) 
 	}
 
 	person := firstNonEmptyTrimmed(userID, "default")
+	scopeKey = strings.TrimSpace(scopeKey)
 	for _, group := range byProvider {
 		if len(group) < 2 {
 			for _, item := range group {
 				picked := strings.ToLower(strings.TrimSpace(item.AccentColor))
 				result[item.ID] = accountAccentColorResult{Color: picked}
-				recordAccountDefaultColorLog(person, item.Provider, item.ID, "", len(group))
+				recordAccountDefaultColorLog(person, scopeKey, item.Provider, item.ID, "", len(group))
 			}
 			continue
 		}
@@ -105,7 +109,7 @@ func resolveAccountAccentColors(userID string, items []accountAccentColorInput) 
 			if picked := strings.ToLower(strings.TrimSpace(item.AccentColor)); picked != "" {
 				used[picked] = true
 				result[item.ID] = accountAccentColorResult{Color: picked}
-				recordAccountDefaultColorLog(person, item.Provider, item.ID, "", len(group))
+				recordAccountDefaultColorLog(person, scopeKey, item.Provider, item.ID, "", len(group))
 			}
 		}
 
@@ -127,37 +131,38 @@ func resolveAccountAccentColors(userID string, items []accountAccentColorInput) 
 			}
 			used[assigned] = true
 			result[item.ID] = accountAccentColorResult{Color: assigned, Default: true}
-			recordAccountDefaultColorLog(person, item.Provider, item.ID, assigned, len(group))
+			recordAccountDefaultColorLog(person, scopeKey, item.Provider, item.ID, assigned, len(group))
 		}
 	}
 	return result
 }
 
-func recordAccountDefaultColorLog(person, provider, accountID, assigned string, providerCount int) {
-	key := person + "\x00" + accountID
-	loggedAccountDefaultColorsMu.Lock()
-	prev := loggedAccountDefaultColors[key]
-	if prev == assigned {
-		loggedAccountDefaultColorsMu.Unlock()
+func recordAccountDefaultColorLog(person, scopeKey, provider, accountID, assigned string, providerCount int) {
+	key := accountColorLogKeyPrefix + person + "|" + scopeKey + "|" + accountID
+	if assigned != "" {
+		logOnChangeEvery(key, 0,
+			"[ACCOUNT_COLOR] event=default_assigned person=%s provider=%s account=%s color=%s provider_accounts=%d",
+			person, provider, accountID, assigned, providerCount)
 		return
 	}
-	if assigned == "" {
-		delete(loggedAccountDefaultColors, key)
-	} else {
-		loggedAccountDefaultColors[key] = assigned
+	if providerCount < 2 {
+		if prev, ok := logOnChangeLast.Load(key); ok && strings.Contains(prev.(logOnChangeEntry).line, "event=default_assigned ") {
+			logOnChangeEvery(key, 0,
+				"[ACCOUNT_COLOR] event=default_cleared person=%s provider=%s account=%s provider_accounts=%d reason=single_account",
+				person, provider, accountID, providerCount)
+		}
+		return
 	}
-	loggedAccountDefaultColorsMu.Unlock()
-
-	if assigned != "" {
-		log.Printf("[ACCOUNT_COLOR] event=default_assigned person=%s provider=%s account=%s color=%s provider_accounts=%d",
-			person, provider, accountID, assigned, providerCount)
-	} else if prev != "" && providerCount < 2 {
-		log.Printf("[ACCOUNT_COLOR] event=default_cleared person=%s provider=%s account=%s provider_accounts=%d reason=single_account",
-			person, provider, accountID, providerCount)
-	}
+	// Explicitly picked colour: clear any prior default_assigned marker silently so a later drop to
+	// single_account does not emit a misleading default_cleared line.
+	logOnChangeLast.Store(key, logOnChangeEntry{line: "explicit", at: time.Now()})
 }
 
 func applyProviderViewAccentColors(userID string, views []providerAccountView) {
+	applyProviderViewAccentColorsForScope(userID, "", views)
+}
+
+func applyProviderViewAccentColorsForScope(userID, scopeKey string, views []providerAccountView) {
 	inputs := make([]accountAccentColorInput, len(views))
 	for i, v := range views {
 		inputs[i] = accountAccentColorInput{
@@ -169,7 +174,7 @@ func applyProviderViewAccentColors(userID string, views []providerAccountView) {
 			Configured:    v.Configured,
 		}
 	}
-	resolved := resolveAccountAccentColors(userID, inputs)
+	resolved := resolveAccountAccentColorsForScope(userID, scopeKey, inputs)
 	for i := range views {
 		if res, ok := resolved[views[i].ID]; ok {
 			views[i].AccentColor = res.Color

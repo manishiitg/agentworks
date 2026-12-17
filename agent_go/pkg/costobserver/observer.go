@@ -338,11 +338,11 @@ func (o *Observer) HandleEvent(_ context.Context, event *unifiedevents.AgentEven
 			o.native.Begin(o.baseEntry(event))
 		}
 		if start, ok := event.Data.(*unifiedevents.LLMGenerationStartEvent); ok && start != nil {
-			o.logModelRequest(event, "started", o.provider, FirstNonEmpty(start.ModelID, o.modelID), "not_completed", 0)
+			o.logModelRequest(event, "started", o.provider, FirstNonEmpty(start.ModelID, o.modelID), "not_completed", 0, "")
 		}
 	case unifiedevents.LLMGenerationError:
 		if failure, ok := event.Data.(*unifiedevents.LLMGenerationErrorEvent); ok && failure != nil {
-			o.logModelRequest(event, "failed", o.provider, FirstNonEmpty(failure.ModelID, o.modelID), "not_completed", 0)
+			o.logModelRequest(event, "failed", o.provider, FirstNonEmpty(failure.ModelID, o.modelID), "not_completed", 0, classifyModelRequestFailureReason(failure.Error))
 		}
 	case unifiedevents.LLMGenerationEnd:
 		generation, ok := event.Data.(*unifiedevents.LLMGenerationEndEvent)
@@ -509,7 +509,7 @@ func (o *Observer) recordLLMGeneration(event *unifiedevents.AgentEvent, generati
 	} else if stringValue(metadata["usage_source"]) == "retained" {
 		countBasis = "retained_native_step"
 	}
-	o.logModelRequest(event, "completed", provider, effectiveModel, countBasis, entry.LLMCallCount)
+	o.logModelRequest(event, "completed", provider, effectiveModel, countBasis, entry.LLMCallCount, "")
 	if o.native != nil && o.native.Record(entry) {
 		return
 	}

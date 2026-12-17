@@ -262,7 +262,7 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 	}
 	api.fillProviderAccountConfigured(ctx, views, records)
 	fillProviderAccountHealth(views)
-	applyProviderViewAccentColors(userID, views)
+	applyProviderViewAccentColorsForScope(userID, firstNonEmptyTrimmed(run.CrewRoot, run.WorkflowPath), views)
 	fillProviderAccountDuplicateIdentities(views)
 	fillProviderAccountClaudeAILink(views)
 	return views, nil
