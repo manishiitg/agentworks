@@ -59,6 +59,7 @@ vi.mock('./sidebarProjectCreateDraft', () => ({
   startSidebarProjectCreateDraft: (...args: unknown[]) => mocks.startCreateDraft(...args),
 }))
 
+import type { ActiveWorkflowExecution } from '../../services/api-types'
 import {
   SidebarProjectWorkflows,
   resetSidebarWorkflowChannelsForTests,
@@ -86,7 +87,15 @@ afterEach(async () => {
   resetSidebarWorkflowChannelsForTests()
 })
 
+const liveExecution = { query_id: 'q1', session_id: 's1', run_folder: '', triggered_by: 'manual', started_at: '2026-12-13T09:00:00Z' } as ActiveWorkflowExecution
+
 describe('workflowRowLiveSummary', () => {
+  it('does not call a run saved as running live without an execution', () => {
+    const run = { name: 'run-0', metadata: { created_at: '2026-12-13T09:00:00Z', status: 'running' } }
+    expect(workflowRowLiveSummary(run).state).toBe('idle')
+    expect(workflowRowLiveSummary(run, liveExecution).state).toBe('running')
+  })
+
   it('formats single active step and parallel AI steps cleanly', () => {
     const single = workflowRowLiveSummary({
       name: 'run-1',
@@ -98,7 +107,7 @@ describe('workflowRowLiveSummary', () => {
           s2: { execution_id: 's2', id: 's2', name: 'Analyze anomalies', started_at: '2026-12-13T09:00:10Z', status: 'running', source_call: '', duration_ms: 0, log_note: '' },
         },
       },
-    })
+    }, liveExecution)
     expect(single.state).toBe('running')
     expect(single.subtitle).toBe('Step 2/2 · Analyze anomalies')
 
@@ -116,7 +125,7 @@ describe('workflowRowLiveSummary', () => {
           ag2: { id: 'ag2', name: 'Worker analyst', started_at: '2026-12-13T09:00:01Z', status: 'running', duration_ms: 0 },
         },
       },
-    })
+    }, liveExecution)
     expect(parallel.state).toBe('running')
     expect(parallel.subtitle).toBe('2 AI steps running')
   })
@@ -340,6 +349,48 @@ describe('SidebarProjectWorkflows polling reduction (#7918)', () => {
     })
     expect(mocks.workflowRunsList).toHaveBeenCalledTimes(3)
     expect(mocks.workflowRunsList).toHaveBeenLastCalledWith('Workflow/wf-3', { limit: 1, connection: 'ssh-1' })
+  })
+
+  it('polls run steps only while the server has a live execution, not for a run saved as running', async () => {
+    vi.useFakeTimers()
+    try {
+      let activeExecutions: Array<Record<string, string>> = []
+      mocks.apiGet.mockImplementation((url: string) => Promise.resolve(url === '/api/crew-executables'
+        ? { data: { executables: [{ id: 'wf-1', kind: 'script', workspace_path: 'Workflow/wf-1', manifest: { label: 'Build' } }] } }
+        : { data: { executions: activeExecutions } }))
+      const run = (status: string) => ({ folders: [{ name: 'run-1', metadata: { created_at: '2026-12-13T09:00:00Z', status } }] })
+      mocks.workflowRunsList.mockResolvedValue(run('running'))
+      await act(async () => root.render(<SidebarProjectWorkflows projectId="demo" />))
+      expect(mocks.workflowRunsList).toHaveBeenCalledTimes(1)
+
+      // The run's server is gone: one read, then nothing, and the row does not claim to be running.
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
+      expect(mocks.workflowRunsList).toHaveBeenCalledTimes(1)
+      expect(host.textContent).not.toContain('1 running')
+
+      // A live execution is polled...
+      activeExecutions = [{ query_id: 'q1', session_id: 's1', workspace_path: 'Workflow/wf-1', run_folder: 'run-1', triggered_by: 'manual', started_at: '2026-12-14T00:00:00Z' }]
+      await act(async () => {
+        mocks.liveFeedListeners.forEach(cb => cb())
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_500) })
+      expect(host.textContent).toContain('1 running')
+      const whileLive = mocks.workflowRunsList.mock.calls.length
+      expect(whileLive).toBeGreaterThanOrEqual(3)
+
+      // ...and once it ends the row reads its result one last time and stops.
+      activeExecutions = []
+      mocks.workflowRunsList.mockResolvedValue(run('completed'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000) })
+      const settled = mocks.workflowRunsList.mock.calls.length
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
+      expect(mocks.workflowRunsList).toHaveBeenCalledTimes(settled)
+      expect(host.textContent).not.toContain('1 running')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not poll /api/workflow/active-executions every 5s when idle, but polls every 5s while an execution is active', async () => {

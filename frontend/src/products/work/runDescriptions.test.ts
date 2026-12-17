@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { failureLine, howStarted, runState } from './runDescriptions'
+import { failureLine, howStarted, runState, runStatusLine } from './runDescriptions'
 
 const created_at = '2026-12-09T10:30:00Z'
 
@@ -11,6 +11,11 @@ describe('run descriptions', () => {
     expect(howStarted({ created_at, status: 'completed', triggered_by: 'webhook', trigger_label: 'GitHub PR' })).toBe('by webhook “GitHub PR”')
     expect(howStarted({ created_at, status: 'completed', triggered_by: 'webhook', updates_to: 'product-abc' })).toBe('from chat')
     expect(howStarted({ created_at, status: 'completed', triggered_by: 'webhook', trigger_label: 'Project invocation' })).toBe('from chat')
+  })
+  it('says when the server, not a person, stopped the run', () => {
+    const stopped = { created_at, status: 'failed', stopped: true, duration_ms: 60_000 }
+    expect(runStatusLine({ name: 'run-1', metadata: stopped })).toMatch(/^Stopped · after /)
+    expect(runStatusLine({ name: 'run-1', metadata: { ...stopped, error: 'interrupted: server restarted' } })).toMatch(/^Stopped \(interrupted\) · after /)
   })
   it('tells a stopped run from a failed one and says where it failed', () => {
     expect(runState({ created_at, status: 'failed', stopped: true })).toBe('stopped')

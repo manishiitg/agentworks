@@ -22,7 +22,7 @@ import { CrewExecutableEditor, type CrewExecutable, workflowTaskNames } from './
 import { CrewLiveRunView } from './CrewLiveRunView'
 import { CrewWorkflowRuns, noRunsView, type RunsView } from './CrewWorkflowRuns'
 import { ProjectFilePreviewPane } from './ProjectFileModal'
-import { failureLine, howStarted, runState } from './runDescriptions'
+import { failureLine, howStarted, runState, stoppedLabel } from './runDescriptions'
 import { useProjectWorkflowPage, type ProjectWorkflowPage as OpenWorkflowPage } from './projectWorkflowOpen'
 import { useRunWatch } from './useRunWatch'
 
@@ -399,7 +399,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
       : runStatus === 'finished'
         ? (durationText ? `Done · ${durationText}` : 'Done')
         : runStatus === 'stopped'
-          ? 'Stopped'
+          ? stoppedLabel(shownRun?.metadata)
           : 'Idle'
 
   return (
@@ -805,7 +805,7 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
           {tab === 'runs' && !showCosts && shownRun && runStatus === 'stopped' && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5">
               <div>
-                <p className="text-sm font-semibold text-foreground">Stopped{failedStepName ? ` at ${failedStepName}` : ''}</p>
+                <p className="text-sm font-semibold text-foreground">{stoppedLabel(shownRun.metadata)}{failedStepName ? ` at ${failedStepName}` : ''}</p>
                 <p className="text-xs text-muted-foreground">Finished steps and their files are kept.</p>
               </div>
               <button

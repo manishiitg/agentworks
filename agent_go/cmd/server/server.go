@@ -1473,6 +1473,9 @@ func runServer(cmd *cobra.Command, args []string) {
 	if os.Getenv("SCHEDULER_ENABLED") == "false" {
 		log.Printf("[SCHEDULER] Disabled via SCHEDULER_ENABLED=false — skipping cron execution on this machine")
 	} else {
+		// Only the machine that owns the clock settles runs: on one sharing the files, a run saved as running may
+		// be the other machine's.
+		goSafe("settle_interrupted_runs", func() { api.settleInterruptedRuns(schedulerCtx, serverStartedAt) })
 		go func() {
 			if err := schedulerSvc.Start(schedulerCtx); err != nil {
 				log.Printf("[SCHEDULER] Error: %v", err)
