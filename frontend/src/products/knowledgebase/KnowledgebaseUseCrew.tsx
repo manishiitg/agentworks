@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowRight, Check, Copy, FileText, Folder, UsersRound } from 'lucide-react'
+import { ArrowRight, Check, Copy, FileText, Folder, ShieldCheck, UsersRound } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { WorkspacePageContent } from '../../components/workspace/WorkspacePageContent'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -32,10 +32,18 @@ function TopicFolders() {
   </div>
 }
 
+function AccessPromptVisual() {
+  return <div aria-hidden="true" className="mx-auto flex h-36 w-full max-w-60 flex-col justify-center gap-2">
+    <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2"><ShieldCheck className="h-4 w-4 text-primary" /><span className="flex-1 text-xs text-muted-foreground">Shared / Engineering</span><span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground">Editor</span></div>
+    <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2"><ShieldCheck className="h-4 w-4 text-muted-foreground" /><span className="flex-1 text-xs text-muted-foreground">Shared / Ops</span><span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground">Reader</span></div>
+  </div>
+}
+
 const examples = [
   { id: 'map', title: 'Map your knowledge', description: 'See how people, projects and ideas connect.', visual: KnowledgeMap, request: 'Create a visual map of how the topics in Brain connect, with links to the source notes.' },
   { id: 'duplicates', title: 'Find duplicate notes', description: 'Spot repeated information and decide what to combine.', visual: DuplicateNotes, request: 'Find duplicate or similar notes in Brain. Suggest what to combine and which version to keep. Ask me before changing or deleting anything.' },
   { id: 'topics', title: 'Group notes by topic', description: 'Give scattered notes a clear home and useful names.', visual: TopicFolders, request: 'Suggest folders and clearer names for my Brain notes. Show me the plan before moving or renaming anything.' },
+  { id: 'access', title: 'Manage folder access', description: 'Inspect, grant, or revoke Brain folder permissions via chat.', visual: AccessPromptVisual, request: 'List who has access to Brain folders using brain_access (action="list"), then help me grant or revoke folder permissions as requested.' },
 ]
 
 /** Instructions only. Creation and configuration happen in the person's Crew. */
@@ -49,7 +57,7 @@ export function KnowledgebaseUseCrew() {
       <h2 className="text-lg font-semibold">Organize your Brain with a project</h2>
       <p className="max-w-2xl text-sm text-muted-foreground">Turn scattered notes into useful knowledge. Here are a few things you can ask your project to do.</p>
     </div>
-    <ul aria-label="Ways to organize Brain" className="grid gap-4 md:grid-cols-3">
+    <ul aria-label="Ways to organize Brain" className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
       {examples.map(({ id, title, description, visual: Visual, request }) => <li key={id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border">
         <div className="border-b border-border bg-muted/20 px-3 py-2"><Visual /></div>
         <div className="flex flex-1 flex-col gap-3 p-4">
