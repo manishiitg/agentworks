@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/caplayerproduct"
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/knowledgebaseproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 
@@ -1420,14 +1419,6 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 		if err := api.registerServerProjectFilesTool(registrar, gate, userID, sessionID, workspacePath); err != nil {
 			return err
 		}
-		if IsLocalMode() && len(req) > 0 && macBrainOwnerTurn(req[0]) {
-			roots, found, err := crewStorageRoots(workspacePath)
-			if err == nil && found && roots.Owner == userID {
-				if err := registerMacBrainTools(registrar, gate, userID, roots.ID, workspacePath); err != nil {
-					return err
-				}
-			}
-		}
 		// Hand off a fresh task to an online agent (#6721 v4).
 		if err := api.registerHandOffTool(registrar, gate, userID, sessionID, workspacePath); err != nil {
 			return err
@@ -1508,11 +1499,6 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 	}
 	if activeWorkProject && agentprofiles.HasFeature(resolved.Definition, "schedules") {
 		if err := api.registerWorkScheduleTools(registrar, resolved.Definition.ID, userID, sessionID, workspacePath, readOnly); err != nil {
-			return err
-		}
-	}
-	if !readOnly && resolved.Definition.ID == knowledgebaseproduct.ProfileID {
-		if err := api.registerBrainSecretsTool(registrar, userID); err != nil {
 			return err
 		}
 	}

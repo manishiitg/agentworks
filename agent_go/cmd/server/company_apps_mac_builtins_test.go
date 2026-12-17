@@ -8,7 +8,6 @@ func TestMacBuiltinOverlayCountsTheMacsOwnAccounts(t *testing.T) {
 	server := personCompanyAppsView{Collapsed: true, Apps: []personCompanyApp{
 		{Name: "Google", State: "connect"},
 		{Name: "Slack", State: "connect"},
-		{Name: "Brain", State: "connected"},
 		{Name: "Notion", State: "connect", Hidden: true},
 	}}.withPrefs(companyAppsView{Collapsed: true, Hidden: []string{"Notion"}})
 	if server.ToConnect != 2 {
@@ -35,9 +34,6 @@ func TestMacBuiltinOverlayCountsTheMacsOwnAccounts(t *testing.T) {
 	}
 	if n := got["Notion"]; n.State != "connect" || !n.Hidden || n.NeedsYou {
 		t.Fatalf("Notion = %+v, want the person's hide kept", n)
-	}
-	if _, looked := reasons["Brain"]; looked || got["Brain"].State != "connected" {
-		t.Fatalf("Brain = %+v, want the server's answer untouched", got["Brain"])
 	}
 	if view.ToConnect != 1 || !view.Collapsed {
 		t.Fatalf("to_connect = %d collapsed = %t, want 1 and the choice kept", view.ToConnect, view.Collapsed)

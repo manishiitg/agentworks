@@ -20,7 +20,6 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	step_based_workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
@@ -50,7 +49,7 @@ type WorkflowManifest struct {
 
 	Team                         *WorkflowTeam                       `json:"team,omitempty"`
 	KnowledgebaseContractHistory json.RawMessage                     `json:"knowledgebase_contract_history,omitempty"`
-	SharedKnowledgebase          []knowledgebase.Binding             `json:"shared_knowledgebase,omitempty"`
+	SharedKnowledgebase          json.RawMessage                     `json:"shared_knowledgebase,omitempty"`
 	KnowledgebaseMode            string                              `json:"knowledgebase_mode,omitempty"`
 	BrainAccess                  string                              `json:"brain_access,omitempty"` // off, read or write (legacy "folders" reads as write); server-managed
 	KnowledgebaseSources         []workflowtypes.KnowledgebaseSource `json:"knowledgebase_sources,omitempty"`
@@ -366,22 +365,6 @@ func effectiveScheduleConcurrencyMode(schedule WorkflowSchedule) string {
 func ValidateManifest(m *WorkflowManifest) error {
 	if m == nil {
 		return fmt.Errorf("manifest is required")
-	}
-	reserved := []string{}
-	for _, source := range m.KnowledgebaseSources {
-		reserved = append(reserved, source.Alias)
-	}
-	for _, attachment := range m.CrewAttachments {
-		reserved = append(reserved, attachment.Alias)
-	}
-	if err := knowledgebase.ValidateBindings(m.SharedKnowledgebase, reserved); err != nil {
-		return err
-	}
-	if m.KnowledgebaseMode != "" && m.KnowledgebaseMode != "shared" {
-		return fmt.Errorf("unknown knowledgebase_mode")
-	}
-	if m.KnowledgebaseMode == "shared" && len(m.SharedKnowledgebase) == 0 {
-		return fmt.Errorf("shared knowledge requires a binding")
 	}
 	if m != nil {
 		if err := workflowtypes.ValidateKnowledgebaseSources(m.KnowledgebaseSources, m.ID); err != nil {

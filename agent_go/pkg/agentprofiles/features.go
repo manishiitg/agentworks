@@ -5,8 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
-
 	"gopkg.in/yaml.v3"
 )
 
@@ -89,9 +87,7 @@ type featureDefinition struct {
 // the bundle layer does not fork their implementations.
 var featureCatalog = map[string]featureDefinition{
 	"knowledgebase": {
-		Tools: knowledgebase.ToolNames(),
-		// How to use Brain well (browse first, readme, versions, Timeline); built in, pkg/skills/builtin_brain_skill.go.
-		Skills: []string{"brain"},
+		Tools: []string{"brain_search"},
 		// Bound project guidance is supplied dynamically by the runtime.
 		PromptExtension: "",
 	},

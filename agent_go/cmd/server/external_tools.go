@@ -18,9 +18,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/agentworksproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/caplayerproduct"
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/knowledgebaseproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
@@ -280,7 +278,6 @@ func externalTools() ([]externalTool, error) {
 		providerAccountsToolDefinition(add)
 		externalCostsDefinition(add)
 		externalBullpenAdminDefinition(add)
-		externalBrainAdminDefinition(add)
 		if err := externalWorkflowCrewDefinition(add); err != nil {
 			externalCatalogErr = err
 			return
@@ -316,27 +313,6 @@ func externalTools() ([]externalTool, error) {
 		}
 		externalDatabaseDefinitions(add)
 		externalMessagingDefinitions(add)
-		// Dispatch validates against the full external surface; discovery narrows
-		// it per connection and live action/Owner/admin checks still authorize it.
-		// A content-only schema here would reject advertised setup/access/Git
-		// actions before they reach those permission checks.
-		for _, def := range knowledgebase.ExternalConnectionToolDefinitions(true, true, true) {
-			// The compiler accepts JSON values, rather than Go-specific slices.
-			encoded, err := json.Marshal(def.InputSchema)
-			if err != nil {
-				externalCatalogErr = err
-				return
-			}
-			var schema map[string]any
-			if err = json.Unmarshal(encoded, &schema); err != nil {
-				externalCatalogErr = err
-				return
-			}
-			if schema["required"] == nil {
-				delete(schema, "required")
-			}
-			defined = append(defined, externalTool{Name: def.Name, Description: def.Description, InputSchema: schema, mutates: def.Mutates})
-		}
 		// Membership comes from product.yaml's run mode: external_tools
 		// first, in yaml order, then every run.tools name (the single
 		// source of truth for the run surface) that has no native
@@ -370,12 +346,6 @@ func externalTools() ([]externalTool, error) {
 			return
 		}
 		admitted = append(admitted, crewTools...)
-		kbTools, err := knowledgebaseproduct.ExternalTools()
-		if err != nil {
-			externalCatalogErr = err
-			return
-		}
-		admitted = append(admitted, kbTools...)
 		admitted = append(admitted, caplayerproduct.ExternalTools()...)
 		seen := make(map[string]bool, len(admitted))
 		for _, name := range admitted {
@@ -466,7 +436,7 @@ func (api *StreamingAPI) handleExternalTools(w http.ResponseWriter, r *http.Requ
 	allowed := make([]externalTool, 0, len(catalog))
 	for _, tool := range catalog {
 		if externalTokenAllows(GetUserFromContext(r.Context()), tool) {
-			allowed = append(allowed, externalMessageToolForRequest(r, knowledgebaseToolForClaims(GetUserFromContext(r.Context()), tool)))
+			allowed = append(allowed, externalMessageToolForRequest(r, tool))
 		}
 	}
 	if names := r.URL.Query()["names"]; len(names) > 0 {
@@ -639,10 +609,6 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 	w, call.Arguments = retryWriter, retryArgs
 	defer retryFinish()
 	guidanceTool, guidanceArgs := agentSourceCall(*tool, call.Arguments)
-	if isExternalKnowledgebaseTool(guidanceTool.Name) && !knowledgebaseConnectionAllowsAction(GetUserFromContext(r.Context()), guidanceTool.Name, guidanceArgs) {
-		externalError(w, 403, "insufficient_scope", "This connection does not allow the requested Brain action.")
-		return
-	}
 	handle := call.GuidanceSessionID
 	if handle == "" {
 		handle, _ = r.Context().Value(externalGuidanceHandleKey{}).(string)
@@ -907,14 +873,6 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 			api.externalCrewSettingsCall(w, r, tool.Name, call.Arguments)
 			return
 		}
-	}
-	if tool.Name == brainAdminTool {
-		api.externalBrainAdminCall(w, r, call.Arguments)
-		return
-	}
-	if isExternalKnowledgebaseTool(tool.Name) {
-		api.externalKnowledgebaseCall(w, r, tool.Name, call.Arguments)
-		return
 	}
 	if isExternalCodeReviewTool(tool.Name) {
 		api.externalCodeReviewCall(w, r, tool.Name, call.Arguments)

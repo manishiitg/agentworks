@@ -13,8 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
 func TestLifecyclePersistenceAndRevocation(t *testing.T) {
@@ -186,22 +184,22 @@ func TestKnowledgebaseScopeValidation(t *testing.T) {
 		{"read and write", func(t *Token) { t.Scopes = []string{"knowledgebase:read", "knowledgebase:write"} }, true},
 		{"write requires read", func(t *Token) { t.Scopes = []string{"knowledgebase:write"} }, false},
 		{"no workflow bound required", func(t *Token) { t.AllWorkflows = true }, false},
-		{"empty caps are deny all", func(t *Token) { c := []knowledgebase.Cap{}; t.KnowledgebaseFolders = &c }, true},
+		{"empty caps are deny all", func(t *Token) { c := []KnowledgebaseCap{}; t.KnowledgebaseFolders = &c }, true},
 		{"safe scoped reader", func(t *Token) {
-			c := []knowledgebase.Cap{{FolderPath: "Engineering/Payments", Role: "reader"}}
+			c := []KnowledgebaseCap{{FolderPath: "Engineering/Payments", Role: "reader"}}
 			t.KnowledgebaseFolders = &c
 		}, true},
 		{"unsafe folder", func(t *Token) {
-			c := []knowledgebase.Cap{{FolderPath: "Engineering/../Payments", Role: "reader"}}
+			c := []KnowledgebaseCap{{FolderPath: "Engineering/../Payments", Role: "reader"}}
 			t.KnowledgebaseFolders = &c
 		}, false},
 		{"reserved folder", func(t *Token) {
-			c := []knowledgebase.Cap{{FolderPath: "Engineering/CON", Role: "reader"}}
+			c := []KnowledgebaseCap{{FolderPath: "Engineering/CON", Role: "reader"}}
 			t.KnowledgebaseFolders = &c
 		}, false},
-		{"owner cap forbidden", func(t *Token) { c := []knowledgebase.Cap{{FolderPath: "", Role: "owner"}}; t.KnowledgebaseFolders = &c }, false},
+		{"owner cap forbidden", func(t *Token) { c := []KnowledgebaseCap{{FolderPath: "", Role: "owner"}}; t.KnowledgebaseFolders = &c }, false},
 		{"duplicates case folded", func(t *Token) {
-			c := []knowledgebase.Cap{{FolderPath: "Engineering", Role: "reader"}, {FolderPath: "engineering", Role: "editor"}}
+			c := []KnowledgebaseCap{{FolderPath: "Engineering", Role: "reader"}, {FolderPath: "engineering", Role: "editor"}}
 			t.KnowledgebaseFolders = &c
 		}, false},
 		{"service binding", func(t *Token) { t.KnowledgebaseIdentityID = "service-deployment" }, true},
@@ -211,7 +209,7 @@ func TestKnowledgebaseScopeValidation(t *testing.T) {
 			t.AllWorkflows = true
 		}, false},
 		{"caps without KB scope", func(t *Token) {
-			c := []knowledgebase.Cap{}
+			c := []KnowledgebaseCap{}
 			t.KnowledgebaseFolders = &c
 			t.Scopes = []string{"crews:read"}
 			t.AllCrews = true
@@ -241,13 +239,13 @@ func TestKnowledgebaseConnectionsPreserveScopesAndRevokeIndependently(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	empty := []knowledgebase.Cap{}
+	empty := []KnowledgebaseCap{}
 	base.KnowledgebaseFolders = &empty
 	limited, limitedRaw, err := store.Issue(ctx, base, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	caps := []knowledgebase.Cap{{FolderPath: "Engineering/Payments", Role: "reader"}}
+	caps := []KnowledgebaseCap{{FolderPath: "Engineering/Payments", Role: "reader"}}
 	base.KnowledgebaseFolders = &caps
 	base.KnowledgebaseIdentityID = "service-deployment"
 	service, serviceRaw, err := store.Issue(ctx, base, now)

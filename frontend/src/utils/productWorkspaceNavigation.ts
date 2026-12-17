@@ -4,7 +4,7 @@ import { useAppStore } from '../stores/useAppStore'
 import { useLLMStore } from '../stores/useLLMStore'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
 import { enabledProductSurfaces, type ProductSurface } from '../products/productSurfaceConfig'
-import { openOrganizationBrainPanel, openOrganizationVaultPanel, useCompanyPageStore } from '../products/work/company/companyPageStore'
+import { openOrganizationVaultPanel, useCompanyPageStore } from '../products/work/company/companyPageStore'
 import { cancelPendingWorkflowNavigation } from './workflowNavigation'
 import { productUrlViewChanged } from './productUrlNavigation'
 
@@ -28,10 +28,8 @@ export function openProductWorkspace(surface: ProductSurface) {
     openOrganizationVaultPanel(requested)
     return
   }
-  const standaloneBrainOnly = enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'knowledgebase'
-  if (surface === 'knowledgebase' && !standaloneBrainOnly) {
-    openOrganizationBrainPanel()
-    return
+  if (surface === 'knowledgebase') {
+    surface = 'work'
   }
   useCompanyPageStore.getState().setOpen(false)
   if (surface === 'agentworks') {

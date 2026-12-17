@@ -10,7 +10,7 @@ import { useCommandDialogStore } from '../stores/useCommandDialogStore'
 import { useModeStore } from '../stores/useModeStore'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
 import { enabledProductSurfaces } from '../products/productSurfaceConfig'
-import { openOrganizationBrainPanel, openOrganizationVaultPanel } from '../products/work/company/companyPageStore'
+import { openOrganizationVaultPanel } from '../products/work/company/companyPageStore'
 import { openProductWorkspace } from './productWorkspaceNavigation'
 import { selectWorkflowPreset } from './workflowNavigation'
 import type { ProductRoute } from './productRoutes'
@@ -116,10 +116,6 @@ export async function resolveProductRoute(route: ProductRoute, signal: AbortSign
         state.setSelectedWorkProjectId(route.id!)
       }
     }
-  } else if (route.folder) {
-    const { knowledgebaseApi } = await import('../services/knowledgebaseApi')
-    const access = await knowledgebaseApi.access(route.folder, signal)
-    if (!access.effective_role) throw new ProductUnavailable()
   }
   return () => {
     if (signal.aborted) return
@@ -132,10 +128,8 @@ export async function resolveProductRoute(route: ProductRoute, signal: AbortSign
       openOrganizationVaultPanel(route.view)
       return
     }
-    // Deep links to /brain?view=...&folder=... open Organization › Brain in-app (#8766) unless running standalone Brain.
-    const standaloneBrainOnly = enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'knowledgebase'
-    if (route.surface === 'knowledgebase' && !standaloneBrainOnly) {
-      openOrganizationBrainPanel(route.view, route.folder)
+    if (route.surface === 'knowledgebase') {
+      openProductWorkspace('work')
       return
     }
     openProductWorkspace(route.surface)

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
-import { openOrganizationBrainPanel, openOrganizationVaultPanel, useCompanyPageStore } from './products/work/company/companyPageStore'
+import { openOrganizationVaultPanel, useCompanyPageStore } from './products/work/company/companyPageStore'
 import { currentProductRoute } from './utils/productRoutes'
 import { replaceProductSelection } from './utils/productUrlNavigation'
 import { useCommandDialogStore } from './stores/useCommandDialogStore'
@@ -118,15 +118,11 @@ const VaultOrganizationRedirect = () => {
 
 const BrainOrganizationRedirect = () => {
   useEffect(() => {
-    const route = currentProductRoute()
-    const view = route?.surface === 'knowledgebase' ? route.view : undefined
-    const folder = route?.surface === 'knowledgebase' ? route.folder : undefined
     replaceProductSelection(() => {
       useProductSurfaceStore.getState().setProductSurface('work')
     })
-    openOrganizationBrainPanel(view, folder)
   }, [])
-  return <ProductSurfaceFallback label="Brain" />
+  return <ProductSurfaceFallback label="Project" />
 }
 
 function AppWorkspace() {

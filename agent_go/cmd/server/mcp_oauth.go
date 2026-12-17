@@ -192,7 +192,7 @@ func mcpOAuthScopesFor(user *UserClaims, scopes []string) []string {
 	return slices.DeleteFunc(accesstokens.CurrentScopes(scopes), func(scope string) bool {
 		switch scope {
 		case "knowledgebase:read", "knowledgebase:write":
-			return !knowledgebaseMCPAllowed(user)
+			return true
 		case "vault:manage":
 			return user == nil || !vaultAdminActive(user.UserID)
 		case "vault:read":

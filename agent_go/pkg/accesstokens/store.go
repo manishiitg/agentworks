@@ -17,11 +17,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/workspace/sqliteopen"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 	_ "modernc.org/sqlite"
 )
+
+// KnowledgebaseCap preserves persisted legacy Brain folder capability records in SQLite.
+type KnowledgebaseCap struct {
+	FolderPath string `json:"folder_path"`
+	Role       string `json:"role"`
+}
 
 const Prefix = "aw_pat_"
 
@@ -67,7 +72,7 @@ type Token struct {
 	AllCrews bool     `json:"all_crews"`
 	// KnowledgebaseFolders is nil for the execution identity's current live
 	// grants, and a non-nil (possibly empty) slice for connection narrowing.
-	KnowledgebaseFolders    *[]knowledgebase.Cap `json:"knowledgebase_folders,omitempty"`
+	KnowledgebaseFolders    *[]KnowledgebaseCap `json:"knowledgebase_folders,omitempty"`
 	KnowledgebaseIdentityID string               `json:"knowledgebase_identity_id,omitempty"`
 	CreatedAt               time.Time            `json:"created_at"`
 	ExpiresAt               time.Time            `json:"expires_at"`
@@ -341,7 +346,7 @@ func (s *Store) Issue(ctx context.Context, t Token, now time.Time) (Token, strin
 		// Preserve the public distinction between unrestricted null and the
 		// empty scope list that grants no content access.
 		if *t.KnowledgebaseFolders == nil {
-			caps := []knowledgebase.Cap{}
+			caps := []KnowledgebaseCap{}
 			t.KnowledgebaseFolders = &caps
 		}
 		encoded, err := json.Marshal(*t.KnowledgebaseFolders)
@@ -419,12 +424,12 @@ func scan(row interface{ Scan(...any) error }) (Token, error) {
 		return t, err
 	}
 	if kbFolders.Valid {
-		var caps []knowledgebase.Cap
+		var caps []KnowledgebaseCap
 		if err = json.Unmarshal([]byte(kbFolders.String), &caps); err != nil {
 			return t, err
 		}
 		if caps == nil {
-			caps = []knowledgebase.Cap{}
+			caps = []KnowledgebaseCap{}
 		}
 		t.KnowledgebaseFolders = &caps
 	}

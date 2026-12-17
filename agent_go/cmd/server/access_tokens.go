@@ -22,7 +22,6 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/agentworksproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -121,18 +120,7 @@ func accessTokenClaimsWithDirectory(t accesstokens.Token, dir *userDirectory) (*
 		t.FileGuard, t.KnowledgebaseFolders = nil, nil
 	}
 	if t.KnowledgebaseIdentityID != "" {
-		if !knowledgebaseMCPAllowed(c) {
-			return nil, accesstokens.ErrInvalid
-		}
-		service, err := knowledgebaseService()
-		if err != nil {
-			return nil, err
-		}
-		// A disabled service identity invalidates all its connections
-		// immediately, even if the issuing administrator is still enabled.
-		if !service.IdentityActive(context.Background(), t.KnowledgebaseIdentityID) {
-			return nil, accesstokens.ErrInvalid
-		}
+		return nil, accesstokens.ErrInvalid
 	}
 	return c, nil
 }
@@ -205,7 +193,7 @@ func (api *StreamingAPI) handleAccessTokens(w http.ResponseWriter, r *http.Reque
 			AllWorkflows            bool                 `json:"all_workflows"`
 			CrewIDs                 []string             `json:"crew_ids"`
 			AllCrews                bool                 `json:"all_crews"`
-			KnowledgebaseFolders    *[]knowledgebase.Cap `json:"knowledgebase_folders"`
+			KnowledgebaseFolders    *[]accesstokens.KnowledgebaseCap `json:"knowledgebase_folders"`
 			KnowledgebaseIdentityID string               `json:"knowledgebase_identity_id"`
 			ExpiresInDays           int                  `json:"expires_in_days"`
 		}
@@ -252,36 +240,8 @@ func (api *StreamingAPI) handleAccessTokens(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if t.KnowledgebaseAccess() {
-			if !knowledgebaseMCPAllowed(c) {
-				externalError(w, 403, "forbidden", "Brain is not available for this account.")
-				return
-			}
-			if t.KnowledgebaseIdentityID != "" && !currentUserIsAdmin(r) {
-				externalError(w, 403, "forbidden", "Only an administrator can issue service account connections.")
-				return
-			}
-			service, err := knowledgebaseService()
-			if err != nil {
-				externalError(w, 503, "knowledgebase_unavailable", "Could not check knowledge base access.")
-				return
-			}
-			if err := knowledgebaseSyncIdentities(r.Context(), service); err != nil {
-				externalError(w, 503, "knowledgebase_unavailable", "Could not check current knowledge base identities.")
-				return
-			}
-			principal := knowledgebasePrincipal(r, c)
-			identityID := c.UserID
-			if t.KnowledgebaseIdentityID != "" {
-				identityID = t.KnowledgebaseIdentityID
-				if err := service.ValidateServiceTokenIdentity(r.Context(), principal, identityID); err != nil {
-					externalError(w, 403, "forbidden", "The selected service account is unavailable.")
-					return
-				}
-			}
-			if err := service.ValidateCaps(r.Context(), principal, identityID, t.KnowledgebaseFolders); err != nil {
-				externalError(w, 403, "forbidden", "Selected folder scopes exceed the identity's current knowledge base access.")
-				return
-			}
+			externalError(w, 403, "forbidden", "Legacy Brain scopes have been retired; use GitHub-backed Knowledge Bases.")
+			return
 		}
 		if t.Allows("vault:manage") && !vaultAdminActive(c.UserID) {
 			externalError(w, 403, "forbidden", "vault:manage requires an active Vault administrator.")
@@ -486,20 +446,6 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 	}
 	if isDashboardTool(tool.Name) {
 		return dashboardScopeAllowed(c, dashboardActions[tool.Name])
-	}
-	if knowledgebase.IsMCPTool(tool.Name) {
-		if !knowledgebaseMCPAllowed(c) {
-			return false
-		}
-		if c.AccessToken == nil {
-			return true
-		}
-		// Backup/access include read actions. Dispatch checks each action;
-		// only the all-write update tool is hidden from read-only connections.
-		if tool.Name == knowledgebase.ToolUpdate {
-			return c.AccessToken.Allows("knowledgebase:read") && c.AccessToken.Allows("knowledgebase:write")
-		}
-		return c.AccessToken.Allows("knowledgebase:read")
 	}
 	if isExternalVaultTool(tool.Name) {
 		level := vaultClaimsLevel(c)

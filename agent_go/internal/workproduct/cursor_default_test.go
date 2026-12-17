@@ -3,7 +3,6 @@ package workproduct
 import (
 	"testing"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/knowledgebaseproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
 
@@ -11,7 +10,7 @@ import (
 // selectable, but a free account refuses it, so a fork or new tab on Cursor failed before its first reply
 // (PLAT-872).
 func TestBuiltinProductsStartCursorOnAuto(t *testing.T) {
-	for name, profile := range map[string]agentprofiles.Profile{"crew": BuiltinAgentProfile(), "brain": knowledgebaseproduct.BuiltinAgentProfile()} {
+	for name, profile := range map[string]agentprofiles.Profile{"crew": BuiltinAgentProfile()} {
 		found := false
 		for _, option := range profile.Runtime.ProviderOptions {
 			if option.Provider != "cursor-cli" {

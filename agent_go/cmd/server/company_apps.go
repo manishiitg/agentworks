@@ -401,8 +401,8 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 		canonical = info.Canonical
 	} else {
 		lowerName := strings.ToLower(trimmedName)
-		if lowerName == "google" || lowerName == "slack" || lowerName == "github" || lowerName == "brain" {
-			return refuse("sign_in_app", "Google, Slack, GitHub and Brain are built-in organization apps")
+		if lowerName == "google" || lowerName == "slack" || lowerName == "github" {
+			return refuse("sign_in_app", "Google, Slack and GitHub are built-in organization apps")
 		}
 		if rawURL := strings.TrimSpace(who.URL); rawURL != "" {
 			parsed, err := url.Parse(rawURL)

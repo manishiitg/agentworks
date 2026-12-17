@@ -99,14 +99,6 @@ func companySkillsStore() (*companyskills.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Non-destructive one-time import from legacy Brain/Skills/ folder if present.
-	if cfg, cfgErr := knowledgebaseConfig(); cfgErr == nil && cfg.LiveRoot != "" {
-		if n, impErr := store.ImportFromBrainSkillsDir(cfg.LiveRoot); impErr != nil {
-			log.Printf("[COMPANY_SKILLS] event=import_from_brain_failed err=%v", impErr)
-		} else if n > 0 {
-			log.Printf("[COMPANY_SKILLS] event=import_from_brain_complete count=%d", n)
-		}
-	}
 	companySkillsCachedRoot = root
 	store.OnTeamShare = func(before, after companyskills.SkillSummary) {
 		signalSharedGuidance()
