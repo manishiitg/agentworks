@@ -1,18 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useRef } from 'react'
-import { ArrowLeft, KeyRound, Server, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
+import { KeyRound, Server, type LucideIcon } from 'lucide-react'
 import { gatewayBaseUrl } from '../productSurfaceConfig'
 import { useAuthStore } from '../../stores/useAuthStore'
-import { useChatStore } from '../../stores/useChatStore'
 import { SettingsCardLayout } from '../../components/ui/SettingsCard'
-import { openLastProjectIntegrationChat } from '../../utils/projectIntegrationNavigation'
-import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
 import { useCompanyPageStore, type CompanyVaultView } from '../work/company/companyPageStore'
 import { CompanyKeysPanel } from './CompanyKeysPanel'
+import { CompanyMCPsPanel } from './CompanyMCPsPanel'
 import { GatewayFeedbackBoundary } from './gatewayConsoleShared'
 import { GATEWAY_AUTH_REQUIRED_EVENT } from './gatewayAdminApi'
 import { VaultReadOnlyContext } from './vaultReadOnly'
 
-const GatewayServersPanel = lazy(() => import('./GatewayServersPanel').then(m => ({ default: m.GatewayServersPanel })))
 const GatewayConnectPanel = lazy(() => import('./GatewayConnectPanel').then(m => ({ default: m.GatewayConnectPanel })))
 
 const VAULT_VIEWS: ReadonlyArray<{ id: CompanyVaultView; label: string; icon: LucideIcon }> = [
@@ -64,10 +61,11 @@ export function OrganizationMcpEndpointTab() {
 }
 
 /**
- * Unified Organization › Vault tab (#8752).
+ * Unified Organization › Vault tab (#8752, #8818).
  * Regular members see only Organization keys (no sub-navigation).
  * Administrators and Vault readers see a slim left navigation rail (Keys · MCPs),
- * with both Keys and MCPs sharing by Everyone / Organization Teams / People (no separate Groups or Audit tabs).
+ * where Keys manages encrypted secrets and MCPs manages the pure list of MCPs offered to projects
+ * (with optional linked Vault keys — no gateway connections or tool browsing here).
  */
 export function OrganizationVaultTab() {
   const user = useAuthStore(state => state.user)
@@ -80,10 +78,8 @@ export function OrganizationVaultTab() {
   const vaultView = useCompanyPageStore(state => state.vaultView)
   const setVaultView = useCompanyPageStore(state => state.setVaultView)
   const browseCatalog = useCompanyPageStore(state => state.vaultBrowseCatalog)
-  const setBrowseCatalog = useCompanyPageStore(state => state.setVaultBrowseCatalog)
   const teamFilter = useCompanyPageStore(state => state.teamFilter)
   const setTeamFilter = useCompanyPageStore(state => state.setTeamFilter)
-  const closeCompany = useCompanyPageStore(state => state.setOpen)
 
   const activeView: CompanyVaultView = canManageVault ? vaultView : 'keys'
   const role = isAdmin ? 'admin' : canManageVault ? 'reader' : 'member'
@@ -104,19 +100,6 @@ export function OrganizationVaultTab() {
     window.addEventListener(GATEWAY_AUTH_REQUIRED_EVENT, onAuthRequired)
     return () => window.removeEventListener(GATEWAY_AUTH_REQUIRED_EVENT, onAuthRequired)
   }, [canManageVault, checkAuth])
-
-  const addCustomServer = useCallback(async () => {
-    try {
-      const tabId = await openLastProjectIntegrationChat()
-      closeCompany(false)
-      await openWorkspacePaneChatWithDraft({
-        tabId,
-        message: 'Help me connect a custom MCP app in Vault. Ask for its name and URL, then guide setup in this chat.',
-      })
-    } catch (error) {
-      useChatStore.getState().addToast(error instanceof Error ? error.message : 'Open a project chat to set up Vault.', 'error')
-    }
-  }, [closeCompany])
 
   if (!canManageVault) {
     return (
@@ -170,42 +153,7 @@ export function OrganizationVaultTab() {
           {activeView === 'keys' ? (
             <CompanyKeysPanel />
           ) : (
-            <div className="mx-auto max-w-5xl">
-              {!base ? (
-                <MissingEndpoint />
-              ) : (
-                <SettingsCardLayout unboxed>
-                  <GatewayFeedbackBoundary>
-                    {readOnly && (
-                      <p role="status" className="mb-3 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                        You can view Vault connections and keys here. Ask an administrator to connect or change MCP servers.
-                      </p>
-                    )}
-                    {browseCatalog && (
-                      <div className="mb-3 flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setBrowseCatalog(false)}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted"
-                        >
-                          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-                          Back to connected
-                        </button>
-                      </div>
-                    )}
-                    <Suspense fallback={<Loading />}>
-                      <GatewayServersPanel
-                        base={base}
-                        view={browseCatalog ? 'available' : 'connected'}
-                        onConnected={() => setBrowseCatalog(false)}
-                        onBrowse={() => setBrowseCatalog(true)}
-                        onAddCustom={addCustomServer}
-                      />
-                    </Suspense>
-                  </GatewayFeedbackBoundary>
-                </SettingsCardLayout>
-              )}
-            </div>
+            <CompanyMCPsPanel readOnly={readOnly} />
           )}
         </div>
       </div>
