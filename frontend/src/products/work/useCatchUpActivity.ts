@@ -5,6 +5,12 @@ import { teamFailure, teamRequest, type TeamTabView, type TeamTarget } from './t
 
 export type Change = { id: string; name: string; at: number; since: number; agents: string[] }
 
+export type TeamCatchUpHelper = {
+  key: string
+  chat_key: string
+  address?: string
+}
+
 export type TeamCatchUpState = {
   default_prompt: string
   team_prompt: string
@@ -13,8 +19,13 @@ export type TeamCatchUpState = {
   prompt_source: 'personal' | 'team' | 'default'
   can_edit_team: boolean
   seen: Record<string, number>
+  private_helpers: TeamCatchUpHelper[]
+  private_chat_keys: string[]
+  new_chat_viewer_only: boolean
+  private_helper_reason?: string
 }
 
+// Fail-closed until the server confirms strictly viewer-only helpers/chats (#8829, #8491).
 export const DEFAULT_CATCH_UP_STATE: TeamCatchUpState = {
   default_prompt: BUILT_IN_CATCH_UP_PROMPT,
   team_prompt: '',
@@ -23,6 +34,9 @@ export const DEFAULT_CATCH_UP_STATE: TeamCatchUpState = {
   prompt_source: 'default',
   can_edit_team: false,
   seen: {},
+  private_helpers: [],
+  private_chat_keys: [],
+  new_chat_viewer_only: false,
 }
 
 const changed = 'team-catch-up-seen'
@@ -37,25 +51,37 @@ function broadcast() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(changed))
 }
 
-function fetchCatchUpState(key: string, target: TeamTarget): Promise<TeamCatchUpState | undefined> {
-  const existing = inflight.get(key)
-  if (existing) return existing
+function normalizeCatchUpState(data?: Partial<TeamCatchUpState> | null): TeamCatchUpState | undefined {
+  if (!data || typeof data.effective_prompt !== 'string') return undefined
+  return {
+    ...DEFAULT_CATCH_UP_STATE,
+    ...data,
+    seen: data.seen && typeof data.seen === 'object' ? data.seen : {},
+    private_helpers: Array.isArray(data.private_helpers) ? data.private_helpers : [],
+    private_chat_keys: Array.isArray(data.private_chat_keys) ? data.private_chat_keys : [],
+    new_chat_viewer_only: data.new_chat_viewer_only === true,
+    private_helper_reason: typeof data.private_helper_reason === 'string' ? data.private_helper_reason : undefined,
+  }
+}
+
+function fetchCatchUpState(key: string, target: TeamTarget, force = false): Promise<TeamCatchUpState | undefined> {
+  if (!force) {
+    const existing = inflight.get(key)
+    if (existing) return existing
+  }
   const req = teamRequest<TeamCatchUpState>(target, '/checklists', 'POST', { action: 'catch_up_get' }, false)
     .then(data => {
-      if (data && typeof data.effective_prompt === 'string') {
-        stateCache.set(key, {
-          ...DEFAULT_CATCH_UP_STATE,
-          ...data,
-          seen: data.seen && typeof data.seen === 'object' ? data.seen : {},
-        })
+      const normalized = normalizeCatchUpState(data)
+      if (normalized) {
+        stateCache.set(key, normalized)
         broadcast()
-        return stateCache.get(key)
+        return normalized
       }
       return undefined
     })
     .catch(() => undefined)
-    .finally(() => { inflight.delete(key) })
-  inflight.set(key, req)
+    .finally(() => { if (!force) inflight.delete(key) })
+  if (!force) inflight.set(key, req)
   return req
 }
 
@@ -115,13 +141,18 @@ export function useCatchUpActivity(view?: TeamTabView, target?: TeamTarget) {
 
   useEffect(() => {
     if (!key || !target) return
-    void fetchCatchUpState(key, target)
+    void fetchCatchUpState(key, target, false)
   }, [key, target?.connection, target?.sshConnection, target?.project, target?.localProject, target?.folderId])
 
   const config = (key ? stateCache.get(key) : undefined) ?? DEFAULT_CATCH_UP_STATE
 
   const people = key && view && viewer ? changedPeople(view, viewer, id =>
     Math.max(config.seen[id] || 0, read(key), read(key + ':' + id), memory[key + ':' + id] || 0)) : []
+
+  const recheck = useCallback(async (): Promise<TeamCatchUpState | undefined> => {
+    if (!key || !target) return undefined
+    return fetchCatchUpState(key, target, true)
+  }, [key, target])
 
   const markSeen = useCallback((rows: Change[]) => {
     if (!key || !rows.length) return
@@ -157,10 +188,9 @@ export function useCatchUpActivity(view?: TeamTabView, target?: TeamTarget) {
     if (!key || !target) return { ok: false, error: 'Team Catch up is not ready yet. Try again.' }
     try {
       const res = await teamRequest<TeamCatchUpState>(target, '/checklists', 'POST', { action: 'catch_up_save_prompt', scope, prompt })
-      const saved: TeamCatchUpState = {
+      const saved = normalizeCatchUpState(res) ?? {
         ...DEFAULT_CATCH_UP_STATE,
-        ...res,
-        seen: res?.seen && typeof res.seen === 'object' ? res.seen : (stateCache.get(key)?.seen ?? {}),
+        seen: stateCache.get(key)?.seen ?? {},
       }
       stateCache.set(key, saved)
       broadcast()
@@ -170,5 +200,5 @@ export function useCatchUpActivity(view?: TeamTabView, target?: TeamTarget) {
     }
   }, [key, target])
 
-  return { key, viewer, people, fresh: people.length > 0, markSeen, config, savePrompt }
+  return { key, viewer, people, fresh: people.length > 0, markSeen, config, savePrompt, recheck }
 }

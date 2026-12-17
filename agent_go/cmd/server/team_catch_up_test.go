@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -153,5 +154,112 @@ func TestTeamCatchUpSeenMonotonicityAndIsolation(t *testing.T) {
 	_ = json.Unmarshal(memberRaw, &memberView)
 	if len(memberView.Seen) != 0 {
 		t.Fatalf("expected empty seen for member, got %+v", memberView.Seen)
+	}
+}
+
+func TestTeamCatchUpCoOwnedProjectViewerOnlyHelper(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"dave","username":"dave","role":"member","products":["work"]},
+		{"id":"member","username":"member","role":"member","products":["work"]}
+	]}`)
+	activateTestAccounts(t, "owner", "dave", "member")
+	for _, u := range []string{"dave", "member"} {
+		if _, err := defaultProjectOwners().AddUser(crewProfileID, "test-team", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resetCrewOwnerCache()
+
+	createChat := func(user, rawID, title string) ProductConversationRecord {
+		t.Helper()
+		profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := internalBotRequestContext(t.Context(), user)
+		key := "team" + codeChatSideMarker + rawID
+		binding, _, err := resolveConversationBindingForUser(ctx, user, profile, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, user, profile, binding, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		crewServerRegisterNewAgent(ctx, "team", user, key, title)
+		return rec
+	}
+
+	get := func(person string) teamCatchUpView {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.api.handleCrewTeamChecklists(rec, adminRequest(http.MethodPost, "/api/crew-teams/team/checklists", `{"action":"catch_up_get"}`, &UserClaims{UserID: person, Username: person}, map[string]string{"project": "team"}))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s catch_up_get: got %d: %s", person, rec.Code, rec.Body.String())
+		}
+		var v teamCatchUpView
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	ownerChat := createChat("owner", "c1", "Owner Helper")
+	daveChat := createChat("dave", "d1", "Dave Helper")
+	memberChat := createChat("member", "m1", "Member Helper")
+
+	// Before adding a co-owner, owner's unpaired online chat is strictly viewer-only.
+	ownerBefore := get("owner")
+	if len(ownerBefore.PrivateHelpers) != 1 || !slices.Contains(ownerBefore.PrivateChatKeys, ownerChat.ConversationKey) || !ownerBefore.NewChatViewerOnly || ownerBefore.PrivateHelperReason != "" {
+		t.Fatalf("expected owner to have viewer-only helper before co-owner added: %+v", ownerBefore)
+	}
+
+	// Promote dave to co-owner (#8491): crewCoOwnerReadsChat now allows owner and dave to read each other's online project chats.
+	if _, err := defaultProjectOwners().AddCoOwner(crewProfileID, "test-team", "dave"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	if !crewCoOwnerReadsChat("team", "owner", "dave", ownerChat) {
+		t.Fatal("expected crewCoOwnerReadsChat to be true for owner -> dave")
+	}
+	if !crewCoOwnerReadsChat("team", "dave", "owner", daveChat) {
+		t.Fatal("expected crewCoOwnerReadsChat to be true for dave -> owner")
+	}
+
+	// Neither builder has a strictly private Catch up helper or Continue-in-chat target in the co-owned project.
+	for _, builder := range []string{"owner", "dave"} {
+		v := get(builder)
+		if len(v.PrivateHelpers) != 0 || len(v.PrivateChatKeys) != 0 || v.NewChatViewerOnly || v.PrivateHelperReason != "co_owner_reads_chat" {
+			t.Fatalf("%s on co-owned project must have no viewer-only helper: %+v", builder, v)
+		}
+	}
+
+	// A regular Member's unpaired chat in the same co-owned project remains strictly viewer-only.
+	memberView := get("member")
+	if len(memberView.PrivateHelpers) != 1 || !slices.Contains(memberView.PrivateChatKeys, memberChat.ConversationKey) || !memberView.NewChatViewerOnly || memberView.PrivateHelperReason != "" {
+		t.Fatalf("expected regular member to keep viewer-only helper on co-owned project: %+v", memberView)
+	}
+
+	// Pairing the member's chat revokes its viewer-only helper status immediately on recheck.
+	savedTeam, err := readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, ok := savedTeam.registeredAgent("member", memberChat.ConversationKey)
+	if !ok {
+		t.Fatal("expected registered member agent")
+	}
+	reg.InTeam = true
+	savedTeam.Agents[reg.ID] = reg
+	if err := writeCrewTeamAgentFixture(savedTeam); err != nil {
+		t.Fatal(err)
+	}
+	memberAfterPair := get("member")
+	if len(memberAfterPair.PrivateHelpers) != 0 || len(memberAfterPair.PrivateChatKeys) != 0 || memberAfterPair.PrivateHelperReason != "no_private_helper" {
+		t.Fatalf("expected paired member chat to lose viewer-only eligibility: %+v", memberAfterPair)
 	}
 }

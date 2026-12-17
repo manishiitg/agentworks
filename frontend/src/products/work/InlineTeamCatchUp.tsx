@@ -6,8 +6,15 @@ import { randomUUID } from '../../utils/randomUUID'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { BUILT_IN_CATCH_UP_PROMPT } from './catchUpDraft'
 import { teamAgentMail } from './TeamAgentAsk'
-import { teamAgentForTab, type TeamTabView, type TeamTarget } from './teamApi'
-import { DEFAULT_CATCH_UP_STATE, recapPeople, type Change, type TeamCatchUpState, type useCatchUpActivity } from './useCatchUpActivity'
+import type { TeamTabView, TeamTarget } from './teamApi'
+import {
+  DEFAULT_CATCH_UP_STATE,
+  recapPeople,
+  type Change,
+  type TeamCatchUpHelper,
+  type TeamCatchUpState,
+  type useCatchUpActivity,
+} from './useCatchUpActivity'
 
 const PROMPT_MAX = 1000
 type CatchUpMode = 'unread' | 'today' | '7d'
@@ -40,6 +47,26 @@ function promptSourceLabel(source: TeamCatchUpState['prompt_source']) {
   return 'Built-in default'
 }
 
+/** Matches an online own agent against the server-verified viewer-only helper list.
+ * Pairing off / only_me alone is not sufficient because co-owners read ordinary online project chats (#8491). */
+function findVerifiedHelper(agents: TeamTabView['agents'] | undefined, verified: TeamCatchUpHelper[] | undefined) {
+  if (!agents?.length || !verified?.length) return undefined
+  return agents.find(a =>
+    a.mine &&
+    a.address &&
+    a.kind !== 'terminal' &&
+    !a.needs_setup &&
+    a.online &&
+    a.audience === 'only_me' &&
+    !a.pair?.active &&
+    verified.some(h =>
+      (h.address && h.address === a.address) ||
+      (h.key && a.key && h.key === a.key) ||
+      (h.chat_key && (h.chat_key === a.watch_key || h.chat_key === a.key)),
+    ),
+  )
+}
+
 type Result = {
   title: string
   promptSource: string
@@ -54,17 +81,17 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
   target: TeamTarget
   projectId?: string
   activity: Pick<ReturnType<typeof useCatchUpActivity>, 'key' | 'viewer' | 'people' | 'fresh' | 'markSeen'> &
-    Partial<Pick<ReturnType<typeof useCatchUpActivity>, 'config' | 'savePrompt'>>
+    Partial<Pick<ReturnType<typeof useCatchUpActivity>, 'config' | 'savePrompt' | 'recheck'>>
 }) {
   const config = activity.config ?? DEFAULT_CATCH_UP_STATE
   const effectiveProjectId = projectId || target.localProject || target.project
 
-  // A shared specialist can have a private conversation. Never write a digest into a paired chat.
-  const helper = view.agents?.find(a => a.mine && a.address && a.in_team && a.kind !== 'terminal' && !a.needs_setup && a.online && a.audience === 'only_me')
+  const helper = findVerifiedHelper(view.agents, config.private_helpers)
   const [busy, setBusy] = useState(false)
   const [busyText, setBusyText] = useState('')
   const [failure, fail] = useState('')
-  const [noPrivateAgent, setNoPrivateAgent] = useState(false)
+  const [noPrivateReason, setNoPrivateReason] = useState('')
+  const [canCreatePrivate, setCanCreatePrivate] = useState(false)
   const [result, show] = useState<Result>()
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [scope, setScope] = useState<'personal' | 'team'>('personal')
@@ -76,9 +103,9 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
   const allowed = new Set((view.reachable || []).filter(row => row.chat_readable && row.chat_share !== 'private')
     .map(row => JSON.stringify([row.person_id, row.agent_id])))
   const permitted = (people: Change[]) => people.every(p => p.agents.every(id => allowed.has(JSON.stringify([p.id, id]))))
-  const canShow = result && result.helper === helper?.address && permitted(result.people)
-  const current = useRef({ permitted, helper })
-  useEffect(() => { current.current = { permitted, helper } })
+  const canShow = Boolean(result && helper?.address && result.helper === helper.address && permitted(result.people))
+  const current = useRef({ permitted, helper, agents: view.agents, config })
+  useEffect(() => { current.current = { permitted, helper, agents: view.agents, config } })
   useEffect(() => () => { job.current?.abort() }, [])
   useEffect(() => { if (result && !canShow) show(undefined) }, [canShow, result])
   useEffect(() => {
@@ -129,47 +156,71 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
     }))
   }
 
-  function continueInChat() {
+  async function continueInChat() {
     if (!result) return
+    fail('')
+    // Server-side recheck before copying the private digest into any chat (#8829, #8491).
+    const fresh = activity.recheck ? await activity.recheck() : current.current.config
+    if (!fresh) {
+      fail('Could not verify a private chat to continue in. Try again.')
+      return
+    }
     const seed = `Following up on my Catch up (${result.title}):\n\n${result.body}\n\n`
+    const allowedKeys = new Set(fresh.private_chat_keys || [])
     const tabs = ownWritableTabs(effectiveProjectId)
     const active = useChatStore.getState().activeTabId
-    const isPrivateOwnTab = (tab: ReturnType<typeof ownWritableTabs>[number]) => {
-      const agent = teamAgentForTab({ view, target, error: '' }, tab.metadata?.agentProfileConversationKey, tab.metadata?.agentProfileIsDefaultAgent === true, true)
-      if (!agent) return true
-      return agent.audience === 'only_me' && !agent.pair?.active
-    }
-    const privateTabs = tabs.filter(isPrivateOwnTab)
+    const privateTabs = tabs.filter(tab => {
+      const key = tab.metadata?.agentProfileConversationKey
+      return Boolean(key && allowedKeys.has(key))
+    })
     const chosen = privateTabs.find(t => t.tabId === active) || privateTabs[0]
     if (chosen && fillOwnTabDraft(chosen.tabId, seed)) return
-    openNewPrivateChat(tabId => { void fillOwnTabDraft(tabId, seed) })
+    if (fresh.new_chat_viewer_only) {
+      openNewPrivateChat(tabId => { void fillOwnTabDraft(tabId, seed) })
+      return
+    }
+    setNoPrivateReason(fresh.private_helper_reason || 'co_owner_reads_chat')
+    setCanCreatePrivate(false)
+    fail('Co-owners can read project chats here, so Catch up cannot copy a private summary into a chat in this project.')
   }
 
   async function run(people: Change[], opts?: { mode?: CatchUpMode; title?: string; isRecap?: boolean }) {
     const mode = opts?.mode ?? 'unread'
     const isRecap = Boolean(opts?.isRecap)
     if (job.current || (!isRecap && !people.length) || !permitted(people)) return
-    if (!helper?.address) {
-      setNoPrivateAgent(true)
-      fail('')
+    setNoPrivateReason('')
+    setCustomizeOpen(false)
+    fail('')
+
+    // Verify viewer-only helper access server-side right before sending (#8829, #8491).
+    const pre = activity.recheck ? await activity.recheck() : current.current.config
+    if (!pre) {
+      fail('Could not verify a private Catch up helper. Try again.')
       return
     }
-    setNoPrivateAgent(false)
-    setCustomizeOpen(false)
-    const address = helper.address
+    const chosen = findVerifiedHelper(current.current.agents, pre.private_helpers)
+    if (!chosen?.address) {
+      setNoPrivateReason(pre.private_helper_reason || 'no_private_helper')
+      setCanCreatePrivate(Boolean(pre.new_chat_viewer_only))
+      return
+    }
+
+    const address = chosen.address
     const control = new AbortController()
     job.current = control
     setBusy(true)
     setBusyText(isRecap
       ? `Recapping ${mode === 'today' ? 'today' : 'the last 7 days'} across readable chats and Team Knowledge…`
       : 'Your agent is catching up on readable chats and Team Knowledge…')
-    fail('')
     show(undefined)
-    const valid = () => current.current.helper?.address === address && current.current.permitted(people)
+    const valid = () => {
+      const stillVerified = findVerifiedHelper(current.current.agents, current.current.config.private_helpers)
+      return stillVerified?.address === address && current.current.permitted(people)
+    }
     const log = (outcome: string, reason?: string) => console.info('[TEAM_CATCH_UP] event=digest', {
       project: target.project,
       mode,
-      prompt_source: config.prompt_source,
+      prompt_source: pre.prompt_source,
       knowledge: true,
       people: people.length,
       outcome,
@@ -181,7 +232,7 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
         action: 'ask',
         target: address,
         submission_id: randomUUID(),
-        message: digestRequest(target.project, people, config.effective_prompt, mode),
+        message: digestRequest(target.project, people, pre.effective_prompt, mode),
       })
       if (!receipt.inbox_id || !receipt.message_id) throw new Error('Missing receipt')
       for (let turn = 0; turn < 60; turn++) {
@@ -193,8 +244,18 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
         const reply = response.messages?.filter(row => row.message_id !== receipt.message_id && row.sender !== 'You' && row.message?.trim()).pop()
         if (reply && reply.reply_status !== 'in_progress') {
           if (reply.reply_status === 'blocked' || reply.reply_status === 'failed') throw new Error('Blocked')
+          // Recheck viewer-only helper eligibility server-side before showing result or advancing seen.
+          const post = activity.recheck ? await activity.recheck() : current.current.config
+          const stillAllowed = post && findVerifiedHelper(current.current.agents, post.private_helpers)?.address === address && current.current.permitted(people)
+          if (!stillAllowed) {
+            if (post) {
+              setNoPrivateReason(post.private_helper_reason || 'no_private_helper')
+              setCanCreatePrivate(Boolean(post.new_chat_viewer_only))
+            }
+            throw new Error('Access changed')
+          }
           const title = opts?.title || (people.length === 1 ? `Caught up on ${people[0].name}` : `Caught up on ${people.length} teammates`)
-          show({ title, promptSource: promptSourceLabel(config.prompt_source), people, body: reply.message, helper: address, isRecap })
+          show({ title, promptSource: promptSourceLabel(pre.prompt_source), people, body: reply.message, helper: address, isRecap })
           if (!/^\s*INCOMPLETE:/i.test(reply.message)) {
             if (!isRecap && people.length) activity.markSeen(people)
             log('completed')
@@ -312,10 +373,16 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
 
     {busy && <p role="status" className="text-muted-foreground">{busyText || 'Your agent is catching up…'}</p>}
 
-    {noPrivateAgent && <div role="alert" className="space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 text-xs">
-      <p className="font-medium text-foreground">Needs a private agent to catch up</p>
-      <p className="text-muted-foreground">Open one of your own Team agents with Pairing off. Catch up never writes into a paired chat.</p>
-      {effectiveProjectId && <button type="button" onClick={() => openNewPrivateChat()}
+    {noPrivateReason && <div role="alert" className="space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 text-xs">
+      <p className="font-medium text-foreground">
+        {noPrivateReason === 'co_owner_reads_chat' ? 'No private agent in this co-owned project' : 'Needs a private agent to catch up'}
+      </p>
+      <p className="text-muted-foreground">
+        {noPrivateReason === 'co_owner_reads_chat'
+          ? 'Co-owners can read project chats here, and Catch up never runs in a chat another person can read.'
+          : 'Open one of your own agents with Pairing off. Catch up never writes into a paired or co-owner-readable chat.'}
+      </p>
+      {canCreatePrivate && effectiveProjectId && <button type="button" onClick={() => openNewPrivateChat()}
         className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted">Open a new private chat</button>}
     </div>}
 
@@ -328,7 +395,7 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
       </div>
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{result.body}</p>
       <div className="flex items-center justify-between gap-2 pt-1">
-        <button type="button" onClick={continueInChat}
+        <button type="button" onClick={() => void continueInChat()}
           className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary">
           <MessageSquare className="size-3" aria-hidden="true" />Continue in chat →
         </button>
