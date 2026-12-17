@@ -48,7 +48,7 @@ export function WelcomeDialog({ children, dismiss, titleId = 'co-owner-title' }:
     return () => dialog.close()
   }, [])
   return createPortal(<dialog ref={ref} aria-labelledby={titleId} onCancel={dismiss}
-    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(48rem,94vw)] overflow-y-auto rounded-2xl border border-border bg-background p-0 text-left text-sm text-foreground shadow-2xl backdrop:bg-black/40">
+    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(48rem,94vw)] overflow-y-auto rounded-2xl border border-border bg-background p-0 text-left text-sm text-foreground shadow-2xl backdrop:bg-overlay/40">
     <div className="space-y-4 p-5 [overflow-wrap:anywhere] sm:p-6">{children}</div>
   </dialog>, document.body)
 }
