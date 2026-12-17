@@ -177,7 +177,7 @@ func TestContinueAccessDraftHappyPathAndCoOwnerInheritedRead(t *testing.T) {
 		t.Fatalf("tool output must not expose draft_ref to agent chat: %+v", out)
 	}
 
-	// GET now returns ready with canonical names, draft_ref, and Maya's inherited co-owner read access.
+	// GET now returns ready with canonical names and draft_ref; Maya stays at default "ask" (not auto-elevated to Pair "read").
 	readyRec := f.getDraft(t, ownerClaims, f.macProject, f.chatKey, reqID)
 	if readyRec.Code != http.StatusOK {
 		t.Fatalf("ready status = %d %s", readyRec.Code, readyRec.Body.String())
@@ -192,7 +192,6 @@ func TestContinueAccessDraftHappyPathAndCoOwnerInheritedRead(t *testing.T) {
 	}
 	wantExceptions := []continueAccessDraftException{
 		{Name: "Eli Park", Level: "reply"},
-		{Name: "Maya Chen", Level: "read"},
 		{Name: "Nora Lin", Level: "none"},
 	}
 	if len(readyBody.Exceptions) != len(wantExceptions) {
@@ -204,25 +203,25 @@ func TestContinueAccessDraftHappyPathAndCoOwnerInheritedRead(t *testing.T) {
 		}
 	}
 
-	// Resolve effective snapshot via reviewedContinueAccess (omitted = none).
+	// Resolve effective snapshot via reviewedContinueAccess: every eligible non-maker is present, including explicit "none".
 	eff, err := reviewedContinueAccess(f.owner, f.macProject, f.chatKey, f.connID, f.teamID, f.onlineProj, draftRef)
 	if err != nil {
 		t.Fatalf("reviewedContinueAccess failed: %v", err)
 	}
-	if len(eff) != 2 || eff["u-eli"] != "reply" || eff["u-maya"] != "read" {
-		t.Fatalf("effective = %+v, want {u-eli:reply, u-maya:read}", eff)
-	}
-	if _, hasNora := eff["u-nora"]; hasNora {
-		t.Fatalf("omitted=none violated: u-nora present in %+v", eff)
+	if len(eff) != 3 || eff["u-eli"] != "reply" || eff["u-maya"] != "ask" || eff["u-nora"] != "none" {
+		t.Fatalf("effective = %+v, want {u-eli:reply, u-maya:ask, u-nora:none}", eff)
 	}
 	if _, hasSelf := eff["u-owner"]; hasSelf {
 		t.Fatalf("self included in effective map: %+v", eff)
+	}
+	if _, hasInvited := eff["u-sam"]; hasInvited {
+		t.Fatalf("invited user included in effective map: %+v", eff)
 	}
 
 	// Mutating returned snapshot must not affect stored draft.
 	eff["u-nora"] = "reply"
 	eff2, err := reviewedContinueAccess(f.owner, f.macProject, f.chatKey, f.connID, f.teamID, f.onlineProj, draftRef)
-	if err != nil || len(eff2) != 2 {
+	if err != nil || len(eff2) != 3 || eff2["u-nora"] != "none" {
 		t.Fatalf("defensive copy violated: eff2=%+v err=%v", eff2, err)
 	}
 
@@ -232,6 +231,37 @@ func TestContinueAccessDraftHappyPathAndCoOwnerInheritedRead(t *testing.T) {
 		if strings.Contains(logged, secret) {
 			t.Fatalf("private info %q leaked to log: %s", secret, logged)
 		}
+	}
+}
+
+// Regression (#8781): default "none" survives for every eligible non-maker in effective and reviewedContinueAccess,
+// and an inherited project co-owner stays "none" instead of being auto-elevated to "read" (which would silently grant Ask/Pair).
+func TestContinueAccessDraftDefaultNoneAndCoOwnerDoesNotGainAsk(t *testing.T) {
+	f := newContinueAccessDraftFixture(t)
+	if _, err := f.api.continueAccessDraftTool(context.Background(), f.owner, f.macProject, f.chatKey, map[string]any{
+		"request_id":     "req-default-none",
+		"access_request": "Only Eli can read and ask",
+		"access_default": "none",
+		"access_exceptions": []any{
+			map[string]any{"name": "Eli Park", "level": "read"},
+		},
+	}); err != nil {
+		t.Fatalf("continueAccessDraftTool failed: %v", err)
+	}
+	rec := f.getDraft(t, &UserClaims{UserID: f.owner, Username: "owner"}, f.macProject, f.chatKey, "req-default-none")
+	var body continueAccessDraftResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Status != "ready" || body.DraftRef == "" {
+		t.Fatalf("GET default-none draft = %d %+v err=%v", rec.Code, body, err)
+	}
+	if len(body.Exceptions) != 1 || body.Exceptions[0] != (continueAccessDraftException{Name: "Eli Park", Level: "read"}) {
+		t.Fatalf("exceptions = %+v, want only Eli Park=read (co-owner Maya must not be elevated to read/ask)", body.Exceptions)
+	}
+	eff, err := reviewedContinueAccess(f.owner, f.macProject, f.chatKey, f.connID, f.teamID, f.onlineProj, body.DraftRef)
+	if err != nil {
+		t.Fatalf("reviewedContinueAccess failed: %v", err)
+	}
+	if len(eff) != 3 || eff["u-eli"] != "read" || eff["u-maya"] != "none" || eff["u-nora"] != "none" {
+		t.Fatalf("effective = %+v, want {u-eli:read, u-maya:none, u-nora:none}", eff)
 	}
 }
 
@@ -264,8 +294,8 @@ func TestContinueAccessDraftNewOnlineProjectAndZeroAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reviewedContinueAccess failed: %v", err)
 	}
-	if len(eff) != 1 || eff["u-eli"] != "ask" {
-		t.Fatalf("effective = %+v, want {u-eli:ask}", eff)
+	if len(eff) != 3 || eff["u-eli"] != "ask" || eff["u-maya"] != "none" || eff["u-nora"] != "none" {
+		t.Fatalf("effective = %+v, want {u-eli:ask, u-maya:none, u-nora:none}", eff)
 	}
 }
 
@@ -388,6 +418,22 @@ func TestContinueAccessDraftRejectionsSurfaceSafeErrors(t *testing.T) {
 				"access_default": "ask",
 			},
 			wantError: "linked Team isn't available",
+		},
+		{
+			name: "no eligible teammates rejected",
+			mutate: func(f *accessDraftFixture) {
+				f.tabReply.People = []crewTeamTabPerson{
+					{UserID: "u-owner", Name: "Owner", Note: apicontract.TeamTabPersonNoteOwner, You: true},
+					{UserID: "u-sam", Name: "Sam Pending", Note: apicontract.TeamTabPersonNoteInvited},
+				}
+				f.peopleReply.People = nil
+			},
+			args: map[string]any{
+				"request_id":     "req-no-teammates",
+				"access_request": "Everyone none",
+				"access_default": "none",
+			},
+			wantError: "Add teammates to this Team",
 		},
 		{
 			name: "project people endpoint failure fails closed",
