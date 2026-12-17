@@ -154,7 +154,7 @@ function useAgentFunctions(projectId: string, agentName: string | undefined, isD
  * labelled chips, one choice each: Pairing (who works in this chat) and Team (whether the Team can ask it). Each opens
  * a panel as wide as the chat. A teammate's chat keeps one "Shared with you" chip in the same style.
  */
-export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, continueOnline }: {
+export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }: {
   state: TeamTabState
   /** This chat's own Team row; without one there is no Pairing or Team choice. */
   agent?: TeamTabAgent
@@ -162,9 +162,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   projectId: string
   tabId: string
   sessionId?: string
-  /** Continue online for this Mac chat: Answers from › Online 24/7 starts it (its only place, #8285). Absent for agents
-   *  already online. */
-  continueOnline?: () => void
 }) {
   const { view, target } = state
   const [open, setOpenPanel] = useState<'pair' | 'team' | null>(null)
@@ -479,9 +476,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
-  // Answers from (#8285): an agent already online answers 24/7; a Mac agent answers while the Mac is on, and Online
-  // 24/7 starts the existing Continue online move.
-  const online = Boolean(agent?.online_project) || agent?.place === 'server'
   const functions = useAgentFunctions(projectId, agent?.name, agent?.tab === 'main', open === 'team' && mine)
 
   // The chips show only the truth: Pairing · Off (owner, 15 Dec 13:31: "pairing off by default, not only me") / the chosen people / Whole Team; Team · Shared or Off.
@@ -551,11 +545,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
   </section>
 
   // Team: whether the Team can ask it, and everything about being asked.
-  const answersFrom = !online && continueOnline && <div role="radiogroup" aria-label="Answers from" className="inline-flex overflow-hidden rounded-lg border border-border text-xs">
-    <button type="button" role="radio" aria-checked disabled={busy} className="bg-success/10 px-2 py-1 font-semibold text-success">This Mac</button>
-    <button type="button" role="radio" aria-checked={false} disabled={busy} onClick={() => { setOpenPanel(null); continueOnline() }}
-      className="border-l border-border px-2 py-1 hover:bg-muted disabled:opacity-60">Online 24/7</button>
-  </div>
   const questionsOnly = Boolean(agent?.questions_only)
   const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">
     <h3 className="font-semibold">Team</h3>
@@ -591,12 +580,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId, c
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
     {sharedNow && <details key={agentKey} className="mt-3 border-t border-border pt-3">
       <summary className="mb-2 cursor-pointer font-medium">Advanced</summary>
-      <div className="mb-2 flex items-center gap-1">
-      {answersFrom && <>
-        <span className="ml-auto inline-flex">{answersFrom}</span>
-        <SettingHelp label="where the agent runs">This Mac answers while it’s online. Online 24/7 starts a separate chat on the server that can keep working when your Mac is closed.</SettingHelp>
-      </>}
-      </div>
       <AgentCardPreview teammate profileActions={<>
         <SettingHelp label="agent card">This shows teammates what the agent does, what they can ask and any limits. Update in chat asks the agent to refresh its purpose and examples.</SettingHelp>
         {sharedNow && <button type="button" disabled={busy} onClick={() => prepareCard()}

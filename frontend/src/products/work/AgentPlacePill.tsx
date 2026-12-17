@@ -7,7 +7,7 @@ import { homeFolder } from './FolderChoice'
 /**
  * Where the person's own agent runs when that isn't this Mac (#4121, #6730), after the same header line every agent
  * has (#6765):
- * - Online: '☁ Online · <project> · Runs with your Mac closed'.
+ * - Online: 'Online 24/7', with project and location details in the title.
  * - SSH machine: '<machine icon> <machine> · <folder>'.
  * - This Mac, for an online project's agent (#6952): 'This Mac · <folder>'.
  * The right pane follows this chat's remote project directly, so Open ↗ is not needed here.
@@ -56,13 +56,12 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
     </div>
   }
 
-  return <div className="flex min-w-0 items-center gap-2 text-sm" data-chat-place="online">
-    <span
-      className="inline-flex min-w-0 shrink items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
-      title={`Online · ${online.name} · Runs with your Mac closed`}
-    >
-      <Cloud aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">Online · {online.name} · Runs with your Mac closed</span>
-    </span>
-  </div>
+  return <span data-chat-place="online"
+    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2 text-[11px] font-medium text-success max-md:h-8"
+    aria-label={`Online 24/7 · ${online.name} · Runs with your Mac closed`}
+    title={`Online · ${online.name} · Runs with your Mac closed`}
+  >
+    <Cloud aria-hidden="true" className="h-3 w-3 shrink-0" />
+    <span className="max-sm:sr-only">Online 24/7</span>
+  </span>
 }
