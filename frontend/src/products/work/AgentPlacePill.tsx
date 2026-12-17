@@ -57,7 +57,8 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
     </div>
   }
 
-  return <HeaderIconHint label={`Online 24/7 · ${online.name} · Runs with your Mac closed`}>
+  return <HeaderIconHint label={`Online 24/7 · ${online.name} · Runs with your Mac closed`}
+    heading="Online 24/7" description={`This agent runs in ${online.name} even when your Mac is closed.`}>
     <span data-chat-place="online" role="img" tabIndex={0}
       className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-success/40 bg-success/10 text-success focus-visible:ring-2 focus-visible:ring-ring max-md:size-8">
       <Cloud aria-hidden="true" className="size-3.5" />

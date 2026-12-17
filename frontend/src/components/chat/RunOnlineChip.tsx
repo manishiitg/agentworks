@@ -11,6 +11,14 @@ const labels = {
   failed: 'Transfer stopped', moved: 'View transfer',
 }
 
+const transferHints = {
+  preparing: 'See what the agent is getting ready to transfer.',
+  proposed: 'Review what will be copied before the transfer starts.',
+  moving: 'See what has transferred and what is still in progress.',
+  failed: 'See what stopped the transfer and how to try again.',
+  moved: 'Check the transfer details. This is still the original chat.',
+}
+
 // The source is still local after a fork. Only the destination gets an Online badge.
 export function RunOnlineChip({ tabId, sessionId, started, onContinue }: {
   tabId: string; sessionId: string | null; started: boolean; onContinue: () => void
@@ -59,7 +67,8 @@ export function RunOnlineChip({ tabId, sessionId, started, onContinue }: {
     card.scrollIntoView({ block: 'nearest' })
   }
   return <>
-    <HeaderIconHint label={label}>
+    <HeaderIconHint label={label} description={phase ? transferHints[phase]
+      : `Start a separate chat that can keep working when ${here.yourComputer} is off. Pairing and sharing stay here.`}>
       <button ref={chip} type="button" data-testid="run-online" onClick={show}
         aria-haspopup={phase ? undefined : 'dialog'} aria-expanded={phase ? undefined : open}
         className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full border focus-visible:ring-2 focus-visible:ring-ring max-md:size-8 ${phase === 'failed' ? 'border-destructive/50 text-destructive' : 'border-primary/40 bg-primary/5 text-primary hover:bg-primary/10'}`}>

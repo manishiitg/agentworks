@@ -31,6 +31,9 @@ it('needs no Team, leaves blank placement alone and starts only after confirmati
   expect(button().querySelector('svg')).not.toBeNull()
   await act(async () => button().focus())
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Run online')
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('separate chat')
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(move).not.toHaveBeenCalled()
   const dialogButton = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('dialog button')).find(b => b.textContent === label)!
   await act(async () => button().click())
   expect(document.querySelector('dialog')?.textContent).toContain('separate chat')
