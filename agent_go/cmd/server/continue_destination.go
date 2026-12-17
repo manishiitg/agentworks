@@ -31,9 +31,10 @@ func (p continuePlace) matches(q continuePlace) bool {
 
 type continueSource struct{ user, project, chat string }
 type continuePick struct {
-	place continuePlace
-	ref   string
-	app   string // the app (dashboard ID) that moves with this agent, when the move started from the app (#8041)
+	access *continuedSelection
+	place  continuePlace
+	ref    string
+	app    string // the app (dashboard ID) that moves with this agent, when the move started from the app (#8041)
 }
 type continuePickKey struct{}
 
@@ -131,8 +132,9 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	}
 	user := claims.UserID
 	var in struct {
-		Key   string        `json:"key"`
-		Place continuePlace `json:"place"`
+		Key    string           `json:"key"`
+		Place  continuePlace    `json:"place"`
+		Access *continuedChoice `json:"access"`
 		// App: the move started from an app's menu; the agent moves it into the same project after itself (#8041).
 		App string `json:"app"`
 	}
@@ -181,9 +183,11 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 		wg.Add(1)
 		go func() { defer wg.Done(); groups[i+1] = machinePlaces(ctx, user, c, in.Place.Project, targets) }()
 	}
+	var server desktopConnection
 	if !selecting || in.Place.Kind == "server" {
 		plan := &continueOnlinePlan{macProject: project}
 		groups[0] = api.onlinePlaces(ctx, plan)
+		server = plan.conn
 		if plan.Problem != "" {
 			groups[0] = []continuePlace{{Kind: "server", Name: firstNonEmptyTrimmed(plan.Server, "Company server"), Problem: plan.Problem}}
 			log.Printf("[AGENT_DESTINATION] event=server_unavailable project=%s reason=binding_or_server_unavailable", project)
@@ -196,7 +200,7 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	}
 	if !selecting {
 		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d", project, user, len(rows))
-		externalJSON(w, map[string]any{"places": rows})
+		externalJSON(w, map[string]any{"places": rows, "access_supported": claims.AccessToken == nil})
 		return
 	}
 	for _, row := range rows {
@@ -204,7 +208,17 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 			continue
 		}
 		src := continueSource{user, project, in.Key}
-		pick := &continuePick{row, "pick:" + uuid.NewString(), in.App}
+		pick := &continuePick{place: row, ref: "pick:" + uuid.NewString(), app: in.App}
+		if in.Access != nil {
+			if claims.AccessToken == nil && in.App == "" && in.Access.valid(row) {
+				pick.access = prepareContinuedAccess(ctx, src, row, server, *in.Access)
+			}
+			if pick.access == nil {
+				log.Printf("[CONTINUE_ONLINE] event=access_refused project=%s reason=invalid_or_stale_review", project)
+				externalError(w, 409, "access_review", "Could not verify access for this Team. Review the people and destination again.")
+				return
+			}
+		}
 		continuePicks.Store(src, pick)
 		time.AfterFunc(15*time.Minute, func() { continuePicks.CompareAndDelete(src, pick) })
 		log.Printf("[AGENT_DESTINATION] event=picked user=%s project=%s kind=%s connection=%s target=%s app=%s", user, project, row.Kind, row.Connection, row.Project, in.App)
