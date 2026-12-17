@@ -688,8 +688,9 @@ export function query({ options }) {
 }`);
   const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
   t.after(() => child.kill());
-  let raw = '';
+  let raw = '', stderr = '';
   child.stdout.on('data', value => raw += value);
+  child.stderr.on('data', value => stderr += value);
   const finished = new Promise(resolve => child.once('exit', resolve));
   child.stdin.write(JSON.stringify({ type: 'prompt', text: 'hi' }) + '\n');
   await finished;
@@ -698,6 +699,38 @@ export function query({ options }) {
   assert.equal(result.sdk_failure.code, 'EXIT_1');
   assert.match(result.sdk_failure.stderr_tail, /fatal: cannot start \[redacted\]/);
   assert.equal(raw.includes('secret prompt'), false);
+  assert.match(stderr, /fatal: cannot start \[redacted\]/);
+  assert.equal(stderr.includes('sk-ant-secret123'), false);
+  assert.equal(stderr.includes('secret prompt'), false);
+});
+
+// #8717: startup/resume error results arrive with num_turns=0 and no user_message_uuids before the prompt;
+// dropping them as before_prompt hid the error text, broke resume recovery, and left Go with bare exit status 1.
+test('#8717 startup or resume error result before prompt is delivered to the active turn', { timeout: 5000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'sdk-resume-err-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'sdk.mjs'), `
+export function query() {
+  const iterator = (async function* () {
+    yield { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'No conversation found with session ID: stale-123', errors: ['No conversation found with session ID: stale-123'], num_turns: 0 };
+    throw new Error('Claude Code process exited with code 1');
+  })();
+  iterator.close = () => {};
+  return iterator;
+}`);
+  const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
+  t.after(() => child.kill());
+  let raw = '';
+  child.stdout.on('data', value => raw += value);
+  const finished = new Promise(resolve => child.once('exit', resolve));
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'continue' }) + '\n');
+  await finished;
+  const results = raw.split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(event => event.type === 'result');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].is_error, true);
+  assert.equal(results[0].sdk_parked_turn, undefined);
+  assert.equal(results[0].sdk_dropped_reason, undefined);
+  assert.match(results[0].result, /No conversation found with session ID: stale-123/);
 });
 
 // After an app restart a resumed session closed a killed background task and sent its own empty result before taking

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -236,9 +238,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 		resumeID := strings.TrimSpace(claudeResumeSessionIDFromStructuredOptions(opts))
 		owner := claudeInteractiveSessionIDFromOptions(opts)
 		if resumeID != "" && !llmtypes.CodingProviderIdleCompactFromOptions(opts) && !claudeGoalClearOnly(ctx) && isClaudeMissingSessionError(err) && llmtypes.CodingAgentResumeFallbackForSession(ctx, owner) != nil {
-			if c.logger != nil {
-				c.logger.Infof("[CLAUDE_SDK] session=%s action=resume_fallback lost=%s reason=session_not_found err=%q", owner, resumeID, err.Error())
-			}
+			log.Printf("[CLAUDE_SDK] session=%s action=resume_fallback lost=%s reason=session_not_found err=%q", owner, resumeID, redactClaudeLogSnippet(err.Error(), 300))
 			return c.generateContentStructuredOnce(ctx, messages, cloneClaudeOptionsWithoutResume(opts), emitChunk, resumeID)
 		}
 	}
@@ -845,8 +845,8 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 				}
 			} else if ev.SDKParkedTurn && !adoptWake {
 				// Output of a model turn the SDK ran on its own in a kept session, not this turn's.
-				if ev.Type == "result" && c.logger != nil {
-					c.logger.Infof("[SDK_BACKGROUND] dropped a model turn that was not this chat turn session=%s reason=%s", owner, ev.SDKDroppedReason)
+				if ev.Type == "result" {
+					log.Printf("[SDK_BACKGROUND] dropped a model turn that was not this chat turn session=%s reason=%s is_error=%t", owner, ev.SDKDroppedReason, ev.IsError)
 				}
 				continue
 			}
@@ -1085,7 +1085,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 					c.logger.Infof("[CLAUDE_CONTEXT] session=%s model=%s compact_window=%d window=%d source=getContextUsage", sessionID, liveUsage.model, ev.SDKCompactWindow, liveUsage.window)
 				}
 				if f := ev.SDKFailure; f != nil {
-					c.logger.Infof("[CLAUDE_SDK] event=sdk_failed session=%s name=%s code=%s message=%q stderr=%q", sessionID, f.Name, f.Code, f.Message, f.StderrTail)
+					log.Printf("[CLAUDE_SDK] event=sdk_failed session=%s name=%s code=%s message=%q stderr=%q", sessionID, f.Name, f.Code, f.Message, f.StderrTail)
 				}
 				if ev.SDKUnchecked != nil && ev.SDKUnchecked.Count > 0 {
 					c.logger.Infof("[CLAUDE_SDK] event=auto_mode_unchecked session=%s count=%d reason=%s", sessionID, ev.SDKUnchecked.Count, ev.SDKUnchecked.Reason)
@@ -1094,7 +1094,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 					}
 				}
 				if ev.StartupFailureReason != "" {
-					c.logger.Infof("[CLAUDE_SDK] event=startup_failed session=%s reason=%s", sessionID, ev.StartupFailureReason)
+					log.Printf("[CLAUDE_SDK] event=startup_failed session=%s reason=%s", sessionID, ev.StartupFailureReason)
 					if text := claudeStartupFailureText(ev.StartupFailureReason, sessionID, ev.Errors); text != "" {
 						ev.Result = text
 					}
@@ -1221,6 +1221,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 	}
 	if waitErr != nil && ctx.Err() == nil && !sawResult {
 		stderrStr := strings.TrimSpace(stderr.String())
+		log.Printf("[CLAUDE_SDK] event=run_failed session=%s err=%q stderr=%q", sessionID, waitErr.Error(), redactClaudeLogSnippet(stderrStr, 400))
 		if stderrStr != "" {
 			return nil, fmt.Errorf("claude run failed: %w: %s", waitErr, stderrStr)
 		}
@@ -1547,6 +1548,24 @@ func isClaudeMissingSessionError(err error) bool {
 		}
 	}
 	return false
+}
+
+var claudeLogTokenRe = regexp.MustCompile(`sk-ant-[\w-]+|[A-Za-z0-9_\-+/=]{40,}`)
+
+func redactClaudeLogSnippet(text string, limit int) string {
+	clean := claudeLogTokenRe.ReplaceAllString(text, "[redacted]")
+	parts := strings.Split(clean, "\n")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	joined := strings.Join(out, " | ")
+	if limit > 0 && len(joined) > limit {
+		return joined[len(joined)-limit:]
+	}
+	return joined
 }
 
 func cloneClaudeOptionsWithoutResume(opts *llmtypes.CallOptions) *llmtypes.CallOptions {

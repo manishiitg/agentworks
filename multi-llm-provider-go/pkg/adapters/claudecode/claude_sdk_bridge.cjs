@@ -992,7 +992,7 @@ async function main() {
           nextPromptTurn = request.next_prompt_turn || '';
           const uuid = randomUUID();
           strayCheck = parked && parkedTurnRunning;
-          parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false;
+          parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false; nativeErrorReported = false;
           input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
           const promptTitle = sanitizeClaudeAIUserText(String(request.text || '')).split('\n')[0].trim().slice(0, 80);
           if (!chatLinkTitle && promptTitle) lastLinkTitle = promptTitle;
@@ -1007,7 +1007,7 @@ async function main() {
           if (nextPromptCapable && typeof run?.applyFlagSettings === 'function') void run.applyFlagSettings({promptSuggestionEnabled:false}).catch(() => {});
           // The host takes the model turn Claude started on its own: from here its output is the host's turn, and
           // its result ends that turn as usual. One that already ended is reported so the host ends its turn too.
-          if (parked && parkedTurnRunning) { parked = false; turnActive = true; strayCheck = false; promptConsumed = true; }
+          if (parked && parkedTurnRunning) { parked = false; turnActive = true; strayCheck = false; promptConsumed = true; nativeErrorReported = false; }
           else emit({ type: 'sdk_adopt_idle' });
         }
         else if (request.type === 'steer') {
@@ -1299,7 +1299,6 @@ async function main() {
       if (event.type === 'system' && event.subtype === 'task_notification' &&
           background.get(event.task_id) === event.run_id) { background.delete(event.task_id); movedAside.delete(event.task_id); }
       if (event.type === 'system') reportBackground();
-      if (event.type === "result" && event.is_error) nativeErrorReported = true;
       const consumed = new Set([...(event.user_message_uuids || []), event.user_message_uuid]);
       if (event.type === 'user' && !event.parent_tool_use_id) consumed.add(event.uuid);
       if (strayCheck && !promptConsumed && (consumed.has(promptUUID) ||
@@ -1308,8 +1307,9 @@ async function main() {
       // A resumed session first closes tasks an earlier process left unfinished (task_notification
       // unfinished_at_resume) and ends that with a result of its own: no model turn, no message IDs, before Claude
       // has taken our prompt. It is not this turn's answer; taking it as one failed the turn with "no text output"
-      // after an app restart while Claude went on to answer.
-      if (event.type === 'result' && turnActive && !promptSeen && event.num_turns === 0 &&
+      // after an app restart while Claude went on to answer. Never drop is_error results: startup/resume errors
+      // (e.g. missing session ID, auth failure) also arrive with num_turns=0 before the prompt (#8717).
+      if (event.type === 'result' && !event.is_error && turnActive && !promptSeen && event.num_turns === 0 &&
           !event.user_message_uuids && !event.user_message_uuid) event.sdk_dropped_reason = 'before_prompt';
       for (const uuid of consumed) {
         if (steering.has(uuid)) {
@@ -1325,6 +1325,7 @@ async function main() {
         emit(event);
         continue;
       }
+      if (event.type === 'result' && event.is_error) nativeErrorReported = true;
       let park = false;
       if (event.type === 'result') {
         slowHooks.close();
@@ -1368,9 +1369,17 @@ if (require.main === module && process.argv[3] === '--claude-ai-standby') {
 } else if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.
-  if (!nativeErrorReported) emit({ type: 'result', is_error: true, result: `Claude Agent SDK failed (${error?.name || 'Error'}). Check SDK installation and the selected Claude login.`,
-    sdk_failure: { name: error?.name || 'Error', code: String(error?.code ?? ''), message: failureLine(String(error?.message || '').split('\n')[0], 300),
-      stderr_tail: failureLine(nativeStderrTail, 1500) } });
+  const errMsg = failureLine(String(error?.message || '').split('\n')[0], 300);
+  const stderrTail = failureLine(nativeStderrTail, 1500);
+  if (!nativeErrorReported) {
+    emit({ type: 'result', is_error: true, result: `Claude Agent SDK failed (${error?.name || 'Error'}). Check SDK installation and the selected Claude login.`,
+      sdk_failure: { name: error?.name || 'Error', code: String(error?.code ?? ''), message: errMsg,
+        stderr_tail: stderrTail } });
+    // Mirror a redacted one-line reason to stderr so Go never falls back to a bare "exit status 1"
+    // when stdout closes before a result event arrives (#8717).
+    const detail = stderrTail || errMsg;
+    if (detail) process.stderr.write(detail + '\n');
+  }
   process.exitCode = 1;
   process.stdin.destroy();
 });
