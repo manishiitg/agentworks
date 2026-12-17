@@ -51,9 +51,10 @@ type crewTeamAgent struct {
 	lastWorkedAt time.Time
 	// Address is how another agent messages it (send_message target), written here so no screen builds it.
 	Address string `json:"address,omitempty"`
-	// people and shared: its saved Pair (chosen people) and Share, for private / canRead / canBeAsked (#8197).
+	// people, shared and askPeople: its saved Pair (chosen people), Share, and ask-only allowlist, for private / canRead / canBeAsked (#8197, #8781).
 	people     []string
 	shared     bool
+	askPeople  []string
 	forkedFrom string
 	worker     bool
 }

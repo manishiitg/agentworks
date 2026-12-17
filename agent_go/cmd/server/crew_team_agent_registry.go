@@ -26,6 +26,7 @@ type crewTeamRegisteredAgent struct {
 	savedPeople     []string
 	savedPairAccess *crewPairAccess
 	savedShared     bool
+	savedAskPeople  []string
 
 	Kind     string            `json:"kind,omitempty"`
 	Terminal *crewTeamTerminal `json:"terminal,omitempty"`
@@ -45,6 +46,9 @@ type crewTeamRegisteredAgent struct {
 	People            []string          `json:"people,omitempty"`
 	PairAccess        *crewPairAccess   `json:"pair_access,omitempty"`
 	Shared            bool              `json:"shared,omitempty"`
+	AskPeople         []string          `json:"ask_people,omitempty"`
+	AccessEdited      bool              `json:"access_edited,omitempty"`
+	ContinuedAccess   bool              `json:"continued_access_applied,omitempty"`
 	Rule              crewTeamAgentRule `json:"rule"`
 	ForkedFromAgentID string            `json:"forked_from_agent_id,omitempty"`
 	ForkedFromOwnerID string            `json:"forked_from_owner_id,omitempty"`
@@ -391,15 +395,15 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 			project, logUsernameForUserID(person), id, ok, ok && a.OwnerID == person, ownerOfCrewProjectID(project) == t.OwnerID, "registry_update_refused")
 		return errCrewTeamAgentNotYours
 	}
-	before, beforePeople, beforeShared := a.audience(), len(a.People), a.Shared
+	before, beforePeople, beforeShared, beforeAskPeople := a.audience(), len(a.People), a.Shared, len(a.AskPeople)
 	change(&a)
 	t.Agents[id] = a
 	t.Revision++
 	if err = writeCrewTeamFileAtomic(dir, t); err != nil {
 		return err
 	}
-	if (before != a.audience() || beforePeople != len(a.People) || beforeShared != a.Shared) && a.savedInTeam == nil {
-		log.Printf("[CREW_TEAM] event=audience_saved project=%s agent=%s before=%s pair=%s people=%d shared_before=%t shared=%t reason=agent_update", project, id, before, a.audience(), len(a.People), beforeShared, a.Shared)
+	if (before != a.audience() || beforePeople != len(a.People) || beforeShared != a.Shared || beforeAskPeople != len(a.AskPeople)) && a.savedInTeam == nil {
+		log.Printf("[CREW_TEAM] event=audience_saved project=%s agent=%s before=%s pair=%s people=%d shared_before=%t shared=%t ask_people_before=%d ask_people=%d reason=agent_update", project, id, before, a.audience(), len(a.People), beforeShared, a.Shared, beforeAskPeople, len(a.AskPeople))
 	}
 	publishCrewPanelChanged(project)
 	go pushCrewTeamRecordChanged(t)

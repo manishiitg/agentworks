@@ -38,9 +38,9 @@ func (a crewTeamRegisteredAgent) audience() string {
 	return crewTeamAudienceOnlyMe
 }
 
-// private: only its person works in it or asks it (Pair only_me and Share off), the #8197 meaning of "Private".
+// private: only its person works in it or asks it (Pair only_me, Share off, and no ask-only allowlist), the #8197/#8781 meaning of "Private".
 func (a crewTeamRegisteredAgent) private() bool {
-	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared
+	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared && len(a.AskPeople) == 0
 }
 
 // pairedWithWholeTeam: Pair is the Whole Team, so every Team member reads and types in its chat.
@@ -64,14 +64,15 @@ func (a crewTeamRegisteredAgent) canRead(viewer string) bool {
 	return a.pairedWithWholeTeam() || slices.Contains(a.People, viewer)
 }
 
-// canBeAsked: viewer (or their agent) may message this agent: it is Shared with the Team, or viewer is paired with it.
-// Team membership is checked by the callers (crewTeamReachRow, crewTeamMessageAdmits).
+// canBeAsked: viewer (or their agent) may message this agent: it is Shared with the Team, viewer is in its explicit
+// ask-only allowlist (#8781), or viewer is paired with it. Team membership is checked by the callers (crewTeamReachRow,
+// crewTeamMessageAdmits).
 func (a crewTeamRegisteredAgent) canBeAsked(viewer string) bool {
 	viewer = strings.TrimSpace(viewer)
-	if viewer == "" || viewer == a.OwnerID {
+	if viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
 		return false
 	}
-	return a.Shared || a.canRead(viewer)
+	return a.Shared || slices.Contains(a.AskPeople, viewer) || a.canRead(viewer)
 }
 
 // setAudience saves the Pair choice; Whole Team and Chosen people never both hold.
@@ -97,7 +98,7 @@ func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
 		_, onlineRow := crewTeamMemberProjectID(a.OwnerID)
 		alwaysOn := onlineRow || online && a.Place != "mac"
 		a.Shared = a.Shared || alwaysOn
-		a.InTeam, a.People, a.PairAccess = false, nil, nil
+		a.InTeam, a.People, a.PairAccess, a.AskPeople = false, nil, nil, nil
 		if p, ok := pairs[id]; ok {
 			if p.Scope == crewTeamAudienceWholeTeam {
 				a.InTeam = true
@@ -154,7 +155,7 @@ func (t crewTeam) withoutChosenAudience() crewTeam {
 // The same four answers on a Team list row (crewTeamAgent), which carries its saved Pair and Share
 // (crewTeamAgent.withSharing). owner is the person whose agent it is.
 func (a crewTeamAgent) asRegistered(owner string) crewTeamRegisteredAgent {
-	return crewTeamRegisteredAgent{OwnerID: owner, InTeam: a.InTeam, People: a.people, Shared: a.shared}
+	return crewTeamRegisteredAgent{OwnerID: owner, InTeam: a.InTeam, People: a.people, Shared: a.shared, AskPeople: a.askPeople}
 }
 
 func (a crewTeamAgent) private() bool             { return a.asRegistered("").private() }
@@ -166,7 +167,7 @@ func (a crewTeamAgent) canBeAsked(owner, viewer string) bool {
 	return a.asRegistered(owner).canBeAsked(viewer)
 }
 
-// withSharing copies a saved agent's Pair and Share onto its list row.
+// withSharing copies a saved agent's Pair, Share and AskPeople onto its list row.
 func (a *crewTeamAgent) withSharing(saved crewTeamRegisteredAgent) {
-	a.InTeam, a.people, a.shared = saved.InTeam, slices.Clone(saved.People), saved.Shared
+	a.InTeam, a.people, a.shared, a.askPeople = saved.InTeam, slices.Clone(saved.People), saved.Shared, slices.Clone(saved.AskPeople)
 }

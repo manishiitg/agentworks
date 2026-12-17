@@ -44,19 +44,18 @@ func crewSeatReaches(ctx context.Context, sender string, a namedMessageAgent) bo
 		return false
 	}
 	root := record.WorkspacePath
-	if !crewSeatBuilder(root, sender) || !crewSeatBuilder(root, a.UserID) {
-		return false
-	}
-	tabs, err := crewOwnerChatRecords(ctx, sender, a.Hosted.Profile, a.Hosted.Project, root)
-	if err != nil {
-		return false
-	}
-	for _, tab := range tabs {
-		if sanitizeUserIDForPath(tab.OwnerID) == sanitizeUserIDForPath(a.UserID) && tab.Record.ConversationKey == a.Hosted.Chat {
-			return true
+	if crewSeatBuilder(root, sender) && crewSeatBuilder(root, a.UserID) {
+		tabs, err := crewOwnerChatRecords(ctx, sender, a.Hosted.Profile, a.Hosted.Project, root)
+		if err == nil {
+			for _, tab := range tabs {
+				if sanitizeUserIDForPath(tab.OwnerID) == sanitizeUserIDForPath(a.UserID) && tab.Record.ConversationKey == a.Hosted.Chat {
+					return true
+				}
+			}
 		}
+		return crewServerAskAdmits(a.Hosted.Project, a.UserID, a.Hosted.Chat, sender)
 	}
-	return false
+	return crewServerExplicitAskOrChosen(a.Hosted.Project, a.UserID, a.Hosted.Chat, sender)
 }
 
 // crewSeatTarget is the message target for another builder's agent, carrying the seat grant like a share.

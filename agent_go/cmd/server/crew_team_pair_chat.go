@@ -258,8 +258,8 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		reason := "only_me"
 		if shared.audience() == crewTeamAudienceChosen {
 			reason = "not_chosen"
-		} else if shared.Shared {
-			// Let the Team ask it: askers never type, Stop or approve in its chat (#8241, D4).
+		} else if shared.Shared || len(shared.AskPeople) > 0 {
+			// Let the Team ask it / ask-only allowlist: askers never type, Stop or approve in its chat (#8241, D4, #8781).
 			reason = "share_only"
 		}
 		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=refused reason=%s", project, a.ID, logUsernameForUserID(caller), shared.audience(), reason)

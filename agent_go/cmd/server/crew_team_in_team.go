@@ -343,7 +343,29 @@ func saveCrewTeamPair(ctx context.Context, project, person, key, audience string
 		return crewTeamAudienceRefusal(project, stored, person, "pair", "invalid_access", err)
 	}
 	was := before.audience()
-	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.setAudience(audience, chosen); a.PairAccess = policy }); err != nil {
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) {
+		a.setAudience(audience, chosen)
+		a.PairAccess = policy
+		a.AccessEdited = true
+		switch audience {
+		case crewTeamAudienceWholeTeam:
+			// Whole-Team Pair already lets everyone ask; clear any subset ask allowlist so it cannot resurrect later.
+			a.AskPeople = nil
+		case crewTeamAudienceChosen:
+			if len(a.AskPeople) > 0 {
+				kept := make([]string, 0, len(a.AskPeople))
+				for _, id := range a.AskPeople {
+					if !slices.Contains(chosen, id) && crewPairViewerInScope(t, id) {
+						kept = append(kept, id)
+					}
+				}
+				if len(kept) == 0 {
+					kept = nil
+				}
+				a.AskPeople = kept
+			}
+		}
+	}); err != nil {
 		return err
 	}
 	if was != audience || !slices.Equal(before.People, chosen) || !reflect.DeepEqual(before.PairAccess, policy) {
@@ -383,11 +405,18 @@ func setCrewTeamAgentShare(ctx context.Context, project, person, key string, on 
 		log.Printf("[CREW_TEAM] event=agent_access project=%s agent=%s viewer=%s what=share shared=true outcome=refused reason=own_space", project, stored, logUsernameForUserID(person))
 		return errOnlineSpaceRule{space: onlineSpaceMine}
 	}
-	was := t.withProjectRecord(t.Agents[stored]).Shared
-	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Shared = on }); err != nil {
+	before := t.withProjectRecord(t.Agents[stored])
+	was := before.Shared
+	wasAskPeople := len(before.AskPeople) > 0
+	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) {
+		a.Shared = on
+		// Explicit Share on supersedes any ask-only allowlist; Share off revokes all ask-only access (#8781).
+		a.AskPeople = nil
+		a.AccessEdited = true
+	}); err != nil {
 		return err
 	}
-	if was != on {
+	if was != on || wasAskPeople {
 		defer noteCrewTeamAgentChanged(project, person, stored)
 	}
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)

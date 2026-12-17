@@ -43,8 +43,8 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 		if a, ok := t.Agents[row.ID]; ok {
 			savedPurpose := strings.TrimSpace(a.Purpose) != ""
 			saved = fmt.Sprintf("saved_audience=%s saved_shared=%t saved_purpose_set=%t", a.audience(), a.Shared, savedPurpose)
-			// in_team on a row means "not Private": paired with someone or the Team can ask it.
-			if (a.audience() != crewTeamAudienceOnlyMe || a.Shared) != row.InTeam {
+			// in_team on a row means "not Private": paired with someone, whole-Team Share, or ask-only allowlist.
+			if (a.audience() != crewTeamAudienceOnlyMe || a.Shared || len(a.AskPeople) > 0) != row.InTeam {
 				mismatch = append(mismatch, "in_team")
 			}
 			if a.Shared != row.Shared {

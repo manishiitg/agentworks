@@ -49,7 +49,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		agents := map[string]string{}
 		origins := map[string]string{}
 		mine := []string{}
-		for k, a := range projectTeamAgents(ctx, project) {
+		for k, a := range projectTeamAgentsFor(ctx, project, claims.UserID) {
 			agents[crewAgentKeyTab(k)] = a.Title
 			if a.ContinuedFromMac {
 				origins[crewAgentKeyTab(k)] = crewPersonShortName(a.StorageUser)

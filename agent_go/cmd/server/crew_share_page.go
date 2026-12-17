@@ -356,7 +356,7 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 // One plain description of the existing server choices; never an admission rule.
 func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	paired := a.Audience == apicontract.TeamAudienceWholeTeam || a.Audience == apicontract.TeamAudienceChosen
-	if !teamOn || !paired && !a.Shared {
+	if !teamOn || !paired && !a.Shared && !a.InTeam {
 		return "Only you and your agents can reach " + a.Name + "."
 	}
 	line := ""
@@ -369,6 +369,8 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	}
 	if a.Shared {
 		line += "Everyone in your team and their agents can ask it questions without seeing the chat. "
+	} else if !paired && a.InTeam {
+		line += "The people you chose and their agents can ask it questions without seeing the chat. "
 	}
 	// No default limits (owner, 22 Nov): it helps them as it helps you; the owner's written rule is the only layer.
 	if strings.TrimSpace(a.WhenOthersAsk) != "" {

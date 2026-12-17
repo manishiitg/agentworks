@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -186,6 +187,27 @@ func (api *StreamingAPI) resolveBridgeMessageAgent(ctx context.Context, claims *
 					return crewSeatTarget(claims.UserID, agent), nil
 				}
 				return triggerTarget{NamedAgentID: agent.ID, Hosted: agent.Hosted, Kind: triggerCallerUser, Label: agentLabel(agent)}, nil
+			}
+		}
+		if profile == crewProfileID && crewLivesOnServer(id) && onlineProjectSpace(id) == onlineSpaceTeam && slices.Contains(projectAgentAudience(id), claims.UserID) {
+			if t, ok := readCrewServerTeamCached(id); ok {
+				for _, reg := range t.Agents {
+					if reg.ID == "" || reg.OwnerID == claims.UserID || reg.ChatKey == "" || reg.Kind == "terminal" || hiddenFromTabStrip(reg.ChatKey) || crewFunctionTabKey(reg.ChatKey) {
+						continue
+					}
+					if bridgeChatAddress(reg.OwnerID, profile, id, reg.ChatKey) != address {
+						continue
+					}
+					binding := hostedBridgeBinding{Profile: profile, Project: id, Chat: reg.ChatKey}
+					if !crewSeatReaches(ctx, claims.UserID, namedMessageAgent{UserID: reg.OwnerID, Hosted: &binding}) {
+						continue
+					}
+					agent, err := api.registerHostedBridgeChat(ctx, reg.OwnerID, binding)
+					if err != nil {
+						return triggerTarget{}, err
+					}
+					return crewSeatTarget(claims.UserID, agent), nil
+				}
 			}
 		}
 	}

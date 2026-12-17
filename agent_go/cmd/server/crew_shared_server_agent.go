@@ -48,9 +48,10 @@ type projectAgentBinding struct {
 	Title            string
 }
 
-// projectTeamAgents are a Team project's Team agents by chat key, each on its maker's current chat in this
-// project. A chat key held by two makers is left out rather than guessed.
-func projectTeamAgents(ctx context.Context, project string) map[string]projectAgentBinding {
+// projectTeamAgentsFor are a Team project's paired agents readable by viewer (Whole Team Pair or Chosen Pair
+// including viewer, plus viewer's own paired agents), each on its maker's current chat in this project.
+// Private and ask-only agents are never listed. A chat key held by two makers is left out rather than guessed.
+func projectTeamAgentsFor(ctx context.Context, project, viewer string) map[string]projectAgentBinding {
 	rows := map[string]projectAgentBinding{}
 	if onlineProjectSpace(project) != onlineSpaceTeam {
 		return rows
@@ -64,7 +65,7 @@ func projectTeamAgents(ctx context.Context, project string) map[string]projectAg
 		if !strings.HasPrefix(a.ChatKey, project+codeChatSideMarker) {
 			continue
 		}
-		if onlineAgentInTeam(project, a.OwnerID, a.ChatKey, a.pairedWithWholeTeam(), true) {
+		if a.pairedWithAnyone() {
 			seen[a.ChatKey]++
 		}
 	}
@@ -73,22 +74,23 @@ func projectTeamAgents(ctx context.Context, project string) map[string]projectAg
 			logOnChange("shared_agent_skip|"+project+"|"+key, "[CREW_SHARED_AGENT] event=skipped project=%q chat=%q reason=same_chat_two_makers", project, key)
 			continue
 		}
-		if a, ok := projectTeamAgentFor(ctx, t, project, key); ok {
+		if a, reg, ok := projectPairedAgentFor(ctx, t, project, key); ok && (viewer == "" || viewer == reg.OwnerID || reg.canRead(viewer)) {
 			rows[key] = a
 		}
 	}
 	return rows
 }
 
-// projectTeamAgentFor resolves one chat key of t to its Team agent's live conversation.
-func projectTeamAgentFor(ctx context.Context, t crewTeam, project, key string) (projectAgentBinding, bool) {
+// projectPairedAgentFor resolves one chat key of t to its paired online agent's live conversation
+// (Whole Team Pair or Chosen Pair, never Private or ask-only).
+func projectPairedAgentFor(ctx context.Context, t crewTeam, project, key string) (projectAgentBinding, crewTeamRegisteredAgent, bool) {
 	if onlineProjectSpace(project) != onlineSpaceTeam {
-		return projectAgentBinding{}, false
+		return projectAgentBinding{}, crewTeamRegisteredAgent{}, false
 	}
 	var reg crewTeamRegisteredAgent
 	found := 0
 	for _, a := range t.Agents {
-		if a.ChatKey == key && a.pairedWithWholeTeam() {
+		if a.ChatKey == key && a.pairedWithAnyone() {
 			reg = a
 			found++
 		}
@@ -96,7 +98,7 @@ func projectTeamAgentFor(ctx context.Context, t crewTeam, project, key string) (
 	reason := ""
 	switch {
 	case found == 0:
-		return projectAgentBinding{}, false
+		return projectAgentBinding{}, crewTeamRegisteredAgent{}, false
 	case found > 1:
 		reason = "same_chat_two_makers"
 	case reg.Kind == "terminal":
@@ -106,17 +108,17 @@ func projectTeamAgentFor(ctx context.Context, t crewTeam, project, key string) (
 	}
 	if reason != "" {
 		logOnChange("shared_agent_skip|"+project+"|"+key, "[CREW_SHARED_AGENT] event=skipped project=%q chat=%q maker=%s reason=%s", project, key, logUsernameForUserID(reg.OwnerID), reason)
-		return projectAgentBinding{}, false
+		return projectAgentBinding{}, crewTeamRegisteredAgent{}, false
 	}
 	rec, identity, ok, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, reg.OwnerID, crewProfileID, key)
 	if err != nil || !ok || rec.SessionID == "" || canonicalCrewWorkspaceRoot(rec.WorkspacePath) != canonicalCrewWorkspaceRoot(crewProjectRootByID(project)) {
 		logOnChange("shared_agent_skip|"+project+"|"+key, "[CREW_SHARED_AGENT] event=skipped project=%q chat=%q maker=%s reason=no_chat", project, key, logUsernameForUserID(reg.OwnerID))
-		return projectAgentBinding{}, false
+		return projectAgentBinding{}, crewTeamRegisteredAgent{}, false
 	}
-	return projectAgentBinding{ContinuedFromMac: identity.ContinuedFromMac, StorageUser: reg.OwnerID, Session: rec.SessionID, Title: firstNonEmptyTrimmed(identity.Name, rec.Title, reg.Name, "Agent")}, true
+	return projectAgentBinding{ContinuedFromMac: identity.ContinuedFromMac, StorageUser: reg.OwnerID, Session: rec.SessionID, Title: firstNonEmptyTrimmed(identity.Name, rec.Title, reg.Name, "Agent")}, reg, true
 }
 
-// projectAgentSession says whether a turn's chat is a Team agent of an online project: it then runs on the
+// projectAgentSession says whether a turn's chat is a paired Team agent of an online project: it then runs on the
 // project's company AI account, with no personal Slack, Google or Vault keys, whoever typed (its maker included).
 func projectAgentSession(key, session string) bool {
 	if IsLocalMode() || session == "" || !strings.Contains(key, codeChatSideMarker) {
@@ -130,12 +132,12 @@ func projectAgentSession(key, session string) bool {
 	if !ok {
 		return false
 	}
-	a, ok := projectTeamAgentFor(context.Background(), t, project, key)
+	a, _, ok := projectPairedAgentFor(context.Background(), t, project, key)
 	return ok && a.Session == session
 }
 
 // projectAgentCanType: sender may type into maker's Team agent chat on key now (#8602). The chat must still be the
-// current Team agent bound to session and stored under maker, and sender must have Can type on it in the Team record
+// current paired agent bound to session and stored under maker, and sender must have Can type on it in the Team record
 // (Pairing access, rechecked on every send and queued turn). Project seats, View only and asks never count as typing.
 // reason is "maker", "can_type", or why not.
 func projectAgentCanType(ctx context.Context, project, key, session, maker, sender string) (bool, string) {
@@ -143,15 +145,14 @@ func projectAgentCanType(ctx context.Context, project, key, session, maker, send
 	if !ok {
 		return false, "no_team"
 	}
-	b, ok := projectTeamAgentFor(ctx, t, project, key)
+	b, reg, ok := projectPairedAgentFor(ctx, t, project, key)
 	if !ok || b.Session == "" || b.Session != session || b.StorageUser != maker {
 		return false, "binding_changed"
 	}
 	if sender == maker {
 		return true, "maker"
 	}
-	reg, ok := t.registeredAgent(maker, key)
-	if !ok || reg.ID == "" {
+	if reg.ID == "" {
 		return false, "not_registered"
 	}
 	return projectAgentTypeAccess(t, project, reg.ID, sender)
@@ -187,7 +188,7 @@ func projectAgentTypeRefusal(reason string) (int, string, string) {
 	return 403, "not_shared", "This chat isn't open for you to type in. Ask its owner to let you type."
 }
 
-// projectAgentForViewer is the Team agent on key, for someone in the project.
+// projectAgentForViewer is the paired agent on key, for someone in the project who may read it.
 func projectAgentForViewer(ctx context.Context, project, person, key string) (projectAgentBinding, bool) {
 	if !slices.Contains(projectAgentAudience(project), person) {
 		return projectAgentBinding{}, false
@@ -196,7 +197,11 @@ func projectAgentForViewer(ctx context.Context, project, person, key string) (pr
 	if !ok {
 		return projectAgentBinding{}, false
 	}
-	return projectTeamAgentFor(ctx, t, project, key)
+	b, reg, ok := projectPairedAgentFor(ctx, t, project, key)
+	if !ok || (person != reg.OwnerID && !reg.canRead(person)) {
+		return projectAgentBinding{}, false
+	}
+	return b, true
 }
 
 var migrateProjectAgentsOnce sync.Once
