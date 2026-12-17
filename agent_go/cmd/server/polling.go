@@ -572,11 +572,14 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 	currentUserID := GetUserIDFromContext(ctx)
 
 	// getAllActiveSessions returns running + recently completed sessions from in-memory map
+	timing := stepTimingFrom(ctx)
 	allActiveSessions := api.getAllActiveSessions()
+	timing.mark("memory")
 	var retainedTmux map[string]bool
 	if api.terminalStore != nil {
 		retainedTmux = api.terminalStore.RetainedCodingTmuxSessions()
 	}
+	timing.mark("tmux")
 
 	// Filter sessions by user ID for isolation. Deduplicate findCrewExecutable
 	// per distinct workspace path within this request so dozens of sessions in
@@ -595,6 +598,8 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 			seenSessionIDs[session.SessionID] = struct{}{}
 		}
 	}
+
+	timing.mark("live")
 
 	// The active-session response is the complete frontend runtime index. A
 	// tracked workflow can outlive its chat row after restart, so synthesize the
@@ -626,6 +631,8 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		seenSessionIDs[workflow.SessionID] = struct{}{}
 	}
 
+	timing.mark("workflows")
+
 	// Include idle chats with a pending Next steps card or active worker-forward countdown so
 	// left-menu Pick badges and countdowns survive a Mac app / server restart immediately without
 	// scanning SQLite or waiting for each chat to be opened.
@@ -651,6 +658,8 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(synthetic, retainedTmux, crewExecByWorkspace))
 		seenSessionIDs[pending.SessionID] = struct{}{}
 	}
+
+	timing.mark("next_cards")
 
 	// Synthesize live running/waiting and recently finished relayed Mac turns belonging strictly to currentUserID so
 	// phone/web Active, Needs-you, and Recently finished views reflect cross-project Mac work immediately (#4936, #4973).
@@ -738,6 +747,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 			seenSessionIDs[sessionID] = struct{}{}
 		}
 	}
+	timing.mark("relays")
 	for _, info := range api.rcActiveSessionInfos(currentUserID) {
 		if info == nil {
 			continue
@@ -748,6 +758,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(info, retainedTmux, crewExecByWorkspace))
 		seenSessionIDs[info.SessionID] = struct{}{}
 	}
+	timing.mark("remote_chats")
 
 	return activeSessions
 }
