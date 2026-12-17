@@ -45,6 +45,9 @@ type teamOnboardingItem struct {
 	UpdatedByName string   `json:"updated_by_name,omitempty"`
 	UpdatedAt     string   `json:"updated_at,omitempty"`
 	Source        string   `json:"source,omitempty"`
+	Provenance    string   `json:"provenance,omitempty"` // org | team | org_team
+	AutoAvailable bool     `json:"auto_available,omitempty"`
+	ConnectScreen string   `json:"connect_screen,omitempty"`
 	HasScripts    bool     `json:"has_scripts,omitempty"`
 
 	// Direct-sync command payload
@@ -77,11 +80,12 @@ type teamOnboardingPerson struct {
 }
 
 type teamOnboardingBundleResponse struct {
-	Enabled  bool                   `json:"enabled"`
-	Project  string                 `json:"project"`
-	Revision int                    `json:"revision"`
-	Items    []teamOnboardingItem   `json:"items"`
-	People   []teamOnboardingPerson `json:"people,omitempty"`
+	Enabled     bool                   `json:"enabled"`
+	Project     string                 `json:"project"`
+	ProjectUser bool                   `json:"project_user,omitempty"`
+	Revision    int                    `json:"revision"`
+	Items       []teamOnboardingItem   `json:"items"`
+	People      []teamOnboardingPerson `json:"people,omitempty"`
 }
 
 var teamOnboardingBundleMu sync.Mutex
@@ -221,10 +225,24 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 	if !unifiedTeamOnboardingEnabled() {
 		return teamOnboardingBundleResponse{Enabled: false, Project: project, Items: []teamOnboardingItem{}}, nil
 	}
+	// Project Users (setup=false on online projects) receive only the Team welcome & useful agents, never builder setup (#8766).
+	if crewOnboardingProjectUser(project, person) {
+		logOnChangeEvery("team_onboarding_bundle|"+project+"|"+person, 0, "[TEAM_ONBOARDING] event=bundle_gated project=%s person=%s reason=setup_false", project, person)
+		return teamOnboardingBundleResponse{Enabled: true, Project: project, ProjectUser: true, Items: []teamOnboardingItem{}}, nil
+	}
 	people, names := teamOnboardingPeopleList(team, person)
 	bundle, err := readTeamOnboardingBundle(project)
 	if err != nil {
 		return teamOnboardingBundleResponse{}, err
+	}
+
+	userTeams := personCompanyTeamIDs(person)
+	projTeams := projectCompanyTeamIDs(project)
+	teamLookupIDs := []string{project}
+	for tid := range projTeams {
+		if userTeams[tid] {
+			teamLookupIDs = append(teamLookupIDs, tid)
+		}
 	}
 
 	byID := map[string]teamOnboardingItem{}
@@ -235,13 +253,41 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 		}
 		byID[it.ID] = it
 	}
+	mergeProvenance := func(a, b string) string {
+		if a == "" {
+			return b
+		}
+		if b == "" || a == b {
+			return a
+		}
+		return "org_team"
+	}
 
-	// 1. Auto-merge Team-shared plugins & standalone skills from Company Skills so existing Teams get unified onboarding with zero migration.
+	// 1. Auto-merge & deduplicate Organization-wide and Team-shared plugins & standalone skills (#8688, #8766).
 	if store, err := companySkillsStore(); err == nil {
-		if shared, err := store.ListFor(companyskills.Actor{UserID: person, TeamIDs: []string{project}}, ""); err == nil {
+		if shared, err := store.ListFor(companyskills.Actor{UserID: person, TeamIDs: teamLookupIDs}, ""); err == nil {
 			for _, sk := range shared {
-				if !slices.Contains(sk.AllowedTeams, project) || sk.Slug == "" || sk.Version == "" {
+				if sk.Slug == "" || sk.Version == "" {
 					continue
+				}
+				inTeam := slices.Contains(sk.AllowedTeams, project)
+				if !inTeam {
+					for _, tid := range sk.AllowedTeams {
+						if projTeams[tid] && userTeams[tid] {
+							inTeam = true
+							break
+						}
+					}
+				}
+				inOrg := sk.Access == companyskills.AccessCompany || slices.Contains(sk.AllowedUsers, person)
+				if !inTeam && !inOrg {
+					continue
+				}
+				prov := "org"
+				if inTeam && inOrg {
+					prov = "org_team"
+				} else if inTeam {
+					prov = "team"
 				}
 				kind := "skill"
 				source := "company:" + sk.Slug
@@ -267,13 +313,53 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 					UpdatedByName: firstNonEmptyTrimmed(sk.UpdatedByName, sk.PublishedByName),
 					UpdatedAt:     sk.UpdatedAt,
 					Source:        source,
+					Provenance:    prov,
 					HasScripts:    sk.HasScripts,
 				})
 			}
 		}
 	}
 
-	// 2. Auto-merge Team Vault secrets and Team-shared MCP apps (names only, never values).
+	// 2. Auto-merge Organization & Team Vault secrets (#8697 + legacy readTeamWay) as automatic-availability items (names only, never values).
+	if companyKeysOn() && companyKeyReader(person) {
+		keyNames := []string{}
+		for _, s := range getGlobalSecrets() {
+			if !isCompanyKeyName(s.Name) || strings.TrimSpace(s.Value) == "" {
+				continue
+			}
+			p := companyKeyPolicyFor(s.Name)
+			if !companyKeyPolicyAllowsPerson(p, person, userTeams) {
+				continue
+			}
+			keyNames = append(keyNames, s.Name)
+		}
+		sort.Strings(keyNames)
+		for _, name := range keyNames {
+			p := companyKeyPolicyFor(name)
+			prov := "org"
+			if p.Access == companyKeyAccessScoped {
+				for _, tid := range p.AllowedTeams {
+					if userTeams[tid] {
+						prov = "team"
+						break
+					}
+				}
+			}
+			addItem(teamOnboardingItem{
+				ID:            "secret:" + name,
+				Kind:          "secret",
+				Name:          name,
+				Description:   "Available automatically in Organization Vault (value hidden)",
+				Version:       "Vault",
+				Digest:        fmt.Sprintf("vault:key:%s:%d", name, p.Revision),
+				Audience:      "everyone",
+				Provenance:    prov,
+				AutoAvailable: true,
+				UpdatedBy:     p.UpdatedBy,
+				UpdatedAt:     p.UpdatedAt,
+			})
+		}
+	}
 	if rec, err := readTeamWay(project); err == nil {
 		secretNames := []string{}
 		for key := range rec.AddedBy {
@@ -284,14 +370,21 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 		sort.Strings(secretNames)
 		for _, name := range secretNames {
 			adder := rec.AddedBy["secret:"+name]
+			if existing, ok := byID["secret:"+name]; ok {
+				existing.Provenance = mergeProvenance(existing.Provenance, "team")
+				byID["secret:"+name] = existing
+				continue
+			}
 			addItem(teamOnboardingItem{
 				ID:            "secret:" + name,
 				Kind:          "secret",
 				Name:          name,
-				Description:   "Shared in Team Vault · Ready automatically (value hidden)",
+				Description:   "Shared in Team Vault · Available automatically (value hidden)",
 				Version:       "Vault",
 				Digest:        "vault:secret:" + name,
 				Audience:      "everyone",
+				Provenance:    "team",
+				AutoAvailable: true,
 				UpdatedBy:     adder,
 				UpdatedByName: teamWayAdder(adder),
 			})
@@ -309,17 +402,65 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 				ID:            "app:" + appID,
 				Kind:          "app",
 				Name:          appID,
-				Description:   "Shared in Team Vault · Ready automatically",
+				Description:   "Shared in Team Vault · Available automatically",
 				Version:       "Vault",
 				Digest:        "vault:app:" + appID,
 				Audience:      "everyone",
+				Provenance:    "team",
+				AutoAvailable: true,
 				UpdatedBy:     adder,
 				UpdatedByName: teamWayAdder(adder),
 			})
 		}
 	}
 
-	// 3. Overlay explicitly published bundle items (commands, schedules, MCPs, steps, and any plugin/skill audience overrides).
+	// 3. Auto-merge Organization & Team Vault MCPs (#8758) from local policy store as automatic-availability items.
+	if mcpState := readCompanyMCPAccessState(); len(mcpState.Connectors) > 0 {
+		connectorIDs := make([]string, 0, len(mcpState.Connectors))
+		for cid := range mcpState.Connectors {
+			connectorIDs = append(connectorIDs, cid)
+		}
+		sort.Strings(connectorIDs)
+		for _, cid := range connectorIDs {
+			p := mcpState.Connectors[cid]
+			allowed := p.Access != companyMCPAccessScoped
+			prov := "org"
+			if !allowed {
+				if slices.Contains(p.AllowedUsers, person) {
+					allowed = true
+				}
+				for _, tid := range p.AllowedTeams {
+					if userTeams[tid] {
+						allowed = true
+						prov = "team"
+						break
+					}
+				}
+			}
+			if !allowed {
+				continue
+			}
+			desc := "Connected automatically via Organization Vault"
+			if p.ReadOnly {
+				desc = "Connected automatically via Organization Vault (Read-only)"
+			}
+			addItem(teamOnboardingItem{
+				ID:            "vault_mcp:" + cid,
+				Kind:          "vault_mcp",
+				Name:          cid,
+				Description:   desc,
+				Version:       "Vault",
+				Digest:        "vault:mcp:" + cid,
+				Audience:      "everyone",
+				Provenance:    prov,
+				AutoAvailable: true,
+				UpdatedBy:     p.UpdatedBy,
+				UpdatedAt:     p.UpdatedAt,
+			})
+		}
+	}
+
+	// 4. Overlay explicitly published bundle items (commands, schedules, MCPs, steps, and any plugin/skill audience overrides).
 	for _, it := range bundle.Items {
 		if existing, ok := byID[it.ID]; ok && (it.Kind == "plugin" || it.Kind == "skill") {
 			// Keep live catalog digest/version/scripts while honoring explicit audience/assignees overrides.
@@ -330,10 +471,64 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 			if it.Description != "" {
 				existing.Description = it.Description
 			}
+			existing.Provenance = mergeProvenance(existing.Provenance, "team")
 			byID[it.ID] = existing
 			continue
 		}
+		if it.Provenance == "" {
+			it.Provenance = "team"
+		}
 		addItem(it)
+	}
+
+	// 5. Merge pending Team onboarding checklist setups (#8766: consolidates TeamOnboardingReminder with person+project+revision identity).
+	if store, err := readCrewChecklists(project); err == nil && len(store.Setups) > 0 {
+		setupIDs := make([]string, 0, len(store.Setups))
+		for id := range store.Setups {
+			setupIDs = append(setupIDs, id)
+		}
+		sort.Strings(setupIDs)
+		for _, sid := range setupIDs {
+			s := store.Setups[sid]
+			if len(s.Assignees) > 0 && !slices.Contains(s.Assignees, person) {
+				continue
+			}
+			prog := s.Progress[person]
+			if prog.Skipped {
+				continue
+			}
+			done := len(s.Items) > 0 && prog.SetupRevision == s.Revision && prog.InstructionRevision == s.Instruction.Revision
+			if done {
+				for _, item := range s.Items {
+					if !prog.Done[item.ID] {
+						done = false
+						break
+					}
+				}
+			}
+			if done {
+				continue
+			}
+			checklistLabels := make([]string, 0, len(s.Items))
+			for _, item := range s.Items {
+				if strings.TrimSpace(item.Label) != "" {
+					checklistLabels = append(checklistLabels, item.Label)
+				}
+			}
+			addItem(teamOnboardingItem{
+				ID:           "checklist:" + s.ID,
+				Kind:         "step",
+				Name:         firstNonEmptyTrimmed(s.Title, s.ID),
+				Description:  "Team onboarding checklist step",
+				Version:      fmt.Sprintf("r%d", s.Revision),
+				Digest:       fmt.Sprintf("checklist:%s:%d:%d", s.ID, s.Revision, s.Instruction.Revision),
+				Audience:     "everyone",
+				Provenance:   "team",
+				Instructions: s.Instruction.Path,
+				Checklist:    checklistLabels,
+				UpdatedBy:    firstNonEmptyTrimmed(s.UpdatedBy, s.SharedBy),
+			})
+		}
 	}
 
 	// Finalize audience labels and filter to items visible to caller (specific-audience items only visible to assignees or their publisher).
@@ -386,6 +581,10 @@ func (api *StreamingAPI) crewTeamOnboardingBundlePublish(ctx context.Context, te
 	if !team.On || !team.member(actor) {
 		log.Printf("[TEAM_ONBOARDING] event=publish_refused project=%s actor=%s reason=not_team_member", project, actor)
 		return nil, errors.New("Join this Team to publish onboarding items")
+	}
+	if crewOnboardingProjectUser(project, actor) {
+		log.Printf("[TEAM_ONBOARDING] event=publish_refused project=%s actor=%s reason=setup_false", project, actor)
+		return nil, errors.New("Only Builders can publish Team Onboarding items")
 	}
 	if !unifiedTeamOnboardingEnabled() {
 		log.Printf("[TEAM_ONBOARDING] event=publish_refused project=%s actor=%s reason=flag_disabled", project, actor)

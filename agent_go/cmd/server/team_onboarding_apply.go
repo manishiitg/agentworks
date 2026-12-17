@@ -42,12 +42,13 @@ type teamOnboardingLocalEntry struct {
 }
 
 type teamOnboardingLocalLedger struct {
-	Entries map[string]teamOnboardingLocalEntry `json:"entries"`
+	Entries            map[string]teamOnboardingLocalEntry `json:"entries"`
+	DismissedBannerKey string                              `json:"dismissed_banner_key,omitempty"`
 }
 
 type teamOnboardingResolvedItem struct {
 	teamOnboardingItem
-	Mode          string `json:"mode"`  // direct | vault | chat
+	Mode          string `json:"mode"`  // direct | vault | connect | chat
 	State         string `json:"state"` // new | update | conflict | removed | skipped | done | available
 	PrevVersion   string `json:"prev_version,omitempty"`
 	LocalSchedule string `json:"local_schedule_id,omitempty"`
@@ -61,21 +62,25 @@ type teamOnboardingStateRequest struct {
 type teamOnboardingApplyRequest struct {
 	Workspace string `json:"workspace_path"`
 	Project   string `json:"project,omitempty"`
-	Op        string `json:"op"` // apply_all | apply_item | skip | unskip | keep_mine | take_team | remove_local | keep_local
+	Op        string `json:"op"` // apply_all | apply_item | skip | unskip | keep_mine | take_team | remove_local | keep_local | dismiss_banner
 	ItemID    string `json:"item_id,omitempty"`
 	Timezone  string `json:"timezone,omitempty"`
 }
 
 type teamOnboardingStateResponse struct {
-	Enabled         bool                         `json:"enabled"`
-	Project         string                       `json:"project"`
-	Revision        int                          `json:"revision"`
-	Items           []teamOnboardingResolvedItem `json:"items"`
-	People          []teamOnboardingPerson       `json:"people,omitempty"`
-	PendingCount    int                          `json:"pending_count"`
-	ActionableCount int                          `json:"actionable_count"`
-	ConflictCount   int                          `json:"conflict_count"`
-	RemovedCount    int                          `json:"removed_count"`
+	Enabled            bool                         `json:"enabled"`
+	SetupAllowed       bool                         `json:"setup_allowed"`
+	Project            string                       `json:"project"`
+	Revision           int                          `json:"revision"`
+	Items              []teamOnboardingResolvedItem `json:"items"`
+	People             []teamOnboardingPerson       `json:"people,omitempty"`
+	PendingCount       int                          `json:"pending_count"`
+	ActionableCount    int                          `json:"actionable_count"`
+	AutoAvailableCount int                          `json:"auto_available_count"`
+	ConflictCount      int                          `json:"conflict_count"`
+	RemovedCount       int                          `json:"removed_count"`
+	BannerDismissed    bool                         `json:"banner_dismissed"`
+	BannerRevision     string                       `json:"banner_revision,omitempty"`
 }
 
 var teamOnboardingLocalMu sync.Mutex
@@ -133,9 +138,14 @@ func hashText(parts ...string) string {
 }
 
 func onboardingItemMode(it teamOnboardingItem) string {
-	switch it.Kind {
-	case "secret", "app":
+	if it.AutoAvailable {
 		return "vault"
+	}
+	switch it.Kind {
+	case "secret", "app", "vault_mcp":
+		return "vault"
+	case "connect_app":
+		return "connect"
 	case "mcp", "step":
 		return "chat"
 	case "plugin":
@@ -182,7 +192,11 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		return teamOnboardingStateResponse{}, teamOnboardingLocalLedger{}, err
 	}
 	if !bundle.Enabled {
-		return teamOnboardingStateResponse{Enabled: false, Project: teamProject, Items: []teamOnboardingResolvedItem{}}, teamOnboardingLocalLedger{Entries: map[string]teamOnboardingLocalEntry{}}, nil
+		return teamOnboardingStateResponse{Enabled: false, SetupAllowed: false, Project: teamProject, Items: []teamOnboardingResolvedItem{}}, teamOnboardingLocalLedger{Entries: map[string]teamOnboardingLocalEntry{}}, nil
+	}
+	if bundle.ProjectUser {
+		logOnChangeEvery("team_onboarding_state|"+bundle.Project+"|"+claims.UserID, 0, "[TEAM_ONBOARDING] event=banner_suppressed project=%s person=%s reason=setup_false", bundle.Project, claims.UserID)
+		return teamOnboardingStateResponse{Enabled: true, SetupAllowed: false, Project: bundle.Project, Revision: bundle.Revision, Items: []teamOnboardingResolvedItem{}}, teamOnboardingLocalLedger{Entries: map[string]teamOnboardingLocalEntry{}}, nil
 	}
 	ledger, err := readTeamOnboardingLedger(claims.UserID, workspace)
 	if err != nil {
@@ -395,26 +409,81 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		})
 	}
 
-	out := teamOnboardingStateResponse{
-		Enabled:  true,
-		Project:  bundle.Project,
-		Revision: bundle.Revision,
-		Items:    resolved,
-		People:   bundle.People,
+	// Merge actionable Organization OAuth / Connect apps (replaces CompanyAppsChatNotice in the unified banner, #8766).
+	if !IsLocalMode() && workspace != "" {
+		if appsView, _, err := api.personCompanyApps(ctx, claims.UserID, workspace); err == nil && !appsView.PanelHidden {
+			for _, app := range appsView.Apps {
+				if !app.NeedsYou || app.Hidden {
+					continue
+				}
+				if app.State != "connect" && app.State != "sign_in_again" && app.State != "use_here" {
+					continue
+				}
+				id := "org_app:" + app.Name
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+				entry := ledger.Entries[id]
+				ri := teamOnboardingResolvedItem{
+					teamOnboardingItem: teamOnboardingItem{
+						ID:            id,
+						Kind:          "connect_app",
+						Name:          app.Name,
+						Description:   "Organization app · Sign in with your own account",
+						Version:       app.State,
+						Digest:        "org_app:" + app.Name + ":" + app.State,
+						Audience:      "everyone",
+						AudienceLabel: "Everyone",
+						Provenance:    "org",
+						ConnectScreen: app.Opens,
+						ForMe:         true,
+					},
+					Mode:  "connect",
+					State: "new",
+				}
+				if entry.Skipped {
+					ri.State = "skipped"
+				}
+				resolved = append(resolved, ri)
+			}
+		}
 	}
+
+	out := teamOnboardingStateResponse{
+		Enabled:      true,
+		SetupAllowed: true,
+		Project:      bundle.Project,
+		Revision:     bundle.Revision,
+		Items:        resolved,
+		People:       bundle.People,
+	}
+	bannerParts := []string{out.Project}
 	for _, ri := range resolved {
 		switch ri.State {
+		case "available":
+			out.AutoAvailableCount++
 		case "new", "update":
 			out.PendingCount++
 			out.ActionableCount++
+			bannerParts = append(bannerParts, ri.ID+"="+ri.Digest+":"+ri.State)
 		case "conflict":
 			out.PendingCount++
 			out.ConflictCount++
+			bannerParts = append(bannerParts, ri.ID+"="+ri.Digest+":"+ri.State)
 		case "removed":
 			out.PendingCount++
 			out.RemovedCount++
+			bannerParts = append(bannerParts, ri.ID+"="+ri.Digest+":"+ri.State)
 		}
 	}
+	if len(bannerParts) > 1 {
+		out.BannerRevision = hashText(bannerParts...)
+		if ledger.DismissedBannerKey != "" && ledger.DismissedBannerKey == out.BannerRevision {
+			out.BannerDismissed = true
+		}
+	}
+	logOnChangeEvery("team_onboarding_state|"+out.Project+"|"+claims.UserID, 0, "[TEAM_ONBOARDING] event=state_computed project=%s person=%s setup_allowed=%t actionable=%d auto_available=%d conflicts=%d removed=%d banner_dismissed=%t revision=%d", out.Project, claims.UserID, out.SetupAllowed, out.ActionableCount, out.AutoAvailableCount, out.ConflictCount, out.RemovedCount, out.BannerDismissed, out.Revision)
 	return out, ledger, nil
 }
 
@@ -632,8 +701,8 @@ func (api *StreamingAPI) handleTeamOnboardingApply(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusBadGateway, "onboarding_unavailable", err.Error())
 		return
 	}
-	if !state.Enabled {
-		externalError(w, http.StatusBadRequest, "onboarding_disabled", "Unified Team Onboarding is not enabled for this Team")
+	if !state.Enabled || !state.SetupAllowed {
+		externalError(w, http.StatusBadRequest, "onboarding_disabled", "Unified Team Onboarding is not enabled for this workspace")
 		return
 	}
 
@@ -647,12 +716,22 @@ func (api *StreamingAPI) handleTeamOnboardingApply(w http.ResponseWriter, r *htt
 	var itemErrors []string
 
 	switch req.Op {
+	case "dismiss_banner":
+		if state.BannerRevision != "" {
+			ledger.DismissedBannerKey = state.BannerRevision
+			log.Printf("[TEAM_ONBOARDING] event=banner_dismissed project=%s person=%s revision=%s pending=%d", state.Project, claims.UserID, state.BannerRevision, state.PendingCount)
+		}
+
 	case "apply_all":
+		ledger.DismissedBannerKey = ""
 		for _, it := range state.Items {
 			switch it.State {
 			case "conflict":
 				skippedEdited++
 			case "new", "update":
+				if it.Mode == "connect" {
+					continue
+				}
 				if it.Mode == "direct" {
 					if err := api.applySingleDirectOnboardingItem(r.Context(), claims, req.Workspace, state.Project, req.Timezone, it, &ledger, false); err != nil {
 						itemErrors = append(itemErrors, fmt.Sprintf("%s: %v", it.Name, err))

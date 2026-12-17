@@ -1,15 +1,19 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/commands"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 func TestUnifiedTeamOnboardingBundlePublishAudienceAndHybridApply(t *testing.T) {
@@ -19,13 +23,24 @@ func TestUnifiedTeamOnboardingBundlePublishAudienceAndHybridApply(t *testing.T) 
 	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
 
 	f, _ := newExternalCrewCommandFixture(t)
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"Owner","products":["work"]},{"id":"sam","username":"Sam","products":["work"]},{"id":"priya","username":"Priya","products":["work"]}]}`)
-	shareCrewUsersForTest(t, externalCommandCrewRoot, "sam", "priya")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"Owner","products":["work"]},{"id":"sam","username":"Sam","products":["work"]},{"id":"priya","username":"Priya","products":["work"]},{"id":"viewer","username":"Viewer","products":["work"]}]}`)
+	activateTestAccounts(t, "sam", "priya", "viewer")
+	rec, ok := crewOwnerRecordAt(externalCommandCrewRoot)
+	if !ok {
+		t.Fatal("missing fixture owner record")
+	}
+	for _, builder := range []string{"sam", "priya"} {
+		if _, err := defaultProjectOwners().AddCoOwner(rec.Product, rec.Folder, builder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "viewer")
+	resetCrewOwnerCache()
 	team := crewTeam{
 		ProjectID: "team",
 		OwnerID:   "owner",
 		On:        true,
-		People:    []crewTeamPerson{{UserID: "sam"}, {UserID: "priya"}},
+		People:    []crewTeamPerson{{UserID: "sam"}, {UserID: "priya"}, {UserID: "viewer"}},
 		Folder:    crewTeamFolder{ID: "shared", Folders: []string{"team"}},
 	}
 	if err := writeCrewTeam(team); err != nil {
@@ -230,4 +245,143 @@ func TestRecordTeamPluginShareVersionBumpPushesTeamUpdate(t *testing.T) {
 	after := companyskills.SkillSummary{Slug: "kit", Version: "v_2", Access: companyskills.AccessUsers, AllowedTeams: []string{"team-v"}, PluginGuides: []string{"a"}}
 	// Should not panic and should execute the version-bump push path cleanly.
 	recordTeamPluginShare(before, after)
+}
+
+func TestUnifiedOrgLibraryDedupeAutoAvailableDismissAndTeamDefaultsSummary(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","email":"owner@example.com","role":"admin","products":["work"]},{"id":"member","email":"member@example.com","role":"member","products":["work"]}]}`)
+	resetCompanyKeysPolicyCacheForTest()
+	resetCompanyMCPAccessCacheForTest()
+
+	// Create a Company Team with member.
+	teamID := companyTeamIDPrefix + "eng"
+	ctPath, err := companyTeamsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(ctPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fsutil.WriteJSONAtomic(ctPath, companyTeamsFile{
+		SchemaVersion: 1,
+		Teams:         []companyTeam{{ID: teamID, Name: "Engineering", Members: []string{"owner", "member"}}},
+	}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a Crew Team for project-u and publish an Org-wide skill + a Team-scoped skill.
+	project := "project-u"
+	if err := writeCrewTeam(crewTeam{
+		ProjectID: project,
+		OwnerID:   "owner",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "member"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := companySkillsStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerActor := companyskills.Actor{UserID: "owner", IsAdmin: true}
+	if _, err := store.PublishWithOptions(ownerActor, "", []companyskills.SkillFileInput{{
+		Path:    "SKILL.md",
+		Content: "---\nname: org-guide\ndescription: Org wide\n---\nBody",
+	}}, companyskills.PublishOptions{Access: companyskills.AccessCompany}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PublishWithOptions(ownerActor, "", []companyskills.SkillFileInput{{
+		Path:    "SKILL.md",
+		Content: "---\nname: team-guide\ndescription: Team only\n---\nBody",
+	}}, companyskills.PublishOptions{Access: companyskills.AccessUsers, AllowedTeams: []string{project, teamID}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register one Org-wide MCP and one Team-scoped MCP in company-mcp-access.json (#8758).
+	if err := mutateCompanyMCPAccessState(func(st *companyMCPAccessState) error {
+		st.Connectors["github-mcp"] = companyMCPAccessPolicy{Access: companyMCPAccessOrg}
+		st.Connectors["analytics-db"] = companyMCPAccessPolicy{Access: companyMCPAccessScoped, AllowedTeams: []string{teamID}, ReadOnly: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &StreamingAPI{}
+	memberClaims := &UserClaims{UserID: "member"}
+	ctx := context.WithValue(context.Background(), UserContextKey, memberClaims)
+
+	// Verify bundle merges Org + Team skills (with provenance) and Vault MCPs as auto_available.
+	state, ledger, err := api.resolveTeamOnboardingState(ctx, memberClaims, "Crew/member-u", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.Enabled || !state.SetupAllowed {
+		t.Fatalf("expected enabled & setup_allowed, got enabled=%t setup_allowed=%t", state.Enabled, state.SetupAllowed)
+	}
+	byID := map[string]teamOnboardingResolvedItem{}
+	for _, it := range state.Items {
+		byID[it.ID] = it
+	}
+	if it, ok := byID["skill:org-guide"]; !ok || it.Provenance != "org" || it.State != "new" {
+		t.Fatalf("org-guide item mismatch: ok=%t %+v", ok, it)
+	}
+	if it, ok := byID["skill:team-guide"]; !ok || it.Provenance != "team" || it.State != "new" {
+		t.Fatalf("team-guide item mismatch: ok=%t %+v", ok, it)
+	}
+	if it, ok := byID["vault_mcp:github-mcp"]; !ok || !it.AutoAvailable || it.State != "available" || it.Provenance != "org" {
+		t.Fatalf("github-mcp item mismatch: ok=%t %+v", ok, it)
+	}
+	if it, ok := byID["vault_mcp:analytics-db"]; !ok || !it.AutoAvailable || it.State != "available" || it.Provenance != "team" {
+		t.Fatalf("analytics-db item mismatch: ok=%t %+v", ok, it)
+	}
+	if state.AutoAvailableCount < 2 {
+		t.Fatalf("expected >= 2 auto_available items, got %d", state.AutoAvailableCount)
+	}
+	if state.PendingCount != 2 || state.BannerRevision == "" || state.BannerDismissed {
+		t.Fatalf("unexpected pending/banner state: pending=%d rev=%q dismissed=%t", state.PendingCount, state.BannerRevision, state.BannerDismissed)
+	}
+
+	// Dismiss banner for current revision -> BannerDismissed becomes true.
+	ledger.DismissedBannerKey = state.BannerRevision
+	if err := writeTeamOnboardingLedger("member", "Crew/member-u", ledger); err != nil {
+		t.Fatal(err)
+	}
+	dismissedState, _, err := api.resolveTeamOnboardingState(ctx, memberClaims, "Crew/member-u", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dismissedState.BannerDismissed {
+		t.Fatalf("expected BannerDismissed=true for unchanged revision")
+	}
+
+	// Publish a new command -> BannerRevision changes -> BannerDismissed resets to false.
+	if _, err := api.crewTeamOnboardingBundlePublish(ctx, crewTeam{ProjectID: project, OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}}, "owner", map[string]any{
+		"bundle_items": []any{map[string]any{
+			"id": "cmd:ship", "kind": "command", "name": "ship", "command_name": "ship", "command_content": "Ship it",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reopenedState, _, err := api.resolveTeamOnboardingState(ctx, memberClaims, "Crew/member-u", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopenedState.BannerDismissed || reopenedState.BannerRevision == state.BannerRevision {
+		t.Fatalf("expected banner to reopen on new revision: dismissed=%t rev=%q old=%q", reopenedState.BannerDismissed, reopenedState.BannerRevision, state.BannerRevision)
+	}
+
+	// Company Team ID defaults summary returns accurate read-only counts + deep-links.
+	summary := api.buildCompanyTeamDefaultsSummary(teamID, "member")
+	if summary.TeamID != teamID || summary.SkillsCount != 2 || summary.MCPsCount != 2 {
+		t.Fatalf("unexpected team defaults summary: %+v", summary)
+	}
+	if summary.Links["skills"].TeamID != teamID || summary.Links["vault_mcps"].Section != "mcps" {
+		t.Fatalf("unexpected summary links: %+v", summary.Links)
+	}
 }
