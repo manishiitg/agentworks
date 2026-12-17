@@ -35,6 +35,11 @@ export function runState(meta: RunMetadata | undefined): RunState {
   return 'idle'
 }
 
+/** "Stopped", or "Stopped (interrupted)" when the server's own stop cut the run short rather than a person. */
+export function stoppedLabel(meta: RunMetadata | undefined): string {
+  return meta?.error?.startsWith('interrupted') ? 'Stopped (interrupted)' : 'Stopped'
+}
+
 /** Why a run failed, as one line: "Failed at Fetch logs: TimeoutError: …". */
 export function failureLine(meta: RunMetadata | undefined): string {
   const step = meta?.failed_step?.name
@@ -55,7 +60,7 @@ export function runStatusLine(folder: RunFolderInfo): string {
       return ['Running', step ? `now: ${step.name}` : '', how].filter(Boolean).join(' · ')
     }
     case 'finished': return [took ? `Finished in ${took}` : 'Finished', how].filter(Boolean).join(' · ')
-    case 'stopped': return ['Stopped', took ? `after ${took}` : '', how].filter(Boolean).join(' · ')
+    case 'stopped': return [stoppedLabel(meta), took ? `after ${took}` : '', how].filter(Boolean).join(' · ')
     case 'failed': return failureLine(meta)
     default: return how
   }

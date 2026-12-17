@@ -81,7 +81,7 @@ export type WorkflowRowStatus = {
 export function workflowRowLiveSummary(run: RunFolderInfo | undefined, activeExecution?: ActiveWorkflowExecution): WorkflowRowStatus {
   const meta = run?.metadata
   const state = runState(meta)
-  if (activeExecution || state === 'running') {
+  if (activeExecution) {
     const steps = Object.values(meta?.python_steps ?? {}).sort((a, b) => a.started_at.localeCompare(b.started_at))
     const runningSteps = steps.filter(step => step.status === 'running')
     const runningAgents = Object.values(meta?.python_agents ?? {}).filter(agent => agent.status === 'running')
@@ -334,12 +334,11 @@ function ProjectWorkflows({ projectId, connection, preferences, hidden }: Sideba
     return map
   }, [rows, activeExecutions, remoteExecutions])
 
-  const runningRows = useMemo(
-    () => rows.filter(row => executionById.has(rowKey(row)) || runState(latestRuns[rowKey(row)]?.metadata) === 'running'),
-    [rows, executionById, latestRuns],
-  )
+  // Live means the server has an execution for it. A saved "running" alone is not proof: a run whose server went away
+  // kept that status for days and was polled every 4s the whole time (owner, 17 Dec).
+  const runningRows = useMemo(() => rows.filter(row => executionById.has(rowKey(row))), [rows, executionById])
 
-  // Poll live step metadata ONLY for workflows that are currently running so the sidebar shows the active step,
+  // Poll live step metadata ONLY for workflows with a live execution so the sidebar shows the active step,
   // and do one final latest-run check when a running workflow settles so Done/Failed updates immediately.
   const runningKey = runningRows.map(row => rowKey(row)).join(',')
   useEffect(() => {

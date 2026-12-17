@@ -10,7 +10,7 @@ import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { AiStepTag, PageCard, PageRow, RowButton, RunDot } from '../../components/automation/AutomationKit'
 import { CrewRunStepCard } from './CrewRunStepCard'
 import { CrewAgentActivity } from './CrewAgentActivity'
-import { failureLine, howStarted, runDayLabel, runState, runStatusLine } from './runDescriptions'
+import { failureLine, howStarted, runDayLabel, runState, runStatusLine, stoppedLabel } from './runDescriptions'
 import { workflowRunsApi, type WorkflowRunsPage } from '../../api/workflowRuns'
 import { useChatStore } from '../../stores/useChatStore'
 import { openAgentTab } from '../../utils/openAgentTab'
@@ -388,7 +388,7 @@ function RunFacts({ workspacePath, folder, cost, costKnown, steps, onAsk }: { wo
       </div>
     </div>}
     {state === 'stopped' && <div className="rounded-lg border border-border bg-muted/50 px-3 py-2.5">
-      <p className="text-sm font-semibold">Stopped{step ? ` at ${step}` : ''}</p>
+      <p className="text-sm font-semibold">{stoppedLabel(meta)}{step ? ` at ${step}` : ''}</p>
       <p className="mt-0.5 text-xs text-muted-foreground">Finished steps and their files are kept.</p>
       <div className="mt-2"><RowButton onClick={again}>Run again</RowButton></div>
     </div>}
