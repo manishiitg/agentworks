@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { MessageCircle } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Bot, MessageCircle } from 'lucide-react'
 import { createPortal } from 'react-dom'
+import type { TeamPanelAgent } from './TeamPanel'
 import type { WorkContext } from './teamApi'
 import { WorkContextChip } from './WorkContextChip'
 
@@ -30,21 +31,28 @@ export type AgentCardFields = {
 export function AgentCardPreview({ card, className = '', teammate = false, profileActions }: { profileActions?: ReactNode; card: AgentCardFields; className?: string; /** A teammate's card leaves out parts its person hasn't written. */ teammate?: boolean }) {
   const examples = (card.examples || []).map(item => item.trim()).filter(Boolean)
   const working = card.workContext?.team_issue && card.workContext.issue_ref ? card.workContext : undefined
-  return <div data-testid="agent-card" className={`min-w-0 space-y-1.5 text-xs ${className}`}>
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-1">
-        <span className="min-w-0 truncate text-sm font-semibold text-foreground">{card.name}</span>
-        {profileActions}
+  const hover = teammate && !profileActions
+  return <div data-testid="agent-card" className={`min-w-0 text-xs ${hover ? 'space-y-3' : 'space-y-1.5'} ${className}`}>
+    <div className="flex min-w-0 items-center gap-2">
+      {hover && <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+        <Bot aria-hidden className="size-5" />
+      </span>}
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{card.name}</span>
+          {profileActions}
+        </div>
+        {card.owner && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{card.owner}'s agent</div>}
       </div>
-      {card.owner && <div className="truncate text-[11px] text-muted-foreground">{card.owner}'s agent</div>}
-      <div className={`break-words ${card.purpose ? 'text-foreground' : 'italic text-muted-foreground'}`}>{card.purpose || 'No line yet'}</div>
     </div>
+    {card.purpose ? <p className="leading-relaxed text-foreground [overflow-wrap:anywhere]">{card.purpose}</p> :
+      !hover && <p className="italic text-muted-foreground">No line yet</p>}
     {card.features && <div className="flex flex-wrap gap-1" aria-label="Features owned">{card.features.split(',').map(f => f.trim()).filter(Boolean).map((f,i) => <span key={i} className="max-w-full break-words rounded-md bg-primary/10 px-2 py-1 text-[11px] text-primary">{f}</span>)}</div>}
     {card.responsibilities && <p className="break-words">{card.responsibilities}</p>}
-    {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive /></div>}
-    {(card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="truncate text-[11px] text-muted-foreground">{line}</div>)}
-    {examples.length > 0 && (profileActions ? <div className="pt-2">
-      <p className="mb-1.5 font-medium">What teammates can ask</p>
+    {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive={!hover} /></div>}
+    {(card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="break-words text-[11px] text-muted-foreground">{line}</div>)}
+    {examples.length > 0 && (teammate || profileActions ? <div className="pt-2">
+      <p className="mb-1.5 font-medium">{hover ? 'Try asking' : 'What teammates can ask'}</p>
       <ul className="space-y-1" aria-label="Example questions">
         {examples.map((question, i) => <li key={i} className="flex items-start gap-2 rounded-md bg-muted/60 px-2.5 py-2">
           <MessageCircle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-primary" />
@@ -52,33 +60,75 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
         </li>)}
       </ul>
     </div> : <div className="break-words"><span className="text-[11px] text-muted-foreground">Ask it to: </span>{examples.join(' · ')}</div>)}
-    {(card.limits || !teammate) && <div className="break-words"><span className="text-[11px] text-muted-foreground">For teammates: </span>{card.limits || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}
+    {(card.limits || !teammate) && <div className="break-words border-t border-border pt-2"><span className="text-[11px] font-medium text-muted-foreground">For teammates: </span>{card.limits || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}
   </div>
 }
 
-/**
- * Pointing at an agent in the Team panel opens its card beside the row (owner, 12 Dec: "Point at an agent in the Team
- * panel: the card opens beside it"). The panel sits on the right, so the card opens to its left, in a portal so the
- * panel's scroll box does not clip it.
- */
-export function AgentCardOnHover({ card, children }: { card: AgentCardFields; children: ReactNode }) {
+// Only project the teammate profile. Never use a chat excerpt to fill a missing field.
+export function AgentCardOnHover({ agent, children, disabled }: {
+  agent: TeamPanelAgent; children: ReactNode; disabled?: boolean
+}) {
   const anchor = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const timer = useRef<number | undefined>(undefined)
-  const [at, setAt] = useState<{ top: number; right: number } | null>(null)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const [open, setOpen] = useState(false)
+  const cancel = () => window.clearTimeout(timer.current)
+  const hide = () => { cancel(); setOpen(false) }
   const show = () => {
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => {
-      const rect = anchor.current?.getBoundingClientRect()
-      if (!rect) return
-      setAt({ top: Math.max(8, Math.min(rect.top, window.innerHeight - 220)), right: Math.max(8, window.innerWidth - rect.left + 8) })
-    }, 120)
+    cancel()
+    if (!disabled) timer.current = window.setTimeout(() => setOpen(true), 120)
   }
-  const hide = () => { window.clearTimeout(timer.current); setAt(null) }
-  return <div ref={anchor} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+  const leave = () => {
+    cancel()
+    timer.current = window.setTimeout(() => setOpen(false), 150)
+  }
+  useEffect(() => {
+    if (disabled) hide()
+    return cancel
+  }, [disabled])
+  useLayoutEffect(() => {
+    const row = anchor.current, card = panel.current
+    if (!open || !row || !card) return
+    const position = () => {
+      const r = row.getBoundingClientRect()
+      card.style.maxHeight = ''
+      const {width, height} = card.getBoundingClientRect()
+      const gap = 8
+      const right = window.innerWidth - r.right
+      const left = right >= width + 2 * gap || right > r.left ? r.right + gap : r.left - width - gap
+      card.style.left = Math.max(gap, Math.min(left, window.innerWidth - width - gap)) + 'px'
+      if (Math.max(right, r.left) >= width + 2 * gap) {
+        card.style.top = Math.max(gap, Math.min(r.top, window.innerHeight - height - gap)) + 'px'
+      } else {
+        // A narrow window has no side space. Keep the row and Ask button uncovered.
+        const below = window.innerHeight - r.bottom
+        const available = Math.max(0, Math.max(below, r.top) - 2 * gap)
+        const fitted = Math.min(available, height)
+        card.style.maxHeight = fitted + 'px'
+        card.style.top = (below >= r.top ? r.bottom + gap : r.top - fitted - gap) + 'px'
+      }
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') hide() }
+    const scroll = (event: Event) => { if (!card.contains(event.target as Node)) hide() }
+    position()
+    window.addEventListener('resize', position)
+    document.addEventListener('keydown', escape)
+    document.addEventListener('scroll', scroll, true)
+    return () => {
+      window.removeEventListener('resize', position)
+      document.removeEventListener('keydown', escape)
+      document.removeEventListener('scroll', scroll, true)
+    }
+  }, [open, agent, disabled])
+  return <div ref={anchor} onMouseEnter={show} onMouseLeave={leave} onFocus={show} onBlur={hide} onClick={hide}>
     {children}
-    {at && createPortal(<div role="tooltip" style={{ top: at.top, right: at.right }} className="pointer-events-none fixed z-50 w-72 rounded-xl border border-border bg-popover px-3 py-2.5 text-popover-foreground shadow-lg">
-      <AgentCardPreview card={card} teammate />
+    {open && !disabled && createPortal(<div ref={panel} role="tooltip" onMouseEnter={cancel}
+      className="fixed z-50 max-h-[min(28rem,calc(100dvh-1rem))] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
+      <AgentCardPreview teammate card={{
+        name: agent.name, owner: agent.person, purpose: agent.purpose, features: agent.features,
+        responsibilities: agent.responsibilities, limits: agent.when_others_ask,
+        examples: agent.examples, workContext: agent.work_context, watching: agent.watching,
+      }} />
     </div>, document.body)}
   </div>
 }
