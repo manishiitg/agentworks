@@ -1,3 +1,4 @@
+import { TeamPanelRow } from './TeamPanelRow'
 import { ProjectTeamSelectionDialog } from './ProjectTeamSelectionDialog'
 import { hasTeamPanel } from './teamPanelKind'
 import { TeamContext } from './TeamContext'
@@ -8,7 +9,7 @@ import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
+import { BookOpen, ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { desktopMachineRequest } from '../../services/desktopConnections'
@@ -270,9 +271,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
           <TeamPanelLines panel={shell} target={target} onOnboarding={() => choose('onboarding')} />
           {(team.on || view.panel_kind === 'online_team') && <>
             <InlineTeamCatchUp key={activity.key ?? projectId} view={view} target={target} activity={activity} />
-            <button type="button" className="flex w-full items-center justify-between rounded-md px-2 py-2 text-sm font-medium hover:bg-muted" onClick={() => choose('context')}>
-              Knowledge <span aria-hidden="true">›</span>
-            </button>
+            <TeamPanelRow icon={BookOpen} label="Knowledge" onClick={() => choose('context')} />
           </>}
           {!team.on && view.panel_kind !== 'online_team' ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />
             : inline ? inline.roster(catchUp, peopleList)

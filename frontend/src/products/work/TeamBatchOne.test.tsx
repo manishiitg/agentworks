@@ -33,10 +33,18 @@ it('does not confuse Pairing with sharing an agent', async () => {
     root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}}/>))
   try {
     await render(rows)
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (2)"]')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('[aria-label="Ask Guide"]')).toBeNull()
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(host.querySelector('[aria-label="Paired chats"]')).toBeNull()
     expect(host.textContent).not.toContain('Release check')
     expect(host.querySelector('[aria-label="Ask Guide"]')).toBeTruthy()
     expect(host.querySelectorAll('[aria-label="Ask Planner"]')).toHaveLength(1)
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('[aria-label="Ask Planner"]')).toBeNull()
     await render([paired])
     expect(host.childElementCount).toBe(0)
   } finally { await act(async () => root.unmount()) }
