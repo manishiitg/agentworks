@@ -640,12 +640,24 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		if stopped() {
 			return
 		}
-		keys := api.continueOnlineKeyItems(ctx, userID, plan)
+		finishStep := func(n int, text string, ok bool) {
+			state := "done"
+			if !ok {
+				state = "failed"
+			}
+			update(func() {
+				if plan.Status == "moving" && n < len(plan.Steps) {
+					plan.Steps[n].State, plan.Steps[n].Text = state, firstNonEmptyTrimmed(text, plan.Steps[n].Text)
+				}
+			})
+		}
+		connCheck := api.newContinueConnectionCheck(ctx, userID, plan)
+		keys := api.continueOnlineKeyItemsFromInventory(ctx, userID, plan, connCheck.srcInv, connCheck.srcInvErr)
 		also, alsoProblems := alsoKeyItems(ctx, plan, userID)
 		items := plan.reviewedKeys(keys, also)
 		for _, row := range plan.Review {
 			if row.Selected && row.kind == "key" && !slices.ContainsFunc(items, func(k onlineKeyItem) bool { return k.name == row.ref }) {
-				alsoProblems = append(alsoProblems, row.Label)
+				alsoProblems = append(alsoProblems, verifySelectedKeyMissingReason(row, connCheck.srcInv, connCheck.srcInvErr))
 			}
 		}
 		for _, row := range plan.Review {
@@ -653,35 +665,27 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 				continue
 			}
 			n := step("Checking " + row.Label)
-			home, ok := homeVaultServer(ctx, userID)
-			inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot)
-			stillSelected := err == nil && slices.ContainsFunc(inv.Vaults, func(g projectVaultGroup) bool {
-				return slices.ContainsFunc(g.Items, func(i projectVaultItem) bool {
-					return i.Kind == "shared_secret" && i.Selected && i.Everywhere && i.Location == "server" && i.Name == row.ref
-				})
-			})
-			if plan.Machine && ok && stillSelected && plan.install(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, ExistingKey: row.ref}) {
-				finish(n, "Using existing "+row.Label)
-			} else {
+			ok, line := api.verifyHomeKeyTransfer(ctx, userID, plan, row, connCheck)
+			if !ok {
 				incomplete = true
-				finish(n, "Check "+row.Label+" in the dev box Vault")
 			}
+			finishStep(n, line, ok)
 		}
 		if len(items) > 0 || len(alsoProblems) > 0 {
 			n := step("Checking selected keys")
-			saved, failed := api.continueOnlineCarryKeys(ctx, userID, plan, items)
+			saved, failed := api.continueOnlineCarryKeysChecked(ctx, userID, plan, items, connCheck)
 			failed = append(failed, alsoProblems...)
 			line := "Set up " + continueOnlineCount(saved, "key")
 			if len(failed) > 0 {
 				incomplete = true
-				line += "; check in Vault: " + strings.Join(failed, ", ")
+				line += "; check in Vault: " + strings.Join(failed, "; ")
 			}
-			finish(n, line)
+			finishStep(n, line, len(failed) == 0)
 		}
 		if stopped() {
 			return
 		}
-		apps := api.continueOnlineAppItems(ctx, userID, plan, true)
+		apps := api.continueOnlineAppItemsFromInventory(ctx, userID, plan, true, connCheck.srcInv, connCheck.srcInvErr)
 		var selected []onlineAppItem
 		var missing []string
 		for _, row := range plan.Review {
@@ -689,36 +693,44 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 				continue
 			}
 			i := slices.IndexFunc(apps, func(a onlineAppItem) bool { return a.vaultID == row.ref })
-			if i < 0 || (row.reuseOnly && apps[i].homeConnector == "") {
-				missing = append(missing, row.Label)
+			if i < 0 {
+				missing = append(missing, verifyMissingAppReason(ctx, row, connCheck.srcInv, connCheck.srcInvErr))
+			} else if row.reuseOnly && apps[i].homeConnector == "" {
+				missing = append(missing, row.Label+" (moved off your personal server Vault since review; reconnect in Vault)")
 			} else {
 				selected = append(selected, apps[i])
 			}
 		}
 		if len(selected)+len(missing) > 0 {
 			n := step("Connecting apps")
-			saved, failed, signin := api.continueOnlineCarryApps(ctx, userID, plan, selected)
+			saved, failed, signin := api.continueOnlineCarryAppsChecked(ctx, userID, plan, selected, connCheck)
 			failed = append(failed, missing...)
 			line := continueOnlineCount(saved-len(signin), "tool") + " connected"
 			if len(signin) > 0 {
 				line += "; sign in once: " + strings.Join(signin, ", ")
 			}
 			if len(failed) > 0 {
-				line += "; check in Vault: " + strings.Join(failed, ", ")
+				line += "; check in Vault: " + strings.Join(failed, "; ")
 			}
-			incomplete = incomplete || len(failed)+len(signin) > 0
-			finish(n, line)
+			ok := len(failed)+len(signin) == 0
+			incomplete = incomplete || !ok
+			finishStep(n, line, ok)
 		}
 		for _, row := range plan.Review {
 			if row.Selected && row.kind == "google" {
 				n := step("Checking Google Apps")
-				line := googleCarryNotMoved
-				if svc, account, ok := continueOnlineGoogleAccount(userID, plan.macRoot); ok && row.ref == account.ID {
-					line = api.continueOnlineCarryGoogle(ctx, userID, plan, svc, account)
-				}
-				incomplete = incomplete || line != googleCarryWorks
-				finish(n, line)
+				ok, line := api.verifyGoogleTransfer(ctx, userID, plan, row, connCheck)
+				incomplete = incomplete || !ok
+				finishStep(n, line, ok)
 			}
+		}
+		if stopped() {
+			return
+		}
+		if extraProblems := api.verifyAdditionalConnections(ctx, userID, plan, connCheck); len(extraProblems) > 0 {
+			n := step("Checking other project connections")
+			incomplete = true
+			finishStep(n, "Check at destination: "+strings.Join(extraProblems, "; "), false)
 		}
 		if stopped() {
 			return

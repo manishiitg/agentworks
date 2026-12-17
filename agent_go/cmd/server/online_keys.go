@@ -119,6 +119,11 @@ func macSSHKeys(home string) []onlineKeyItem {
 // continueOnlineKeyItems is everything the Mac chat used that moves: the project's selected Vault keys, the GitHub
 // login and the SSH keys. A name is sent once; the GitHub login wins over a Vault key of the same name.
 func (api *StreamingAPI) continueOnlineKeyItems(ctx context.Context, userID string, plan *continueOnlinePlan) []onlineKeyItem {
+	inv, invErr := api.projectVaultInventory(ctx, userID, plan.macRoot)
+	return api.continueOnlineKeyItemsFromInventory(ctx, userID, plan, inv, invErr)
+}
+
+func (api *StreamingAPI) continueOnlineKeyItemsFromInventory(ctx context.Context, userID string, plan *continueOnlinePlan, inv projectVaultInventory, invErr error) []onlineKeyItem {
 	items := []onlineKeyItem{}
 	seen := map[string]bool{}
 	add := func(item onlineKeyItem) {
@@ -131,7 +136,7 @@ func (api *StreamingAPI) continueOnlineKeyItems(ctx context.Context, userID stri
 	if token := api.macGitHubToken(ctx, userID, plan.macRoot); token != "" {
 		add(onlineKeyItem{kind: "github", name: onlineKeyGitHub, value: token})
 	}
-	if inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot); err == nil {
+	if invErr == nil {
 		_, own, _ := ownVaultItems(ctx, userID)
 		for _, name := range inv.Shared {
 			if !own[name] {
@@ -181,7 +186,11 @@ func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string
 // Keys are read only when withKeys (the move itself); the card only counts.
 func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID string, plan *continueOnlinePlan, withKeys bool) []onlineAppItem {
 	inv, err := api.projectVaultInventory(ctx, userID, plan.macRoot)
-	if err != nil {
+	return api.continueOnlineAppItemsFromInventory(ctx, userID, plan, withKeys, inv, err)
+}
+
+func (api *StreamingAPI) continueOnlineAppItemsFromInventory(ctx context.Context, userID string, plan *continueOnlinePlan, withKeys bool, inv projectVaultInventory, invErr error) []onlineAppItem {
+	if invErr != nil {
 		return nil
 	}
 	out, seen := []onlineAppItem{}, map[string]bool{}
@@ -192,6 +201,10 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 				continue
 			}
 			seen[item.ID] = true
+			if item.Status != "connected" {
+				log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=skipped reason=source_disconnected", plan.ProjectID, logUsernameForUserID(userID), firstNonEmptyTrimmed(item.Name, item.Provider, item.ID))
+				continue
+			}
 			if item.Everywhere && item.Location == "server" {
 				if _, id, ok := parseServerVaultName(item.ID); ok {
 					out = append(out, onlineAppItem{name: firstNonEmptyTrimmed(item.Name, item.Provider), vaultID: item.ID, homeConnector: id})
@@ -226,8 +239,8 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 }
 
 // continueOnlineCarryApps adds each app to the online project's vault through the server's import (signed-in Mac
-// connection). An app already there counts as moved. It returns how many moved, the names that did not, and the names
-// that still need one sign-in online.
+// connection). An app already there counts as moved only when verified active at the destination. It returns how many
+// moved, the names (with actionable reasons) that did not, and the names that still need one sign-in online.
 //
 // A sign-in app (Slack as me, Notion, ...) moves with its sign-in (owner, 15 Dec: "people log in on their Mac and it
 // should automatically work online"): it goes to the person's own Vault on that server, which their own chats in every
@@ -235,30 +248,62 @@ func (api *StreamingAPI) continueOnlineAppItems(ctx context.Context, userID stri
 // it can't (another server is their Vault's home, no refresh token, the provider refuses), the app is added to the
 // online project for one sign-in there, as before.
 func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem) (int, []string, []string) {
+	return api.continueOnlineCarryAppsChecked(ctx, userID, plan, apps, &continueConnectionCheck{ctx: ctx, userID: userID, plan: plan})
+}
+
+func (api *StreamingAPI) continueOnlineCarryAppsChecked(ctx context.Context, userID string, plan *continueOnlinePlan, apps []onlineAppItem, check *continueConnectionCheck) (int, []string, []string) {
+	if check == nil {
+		check = &continueConnectionCheck{ctx: ctx, userID: userID, plan: plan}
+	}
 	saved, failed, signIn := 0, []string{}, []string{}
 	for _, app := range apps {
 		if app.homeConnector != "" {
-			home, ok := homeVaultServer(ctx, userID)
-			ok = ok && home.User.ID != "" && serverVaultName(home.ID, app.homeConnector) == app.vaultID
-			if plan.Machine {
-				ok = ok && plan.install(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, Connector: app.homeConnector})
-			} else {
-				ok = ok && home.ID == plan.conn.ID && home.User.ID == plan.conn.User.ID
+			home, hasHome := check.homeVault()
+			verified, reason, detail := false, "", ""
+			switch {
+			case !hasHome || home.User.ID == "" || serverVaultName(home.ID, app.homeConnector) != app.vaultID:
+				reason = "home_vault_mismatch"
+				detail = "lives in a different Vault server; connect it in the destination Vault"
+			case plan.Machine:
+				if err := plan.installErr(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, Connector: app.homeConnector}); err != nil {
+					reason = "machine_attach_failed"
+					detail = sanitizeTransferReason(err.Error())
+				} else {
+					verified = true
+				}
+			case home.ID != plan.conn.ID:
+				reason = "different_server"
+				detail = "lives in a different Vault server; connect it in the destination Vault"
+			case home.User.ID != plan.conn.User.ID:
+				reason = "different_account"
+				detail = "destination server is signed in as a different account"
+			default:
+				tools, err := check.liveServerTools()
+				switch {
+				case err != nil:
+					reason = "server_vault_unreachable"
+					detail = "could not verify your Vault on the destination server; check connection"
+				case slices.ContainsFunc(tools, func(r vaultRuntimeServer) bool { return r.ID == app.homeConnector && r.Own }):
+					verified = true
+				default:
+					reason = "connector_revoked_or_disconnected"
+					detail = "disconnected or revoked in your Vault; reconnect in Vault"
+				}
 			}
-			if ok {
+			if verified {
 				saved++
 			} else {
-				failed = append(failed, app.name)
+				failed = append(failed, fmt.Sprintf("%s (%s)", app.name, detail))
 			}
-			log.Printf("[AGENT_DESTINATION] event=personal_app project=%s verified=%t", plan.ProjectID, ok)
+			log.Printf("[AGENT_DESTINATION] event=personal_app project=%s verified=%t reason=%s", plan.ProjectID, verified, reason)
 			continue
 		}
 		if plan.Machine {
-			ok := api.machineApp(ctx, userID, plan, app)
+			ok, detail := api.machineAppErr(ctx, userID, plan, app)
 			if ok {
 				saved++
 			} else {
-				failed = append(failed, app.name)
+				failed = append(failed, fmt.Sprintf("%s (%s)", app.name, sanitizeTransferReason(detail, app.in.Credential)))
 			}
 			log.Printf("[AGENT_DESTINATION] event=machine_app project=%s connected=%t", plan.ProjectID, ok)
 			continue
@@ -281,11 +326,34 @@ func (api *StreamingAPI) continueOnlineCarryApps(ctx context.Context, userID str
 			reason = "needs_sign_in"
 			saved++
 			signIn = append(signIn, app.name)
-		case status == http.StatusOK || status == http.StatusConflict:
-			saved++
+		case status == http.StatusOK:
+			if strings.TrimSpace(answer.ID) == "" {
+				outcome, reason = "failed", "missing_connection_id"
+				failed = append(failed, app.name+" (destination did not confirm the app connection)")
+			} else {
+				saved++
+			}
+		case status == http.StatusConflict:
+			dest := check.destResources()
+			provider := strings.ToLower(strings.TrimSpace(firstNonEmptyTrimmed(app.in.OAuthServer, app.in.Provider)))
+			switch {
+			case dest != nil && dest.VaultKnown && provider != "" && slices.Contains(dest.Providers, provider):
+				reason = "existing_verified"
+				saved++
+			case app.in.OAuthServer != "" && dest != nil && dest.VaultKnown:
+				outcome, reason = "needs_sign_in", "existing_needs_sign_in"
+				saved++
+				signIn = append(signIn, app.name)
+			case app.in.OAuthServer != "":
+				outcome, reason = "failed", "existing_unverified"
+				failed = append(failed, app.name+" (already in destination Vault, but status could not be verified; check or sign in there)")
+			default:
+				outcome, reason = "failed", "existing_unhealthy"
+				failed = append(failed, app.name+" (already in destination Vault, but disconnected or needs attention; check in Vault)")
+			}
 		default:
-			outcome, reason = "failed", firstNonEmptyTrimmed(answer.Error, fmt.Sprintf("status %d", status))
-			failed = append(failed, app.name)
+			outcome, reason = "failed", sanitizeTransferReason(firstNonEmptyTrimmed(answer.Error, fmt.Sprintf("status %d", status)), app.in.Credential)
+			failed = append(failed, fmt.Sprintf("%s (%s)", app.name, reason))
 		}
 		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=%s reason=%q", plan.ProjectID, logUsernameForUserID(userID), app.name, outcome, reason)
 	}
@@ -371,12 +439,19 @@ func saveOnlineProjectKey(ctx context.Context, userID string, plan *continueOnli
 }
 
 // continueOnlineCarryKeys keeps existing destination keys and never overwrites a conflicting login. It
-// returns how many were saved and the names that were not.
+// returns how many were saved and the names (with actionable reasons, never values) that were not.
 func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID string, plan *continueOnlinePlan, items []onlineKeyItem) (int, []string) {
+	return api.continueOnlineCarryKeysChecked(ctx, userID, plan, items, &continueConnectionCheck{ctx: ctx, userID: userID, plan: plan})
+}
+
+func (api *StreamingAPI) continueOnlineCarryKeysChecked(ctx context.Context, userID string, plan *continueOnlinePlan, items []onlineKeyItem, check *continueConnectionCheck) (int, []string) {
+	if check == nil {
+		check = &continueConnectionCheck{ctx: ctx, userID: userID, plan: plan}
+	}
 	saved, failed := 0, []string{}
 	var available *destinationResources
 	if !plan.Machine && len(items) > 0 {
-		available = remoteDestinationResources(ctx, userID, plan.conn, plan.ProjectID)
+		available = check.destResources()
 	}
 	for _, item := range items {
 		if available != nil && available.VaultKnown && slices.Contains(available.Keys, item.name) {
@@ -386,16 +461,15 @@ func (api *StreamingAPI) continueOnlineCarryKeys(ctx context.Context, userID str
 		}
 		var err error
 		if plan.Machine {
-			if !plan.install(ctx, userID, transferInstall{Key: item.name, Value: item.value}) {
-				err = fmt.Errorf("machine Vault unavailable or key conflict")
-			}
+			err = plan.installErr(ctx, userID, transferInstall{Key: item.name, Value: item.value})
 		} else {
 			err = saveOnlineProjectKey(ctx, userID, plan, item.name, item.value)
 		}
 		outcome, reason := "ok", ""
 		if err != nil {
-			outcome, reason = "failed", laptopActionErrorText(err.Error())
-			failed = append(failed, item.name)
+			reason = safeTransferKeyReason(err, item.value)
+			outcome = "failed"
+			failed = append(failed, fmt.Sprintf("%s (%s)", item.name, reason))
 		} else {
 			saved++
 		}
