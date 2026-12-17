@@ -20,7 +20,7 @@ export function buildBrainAccessPrompts(folder?: string, backupConfigured?: bool
       id: 'change',
       label: 'Grant or revoke access',
       badge: undefined as string | undefined,
-      prompt: `Manage access for ${folderRef} using brain_access: grant <person> Reader, Editor, or Owner access, or revoke access as requested. Confirm the current list first.`,
+      prompt: `Manage access for ${folderRef} using brain_access: grant the organization (scope="organization"), a Team (scope="team", team_id="<team>"), or a person (scope="person", identity_id="<user>") Reader, Editor, or Owner access, or revoke access as requested. Confirm the current list first.`,
     },
     {
       id: 'backup',

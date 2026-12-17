@@ -105,15 +105,33 @@ func brainCommand(o *options) *cobra.Command {
 		},
 	})
 
-	var grantACLVersion, grantRequestID string
+	var grantACLVersion, grantRequestID, grantScope, grantTeam string
 	grantCmd := &cobra.Command{
-		Use:   "grant FOLDER IDENTITY ROLE",
-		Args:  cobra.ExactArgs(3),
-		Short: "Grant Reader, Editor, or Owner access on a Brain folder (use \"\" for root)",
+		Use:   "grant FOLDER [IDENTITY] ROLE",
+		Args:  cobra.RangeArgs(2, 3),
+		Short: "Grant Reader, Editor, or Owner access on a Brain folder (organization, team, or person; use \"\" for root)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			folder := strings.TrimSpace(args[0])
-			identity := strings.TrimSpace(args[1])
-			role, err := normalizeBrainRoleArg(args[2])
+			scope := strings.ToLower(strings.TrimSpace(grantScope))
+			team := strings.TrimSpace(grantTeam)
+			if scope == "" && team != "" {
+				scope = "team"
+			}
+			var identity, roleArg string
+			if len(args) == 2 {
+				roleArg = args[1]
+				if scope != "organization" && team == "" {
+					return errors.New("pass IDENTITY (or use --scope organization / --team <team>)")
+				}
+			} else {
+				if scope == "team" && team == "" {
+					team = strings.TrimSpace(args[1])
+				} else {
+					identity = strings.TrimSpace(args[1])
+				}
+				roleArg = args[2]
+			}
+			role, err := normalizeBrainRoleArg(roleArg)
 			if err != nil {
 				return err
 			}
@@ -125,28 +143,55 @@ func brainCommand(o *options) *cobra.Command {
 			if reqID == "" {
 				reqID = uuid.NewString()
 			}
-			return o.callWithArguments(cmd, "brain_access", map[string]any{
+			payload := map[string]any{
 				"action":               "grant",
 				"folder_path":          folder,
-				"identity_id":          identity,
 				"role":                 role,
 				"expected_acl_version": aclVersion,
 				"request_id":           reqID,
-			})
+			}
+			if scope != "" {
+				payload["scope"] = scope
+			}
+			if team != "" {
+				payload["team_id"] = team
+			}
+			if identity != "" {
+				payload["identity_id"] = identity
+			}
+			return o.callWithArguments(cmd, "brain_access", payload)
 		},
 	}
+	grantCmd.Flags().StringVar(&grantScope, "scope", "", "Grant scope: organization, team, or person (default person)")
+	grantCmd.Flags().StringVar(&grantTeam, "team", "", "Company Team ID or name (implies --scope team)")
 	grantCmd.Flags().StringVar(&grantACLVersion, "expected-acl-version", "", "Expected folder acl_version (auto-fetched if omitted)")
 	grantCmd.Flags().StringVar(&grantRequestID, "request-id", "", "Idempotency request_id (auto-generated if omitted)")
 	access.AddCommand(grantCmd)
 
-	var revokeACLVersion, revokeRequestID string
+	var revokeACLVersion, revokeRequestID, revokeScope, revokeTeam string
 	revokeCmd := &cobra.Command{
-		Use:   "revoke FOLDER IDENTITY",
-		Args:  cobra.ExactArgs(2),
-		Short: "Revoke a direct grant on a Brain folder (use \"\" for root)",
+		Use:   "revoke FOLDER [IDENTITY]",
+		Args:  cobra.RangeArgs(1, 2),
+		Short: "Revoke a direct grant on a Brain folder (organization, team, or person; use \"\" for root)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			folder := strings.TrimSpace(args[0])
-			identity := strings.TrimSpace(args[1])
+			scope := strings.ToLower(strings.TrimSpace(revokeScope))
+			team := strings.TrimSpace(revokeTeam)
+			if scope == "" && team != "" {
+				scope = "team"
+			}
+			var identity string
+			if len(args) == 1 {
+				if scope != "organization" && team == "" {
+					return errors.New("pass IDENTITY (or use --scope organization / --team <team>)")
+				}
+			} else {
+				if scope == "team" && team == "" {
+					team = strings.TrimSpace(args[1])
+				} else {
+					identity = strings.TrimSpace(args[1])
+				}
+			}
 			aclVersion, err := o.resolveBrainACLVersion(cmd, folder, revokeACLVersion)
 			if err != nil {
 				return err
@@ -155,15 +200,26 @@ func brainCommand(o *options) *cobra.Command {
 			if reqID == "" {
 				reqID = uuid.NewString()
 			}
-			return o.callWithArguments(cmd, "brain_access", map[string]any{
+			payload := map[string]any{
 				"action":               "revoke",
 				"folder_path":          folder,
-				"identity_id":          identity,
 				"expected_acl_version": aclVersion,
 				"request_id":           reqID,
-			})
+			}
+			if scope != "" {
+				payload["scope"] = scope
+			}
+			if team != "" {
+				payload["team_id"] = team
+			}
+			if identity != "" {
+				payload["identity_id"] = identity
+			}
+			return o.callWithArguments(cmd, "brain_access", payload)
 		},
 	}
+	revokeCmd.Flags().StringVar(&revokeScope, "scope", "", "Grant scope: organization, team, or person (default person)")
+	revokeCmd.Flags().StringVar(&revokeTeam, "team", "", "Company Team ID or name (implies --scope team)")
 	revokeCmd.Flags().StringVar(&revokeACLVersion, "expected-acl-version", "", "Expected folder acl_version (auto-fetched if omitted)")
 	revokeCmd.Flags().StringVar(&revokeRequestID, "request-id", "", "Idempotency request_id (auto-generated if omitted)")
 	access.AddCommand(revokeCmd)

@@ -26,6 +26,7 @@ type companyTeamDefaultsSummary struct {
 	PluginsCount         int                                       `json:"plugins_count"`
 	VaultKeysCount       int                                       `json:"vault_keys_count"`
 	MCPsCount            int                                       `json:"mcps_count"`
+	BrainFoldersCount    int                                       `json:"brain_folders_count"`
 	OnboardingItemsCount int                                       `json:"onboarding_items_count"`
 	Links                map[string]companyTeamDefaultsSummaryLink `json:"links"`
 }
@@ -78,7 +79,15 @@ func (api *StreamingAPI) buildCompanyTeamDefaultsSummary(teamID, person string) 
 		}
 	}
 
-	// 4. Explicit Team Onboarding items across projects linked to this Company Team.
+	// 4. Organization Brain folders granted to this Team (Org-wide + Team-scoped).
+	if productEnabled("knowledgebase") {
+		out.Links["brain"] = companyTeamDefaultsSummaryLink{Tab: "brain", TeamID: teamID}
+		if kbSvc, err := knowledgebaseService(); err == nil {
+			out.BrainFoldersCount = kbSvc.TeamFolderCount(teamID)
+		}
+	}
+
+	// 5. Explicit Team Onboarding items across projects linked to this Company Team.
 	if projMap := companyTeamsProjects(person); len(projMap[teamID]) > 0 {
 		for _, proj := range projMap[teamID] {
 			if bundle, err := readTeamOnboardingBundle(proj.ID); err == nil {
@@ -87,7 +96,7 @@ func (api *StreamingAPI) buildCompanyTeamDefaultsSummary(teamID, person string) 
 		}
 	}
 
-	logOnChangeEvery("team_defaults_summary|"+teamID, 0, "[TEAM_ONBOARDING] event=team_defaults_summary team=%s skills=%d plugins=%d keys=%d mcps=%d onboarding=%d", teamID, out.SkillsCount, out.PluginsCount, out.VaultKeysCount, out.MCPsCount, out.OnboardingItemsCount)
+	logOnChangeEvery("team_defaults_summary|"+teamID, 0, "[TEAM_ONBOARDING] event=team_defaults_summary team=%s skills=%d plugins=%d keys=%d mcps=%d brain=%d onboarding=%d", teamID, out.SkillsCount, out.PluginsCount, out.VaultKeysCount, out.MCPsCount, out.BrainFoldersCount, out.OnboardingItemsCount)
 	return out
 }
 
