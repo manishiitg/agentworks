@@ -1,5 +1,6 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { knowledgebaseApi, knowledgebaseError, type KnowledgeAccess } from '../../services/knowledgebaseApi'
+import { useKnowledgebaseConnection } from './knowledgebaseConnection'
 import { ShieldCheck, CornerUpLeft, UsersRound } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { WorkspacePageContent } from '../../components/workspace/WorkspacePageContent'
@@ -7,6 +8,7 @@ import { WorkspacePageContent } from '../../components/workspace/WorkspacePageCo
 const roleLabel = (role?: string) => ({ reader: 'Can open', editor: 'Can edit', owner: 'Owner' } as Record<string, string>)[role || ''] || role || 'No folder access'
 
 export function KnowledgebaseAccessPanel({ access, onFolder, onPrepared, isAdmin = false }: { access: KnowledgeAccess; onPrepared: () => void; isAdmin?: boolean; onFolder: (path: string) => void }) {
+  const connection = useKnowledgebaseConnection()
   const [askError, setAskError] = useState('')
   const [identity, setIdentity] = useState('')
   const [role, setRole] = useState('Reader')
@@ -17,7 +19,8 @@ export function KnowledgebaseAccessPanel({ access, onFolder, onPrepared, isAdmin
     if (busy || !canManage) return
     setBusy(true); setAskError(''); setNotice('')
     try {
-      await knowledgebaseApi.prepareAccess({ action, folder_path: access.folder_path, request_id: randomUUID(), ...(action === 'grant' || action === 'revoke' ? { expected_acl_version: access.acl_version } : {}), ...extra })
+      const payload = { action, folder_path: access.folder_path, request_id: randomUUID(), ...(action === 'grant' || action === 'revoke' ? { expected_acl_version: access.acl_version } : {}), ...extra }
+      await (connection ? knowledgebaseApi.prepareAccess(payload, connection) : knowledgebaseApi.prepareAccess(payload))
       setNotice('Review and approve the pending change above. Access has not changed yet.'); onPrepared()
     } catch (cause) { setAskError(knowledgebaseError(cause)) }
     finally { setBusy(false) }

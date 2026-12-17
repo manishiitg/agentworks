@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { knowledgebaseApi, knowledgebaseError, type KnowledgeAccess } from '../../services/knowledgebaseApi'
+import { useKnowledgebaseConnection } from './knowledgebaseConnection'
 import { FileWorkspacePane } from '../../components/FileWorkspacePane'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { SettingsCardLayout } from '../../components/ui/SettingsCard'
@@ -34,15 +35,16 @@ function KnowledgebaseFiles({ folder, onFolder, onAsk, onGitAsk, onConnect, onRe
     headerAction={onOpenAccess && <button type="button" onClick={onOpenAccess} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />Folder access</button>} /></TooltipProvider>
 }
 export function KnowledgebaseWorkspacePane({ view, folder, onFolder, onAsk, revision, modelSettings, onGitAsk, onConnect, onRefresh, onOpenAccess, onUseCrew, backup, crew, onPrepared = () => {}, isAdmin = false }: { onUseCrew?: () => void; crew?: ReactNode; onPrepared?: () => void; isAdmin?: boolean; onGitAsk?: (message: string) => void | Promise<unknown>; onConnect?: () => void; onRefresh?: () => void; onOpenAccess?: () => void; backup?: ReactNode; view: KnowledgebaseView; folder: string; onFolder: (path: string) => void; onAsk?: () => void; revision: number; modelSettings?: ReactNode }) {
+  const connection = useKnowledgebaseConnection()
   const [access, setAccess] = useState<KnowledgeAccess | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     if (view !== 'access') return
     const controller = new AbortController(); setAccess(current => current?.folder_path === folder ? current : null); setError('')
-    void knowledgebaseApi.access(folder, controller.signal).then(result => { if (!controller.signal.aborted) setAccess(result) })
+    void knowledgebaseApi.access(folder, controller.signal, connection).then(result => { if (!controller.signal.aborted) setAccess(result) })
       .catch(failure => { if (!controller.signal.aborted) setError(knowledgebaseError(failure)) })
     return () => controller.abort()
-  }, [view, folder, revision])
+  }, [view, folder, revision, connection])
   return <div className="flex h-full min-h-0 flex-col">
     <div className="min-h-0 flex-1" hidden={view !== 'library'}><KnowledgebaseFiles folder={folder} active={view === 'library'} onFolder={onFolder} onAsk={onAsk} onGitAsk={onGitAsk} onConnect={onConnect} onRefresh={onRefresh} onOpenAccess={onOpenAccess} onUseCrew={onUseCrew} revision={revision} /></div>
     {/* Brain's own secrets, not Vault's platform secrets; backup names one with pat_secret. */}

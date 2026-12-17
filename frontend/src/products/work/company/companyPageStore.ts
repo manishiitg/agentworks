@@ -23,7 +23,7 @@ export type CompanyTeamFilter = { id: string; name: string }
 export const useCompanyPageStore = create<{
   open: boolean; tab: CompanyTab; teamsView: CompanyTeamsView
   vaultView: CompanyVaultView; vaultEndpoint: boolean; vaultBrowseCatalog: boolean
-  brainView: string; brainFolder: string
+  brainView: string; brainFolder: string; brainConnection: string
   teamFilter: CompanyTeamFilter | null
   setOpen: (open: boolean) => void; show: (tab?: CompanyTab, teamsView?: CompanyTeamsView) => void
   setTeamsView: (teamsView: CompanyTeamsView) => void
@@ -32,12 +32,13 @@ export const useCompanyPageStore = create<{
   setVaultBrowseCatalog: (open: boolean) => void
   setTeamFilter: (team: CompanyTeamFilter | null) => void
   showVault: (view?: CompanyVaultView, opts?: ShowVaultOptions) => void
-  showBrain: (opts?: { view?: string; folder?: string }) => void
+  showBrain: (opts?: { view?: string; folder?: string; connection?: string }) => void
+  setBrainConnection: (connection: string) => void
   showForTeam: (tab: 'skills' | 'vault', team: CompanyTeamFilter, vaultView?: CompanyVaultView) => void
 }>(set => ({
   open: false, tab: 'teams', teamsView: 'teams',
   vaultView: 'keys', vaultEndpoint: false, vaultBrowseCatalog: false,
-  brainView: '', brainFolder: '',
+  brainView: '', brainFolder: '', brainConnection: '',
   teamFilter: null,
   setOpen: open => set({ open }),
   show: (tab, teamsView) => set(state => ({ open: true, tab: tab ?? state.tab, teamsView: teamsView ?? state.teamsView })),
@@ -58,7 +59,9 @@ export const useCompanyPageStore = create<{
     tab: 'brain',
     brainView: opts?.view !== undefined ? opts.view : state.brainView,
     brainFolder: opts?.folder !== undefined ? opts.folder : state.brainFolder,
+    brainConnection: opts?.connection !== undefined ? opts.connection : state.brainConnection,
   })),
+  setBrainConnection: brainConnection => set({ brainConnection }),
   showForTeam: (tab, team, vaultView) => set(state => ({
     open: true,
     tab,
@@ -70,10 +73,11 @@ export const useCompanyPageStore = create<{
 }))
 
 /** Open Brain embedded inside Organization › Brain (#8766). */
-export function openOrganizationBrainPanel(view?: string | null, folder?: string | null): void {
+export function openOrganizationBrainPanel(view?: string | null, folder?: string | null, connection?: string | null): void {
   useCompanyPageStore.getState().showBrain({
     view: (view || '').trim(),
     folder: (folder || '').trim(),
+    ...(connection !== undefined ? { connection: (connection || '').trim() } : {}),
   })
 }
 
