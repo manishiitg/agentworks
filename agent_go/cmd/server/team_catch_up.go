@@ -233,7 +233,7 @@ func (api *StreamingAPI) teamCatchUpAction(_ context.Context, claims *UserClaims
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("Couldn't save the Team Catch up prompt. Try again")
 			}
-			if err := fsutil.WriteJSONAtomic(filepath.Join(dir, teamCatchUpTeamFile), cfg); err != nil {
+			if err := fsutil.WriteJSONAtomic(filepath.Join(dir, teamCatchUpTeamFile), cfg, 0o600); err != nil {
 				return nil, fmt.Errorf("Couldn't save the Team Catch up prompt. Try again")
 			}
 		} else {
@@ -243,7 +243,7 @@ func (api *StreamingAPI) teamCatchUpAction(_ context.Context, claims *UserClaims
 			if err := os.MkdirAll(filepath.Dir(userPath), 0o700); err != nil {
 				return nil, fmt.Errorf("Couldn't save your Catch up prompt. Try again")
 			}
-			if err := fsutil.WriteJSONAtomic(userPath, state); err != nil {
+			if err := fsutil.WriteJSONAtomic(userPath, state, 0o600); err != nil {
 				return nil, fmt.Errorf("Couldn't save your Catch up prompt. Try again")
 			}
 		}
@@ -287,7 +287,7 @@ func (api *StreamingAPI) teamCatchUpAction(_ context.Context, claims *UserClaims
 			if err := os.MkdirAll(filepath.Dir(userPath), 0o700); err != nil {
 				return nil, fmt.Errorf("Couldn't save Catch up progress. Try again")
 			}
-			if err := fsutil.WriteJSONAtomic(userPath, state); err != nil {
+			if err := fsutil.WriteJSONAtomic(userPath, state, 0o600); err != nil {
 				return nil, fmt.Errorf("Couldn't save Catch up progress. Try again")
 			}
 		}
