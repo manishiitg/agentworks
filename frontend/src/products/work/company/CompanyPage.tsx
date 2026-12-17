@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { LayoutGrid, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
+import { LayoutGrid, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
@@ -8,7 +8,7 @@ import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
 import { ConnectedBrains } from './ConnectedBrains'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
-import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
+import { OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
@@ -19,10 +19,10 @@ const CostsOverview = lazy(() => import('../../../components/providers/CostsOver
 const TeamsOverviewPage = lazy(() => import('../../../components/workspace/TeamsOverviewPage'))
 
 /**
- * Company (owner, 6 Dec 2026): the left menu's one entry for what the whole company shares, in tabs, replacing the
- * Bots row. Vault's Company keys, Apps and Costs show here; Brain is a full screen with its own chat, so its
- * tab opens it. Vault's tab is the Company keys everyone can read (the server decides who changes them); Manage Vault
- * opens the full Vault screen for the people it admits (admins and Vault readers). Costs is for admins (and project
+ * Company (owner, 6 Dec 2026; Vault folded in 17 Dec 2026, #8752): the left menu's one entry for what the whole
+ * company shares, in tabs, replacing the Bots row. Organization › Vault hosts Organization keys for everyone and
+ * embeds Vault management (MCPs, Access, Audit, MCP endpoint) for admins and Vault readers so Vault never jumps to
+ * a separate screen. Brain is a full screen with its own chat, so its tab opens it. Costs is for admins (and project
  * reviewers), the same people the server already shows it to. Connections is for admins: the company's apps every project
  * offers with one-click Connect (#6340), then the Google and Slack sign-in apps everyone connects their own account
  * through (#6306); the server's admin check decides, the tab only hides it.
@@ -36,7 +36,6 @@ export default function CompanyPage() {
   const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowed = useAuthStore(state => state.user?.allowed_products)
   const canSeeCosts = useCanReviewCode()
-  const canManageVault = useAuthStore(state => state.user?.is_admin === true || state.user?.is_vault_reader === true)
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
   const local = isLocalDeployment()
   const products = navigationProductSurfaceIDs(allowed, serverBrain)
@@ -63,7 +62,7 @@ export default function CompanyPage() {
   }, [current])
   const shownTeamsView = overview ? teamsView : 'teams'
   const tabClass = (on: boolean) => `inline-flex h-9 items-center gap-1.5 border-b-2 px-3 text-xs font-medium ${on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`
-  const openScreen = (surface: 'knowledgebase' | 'mcp-gateway') => { close(false); openProductWorkspace(surface) }
+  const openScreen = (surface: 'knowledgebase') => { close(false); openProductWorkspace(surface) }
   const tabButton = (item: (typeof tabs)[number]) => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <header className="flex h-12 shrink-0 items-center gap-2 px-4">
@@ -79,11 +78,7 @@ export default function CompanyPage() {
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
       {current === 'skills' && <CompanySkillsPanel />}
-      {current === 'vault' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
-        <CompanyKeysPanel
-          manageVaultAction={canManageVault ? <button type="button" onClick={() => openScreen('mcp-gateway')} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted"><Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Manage Vault</button> : undefined}
-        />
-      </div>}
+      {current === 'vault' && <OrganizationVaultTab />}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col">
         {overview && <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-3 sm:px-6">
           <span role="radiogroup" aria-label="Teams view" className="inline-flex rounded-md bg-muted p-0.5 text-xs">

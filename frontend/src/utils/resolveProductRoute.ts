@@ -9,6 +9,8 @@ import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
 import { useCommandDialogStore } from '../stores/useCommandDialogStore'
 import { useModeStore } from '../stores/useModeStore'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
+import { enabledProductSurfaces } from '../products/productSurfaceConfig'
+import { openOrganizationVaultPanel } from '../products/work/company/companyPageStore'
 import { openProductWorkspace } from './productWorkspaceNavigation'
 import { selectWorkflowPreset } from './workflowNavigation'
 import type { ProductRoute } from './productRoutes'
@@ -124,6 +126,12 @@ export async function resolveProductRoute(route: ProductRoute, signal: AbortSign
     // Opening the product the person just asked to create in (New project on the Projects page) keeps that request:
     // the product shows its create form instead of finding nothing open and returning to Projects.
     const { productCreateSurface, productCreateIntent, requestProductCreate } = useCommandDialogStore.getState()
+    // Deep links to /vault?view=... open Organization › Vault on the matching sub-tab (#8752) unless running standalone Vault.
+    const standaloneVaultOnly = enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'mcp-gateway'
+    if (route.surface === 'mcp-gateway' && !standaloneVaultOnly) {
+      openOrganizationVaultPanel(route.view)
+      return
+    }
     openProductWorkspace(route.surface)
     if (!route.id && productCreateSurface === route.surface) requestProductCreate(productCreateSurface, productCreateIntent ?? undefined)
     if (!route.id) {

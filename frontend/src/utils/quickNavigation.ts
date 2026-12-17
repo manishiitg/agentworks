@@ -6,6 +6,7 @@ import { useAppStore } from '../stores/useAppStore'
 import { useAuthStore } from '../stores/useAuthStore'
 import { openWorkspaceSettings } from './workspaceSettingsNavigation'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
+import { openOrganizationVaultPanel } from '../products/work/company/companyPageStore'
 import { openProductWorkspace } from './productWorkspaceNavigation'
 
 export type QuickNavigationScope = 'active' | 'workflows' | 'crew' | 'chats' | 'products' | 'panels' | 'create'
@@ -80,9 +81,9 @@ export function quickNavigationItems(
     if (user?.is_admin) menu('users', 'Users and access', 'Manage users and permissions')
     if (user) menu('mcp', 'Connect Claude, ChatGPT or Grok', 'Use AgentWorks from your own AI app')
   }
-  if (current === 'mcp-gateway' && products.includes(current) && gatewayAdminUrl() && user?.is_admin) {
-    menu('vault-audit', 'Vault audit logs', 'Vault · audit and analysis')
-    menu('vault-connect', 'Vault MCP endpoint', 'Vault · connection details')
+  if (products.includes('mcp-gateway') && gatewayAdminUrl() && (user?.is_admin || user?.is_vault_reader)) {
+    menu('vault-audit', 'Vault audit logs', 'Organization › Vault · audit and analysis')
+    menu('vault-connect', 'Vault MCP endpoint', 'Organization › Vault · connection details')
   }
   return items
 }
@@ -109,9 +110,7 @@ export function openQuickNavigation(item: QuickNavigationItem): boolean {
     return true
   }
   if (item.action === 'vault-audit' || item.action === 'vault-connect') {
-    const panel = item.action === 'vault-audit' ? 'audit' : 'connect'
-    openProductWorkspace('mcp-gateway')
-    window.dispatchEvent(new CustomEvent('vault-open-panel', { detail: panel }))
+    openOrganizationVaultPanel(item.action === 'vault-audit' ? 'audit' : 'connect')
     return true
   }
   const products = visibleProductSurfaceIDs(user?.allowed_products, user?.brain_available)

@@ -5,9 +5,9 @@ import {
   gatewayBaseUrl,
   visibleProductSurfaceIDs,
 } from '../../products/productSurfaceConfig'
-import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
+import { openOrganizationVaultPanel } from '../../products/work/company/companyPageStore'
 
-/** Same management admission for inline Vault and its standalone route link. */
+/** Same management admission for inline Vault and its route link. */
 export function useCanManageVault() {
   const allowed = useAuthStore((state) => state.user?.allowed_products)
   const admin = useAuthStore(
@@ -18,7 +18,7 @@ export function useCanManageVault() {
   return admin && Boolean(gatewayBaseUrl()) && visibleProductSurfaceIDs(allowed).includes('mcp-gateway')
 }
 
-/** Match the current Vault management route's product and administrator checks. */
+/** Open the matching Organization › Vault section instead of a separate Vault screen (#8752). */
 export function OpenVaultButton({
   panel = 'secrets',
 }: {
@@ -29,17 +29,7 @@ export function OpenVaultButton({
     <Button
       variant="ghost"
       size="sm"
-      onClick={() => {
-        try {
-          sessionStorage.setItem('vault.requested-panel', panel)
-        } catch {
-          /* Optional destination preference. */
-        }
-        openProductWorkspace('mcp-gateway')
-        window.dispatchEvent(
-          new CustomEvent('vault-open-panel', { detail: panel }),
-        )
-      }}
+      onClick={() => openOrganizationVaultPanel(panel)}
     >
       Open Vault
       <ArrowUpRight className="h-3.5 w-3.5" />

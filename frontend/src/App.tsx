@@ -7,7 +7,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
-import { useCompanyPageStore } from './products/work/company/companyPageStore'
+import { openOrganizationVaultPanel, useCompanyPageStore } from './products/work/company/companyPageStore'
+import { currentProductRoute } from './utils/productRoutes'
+import { replaceProductSelection } from './utils/productUrlNavigation'
 import { useCommandDialogStore } from './stores/useCommandDialogStore'
 import { useProjectDashboardPage } from './products/work/projectDashboardOpen'
 import { useProjectWorkflowPage } from './products/work/projectWorkflowOpen'
@@ -102,6 +104,18 @@ const hasOpenWorkspaceCollapsingPopup = () => {
     })
 }
 
+
+const VaultOrganizationRedirect = () => {
+  useEffect(() => {
+    const route = currentProductRoute()
+    const view = route?.surface === 'mcp-gateway' ? route.view : undefined
+    replaceProductSelection(() => {
+      useProductSurfaceStore.getState().setProductSurface('work')
+    })
+    openOrganizationVaultPanel(view)
+  }, [])
+  return <ProductSurfaceFallback label="Vault" />
+}
 
 function AppWorkspace() {
   const dashboardsOpen = useContext(DashboardsPageContext)
@@ -676,7 +690,9 @@ function AppWorkspace() {
         ) : productSurface === 'llm-gateway' ? (
           <ServerProductSurface product="llm-gateway" label="LLM Gateway" />
         ) : productSurface === 'mcp-gateway' ? (
-          <Suspense fallback={<ProductSurfaceFallback label="Vault" />}><GatewaySurface /></Suspense>
+          enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'mcp-gateway'
+            ? <Suspense fallback={<ProductSurfaceFallback label="Vault" />}><GatewaySurface standalone /></Suspense>
+            : <VaultOrganizationRedirect />
         ) : (
         <>
         <UpdateProgressToast />
