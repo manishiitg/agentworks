@@ -106,16 +106,26 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 		if _, bound, err := localCrewRoots(ref.Root); bound && err == nil {
 			actions = append(actions, "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import")
 		}
-		if err := register("manage_crew_chats", "Recognize this existing local folder (project_context), list your own native Claude/Codex conversations (native_list), preview its history (native_preview), or copy a chosen native_id into its own private tab (native_resume). setup_scan lists the folder's Claude Code, Codex and Cursor setup (rules, agents, commands, MCP servers, .env, memory, scripts); setup_import brings the chosen setup_ids into this project without changing the folder. Found files are not a claim that they were loaded. The original account and current permissions apply; opening never starts a model turn. terminal shows the command that opens a copy of your own Claude chat in your terminal.", map[string]any{
-			"action":    map[string]any{"type": "string", "enum": actions},
-			"native_id": externalString("Opaque id from native_list; required for native_preview or native_resume."),
-			"setup_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For setup_import: ids from setup_scan. Include env only when the person asks for their .env keys."},
-			"chat_id":   externalString("For terminal: your own chat ID from sessions list."),
+		if IsLocalMode() && !IsMultiUserMode() {
+			actions = append(actions, "machine_chats_scan", "machine_chats_import", "claude_sessions", "place_claude_session")
+		}
+		if err := register("manage_crew_chats", "Recognize this existing local folder (project_context), list your own native Claude/Codex conversations (native_list), preview its history (native_preview), or copy a chosen native_id into its own private tab (native_resume). setup_scan lists the folder's Claude Code, Codex and Cursor setup (rules, agents, commands, MCP servers, .env, memory, scripts); setup_import brings the chosen setup_ids into this project without changing the folder. machine_chats_scan and machine_chats_import list and idempotently import recent Claude/Codex/Cursor chats (and create new private projects) on this Mac or a named connected SSH machine. claude_sessions lists live Claude Code Remote Control sessions; place_claude_session adds one to an owned Mac or SSH machine project. Found files are not a claim that they were loaded. The original account and current permissions apply; opening never starts a model turn. terminal shows the command that opens a copy of your own Claude chat in your terminal.", map[string]any{
+			"action":               map[string]any{"type": "string", "enum": actions},
+			"native_id":            externalString("Opaque id from native_list; required for native_preview or native_resume."),
+			"setup_ids":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For setup_import: ids from setup_scan. Include env only when the person asks for their .env keys."},
+			"chat_id":              externalString("For terminal: your own chat ID from sessions list."),
+			"machine":              externalString("For machine_chats_scan, machine_chats_import, or place_claude_session: connected SSH machine name or connection ID (omit for this Mac)."),
+			"folders":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For machine_chats_import: optional folder paths to import; omit to import all recent unimported folders."},
+			"include_new_projects": map[string]any{"type": "boolean", "description": "For machine_chats_import: create private projects for new folders without a project yet (default true)."},
+			"session_id":           externalString("For place_claude_session: live Claude Code session_id from claude_sessions."),
+			"project_id":           externalString("For place_claude_session: target Mac or SSH machine project ID."),
+			"connection_id":        externalString("For place_claude_session: optional SSH machine connection ID when targeting an SSH machine project."),
 		}, []string{"action"}, func(r *http.Request, args map[string]any) (string, error) {
 			switch externalArg(args, "action") {
-			case "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal":
+			case "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal",
+				"machine_chats_scan", "machine_chats_import", "claude_sessions", "place_claude_session":
 			default:
-				return "", errors.New("Choose project_context, native_list, native_preview or native_resume.")
+				return "", errors.New("Choose project_context, native_list, native_preview, native_resume, machine_chats_scan, machine_chats_import, claude_sessions or place_claude_session.")
 			}
 			w := httptest.NewRecorder()
 			api.externalCrewChatsCall(w, r, args)

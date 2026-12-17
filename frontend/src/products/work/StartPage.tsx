@@ -219,11 +219,24 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
       unavailable: !entry.online,
     })),
   ]
-  // Continue a Claude Code session (owner, 15 Dec): on this Mac, into the chosen project or the session's own folder.
-  const claudeHere = !liveServer
+  // Continue a Claude Code session (owner, 15 Dec; SSH machine projects added #8767): on this Mac or connected SSH machines.
+  const claudeHere = !liveServer || isSSH
   const claudeSessions = useClaudeSessions(claudeHere)
   const [claudeOpen, setClaudeOpen] = useState(false)
-  const claudeProject = mode === 'project' && projectId ? { id: projectId, name: projectFolder || 'this project' } : localTarget ? { id: localTarget.id, name: localTarget.name } : undefined
+  const sshServerById = new Map(placeServers.filter(entry => entry.kind === 'ssh').map(entry => [entry.id, entry.name]))
+  const claudeProject = mode === 'project' && projectId
+    ? { id: projectId, name: projectFolder || 'this project', connectionId: isSSH ? liveServer?.id : undefined, machineName: isSSH ? liveServer?.name : 'This Mac' }
+    : localTarget
+      ? { id: localTarget.id, name: localTarget.name, connectionId: localTarget.connection && sshServerById.has(localTarget.connection) ? localTarget.connection : undefined, machineName: localTarget.connection ? (sshServerById.get(localTarget.connection) || localTarget.place) : 'This Mac' }
+      : undefined
+  const claudeProjects = (projects || [])
+    .filter(p => !p.connection || sshServerById.has(p.connection))
+    .map(p => ({
+      id: p.id,
+      name: p.name,
+      connectionId: p.connection || undefined,
+      machineName: p.connection ? (sshServerById.get(p.connection) || p.place) : 'This Mac',
+    }))
   const placeCards = targetPlaces ? allPlaceCards.filter(card => targetPlaces.has(card.id)) : allPlaceCards
   const imports = (liveServer && !isSSH) ? [] : [
     // One step for a folder's chats and setup (#7241, #7267, #7293).
@@ -234,7 +247,7 @@ export function StartPage({ projects, onThread, mode, place, projectId, projectF
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
     {project.sheet}
-    {claudeOpen && <ContinueClaudeSessionSheet sessions={claudeSessions} project={claudeProject} projects={(projects || []).filter(p => !p.connection).map(p => ({ id: p.id, name: p.name }))} onClose={() => setClaudeOpen(false)} />}
+    {claudeOpen && <ContinueClaudeSessionSheet sessions={claudeSessions} project={claudeProject} projects={claudeProjects} onClose={() => setClaudeOpen(false)} />}
     {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} macSchedules={isSSH ? newMacSchedules : undefined} machineName={isSSH ? liveServer?.name : undefined}
       chats={{ ...newChats, claudeFolder: claude.claudeDir, onClaudeFolder: claude.setClaudeDir, onBrowseClaude: claude.onBrowseClaude }}
       onImport={(ids, chats, schedules) => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined, { chats, claudeDir: claude.claudeDir, schedules })} onClose={() => { setSheet(false); claude.setClaudeDir(undefined) }} />}

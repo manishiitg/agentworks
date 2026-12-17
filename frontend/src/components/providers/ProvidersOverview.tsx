@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { openOnServerWebsite } from '../../utils/openOnServerWebsite'
-import { KeyRound, Loader2, Plus, Power, RefreshCw, Server, Terminal } from 'lucide-react'
+import { Download, KeyRound, Loader2, Plus, Power, RefreshCw, Server, Terminal } from 'lucide-react'
+import api from '../../services/api'
 import { desktopRequest, getSSHMachineHealth, restartSSHMachine, type DesktopConnection, type SSHMachineHealth, type SSHSandboxStatus } from '../../services/desktopConnections'
 import { SSHSandboxBadge, SSHSandboxFixDrawer } from '../../products/work/SSHSandboxStatusCard'
 import { SSHMachineHealthMetrics, SSHMachineLogsDrawer, formatBytesGB } from '../../products/work/SSHMachineHealthSection'
 import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
+import { MachineChatsImportPanel, type MachineChatsScan } from '../../products/work/MachineChatsImportPanel'
 import type { ProviderManifestEntry } from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { takePendingServerAddress } from '../workspace/ConnectedServersMenuItem'
@@ -64,6 +66,8 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
   const [expandedSandbox, setExpandedSandbox] = useState<Record<string, boolean>>({})
   const [sandboxOverrides, setSandboxOverrides] = useState<Record<string, SSHSandboxStatus>>({})
   const [sshHealth, setSSHHealth] = useState<Record<string, SSHMachineHealth>>({})
+  const [sshChatCounts, setSSHChatCounts] = useState<Record<string, number>>({})
+  const [chatsImportOpen, setChatsImportOpen] = useState<Record<string, boolean>>({})
   const [logsOpen, setLogsOpen] = useState<Record<string, boolean>>({})
   const [accountsModalServer, setAccountsModalServer] = useState<DesktopConnection | null>(null)
   const [confirmRestart, setConfirmRestart] = useState<string | null>(null)
@@ -75,6 +79,9 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
     for (const id of ids) {
       void getSSHMachineHealth(id)
         .then(data => setSSHHealth(prev => ({ ...prev, [id]: data })))
+        .catch(() => {})
+      void api.get<MachineChatsScan>('/api/agent-profiles/work/machine-chats', { connection: id })
+        .then(({ data }) => setSSHChatCounts(prev => ({ ...prev, [id]: data?.total_chats || 0 })))
         .catch(() => {})
     }
   }
@@ -118,6 +125,8 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
           const isReducedSandbox = isSSH && Boolean(sandbox) && sandbox!.level !== 'full'
           const drawerOpen = Boolean(expandedSandbox[server.id])
           const health = isSSH ? sshHealth[server.id] : undefined
+          const unimportedChats = isSSH ? sshChatCounts[server.id] : undefined
+          const isChatsOpen = Boolean(chatsImportOpen[server.id])
           const isRestarting = Boolean(restarting[server.id])
           const isLogsOpen = Boolean(logsOpen[server.id])
           const on = Object.entries(overview?.cells ?? {})
@@ -176,6 +185,20 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                 <div className="ml-auto flex flex-wrap gap-2">
                   {isSSH && (
                     <>
+                      <button
+                        type="button"
+                        disabled={isRestarting}
+                        data-testid={`ssh-import-chats-${server.id}`}
+                        onClick={() => setChatsImportOpen(prev => ({ ...prev, [server.id]: !prev[server.id] }))}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                          server.reachable && unimportedChats && unimportedChats > 0 && !isChatsOpen
+                            ? 'bg-primary text-primary-foreground hover:opacity-90'
+                            : 'border border-border bg-background text-foreground hover:bg-muted'
+                        }`}
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        {unimportedChats && unimportedChats > 0 ? `Import chats (${unimportedChats})` : unimportedChats === 0 ? 'Chats synced' : 'Import chats'}
+                      </button>
                       <button
                         type="button"
                         disabled={!server.reachable || isRestarting}
@@ -247,6 +270,21 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                     <button type="button" onClick={() => void doRestart(server.id)} className="rounded-md bg-destructive px-2.5 py-1 text-xs font-medium text-destructive-foreground hover:opacity-90">Restart service</button>
                     <button type="button" onClick={() => setConfirmRestart(null)} className="rounded-md border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted">Cancel</button>
                   </div>
+                </div>
+              )}
+              {isSSH && isChatsOpen && (
+                <div className="mt-3 border-t border-border pt-3">
+                  <MachineChatsImportPanel
+                    connectionId={server.id}
+                    machineName={server.name}
+                    online={server.reachable}
+                    onReconnect={reload}
+                    onImported={res => {
+                      if (res.errors.length === 0) {
+                        setSSHChatCounts(prev => ({ ...prev, [server.id]: 0 }))
+                      }
+                    }}
+                  />
                 </div>
               )}
               {isSSH && server.reachable && isLogsOpen && (
