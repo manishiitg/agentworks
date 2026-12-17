@@ -50,7 +50,26 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
     expect(host.querySelector('[role="radiogroup"]')).toBeNull()
     expect(host.querySelector('select[aria-label="Send to"]')).toBeNull()
     expect(host.textContent).toContain('All caught up')
-    expect(host.textContent).toContain('Knowledge')
+    const { teamRequest } = await import('./teamApi')
+    const request = vi.mocked(teamRequest)
+    request.mockClear()
+    request.mockResolvedValueOnce({ version: 1, team_brain_on: true, sources: [], available: [
+      { kind:'GitHub', title:'Release tools', id:'repo' }, { kind:'App', title:'Dashboard', id:'app' },
+      { kind:'Workflow', title:'Review', id:'workflow' },
+    ] })
+    await act(async () => button('Team resources')!.click())
+    expect(host.querySelector('h3')?.textContent).toBe('Team resources')
+    expect(host.textContent).not.toContain('Roster')
+    expect(host.textContent).not.toContain('Always-on agents')
+    expect(host.textContent).not.toContain('Start Team Knowledge')
+    expect([...host.querySelectorAll('summary')].map(el => el.querySelector('span')?.textContent)).toEqual([
+      'Documents & decisions', 'GitHub repositories', 'Apps', 'Workflows',
+    ])
+    expect(button('Add resources')).toBeTruthy()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][3]).toEqual({action:'context'})
+    await act(async () => button('‹ Back')!.click())
+    expect(host.textContent).toContain('Roster')
     await act(async () => openCrewAccess(project, '', 'team', 'onboarding'))
     expect(host.textContent).not.toContain('Roster')
     await act(async () => button('‹ Back')!.click())
