@@ -298,6 +298,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/company-skills", api.handleListCompanySkills).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills", api.handlePublishCompanySkill).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/notices", api.handlePluginNotices).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/team-onboarding/state", api.handleTeamOnboardingState).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/team-onboarding/apply", api.handleTeamOnboardingApply).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/project-files/long-notices", api.handleLongFileNotices).Methods("POST", "OPTIONS") // #8483
 	apiRouter.HandleFunc("/company-skills/targets", api.handleListCompanySkillTargets).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/{slug}", api.handleGetCompanySkill).Methods("GET", "OPTIONS")

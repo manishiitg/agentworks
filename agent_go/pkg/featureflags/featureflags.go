@@ -43,6 +43,7 @@ type Flag struct {
 
 // flags is every feature flag. Add new features at StageTest.
 var flags = []Flag{
+	{Name: "unified_team_onboarding", Description: "Unified Team Onboarding bundle: bulk publish and hybrid 1-click Apply/Update all + per-item Review/Apply/Skip for plugins, skills, slash commands, schedules, Team Vault secrets and MCP setup.", Issue: "#8688", Stage: StageTest},
 	{Name: "team_selection", Description: "Select individual people from a company Team in project People, with an access preview.", Issue: "#8652", Stage: StageTest},
 	{Name: "team_onboarding", Description: "Team onboarding from invitation to first task: an editable plan (first task, agents to meet), shown on the invitation, on joining and in Team > Onboarding.", Issue: "#8644", Stage: StageTest},
 	{Name: "live_shared_skills", Description: "Use the current shared skills and plugin guides without installing a copy.", Issue: "#8200", Stage: StageTest},
