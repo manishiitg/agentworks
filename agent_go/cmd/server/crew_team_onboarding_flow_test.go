@@ -120,3 +120,104 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 		t.Fatalf("a removed person still reads the onboarding: %s", w.Body.String())
 	}
 }
+
+// #8644: on an online project, a project User gets the short path (setup=false, can_edit=false, no candidates) and
+// onboarding_save is refused with 403, while a co-owner can edit the plan; also checks the zero-agents draft and
+// server-decided access badges (type / view / ask / empty).
+func TestTeamOnboardingProjectUserShortPathAndEditGuard(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	t.Setenv("MULTI_USER_MODE", "true")
+	const project = "online-team-test"
+	crewTeamTestDocs(t, project, project)
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"coowner","username":"coowner","can_create":true,"products":["work"]},{"id":"puser","username":"puser","can_create":true,"products":["work"]}]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddCoOwner("work", project, "coowner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser("work", project, "puser"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeam(crewTeam{ProjectID: project, OwnerID: "owner", On: true, People: []crewTeamPerson{}, Folder: crewTeamFolder{ID: "f-online", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	router := mux.NewRouter()
+	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+	call := func(user, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/crew-teams/"+project+"/checklists", strings.NewReader(body))
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	type plan struct {
+		FirstTask  string                `json:"first_task"`
+		Agents     []crewOnboardingAgent `json:"agents"`
+		Candidates []crewOnboardingAgent `json:"candidates"`
+		Saved      bool                  `json:"saved"`
+		CanEdit    bool                  `json:"can_edit"`
+		Setup      bool                  `json:"setup"`
+		Welcome    bool                  `json:"welcome"`
+	}
+	decode := func(w *httptest.ResponseRecorder) plan {
+		t.Helper()
+		if w.Code != 200 {
+			t.Fatalf("status %d: %s", w.Code, w.Body.String())
+		}
+		var out plan
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return out
+	}
+
+	// Zero-agents draft: concrete fallback first task, empty agents/candidates.
+	draft := decode(call("owner", `{"action":"onboarding"}`))
+	if draft.FirstTask == "" || len(draft.Agents) != 0 || len(draft.Candidates) != 0 || !draft.CanEdit || !draft.Setup || draft.Welcome {
+		t.Fatalf("owner zero-agent draft: %+v", draft)
+	}
+	// Co-owner gets setup=true, can_edit=true, welcome=true and can save the plan.
+	coView := decode(call("coowner", `{"action":"onboarding"}`))
+	if !coView.CanEdit || !coView.Setup || !coView.Welcome {
+		t.Fatalf("co-owner view: %+v", coView)
+	}
+	coSaved := decode(call("coowner", `{"action":"onboarding_save","first_task":"Check the project dashboard","featured":[]}`))
+	if !coSaved.Saved || coSaved.FirstTask != "Check the project dashboard" {
+		t.Fatalf("co-owner save: %+v", coSaved)
+	}
+	// Project User gets the short path (setup=false, can_edit=false, no candidates) and cannot overwrite the plan.
+	userView := decode(call("puser", `{"action":"onboarding"}`))
+	if userView.Setup || userView.CanEdit || !userView.Welcome || userView.Candidates != nil || userView.FirstTask != "Check the project dashboard" {
+		t.Fatalf("project User view: %+v", userView)
+	}
+	if w := call("puser", `{"action":"onboarding_save","first_task":"Tampered task","featured":[]}`); w.Code != 403 {
+		t.Fatalf("project User save = %d %s, want 403", w.Code, w.Body.String())
+	}
+	after := decode(call("owner", `{"action":"onboarding"}`))
+	if after.FirstTask != "Check the project dashboard" {
+		t.Fatalf("plan changed after refused save: %+v", after)
+	}
+
+	// Server-decided access badges on Team tab rows.
+	rows := []crewTeamTabAgent{
+		{ID: "mine", Mine: true, CanPairWrite: true},
+		{ID: "writer", CanPairWrite: true, ChatInvited: true, CanMessage: true},
+		{ID: "viewer", ChatInvited: true, CanMessage: true},
+		{ID: "asker", CanMessage: true},
+		{ID: "closed"},
+	}
+	crewTeamTabAccess(project, "puser", rows)
+	want := []string{"", "type", "view", "ask", ""}
+	for i, w := range want {
+		if rows[i].Access != w {
+			t.Fatalf("row %s access = %q, want %q", rows[i].ID, rows[i].Access, w)
+		}
+	}
+}

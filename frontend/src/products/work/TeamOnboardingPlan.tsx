@@ -133,7 +133,7 @@ export function TeamOnboardingPlan({ target, projectId, compact = false, childre
         <button type="button" onClick={draft} className="text-primary hover:underline">Draft with my agent</button>
         <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 text-primary hover:underline"><Pencil className="h-3 w-3" aria-hidden />Edit plan</button>
   </span>
-  return <><OnboardingCard compact={compact} hasSetup={!!children} controls={controls}>
+  return <><OnboardingCard compact={compact} hasSetup={!!children && view.setup !== false} controls={controls}>
     {editing ? <PlanEditor target={target} plan={view} onCancel={() => setEditing(false)} onSaved={next => { setView(next); setEditing(false) }} /> :
       view.can_edit && !compact && <p className="text-[11px] text-muted-foreground">{view.saved ? `Saved${view.updated_by ? ` by ${view.updated_by}` : ''}. ` : 'Drafted from the Team’s agents. Not saved yet. '}Everyone who joins sees this plan.</p>}
     <LivePlan editing={editing} projectId={projectId} plan={view} connection={target.connection} onStart={onStart} />
