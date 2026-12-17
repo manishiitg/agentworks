@@ -8,7 +8,10 @@ import { usePublishContinueOnlineStatus } from './useContinueOnlineStatus'
 
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
-const { request, send } = vi.hoisted(() => ({ request: vi.fn(), send: vi.fn() }))
+const { request, send, enqueue } = vi.hoisted(() => ({ request: vi.fn(), send: vi.fn(), enqueue: vi.fn() }))
+vi.mock('../../utils/workspacePaneChat', async importOriginal => ({
+  ...await importOriginal<typeof import('../../utils/workspacePaneChat')>(), sendWorkspacePaneMessageToChat: enqueue,
+}))
 vi.mock('../../products/work/teamApi', () => ({
   teamRequest: request, teamFailure: (cause: Error) => ({ message: cause.message }),
 }))
@@ -29,6 +32,7 @@ const open = async () => {
 beforeEach(() => {
   request.mockReset().mockImplementation(async (_target, _path, method) =>
     method === 'GET' ? { places: [mine] } : { ref: 'pick:example' })
+  enqueue.mockReset().mockResolvedValue({ tabId: source.tabId })
   send.mockReset().mockReturnValue(true)
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -143,4 +147,94 @@ it('points to this tab’s plan instead of starting a second transfer or claimin
     expect(document.querySelector('dialog')).toBeNull()
     expect(request).not.toHaveBeenCalled()
   }
+})
+
+const supported = { access_supported: true, places: [team, mine, machine] }
+const radio = (mode: string) => document.querySelector<HTMLInputElement>(`dialog input[value="${mode}"]`)!
+const postBodies = () => request.mock.calls.filter(call => call[2] === 'POST').map(call => call[3])
+const describeAccess = async () => {
+  await click('Customize with my agent')
+  const field = document.querySelector('dialog textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Let the release lead reply, and everyone else ask.')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('Review access')
+}
+const ready = { status: 'ready', default_level: 'ask', draft_ref: 'review:current', exceptions: [
+  { name: 'Release lead', level: 'reply' }, { name: 'Reviewer', level: 'read' }, { name: 'External', level: 'none' },
+] }
+
+it('combines the cloud choices, defaults to private and never carries cloud rights to a machine', async () => {
+  request.mockResolvedValueOnce(supported)
+  await open()
+  expect(radio('mine').checked).toBe(true)
+  await act(async () => radio('collaborate').click())
+  await click('Change')
+  expect(document.querySelectorAll('dialog [aria-pressed]')).toHaveLength(2)
+  expect(dialogButton('Launch')).toBeUndefined()
+  await click('Build box')
+  expect(radio('ask')).toBeNull()
+  await click('Review setup')
+  await click('Run online')
+  expect(postBodies()).toEqual([{ key: source.chatKey, place: machine }])
+})
+
+it.each(['mine', 'ask', 'collaborate'])('commits only the explicitly reviewed %s scope', async mode => {
+  request.mockResolvedValueOnce(supported)
+  await open()
+  await act(async () => radio('ask').click())
+  await act(async () => radio(mode).click())
+  expect(postBodies()).toEqual([])
+  expect(dialogText()?.includes('co-owners')).toBe(mode !== 'mine')
+  await click('Run online')
+  expect(postBodies()).toEqual([mode === 'mine'
+    ? { key: source.chatKey, place: mine }
+    : { key: source.chatKey, place: team, access: { mode } }])
+  expect(enqueue).not.toHaveBeenCalled()
+})
+
+it('asks the source agent for a draft and submits only its reviewed server reference', async () => {
+  request.mockResolvedValueOnce(supported).mockResolvedValueOnce(ready)
+  await open()
+  await describeAccess()
+  expect(enqueue).toHaveBeenCalledWith({ tabId: source.tabId, message: expect.stringContaining('continue_access_draft') })
+  const query = new URL(request.mock.calls[1][1], 'https://example.com').searchParams
+  expect(query.get('key')).toBe(source.chatKey)
+  expect(query.get('request_id')).toBeTruthy()
+  expect(enqueue.mock.calls[0][0].message).toContain(query.get('request_id'))
+  expect(postBodies()).toEqual([])
+  expect(send).not.toHaveBeenCalled()
+  for (const label of ['Ask only', 'Read and reply', 'Read and ask', 'No access', 'co-owners']) expect(dialogText()).toContain(label)
+  await click('Run online')
+  expect(postBodies()).toEqual([{ key: source.chatKey, place: team, access: { mode: 'custom', draft_ref: ready.draft_ref } }])
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('invalidates a previously reviewed scope after editing and refuses unknown people without a fallback', async () => {
+  request.mockResolvedValueOnce(supported).mockResolvedValueOnce(ready).mockResolvedValueOnce({ status: 'error', error: 'Ambiguous name' })
+  await open()
+  await describeAccess()
+  await click('Edit request')
+  expect(dialogButton('Run online')).toBeUndefined()
+  await click('Review access')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Ambiguous name')
+  expect(dialogButton('Run online')).toBeUndefined()
+  await click('Back')
+  await click('Not now')
+  expect(postBodies()).toEqual([])
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('ignores a late draft after Back and does not move or share', async () => {
+  let finish!: (value: typeof ready) => void
+  request.mockResolvedValueOnce(supported).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await open()
+  await describeAccess()
+  expect(dialogText()).toContain('Waiting')
+  await click('Back')
+  await act(async () => finish(ready))
+  expect(radio('mine').checked).toBe(true)
+  expect(dialogText()).not.toContain('Release lead')
+  expect(postBodies()).toEqual([])
 })
