@@ -1,28 +1,59 @@
 # Shared definitions referenced by id from a product.yaml ui.tips list.
+# Keep each tip to one plain sentence (<= 120 chars) for shipped default-on or StageEveryone features only.
 - id: quick-switcher
-  text: '⌘K / Ctrl+K searches projects, chats, panels and tabs. Try typing “slack”.'
+  text: '⌘K / Ctrl+K searches projects, chats, apps and tabs. Try typing “slack”.'
   skip_if_used: quick-switcher
+- id: voice-dictation-option
+  text: 'Hold ⌥ to dictate and auto-send on release, or tap ⌥ once for hands-free voice dictation.'
+- id: voice-busy-queue
+  text: 'Hold ⌘ while releasing ⌥ (or press ⌘↵) to queue a dictated message instead of steering a busy chat.'
+- id: pair-view-or-type
+  text: 'Pair a chat to invite teammates as View only or Can type — Can type uses the chat’s AI account.'
+- id: share-places
+  text: 'Open Share on any agent to make it reachable from Team, Slack, Google Apps, GitHub or other AI apps.'
+- id: claude-ai-link
+  text: 'Turn on Show on claude.ai in Model setup to follow a Mac Claude chat and answer approvals from your phone.'
+- id: connect-personal-ai-apps
+  text: 'Click “Connect Claude, ChatGPT or Grok…” in the chat tabs menu to use your projects from other AI apps.'
+- id: team-catch-me-up
+  text: 'Click Catch me up under a teammate in the Team panel for a quick summary of their readable chats.'
+- id: autopilot-goals
+  text: 'Use /autopilot to turn a chat into a goal-driven Autopilot lead that tracks tasks and linked asks.'
+- id: skill-picker-dollar
+  text: 'Type $ in chat to pick a project or shared skill without remembering its exact name.'
+- id: continue-online
+  text: 'Use Continue online to move a Mac chat to your Team’s online project so it keeps running 24/7.'
+- id: import-local-chat
+  text: 'Bring a local Claude Code, Codex or Cursor session into your project via Import local chat….'
+- id: remote-control-phone
+  text: 'Turn on Remote Control in the left menu to check chats, reply and approve work from your phone.'
+- id: model-switch-memory
+  text: 'Switch models or CLIs anytime in Model setup; each CLI and account remembers your last model and effort.'
+- id: watcher-slack-replies
+  text: 'Ask an agent to watch a Slack thread, inbox or PR so it wakes up automatically when replies arrive.'
+- id: agent-comments-voice
+  text: 'Leave feedback on any app or report with comments — voice dictation works in comment boxes too.'
 - id: team-ask-agent
-  text: 'Open a teammate’s agent from the Team panel and ask it directly. Its answer shows right there.'
+  text: 'Open a teammate’s shared agent from the Team panel to ask it directly; its answer shows right there.'
 - id: team-ask-files
   text: 'Asking a teammate’s agent? Attach files with the paperclip, just like in your own chat.'
 - id: team-fork-agent
-  text: 'Fork a teammate’s agent to carry its work on in your own chat.'
+  text: 'Fork a teammate’s agent to carry its work forward in your own chat, with or without its history.'
 - id: team-needs-you
   text: 'When an agent needs your approval or a decision, it asks you in its chat and you get an alert.'
 - id: team-invite
-  text: 'Invite a teammate from the Team panel. Their agents work on the project beside yours.'
+  text: 'Invite people or a whole Team in People so their agents work on the project beside yours.'
 - id: team-connect-cli
-  text: 'Use Claude Code or Codex? Run “agentworks setup claude --hooks” (or codex) to put that chat on your Team.'
+  text: 'Sign in to the Mac app to connect your Claude Code and Codex chats to your Team automatically.'
 - id: vault-secret-in-chat
-  text: 'Give a key or password in chat. It’s stored in Vault, and agents use it by name only.'
+  text: 'Paste a key or password in chat — it’s stored in Vault, and agents use it by name only.'
 - id: own-ai-account
-  text: 'Use your own AI account: sign in under Settings → AI accounts.'
+  text: 'Use your own AI login or API key under Settings → AI accounts, and switch per chat from Model setup.'
 - id: project-workflow
-  text: 'Ask your project for a workflow, e.g. “every Monday, collect the new issues and send me a summary”.'
+  text: 'Ask your project for a workflow, e.g. “every Monday, collect new issues and send me a summary”.'
 - id: reminders
-  text: 'Ask for a reminder, e.g. “check the deploy in 15 minutes”.'
+  text: 'Ask for a reminder in chat, e.g. “check the deploy in 15 minutes”.'
 - id: project-schedules-create
-  text: 'In a project you own, ask “run this report every weekday at 9am”. Automation shows, pauses or changes it.'
+  text: 'Ask “run this report every weekday at 9am” in a project you own; pause or edit it under Automations.'
 - id: project-dashboard-create
-  text: 'Ask “build a dashboard from these files”. Find it again with ⌘K / Ctrl+K.'
+  text: 'Ask “build an app from these files” or “make a report”. Find it again anytime with ⌘K / Ctrl+K.'

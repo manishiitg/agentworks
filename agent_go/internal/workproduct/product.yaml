@@ -212,6 +212,21 @@ branding:
 ui:
   tips:
     - id: quick-switcher
+    - id: voice-dictation-option
+    - id: voice-busy-queue
+    - id: pair-view-or-type
+    - id: share-places
+    - id: claude-ai-link
+    - id: connect-personal-ai-apps
+    - id: team-catch-me-up
+    - id: autopilot-goals
+    - id: skill-picker-dollar
+    - id: continue-online
+    - id: import-local-chat
+    - id: remote-control-phone
+    - id: model-switch-memory
+    - id: watcher-slack-replies
+    - id: agent-comments-voice
     - id: team-ask-agent
     - id: team-ask-files
     - id: team-fork-agent
