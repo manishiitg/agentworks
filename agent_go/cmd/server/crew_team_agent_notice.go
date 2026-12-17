@@ -32,10 +32,11 @@ var crewTeamNotices = struct {
 // told whose "you" it is.
 func crewTeamAgentSettingsSentence(t crewTeam, person, key, name string) string {
 	rule := t.agentRule(person, key)
-	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), WhenOthersAsk: rule.WhenOthersAsk, Audience: apicontract.TeamAudienceOnlyMe}
+	agent := crewTeamTabAgent{Name: name, WhenOthersAsk: rule.WhenOthersAsk, Audience: apicontract.TeamAudienceOnlyMe}
 	if reg, ok := t.registeredAgent(person, key); ok {
 		cur := t.withProjectRecord(reg)
 		agent.Audience, agent.Shared = apicontract.TeamAudience(cur.audience()), cur.Shared
+		agent.InTeam = cur.audience() != crewTeamAudienceOnlyMe || cur.Shared || len(cur.AskPeople) > 0
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On || serverSharing, agent)

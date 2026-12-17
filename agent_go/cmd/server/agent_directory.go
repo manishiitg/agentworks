@@ -479,6 +479,37 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			row["chats"] = selected
 		}
 		row["reach"] = crewDirectoryReach(true)
+		if profileID == crewProfileID && crewLivesOnServer(id) && onlineProjectSpace(id) == onlineSpaceTeam && slices.Contains(projectAgentAudience(id), claims.UserID) {
+			if st, ok := readCrewServerTeamCached(id); ok {
+				seenAddr := map[string]bool{}
+				for _, r := range outRows {
+					if addr, _ := r["target"].(string); addr != "" {
+						seenAddr[addr] = true
+					}
+				}
+				for _, reg := range st.Agents {
+					if reg.ID == "" || reg.OwnerID == claims.UserID || reg.ChatKey == "" || reg.Kind == "terminal" || hiddenFromTabStrip(reg.ChatKey) || crewFunctionTabKey(reg.ChatKey) {
+						continue
+					}
+					address := bridgeChatAddress(reg.OwnerID, profileID, id, reg.ChatKey)
+					if seenAddr[address] {
+						continue
+					}
+					if builds && crewSeatBuilderWithTeamSet(crewPath, reg.OwnerID, callerTeamSet) {
+						if !crewServerAskAdmits(id, reg.OwnerID, reg.ChatKey, claims.UserID) {
+							continue
+						}
+					} else if !crewServerExplicitAskOrChosen(id, reg.OwnerID, reg.ChatKey, claims.UserID) {
+						continue
+					}
+					if scopedOnly && !reach.allowsScopedAgent(crewPath, id, reg.ChatKey, address) && !reach.allowsTurnAgent(reg.ChatKey, address) {
+						continue
+					}
+					seenAddr[address] = true
+					outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "owner_id": reg.OwnerID, "owner": crewOwnerDisplayName(reg.OwnerID), "chat_id": reg.ChatKey, "crew_id": id, "crew_name": name, "name": firstNonEmptyTrimmed(reg.Name, "Agent"), "purpose": reg.Purpose, "examples": reg.Examples, "yours": false, "presence": "Runs when called", "delivery_mode": "on_request", "reach": "messages action=send(target=<id>); it answers in the returned inbox_id"})
+				}
+			}
+		}
 		outRows = append(outRows, row)
 		if !builds {
 			for _, agent := range row["chats"].([]sharedCrewAgent) {

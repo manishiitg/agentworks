@@ -611,5 +611,5 @@ func crewTeamOnlineScheduleChatShared(t crewTeam, onlineID, onlineOwner, viewer 
 	if !ok {
 		return false, false
 	}
-	return a.canRead(viewer), !a.private()
+	return a.canRead(viewer), a.canBeAsked(viewer)
 }

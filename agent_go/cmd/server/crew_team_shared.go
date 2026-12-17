@@ -14,9 +14,9 @@ func crewTeamMessageAdmits(t crewTeam, a crewTeamRegisteredAgent, viewer, via st
 	}
 	a = t.withProjectRecord(a)
 	if a.canBeAsked(viewer) {
-		logOnChange("team_message|"+t.ProjectID+"|"+a.ID+"|"+viewer, "[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=%t outcome=allowed", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience(), a.Shared)
+		logOnChange("team_message|"+t.ProjectID+"|"+a.ID+"|"+viewer, "[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=%t ask_people=%d outcome=allowed", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience(), a.Shared, len(a.AskPeople))
 		return nil
 	}
-	log.Printf("[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=false outcome=refused reason=not_shared", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience())
+	log.Printf("[CREW_TEAM] event=team_message project=%s agent=%s caller=%s via=%s pair=%s shared=%t ask_people=%d outcome=refused reason=not_shared", t.ProjectID, a.ID, logUsernameForUserID(viewer), via, a.audience(), a.Shared, len(a.AskPeople))
 	return admissionRefused(crewAgentPersonName(a.OwnerID) + " hasn't let the Team ask " + a.Name + ". Ask them to turn on \"Let the Team ask it\".")
 }
