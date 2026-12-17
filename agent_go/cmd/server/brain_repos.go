@@ -537,3 +537,12 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 	}
 	knowledgebaseWriteJSON(w, map[string]any{"hits": hits, "skipped_repos": skipped})
 }
+
+func brainReposConfigKey(workspace string) string {
+	return strings.Join(projectBrainRepos(context.Background(), workspace), ",")
+}
+
+func knowledgebaseWriteJSON(w http.ResponseWriter, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(payload)
+}

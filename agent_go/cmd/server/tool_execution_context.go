@@ -120,7 +120,6 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 		ctx = context.WithValue(ctx, pluginReadTurnKey{}, pluginTurn)
 		// A delegated or different product binding must not inherit setup authority.
 		ctx = context.WithValue(ctx, vaultBuilderKey{}, nil)
-		ctx = context.WithValue(ctx, knowledgeProjectBuilderKey{}, nil)
 		if operationID := virtualtools.FeedbackOperationFromContext(requestCtx); operationID != "" {
 			ctx = virtualtools.WithFeedbackOperation(ctx, operationID)
 		}
@@ -163,13 +162,6 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 				return nil, fmt.Errorf("Vault builder requires an administrator-owned session")
 			}
 			ctx = context.WithValue(ctx, vaultBuilderKey{}, vaultBuilderAuthority{copy.UserID, toolSession})
-		}
-		if knowledgeProjectBuilderQuery(req, &copy, authoritySession, toolSession, readOnly) &&
-			(callerSession == "" || callerSession == toolSession) {
-			ctx = context.WithValue(ctx, knowledgeProjectBuilderKey{}, knowledgeProjectBuilderAuthority{copy.UserID, req.SelectedFolder, toolSession})
-		} else if isProjectProfileID(req.AgentProfileID) && isKnowledgeProjectTool(tool) {
-			log.Printf("[KB_PROJECT] no Builder authority for %s: phase=%s mode=%s triggered_by=%q bot=%q caller=%q tool_session=%q authority=%q owned=%v read_only=%v",
-				tool, req.PhaseID, req.AgentMode, req.TriggeredBy, req.BotPlatform, callerSession, toolSession, authoritySession, callerOwnedBySession, readOnly)
 		}
 
 		action := ""
