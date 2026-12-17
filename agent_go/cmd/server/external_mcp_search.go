@@ -35,14 +35,14 @@ func externalMCPSearchTools(args map[string]any, listed []externalTool) *mcp.Cal
 	// A page is 10 to 20 tools; a larger request gets 20 rather than an error that costs the agent a turn.
 	limit = min(max(limit, externalSearchDefaultLimit), externalSearchMaxLimit)
 
-	words := strings.Fields(strings.ToLower(strings.NewReplacer("_", " ", "-", " ").Replace(query)))
+	words := strings.Fields(strings.ToLower(strings.NewReplacer("_", " ", "-", " ", ".", " ").Replace(query)))
 	type hit struct {
 		tool  externalTool
 		score int
 	}
 	hits := make([]hit, 0, len(listed))
 	for _, tool := range listed {
-		name := strings.ToLower(strings.NewReplacer("_", " ", "-", " ").Replace(tool.Name))
+		name := strings.ToLower(strings.NewReplacer("_", " ", "-", " ", ".", " ").Replace(tool.Name))
 		description := strings.ToLower(tool.Description)
 		score, matched := 0, true
 		for _, word := range words {

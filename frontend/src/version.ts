@@ -1,2 +1,2 @@
-// Auto-bumped on every commit by scripts/bump_version.sh. Do not edit by hand.
+// Auto-updated by pre-commit hook on every commit
 export const APP_VERSION = '0.50.6817'

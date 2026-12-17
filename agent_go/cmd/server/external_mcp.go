@@ -47,7 +47,7 @@ var externalMCPToolNames = []string{externalMCPToolSpec, externalMCPToolSearch, 
 // Remote instructions are short: the two tool descriptions teach the
 // protocol, since hosted clients may not deliver initialize instructions at
 // all (ChatGPT delivers tools only).
-const externalMCPInstructions = `You are connected to an AgentWorks server. <!-- product:agentworks -->Find the user's workflows with workflow action=list (IDs are never file paths). <!-- /product --><!-- product:work -->Find their projects with workspace action=list.<!-- /product --> <!-- product:work -->Admins and project reviewers also get audited project review (workspace_review).<!-- /product --> Your sign-in has the person's website role: owners and editors build (Builder), people using shared work run it (Run). Machine and device connections keep their own limits. Find tools with search_tools, read their schemas with get_api_spec and run them with call_tool; use only tools listed for this connection. Dashboards: read help action=topic topic="dashboard-authoring" before building one. help action=context, action=topics and action=skills give current guides.`
+const externalMCPInstructions = `You are connected to an AgentWorks server. <!-- product:agentworks -->Find the user's workflows with workflow action=list (IDs are never file paths). <!-- /product --><!-- product:work -->Find their projects with workspace action=list.<!-- /product --> <!-- product:work -->Admins and project reviewers also get audited project review (workspace_review).<!-- /product --> Your sign-in has the person's website role: owners and editors build (Builder), people using shared work run it (Run). Machine and device connections keep their own limits. Find tools with search_tools, read their schemas with get_api_spec and run them with call_tool; use only tools listed for this connection. Org/Team live skills and plugin guides are available via company_skills action=guides/read_guide (zero install); authorized Org/Team Vault MCP tools (vault.<app>.<tool>) are discoverable via search_tools, get_api_spec and call_tool. For Chat schedules, scripted plugins, or Pairing/Sharing a chat with teammates, point the person to open AgentWorks in their browser (private company cloud or Online Project). Dashboards: read help action=topic topic="dashboard-authoring" before building one. help action=context, action=topics and action=skills give current guides.`
 
 const externalMCPReadOnlyInstructions = `You are connected to an AgentWorks server with a reading connection: every tool reads; nothing creates, edits or runs. <!-- product:agentworks -->Find the user's workflows with workflow action=list (IDs are never file paths). <!-- /product --><!-- product:work -->Find their projects with workspace action=list.<!-- /product --> <!-- product:work -->Admins and project reviewers also get audited project review (workspace_review).<!-- /product --> Find tools with search_tools, read their schemas with get_api_spec and run them with call_tool. If the task needs a change, say so instead of attempting one. help action=context, action=topics and action=skills give current guides.`
 
@@ -315,10 +315,22 @@ func (api *StreamingAPI) externalMCPDispatch(ctx context.Context, r *http.Reques
 		args = map[string]any{}
 	}
 	if name == externalMCPToolSearch {
-		return externalMCPSearchTools(args, externalListedTools(GetUserFromContext(r.Context()), allowed))
+		claims := GetUserFromContext(r.Context())
+		listed := externalListedTools(claims, allowed)
+		if vaultTools := externalVaultMCPTools(ctx, claims); len(vaultTools) > 0 {
+			listed = append(listed, vaultTools...)
+		}
+		return externalMCPSearchTools(args, listed)
 	}
 	if name == externalMCPToolSpec {
-		return externalMCPAPISpec(args, externalListedTools(GetUserFromContext(r.Context()), allowed), func(value map[string]any, names []string) {
+		claims := GetUserFromContext(r.Context())
+		listed := externalListedTools(claims, allowed)
+		if externalMCPAPISpecNeedsVault(args) {
+			if vaultTools := externalVaultMCPTools(ctx, claims); len(vaultTools) > 0 {
+				listed = append(listed, vaultTools...)
+			}
+		}
+		return externalMCPAPISpec(args, listed, func(value map[string]any, names []string) {
 			handle, _ := args["guidance_session_id"].(string)
 			api.externalPrepareGuidance(r, value, handle)
 		})
@@ -330,6 +342,13 @@ func (api *StreamingAPI) externalMCPDispatch(ctx context.Context, r *http.Reques
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return mcp.NewToolResultError("invalid_arguments: call_tool requires the tool name in \"name\" (discover names with get_api_spec)")
+	}
+	if strings.HasPrefix(target, externalMCPVaultPrefix) {
+		callArgs, _ := args["arguments"].(map[string]any)
+		if callArgs == nil {
+			callArgs = map[string]any{}
+		}
+		return api.externalMCPVaultCall(ctx, GetUserFromContext(r.Context()), target, callArgs)
 	}
 	byName := make(map[string]externalTool, len(allowed))
 	for _, tool := range allowed {

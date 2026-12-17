@@ -21,13 +21,87 @@ import (
 )
 
 type externalMCPSkillRecord struct {
-	ProjectID   string
-	ProjectRoot string
-	FolderName  string
-	URI         string
-	Name        string
-	Description string
-	Resources   []mcpclient.SkillResourceManifest
+	ProjectID     string
+	ProjectRoot   string
+	FolderName    string
+	SharedGuideID string
+	URI           string
+	Name          string
+	Description   string
+	Resources     []mcpclient.SkillResourceManifest
+}
+
+const externalMCPSharedSkillHost = "shared"
+
+func externalMCPSharedSegment(guideID string) string {
+	return strings.ReplaceAll(strings.TrimSpace(guideID), ":", "--")
+}
+
+// externalAuthorizedSharedSkills surfaces live Org/Team Shared guidance (#8200, #8785)
+// over SEP-2640 using skill://shared/<segment>/<file> URIs, re-checking grants on every call.
+func externalAuthorizedSharedSkills(ctx context.Context, claims *UserClaims) []externalMCPSkillRecord {
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || IsLocalMode() {
+		return nil
+	}
+	if claims.AccessToken != nil && claims.AccessToken.FileGuard != nil {
+		return nil
+	}
+	store, actor, items, err := sharedSummaries(ctx)
+	if err != nil || len(items) == 0 {
+		return nil
+	}
+	var out []externalMCPSkillRecord
+	seen := map[string]bool{}
+	for _, item := range items {
+		release, rErr := loadSharedRelease(ctx, store, actor, item)
+		if rErr != nil {
+			continue
+		}
+		for _, g := range release.guides {
+			seg := externalMCPSharedSegment(g.ID)
+			if _, nErr := mcpclient.ValidateRemoteSkillName(seg); nErr != nil {
+				continue
+			}
+			entryURI := fmt.Sprintf("skill://%s/%s/%s", externalMCPSharedSkillHost, seg, skills.SkillFileName)
+			if _, uErr := mcpclient.ValidateSkillURI(entryURI); uErr != nil || seen[entryURI] {
+				continue
+			}
+			seen[entryURI] = true
+			docs := release.files[g.ID]
+			paths := make([]string, 0, len(docs))
+			for rel := range docs {
+				paths = append(paths, rel)
+			}
+			sort.Strings(paths)
+			resources := make([]mcpclient.SkillResourceManifest, 0, len(paths))
+			for _, rel := range paths {
+				data := docs[rel]
+				subURI := fmt.Sprintf("skill://%s/%s/%s", externalMCPSharedSkillHost, seg, rel)
+				if _, suErr := mcpclient.ValidateSkillURI(subURI); suErr != nil {
+					continue
+				}
+				sum := sha256.Sum256(data)
+				resources = append(resources, mcpclient.SkillResourceManifest{
+					URI:    subURI,
+					Digest: "sha256:" + hex.EncodeToString(sum[:]),
+					Size:   int64(len(data)),
+				})
+			}
+			out = append(out, externalMCPSkillRecord{
+				ProjectID:     externalMCPSharedSkillHost,
+				FolderName:    seg,
+				SharedGuideID: g.ID,
+				URI:           entryURI,
+				Name:          seg,
+				Description:   strings.TrimSpace(g.Description),
+				Resources:     resources,
+			})
+		}
+	}
+	if len(out) > 0 {
+		logOnChangeEvery("ext_mcp_shared_sep2640|"+claims.UserID, 0, "[EXTERNAL_MCP_SKILLS] event=shared_listed person=%s guides=%d via=sep2640", claims.UserID, len(out))
+	}
+	return out
 }
 
 // externalMCPSkillsHTTP intercepts SEP-2640 (io.modelcontextprotocol/skills)
@@ -213,6 +287,7 @@ func externalAuthorizedProjectSkills(ctx context.Context, claims *UserClaims) ([
 			})
 		}
 	}
+	out = append(out, externalAuthorizedSharedSkills(ctx, claims)...)
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].URI < out[j].URI
 	})
@@ -312,6 +387,25 @@ func (api *StreamingAPI) handleExternalMCPSkillRead(w http.ResponseWriter, r *ht
 	for _, rec := range records {
 		if rec.ProjectID != projectID || rec.FolderName != folderName {
 			continue
+		}
+		if rec.SharedGuideID != "" {
+			reply, sErr := serveSharedGuidance(r.Context(), rec.SharedGuideID, relPath)
+			if sErr != nil {
+				log.Printf("[MCP] event=external_skill_refused method=resources/read user=%q uri=%q reason=shared_unavailable", claims.UserID, uri)
+				externalMCPJSONRPCError(w, id, mcp.RESOURCE_NOT_FOUND, errSharedUnavailable.Error())
+				return
+			}
+			log.Printf("[MCP] event=external_skill_loaded user=%q project=%q skill=%q path=%q bytes=%d", claims.UserID, projectID, folderName, relPath, len(reply.Content))
+			externalMCPJSONRPCResult(w, id, mcp.ReadResourceResult{
+				Contents: []mcp.ResourceContents{
+					mcp.TextResourceContents{
+						URI:      uri,
+						MIMEType: "text/markdown",
+						Text:     reply.Content,
+					},
+				},
+			})
+			return
 		}
 		reader := skills.NewInstalledSkillReader(getWorkspaceAPIURL(), rec.ProjectRoot)
 		file, readErr := reader(folderName, relPath)

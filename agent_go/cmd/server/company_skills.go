@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -734,11 +735,13 @@ func shortSkillVersion(v string) string {
 
 // externalCompanySkillsDefinition registers the standalone company_skills tool in the external MCP catalog.
 func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(externalCompanySkillsTool, "Company skills registry (separate from Brain knowledge). action=list finds accessible company skills; action=get returns one skill's files; action=list_targets returns active company people and accessible Teams for scoping access; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) — new skills require explicit access (\"company\" or \"users\" with allowed_users/allowed_teams), updates keep existing access when omitted (text-only skills: any signed-in user; updates require original author or admin; skills with scripts: administrators only); action=set_access changes who can see and install a skill; action=delete removes a company skill.", true, false, map[string]any{
-		"action": map[string]any{"type": "string", "enum": []any{"list", "get", "list_targets", "publish", "set_access", "delete"}, "description": "Action to perform."},
-		"slug":   externalString("Skill slug (required for get, set_access, and delete; optional for publish, defaults to SKILL.md frontmatter name)."),
-		"query":  externalString("Optional search query for list or list_targets (matches name, slug, email, or username)."),
-		"access": map[string]any{"type": "string", "enum": []any{"company", "users"}, "description": "Required when publishing a new skill (optional on updates to keep existing access): company (everyone) or users (only allowed_users / allowed_teams + author + admins)."},
+	add(externalCompanySkillsTool, "Company skills & live Shared guidance (separate from Brain knowledge). action=guides lists live Org/Team skills and plugin guides you can read right away with zero install (even before joining a project); action=read_guide reads one live guide's SKILL.md or supporting file by guide_id (and optional guide_file); action=list finds accessible company skills; action=get returns one skill's files; action=list_targets returns active company people and accessible Teams for scoping access; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) — new skills require explicit access (\"company\" or \"users\" with allowed_users/allowed_teams), updates keep existing access when omitted (text-only skills: any signed-in user; updates require original author or admin; skills with scripts: administrators only); action=set_access changes who can see and install a skill; action=delete removes a company skill.", true, false, map[string]any{
+		"action":     map[string]any{"type": "string", "enum": []any{"guides", "read_guide", "list", "get", "list_targets", "publish", "set_access", "delete"}, "description": "Action to perform."},
+		"guide_id":   externalString("Live shared guide ID from action=guides (for example \"my-skill\" or \"my-plugin:review\"); required for read_guide."),
+		"guide_file": externalString("Optional supporting file path inside the guide for read_guide (defaults to SKILL.md)."),
+		"slug":       externalString("Skill slug (required for get, set_access, and delete; optional for publish, defaults to SKILL.md frontmatter name)."),
+		"query":      externalString("Optional search query for list or list_targets (matches name, slug, email, or username)."),
+		"access":     map[string]any{"type": "string", "enum": []any{"company", "users"}, "description": "Required when publishing a new skill (optional on updates to keep existing access): company (everyone) or users (only allowed_users / allowed_teams + author + admins)."},
 		"allowed_users": map[string]any{
 			"type":        "array",
 			"items":       map[string]any{"type": "string"},
@@ -944,6 +947,34 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			workspace = externalArg(args, "workspace_path")
 		}
 		switch action {
+		case "guides", "read_guide":
+			conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
+			if !ok {
+				writeCompanySkillsError(w, remoteCompanySkillsNotLinkedError(reason))
+				return
+			}
+			guideID := ""
+			guideFile := ""
+			if action == "read_guide" {
+				guideID = strings.TrimSpace(externalArg(args, "guide_id"))
+				if guideID == "" {
+					externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "guide_id is required for read_guide.")
+					return
+				}
+				guideFile = strings.TrimSpace(externalArg(args, "guide_file"))
+			}
+			q := url.Values{"id": {guideID}, "file": {guideFile}}
+			status, data, reqErr := remoteCompanySkillsDo(r.Context(), actor.UserID, conn, http.MethodGet, "/api"+sharedGuidancePath+"?"+q.Encode(), nil, remoteCompanySkillsPkgTimeout)
+			if reqErr != nil || status != http.StatusOK {
+				externalError(w, http.StatusNotFound, "unavailable", errSharedUnavailable.Error())
+				return
+			}
+			var reply sharedReply
+			if json.Unmarshal(data, &reply) != nil {
+				externalError(w, http.StatusBadGateway, "unavailable", errSharedUnavailable.Error())
+				return
+			}
+			externalJSON(w, reply)
 		case "list":
 			conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
 			if !ok {
@@ -1022,6 +1053,26 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		return
 	}
 	switch action {
+	case "guides":
+		reply, err := serveSharedGuidance(r.Context(), "", "")
+		if err != nil {
+			externalError(w, http.StatusNotFound, "unavailable", errSharedUnavailable.Error())
+			return
+		}
+		logOnChangeEvery("ext_mcp_shared_tool|"+actor.UserID, 0, "[EXTERNAL_MCP_SKILLS] event=shared_listed person=%s guides=%d via=tool", actor.UserID, len(reply.Guides))
+		externalJSON(w, reply)
+	case "read_guide":
+		guideID := strings.TrimSpace(externalArg(args, "guide_id"))
+		if guideID == "" {
+			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "guide_id is required for read_guide.")
+			return
+		}
+		reply, err := serveSharedGuidance(r.Context(), guideID, strings.TrimSpace(externalArg(args, "guide_file")))
+		if err != nil {
+			externalError(w, http.StatusNotFound, "unavailable", errSharedUnavailable.Error())
+			return
+		}
+		externalJSON(w, reply)
 	case "list":
 		items, err := store.ListFor(actor, externalArg(args, "query"))
 		if err != nil {
