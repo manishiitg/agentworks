@@ -37,7 +37,10 @@ vi.mock('../../knowledgebase/KnowledgebaseSurface', () => ({
 vi.mock('./CompanyTeamsSection', () => ({ CompanyTeamsSection: () => <div data-testid="mock-teams" /> }))
 vi.mock('./CompanySkillsPanel', () => ({ CompanySkillsPanel: () => <div data-testid="mock-skills" /> }))
 vi.mock('./CompanyAppsPanel', () => ({ CompanyAppsPanel: () => <div data-testid="mock-apps" /> }))
-vi.mock('../../mcp-gateway/OrganizationVaultTab', () => ({ OrganizationVaultTab: () => <div data-testid="mock-vault" /> }))
+vi.mock('../../mcp-gateway/OrganizationVaultTab', () => ({
+  OrganizationVaultTab: () => <div data-testid="mock-vault" />,
+  OrganizationMcpEndpointTab: () => <div data-testid="mock-endpoint" />,
+}))
 vi.mock('../../../hooks/useCanReviewCode', () => ({ useCanReviewCode: () => false }))
 vi.mock('../../../stores/useAuthStore', () => ({
   useAuthStore: (select: (state: { user: { brain_available: boolean; allowed_products: string[]; is_admin: boolean } }) => unknown) =>
