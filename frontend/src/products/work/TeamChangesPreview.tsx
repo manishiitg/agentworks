@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   BookOpen, Check, ChevronDown, ChevronRight, Github, Hash, MessageCircle,
-  MessagesSquare, RotateCcw, Share2, Sparkles, Users, X,
+  RotateCcw, Share2, Sparkles, Users, X,
 } from 'lucide-react'
 
 const entries = ['Share', 'Catch up', 'Knowledge'] as const
@@ -57,7 +57,7 @@ function PreviewDialog({ initial, close }: { initial: Entry; close: () => void }
 }
 
 function Example({ initial }: { initial: Entry }) {
-  const [page, show] = useState<Entry | 'Pairing' | 'Chat'>(initial)
+  const [page, show] = useState<Entry | 'Pairing'>(initial)
   const [active, setActive] = useState(['Slack'])
   const [seen, setSeen] = useState<string[]>([])
   const [digest, setDigest] = useState<string[]>([])
@@ -96,12 +96,6 @@ function Example({ initial }: { initial: Entry }) {
           <h3 className="font-semibold">Pairing is off for Launch guide</h3>
           <p>Only you can read this chat. Sharing lets someone ask the agent a question without opening your conversation.</p>
           <button className={button} onClick={() => show('Share')}>Back to Share</button>
-        </div>}
-        {page === 'Chat' && <div className={card}>
-          <h3 className="font-semibold">Release review <span className={small}>· Alex’s chat · View only</span></h3>
-          <p className="ml-auto w-fit rounded-xl bg-muted px-4 py-2">What is left to check?</p>
-          <p>Mobile review is scheduled for Thursday. Desktop checks passed.</p>
-          <p className={small}>You can read this conversation but can’t reply.</p>
         </div>}
         {page === 'Catch up' && <section className={card}>
           <h3 className="flex items-center gap-2 font-semibold"><Sparkles className={icon + ' text-primary'} />Catch up</h3>
@@ -156,10 +150,6 @@ function Example({ initial }: { initial: Entry }) {
             {answered ? <p role="status">Example reply: Priya reviews the mobile release.</p> :
               <button className={primary} onClick={() => answer(true)}>Preview reply</button>}
           </div>}
-        </div>
-        <div className="space-y-2 border-t border-border pt-3">
-          <h4 className="text-xs font-semibold">Paired chats</h4>
-          <button className="flex w-full items-center gap-2 text-left" onClick={() => show('Chat')}><MessagesSquare className={icon} />Release review <span className={'ml-auto ' + small}>View only</span></button>
         </div>
         <button className="flex w-full items-center gap-2 border-t border-border pt-3 text-left" onClick={() => show('Knowledge')}>
           <BookOpen className={icon} /> Knowledge <ChevronRight className={icon + ' ml-auto'} />
