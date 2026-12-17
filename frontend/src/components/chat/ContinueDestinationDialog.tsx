@@ -3,12 +3,8 @@ import { ArrowRight, Cloud, Terminal, X } from 'lucide-react'
 import { teamFailure, teamRequest } from '../../products/work/teamApi'
 import { sendToTab } from '../../utils/agentPurposeDraft'
 import { CONTINUE_ONLINE_ASK } from './ContinueOnline'
+import { RunOnlineReview, isPersonal, type Place } from './RunOnlineReview'
 
-type Place = {
-  kind: 'server' | 'ssh'; space?: 'mine' | 'team'; connection: string; team?: string; project: string
-  name: string; project_name: string; problem?: string
-}
-const isPersonal = (row: Place) => row.kind === 'server' && row.space === 'mine'
 const route = '/continue-online/destinations'
 
 class StepTimeout extends Error {
@@ -56,14 +52,16 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
         if (request.signal.aborted) return
         const usable = (data.places || []).filter(row => !row.problem)
         usable.sort((a, b) => Number(a.kind === 'ssh') - Number(b.kind === 'ssh'))
-        const direct = usable.length === 1 && isPersonal(usable[0])
-        console.info(`[CONTINUE_ONLINE] event=destination auto=${direct} count=${usable.length}`)
+        // Only the app menu has already confirmed the move. Opening the chat review is read-only.
+        const direct = !!app && usable.length === 1 && isPersonal(usable[0])
+        const initial = usable.length === 1 ? usable[0] : app ? undefined : usable.find(isPersonal)
+        console.info(`[CONTINUE_ONLINE] event=destination auto=${direct} count=${usable.length} initial=${initial?.space || initial?.kind || 'none'}`)
         if (direct) {
           void confirm(usable[0], request.signal)
           return
         }
         setPlaces(usable)
-        choose(usable.length === 1 ? usable[0] : undefined)
+        choose(initial)
         if (!usable.length) setError(data.places?.find(row => row.problem)?.problem || 'No destination is available right now.')
       })
       .catch(e => { if (!request.signal.aborted) setError(teamFailure(e).message) })
@@ -108,10 +106,18 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
     }
   }
 
+  if (!app) return <dialog ref={dialog} aria-labelledby="continue-title"
+    className="m-auto max-h-[94dvh] w-[29.5rem] max-w-[96vw] overflow-y-auto rounded-2xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-background/50 sm:p-5"
+    onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+    <RunOnlineReview key={attempt} places={places} choice={choice} busy={busy} error={error}
+      choose={place => { choose(place); setError('') }} close={close} retry={() => retry(n => n + 1)}
+      confirm={place => void confirm(place)} />
+  </dialog>
+
   return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-foreground/20"
     onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <div className="mb-3 flex items-center gap-2">
-      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : app ? `Move ${app.title} online` : 'Continue online'}</h2>
+      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : `Move ${app.title} online`}</h2>
       <button disabled={busy} aria-label="Close" onClick={close}><X size={16} /></button>
     </div>
     {places && places.length > 1 && <div className="max-h-[45vh] overflow-y-auto">
