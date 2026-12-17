@@ -36,7 +36,7 @@ export const useCompanyPageStore = create<{
   setBrainConnection: (connection: string) => void
   showForTeam: (tab: 'skills' | 'vault', team: CompanyTeamFilter, vaultView?: CompanyVaultView) => void
 }>(set => ({
-  open: false, tab: 'teams', teamsView: 'teams',
+  open: false, tab: 'vault', teamsView: 'teams',
   vaultView: 'keys', vaultEndpoint: false, vaultBrowseCatalog: false,
   brainView: '', brainFolder: '', brainConnection: '',
   teamFilter: null,

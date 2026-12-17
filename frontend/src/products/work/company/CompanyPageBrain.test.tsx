@@ -13,9 +13,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../productSurfaceConfig', () => ({
-  gatewayAdminUrl: () => null,
+  gatewayAdminUrl: () => 'https://vault.example.com',
   isLocalDeployment: () => mocks.local,
-  navigationProductSurfaceIDs: () => ['work'],
+  navigationProductSurfaceIDs: () => ['work', 'mcp-gateway'],
 }))
 vi.mock('./ConnectedBrains', () => ({
   useConnectedBrainServers: () => ({
@@ -74,7 +74,8 @@ describe('Organization › Brain embedding (#8766)', () => {
     try {
       await act(async () => root.render(<CompanyPage />))
       const navButtons = [...host.querySelectorAll('nav[aria-label="Organization"] button')].map(btn => btn.textContent?.trim())
-      expect(navButtons).toContain('Brain')
+      expect(navButtons[0]).toContain('Vault')
+      expect(navButtons.at(-1)).toBe('Brain')
       expect(navButtons).toContain('Skills')
       const surface = host.querySelector('[data-testid="mock-embedded-brain"]')
       expect(surface?.getAttribute('data-connection')).toBe('org-1')
