@@ -2,12 +2,14 @@ package musecli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -267,4 +269,73 @@ func (r museRepeatedByte) Read(p []byte) (int, error) {
 		p[i] = byte(r)
 	}
 	return len(p), nil
+}
+
+// #8735: repeated steer-verdict polls over the same oversized journal row stay
+// quiet via logOnChange, while genuine row-count, session, or repeat-interval
+// changes still log and turn_submit.rejected detection is preserved.
+func TestMuseRejectedCommandsOversizedSkipLogsOnChange(t *testing.T) {
+	museMSPLogOnChangeLast.Range(func(k, _ any) bool { museMSPLogOnChangeLast.Delete(k); return true })
+	now := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	prevNow := museMSPLogOnChangeNow
+	museMSPLogOnChangeNow = func() time.Time { return now }
+	t.Cleanup(func() {
+		museMSPLogOnChangeNow = prevNow
+		museMSPLogOnChangeLast.Range(func(k, _ any) bool { museMSPLogOnChangeLast.Delete(k); return true })
+	})
+
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	journal := filepath.Join(t.TempDir(), "session.jsonl")
+	oversizedRow := `{"payload":{"input":"` + strings.Repeat("A", 70*1024) + `"}}` + "\n"
+	rejectRow := `{"sequence":2,"payload_type":"turn_submit.rejected","payload":{"kind":"turn_submit_rejected","record":{"command_id":"cmd-1","reason":"already_terminal"}}}` + "\n"
+	if err := os.WriteFile(journal, []byte(oversizedRow+rejectRow), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Polling 10 times on the same stable skip state emits only once.
+	for i := 0; i < 10; i++ {
+		rejected, err := museRejectedCommands(journal, 0, "sess-a")
+		if err != nil || !rejected["cmd-1"] {
+			t.Fatalf("poll %d rejected=%v err=%v", i, rejected, err)
+		}
+		now = now.Add(50 * time.Millisecond)
+	}
+	if got := strings.Count(buf.String(), "action=skipped reason=oversized_journal_row rows=1"); got != 1 {
+		t.Fatalf("stable skip log count = %d, want 1:\n%s", got, buf.String())
+	}
+
+	// A genuine change (second oversized row appended) logs immediately.
+	f, err := os.OpenFile(journal, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(oversizedRow)
+	_ = f.Close()
+	if _, err := museRejectedCommands(journal, 0, "sess-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(buf.String(), "action=skipped reason=oversized_journal_row rows=2"); got != 1 {
+		t.Fatalf("changed skip log count = %d, want 1:\n%s", got, buf.String())
+	}
+
+	// Another session logs independently.
+	if _, err := museRejectedCommands(journal, 0, "sess-b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(buf.String(), "session=sess-b action=skipped reason=oversized_journal_row rows=2"); got != 1 {
+		t.Fatalf("second session skip log count = %d, want 1:\n%s", got, buf.String())
+	}
+
+	// After the 10-minute repeat window, the same state logs once again.
+	now = now.Add(museMSPLogOnChangeRepeat + time.Second)
+	if _, err := museRejectedCommands(journal, 0, "sess-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(buf.String(), "session=sess-a action=skipped reason=oversized_journal_row rows=2"); got != 2 {
+		t.Fatalf("post-window skip log count = %d, want 2:\n%s", got, buf.String())
+	}
 }

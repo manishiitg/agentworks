@@ -249,17 +249,10 @@ func (a *MuseCLIAdapter) consumeMuseMSPTurn(ctx context.Context, s *museMSPSessi
 
 			case "turn/completed":
 				var p struct {
-					TurnID   string `json:"turnId"`
-					Terminal string `json:"terminal"`
-					Reason   string `json:"reason"`
-					Error    *struct {
-						Kind    string `json:"kind"`
-						Message string `json:"message"`
-						Quota   *struct {
-							LimitKind  string `json:"limitKind"`
-							ResetsAtMs int64  `json:"resetsAtMs"`
-						} `json:"quota"`
-					} `json:"error"`
+					TurnID   string            `json:"turnId"`
+					Terminal string            `json:"terminal"`
+					Reason   string            `json:"reason"`
+					Error    *museMSPTurnError `json:"error"`
 				}
 				if json.Unmarshal(msg.Params, &p) != nil {
 					continue
@@ -806,8 +799,10 @@ func (a *MuseCLIAdapter) handleIdleMuseMSP(s *museMSPSession, msg museRPCMessage
 		}
 	case "turn/started", "turn/completed":
 		var p struct {
-			TurnID   string `json:"turnId"`
-			Terminal string `json:"terminal"`
+			TurnID   string            `json:"turnId"`
+			Terminal string            `json:"terminal"`
+			Reason   string            `json:"reason"`
+			Error    *museMSPTurnError `json:"error"`
 		}
 		if json.Unmarshal(msg.Params, &p) != nil || strings.TrimSpace(p.TurnID) == "" {
 			return
@@ -821,7 +816,11 @@ func (a *MuseCLIAdapter) handleIdleMuseMSP(s *museMSPSession, msg museRPCMessage
 		if foreground {
 			return
 		}
-		log.Printf("[MUSE_MSP] session=%s own turn %s %s %s (between chat turns)", s.sessionID, p.TurnID, msg.Method, p.Terminal)
+		if msg.Method == "turn/completed" && p.Terminal != "completed" {
+			log.Printf("[MUSE_MSP] session=%s own turn %s %s %s reason=%s (between chat turns)", s.sessionID, p.TurnID, msg.Method, p.Terminal, museMSPTurnFailureReason(p.Terminal, p.Reason, p.Error))
+		} else {
+			log.Printf("[MUSE_MSP] session=%s own turn %s %s %s (between chat turns)", s.sessionID, p.TurnID, msg.Method, p.Terminal)
+		}
 		if msg.Method == "turn/started" {
 			s.mu.Lock()
 			if s.wake == nil {
@@ -896,4 +895,106 @@ func SetMuseMSPReplyHandler(handler func(MuseMSPReply)) {
 		return
 	}
 	museMSPReplyHandler.Store(&handler)
+}
+
+type museMSPTurnError struct {
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	Quota   *struct {
+		LimitKind  string `json:"limitKind"`
+		ResetsAtMs int64  `json:"resetsAtMs"`
+	} `json:"quota"`
+}
+
+// museMSPTurnFailureReason returns a safe, bounded category for a non-completed
+// turn/completed event. Raw error messages or free-form reason text are never
+// emitted directly to the log.
+func museMSPTurnFailureReason(terminal, reason string, turnErr *museMSPTurnError) string {
+	if turnErr != nil {
+		if turnErr.Quota != nil {
+			if tok := museMSPSafeReasonToken(turnErr.Quota.LimitKind); tok != "" {
+				if strings.HasPrefix(tok, "quota") {
+					return tok
+				}
+				return "quota_" + tok
+			}
+			return "quota_exhausted"
+		}
+		if tok := museMSPSafeReasonToken(turnErr.Kind); tok != "" {
+			return tok
+		}
+	}
+	if tok := museMSPSafeReasonToken(reason); tok != "" {
+		return tok
+	}
+	if cat := museMSPClassifyTextReason(reason); cat != "" {
+		return cat
+	}
+	if turnErr != nil {
+		if cat := museMSPClassifyTextReason(turnErr.Message); cat != "" {
+			return cat
+		}
+		if strings.TrimSpace(turnErr.Message) != "" {
+			return "provider_error"
+		}
+	}
+	if strings.TrimSpace(reason) != "" {
+		return "provider_error"
+	}
+	if tok := museMSPSafeReasonToken(terminal); tok != "" && tok != "failed" {
+		return tok
+	}
+	return "unspecified"
+}
+
+func museMSPSafeReasonToken(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
+		return ""
+	}
+	if strings.HasPrefix(s, "sk-") || strings.HasPrefix(s, "ghp_") || strings.HasPrefix(s, "xox") {
+		return ""
+	}
+	digits := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+		} else if !((c >= 'a' && c <= 'z') || c == '_' || c == '-') {
+			return ""
+		}
+	}
+	if digits >= 6 {
+		return ""
+	}
+	return s
+}
+
+func museMSPClassifyTextReason(text string) string {
+	low := strings.ToLower(strings.TrimSpace(text))
+	if low == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(low, "quota") || strings.Contains(low, "usage limit"):
+		return "quota_exhausted"
+	case strings.Contains(low, "rate limit") || strings.Contains(low, "rate_limit") || strings.Contains(low, "too many requests") || strings.Contains(low, "429"):
+		return "rate_limited"
+	case strings.Contains(low, "overload") || strings.Contains(low, "529"):
+		return "overloaded"
+	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out") || strings.Contains(low, "deadline"):
+		return "timeout"
+	case strings.Contains(low, "cancel") || strings.Contains(low, "interrupt") || strings.Contains(low, "abort"):
+		return "cancelled"
+	case strings.Contains(low, "context") && (strings.Contains(low, "length") || strings.Contains(low, "limit") || strings.Contains(low, "window") || strings.Contains(low, "token")):
+		return "context_limit"
+	case strings.Contains(low, "auth") || strings.Contains(low, "unauthorized") || strings.Contains(low, "forbidden") || strings.Contains(low, "credential") || strings.Contains(low, "401") || strings.Contains(low, "403"):
+		return "auth_error"
+	case strings.Contains(low, "tool"):
+		return "tool_error"
+	case strings.Contains(low, "sigterm") || strings.Contains(low, "sigkill") || strings.Contains(low, "exit") || strings.Contains(low, "closed") || strings.Contains(low, "eof") || strings.Contains(low, "connection") || strings.Contains(low, "network"):
+		return "transport_error"
+	default:
+		return ""
+	}
 }

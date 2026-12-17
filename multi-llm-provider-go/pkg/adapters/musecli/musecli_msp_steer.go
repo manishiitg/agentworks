@@ -6,12 +6,46 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"io"
 	"log"
 	"os"
+	"sync"
 	"time"
 )
+
+const museMSPLogOnChangeRepeat = 10 * time.Minute
+
+type museMSPLogOnChangeEntry struct {
+	line string
+	at   time.Time
+}
+
+var (
+	museMSPLogOnChangeLast sync.Map
+	museMSPLogOnChangeNow  = time.Now
+)
+
+// museMSPLogOnChange mirrors agent_go/cmd/server/log_on_change.go for
+// multi-llm-provider-go (which cannot import cmd/server): writes a line when
+// its state changes or at most once per museMSPLogOnChangeRepeat when unchanged.
+func museMSPLogOnChange(key, format string, args ...any) bool {
+	return museMSPLogOnChangeEvery(key, museMSPLogOnChangeRepeat, format, args...)
+}
+
+func museMSPLogOnChangeEvery(key string, every time.Duration, format string, args ...any) bool {
+	line := fmt.Sprintf(format, args...)
+	now := museMSPLogOnChangeNow()
+	if v, ok := museMSPLogOnChangeLast.Load(key); ok {
+		if last := v.(museMSPLogOnChangeEntry); last.line == line && now.Sub(last.at) < every {
+			return false
+		}
+	}
+	museMSPLogOnChangeLast.Store(key, museMSPLogOnChangeEntry{line: line, at: now})
+	log.Print(line)
+	return true
+}
 
 // A turn/steer that reaches a turn in its last moments is lost by Muse: the
 // host answers the request, the turn ends without reading the message, and the
@@ -157,6 +191,12 @@ func museRejectedCommands(path string, offset int64, session string) (map[string
 	// in bounded chunks rather than buffering image-bearing journal payloads.
 	reader := bufio.NewReaderSize(f, 64*1024)
 	oversized := false
+	oversizedRows := 0
+	logSkipped := func() {
+		if oversizedRows > 0 {
+			museMSPLogOnChange("oversized_journal_row|"+session, "[MUSE_MSP] session=%s action=skipped reason=oversized_journal_row rows=%d", session, oversizedRows)
+		}
+	}
 	for {
 		line, readErr := reader.ReadSlice('\n')
 		if readErr == bufio.ErrBufferFull {
@@ -164,7 +204,7 @@ func museRejectedCommands(path string, offset int64, session string) (map[string
 			continue
 		}
 		if oversized {
-			log.Printf("[MUSE_MSP] session=%s action=skipped reason=oversized_journal_row", session)
+			oversizedRows++
 			oversized = false
 		} else if bytes.Contains(line, []byte(`"turn_submit.rejected"`)) {
 			var row struct {
@@ -180,9 +220,11 @@ func museRejectedCommands(path string, offset int64, session string) (map[string
 			}
 		}
 		if readErr == io.EOF {
+			logSkipped()
 			return rejected, nil
 		}
 		if readErr != nil {
+			logSkipped()
 			return rejected, readErr
 		}
 	}

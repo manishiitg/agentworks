@@ -1,7 +1,10 @@
 package musecli
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +65,47 @@ func TestMuseMSPTurnCountsCachedTokensOnce(t *testing.T) {
 	}
 	if gi.Additional["prompt_tokens_include_cache"] != true {
 		t.Fatal("prompt tokens not marked as including the cached part")
+	}
+}
+
+// #8735: idle own-turn failures always log a safe reason= category and never
+// emit raw error text or credentials.
+func TestMuseMSPIdleOwnTurnFailureLogsSafeReason(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	a := &MuseCLIAdapter{}
+	s := &museMSPSession{owner: "chat-1", sessionID: "native-1"}
+	event := func(params any) museRPCMessage {
+		raw, _ := json.Marshal(params)
+		return museRPCMessage{Method: "turn/completed", Params: raw}
+	}
+
+	a.handleIdleMuseMSP(s, event(map[string]any{"turnId": "t-empty", "terminal": "failed"}))
+	a.handleIdleMuseMSP(s, event(map[string]any{"turnId": "t-quota", "terminal": "failed", "error": map[string]any{"quota": map[string]any{"limitKind": "five_hour"}}}))
+	a.handleIdleMuseMSP(s, event(map[string]any{"turnId": "t-kind", "terminal": "failed", "error": map[string]any{"kind": "rate_limit", "message": "Bearer sk-secret-value-999"}}))
+	a.handleIdleMuseMSP(s, event(map[string]any{"turnId": "t-raw", "terminal": "failed", "reason": "unexpected crash for alice@example.com with sk-secret-value-999"}))
+	a.handleIdleMuseMSP(s, event(map[string]any{"turnId": "t-cancel", "terminal": "cancelled"}))
+	a.handleIdleMuseMSP(s, event(map[string]any{"turnId": "t-ok", "terminal": "completed"}))
+
+	out := buf.String()
+	for _, want := range []string{
+		"own turn t-empty turn/completed failed reason=unspecified",
+		"own turn t-quota turn/completed failed reason=quota_five_hour",
+		"own turn t-kind turn/completed failed reason=rate_limit",
+		"own turn t-raw turn/completed failed reason=provider_error",
+		"own turn t-cancel turn/completed cancelled reason=cancelled",
+		"own turn t-ok turn/completed completed (between chat turns)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in logs:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"sk-secret-value-999", "alice@example.com"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("leaked %q in logs:\n%s", forbidden, out)
+		}
 	}
 }
