@@ -4,7 +4,7 @@ import { markSidebarInteraction } from '../../utils/sidebarProjectOrder'
 import { openAppPage, useProjectsPage } from '../../utils/appNavigation'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowLeftRight, LayoutGrid, ListPlus, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { TID } from '../../testids'
@@ -13,11 +13,6 @@ import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 import type { SidebarInventory } from './useSidebarInventory'
 import { SidebarClaudeSessions } from './SidebarClaudeSessions'
-
-// Temporary source-laptop QA controls (#8667). No replay code or examples in a packaged app.
-const LocalWelcomeReplay = import.meta.env.DEV && import.meta.env.MODE !== 'test' &&
-  ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
-  ? lazy(() => import('../../products/work/LocalWelcomeReplay')) : null
 
 type Section = SidebarInventory['resolvedSections'][number]
 type Project = SidebarInventory['rows'][number]
@@ -96,7 +91,6 @@ export function SidebarNavigation({
     <div className="max-h-[35%] shrink-0 overflow-y-auto px-2 empty:hidden"><ServerSignInNotice model={model} /></div>
     <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
       {top}
-      {LocalWelcomeReplay && !isMobile && <Suspense fallback={null}><LocalWelcomeReplay /></Suspense>}
       {!isMobile && sidebarMode === 'threads' ? (
         <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
       ) : <>
