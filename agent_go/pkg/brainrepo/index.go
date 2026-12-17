@@ -17,7 +17,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	_ "modernc.org/sqlite"
 )
 
@@ -109,7 +108,7 @@ func setMeta(tx *sql.Tx, key, value string) error {
 	return err
 }
 
-func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embedder knowledgebase.Embedder) (IndexStats, error) {
+func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embedder Embedder) (IndexStats, error) {
 	start := time.Now()
 	db, err := openIndexDB(dbPath)
 	if err != nil {
@@ -295,7 +294,7 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 	}, nil
 }
 
-func searchRepoDB(ctx context.Context, slug, repoDir, dbPath, query string, limit int, embedder knowledgebase.Embedder) ([]SearchHit, error) {
+func searchRepoDB(ctx context.Context, slug, repoDir, dbPath, query string, limit int, embedder Embedder) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 10
 	}

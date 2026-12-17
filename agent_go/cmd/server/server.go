@@ -5101,27 +5101,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			endSpeedSpan6752 := events.TurnSpeedSpan(sessionID, "custom_tools")
 			allTools, allExecutors, toolCategories := createCustomTools(false, currentUserID, sessionID, req.SelectedFolder) // session-aware
 			endSpeedSpan6752()
-			if knowledgeProjectBuilderQuery(req, GetUserFromContext(r.Context()), sessionID, sessionID, currentUserIsReadOnly) {
-				projectTools, projectExecs, projectCategories := createKnowledgeProjectBuilderToolsFor(claimsIsAdmin(GetUserFromContext(r.Context())))
-				// Replace content-only browse/access schemas for this root Builder.
-				for _, tool := range projectTools {
-					replaced := false
-					for i, old := range allTools {
-						if old.Function != nil && old.Function.Name == tool.Function.Name {
-							allTools[i] = tool
-							replaced = true
-							break
-						}
-					}
-					if !replaced {
-						allTools = append(allTools, tool)
-					}
-				}
-				for name, fn := range projectExecs {
-					allExecutors[name] = fn
-					toolCategories[name] = projectCategories[name]
-				}
-			}
 
 			// Register each custom tool with the agent
 			// This updates the custom-tool registry and invalidates affected API specifications.

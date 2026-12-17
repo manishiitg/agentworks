@@ -196,20 +196,14 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/product-tips/preference", api.handleProductTipPreference).Methods("GET", "PUT", "OPTIONS")
 	AgentProfileRoutes(apiRouter, api.agentProfiles)
 	apiRouter.HandleFunc("/agent-profiles/{id}/query", api.handleAgentProfileChatQuery).Methods("POST", "OPTIONS")
-	for _, endpoint := range []string{"bootstrap", "folders", "entries", "read", "search", "access", "backup", "changes", "diff"} {
-		apiRouter.HandleFunc("/knowledgebase/"+endpoint, api.handleKnowledgebaseViewer).Methods("GET", "OPTIONS")
-	}
-	apiRouter.HandleFunc("/knowledgebase/project", api.handleKnowledgebaseProject).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/brain-repos", api.handleBrainRepos).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/brain-repos/search", api.handleBrainReposSearch).Methods("POST", "OPTIONS")
-	brainSecretsAPI = api
-	apiRouter.HandleFunc("/knowledgebase/seen", handleBrainSeen).Methods("GET", "POST", "OPTIONS")
-	apiRouter.HandleFunc("/knowledgebase/secrets", api.handleBrainSecrets).Methods("GET", "PUT", "OPTIONS")
-	apiRouter.HandleFunc("/knowledgebase/secrets/{name}", api.handleBrainSecrets).Methods("DELETE", "OPTIONS")
-	apiRouter.HandleFunc("/knowledgebase/access-proposals", api.handleKnowledgebaseAccessProposals).Methods("GET", "POST")
-	apiRouter.HandleFunc("/knowledgebase/manage", api.handleKnowledgebaseManagement).Methods("POST")
 	apiRouter.PathPrefix("/knowledgebase/").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		externalError(w, http.StatusNotFound, "NOT_FOUND", "Brain endpoint not found.")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		externalError(w, http.StatusGone, "LEGACY_BRAIN_REMOVED", "Legacy Brain has been replaced by GitHub-backed Knowledge Bases (/api/brain-repos).")
 	})
 	apiRouter.HandleFunc("/agent-profiles/{id}/conversation", api.handleResolveAgentProfileConversation).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/{id}/conversation/new", api.handleRotateAgentProfileConversation).Methods("POST", "OPTIONS")

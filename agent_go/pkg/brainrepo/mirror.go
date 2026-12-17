@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
 const (
@@ -36,7 +34,7 @@ type RepoStatus struct {
 type Manager struct {
 	baseDir  string
 	cooldown time.Duration
-	embedder knowledgebase.Embedder
+	embedder Embedder
 
 	// RemoteURLOverride optionally maps a normalized "owner/repo" slug to a custom git URL (for tests).
 	RemoteURLOverride func(slug string) string
@@ -47,7 +45,7 @@ type Manager struct {
 }
 
 // NewManager creates a Manager storing mirrors under baseDir (<baseDir>/<owner>__<repo>/{repo/, index.sqlite}).
-func NewManager(baseDir string, embedder knowledgebase.Embedder) *Manager {
+func NewManager(baseDir string, embedder Embedder) *Manager {
 	return &Manager{
 		baseDir:    baseDir,
 		cooldown:   defaultSyncCooldown,
