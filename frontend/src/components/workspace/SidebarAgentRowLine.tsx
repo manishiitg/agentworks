@@ -97,8 +97,8 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
 }) {
   const ago = shortAgo(lastAt)
   // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest; schedule clock, coding CLI icon and last-active
-  // age reveal inline on hover/focus alongside the full row tooltip. Your paired or shared agent keeps its pair and/or
-  // team icon visible (#8197, owner 15 Dec 10:03).
+  // age reveal inline on hover/focus alongside the full row tooltip. A paired agent shows only the pairing mark,
+  // even if also shared; both states remain in the tooltip (#8705).
   // Only the server's own-row Pair/Share state draws the icons; the older in-team flag alone is not "shared" (#8197).
   const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : ''
   const automations = enabledAgentAutomations(setup)
