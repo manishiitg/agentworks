@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,7 +44,30 @@ func TestTeamContextMembershipAndVersionedRemoval(t *testing.T) {
 		t.Fatalf("bad delta: %+v", v)
 	}
 	// The agent's batch fill adds the new link and skips the one already there instead of failing the rest.
-	filled := call("owner", `{"action":"context_save","context_version":1,"sources":[{"source_url":"https://docs.google.com/document/d/example/edit","source_title":"Again","source_purpose":"Dup"},{"source_url":"https://wiki.example.com/runbook?x=1","source_title":"Runbook","source_purpose":"On-call steps"}]}`, 200)
+	// Exercise the desktop forwarder as well as the server: dropping sources
+	// here used to send the server a single-link save without a URL.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read batch", http.StatusBadRequest)
+			return
+		}
+		f.api.handleCrewTeamChecklists(w, adminRequest(r.Method, r.URL.Path, string(body), &UserClaims{UserID: "owner", Username: "owner"}, map[string]string{"project": "team"}))
+	}))
+	defer srv.Close()
+	var args map[string]any
+	if err := json.Unmarshal([]byte(`{"action":"context_save","context_version":1,"sources":[{"source_url":"https://docs.google.com/document/d/example/edit","source_title":"Again","source_purpose":"Dup"},{"source_url":"https://wiki.example.com/runbook?x=1","source_title":"Runbook","source_purpose":"On-call steps"}]}`), &args); err != nil {
+		t.Fatal(err)
+	}
+	conn := &desktopConnection{ID: "test", Server: srv.URL}
+	raw, err := f.api.crewChecklistChat(context.Background(), &UserClaims{UserID: "owner"}, conn, "local", "team", "session", "", "", false, "context_save", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filled teamSourceView
+	if err := json.Unmarshal([]byte(raw), &filled); err != nil {
+		t.Fatal(err)
+	}
 	if filled.Added != 1 || len(filled.Skipped) != 1 || len(filled.Sources) != 2 || filled.Sources[1].Kind != "Link" || filled.Sources[1].URL != "https://wiki.example.com/runbook" {
 		t.Fatalf("bad agent fill: %+v", filled)
 	}
