@@ -132,7 +132,13 @@ it('groups only strictly newer readable activity, asks once on click and acknowl
   const markSeen = vi.fn()
   const host = document.createElement('div')
   const root = createRoot(host)
-  const activity = {key:'here',viewer:'self',people,markSeen,fresh:true}
+  const verifiedConfig = {
+    ...DEFAULT_CATCH_UP_STATE,
+    private_helpers: [{ key: 'own', chat_key: 'own', address: 'agent:own' }],
+    private_chat_keys: ['own'],
+    new_chat_viewer_only: true,
+  }
+  const activity = { key: 'here', viewer: 'self', people, markSeen, fresh: true, config: verifiedConfig, recheck: vi.fn().mockResolvedValue(verifiedConfig) }
   const mail = vi.mocked(teamAgentMail)
   try {
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={activity}/>))
@@ -164,9 +170,10 @@ it('supports owner Team vs personal prompt customization, member personal-only e
     agents:[{mine:true,address:'agent:own',audience:'only_me',online:true,in_team:true}],
   } as unknown as TeamTabView
   const markSeen = vi.fn()
+  const verifiedHelper = [{ key: 'own', chat_key: 'own', address: 'agent:own' }]
   const savePrompt = vi.fn().mockResolvedValue({
     ok: true,
-    config: { ...DEFAULT_CATCH_UP_STATE, team_prompt: 'Focus on PRs', effective_prompt: 'Focus on PRs', prompt_source: 'team', can_edit_team: true },
+    config: { ...DEFAULT_CATCH_UP_STATE, team_prompt: 'Focus on PRs', effective_prompt: 'Focus on PRs', prompt_source: 'team', can_edit_team: true, private_helpers: verifiedHelper, private_chat_keys: ['own'], new_chat_viewer_only: true },
   })
   const mail = vi.mocked(teamAgentMail)
   mail.mockClear()
@@ -174,9 +181,10 @@ it('supports owner Team vs personal prompt customization, member personal-only e
   const root = createRoot(host)
   try {
     // Owner sees For me / For this Team tabs inside Customize.
+    const ownerConfig = { ...DEFAULT_CATCH_UP_STATE, can_edit_team:true, private_helpers:verifiedHelper, private_chat_keys:['own'], new_chat_viewer_only:true }
     const ownerActivity = {
       key:'here', viewer:'self', people:[], fresh:false, markSeen, savePrompt,
-      config:{ ...DEFAULT_CATCH_UP_STATE, can_edit_team:true },
+      config:ownerConfig, recheck:vi.fn().mockResolvedValue(ownerConfig),
     }
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={ownerActivity}/>))
     const customizeBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Customize')!
@@ -189,9 +197,10 @@ it('supports owner Team vs personal prompt customization, member personal-only e
     expect(savePrompt).toHaveBeenCalledWith('team', DEFAULT_CATCH_UP_STATE.default_prompt)
 
     // Member does NOT see For this Team tab; Today recap runs without calling markSeen.
+    const memberConfig = { ...DEFAULT_CATCH_UP_STATE, team_prompt:'Focus on PRs', effective_prompt:'Focus on PRs', prompt_source:'team' as const, can_edit_team:false, private_helpers:verifiedHelper, private_chat_keys:['own'], new_chat_viewer_only:true }
     const memberActivity = {
       key:'here', viewer:'self', people:[], fresh:false, markSeen, savePrompt,
-      config:{ ...DEFAULT_CATCH_UP_STATE, team_prompt:'Focus on PRs', effective_prompt:'Focus on PRs', prompt_source:'team' as const, can_edit_team:false },
+      config:memberConfig, recheck:vi.fn().mockResolvedValue(memberConfig),
     }
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={memberActivity}/>))
     expect(host.textContent).toContain('Team default')
@@ -206,5 +215,70 @@ it('supports owner Team vs personal prompt customization, member personal-only e
     expect(markSeen).not.toHaveBeenCalled()
     expect(digestRequest('here', [], 'Focus on PRs', 'today')).toContain('Focus instructions: Focus on PRs')
     expect(digestRequest('here', [], 'Focus on PRs', 'today')).toContain('team_sync action=context')
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('refuses co-owned project chats even with only_me, rechecks access mid-flight, and blocks Continue in chat (#8829, #8491)', async () => {
+  const base = {agent_id:'agent',person_id:'person',person:'Teammate',chat_readable:true,last_message_at:new Date(5000).toISOString()}
+  const view = {
+    people:[{user_id:'self',name:'You',you:true},{user_id:'person',name:'Teammate'}],
+    reachable:[base],
+    agents:[{mine:true,key:'own',watch_key:'own',address:'agent:own',audience:'only_me',online:true,in_team:true}],
+  } as unknown as TeamTabView
+  const people = changedPeople(view, 'self', () => 4000)
+  const markSeen = vi.fn()
+  const mail = vi.mocked(teamAgentMail)
+  mail.mockClear()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    // 1. Co-owned project: agent has audience=only_me, but server rejects via co_owner_reads_chat.
+    const coOwnedConfig = {
+      ...DEFAULT_CATCH_UP_STATE,
+      private_helpers: [],
+      private_chat_keys: [],
+      new_chat_viewer_only: false,
+      private_helper_reason: 'co_owner_reads_chat',
+    }
+    await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} projectId="here" activity={{
+      key:'here', viewer:'self', people, fresh:true, markSeen, config:coOwnedConfig, recheck:vi.fn().mockResolvedValue(coOwnedConfig),
+    }}/>))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    expect(mail).not.toHaveBeenCalled()
+    expect(markSeen).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('No private agent in this co-owned project')
+    expect(host.textContent).not.toContain('Open a new private chat')
+
+    // 2. Access changes mid-flight (co-owner added while digest ran): digest dropped, seen not advanced.
+    const verifiedConfig = {
+      ...DEFAULT_CATCH_UP_STATE,
+      private_helpers: [{ key:'own', chat_key:'own', address:'agent:own' }],
+      private_chat_keys: ['own'],
+      new_chat_viewer_only: true,
+    }
+    const recheckMidFlight = vi.fn().mockResolvedValueOnce(verifiedConfig).mockResolvedValueOnce(coOwnedConfig)
+    mail.mockResolvedValueOnce({message_id:'m3',inbox_id:'i3'}).mockResolvedValueOnce({messages:[{message_id:'r3',message:'Secret digest'}]})
+    await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} projectId="here" activity={{
+      key:'here', viewer:'self', people, fresh:true, markSeen, config:verifiedConfig, recheck:recheckMidFlight,
+    }}/>))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    expect(host.textContent).not.toContain('Secret digest')
+    expect(markSeen).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('No private agent in this co-owned project')
+
+    // 3. Continue in chat rechecks server-side and refuses if project became co-owned.
+    const recheckContinue = vi.fn()
+      .mockResolvedValueOnce(verifiedConfig) // pre-send
+      .mockResolvedValueOnce(verifiedConfig) // post-reply
+      .mockResolvedValueOnce(coOwnedConfig)  // Continue in chat click
+    mail.mockResolvedValueOnce({message_id:'m4',inbox_id:'i4'}).mockResolvedValueOnce({messages:[{message_id:'r4',message:'Safe digest'}]})
+    await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} projectId="here" activity={{
+      key:'here', viewer:'self', people, fresh:true, markSeen, config:verifiedConfig, recheck:recheckContinue,
+    }}/>))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    expect(host.textContent).toContain('Safe digest')
+    const continueBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Continue in chat'))!
+    await act(async () => continueBtn.click())
+    expect(host.textContent).toContain('Co-owners can read project chats here')
   } finally { await act(async () => root.unmount()) }
 })
