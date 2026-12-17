@@ -25,13 +25,20 @@ it('remembers explicit choices and falls back in display order, excluding MCP re
 it('does not confuse Pairing with sharing an agent', async () => {
   const host = document.createElement('div')
   const root = createRoot(host)
-  const base = {name:'Review', person:'Reviewer', can_message:true, address:'agent:review', chat_readable:true}
-  const rows = [{...base,id:'one',chat_invited:true}, {...base,id:'two',name:'Guide',shared:true}] as TeamPanelAgent[]
+  const base = {name:'Release check', person:'Reviewer', can_message:true, address:'agent:review', chat_readable:true}
+  const paired = {...base, id:'one', chat_invited:true} as TeamPanelAgent
+  const rows = [paired, {...base,id:'two',name:'Guide',address:'agent:guide',shared:true},
+    {...paired,id:'three',name:'Planner',address:'agent:planner',shared:true,can_pair_write:true}] as TeamPanelAgent[]
+  const render = (agents: TeamPanelAgent[]) => act(async () =>
+    root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}}/>))
   try {
-    await act(async () => root.render(<TeamRoutes agents={rows} scope="here" target={{project:'here'}} open={vi.fn()}/>))
-    expect(host.querySelector('[aria-label="Team Agents"]')?.textContent).not.toContain('Review ·')
+    await render(rows)
+    expect(host.querySelector('[aria-label="Paired chats"]')).toBeNull()
+    expect(host.textContent).not.toContain('Release check')
     expect(host.querySelector('[aria-label="Ask Guide"]')).toBeTruthy()
-    expect(host.querySelector('[aria-label="Paired chats"]')?.textContent).toContain('Review')
+    expect(host.querySelectorAll('[aria-label="Ask Planner"]')).toHaveLength(1)
+    await render([paired])
+    expect(host.childElementCount).toBe(0)
   } finally { await act(async () => root.unmount()) }
 })
 

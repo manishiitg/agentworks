@@ -314,7 +314,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   }
  const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  {target && <TeamRoutes key={'routes:' + introKey} scope={introKey} agents={agents} target={target} open={onAsk}/>}
+  {target && <TeamRoutes key={'routes:' + introKey} scope={introKey} agents={agents} target={target}/>}
   <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
   <button type="button" aria-label={`People (${sorted.length})`} aria-expanded={peopleOpen}
    onClick={togglePeople} className={personRow}>
