@@ -388,7 +388,7 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
 
     {failure && <p role="alert" className="text-destructive">{failure}</p>}
 
-    {canShow && <div role="status" className="space-y-2 border-t border-border pt-2">
+    {canShow && result && <div role="status" className="space-y-2 border-t border-border pt-2">
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span className="font-medium text-foreground">{result.title}</span>
         <span>{result.promptSource}</span>
