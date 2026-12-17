@@ -35,20 +35,30 @@ func TestAgentAttachmentLoggingQuietRefreshesAndPreservesTransitions(t *testing.
 	if err := store.DecideCLIDevice(context.Background(), verification, &UserClaims{UserID: "owner", Username: "owner"}, true); err != nil {
 		t.Fatal(err)
 	}
-	_, token, _, err := store.PollCLIDevice(context.Background(), device, testOrigin+"/api/external/v1")
+	grant, token, _, err := store.PollCLIDevice(context.Background(), device, testOrigin+"/api/external/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Register a named agent first.
-	regMux := http.NewServeMux()
-	regMux.HandleFunc("/api/external/v1/call", env.api.handleExternalCall)
-	regReq := httptest.NewRequest(http.MethodPost, "/api/external/v1/call", strings.NewReader(`{"name":"messages","arguments":{"action":"register","agent_name":"quiet-test"}}`))
-	regReq.Header.Set("Authorization", "Bearer "+token)
-	regRec := httptest.NewRecorder()
-	AuthMiddleware(regMux).ServeHTTP(regRec, regReq)
-	if regRec.Code != http.StatusOK {
-		t.Fatalf("register status=%d body=%s", regRec.Code, regRec.Body.String())
+	// Seed a named agent directly in the mailbox store for this CLI connection.
+	connID := mcpOAuthTokenForGrant(grant).ID
+	agentMessageMu.Lock()
+	msgStore, err := readAgentMessageStore(context.Background())
+	if err != nil {
+		agentMessageMu.Unlock()
+		t.Fatal(err)
+	}
+	msgStore.Agents = append(msgStore.Agents, namedMessageAgent{
+		ID:          "agent-quiet-test",
+		UserID:      "owner",
+		Name:        "quiet-test",
+		Connections: []string{connID},
+		CreatedAt:   time.Now().UTC(),
+	})
+	err = saveAgentMessageStore(context.Background(), msgStore)
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	// Wrap handleAgentAttachment with apiRequestLogMiddleware + AuthMiddleware.
