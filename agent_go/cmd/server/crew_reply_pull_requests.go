@@ -31,7 +31,18 @@ const (
 	replyPRClockSlack = 2 * time.Minute
 )
 
-var replyPRRepoMention = regexp.MustCompile(`(?i)github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)`)
+var replyPRRepoMention = regexp.MustCompile(`(?i)(?:^|[^a-z0-9._-])((?:[a-z0-9-]+\.)?)github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)`)
+
+// Reserved top-level github.com path prefixes that are never repository owners.
+var replyPRNonRepoOwners = map[string]bool{
+	"about": true, "advisories": true, "apps": true, "codespaces": true, "collections": true,
+	"copilot": true, "discussions": true, "enterprise": true, "events": true, "explore": true,
+	"features": true, "issues": true, "login": true, "logout": true, "marketplace": true,
+	"new": true, "notifications": true, "organizations": true, "orgs": true, "pricing": true,
+	"pulls": true, "repos": true, "search": true, "security": true, "sessions": true,
+	"settings": true, "signup": true, "site": true, "sponsors": true, "topics": true,
+	"trending": true, "user-attachments": true, "users": true,
+}
 
 type linkedPullRequest struct {
 	Repository string `json:"repository"`
@@ -45,16 +56,17 @@ type linkedPullRequest struct {
 	Deletions  int    `json:"deletions,omitempty"`
 }
 
-func githubPullRequestStats(ctx context.Context, token, repo string, number int) (files, additions, deletions int, ok bool) {
+func githubPullRequestStats(ctx context.Context, token, repo string, number int) (files, additions, deletions int, reason string, ok bool) {
 	var detail struct {
 		Changed   int `json:"changed_files"`
 		Additions int `json:"additions"`
 		Deletions int `json:"deletions"`
 	}
-	if !githubGET(ctx, token, "/repos/"+repo+"/pulls/"+strconv.Itoa(number), &detail) {
-		return 0, 0, 0, false
+	ok, reason = githubGETWithReason(ctx, token, "/repos/"+repo+"/pulls/"+strconv.Itoa(number), &detail)
+	if !ok {
+		return 0, 0, 0, reason, false
 	}
-	return detail.Changed, detail.Additions, detail.Deletions, true
+	return detail.Changed, detail.Additions, detail.Deletions, "", true
 }
 
 // replyTurnToolTexts returns each tool call's arguments and result as one
@@ -114,7 +126,24 @@ func replyTurnRepos(texts []string) []string {
 	counts := map[string]int{}
 	for _, text := range texts {
 		for _, m := range replyPRRepoMention.FindAllStringSubmatch(text, -1) {
-			repo := strings.TrimSuffix(strings.TrimRight(m[1], "."), ".git")
+			sub := strings.ToLower(m[1])
+			segs := strings.Split(strings.ToLower(m[2]), "/")
+			var repo string
+			switch sub {
+			case "", "www.":
+				if len(segs) < 2 || replyPRNonRepoOwners[segs[0]] {
+					continue
+				}
+				repo = segs[0] + "/" + segs[1]
+			case "api.":
+				if len(segs) < 3 || segs[0] != "repos" || replyPRNonRepoOwners[segs[1]] {
+					continue
+				}
+				repo = segs[1] + "/" + segs[2]
+			default:
+				continue
+			}
+			repo = strings.TrimSuffix(strings.TrimRight(repo, "."), ".git")
 			if parts := strings.SplitN(repo, "/", 2); len(parts) == 2 && parts[1] != "" && parts[1] != "." && parts[1] != ".." && githubRepoPattern.MatchString(repo) {
 				counts[repo]++
 			}
@@ -264,8 +293,8 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 			} `json:"base"`
 		}
 		q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"30"}}
-		if !githubGET(ctx, token, "/repos/"+repo+"/pulls?"+q.Encode(), &prs) {
-			log.Printf("[REPLY_PR] session=%s execution=%s repo=%s lookup=unavailable", snapshot.sessionID, snapshot.executionID, repo)
+		if ok, reason := githubGETWithReason(ctx, token, "/repos/"+repo+"/pulls?"+q.Encode(), &prs); !ok {
+			logOnChange("reply_pr:lookup|"+snapshot.sessionID+"|"+repo, "[REPLY_PR] session=%s repo=%s lookup=unavailable reason=%s", snapshot.sessionID, repo, reason)
 			continue
 		}
 		// A branch other pull requests merge into (dev in a rolling dev->main
@@ -307,9 +336,9 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 			if pr.Body != "" {
 				prBodies[key] = pr.Body
 			}
-			files, additions, deletions, statsOK := githubPullRequestStats(ctx, token, name, pr.Number)
+			files, additions, deletions, statsReason, statsOK := githubPullRequestStats(ctx, token, name, pr.Number)
 			if !statsOK {
-				log.Printf("[REPLY_PR] session=%s execution=%s repo=%s pr=%d stats=unavailable", snapshot.sessionID, snapshot.executionID, name, pr.Number)
+				logOnChange("reply_pr:stats|"+snapshot.sessionID+"|"+name+"#"+strconv.Itoa(pr.Number), "[REPLY_PR] session=%s repo=%s pr=%d stats=unavailable reason=%s", snapshot.sessionID, name, pr.Number, statsReason)
 			}
 			linked = append(linked, linkedPullRequest{
 				Repository: name, Number: pr.Number, URL: pr.URL, Title: pr.Title, Branch: pr.Head.Ref, State: state,

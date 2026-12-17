@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -689,22 +691,68 @@ func cachedGitHubPullRequestStatusWithBudgetAndNotify(ctx context.Context, token
 }
 
 func githubGET(ctx context.Context, token, path string, out any) bool {
-	return githubGETWithBase(ctx, githubAPIURL, token, path, out)
+	ok, _ := githubGETWithBaseReason(ctx, githubAPIURL, token, path, out)
+	return ok
 }
 
 func githubGETWithBase(ctx context.Context, baseURL, token, path string, out any) bool {
+	ok, _ := githubGETWithBaseReason(ctx, baseURL, token, path, out)
+	return ok
+}
+
+func githubGETWithReason(ctx context.Context, token, path string, out any) (bool, string) {
+	return githubGETWithBaseReason(ctx, githubAPIURL, token, path, out)
+}
+
+// githubGETWithBaseReason performs a GitHub API GET and returns a safe, bounded
+// reason category on failure (never raw error text, repo URLs, or credentials).
+func githubGETWithBaseReason(ctx context.Context, baseURL, token, path string, out any) (bool, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
-		return false
+		return false, "invalid_request"
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := githubHTTPClient.Do(req)
 	if err != nil {
-		return false
+		if errors.Is(err, context.DeadlineExceeded) {
+			return false, "timeout"
+		}
+		if errors.Is(err, context.Canceled) {
+			return false, "canceled"
+		}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return false, "timeout"
+		}
+		return false, "network_error"
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out) == nil
+	if resp.StatusCode != http.StatusOK {
+		return false, githubHTTPFailureReason(resp)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
+		return false, "decode_error"
+	}
+	return true, ""
+}
+
+func githubHTTPFailureReason(resp *http.Response) string {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		if strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0" || strings.TrimSpace(resp.Header.Get("Retry-After")) != "" {
+			return "rate_limited"
+		}
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	default:
+		return "http_" + strconv.Itoa(resp.StatusCode)
+	}
 }
 
 // githubPullRequestStatus returns nil when the branch has no pull request,
