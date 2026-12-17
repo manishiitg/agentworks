@@ -2,7 +2,8 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HandOffCard } from './ContinueOnline'
+import { useContinueOnlineStatus } from './useContinueOnlineStatus'
+import { ContinueOnlinePlanCard, HandOffCard } from './ContinueOnline'
 
 const mockTeamRequest = vi.fn()
 
@@ -69,4 +70,40 @@ describe('HandOffCard (#6900)', () => {
       await act(async () => root.unmount())
     }
   })
+})
+
+it('mirrors only the mounted plan across retries and tab switches without another read', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  function Header() {
+    const first = useContinueOnlineStatus('first')
+    const second = useContinueOnlineStatus('second')
+    return <output>{first ?? '-'}:{second ?? '-'}</output>
+  }
+  const show = (tab: string) => act(async () => {
+    root.render(<><Header />{tab && <ContinueOnlinePlanCard project="project" chatKey={'chat:' + tab} tabId={tab} streaming={false} />}</>)
+  })
+  const status = () => host.querySelector('output')?.textContent
+  const plan = { id: 'one', files: [], setup: [], repos: [], skipped: [], ready: true }
+  mockTeamRequest.mockReset()
+    .mockResolvedValueOnce({ ...plan, status: 'failed' })
+    .mockResolvedValueOnce({ ...plan, id: 'two', status: 'moving' })
+  try {
+    await show('first')
+    expect(status()).toBe('failed:-')
+    expect(host.querySelector('#online-plan-first')).toBeTruthy()
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId: 'first' } }))
+    })
+    expect(status()).toBe('preparing:-')
+    expect(host.querySelector('#online-plan-first')).toBeTruthy()
+    await show('second')
+    expect(status()).toBe('-:moving')
+    expect(host.querySelector('#online-plan-first')).toBeNull()
+    await show('')
+    expect(status()).toBe('-:-')
+    expect(mockTeamRequest).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => root.unmount())
+  }
 })

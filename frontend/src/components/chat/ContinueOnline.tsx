@@ -3,6 +3,7 @@ import { Check, ChevronDown, Cloud, Loader2, Minus, X } from 'lucide-react'
 import { openOwnOnlineAgent } from '../../products/work/openOwnOnlineAgent'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { forgetOnlineProjects, teamChanged, teamFailure, teamRequest } from '../../products/work/teamApi'
+import { usePublishContinueOnlineStatus } from './useContinueOnlineStatus'
 import { useChatStore } from '../../stores/useChatStore'
 
 type Line = { path: string; to?: string; status?: string; dropped?: boolean; reason?: string; by?: string }
@@ -52,7 +53,7 @@ export function ContinueOnlinePlanCard({ project, chatKey, tabId, streaming }: {
     mountedCards.set(chatKey, owner); setShown(true)
     return () => { if (mountedCards.get(chatKey) === owner) mountedCards.delete(chatKey) }
   }, [chatKey, owner])
-  return shown ? <PlanCard project={project} chatKey={chatKey} tabId={tabId} streaming={streaming} /> : null
+  return shown ? <PlanCard key={JSON.stringify([project, chatKey, tabId])} project={project} chatKey={chatKey} tabId={tabId} streaming={streaming} /> : null
 }
 
 function PlanCard({ project, chatKey, tabId, streaming }: { project: string; chatKey: string; tabId: string; streaming: boolean }) {
@@ -142,7 +143,10 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: project } }))
   }, [project, onlineKey])
 
-  if (!plan || (preparing && plan.id === previousPlan.current)) return preparing ? <section role="status" className="mx-3 mb-2 rounded-xl border border-border bg-card p-3 text-sm">
+  const showPreparing = preparing && (!plan || plan.id === previousPlan.current)
+  usePublishContinueOnlineStatus(tabId, showPreparing ? 'preparing' : plan?.status)
+  const cardId = 'online-plan-' + tabId
+  if (!plan || showPreparing) return preparing ? <section id={cardId} tabIndex={-1} role="status" className="mx-3 mb-2 rounded-xl border border-border bg-card p-3 text-sm">
     <span className="flex items-center gap-2 font-semibold"><Loader2 aria-hidden className="h-4 w-4 animate-spin" />Getting ready to move…</span>
     <p className="mt-1 text-xs text-muted-foreground">{streaming ? 'Your agent is reviewing this chat.' : 'Waiting for the move plan…'}</p>
   </section> : null
@@ -191,7 +195,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     ...plan.files.filter(f => !f.dropped).map(f => f.path),
   ]
   const stayedChanges = plan.repos.reduce((n, r) => n + r.files.filter(f => f.dropped).length, 0)
-  return <section className="mb-2 w-full px-3" data-testid="continue-online-card" aria-live="polite">
+  return <section id={cardId} tabIndex={-1} className="mb-2 w-full px-3" data-testid="continue-online-card" aria-live="polite">
     <div className="flex max-h-[45vh] flex-col overflow-hidden rounded-xl border border-border bg-card text-xs text-card-foreground shadow-sm">
       <div className={`flex shrink-0 items-center gap-2 px-3 text-sm font-semibold ${minimized ? 'py-2' : 'pt-3'}`}>
         <Cloud aria-hidden className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{title}</span>
