@@ -72,6 +72,13 @@ const contextCache = new Map<string, { at: number; view: ChatContextView }>()
 const contextInFlight = new Map<string, Promise<ChatContextView>>()
 const contextInFlightReason = new Map<string, string>()
 const contextNeedsFollowUp = new Map<string, { identity: number; sessionId: string; reasonKey: string }>()
+/**
+ * Reads the server refused with 404. One refused because the chat is someone else's is final for this sign-in; any
+ * other (a chat not saved in the person's list yet) is asked again when a turn reports usage, else once a minute.
+ * Without this, a teammate watching a chat asked on every event and every 30 s, and was refused each time.
+ */
+const CONTEXT_REFUSED_RETRY_MS = 60_000
+const contextRefused = new Map<string, { at: number; final: boolean }>()
 const contextListeners = new Map<string, Set<(view: ChatContextView) => void>>()
 let contextCacheIdentity = captureChatIdentity()
 let lastAccountLimitsNoticeAt = 0
@@ -119,6 +126,7 @@ export function resetChatContextEventPerfStatsForTest() {
   contextInFlight.clear()
   contextInFlightReason.clear()
   contextNeedsFollowUp.clear()
+  contextRefused.clear()
 }
 
 type AccountLimitsFeedEntry = {
@@ -138,6 +146,7 @@ function ensureCurrentContextCache(): number {
     contextInFlight.clear()
     contextInFlightReason.clear()
     contextNeedsFollowUp.clear()
+    contextRefused.clear()
     lastAccountLimitsNoticeAt = 0
   }
   return identity
@@ -153,6 +162,7 @@ function setContextCacheAndNotify(
   const key = `${identity}:${sessionId}`
   const previous = contextCache.get(key)
   contextCache.set(key, { at: Date.now(), view })
+  contextRefused.delete(key)
   if (previous && previous.view === view) {
     contextChangedSkippedDuplicates += 1
     return
@@ -259,6 +269,18 @@ export function isTeammateMacChat(sessionId: string): boolean {
   return Boolean(viewer && owner && owner !== viewer)
 }
 
+function rememberRefusedContext(identity: number, key: string, failure: unknown) {
+  const response = (failure as { response?: { status?: number; data?: { reason?: string } } } | undefined)?.response
+  if (response?.status !== 404 || !isChatIdentityCurrent(identity)) return
+  contextRefused.set(key, { at: Date.now(), final: response.data?.reason === 'not_owner' })
+}
+
+function isContextRefused(key: string, reasonKey: string): boolean {
+  const refused = contextRefused.get(key)
+  if (!refused) return false
+  return refused.final || (!reasonKey.startsWith('rev:') && Date.now() - refused.at < CONTEXT_REFUSED_RETRY_MS)
+}
+
 /** Shared deduplicated read of /api/chat-context so ChatModeMenu, ContextRing, ComposerModelChips, and ChatContextSection do not double-fetch and stay in sync. */
 export function fetchChatContextShared(sessionId: string, force = false, reasonKey = ''): Promise<ChatContextView> {
   if (isTeammateMacChat(sessionId)) return Promise.reject(new Error('teammate_chat'))
@@ -276,10 +298,14 @@ export function fetchChatContextShared(sessionId: string, force = false, reasonK
     }
     return pending
   }
+  if (isContextRefused(key, reasonKey)) return Promise.reject(new Error('chat_context_refused'))
   contextInFlightReason.set(key, reasonKey)
   const promise = agentApi.getChatContext(sessionId).then(view => {
     setContextCacheAndNotify(identity, sessionId, view)
     return view
+  }).catch((failure: unknown) => {
+    rememberRefusedContext(identity, key, failure)
+    throw failure
   }).finally(() => {
     if (contextInFlight.get(key) === promise) {
       contextInFlight.delete(key)
