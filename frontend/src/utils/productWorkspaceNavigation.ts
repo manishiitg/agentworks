@@ -3,7 +3,8 @@ import { useCommandDialogStore } from '../stores/useCommandDialogStore'
 import { useAppStore } from '../stores/useAppStore'
 import { useLLMStore } from '../stores/useLLMStore'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
-import type { ProductSurface } from '../products/productSurfaceConfig'
+import { enabledProductSurfaces, type ProductSurface } from '../products/productSurfaceConfig'
+import { openOrganizationVaultPanel, useCompanyPageStore } from '../products/work/company/companyPageStore'
 import { cancelPendingWorkflowNavigation } from './workflowNavigation'
 import { productUrlViewChanged } from './productUrlNavigation'
 
@@ -16,6 +17,18 @@ export function openProductWorkspace(surface: ProductSurface) {
   useLLMStore.getState().setShowLLMModal(false)
   app.setShowSchedulesOverview(false)
   app.setAdminPage(null)
+  // Vault is folded into Organization › Vault in the main app (#8752); only a standalone Vault-only deployment mounts GatewaySurface.
+  const standaloneVaultOnly = enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'mcp-gateway'
+  if (surface === 'mcp-gateway' && !standaloneVaultOnly) {
+    let requested: string | null = null
+    try {
+      requested = sessionStorage.getItem('vault.requested-panel')
+      if (requested) sessionStorage.removeItem('vault.requested-panel')
+    } catch { /* Optional destination preference. */ }
+    openOrganizationVaultPanel(requested)
+    return
+  }
+  useCompanyPageStore.getState().setOpen(false)
   if (surface === 'agentworks') {
     app.setModeCategory('workflow')
     app.setAgentMode('workflow')
