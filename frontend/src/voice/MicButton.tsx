@@ -912,17 +912,18 @@ export const MicButton = memo(forwardRef(function MicButton({
         }`}
         role="status"
       >
-        <span className="flex items-start gap-2">
+        {/* Wrap shortcuts before squeezing the status in a narrow comment on a wide screen. */}
+        <span className="flex flex-wrap items-start gap-x-2 gap-y-1">
           <span className="mt-0.5 shrink-0"><VoiceWaveform ref={waveformRef} active={recording} /></span>
           <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
           <span
-            className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
+            className={`min-w-0 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? 'flex-1' : 'flex-auto italic text-muted-foreground'}`}
             title={transcript || undefined}
           >
             {transcriptPreview || (recording ? 'Listening…' : 'Finishing…')}
           </span>
           {!transcriptPreview && recording && liveModeHint && (
-            <span className="hidden shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">
+            <span className="hidden max-w-full shrink-0 pt-0.5 text-[11px] text-muted-foreground sm:inline">
               {renderDesktopHintContent()}
             </span>
           )}
