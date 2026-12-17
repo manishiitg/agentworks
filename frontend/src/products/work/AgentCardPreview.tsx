@@ -66,26 +66,39 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
 
 // Only project the teammate profile. Never use a chat excerpt to fill a missing field.
 export function AgentCardOnHover({ agent, children, disabled }: {
-  agent: TeamPanelAgent; children: ReactNode; disabled?: boolean
+  agent: TeamPanelAgent
+  children: ReactNode | ((controls: {visible: boolean; toggle: () => void; hide: () => void}) => ReactNode)
+  disabled?: boolean
 }) {
   const anchor = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const timer = useRef<number | undefined>(undefined)
   const [open, setOpen] = useState(false)
+  const pinned = useRef(false)
   const cancel = () => window.clearTimeout(timer.current)
-  const hide = () => { cancel(); setOpen(false) }
+  const hide = () => { cancel(); pinned.current = false; setOpen(false) }
   const show = () => {
     cancel()
-    if (!disabled) timer.current = window.setTimeout(() => setOpen(true), 120)
+    if (disabled || open) return
+    document.dispatchEvent(new Event('agentworks:show-agent-card'))
+    setOpen(true)
+  }
+  const toggle = () => {
+    if (pinned.current) return hide()
+    pinned.current = true
+    show()
   }
   const leave = () => {
     cancel()
-    timer.current = window.setTimeout(() => setOpen(false), 150)
+    if (!pinned.current) timer.current = window.setTimeout(hide, 120)
   }
   useEffect(() => {
     if (disabled) hide()
     return cancel
   }, [disabled])
+  useEffect(() => {
+    if (open && !disabled) console.info('[CREW_TEAM] event=profile_visible', {agent: agent.id, mine: !!agent.mine})
+  }, [open, disabled, agent.id, agent.mine])
   useLayoutEffect(() => {
     const row = anchor.current, card = panel.current
     if (!open || !row || !card) return
@@ -109,23 +122,31 @@ export function AgentCardOnHover({ agent, children, disabled }: {
       }
     }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') hide() }
+    const outside = (event: PointerEvent) => {
+      if (!row.contains(event.target as Node) && !card.contains(event.target as Node)) hide()
+    }
     const scroll = (event: Event) => { if (!card.contains(event.target as Node)) hide() }
     position()
     window.addEventListener('resize', position)
+    document.addEventListener('agentworks:show-agent-card', hide)
     document.addEventListener('keydown', escape)
+    document.addEventListener('pointerdown', outside, true)
     document.addEventListener('scroll', scroll, true)
     return () => {
       window.removeEventListener('resize', position)
+      document.removeEventListener('agentworks:show-agent-card', hide)
       document.removeEventListener('keydown', escape)
+      document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('scroll', scroll, true)
     }
   }, [open, agent, disabled])
-  return <div ref={anchor} onMouseEnter={show} onMouseLeave={leave} onFocus={show} onBlur={hide} onClick={hide}>
-    {children}
+  return <div ref={anchor} onMouseEnter={show} onPointerEnter={event => { if (event.pointerType === 'mouse') show() }}
+    onMouseLeave={leave} onFocus={show} onBlur={hide} onClick={typeof children === 'function' ? undefined : hide}>
+    {typeof children === 'function' ? children({visible: open, toggle, hide}) : children}
     {open && !disabled && createPortal(<div ref={panel} role="tooltip" onMouseEnter={cancel}
-      className="fixed z-50 max-h-[min(28rem,calc(100dvh-1rem))] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
+      className="fixed z-[9999] max-h-[min(28rem,calc(100dvh-1rem))] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
       <AgentCardPreview teammate card={{
-        name: agent.name, owner: agent.person, purpose: agent.purpose, features: agent.features,
+        name: agent.name, owner: agent.mine ? undefined : agent.person, purpose: agent.purpose, features: agent.features,
         responsibilities: agent.responsibilities, limits: agent.when_others_ask,
         examples: agent.examples, workContext: agent.work_context, watching: agent.watching,
       }} />

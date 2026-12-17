@@ -30,7 +30,7 @@ it('does not confuse Pairing with sharing an agent', async () => {
   const rows = [paired, {...base,id:'two',name:'Guide',address:'agent:guide',shared:true},
     {...paired,id:'three',name:'Planner',address:'agent:planner',shared:true,can_pair_write:true}] as TeamPanelAgent[]
   const render = (agents: TeamPanelAgent[]) => act(async () =>
-    root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}}/>))
+    root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}} openOwn={vi.fn()}/>))
   try {
     await render(rows)
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (2)"]')!
@@ -50,6 +50,31 @@ it('does not confuse Pairing with sharing an agent', async () => {
   } finally { await act(async () => root.unmount()) }
 })
 
+it('lists my shared agents with Open, keeps private agents out, and pins a profile without opening a chat', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const openOwn = vi.fn()
+  const mine = {id:'own', name:'Reviewer', person:'Owner', mine:true, shared:true, can_message:false, purpose:'Release reviews'} as TeamPanelAgent
+  const rows = [mine, {...mine,id:'hidden',name:'Private helper',shared:false}]
+  try {
+    await act(async () => root.render(<TeamRoutes scope="team" agents={rows} target={{project:'team'}} openOwn={openOwn}/>))
+    const click = (name: string) => act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')!.click())
+    await click('Team Agents (1)')
+    expect(host.textContent).toContain('You')
+    expect(host.textContent).not.toContain('Private helper')
+    expect(host.querySelector('[aria-label="Ask Reviewer"]')).toBeNull()
+    await click('View profile for Reviewer')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Release reviews')
+    expect(openOwn).not.toHaveBeenCalled()
+    await click('Open Reviewer')
+    expect(openOwn).toHaveBeenCalledWith(mine)
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
+
 it('shows only profile details on Team Agent hover or focus, without sending an ask', async () => {
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -61,7 +86,7 @@ it('shows only profile details on Team Agent hover or focus, without sending an 
   mail.mockClear()
   vi.useFakeTimers()
   try {
-    await act(async () => root.render(<TeamRoutes scope="team" agents={[agent]} target={{project:'team'}}/>))
+    await act(async () => root.render(<TeamRoutes scope="team" agents={[agent]} target={{project:'team'}} openOwn={vi.fn()}/>))
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (1)"]')!
     await act(async () => toggle.click())
     const ask = host.querySelector<HTMLButtonElement>('[aria-label="Ask Release helper"]')!
