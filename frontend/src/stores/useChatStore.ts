@@ -165,19 +165,70 @@ const incrementPerModeCounts = (
 }
 // Event memory management constants - use shared constants
 const MAX_EVENTS = MAX_EVENTS_TO_PROCESS
-const MAX_RETAINED_EVENT_TEXT_CHARS = 200_000
+export const MAX_RETAINED_EVENT_TEXT_CHARS = 120_000
 const MAX_COMPLETED_STREAMING_TEXT_CHARS = 60_000
-// Cap the number of idle background sessions that keep full tabEvents in RAM.
-// Active, streaming, SSE-connected, or provisional sessions are always pinned (#8288).
-export const MAX_RETAINED_INACTIVE_SESSIONS = 15
+// Cap the number, total events, and estimated text chars of idle background sessions that
+// keep full tabEvents in RAM. Active, streaming, SSE-connected, or provisional sessions are
+// always pinned (#8288, #8690).
+export const MAX_RETAINED_INACTIVE_SESSIONS = 8
+export const MAX_RETAINED_INACTIVE_EVENTS = 2_500
+export const MAX_RETAINED_INACTIVE_TEXT_CHARS = 8_000_000
+const ADD_EVENTS_EVICT_THROTTLE_MS = 5_000
+const RETAINED_EVENT_LARGE_TEXT_FIELDS = [
+  'content',
+  'result',
+  'output',
+  'tool_output',
+  'stdout',
+  'stderr',
+  'diff',
+  'text',
+] as const
 
-// Monotonic last-access order for LRU eviction of inactive session event caches.
+// Monotonic last-access order and cached char estimates for LRU/budget eviction of inactive sessions.
 const sessionLastAccessedAt = new Map<string, number>()
+const sessionEstimatedTextChars = new Map<string, number>()
 let sessionAccessSeq = 0
+let lastAddEventsEvictionCheckAt = 0
 
 function touchSessionAccess(sessionId: string | null | undefined): void {
   if (!sessionId) return
   sessionLastAccessedAt.set(sessionId, ++sessionAccessSeq)
+}
+
+function estimateEventTextChars(event: PollingEvent): number {
+  let chars = 256
+  const agentEvent = event.data as { data?: Record<string, unknown> } | undefined
+  const payload = agentEvent?.data
+  if (!payload || typeof payload !== 'object') return chars
+  for (const field of RETAINED_EVENT_LARGE_TEXT_FIELDS) {
+    const value = payload[field]
+    if (typeof value === 'string') chars += value.length
+  }
+  if (typeof payload.arguments === 'string') chars += payload.arguments.length
+  if (typeof payload.tool_input === 'string') chars += payload.tool_input.length
+  return chars
+}
+
+function estimateSessionEventsChars(events: readonly PollingEvent[] | undefined): number {
+  if (!events || events.length === 0) return 0
+  let total = 0
+  for (const event of events) total += estimateEventTextChars(event)
+  return total
+}
+
+function getSessionEstimatedChars(
+  sessionId: string,
+  events: readonly PollingEvent[] | undefined,
+  completedStreaming?: string,
+  terminalText?: string,
+): number {
+  let eventChars = sessionEstimatedTextChars.get(sessionId)
+  if (eventChars === undefined) {
+    eventChars = estimateSessionEventsChars(events)
+    if (events && events.length > 0) sessionEstimatedTextChars.set(sessionId, eventChars)
+  }
+  return eventChars + (completedStreaming?.length ?? 0) + (terminalText?.length ?? 0)
 }
 
 function isProvisionalSessionEvent(event: PollingEvent): boolean {
@@ -200,11 +251,11 @@ const trimLargeRetainedEventFields = (event: PollingEvent): PollingEvent => {
   if (!payload || typeof payload !== 'object') return event
 
   const updates: Record<string, string> = {}
-  if (typeof payload.content === 'string' && payload.content.length > MAX_RETAINED_EVENT_TEXT_CHARS) {
-    updates.content = truncateRetainedText(payload.content, 'content')
-  }
-  if (typeof payload.result === 'string' && payload.result.length > MAX_RETAINED_EVENT_TEXT_CHARS) {
-    updates.result = truncateRetainedText(payload.result, 'result')
+  for (const field of RETAINED_EVENT_LARGE_TEXT_FIELDS) {
+    const value = payload[field]
+    if (typeof value === 'string' && value.length > MAX_RETAINED_EVENT_TEXT_CHARS) {
+      updates[field] = truncateRetainedText(value, field)
+    }
   }
 
   if (Object.keys(updates).length === 0) return event
@@ -685,7 +736,11 @@ export interface ChatState extends StoreActions {
       clearTabEvents: (sessionId: string) => void
       cleanupTabEvents: (sessionId: string, keepCount: number) => void
       cleanupOrphanedTabEvents: () => void
-      evictInactiveSessionEvents: (maxInactive?: number) => number
+      evictInactiveSessionEvents: (
+        maxInactive?: number,
+        maxInactiveEvents?: number,
+        maxInactiveChars?: number,
+      ) => number
       getTabLastEventIndex: (sessionId: string) => number
       setTabLastEventIndex: (sessionId: string, index: number) => void
       getTabHasMoreOlderEvents: (sessionId: string) => boolean
@@ -835,6 +890,7 @@ function purgeSessionSideState(sessionId: string): void {
   tabEventIdSets.delete(sessionId)
   tabAutoNotificationKeys.delete(sessionId)
   sessionLastAccessedAt.delete(sessionId)
+  sessionEstimatedTextChars.delete(sessionId)
   clearPendingStreamingChunksForSession(sessionId)
 }
 
@@ -859,7 +915,9 @@ function clearAllRuntimeTimersAndBuffers(state: Pick<ChatState, 'sseConnections'
   tabEventIdSets.clear()
   tabAutoNotificationKeys.clear()
   sessionLastAccessedAt.clear()
+  sessionEstimatedTextChars.clear()
   sessionAccessSeq = 0
+  lastAddEventsEvictionCheckAt = 0
   eventPollInFlight = false
   previousDurableChatTabs = null
   previousDurableActiveTabId = undefined
@@ -1509,6 +1567,16 @@ export const useChatStore = create<ChatState>()(
             // Rebuild ID index after cleanup discards events
             tabEventIdSets.set(sessionId, new Set(finalEvents.map(e => e.id).filter(Boolean) as string[]))
             tabAutoNotificationKeys.set(sessionId, collectAutoNotificationKeys(finalEvents))
+            sessionEstimatedTextChars.set(sessionId, estimateSessionEventsChars(finalEvents))
+          } else {
+            const prevChars = sessionEstimatedTextChars.get(sessionId)
+            if (prevChars === undefined) {
+              sessionEstimatedTextChars.set(sessionId, estimateSessionEventsChars(finalEvents))
+            } else {
+              let addedChars = 0
+              for (const ev of uniqueNewEvents) addedChars += estimateEventTextChars(ev)
+              sessionEstimatedTextChars.set(sessionId, prevChars + addedChars)
+            }
           }
           // Update lastViewedEventCounts for the ACTIVE tab if it owns this session.
           // Events arriving on the active tab are visible to the user in real-time,
@@ -1537,6 +1605,11 @@ export const useChatStore = create<ChatState>()(
 
           return updates
         })
+        const now = Date.now()
+        if (now - lastAddEventsEvictionCheckAt >= ADD_EVENTS_EVICT_THROTTLE_MS) {
+          lastAddEventsEvictionCheckAt = now
+          get().evictInactiveSessionEvents()
+        }
       },
 
       setTabEvents: (sessionId: string, events: PollingEvent[]) => {
@@ -1554,6 +1627,7 @@ export const useChatStore = create<ChatState>()(
           // Index only rows still in memory, not every row in a large restore.
           tabEventIdSets.set(sessionId, new Set(finalEvents.map(e => e.id).filter(Boolean) as string[]))
           tabAutoNotificationKeys.set(sessionId, collectAutoNotificationKeys(finalEvents))
+          sessionEstimatedTextChars.set(sessionId, estimateSessionEventsChars(finalEvents))
 
           // Also update volatile tabLastViewedCounts for any tab owning this session
           // so restored/hydrated events don't show as "new" in the badge without cloning chatTabs.
@@ -1575,9 +1649,7 @@ export const useChatStore = create<ChatState>()(
             ...(nextViewedCounts !== state.tabLastViewedCounts ? { tabLastViewedCounts: nextViewedCounts } : {}),
           }
         })
-        if (Object.keys(get().tabEvents).length > MAX_RETAINED_INACTIVE_SESSIONS + 1) {
-          get().evictInactiveSessionEvents()
-        }
+        get().evictInactiveSessionEvents()
       },
 
       // Metadata-only upgrade of committed rows WITHOUT dropping the
@@ -1606,6 +1678,7 @@ export const useChatStore = create<ChatState>()(
         if (patched) {
           tabEventIdSets.set(sessionId, new Set(patched.map(e => e.id).filter(Boolean) as string[]))
           tabAutoNotificationKeys.set(sessionId, collectAutoNotificationKeys(patched))
+          sessionEstimatedTextChars.set(sessionId, estimateSessionEventsChars(patched))
         }
       },
 
@@ -1781,16 +1854,24 @@ export const useChatStore = create<ChatState>()(
 
       // Bound renderer JS heap over multi-hour sessions by evicting cached event arrays
       // for the oldest idle background sessions while keeping active, streaming, live-SSE,
-      // and provisional sessions pinned. Evicted tabs rehydrate cleanly on revisit (#8288).
-      evictInactiveSessionEvents: (maxInactive: number = MAX_RETAINED_INACTIVE_SESSIONS) => {
-        const limit = Math.max(0, maxInactive)
+      // and provisional sessions pinned. Enforces session-count, total inactive event-count,
+      // and total inactive text-char budgets so switching among <=8 heavy tabs still stays
+      // bounded. Evicted tabs rehydrate cleanly on revisit (#8288, #8690).
+      evictInactiveSessionEvents: (
+        maxInactive: number = MAX_RETAINED_INACTIVE_SESSIONS,
+        maxInactiveEvents: number = MAX_RETAINED_INACTIVE_EVENTS,
+        maxInactiveChars: number = MAX_RETAINED_INACTIVE_TEXT_CHARS,
+      ) => {
+        const sessionLimit = Math.max(0, maxInactive)
+        const eventLimit = Math.max(0, maxInactiveEvents)
+        const charLimit = Math.max(0, maxInactiveChars)
         const state = get()
         const retainedSessions = new Set<string>([
           ...Object.keys(state.tabEvents),
           ...Object.keys(state.completedStreamingText),
           ...Object.keys(state.streamingTerminalText),
         ])
-        if (retainedSessions.size <= limit) return 0
+        if (retainedSessions.size === 0) return 0
 
         const pinned = new Set<string>()
         if (state.sessionId) pinned.add(state.sessionId)
@@ -1823,14 +1904,43 @@ export const useChatStore = create<ChatState>()(
           }
         }
 
-        const evictable: string[] = []
+        const evictable: Array<{ sid: string; eventCount: number; chars: number }> = []
+        let inactiveEventsTotal = 0
+        let inactiveCharsTotal = 0
         for (const sid of retainedSessions) {
-          if (!pinned.has(sid)) evictable.push(sid)
+          if (pinned.has(sid)) continue
+          const events = state.tabEvents[sid]
+          const eventCount = events?.length ?? 0
+          const chars = getSessionEstimatedChars(
+            sid,
+            events,
+            state.completedStreamingText[sid],
+            state.streamingTerminalText[sid],
+          )
+          evictable.push({ sid, eventCount, chars })
+          inactiveEventsTotal += eventCount
+          inactiveCharsTotal += chars
         }
-        if (evictable.length <= limit) return 0
 
-        evictable.sort((a, b) => (sessionLastAccessedAt.get(a) ?? 0) - (sessionLastAccessedAt.get(b) ?? 0))
-        const toEvict = evictable.slice(0, evictable.length - limit)
+        const overSessions = evictable.length > sessionLimit
+        const overEvents = inactiveEventsTotal > eventLimit
+        const overChars = inactiveCharsTotal > charLimit
+        if (!overSessions && !overEvents && !overChars) return 0
+
+        evictable.sort((a, b) => (sessionLastAccessedAt.get(a.sid) ?? 0) - (sessionLastAccessedAt.get(b.sid) ?? 0))
+        const toEvict: string[] = []
+        let remainingCount = evictable.length
+        let remainingEvents = inactiveEventsTotal
+        let remainingChars = inactiveCharsTotal
+        for (const item of evictable) {
+          if (remainingCount <= sessionLimit && remainingEvents <= eventLimit && remainingChars <= charLimit) {
+            break
+          }
+          toEvict.push(item.sid)
+          remainingCount -= 1
+          remainingEvents -= item.eventCount
+          remainingChars -= item.chars
+        }
         if (toEvict.length === 0) return 0
 
         let totalEventsBefore = 0
@@ -1865,6 +1975,10 @@ export const useChatStore = create<ChatState>()(
 
         const totalEventsAfter = Math.max(0, totalEventsBefore - evictedEvents)
         const retainedCount = retainedSessions.size - toEvict.length
+        const reasons: string[] = []
+        if (overSessions) reasons.push('sessions')
+        if (overEvents) reasons.push('events')
+        if (overChars) reasons.push('chars')
         set({
           tabEvents: newTabEvents,
           tabEventIndices: newTabEventIndices,
@@ -1878,7 +1992,7 @@ export const useChatStore = create<ChatState>()(
           messageStates: newMessageStates,
         })
         console.info(
-          `[CHAT_STORE_MEM] event=evict_inactive_sessions evicted=${toEvict.length} retained=${retainedCount} total_events_before=${totalEventsBefore} total_events_after=${totalEventsAfter}`,
+          `[CHAT_STORE_MEM] event=evict_inactive_sessions evicted=${toEvict.length} retained=${retainedCount} total_events_before=${totalEventsBefore} total_events_after=${totalEventsAfter} inactive_chars_before=${inactiveCharsTotal} inactive_chars_after=${Math.max(0, remainingChars)} reason=${reasons.join('+')}`,
         )
         return toEvict.length
       },
@@ -3028,9 +3142,7 @@ export const useChatStore = create<ChatState>()(
             executionStreaming: newExecutionStreaming,
           }
         })
-        if (Object.keys(get().tabEvents).length > MAX_RETAINED_INACTIVE_SESSIONS + 1) {
-          get().evictInactiveSessionEvents()
-        }
+        get().evictInactiveSessionEvents()
       },
       
       closeTab: async (tabId: string, stopSession: boolean = true, keepEvents: boolean = false) => {
@@ -3494,6 +3606,11 @@ export const useChatStore = create<ChatState>()(
 
           return updates
         })
+        const now = Date.now()
+        if (now - lastAddEventsEvictionCheckAt >= ADD_EVENTS_EVICT_THROTTLE_MS) {
+          lastAddEventsEvictionCheckAt = now
+          get().evictInactiveSessionEvents()
+        }
       },
 
       markTabUnread: (tabId: string) => {
