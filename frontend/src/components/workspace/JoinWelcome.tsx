@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { Avatar } from '../ui/Avatar'
 import { reportClientEvent } from '../../services/clientEvents'
 import { useTeamTab } from '../../products/work/teamApi'
-import { CatchUpSheet } from '../../products/work/CatchUpSheet'
-import { teamCanReadChat } from '../../products/work/catchUpDraft'
+import { joinWelcomeCatchUpPrompt } from '../../products/work/catchUpDraft'
 import { InviteShareList } from '../../products/work/InviteShareList'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from '../../products/work/inviteShares'
-import { fillOpenChatDraft } from '../../utils/agentPurposeDraft'
+import { fillOpenChatDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { useChatStore } from '../../stores/useChatStore'
+import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { TeamOnboardingPlan } from '../../products/work/TeamOnboardingPlan'
 
 /** What the welcome needs from the join: the project opened, where it lives, and whether it joined one the person had. */
@@ -17,7 +18,6 @@ export type JoinWelcomeInfo = { project: string; connection?: string; inviter: s
 export function JoinWelcome({ info, onClose }: { info: JoinWelcomeInfo; onClose: () => void }) {
   const state = useTeamTab(info.project, info.connection)
   const { view, target } = state
-  const [sheet, setSheet] = useState<'catchup' | null>(null)
   const [note, setNote] = useState(''), [sharing, setSharing] = useState(false), [shared, setShared] = useState(false)
   // Joining into a project they already have: its existing chats get the same "Share your agents" list once.
   const shares = useInviteShareTicks(info.existing ? shareableAgents(view?.agents) : [])
@@ -27,6 +27,20 @@ export function JoinWelcome({ info, onClose }: { info: JoinWelcomeInfo; onClose:
   const inviter = info.inviter.split('@')[0]
   const teamName = view?.team?.name || info.team
   const ask = () => { if (!fillOpenChatDraft(info.project, `#${inviter} `)) setNote(`Open one of your agents here, then type #${inviter} to ask them.`) }
+  const catchUpNow = () => {
+    setNote('')
+    const prompt = joinWelcomeCatchUpPrompt(teamName)
+    if (sendToOpenChat(info.project, prompt)) return
+    window.dispatchEvent(new CustomEvent('crew-new-agent', {
+      detail: {
+        projectId: info.project,
+        then: () => {
+          const tabId = useChatStore.getState().activeTabId
+          if (tabId) void sendWorkspacePaneMessageToChat({ tabId, message: prompt }).catch(() => {})
+        },
+      },
+    }))
+  }
   const share = async () => {
     if (!target) return
     setSharing(true); setNote('')
@@ -49,7 +63,7 @@ export function JoinWelcome({ info, onClose }: { info: JoinWelcomeInfo; onClose:
       <div className="my-2.5"><TeamOnboardingPlan target={target} projectId={info.project} compact /></div>
       <p className="mb-1.5 mt-2 text-[13px] font-semibold">Try one of these</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!view} onClick={() => setSheet('catchup')} className={button}>☀ Catch me up on {teamName}</button>
+        <button type="button" disabled={!view} onClick={catchUpNow} className={button}>☀ Catch me up on {teamName}</button>
         <button type="button" onClick={ask} className={button}># Ask {inviter} what to start with</button>
       </div>
       {info.existing && !shared && shares.agents.length > 0 && <div className="mt-2 max-w-md">
@@ -59,7 +73,5 @@ export function JoinWelcome({ info, onClose }: { info: JoinWelcomeInfo; onClose:
       {note && <p role="note" className="mt-2 text-xs text-muted-foreground">{note}</p>}
       <p className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">{info.folder ? <>On this Mac: <code className="font-mono">{info.folder}</code> · pinned in your menu</> : 'Runs online, nothing on your Mac.'}</p>
     </div>
-    {sheet === 'catchup' && <CatchUpSheet projectId={info.project} here={teamName} initialKind="me" onClose={() => setSheet(null)}
-      teams={[{ name: teamName, people }]} isShared={tab => teamCanReadChat(state, tab)} sharedWith={view?.team?.name} />}
   </section>
 }
