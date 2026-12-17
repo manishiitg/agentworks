@@ -22,7 +22,6 @@ import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
 import { MoveToTeam } from './MoveToTeam'
-import { ContinueDestinationDialog } from './ContinueDestinationDialog'
 import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
@@ -111,7 +110,6 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
   const activeTabId = useChatStore(state => state.activeTabId)
   const canonicalSessionId = useChatStore(state => state.chatTabs[canonicalTabId]?.sessionId)
   const [move, setMove] = useState<{ project: string; chat: string; connection?: string } | null>(null)
-  const [destination, setDestination] = useState<{ tabId: string; project: string; chatKey: string } | null>(null)
   const [forkToProject, setForkToProject] = useState<{ tabId: string; name: string; sourceProjectId: string; connection?: string } | null>(null)
   const [newTabName, setNewTabName] = useState<string | null>(null)
   const [addMode, setAddMode] = useState<'new' | 'fork' | null>(null)
@@ -605,9 +603,8 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
     : null
   // Reset the whole group on a tab switch. Reusing the tab key on siblings left old online buttons mounted.
   const chatAccess = ownChat && (localSource || ownOnline || access) ? <span key={ownChat.tabId} className="inline-flex items-center gap-1.5">
-    {localSource && <RunOnlineChip tabId={ownChat.tabId} sessionId={ownChat.sessionId}
-      started={Boolean(listedFor(ownChat)?.last_message_at || ownChat.isStreaming || ownChat.isCompleted)}
-      onContinue={() => setDestination(localSource)} />}
+    {localSource && <RunOnlineChip {...localSource} sessionId={ownChat.sessionId}
+      started={Boolean(listedFor(ownChat)?.last_message_at || ownChat.isStreaming || ownChat.isCompleted)} />}
     {ownOnline && <AgentPlacePill tab={ownChat} />}
     {access}
   </span> : null
@@ -937,7 +934,6 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
     <div data-chat-header className="flex min-w-0 flex-1 items-center gap-1">
       {importMcp && placeProject && <LocalMcpImportDialog projectId={placeProject} onClose={() => setImportMcp(false)} />}
       {move && <MoveToTeam key={move.chat} {...move} close={() => setMove(null)} />}
-      {destination && destination.project === macProject && <ContinueDestinationDialog {...destination} close={() => setDestination(null)} />}
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={forkToProject.sourceProjectId} connection={forkToProject.connection} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
