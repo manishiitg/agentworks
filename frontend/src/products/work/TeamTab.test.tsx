@@ -57,29 +57,27 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
       { kind:'GitHub', title:'Release tools', id:'repo' }, { kind:'App', title:'Dashboard', id:'app' },
       { kind:'Workflow', title:'Review', id:'workflow' },
     ] })
-    await act(async () => button('Team resources')!.click())
-    expect(host.querySelector('h3')?.textContent).toBe('Team resources')
+    await act(async () => button('Team Brain')!.click())
+    expect(host.querySelector('h3')?.textContent).toBe('Team Brain')
     expect(host.textContent).not.toContain('Roster')
     expect(host.textContent).not.toContain('Always-on agents')
     expect(host.textContent).not.toContain('Start Team Knowledge')
-    expect([...host.querySelectorAll('summary')].map(el => el.querySelector('span')?.textContent)).toEqual([
-      'GitHub repositories', 'Apps', 'Workflows',
-    ])
-    expect(button('Add resources')).toBeTruthy()
+    // #8839: Team Brain drops duplicate GitHub repos, Apps, Workflows, and nested Onboarding.
+    expect([...host.querySelectorAll('summary')]).toHaveLength(0)
+    expect(host.textContent).not.toContain('GitHub repositories')
+    expect(host.textContent).not.toContain('Team resources')
+    expect(button('Add shared links')).toBeTruthy()
     expect(button('Save a decision with my agent')).toBeTruthy()
-    expect(button('Team Brain')).toBeFalsy()
     expect(host.textContent).not.toContain('Documents & decisions')
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0][3]).toEqual({action:'context'})
     await act(async () => button('‹ Back')!.click())
     expect(host.textContent).toContain('Roster')
-    request.mockResolvedValueOnce({ version: 1, sources: [] })
-    await act(async () => button('Team resources')!.click())
-    const openPlan = [...host.querySelectorAll('button')].find(el => el.textContent?.startsWith('Onboarding'))
-    expect(openPlan).toBeTruthy()
-    await act(async () => openPlan!.click())
-    expect(host.querySelector('h3')?.textContent).not.toBe('Team resources')
-    expect(host.textContent).not.toContain('Roster')
+    // #8839: saved team-context links stay readable read-only even when team_brain_on is false.
+    request.mockResolvedValueOnce({ version: 1, team_brain_on: false, sources: [{ id: 's1', kind: 'Link', title: 'Runbook', url: 'https://example.com/runbook' }] })
+    await act(async () => button('Team Brain')!.click())
+    expect(host.textContent).toContain('Runbook')
+    expect([...host.querySelectorAll('button')].find(el => el.textContent?.startsWith('Onboarding'))).toBeUndefined()
     await act(async () => button('‹ Back')!.click())
     await act(async () => openCrewAccess(project, '', 'team', 'onboarding'))
     expect(host.textContent).not.toContain('Roster')
@@ -454,5 +452,58 @@ it.each([false, true])('reviews only chosen project members before saving (linke
     await act(async () => root.unmount())
     host.remove(); directory.mockRestore(); change.mockReset()
     vi.mocked(crewPeople).mockImplementation(() => new Promise(() => {}))
+  }
+})
+
+// #8839: minimize/hide Onboarding and hide panel sections into ⚙ per user without marking onboarding done or duplicating DOM rows.
+it('lets each user minimize or hide Onboarding and hide/restore sections into ⚙ without dismissing setup (#8839)', async () => {
+  window.localStorage.clear()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const { teamRequest } = await import('./teamApi')
+  vi.mocked(teamRequest).mockClear()
+  const byAria = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const byText = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)
+  try {
+    await act(async () => root.render(<TeamTab projectId="panel" />))
+    // Compact All caught up row + direct Onboarding + Team Brain + People all start visible.
+    expect(host.textContent).toContain('All caught up')
+    expect(host.textContent).toContain('Onboarding')
+    expect(host.textContent).toContain('1 step left')
+    expect(host.textContent).toContain('Team Brain')
+    expect(byAria('People (0)')).toBeTruthy()
+
+    // Minimizing Onboarding shrinks it to 1 line and never calls setup_hint_dismiss.
+    await act(async () => byAria('Minimize Onboarding')!.click())
+    expect(host.textContent).not.toContain('Finish setting up')
+    expect(host.textContent).toContain('Onboarding')
+    expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
+
+    // Hiding Onboarding, Catch up, Team Brain, and People removes them from the main panel cleanly.
+    await act(async () => byAria('Hide Onboarding')!.click())
+    expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
+    await act(async () => byAria('Hide Catch up')!.click())
+    await act(async () => byAria('Hide Team Brain')!.click())
+    await act(async () => byAria('Hide People')!.click())
+    expect(host.textContent).not.toContain('All caught up')
+    expect(host.textContent).not.toContain('Team Brain')
+    expect(byAria('People (0)')).toBeNull()
+    expect(host.textContent).toContain('All Team sections are tucked into ⚙.')
+    expect(byText('Show all')).toBeTruthy()
+
+    // Opening a hidden section via sheet shows ‹ Back + Pin to panel and never duplicates panel sections.
+    const { openTeamPanelSheet } = await import('./TeamPanelShell')
+    await act(async () => openTeamPanelSheet('panel', 'catch_up'))
+    expect(host.textContent).toContain('All caught up')
+    expect(byText('Pin to panel')).toBeTruthy()
+    await act(async () => byText('Pin to panel')!.click())
+    expect(host.textContent).toContain('All caught up')
+    expect(byText('Pin to panel')).toBeUndefined()
+    expect(host.textContent).not.toContain('All Team sections are tucked into ⚙.')
+  } finally {
+    window.localStorage.clear()
+    await act(async () => root.unmount())
+    host.remove()
   }
 })

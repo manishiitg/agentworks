@@ -1,10 +1,19 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, Settings, X } from 'lucide-react'
+import { Check, ChevronRight, Settings, X } from 'lucide-react'
 import { teamChanged, teamFailure, teamRequest, type TeamTabView, type TeamTarget } from './teamApi'
 import type { TeamPanelMenuItem, TeamPanelView } from '../../generated/team'
+import type { TeamPanelSectionKey } from './teamPanelPrefs'
 
 type MenuKey = TeamPanelMenuItem['key']
+export type TeamPanelSheetKey = MenuKey | TeamPanelSectionKey
+
+export type TeamPanelSectionControl = {
+  sections: readonly { key: TeamPanelSectionKey; label: string }[]
+  hidden: ReadonlySet<TeamPanelSectionKey>
+  onToggle: (key: TeamPanelSectionKey) => void
+  onOpenHidden: (key: TeamPanelSectionKey) => void
+}
 
 /** The ⚙ menu's rows: the server's, or the full menu from a Team server older than the app. */
 export function teamPanelMenu(view: Pick<TeamTabView, 'team_panel' | 'panel_kind'>): TeamPanelMenuItem[] {
@@ -14,21 +23,75 @@ export function teamPanelMenu(view: Pick<TeamTabView, 'team_panel' | 'panel_kind
 }
 
 /** Opens a ⚙ menu sheet in the sidebar's Team panel, whose title row sits outside it (owner, 19:38: one header). */
-export const openTeamPanelSheet = (projectId: string, key: MenuKey) =>
+export const openTeamPanelSheet = (projectId: string, key: TeamPanelSheetKey) =>
   window.dispatchEvent(new CustomEvent('agentworks:team-panel-sheet', { detail: { projectId, key } }))
 
-/** The Team panel's one ⚙ menu (approved mockup, #8102): the rows the server lists, each opening a sheet. */
-export function TeamPanelMenu({ menu, onPick }: { menu: TeamPanelMenuItem[]; onPick: (key: MenuKey) => void }) {
+/** The Team panel's one ⚙ menu (approved mockup, #8102, #8839): hidden panel sections at top,
+ * server sheet links, and per-user Show-in-panel toggles at bottom. */
+export function TeamPanelMenu({ menu, onPick, sectionControl }: {
+  menu: TeamPanelMenuItem[]
+  onPick: (key: MenuKey) => void
+  sectionControl?: TeamPanelSectionControl
+}) {
+  const hiddenSections = sectionControl
+    ? sectionControl.sections.filter(section => sectionControl.hidden.has(section.key))
+    : []
+  const hasOnboardingSection = Boolean(sectionControl?.sections.some(section => section.key === 'onboarding'))
+  const visibleMenu = hasOnboardingSection ? menu.filter(item => item.key !== 'onboarding') : menu
+
   return <DropdownMenu.Root>
-    <DropdownMenu.Trigger aria-label="Team menu" title="Team menu" className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+    <DropdownMenu.Trigger aria-label="Team menu" title="Team menu" className="relative grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
       <Settings aria-hidden="true" className="h-3.5 w-3.5" />
+      {hiddenSections.length > 0 && (
+        <span aria-label={`${hiddenSections.length} hidden`} className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary px-0.5 text-[9px] font-semibold leading-none text-primary-foreground">
+          {hiddenSections.length}
+        </span>
+      )}
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className="z-[9999] min-w-56 rounded-xl border border-border bg-background p-1 text-sm text-foreground shadow-lg">
-        {menu.map(item => <DropdownMenu.Item key={item.key} onSelect={() => onPick(item.key)}
+        {hiddenSections.length > 0 && <>
+          <DropdownMenu.Label className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Hidden sections
+          </DropdownMenu.Label>
+          {hiddenSections.map(section => (
+            <DropdownMenu.Item
+              key={'hidden:' + section.key}
+              onSelect={() => sectionControl!.onOpenHidden(section.key)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-1.5 text-xs outline-none focus:bg-muted"
+            >
+              <span>{section.label}</span>
+              <span className="text-[11px] text-muted-foreground">Open ›</span>
+            </DropdownMenu.Item>
+          ))}
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+        </>}
+        {visibleMenu.map(item => <DropdownMenu.Item key={item.key} onSelect={() => onPick(item.key)}
           className={`flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2 outline-none focus:bg-muted ${item.key === 'settings' ? 'mt-1 border-t border-border' : ''}`}>
           {item.label}{item.note && <span className="text-xs text-muted-foreground">{item.note}</span>}
         </DropdownMenu.Item>)}
+        {sectionControl && sectionControl.sections.length > 0 && <>
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          <DropdownMenu.Label className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Show in panel
+          </DropdownMenu.Label>
+          {sectionControl.sections.map(section => {
+            const shown = !sectionControl.hidden.has(section.key)
+            return (
+              <DropdownMenu.CheckboxItem
+                key={'toggle:' + section.key}
+                checked={shown}
+                onSelect={event => { event.preventDefault(); sectionControl.onToggle(section.key) }}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 text-xs outline-none focus:bg-muted"
+              >
+                <span aria-hidden="true" className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded border ${shown ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background'}`}>
+                  {shown && <Check className="h-2.5 w-2.5" />}
+                </span>
+                <span>{section.label}</span>
+              </DropdownMenu.CheckboxItem>
+            )
+          })}
+        </>}
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
@@ -37,13 +100,22 @@ export function TeamPanelMenu({ menu, onPick }: { menu: TeamPanelMenuItem[]; onP
 /** The full-page Team header: "Team · name · N online" (the server's count) and the ⚙ menu, or "<project> · N online"
  * where the server sends a header (company Teams on, #8127). In the sidebar the footer's Team row is the only title,
  * so this is not shown there. */
-export function TeamPanelHeader({ name, header, online, menu, back, pin, onPick }: { name: string; header?: string; online?: number; menu: TeamPanelMenuItem[]; back?: ReactNode; pin?: ReactNode; onPick: (key: MenuKey) => void }) {
+export function TeamPanelHeader({ name, header, online, menu, back, pin, onPick, sectionControl }: {
+  name: string
+  header?: string
+  online?: number
+  menu: TeamPanelMenuItem[]
+  back?: ReactNode
+  pin?: ReactNode
+  onPick: (key: MenuKey) => void
+  sectionControl?: TeamPanelSectionControl
+}) {
   return <div className="flex items-center gap-2">
     {back}
     <p className="min-w-0 flex-1 truncate"><span className="font-semibold">{header || 'Team' + (name ? ' · ' + name : '')}</span>
       {online !== undefined && <span className="text-xs text-muted-foreground"> · {online} online</span>}</p>
     {pin}
-    <TeamPanelMenu menu={menu} onPick={onPick} />
+    <TeamPanelMenu menu={menu} onPick={onPick} sectionControl={sectionControl} />
   </div>
 }
 

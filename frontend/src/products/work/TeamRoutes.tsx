@@ -8,10 +8,10 @@ import type { TeamTarget } from './teamApi'
 
 const Thread = lazy(() => import('./TeamAgentAsk').then(module => ({default: module.AgentAskThread})))
 
-export function TeamRoutes({ agents, target, scope, openOwn }: {
-  agents: TeamPanelAgent[]; target: TeamTarget; scope: string; openOwn: (row: TeamPanelAgent) => void
+export function TeamRoutes({ agents, target, scope, openOwn, onHide, defaultExpanded = false }: {
+  agents: TeamPanelAgent[]; target: TeamTarget; scope: string; openOwn: (row: TeamPanelAgent) => void; onHide?: () => void; defaultExpanded?: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const [question, setQuestion] = useState('')
   // Shared means everyone can ask. A personal Ask grant also belongs here,
   // but Pairing alone already puts the conversation in the left sidebar.
@@ -24,7 +24,9 @@ export function TeamRoutes({ agents, target, scope, openOwn }: {
   if (!specialists.length) return null
   return <section>
     <TeamPanelRow icon={Bot} label="Team Agents" count={specialists.length}
-      expanded={expanded} onClick={() => setExpanded(!expanded)} />
+      expanded={expanded} onClick={() => setExpanded(!expanded)}
+      action={onHide && <button type="button" aria-label="Hide Team Agents" title="Hide Team Agents into ⚙" onClick={onHide}
+        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>} />
     {/* Preserve an open Ask draft on collapse without mounting the list on first load. */}
     {(expanded || question) && <div hidden={!expanded} className="mx-1.5 divide-y divide-border">
       {specialists.map(row => <div key={row.id}>

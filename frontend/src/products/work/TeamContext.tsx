@@ -42,13 +42,13 @@ function SourceRow({ item: source, remove, ask, busy, saved, openPage }: { item:
           : source.path ? <DropdownMenu.Item className={item} onSelect={() => openPage(source.path!)}>Read here</DropdownMenu.Item>
           : source.url && <DropdownMenu.Item className={item} onSelect={() => window.open(source.url, '_blank', 'noreferrer')}>Open ↗</DropdownMenu.Item>}
         <DropdownMenu.Item className={item} onSelect={ask}>Ask about it in chat</DropdownMenu.Item>
-        {remove && <DropdownMenu.Item className={item + ' mt-1 border-t border-border text-destructive'} onSelect={remove}>Remove from Team resources</DropdownMenu.Item>}
+        {remove && <DropdownMenu.Item className={item + ' mt-1 border-t border-border text-destructive'} onSelect={remove}>Remove from Team Brain</DropdownMenu.Item>}
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
 }
 
-export function TeamContext({ target, projectId, onboarding = false, onOnboarding }: { target: TeamTarget; projectId: string; onboarding?: boolean; onOnboarding?: () => void }) {
+export function TeamContext({ target, projectId, onboarding = false }: { target: TeamTarget; projectId: string; onboarding?: boolean }) {
   const [reading, setReading] = useState<{ page?: string }>()
   const [catalog, setCatalog] = useState<Catalog>()
   const [busy, setBusy] = useState(false)
@@ -86,13 +86,13 @@ export function TeamContext({ target, projectId, onboarding = false, onOnboardin
     finally { setBusy(false) }
   }
   const error = failure && <p role="alert" className="text-xs text-destructive">{failure}</p>
-  if (!catalog) return failure ? <div>{error}<button type="button" className={link} onClick={() => reload(n => n + 1)}>Try again</button></div> : <p role="status">Loading team resources…</p>
-  const available = catalog.available ?? []
-  const groups = [
+  if (!catalog) return failure ? <div>{error}<button type="button" className={link} onClick={() => reload(n => n + 1)}>Try again</button></div> : <p role="status">{onboarding ? 'Loading team resources…' : 'Loading Team Brain…'}</p>
+  const available = onboarding ? (catalog.available ?? []) : []
+  const groups = onboarding ? [
     { name: 'GitHub repositories', icon: GitBranch, items: available.filter(source => source.kind === 'GitHub') },
     { name: 'Apps', icon: PanelsTopLeft, items: available.filter(source => source.kind === 'App') },
     { name: 'Workflows', icon: Workflow, items: available.filter(source => source.kind === 'Workflow') },
-  ]
+  ] : []
   const count = catalog.sources.length + groups.reduce((total, group) => total + group.items.length, 0)
   const term = query.trim().toLowerCase()
   const matches = (source: Source) => [source.title, source.kind, source.purpose].join(' ').toLowerCase().includes(term)
@@ -108,23 +108,18 @@ export function TeamContext({ target, projectId, onboarding = false, onOnboardin
   const chevron = <ChevronRight aria-hidden className="ml-auto size-3.5 shrink-0 group-open/resource:rotate-90" />
   const showBrain = catalog.team_brain_on && teamBrain?.path && (!term || matches(teamBrain) || 'team brain documents decisions'.includes(term))
   if (reading && (reading.page || teamBrain?.path)) return <div className="space-y-2 text-xs">
-    <button type="button" className={link} onClick={() => setReading(undefined)}>‹ Team resources</button>
+    <button type="button" className={link} onClick={() => setReading(undefined)}>{onboarding ? '‹ Team resources' : '‹ Team Brain'}</button>
     <TeamBrainReader target={target} folder={teamBrain?.path} page={reading.page} />
     {!onboarding && !reading.page && <button type="button" className={link} onClick={() => void send(firstNote)}>Save a decision with my agent</button>}
     {error}
   </div>
   return <div className="min-w-0 space-y-3 text-xs">
     {!onboarding && <div className="flex items-center justify-between">
-      <h3 className="text-sm font-semibold">Team resources</h3>
-      <button type="button" className="rounded p-1 text-muted-foreground hover:bg-muted" aria-label="Refresh team resources"
+      <h3 className="text-sm font-semibold">Team Brain</h3>
+      <button type="button" className="rounded p-1 text-muted-foreground hover:bg-muted" aria-label="Refresh Team Brain"
         onClick={() => { setAsked(false); reload(n => n + 1) }}><RefreshCw className="size-3.5" /></button>
     </div>}
-    {onOnboarding && <button type="button" onClick={onOnboarding} className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left hover:bg-muted">
-      <span className="flex-1"><span className="block font-medium">Onboarding</span>
-        <span className="block text-muted-foreground">First task, agents to meet and setup</span></span>
-      <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
-    </button>}
-    {(count > 8 || query) && <input className={field} type="search" aria-label="Find a resource" placeholder="Find a resource" value={query} onChange={e => search(e.target.value)} />}
+    {(count > 8 || query) && <input className={field} type="search" aria-label="Find in Team Brain" placeholder="Find in Team Brain" value={query} onChange={e => search(e.target.value)} />}
     {error}
     {catalog.unavailable?.map(kind => <p key={kind} className="text-muted-foreground">{kind} couldn’t load. Try refreshing.</p>)}
     {showBrain && <div className="flex flex-wrap items-center justify-between gap-1">
@@ -146,8 +141,8 @@ export function TeamContext({ target, projectId, onboarding = false, onOnboardin
     </section>}
     {term && !showBrain && !sources.length && !pages.length && !shown.length && <p>No matches</p>}
     {!term && !teamBrain && !pages.length && !sources.length && !shown.length && !catalog.unavailable?.length &&
-      <p className="text-muted-foreground">No shared resources yet.</p>}
-    <div className="divide-y divide-border">
+      <p className="text-muted-foreground">{catalog.team_brain_on ? 'No Team Brain notes or shared links yet. Nothing is created until you save a first decision.' : 'No Team Brain or shared links yet.'}</p>}
+    {shown.length > 0 && <div className="divide-y divide-border">
       {shown.map(({name, icon: Icon, items}) => <details key={name + (term ? '-search' : '')} open={!!term} className="group/resource">
         <summary className={summary}>
           <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -157,14 +152,14 @@ export function TeamContext({ target, projectId, onboarding = false, onOnboardin
         </summary>
         {rows(items, false)}
       </details>)}
-    </div>
+    </div>}
     {!onboarding && !term && <div className="space-y-1.5">
       <button type="button" className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 font-medium hover:bg-muted"
         disabled={busy || asked} onClick={() => setAsked(send(FIND_SOURCES_PROMPT))}>
-        <Plus aria-hidden className="size-3.5" />Add resources
+        <Plus aria-hidden className="size-3.5" />Add shared links
       </button>
       {asked ? <p role="status">Check your chat for what your agent found, then refresh this list.</p> :
-        <p className="text-muted-foreground">Your agent finds and adds links your team uses.</p>}
+        <p className="text-muted-foreground">Your agent finds Slack, Linear, Notion and doc links your team uses.</p>}
     </div>}
     {!onboarding && catalog.team_brain_on && teamBrain && !term &&
       <KnowledgeReview key={JSON.stringify([teamBrain.path, refresh])} target={target} requestSetup={() => send(REVIEW_SETUP)} />}

@@ -120,7 +120,16 @@ const personRoleLabel = (person?: CrewPeoplePerson) =>
  * them (via_teams), as in the approved mockup, and the Teams in the project are in the Add box instead of rows. */
 export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; teams: CrewPeopleTeam[]; teamMenu: (team: CrewPeopleTeam) => ReactNode; footer: ReactNode; companyTeams?: boolean }
 
-export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list}: {
+export type TeamPanelSectionDisplay = {
+ showAgents?: boolean
+ showPeople?: boolean
+ onHideAgents?: () => void
+ onHidePeople?: () => void
+ agentsExpanded?: boolean
+ peopleExpanded?: boolean
+}
+
+export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay}: {
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -138,11 +147,14 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  teamName?:string
  panelKind?:string
  list?:PeopleListSlot
+ sectionDisplay?:TeamPanelSectionDisplay
 }) {
+ const showAgents = sectionDisplay?.showAgents !== false
+ const showPeople = sectionDisplay?.showPeople !== false
  const [query,setQuery]=useState('')
  const [openTeam,setOpenTeam]=useState('')
- const [peopleOpen,setPeopleOpen]=useState(false)
- useEffect(()=>{setQuery('');setPeopleOpen(false);setOpenTeam('')},[scope])
+ const [peopleOpen,setPeopleOpen]=useState(Boolean(sectionDisplay?.peopleExpanded))
+ useEffect(()=>{setQuery('');setPeopleOpen(Boolean(sectionDisplay?.peopleExpanded));setOpenTeam('')},[scope,sectionDisplay?.peopleExpanded])
 
  const rows=agents.filter(row=>!row.mine)
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
@@ -313,32 +325,37 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    </div>
   }
  const introKey='team-intro:'+ (viewerScope || scope)
+ if (!showAgents && !showPeople) return null
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  {target && <TeamRoutes key={'routes:' + introKey} scope={introKey} agents={agents} target={target} openOwn={onAsk}/>}
-  <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
-  <TeamPanelRow icon={Users} label="People" count={sorted.length} expanded={peopleOpen} onClick={togglePeople}>
-   {selfSummary&&<span title={selfHint} className="truncate text-[11px] text-muted-foreground">· {selfSummary}</span>}
-   {!peopleOpen&&faces.length>0&&<>
-    <span className="ml-auto flex -space-x-1.5">
-     {faces.map(({id,label,item})=><span key={id} title={label+' · Online'} className="relative flex">
-      <Avatar {...item} name={label} connection={avatarConnection} className="h-6 w-6 text-[10px] ring-2 ring-background"/>
-      <span aria-hidden className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>
-     </span>)}
-    </span>
-    {remaining>0&&<span className="text-[11px] tabular-nums text-muted-foreground">+{remaining}</span>}
-   </>}
-  </TeamPanelRow>
-  {peopleOpen&&(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
-   onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
-  {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
-  {peopleOpen&&!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
-  {shown.filter(g=>!g.project).map(groupRow)}
-  {!needle&&!tagged&&(list?.teams||[]).map(teamRow)}
-  {shown.filter(g=>g.project).map(groupRow)}
-  {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
-      way to create it here, never a second row after the files. */}
-  {!projectGroups.length&&onlineRow}
-  {list?.footer}
-  {files}
+  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} />}
+  {showPeople && <>
+   <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
+   <TeamPanelRow icon={Users} label="People" count={sorted.length} expanded={peopleOpen} onClick={togglePeople}
+    action={sectionDisplay?.onHidePeople && <button type="button" aria-label="Hide People" title="Hide People into ⚙" onClick={sectionDisplay.onHidePeople}
+     className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>}>
+    {selfSummary&&<span title={selfHint} className="truncate text-[11px] text-muted-foreground">· {selfSummary}</span>}
+    {!peopleOpen&&faces.length>0&&<>
+     <span className="ml-auto flex -space-x-1.5">
+      {faces.map(({id,label,item})=><span key={id} title={label+' · Online'} className="relative flex">
+       <Avatar {...item} name={label} connection={avatarConnection} className="h-6 w-6 text-[10px] ring-2 ring-background"/>
+       <span aria-hidden className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>
+      </span>)}
+     </span>
+     {remaining>0&&<span className="text-[11px] tabular-nums text-muted-foreground">+{remaining}</span>}
+    </>}
+   </TeamPanelRow>
+   {peopleOpen&&(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
+    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
+   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
+   {peopleOpen&&!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
+   {shown.filter(g=>!g.project).map(groupRow)}
+   {!needle&&!tagged&&(list?.teams||[]).map(teamRow)}
+   {shown.filter(g=>g.project).map(groupRow)}
+   {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
+       way to create it here, never a second row after the files. */}
+   {!projectGroups.length&&onlineRow}
+   {list?.footer}
+   {files}
+  </>}
  </section>
 }
