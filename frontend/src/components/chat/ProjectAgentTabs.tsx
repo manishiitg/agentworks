@@ -3,6 +3,8 @@ import type { WorkSession } from '../../products/work/workSessions'
 import { hasTeamPanel } from '../../products/work/teamPanelKind'
 import { isOnlineProjectBuilderRead } from '../../products/work/teamRoster'
 import { useHeaderTeam } from '../../products/work/useHeaderTeam'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
+import { RunOnlineChip } from './RunOnlineChip'
 import { TeamBox } from '../../products/work/TeamBox'
 import {
   NEW_APP_DRAFT_PROMPT,
@@ -30,7 +32,7 @@ import { useAppStore } from '../../stores/useAppStore'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
-import { isLocalDeployment, type ProductSurface } from '../../products/productSurfaceConfig'
+import type { ProductSurface } from '../../products/productSurfaceConfig'
 import { workChatTabShortcut } from '../../products/work/workTabs'
 import { workSideChatDisplayName } from '../../products/work/workProjectPresentation'
 import { markFeatureUsed } from '../../utils/featureUsage'
@@ -589,11 +591,25 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
   const ownChat = surface === 'work' && !nativeHeader && openTab && canControl(openTab) && isAgentTab(openTab) ? openTab : undefined
   const ownIsDefault = Boolean(ownChat && (ownChat.tabId === canonicalTabId || ownChat.metadata?.agentProfileIsDefaultAgent === true || listedFor(ownChat)?.is_default_agent === true))
   const { chatTeam, ownTeamRow, showTeam } = useHeaderTeam(teamState, placeProject, ownChat, ownIsDefault)
-  const chatAccess = ownChat && placeProject && showTeam
-    ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} identity={listedFor(ownChat)} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined}
-      continueOnline={macProject && (ownChat.metadata?.agentProfileConversationKey || ownChat.tabId === canonicalTabId)
-        ? () => setDestination({ tabId: ownChat.tabId, project: macProject, chatKey: ownChat.metadata?.agentProfileConversationKey || macProject }) : undefined} />
+  // Location belongs to the chat, not to the Team share menu. An unbound
+  // desktop project may still have a personal online destination (#8744).
+  const sourceKey = ownChat?.metadata?.agentProfileConversationKey || (ownChat?.tabId === canonicalTabId ? macProject : undefined)
+  const localSource = ownChat && macProject && sourceKey && getRawActiveWorkspaceId() === 'local'
+    && !ownChat.metadata?.agentProfileOnlineProject && !ownChat.metadata?.agentProfileChatLocation
+    && !listedFor(ownChat)?.machine_name && !remoteProjectConnection(placeProject)
+    ? { tabId: ownChat.tabId, project: macProject, chatKey: sourceKey } : undefined
+  const embeddedPlace = ownChat?.metadata?.agentProfileOnlineProject
+  const ownOnline = !!embeddedPlace && (!embeddedPlace.kind || embeddedPlace.kind === 'online')
+  const access = ownChat && placeProject && showTeam
+    ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} identity={listedFor(ownChat)} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined} />
     : null
+  const chatAccess = ownChat && (localSource || ownOnline || access) ? <span className="inline-flex items-center gap-1.5">
+    {localSource && <RunOnlineChip key={ownChat.tabId} tabId={ownChat.tabId} sessionId={ownChat.sessionId}
+      started={Boolean(listedFor(ownChat)?.last_message_at || ownChat.isStreaming || ownChat.isCompleted)}
+      onContinue={() => setDestination(localSource)} />}
+    {ownOnline && <AgentPlacePill tab={ownChat} />}
+    {access}
+  </span> : null
   const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
   // An agent running elsewhere has the same header (owner, 9 Dec, #6765): its own name, then one pill saying where.
   const headerAgent = openAgent && openTab?.metadata?.agentProfileOnlineProject
@@ -925,7 +941,7 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
       {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} chatAccess={chatAccess} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
-      {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
+      {surface === 'work' && !nativeHeader && !ownOnline && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
       {welcomeKey && welcomeProject && team && teamState.target &&
         <CoOwnerWelcome key={welcomeKey} storageKey={welcomeKey} name={projectName} project={welcomeProject}
           target={teamState.target} view={team} listed={listed} loaded={listedLoaded && !restoringTabs}
