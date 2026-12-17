@@ -14,6 +14,9 @@ import (
 	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+	"github.com/manishiitg/mcpagent/executor"
+	"github.com/manishiitg/mcpagent/mcpclient"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -545,4 +548,36 @@ func brainReposConfigKey(workspace string) string {
 func knowledgebaseWriteJSON(w http.ResponseWriter, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// bindWorkflowStepIdentity gives a workflow's knowledgebase tools the identity of the authenticated request
+// that set the session up, for calls arriving through that session's token-authenticated bridge.
+func bindWorkflowStepIdentity(requestCtx context.Context, rootSession string, executors map[string]interface{}, categories map[string]string) {
+	claims := GetUserFromContext(requestCtx)
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || strings.TrimSpace(rootSession) == "" {
+		return
+	}
+	bound := *claims
+	for name, category := range categories {
+		if category != "knowledgebase" {
+			continue
+		}
+		run, ok := executors[name].(func(context.Context, map[string]interface{}) (string, error))
+		if !ok {
+			continue
+		}
+		executors[name] = func(ctx context.Context, args map[string]interface{}) (string, error) {
+			if GetUserFromContext(ctx) == nil {
+				caller := executor.SessionIDFromContext(ctx)
+				if caller == "" {
+					caller, _ = ctx.Value(common.ChatSessionIDKey).(string)
+				}
+				if caller != "" && (caller == rootSession || mcpclient.GetSessionRegistry().HTTPSessionForMCPSession(caller) == rootSession) {
+					identity := bound
+					ctx = context.WithValue(ctx, UserContextKey, &identity)
+				}
+			}
+			return run(ctx, args)
+		}
+	}
 }
