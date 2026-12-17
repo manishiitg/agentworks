@@ -501,22 +501,99 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 		t.Fatal("removed member carol's queued turn still ran")
 	}
 
-	// Co-owner with "none" (#8781, 56f333eedb): preserve "none" without auto-elevating co-owners into Pair or Ask.
+	// Co-owner with "none" / default-none / "ask" (#8781, 56f333eedb): incremental grants only.
+	// Co-owners must succeed under default "none" and "ask" without gaining extra Pair/Ask by inheritance,
+	// while inherited project read (crewCoOwnerReadsChat / crewViewTabs) stays unaffected.
 	coownerChat := createChat("c6", "Coowner None Agent")
+	allNoneChat := createChat("c7", "All None Coowner Agent")
+	coownerAskChat := createChat("c8", "Coowner Ask Agent")
 	if _, err := defaultProjectOwners().AddCoOwner(crewProfileID, "test-team", "dave"); err != nil {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()
+	daveCtx := internalBotRequestContext(t.Context(), "dave")
+	teamRoot := crewProjectRootByID("team")
+
+	// 1) Mixed custom with co-owner = "none".
 	if err := applyContinuedAccess("team", "owner", "c6", "custom", map[string]string{
 		"alice": "ask", "bob": "read", "dave": "none",
 	}); err != nil {
 		t.Fatalf("expected co-owner with none to succeed without auto-granting Pair/Ask: %v", err)
 	}
-	if reg, ok := crewServerProjectAgent("team", "owner", coownerChat.ConversationKey); !ok || reg.Shared || reg.InTeam || slices.Contains(reg.People, "dave") || slices.Contains(reg.AskPeople, "dave") {
-		t.Fatalf("co-owner with none was unexpectedly granted Pair or Ask: %+v", reg)
+	// 2) All-none default (every eligible teammate including co-owner = "none").
+	if err := applyContinuedAccess("team", "owner", "c7", "custom", map[string]string{
+		"alice": "none", "bob": "none", "dave": "none",
+	}); err != nil {
+		t.Fatalf("expected default all-none with co-owner to succeed: %v", err)
 	}
-	if ok, _ := projectAgentCanType(internalBotRequestContext(t.Context(), "dave"), "team", coownerChat.ConversationKey, coownerChat.SessionID, "owner", "dave"); ok {
-		t.Fatal("co-owner with none must not gain typing access")
+	reloadedLinkedForCoOwner, err := readCrewTeam("linked-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []ProductConversationRecord{coownerChat, allNoneChat} {
+		reg, ok := crewServerProjectAgent("team", "owner", c.ConversationKey)
+		if !ok || reg.Shared || reg.InTeam || slices.Contains(reg.People, "dave") || slices.Contains(reg.AskPeople, "dave") {
+			t.Fatalf("%s: co-owner with none was unexpectedly granted Pair or Ask: %+v", c.ConversationKey, reg)
+		}
+		if admitted, _ := crewServerCoOwnerAdmits("team", "owner", c.ConversationKey, "dave"); admitted {
+			t.Fatalf("%s: co-owner with none gained Pair via crewServerCoOwnerAdmits", c.ConversationKey)
+		}
+		if _, ok := projectAgentForViewer(daveCtx, "team", "dave", c.ConversationKey); ok {
+			t.Fatalf("%s: co-owner with none gained Pair via projectAgentForViewer", c.ConversationKey)
+		}
+		if ok, _ := projectAgentCanType(daveCtx, "team", c.ConversationKey, c.SessionID, "owner", "dave"); ok {
+			t.Fatalf("%s: co-owner with none gained typing access", c.ConversationKey)
+		}
+		if crewServerAskAdmits("team", "owner", c.ConversationKey, "dave") {
+			t.Fatalf("%s: co-owner with none gained Ask via crewServerAskAdmits", c.ConversationKey)
+		}
+		projected := crewTeamRegisteredAgent{
+			ID:      reg.ID,
+			OwnerID: crewTeamProjectMakerID("team", "owner"),
+			Tab:     reg.Tab,
+			ChatKey: c.ConversationKey,
+			Name:    reg.Name,
+			Place:   "server",
+		}
+		if crewTeamReachRow(reloadedLinkedForCoOwner, "dave", projected) {
+			t.Fatalf("%s: co-owner with none gained Ask via crewTeamReachRow", c.ConversationKey)
+		}
+		addr := bridgeChatAddress("owner", crewProfileID, "team", c.ConversationKey)
+		if _, err := f.api.resolveBridgeMessageAgent(daveCtx, &UserClaims{UserID: "dave", Username: "dave"}, addr, ""); err == nil {
+			t.Fatalf("%s: co-owner with none resolved bridge ask address", c.ConversationKey)
+		}
+		if !crewCoOwnerReadsChat("team", "owner", "dave", c) {
+			t.Fatalf("%s: co-owner inherited project read (crewCoOwnerReadsChat) was broken", c.ConversationKey)
+		}
+		if !crewViewTabs.visible(daveCtx, "dave", "owner", "team", teamRoot, c) {
+			t.Fatalf("%s: co-owner inherited project tab view (crewViewTabs.visible) was broken", c.ConversationKey)
+		}
+	}
+
+	// 3) Co-owner with incremental "ask" grant: gains Ask only, no Pair/typing, inherited read still unaffected.
+	if err := applyContinuedAccess("team", "owner", "c8", "custom", map[string]string{
+		"alice": "none", "bob": "none", "dave": "ask",
+	}); err != nil {
+		t.Fatalf("expected co-owner with ask to succeed: %v", err)
+	}
+	if reg, ok := crewServerProjectAgent("team", "owner", coownerAskChat.ConversationKey); !ok || reg.Shared || reg.InTeam || slices.Contains(reg.People, "dave") || !slices.Equal(reg.AskPeople, []string{"dave"}) {
+		t.Fatalf("co-owner with ask saved unexpected state: %+v", reg)
+	}
+	if !crewServerAskAdmits("team", "owner", coownerAskChat.ConversationKey, "dave") {
+		t.Fatal("co-owner with ask cannot ask")
+	}
+	coownerAskAddr := bridgeChatAddress("owner", crewProfileID, "team", coownerAskChat.ConversationKey)
+	if _, err := f.api.resolveBridgeMessageAgent(daveCtx, &UserClaims{UserID: "dave", Username: "dave"}, coownerAskAddr, ""); err != nil {
+		t.Fatalf("co-owner with ask could not resolve ask address: %v", err)
+	}
+	if admitted, _ := crewServerCoOwnerAdmits("team", "owner", coownerAskChat.ConversationKey, "dave"); admitted {
+		t.Fatal("co-owner with ask must not gain Pair")
+	}
+	if ok, _ := projectAgentCanType(daveCtx, "team", coownerAskChat.ConversationKey, coownerAskChat.SessionID, "owner", "dave"); ok {
+		t.Fatal("co-owner with ask must not gain typing")
+	}
+	if !crewCoOwnerReadsChat("team", "owner", "dave", coownerAskChat) {
+		t.Fatal("co-owner inherited project read broken under ask grant")
 	}
 
 	// Own-space refusal: a personal online project with no other people refuses applyContinuedAccess.
