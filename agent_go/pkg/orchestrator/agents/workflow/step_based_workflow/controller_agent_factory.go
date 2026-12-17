@@ -12,7 +12,6 @@ import (
 
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents"
 	orchestrator_events "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/events"
@@ -857,10 +856,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) prepareCustomTools(stepConfig *AgentC
 	}
 	enabledTools = narrowed
 	if access := resolveKnowledgebaseAccess(stepConfig, hcpo.UseKnowledgebase()); access != KBAccessNone {
-		enabledTools = append(enabledTools, "knowledgebase:"+knowledgebase.ToolBrowse, "knowledgebase:"+knowledgebase.ToolRead, "knowledgebase:"+knowledgebase.ToolAccess)
-		if access == KBAccessWrite || access == KBAccessReadWrite {
-			enabledTools = append(enabledTools, "knowledgebase:"+knowledgebase.ToolUpdate)
-		}
+		enabledTools = append(enabledTools, "knowledgebase:brain_search")
 	}
 	hasBrowserCategory := false
 	for _, entry := range enabledTools {
