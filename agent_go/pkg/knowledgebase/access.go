@@ -693,7 +693,7 @@ func (s *Service) resolveGrantTarget(a map[string]any, ids map[string]Identity, 
 			if len(byName) == 1 {
 				matched = &byName[0]
 			} else if len(byName) > 1 {
-				return resolvedGrantTarget{}, badArg(fmt.Sprintf("team name %q is ambiguous; pass the team ID.", teamRef))
+				return resolvedGrantTarget{}, badArg("team name %q is ambiguous; pass the team ID.", teamRef)
 			}
 		}
 		if matched != nil {
