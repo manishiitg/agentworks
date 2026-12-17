@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Lock, Sparkles } from 'lucide-react'
+import { AlertTriangle, Check, Lock, Sparkles, X } from 'lucide-react'
 import {
   teamOnboardingApi,
   type TeamOnboardingApplyOp,
   type TeamOnboardingItem,
   type TeamOnboardingStateResponse,
 } from '../../api/teamOnboarding'
+import { openCompanyAppSetup } from '../integrations/CompanyAppsChatNotice'
 import { teamUpdateMatchesProject } from '../../products/work/teamApi'
 
 const KIND_LABELS: Record<TeamOnboardingItem['kind'], string> = {
@@ -13,10 +14,19 @@ const KIND_LABELS: Record<TeamOnboardingItem['kind'], string> = {
   skill: 'Skill',
   command: 'Slash command',
   schedule: 'Chat schedule',
-  secret: 'Team secret',
-  app: 'Team app',
+  secret: 'Vault key',
+  app: 'Vault app',
+  vault_mcp: 'Vault MCP',
+  connect_app: 'Org app',
   mcp: 'MCP setup',
   step: 'Setup step',
+}
+
+function provenanceLabel(p?: TeamOnboardingItem['provenance']): string {
+  if (p === 'org') return 'Org'
+  if (p === 'org_team') return 'Org · Team'
+  if (p === 'team') return 'Team'
+  return ''
 }
 
 function summarizePending(items: TeamOnboardingItem[]): string {
@@ -122,7 +132,9 @@ export function UnifiedTeamOnboardingBanner({
         setStatusLine(line)
         onChanged?.(line)
       }
-      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project } }))
+      if (op !== 'dismiss_banner') {
+        window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project } }))
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update Team Onboarding.')
     } finally {
@@ -135,11 +147,16 @@ export function UnifiedTeamOnboardingBanner({
     return <>{children ?? null}</>
   }
 
+  // Project Users (setup=false) receive only Team welcome & useful agents, never builder setup banners (#8766).
+  if (state.setup_allowed === false) {
+    return null
+  }
+
   const pending = (state.items || []).filter(
     it => it.state === 'new' || it.state === 'update' || it.state === 'conflict' || it.state === 'removed',
   )
 
-  if (pending.length === 0) {
+  if (pending.length === 0 || state.banner_dismissed) {
     if (!statusLine) return null
     return (
       <div
@@ -147,7 +164,7 @@ export function UnifiedTeamOnboardingBanner({
         className="mx-3 mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs text-foreground"
       >
         <span className="flex items-center gap-1.5">
-          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+          <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
           {statusLine}
         </span>
         <button
@@ -161,7 +178,7 @@ export function UnifiedTeamOnboardingBanner({
     )
   }
 
-  const actionable = pending.filter(it => it.state === 'new' || it.state === 'update')
+  const actionable = pending.filter(it => (it.state === 'new' || it.state === 'update') && it.mode !== 'connect')
   const isUpgrade = (state.items || []).some(
     it => it.state === 'update' || it.state === 'conflict' || it.state === 'removed' || it.state === 'done',
   )
@@ -221,6 +238,15 @@ export function UnifiedTeamOnboardingBanner({
           >
             {expanded ? 'Hide review' : 'Review'}
           </button>
+          <button
+            type="button"
+            disabled={busyKey !== null}
+            aria-label="Dismiss onboarding banner"
+            onClick={() => void runOp('dismiss_banner')}
+            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
@@ -266,11 +292,18 @@ export function UnifiedTeamOnboardingBanner({
                       <p className="text-[11px] text-muted-foreground">{it.description}</p>
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                      {provenanceLabel(it.provenance) && (
+                        <span className="rounded-full border border-primary/30 bg-primary/10 px-1.5 py-px font-medium text-primary">
+                          {provenanceLabel(it.provenance)}
+                        </span>
+                      )}
                       <span className="rounded-full border border-border px-1.5 py-px text-muted-foreground">
                         {it.mode === 'vault' ? (
                           <span className="inline-flex items-center gap-0.5">
                             <Lock className="h-2.5 w-2.5" aria-hidden="true" /> Vault
                           </span>
+                        ) : it.mode === 'connect' ? (
+                          'Sign in'
                         ) : it.mode === 'chat' ? (
                           'In chat'
                         ) : (
@@ -297,14 +330,25 @@ export function UnifiedTeamOnboardingBanner({
                   <div className="flex shrink-0 flex-wrap items-center gap-1">
                     {(it.state === 'new' || it.state === 'update') && (
                       <>
-                        <button
-                          type="button"
-                          disabled={busyKey !== null}
-                          onClick={() => void runOp('apply_item', it.id)}
-                          className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                        >
-                          {it.state === 'update' ? 'Update' : 'Apply'}
-                        </button>
+                        {it.mode === 'connect' ? (
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={() => openCompanyAppSetup(it.connect_screen || 'integrations')}
+                            className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                          >
+                            Connect
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={() => void runOp('apply_item', it.id)}
+                            className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                          >
+                            {it.state === 'update' ? 'Update' : 'Apply'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busyKey !== null}

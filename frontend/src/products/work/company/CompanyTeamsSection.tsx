@@ -3,6 +3,7 @@ import { Check, ChevronRight, MoreHorizontal } from 'lucide-react'
 import api from '../../../services/api'
 import { Avatar, type AvatarFields } from '../../../components/ui/Avatar'
 import { openSidebarProject } from '../../../components/workspace/SidebarServerGroup'
+import { teamOnboardingApi, type CompanyTeamDefaultsSummary } from '../../../api/teamOnboarding'
 import { teamFailure } from '../teamApi'
 import { useCompanyPageStore } from './companyPageStore'
 
@@ -94,8 +95,16 @@ function TeamRow({ team, open, busy, send, teamsOf, adding, setAdding, onToggle,
   adding: boolean; setAdding: (on: boolean) => void; onToggle: () => void; onOpen: () => void
 }) {
   const [renaming, setRenaming] = useState(false)
+  const [defaults, setDefaults] = useState<CompanyTeamDefaultsSummary | null>(null)
+  const showForTeam = useCompanyPageStore(state => state.showForTeam)
   const projects = team.projects || []
   const youIn = team.people.some(p => p.you)
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    teamOnboardingApi.companyTeamDefaultsSummary(team.id).then(res => { if (active) setDefaults(res) }).catch(() => undefined)
+    return () => { active = false }
+  }, [open, team.id])
   const startAdding = () => { onOpen(); setAdding(true) }
   const startRenaming = () => { onOpen(); setRenaming(true) }
   const remove = () => { if (window.confirm(`Delete the ${team.name} Team? People keep their own projects. Anyone who worked in a project only through this Team leaves it.`)) void send('delete', `/${encodeURIComponent(team.id)}`) }
@@ -126,6 +135,34 @@ function TeamRow({ team, open, busy, send, teamsOf, adding, setAdding, onToggle,
                 : <span className="block truncate">{p.name}</span>}
             </li>)}</ul>
             : <p className="py-1.5 text-xs text-muted-foreground">No project uses this Team yet. When you start an online project, pick <b className="font-semibold text-foreground">Everyone in {team.name}</b> under "Just me ▾", or add the Team in a project's People.</p>}
+          {defaults && (
+            <div className="mt-3">
+              <Label>Team defaults</Label>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => showForTeam('skills', { id: team.id, name: team.name })}
+                  className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                >
+                  {defaults.skills_count + defaults.plugins_count} Skills &amp; Plugins →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => showForTeam('vault', { id: team.id, name: team.name }, 'keys')}
+                  className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                >
+                  {defaults.vault_keys_count} Vault Keys →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => showForTeam('vault', { id: team.id, name: team.name }, 'mcps')}
+                  className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                >
+                  {defaults.mcps_count} Vault MCPs →
+                </button>
+              </div>
+            </div>
+          )}
           {team.can_manage
             ? <>
               <Label>Team</Label>

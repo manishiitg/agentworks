@@ -10,6 +10,7 @@ import {
 } from '../../api/teamOnboarding'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
+import { openCompanyAppSetup } from '../../components/integrations/CompanyAppsChatNotice'
 import { teamFailure, type TeamTarget } from './teamApi'
 
 const KIND_LABELS: Record<TeamOnboardingItemKind, string> = {
@@ -17,10 +18,19 @@ const KIND_LABELS: Record<TeamOnboardingItemKind, string> = {
   skill: 'Skill',
   command: 'Slash command',
   schedule: 'Chat schedule',
-  secret: 'Team secret',
-  app: 'Team app',
+  secret: 'Vault key',
+  app: 'Vault app',
+  vault_mcp: 'Vault MCP',
+  connect_app: 'Org app',
   mcp: 'MCP setup',
   step: 'Setup step',
+}
+
+function provenanceLabel(p?: TeamOnboardingItem['provenance']): string {
+  if (p === 'org') return 'Org'
+  if (p === 'org_team') return 'Org · Team'
+  if (p === 'team') return 'Team'
+  return ''
 }
 
 export function UnifiedTeamOnboardingPanel({
@@ -77,7 +87,7 @@ export function UnifiedTeamOnboardingPanel({
     void load()
   }, [load, refreshKey])
 
-  if (!state || !state.enabled) return null
+  if (!state || !state.enabled || state.setup_allowed === false) return null
 
   const runOp = async (op: TeamOnboardingApplyOp, itemId?: string) => {
     if (!workspacePath) return
@@ -158,8 +168,9 @@ export function UnifiedTeamOnboardingPanel({
   const pending = items.filter(
     i => i.state === 'new' || i.state === 'update' || i.state === 'conflict' || i.state === 'removed',
   )
-  const actionable = pending.filter(i => i.state === 'new' || i.state === 'update')
-  const active = items.filter(i => i.state === 'done' || i.state === 'available')
+  const actionable = pending.filter(i => (i.state === 'new' || i.state === 'update') && i.mode !== 'connect')
+  const autoAvailable = items.filter(i => i.state === 'available' || i.auto_available)
+  const active = items.filter(i => i.state === 'done' && !i.auto_available)
   const skipped = items.filter(i => i.state === 'skipped')
   const people = state.people || []
 
@@ -181,11 +192,18 @@ export function UnifiedTeamOnboardingPanel({
           </div>
           {it.description && <p className="mt-0.5 text-[11px] text-muted-foreground">{it.description}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+            {provenanceLabel(it.provenance) && (
+              <span className="rounded-full border border-primary/30 bg-primary/10 px-1.5 py-px font-medium text-primary">
+                {provenanceLabel(it.provenance)}
+              </span>
+            )}
             <span className="rounded-full border border-border px-1.5 py-px text-muted-foreground">
               {it.mode === 'vault' ? (
                 <span className="inline-flex items-center gap-0.5">
                   <Lock className="h-2.5 w-2.5" aria-hidden="true" /> Vault
                 </span>
+              ) : it.mode === 'connect' ? (
+                'Sign in'
               ) : it.mode === 'chat' ? (
                 'In chat'
               ) : (
@@ -218,14 +236,25 @@ export function UnifiedTeamOnboardingPanel({
         <div className="flex shrink-0 flex-wrap items-center gap-1">
           {(it.state === 'new' || it.state === 'update') && (
             <>
-              <button
-                type="button"
-                disabled={busyKey !== null}
-                onClick={() => void runOp('apply_item', it.id)}
-                className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                {it.state === 'update' ? 'Update' : 'Apply'}
-              </button>
+              {it.mode === 'connect' ? (
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  onClick={() => openCompanyAppSetup(it.connect_screen || 'integrations')}
+                  className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  Connect
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  onClick={() => void runOp('apply_item', it.id)}
+                  className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {it.state === 'update' ? 'Update' : 'Apply'}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busyKey !== null}
@@ -474,9 +503,18 @@ export function UnifiedTeamOnboardingPanel({
       {active.length > 0 && (
         <details open={pending.length === 0}>
           <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Active ({active.length})
+            Applied ({active.length})
           </summary>
           <div className="mt-1.5 space-y-1.5">{active.map(renderCard)}</div>
+        </details>
+      )}
+
+      {autoAvailable.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Available automatically ({autoAvailable.length}) · no install needed
+          </summary>
+          <div className="mt-1.5 space-y-1.5">{autoAvailable.map(renderCard)}</div>
         </details>
       )}
 

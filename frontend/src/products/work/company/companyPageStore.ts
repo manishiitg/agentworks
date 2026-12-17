@@ -14,6 +14,8 @@ export interface ShowVaultOptions {
   browseCatalog?: boolean
 }
 
+export type CompanyTeamFilter = { id: string; name: string }
+
 /**
  * The Company page, over the workspace (the left menu's Company row): what the whole company shares, in tabs. It
  * closes when another place opens.
@@ -21,27 +23,40 @@ export interface ShowVaultOptions {
 export const useCompanyPageStore = create<{
   open: boolean; tab: CompanyTab; teamsView: CompanyTeamsView
   vaultView: CompanyVaultView; vaultEndpoint: boolean; vaultBrowseCatalog: boolean
+  teamFilter: CompanyTeamFilter | null
   setOpen: (open: boolean) => void; show: (tab?: CompanyTab, teamsView?: CompanyTeamsView) => void
   setTeamsView: (teamsView: CompanyTeamsView) => void
   setVaultView: (vaultView: CompanyVaultView) => void
   setVaultEndpoint: (open: boolean) => void
   setVaultBrowseCatalog: (open: boolean) => void
+  setTeamFilter: (team: CompanyTeamFilter | null) => void
   showVault: (view?: CompanyVaultView, opts?: ShowVaultOptions) => void
+  showForTeam: (tab: 'skills' | 'vault', team: CompanyTeamFilter, vaultView?: CompanyVaultView) => void
 }>(set => ({
   open: false, tab: 'teams', teamsView: 'teams',
   vaultView: 'keys', vaultEndpoint: false, vaultBrowseCatalog: false,
+  teamFilter: null,
   setOpen: open => set({ open }),
   show: (tab, teamsView) => set(state => ({ open: true, tab: tab ?? state.tab, teamsView: teamsView ?? state.teamsView })),
   setTeamsView: teamsView => set({ teamsView }),
   setVaultView: vaultView => set({ vaultView, vaultEndpoint: false, vaultBrowseCatalog: false }),
   setVaultEndpoint: vaultEndpoint => set({ vaultEndpoint }),
   setVaultBrowseCatalog: vaultBrowseCatalog => set({ vaultBrowseCatalog }),
+  setTeamFilter: teamFilter => set({ teamFilter }),
   showVault: (view, opts) => set(state => ({
     open: true,
     tab: 'vault',
     vaultView: view ?? state.vaultView,
     vaultEndpoint: opts?.endpoint ?? false,
     vaultBrowseCatalog: opts?.browseCatalog ?? false,
+  })),
+  showForTeam: (tab, team, vaultView) => set(state => ({
+    open: true,
+    tab,
+    teamFilter: team,
+    vaultView: vaultView ?? state.vaultView,
+    vaultEndpoint: false,
+    vaultBrowseCatalog: false,
   })),
 }))
 

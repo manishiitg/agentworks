@@ -8,10 +8,14 @@ export type TeamOnboardingItemKind =
   | 'schedule'
   | 'secret'
   | 'app'
+  | 'vault_mcp'
+  | 'connect_app'
   | 'mcp'
   | 'step'
 
-export type TeamOnboardingItemMode = 'direct' | 'vault' | 'chat'
+export type TeamOnboardingItemMode = 'direct' | 'vault' | 'connect' | 'chat'
+
+export type TeamOnboardingProvenance = 'org' | 'team' | 'org_team'
 
 export type TeamOnboardingItemState =
   | 'new'
@@ -43,6 +47,9 @@ export type TeamOnboardingItem = {
   updated_by_name?: string
   updated_at?: string
   source?: string
+  provenance?: TeamOnboardingProvenance
+  auto_available?: boolean
+  connect_screen?: string
   has_scripts?: boolean
   command_name?: string
   command_content?: string
@@ -60,14 +67,18 @@ export type TeamOnboardingItem = {
 
 export type TeamOnboardingStateResponse = {
   enabled: boolean
+  setup_allowed?: boolean
   project: string
   revision: number
   items: TeamOnboardingItem[]
   people?: TeamOnboardingPerson[]
   pending_count: number
   actionable_count: number
+  auto_available_count?: number
   conflict_count: number
   removed_count: number
+  banner_dismissed?: boolean
+  banner_revision?: string
 }
 
 export type TeamOnboardingApplyOp =
@@ -79,6 +90,23 @@ export type TeamOnboardingApplyOp =
   | 'take_team'
   | 'remove_local'
   | 'keep_local'
+  | 'dismiss_banner'
+
+export type CompanyTeamDefaultsSummaryLink = {
+  tab: 'skills' | 'vault' | 'teams'
+  section?: 'keys' | 'mcps'
+  team_id: string
+}
+
+export type CompanyTeamDefaultsSummary = {
+  team_id: string
+  skills_count: number
+  plugins_count: number
+  vault_keys_count: number
+  mcps_count: number
+  onboarding_items_count: number
+  links: Record<string, CompanyTeamDefaultsSummaryLink>
+}
 
 export type TeamOnboardingApplyResponse = {
   state: TeamOnboardingStateResponse
@@ -151,5 +179,13 @@ export const teamOnboardingApi = {
       bundle_items: bundleItems,
       remove_ids: removeIds?.length ? removeIds : undefined,
     })
+  },
+
+  async companyTeamDefaultsSummary(teamId: string): Promise<CompanyTeamDefaultsSummary> {
+    const res = await api.get<CompanyTeamDefaultsSummary>(
+      `/api/company-teams/${encodeURIComponent(teamId)}/defaults-summary`,
+      { skipSessionContext: true },
+    )
+    return res.data
   },
 }
