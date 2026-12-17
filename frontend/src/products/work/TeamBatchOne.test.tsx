@@ -47,6 +47,14 @@ it('does not confuse Pairing with sharing an agent', async () => {
     expect(host.querySelector('[aria-label="Ask Planner"]')).toBeNull()
     await render([paired])
     expect(host.childElementCount).toBe(0)
+    // An individually admitted question does not need whole-Team sharing.
+    const direct: TeamPanelAgent = {...base, id:'direct', shared:false, chat_readable:false,
+      chat_private_line:'Ask only', mine:false, online:true, place:'server'}
+    await render([direct, paired, {...direct,id:'denied',can_message:false}])
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (1)"]')!.click())
+    expect(host.querySelectorAll('[aria-label="Ask Release check"]')).toHaveLength(1)
+    await render([{...direct,can_message:false}])
+    expect(host.childElementCount).toBe(0)
   } finally { await act(async () => root.unmount()) }
 })
 

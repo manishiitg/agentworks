@@ -3,6 +3,7 @@ import { AgentCardOnHover } from './AgentCardPreview'
 import { Bot } from 'lucide-react'
 import type { TeamPanelAgent } from './TeamPanel'
 import { TeamPanelRow } from './TeamPanelRow'
+import { pairedPeer } from './teamRoster'
 import type { TeamTarget } from './teamApi'
 
 const Thread = lazy(() => import('./TeamAgentAsk').then(module => ({default: module.AgentAskThread})))
@@ -12,9 +13,14 @@ export function TeamRoutes({ agents, target, scope, openOwn }: {
 }) {
   const [expanded, setExpanded] = useState(false)
   const [question, setQuestion] = useState('')
-  // Pairing adds a chat to the left sidebar. Only an independent Share adds Ask here.
-  const specialists = agents.filter(row =>
-    !row.worker && row.id && row.shared && (row.mine || (row.can_message && row.address)))
+  // Shared means everyone can ask. A personal Ask grant also belongs here,
+  // but Pairing alone already puts the conversation in the left sidebar.
+  const specialists = agents.filter(row => {
+    if (row.worker || !row.id) return false
+    if (row.mine) return row.shared
+    if (!row.can_message || !row.address) return false
+    return row.shared || (!pairedPeer(row) && !row.chat_readable && !!row.chat_private_line)
+  })
   if (!specialists.length) return null
   return <section>
     <TeamPanelRow icon={Bot} label="Team Agents" count={specialists.length}
