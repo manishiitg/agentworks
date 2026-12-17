@@ -3,14 +3,89 @@ package skills
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 	"log"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
+
+var (
+	errSkillProductUnavailable = errors.New("product is unavailable")
+	errPluginReaderOnlyAssets  = errors.New("plugin has non-document assets; use read_skill")
+)
+
+// AttachLogEvent reports one skill's attach outcome for a workspace so callers
+// (cmd/server) can log state transitions and recovery through logOnChange.
+type AttachLogEvent struct {
+	WorkspacePath string
+	Skill         string
+	Loaded        bool
+	Reason        string
+	Err           error
+}
+
+var (
+	attachEventReporterMu sync.RWMutex
+	attachEventReporter   func(AttachLogEvent)
+)
+
+// SetAttachEventReporter installs (or clears when nil) the process-wide
+// reporter for LoadAttachableIn outcomes and returns the previous reporter.
+func SetAttachEventReporter(fn func(AttachLogEvent)) func(AttachLogEvent) {
+	attachEventReporterMu.Lock()
+	prev := attachEventReporter
+	attachEventReporter = fn
+	attachEventReporterMu.Unlock()
+	return prev
+}
+
+func attachEventSource(workspacePath string) string {
+	if s := strings.TrimSpace(workspacePath); s != "" {
+		return s
+	}
+	return "workspace"
+}
+
+func classifyAttachError(err error) string {
+	switch {
+	case errors.Is(err, ErrSkillNotInstalled):
+		return "not_installed"
+	case errors.Is(err, errSkillProductUnavailable):
+		return "product_unavailable"
+	case errors.Is(err, errPluginReaderOnlyAssets):
+		return "reader_only_assets"
+	default:
+		return "load_failed"
+	}
+}
+
+func reportAttachEvent(ev AttachLogEvent) {
+	attachEventReporterMu.RLock()
+	fn := attachEventReporter
+	attachEventReporterMu.RUnlock()
+	if fn != nil {
+		fn(ev)
+		return
+	}
+	if ev.Loaded {
+		return
+	}
+	source := attachEventSource(ev.WorkspacePath)
+	if ev.Reason == "not_installed" {
+		log.Printf("[SKILLS] event=load_skipped source=%s skill=%s reason=not_installed", source, ev.Skill)
+		return
+	}
+	errText := ""
+	if ev.Err != nil {
+		errText = ev.Err.Error()
+	}
+	log.Printf("[SKILLS] event=load_skipped source=%s skill=%s reason=%s err=%q", source, ev.Skill, ev.Reason, errText)
+}
 
 // LoadAttachable resolves a list of selected skill folder names to
 // `*llmtypes.Skill` values suitable for `mcpagent.AgentDefinition.Skills`.
@@ -64,13 +139,54 @@ func LoadAttachableIn(workspaceAPIURL, workspacePath string, selectedSkills []st
 	// name), and a caller may simply pass the same name twice. Attaching both
 	// fails the whole turn at finalization, so drop the repeat here instead.
 	// Trimming matches the validator, which compares trimmed names.
-	seen := make(map[string]struct{}, len(selectedSkills))
+	// Batch workspace discovery when attaching multiple non-builtin skills so a
+	// workspace with N selected (or missing) skills makes one list request
+	// instead of N sequential requests.
+	nonBuiltin := 0
 	for _, folderName := range selectedSkills {
-		skill, err := loadOneAttachable(workspaceAPIURL, workspacePath, folderName)
-		if err != nil {
-			log.Printf("[SKILLS] Failed to load %s: %v (skipping)", folderName, err)
+		if !(productpolicy.Selection{}).AllowsSkill(folderName) {
 			continue
 		}
+		if builtinAttachableSkillIn(workspacePath, folderName) != nil {
+			continue
+		}
+		if _, err := ValidateSkillName(folderName); err != nil {
+			continue
+		}
+		nonBuiltin++
+	}
+	var prefetched map[string]*Skill
+	var prefetchErr error
+	if nonBuiltin > 1 {
+		var inv *WorkspaceInventory
+		inv, prefetchErr = DiscoverSkillsIn(workspaceAPIURL, workspacePath)
+		if prefetchErr == nil && inv != nil {
+			prefetched = make(map[string]*Skill, len(inv.Skills))
+			for i := range inv.Skills {
+				sk := inv.Skills[i]
+				prefetched[sk.FolderName] = &sk
+			}
+		}
+	}
+
+	seen := make(map[string]struct{}, len(selectedSkills))
+	for _, folderName := range selectedSkills {
+		skill, err := loadOneAttachableWithInventory(workspaceAPIURL, workspacePath, folderName, prefetched, prefetchErr)
+		if err != nil {
+			reportAttachEvent(AttachLogEvent{
+				WorkspacePath: workspacePath,
+				Skill:         folderName,
+				Loaded:        false,
+				Reason:        classifyAttachError(err),
+				Err:           err,
+			})
+			continue
+		}
+		reportAttachEvent(AttachLogEvent{
+			WorkspacePath: workspacePath,
+			Skill:         folderName,
+			Loaded:        true,
+		})
 		name := strings.TrimSpace(skill.Name)
 		if _, duplicate := seen[name]; duplicate {
 			log.Printf("[SKILLS] Skipping %s: skill %q is already attached", folderName, name)
@@ -83,14 +199,34 @@ func LoadAttachableIn(workspaceAPIURL, workspacePath string, selectedSkills []st
 }
 
 func loadOneAttachable(workspaceAPIURL, workspacePath, folderName string) (*llmtypes.Skill, error) {
+	return loadOneAttachableWithInventory(workspaceAPIURL, workspacePath, folderName, nil, nil)
+}
+
+func loadOneAttachableWithInventory(workspaceAPIURL, workspacePath, folderName string, prefetched map[string]*Skill, prefetchErr error) (*llmtypes.Skill, error) {
 	if !(productpolicy.Selection{}).AllowsSkill(folderName) {
-		return nil, fmt.Errorf("skill %s product is unavailable", folderName)
+		return nil, fmt.Errorf("skill %s %w", folderName, errSkillProductUnavailable)
 	}
 	if skill := builtinAttachableSkillIn(workspacePath, folderName); skill != nil {
 		return skill, nil
 	}
 
-	parsed, err := GetSkillIn(workspaceAPIURL, workspacePath, folderName)
+	var parsed *Skill
+	var err error
+	if prefetched != nil || prefetchErr != nil {
+		var name string
+		name, err = ValidateSkillName(folderName)
+		if err == nil {
+			if prefetchErr != nil {
+				err = prefetchErr
+			} else if found := prefetched[name]; found != nil {
+				parsed = found
+			} else {
+				err = fmt.Errorf("skill %q is %w", name, ErrSkillNotInstalled)
+			}
+		}
+	} else {
+		parsed, err = GetSkillIn(workspaceAPIURL, workspacePath, folderName)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read SKILL.md: %w", err)
 	}
@@ -123,7 +259,7 @@ func loadOneAttachable(workspaceAPIURL, workspacePath, folderName string) (*llmt
 		for _, file := range result.Files {
 			if !projectionDocument(file.RelPath) || !projectionText(file.Content) {
 				log.Printf("[PLUGINS] event=projection_skipped workspace=%q reason=reader_only_assets", workspacePath)
-				return nil, fmt.Errorf("plugin has non-document assets; use read_skill")
+				return nil, errPluginReaderOnlyAssets
 			}
 		}
 		skill.SupportingFiles = result.Files

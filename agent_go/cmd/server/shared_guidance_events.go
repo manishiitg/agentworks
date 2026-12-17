@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"golang.org/x/sync/singleflight"
@@ -32,8 +33,25 @@ func sharedWakeChannel() <-chan struct{} {
 }
 
 type sharedSubscription struct {
-	changed  <-chan struct{}
-	revision string
+	changed     <-chan struct{}
+	revision    string
+	unavailable bool
+}
+
+// logSharedRevision logs real revision changes and recovery via logOnChangeEvery
+// (transitions only), suppressing repeated connected lines for an unchanged
+// revision across reconnects or concurrent streams for the same person.
+func logSharedRevision(person, revision, reason string) {
+	key := "skills_stream|" + person
+	if reason == "connected" {
+		if prev, ok := logOnChangeLast.Load(key); ok {
+			line := prev.(logOnChangeEntry).line
+			if strings.Contains(line, "event=revision ") && strings.Contains(line, " revision="+revision+" ") {
+				return
+			}
+		}
+	}
+	logOnChangeEvery(key, 0, "[SKILLS] event=revision person=%s revision=%s reason=%s", person, revision, reason)
 }
 
 // Each stream subscribes before taking its initial snapshot, also on
@@ -49,11 +67,17 @@ func (s *sharedSubscription) update(ctx context.Context, claims *UserClaims, att
 		return sharedRevision(items), nil
 	})
 	if err != nil {
-		logOnChange("skills_stream|"+person, "[SKILLS] event=revision_skipped person=%s reason=catalog_unavailable", person)
+		s.unavailable = true
+		logOnChangeEvery("skills_stream|"+person, 0, "[SKILLS] event=revision_skipped person=%s reason=catalog_unavailable", person)
 		return nil
 	}
 	revision := snapshot.(string)
+	recovered := s.unavailable
+	s.unavailable = false
 	if revision == s.revision {
+		if recovered {
+			logSharedRevision(person, revision, "recovered")
+		}
 		return nil
 	}
 	reason := "changed"
@@ -61,6 +85,10 @@ func (s *sharedSubscription) update(ctx context.Context, claims *UserClaims, att
 		reason = "connected"
 	}
 	s.revision = revision
-	logOnChange("skills_stream|"+person, "[SKILLS] event=revision person=%s revision=%s reason=%s", person, revision, reason)
+	if recovered && reason != "changed" {
+		logSharedRevision(person, revision, "recovered")
+	} else {
+		logSharedRevision(person, revision, reason)
+	}
 	return write(map[string]any{"type": "skills_changed", "attachment_id": attachment, "skills_revision": revision})
 }
