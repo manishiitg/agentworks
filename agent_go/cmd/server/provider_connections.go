@@ -440,11 +440,26 @@ func personalProviderConnectionsLocked(provider string) bool {
 	return isProviderLocked(provider) && allow != "true" && allow != "1"
 }
 
-// ownDefaultProviderAccountID is the account a Crew or Code chat uses when it names none: the
-// person's own account for this provider (the one they added themselves), newest first, skipping
-// one known not to be signed in. Empty means the server account, as before. An account chosen
-// explicitly in the project, the server account included ("global:<provider>"), always wins
-// over this default; see resolveAgentProfileForQuery.
+// localServerAccountReadyForDefault reports whether this host's own login (global:<provider>) is
+// configured and not paused, so a Mac prefers its own CLI login over a synced company account
+// (ViaConnection != "") when a chat names no account (#8711, matching frontend switchAccountFor / #6224).
+// Swappable in tests.
+var localServerAccountReadyForDefault = func(ctx context.Context, provider string) bool {
+	if settings, err := loadProviderAccountSettings(ctx); err == nil && settings.Paused[provider] {
+		return false
+	}
+	configured, _ := providerAuthConfigured(provider, MergedProviderAPIKeys(ctx))
+	return configured
+}
+
+// ownDefaultProviderAccountID is the account a Crew or Code chat uses when it names none:
+//  1. The person's own account on this host (ViaConnection == ""), newest first, skipping paused/signed-out.
+//  2. This host's own login (global:<provider>, returned as "") when configured and not paused — matching
+//     frontend ownDefaultConnectionId / switchAccountFor (#6224, #8711).
+//  3. A synced server account (ViaConnection != "", preferring OwnOnServer) only when neither (1) nor (2)
+//     is ready, so Macs with only a company account still work with zero setup (owner, 4 Nov).
+//
+// An account chosen explicitly in the project or chat, global:<provider> included, always wins over this default.
 func ownDefaultProviderAccountID(ctx context.Context, userID, provider string) string {
 	userID, provider = strings.TrimSpace(userID), strings.TrimSpace(provider)
 	if userID == "" || provider == "" || personalProviderConnectionsLocked(provider) {
@@ -456,8 +471,9 @@ func ownDefaultProviderAccountID(ctx context.Context, userID, provider string) s
 	if err != nil {
 		return ""
 	}
-	best := ""
-	var bestAt time.Time
+	bestLocal, bestSynced := "", ""
+	var bestLocalAt, bestSyncedAt time.Time
+	bestSyncedOwn := false
 	for _, record := range records {
 		if record.Removed || record.Paused || record.Scope != "user" || record.OwnerUserID != userID || record.Provider != provider {
 			continue
@@ -465,11 +481,35 @@ func ownDefaultProviderAccountID(ctx context.Context, userID, provider string) s
 		if configured, ok := cachedProviderAccountConfigured(record.ID); ok && configured != nil && !*configured {
 			continue
 		}
-		if best == "" || record.UpdatedAt.After(bestAt) {
-			best, bestAt = record.ID, record.UpdatedAt
+		if strings.TrimSpace(record.ViaConnection) != "" {
+			if bestSynced == "" || (record.OwnOnServer && !bestSyncedOwn) || (record.OwnOnServer == bestSyncedOwn && record.UpdatedAt.After(bestSyncedAt)) {
+				bestSynced, bestSyncedAt, bestSyncedOwn = record.ID, record.UpdatedAt, record.OwnOnServer
+			}
+			continue
+		}
+		if bestLocal == "" || record.UpdatedAt.After(bestLocalAt) {
+			bestLocal, bestLocalAt = record.ID, record.UpdatedAt
 		}
 	}
-	return best
+	if bestLocal != "" {
+		logOnChange("default_account|"+userID+"|"+provider+"|"+bestLocal+"|own_local",
+			"[CHAT_ACCOUNT] event=default_account provider=%s person=%s chosen=%s reason=own_local synced_present=%t",
+			provider, userID, bestLocal, bestSynced != "")
+		return bestLocal
+	}
+	if bestSynced != "" {
+		if localServerAccountReadyForDefault(ctx, provider) {
+			logOnChange("default_account|"+userID+"|"+provider+"|global:"+provider+"|local_host_login",
+				"[CHAT_ACCOUNT] event=default_account provider=%s person=%s chosen=global:%s reason=local_host_login skipped_synced=%s",
+				provider, userID, provider, bestSynced)
+			return ""
+		}
+		logOnChange("default_account|"+userID+"|"+provider+"|"+bestSynced+"|synced_company_fallback",
+			"[CHAT_ACCOUNT] event=default_account provider=%s person=%s chosen=%s reason=synced_company_fallback own_on_server=%t",
+			provider, userID, bestSynced, bestSyncedOwn)
+		return bestSynced
+	}
+	return ""
 }
 
 // Old setup confinement linked personal credential files to the server home.
