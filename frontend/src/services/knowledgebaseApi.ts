@@ -46,6 +46,28 @@ export function normalizeKnowledgeSearch(data: Page & { results?: Array<{ entry:
 
 export type BrainAccessMode = KnowledgeProject['brain_access']
 
+export interface BrainRepoItem {
+  repo: string
+  local_path: string
+  readme_summary?: string
+  head_sha?: string
+  last_synced_at?: string
+  synced: boolean
+  github_url: string
+  access: {
+    repo: string
+    pull: boolean
+    push: boolean
+    reason?: string
+  }
+}
+
+export interface BrainReposResponse {
+  repos: BrainRepoItem[]
+  can_manage: boolean
+  github_connected: boolean
+}
+
 function kbConfig(
   connection?: string,
   extra: { params?: Record<string, unknown>; signal?: AbortSignal } = {},
@@ -60,6 +82,14 @@ export const knowledgebaseApi = {
     (await api.get('/api/knowledgebase/project', kbConfig(connection, { params: { workspace_path }, signal }))).data,
   setProjectAccess: async (args: { workspace_path: string; mode: BrainAccessMode; expected_manifest_version: string; request_id: string }, connection?: string): Promise<{ brain_access: BrainAccessMode; manifest_version: string }> =>
     (await api.post('/api/knowledgebase/project', { action: 'set_project_access', ...args }, kbConfig(connection))).data,
+  brainRepos: async (workspace_path: string, signal?: AbortSignal, connection?: string): Promise<BrainReposResponse> =>
+    (await api.get('/api/brain-repos', kbConfig(connection, { params: { workspace_path }, signal }))).data,
+  addBrainRepo: async (workspace_path: string, repo: string, connection?: string): Promise<{ repos: string[]; synced: boolean }> =>
+    (await api.post('/api/brain-repos', { workspace_path, action: 'add', repo }, kbConfig(connection))).data,
+  removeBrainRepo: async (workspace_path: string, repo: string, connection?: string): Promise<{ repos: string[] }> =>
+    (await api.post('/api/brain-repos', { workspace_path, action: 'remove', repo }, kbConfig(connection))).data,
+  syncBrainRepo: async (workspace_path: string, repo: string, connection?: string): Promise<unknown> =>
+    (await api.post('/api/brain-repos', { workspace_path, action: 'sync', repo }, kbConfig(connection))).data,
   proposals: async (connection?: string): Promise<KnowledgeAccessProposalsResponse> =>
     (await api.get('/api/knowledgebase/access-proposals', kbConfig(connection))).data,
   confirmAccess: async (id: string, approve: boolean, pat?: string, connection?: string): Promise<unknown> => {

@@ -200,6 +200,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 		apiRouter.HandleFunc("/knowledgebase/"+endpoint, api.handleKnowledgebaseViewer).Methods("GET", "OPTIONS")
 	}
 	apiRouter.HandleFunc("/knowledgebase/project", api.handleKnowledgebaseProject).Methods("GET", "POST", "OPTIONS")
+	apiRouter.HandleFunc("/brain-repos", api.handleBrainRepos).Methods("GET", "POST", "OPTIONS")
+	apiRouter.HandleFunc("/brain-repos/search", api.handleBrainReposSearch).Methods("POST", "OPTIONS")
 	brainSecretsAPI = api
 	apiRouter.HandleFunc("/knowledgebase/seen", handleBrainSeen).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/knowledgebase/secrets", api.handleBrainSecrets).Methods("GET", "PUT", "OPTIONS")

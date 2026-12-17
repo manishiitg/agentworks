@@ -249,6 +249,9 @@ func mergeWorkflowCapabilitiesUpdate(existing WorkflowCapabilities, incoming *Wo
 	if strings.TrimSpace(updated.GitHubConnectionID) == "" {
 		updated.GitHubConnectionID = existing.GitHubConnectionID
 	}
+	if updated.BrainRepos == nil {
+		updated.BrainRepos = existing.BrainRepos
+	}
 	if strings.TrimSpace(updated.GmailConnectionID) == "" {
 		updated.GmailConnectionID = existing.GmailConnectionID
 	}
