@@ -46,17 +46,49 @@ type rcSessionContext struct {
 	Outcomes []rcSessionOutcome `json:"outcomes"`
 }
 
+type rcSessionConfig struct {
+	Origin string `json:"origin"`
+}
+
 type rcSession struct {
-	ID         string           `json:"id"`
-	Title      string           `json:"title"`
-	Status     string           `json:"status"`
-	Worker     string           `json:"worker_status"`
-	Connection string           `json:"connection_status"`
-	UpdatedAt  string           `json:"updated_at"`
-	Checkout   rcCheckout       `json:"external_metadata"`
-	Context    rcSessionContext `json:"session_context"`
+	ID              string           `json:"id"`
+	Title           string           `json:"title"`
+	Status          string           `json:"status"`
+	Worker          string           `json:"worker_status"`
+	Connection      string           `json:"connection_status"`
+	UpdatedAt       string           `json:"updated_at"`
+	EnvironmentKind string           `json:"environment_kind"`
+	EnvironmentID   string           `json:"environment_id"`
+	Config          rcSessionConfig  `json:"config"`
+	Tags            []string         `json:"tags"`
+	Checkout        rcCheckout       `json:"external_metadata"`
+	Context         rcSessionContext `json:"session_context"`
 	// RepoFrom is rcMatchedBySessionSources when Checkout.Repo came from session_context, not external_metadata.
 	RepoFrom string `json:"-"`
+}
+
+// rcSessionSurface derives a canonical runtime/surface tag from /v1/code/sessions'
+// environment_kind ("anthropic_cloud" vs "bridge") and config.origin (#8825):
+// "cloud", "vscode", "terminal", "desktop", or "".
+func rcSessionSurface(s rcSession) string {
+	envKind := strings.ToLower(strings.TrimSpace(s.EnvironmentKind))
+	if envKind == "anthropic_cloud" || (envKind == "" && strings.TrimSpace(s.EnvironmentID) != "") {
+		return "cloud"
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Config.Origin)) {
+	case "claude_code_vscode":
+		return "vscode"
+	case "claude_code_cli":
+		return "terminal"
+	case "desktop_app":
+		return "desktop"
+	case "web_claude_ai":
+		if envKind == "bridge" {
+			return "web"
+		}
+		return "cloud"
+	}
+	return ""
 }
 
 // rcMatchedBySessionSources: a session started on claude.ai/code has no external_metadata.repo; its repository
@@ -124,6 +156,9 @@ type RCReconciledRow struct {
 	MachineName      string     `json:"machine_name,omitempty"`
 	HostName         string     `json:"host_name,omitempty"`
 	HostConnectionID string     `json:"host_connection_id,omitempty"`
+	EnvironmentKind  string     `json:"environment_kind,omitempty"`
+	Origin           string     `json:"origin,omitempty"`
+	Surface          string     `json:"surface,omitempty"`
 	Source           string     `json:"source"`
 }
 

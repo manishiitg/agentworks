@@ -30,6 +30,9 @@ type claudeSessionView struct {
 	MachineName      string    `json:"machine_name,omitempty"`
 	HostName         string    `json:"host_name,omitempty"`
 	HostConnectionID string    `json:"host_connection_id,omitempty"`
+	EnvironmentKind  string    `json:"environment_kind,omitempty"`
+	Origin           string    `json:"origin,omitempty"`
+	Surface          string    `json:"surface,omitempty"`
 	Folder           string    `json:"folder,omitempty"`
 	FolderHere   bool      `json:"folder_here"` // the session's folder is on this Mac, so it can become a project
 	URL          string    `json:"url"`
@@ -74,14 +77,17 @@ func (api *StreamingAPI) claudeSessionsFor(userID string) claudeSessionsView {
 		v := claudeSessionView{SessionID: r.SessionID, Title: sanitizeRCTitle(r.Title), State: claudeSessionState(r.WorkerStatus, r.ConnectionStatus),
 			UpdatedAt: r.UpdatedAt, ProjectID: firstNonEmptyTrimmed(r.ProjectID, claudeSessionsFromClaudeCode),
 			ConnectionID: r.ConnectionID, MachineName: r.MachineName, HostName: r.HostName, HostConnectionID: r.HostConnectionID,
+			EnvironmentKind: r.EnvironmentKind, Origin: r.Origin, Surface: r.Surface,
 			URL: claudeCodeWebURL(r.SessionID)}
 		if _, tab, ok := strings.Cut(r.TabKey, codeChatSideMarker); ok && v.ProjectID != claudeSessionsFromClaudeCode {
 			v.Tab = tab
 		}
 		if dir := strings.TrimSpace(r.Checkout.Dir); dir != "" && filepath.IsAbs(dir) {
 			v.Folder = filepath.Clean(dir)
-			if info, err := os.Stat(v.Folder); err == nil && info.IsDir() {
-				v.FolderHere = true
+			if r.Surface != "cloud" {
+				if info, err := os.Stat(v.Folder); err == nil && info.IsDir() {
+					v.FolderHere = true
+				}
 			}
 		}
 		out.Sessions = append(out.Sessions, v)

@@ -807,13 +807,16 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 			tabKey = tab
 		}
 	}
+	surface := rcSessionSurface(s)
 	hostConnID, hostName := connID, machineName
-	if hostName == "" {
-		hostConnID, hostName = rcSessionHostHint(s, sessionHostByID)
-	}
-	if hostName == "" && strings.TrimSpace(s.Checkout.Dir) != "" {
-		if hint, ok := folderHostByPath[filepath.Clean(strings.TrimSpace(s.Checkout.Dir))]; ok {
-			hostConnID, hostName = hint.connectionID, hint.machineName
+	if surface != "cloud" {
+		if hostName == "" {
+			hostConnID, hostName = rcSessionHostHint(s, sessionHostByID)
+		}
+		if hostName == "" && strings.TrimSpace(s.Checkout.Dir) != "" {
+			if hint, ok := folderHostByPath[filepath.Clean(strings.TrimSpace(s.Checkout.Dir))]; ok {
+				hostConnID, hostName = hint.connectionID, hint.machineName
+			}
 		}
 	}
 	updatedAt := parseRCSessionTime(s.UpdatedAt)
@@ -835,6 +838,9 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 		MachineName:      machineName,
 		HostName:         hostName,
 		HostConnectionID: hostConnID,
+		EnvironmentKind:  strings.TrimSpace(s.EnvironmentKind),
+		Origin:           strings.TrimSpace(s.Config.Origin),
+		Surface:          surface,
 		Source:           rcSourceClaudeCode,
 	}
 }
