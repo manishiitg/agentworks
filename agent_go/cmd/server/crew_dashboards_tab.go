@@ -298,7 +298,11 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 				Ask: "Make an artifact for this project from its results."}
 		}
 	}
-	logAtMostEvery("dashboards_tab_read|"+t.ProjectID+"|"+claims.UserID+"|"+filter, 10*time.Second, "[CREW_DASHBOARDS] project=%s event=tab_read viewer=%s kind=%s read_shared=%t rows=%d items=%d ms=%d", t.ProjectID, claims.UserID, filter, readShared, len(rows), len(tab.Items), time.Since(started).Milliseconds())
+	elapsed := time.Since(started)
+	logOnChange("dashboards_tab_read|"+t.ProjectID+"|"+claims.UserID+"|"+filter, "[CREW_DASHBOARDS] project=%s event=tab_read viewer=%s kind=%s read_shared=%t rows=%d items=%d", t.ProjectID, claims.UserID, filter, readShared, len(rows), len(tab.Items))
+	if elapsed >= crewPanelSlowLog {
+		log.Printf("[CREW_DASHBOARDS] project=%s event=tab_slow viewer=%s kind=%s read_shared=%t rows=%d items=%d ms=%d", t.ProjectID, claims.UserID, filter, readShared, len(rows), len(tab.Items), elapsed.Milliseconds())
+	}
 	return tab, true
 }
 
