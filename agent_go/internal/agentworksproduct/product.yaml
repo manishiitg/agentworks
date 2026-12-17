@@ -57,6 +57,8 @@ branding:
 ui:
   tips:
     - id: quick-switcher
+    - id: voice-dictation-option
+    - id: connect-personal-ai-apps
     - id: vault-secret-in-chat
     - id: own-ai-account
     - id: project-dashboard-create
