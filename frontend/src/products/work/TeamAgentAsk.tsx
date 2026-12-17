@@ -31,6 +31,7 @@ import type { NativeSkillCatalog, NativeSkillChoice } from '../../api/skills'
 import { getComposerTrigger, replaceComposerTrigger, type ComposerTrigger } from '../../utils/composerReferences'
 import { agentContextRefs, referenceTag, textMentionsReference, workflowContextRefs, type ReferenceContextItem } from '../../utils/referenceTags'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
+import { ClaudeAIMirrorControl } from './ClaudeAILinkMenuItem'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
@@ -627,6 +628,7 @@ export function SharedChatComposer({
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:flex-nowrap max-md:overflow-hidden">
        <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
        {runtimeLabel && <span title={sendProject ? 'Project model: ' + runtimeLabel : `Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground max-md:max-w-[130px] max-md:text-xs"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{isMobile ? (runtime?.model_id || runtime?.cli || runtime?.engine) : runtimeLabel}</span></span>}
+       {!sendProject && sessionId && <ClaudeAIMirrorControl sessionId={sessionId} projectId={target.project} connection={target.connection} compact />}
       </span>
       <span className="flex shrink-0 items-center gap-1 max-md:gap-1.5">
        {micMounted && <MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} chatBusy={working} bannerHost={micBannerHost} shortcutEnabled takesShortcuts canHoldSpace={canHoldSpaceForVoice} />}
@@ -789,9 +791,12 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
      className="max-w-full truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-muted">{question}</button>)}
    </div>}
    <div role="status" className="mx-3 my-3">
-    <ModeStrip mode="view" title={`View only · ${person || 'Teammate'}’s chat`} actions={canAskViaOwnAgent
-     ? <button type="button" onClick={() => askThroughOwnAgent()} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Ask through my agent</button>
-     : identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>
+    <ModeStrip mode="view" title={`View only · ${person || 'Teammate'}’s chat`} actions={<span className="flex flex-wrap items-center gap-1.5">
+     {sessionId && <ClaudeAIMirrorControl sessionId={sessionId} projectId={identity.project} connection={ask.target?.connection} compact />}
+     {canAskViaOwnAgent
+      ? <button type="button" onClick={() => askThroughOwnAgent()} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Ask through my agent</button>
+      : identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
+    </span>}>
      {canAskViaOwnAgent ? 'No typing in this chat. Ask through your own agent.' : `You can read this chat. Typing needs Pairing from ${person || 'its owner'}.`}
     </ModeStrip>
    </div>

@@ -644,6 +644,52 @@ async function claudeAIStandby({ sdkEntry, statePath, cwd, title }) {
   link.state('idle');
   await done;
 }
+// Mirror Bridge (#8814): syncs a paired AgentWorks chat into a paired teammate's own claude.ai and Claude phone app.
+// Never runs Claude locally: receives outbound transcript events from the AgentWorks host on stdin, and forwards
+// inbound messages typed on the teammate's claude.ai back to the host for live pair_access enforcement.
+async function claudeAIMirror({ sdkEntry, statePath, cwd, title }) {
+  const link = createClaudeAILink({ statePath, sdkEntry, env: process.env, cwd, standby: false,
+    emitLog: record => emit({ type: 'sdk_link', link: { ...record, mirror: true } }) });
+  if (!link) return;
+  const done = new Promise(resolve => link.on('exit', resolve));
+  link.on('inbound', message => {
+    if (message.kind === 'message') {
+      const { text, images } = claudeAIMessageText(message.message?.content);
+      if (!text.trim()) return;
+      emit({ type: 'sdk_link_inbound', link: { kind: 'message', text, images } });
+    }
+  });
+  process.stdin.on('end', () => void link.close('mirror_stopped'));
+  createInterface({ input: process.stdin }).on('line', line => {
+    let request; try { request = JSON.parse(line); } catch { return; }
+    switch (request.type) {
+      case 'write': {
+        const role = request.role === 'user' ? 'user' : 'assistant';
+        const text = String(request.text || '').trim();
+        if (!text) break;
+        const uuid = typeof request.uuid === 'string' && request.uuid ? request.uuid : `aw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const content = role === 'user' ? text : [{ type: 'text', text }];
+        link.message({ type: role, uuid, message: { role, content } });
+        break;
+      }
+      case 'state':
+        if (request.state === 'running' || request.state === 'idle') link.state(request.state);
+        break;
+      case 'result':
+        link.result();
+        break;
+      case 'title':
+        link.title(request.title);
+        break;
+      case 'close':
+        void link.close(typeof request.reason === 'string' && request.reason ? request.reason : 'mirror_stopped');
+        break;
+    }
+  });
+  await link.start({ title, metadata: { dir: cwd } });
+  link.state('idle');
+  await done;
+}
 function createClaudeAILink({ statePath, sdkEntry, env, cwd, emitLog, standby = false, deps = {} }) {
   const spawnHelper = deps.spawn || spawn, readToken = deps.readToken || (() => readClaudeAILoginToken(env)), bunPath = deps.bun ?? findBun(sdkEntry, env);
   const log = (event, fields = {}) => emitLog({ event, ...fields });
@@ -1362,10 +1408,13 @@ async function main() {
     }
   } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); await link?.close(linkCloseReason); }
 }
-module.exports = { sanitizeClaudeAIUserText, claudeAIMessageText, claudeAIHistory, claudeAIRememberTyped, claudeAITypedWhileStandby, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
+module.exports = { sanitizeClaudeAIUserText, claudeAIMessageText, claudeAIHistory, claudeAIRememberTyped, claudeAITypedWhileStandby, claudeAIMirror, createClaudeAILink, claudeAILinkRefusal, claudeAIPermissionResult, claudeAIOutbound, findBun, readClaudeAILoginToken, createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
 if (require.main === module && process.argv[3] === '--claude-ai-standby') {
   const [sdkEntry, , statePath, cwd, title] = process.argv.slice(2);
   claudeAIStandby({ sdkEntry, statePath, cwd, title }).then(() => process.exit(0), () => process.exit(1));
+} else if (require.main === module && process.argv[3] === '--claude-ai-mirror') {
+  const [sdkEntry, , statePath, cwd, title] = process.argv.slice(2);
+  claudeAIMirror({ sdkEntry, statePath, cwd, title }).then(() => process.exit(0), () => process.exit(1));
 } else if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.

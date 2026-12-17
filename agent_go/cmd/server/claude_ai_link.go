@@ -285,6 +285,13 @@ type claudeAILinkStatusView struct {
 	// Native: the chat is itself a claude.ai session (a Claude chat moved in from the Claude menu), so it is always
 	// on claude.ai and there is nothing to turn on or off.
 	Native bool `json:"native,omitempty"`
+	// Mirror Bridge fields (#8814): present when a paired teammate views/controls their own mirror of an owner's
+	// chat, or (MirroredViewers) when the owner sees which paired teammates are actively mirroring this chat.
+	Role             string   `json:"role,omitempty"`               // "owner" or "mirror"
+	Access           string   `json:"access,omitempty"`             // "write" (Can type) or "read" (View only)
+	OwnerName        string   `json:"owner_name,omitempty"`         // chat owner's short name, for mirror hints
+	NeedsClaudeLogin bool     `json:"needs_claude_login,omitempty"` // teammate lacks a personal Claude login on this server
+	MirroredViewers  []string `json:"mirrored_viewers,omitempty"`   // viewer user IDs actively mirroring (owner view only)
 }
 
 // claudeAILinkNativeStatus reports a chat that is itself a claude.ai Remote Control session (#8241).
@@ -321,6 +328,10 @@ func (api *StreamingAPI) claudeAILinkAccountEligibility(ctx context.Context, use
 }
 
 func (api *StreamingAPI) claudeAILinkStatus(ctx context.Context, userID, sessionID, accountID string) claudeAILinkStatusView {
+	return api.claudeAILinkStatusWithProject(ctx, userID, sessionID, accountID, "")
+}
+
+func (api *StreamingAPI) claudeAILinkStatusWithProject(ctx context.Context, userID, sessionID, accountID, projectHint string) claudeAILinkStatusView {
 	host := currentClaudeAILinkHost()
 	if !featureflags.On(claudeAILinkFlag) || !host.allowed() {
 		return claudeAILinkStatusView{Visible: false}
@@ -328,8 +339,12 @@ func (api *StreamingAPI) claudeAILinkStatus(ctx context.Context, userID, session
 	if native, ok := api.claudeAILinkNativeStatus(sessionID); ok {
 		return native
 	}
-	// On a server only the chat's own person turns it on or off; a paired teammate sees no switch.
+	// On a server, a paired teammate gets their own Mirror Bridge status when claude_ai_link_mirror is on (#8814);
+	// otherwise only the chat's own person turns it on or off.
 	if host.onServer() && !claudeAILinkChatOwnedBy(ctx, userID, sessionID) {
+		if featureflags.On(claudeAILinkMirrorFlag) {
+			return api.claudeAIMirrorStatus(ctx, userID, sessionID, projectHint)
+		}
 		logOnChange("claude_ai_link_status|"+sessionID+"|"+userID, "[CLAUDE_AI_LINK] event=status chat=%s person=%s visible=false reason=not_chat_owner", sessionID, userID)
 		return claudeAILinkStatusView{Visible: false, Reason: "not_chat_owner"}
 	}
@@ -344,6 +359,8 @@ func (api *StreamingAPI) claudeAILinkStatus(ctx context.Context, userID, session
 		Reason:          reason,
 		ClaudeSessionID: savedID,
 		URL:             claudeCodeWebURL(savedID),
+		Role:            "owner",
+		MirroredViewers: claudeAIMirrorViewerIDsForOwner(sessionID),
 	}
 }
 
@@ -362,13 +379,15 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 	if r.Method == http.MethodGet {
 		sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 		accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
-		writeAgentProfileJSON(w, http.StatusOK, api.claudeAILinkStatus(r.Context(), claims.UserID, sessionID, accountID))
+		projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+		writeAgentProfileJSON(w, http.StatusOK, api.claudeAILinkStatusWithProject(r.Context(), claims.UserID, sessionID, accountID, projectID))
 		return
 	}
 	var in struct {
 		SessionID string `json:"session_id"`
 		Enabled   bool   `json:"enabled"`
 		AccountID string `json:"account_id"`
+		ProjectID string `json:"project_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 		externalError(w, http.StatusBadRequest, "bad_request", "session_id is required.")
@@ -376,12 +395,17 @@ func (api *StreamingAPI) handleClaudeAILink(w http.ResponseWriter, r *http.Reque
 	}
 	sessionID := strings.TrimSpace(in.SessionID)
 	accountID := strings.TrimSpace(in.AccountID)
+	projectID := strings.TrimSpace(in.ProjectID)
 	if native, ok := api.claudeAILinkNativeStatus(sessionID); ok {
 		log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t result=ignored reason=claude_session", sessionID, claims.UserID, in.Enabled)
 		writeAgentProfileJSON(w, http.StatusOK, native)
 		return
 	}
 	if host.onServer() && !claudeAILinkChatOwnedBy(r.Context(), claims.UserID, sessionID) {
+		if featureflags.On(claudeAILinkMirrorFlag) {
+			api.handleClaudeAIMirrorToggle(w, r, claims.UserID, sessionID, projectID, in.Enabled)
+			return
+		}
 		log.Printf("[CLAUDE_AI_LINK] event=toggle chat=%s person=%s enabled=%t result=refused reason=not_chat_owner", sessionID, claims.UserID, in.Enabled)
 		externalError(w, http.StatusForbidden, "not_chat_owner", "Only the person whose chat this is can show it on claude.ai.")
 		return

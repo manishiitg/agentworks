@@ -27,6 +27,9 @@ func (api *StreamingAPI) startClaudeAILinkStandbys() {
 }
 
 func (api *StreamingAPI) claudeAILinkStandbyPass(ctx context.Context) {
+	if featureflags.On(claudeAILinkMirrorFlag) {
+		claudecode.StopIdleClaudeAIMirrors(claudeAIMirrorMaxIdle)
+	}
 	if !featureflags.On(claudeAILinkFlag) || !currentClaudeAILinkHost().allowed() {
 		return
 	}

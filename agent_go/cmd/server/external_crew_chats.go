@@ -46,7 +46,8 @@ func externalCrewChatDefinitions(add func(string, string, bool, bool, map[string
 		"preview_removal":      map[string]any{"type": "boolean", "description": "For side_close: inspect linked work without deleting. Always preview first."},
 		"removal_confirmation": externalString("Confirmation from the removal preview, after the person confirms the listed effects."),
 		"removal_choices":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Every preview dependency ID mapped to remove or a destination key offered by the server."},
-		"action":               map[string]any{"type": "string", "enum": []any{"list", "read", "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal", "fork", "group", "new", "side_open", "side_close", "side_rename", "set_model", "compact", "summary", "delete", "stop", "goal", "tools", "tool", "machine_chats_scan", "machine_chats_import", "claude_sessions", "place_claude_session"}},
+		"action":               map[string]any{"type": "string", "enum": []any{"list", "read", "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal", "fork", "group", "new", "side_open", "side_close", "side_rename", "set_model", "compact", "summary", "delete", "stop", "goal", "tools", "tool", "machine_chats_scan", "machine_chats_import", "claude_sessions", "place_claude_session", "claude_ai_link"}},
+		"enabled":              map[string]any{"type": "boolean", "description": "For claude_ai_link: true turns on Show on claude.ai (or Mirror Bridge for a paired teammate's own claude.ai), false turns it off; omit to inspect status."},
 		"machine":              externalString("For machine_chats_scan, machine_chats_import, or place_claude_session: connected SSH machine name or connection ID (omit for this Mac)."),
 		"folders":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For machine_chats_import: optional subset of folder paths to import; omit to import all recent unimported folders."},
 		"include_new_projects": map[string]any{"type": "boolean", "description": "For machine_chats_import: create private projects for new folders without an existing project yet (default true)."},
@@ -405,6 +406,30 @@ func (api *StreamingAPI) externalCrewChatsCall(w http.ResponseWriter, r *http.Re
 			return
 		}
 		respond(http.StatusOK, data)
+	case "claude_ai_link":
+		sessionID := strings.TrimSpace(externalArg(args, "session_id"))
+		if sessionID == "" {
+			if chat, found := findCrewChat(chats, externalArg(args, "chat_id")); found {
+				sessionID = strings.TrimSpace(chat.SessionID)
+			}
+		}
+		if sessionID == "" {
+			externalError(w, 400, "session_id_required", "Choose a chat_id or session_id to show on claude.ai.")
+			return
+		}
+		if rawEnabled, hasEnabled := args["enabled"]; hasEnabled {
+			enabled, ok := rawEnabled.(bool)
+			if !ok {
+				externalError(w, 400, "invalid_arguments", "enabled must be true or false.")
+				return
+			}
+			bodyBytes, _ := json.Marshal(map[string]any{"session_id": sessionID, "enabled": enabled, "project_id": crewID})
+			status, body := scheduleHandler(r, api.handleClaudeAILink, http.MethodPost, "/api/chat/claude-ai-link", vars, nil, bodyBytes)
+			respond(status, body)
+			return
+		}
+		status, body := scheduleHandler(r, api.handleClaudeAILink, http.MethodGet, "/api/chat/claude-ai-link", vars, url.Values{"session_id": {sessionID}, "project_id": {crewID}}, nil)
+		respond(status, body)
 	case "terminal":
 		chat, found := findCrewChat(chats, externalArg(args, "chat_id"))
 		if !found || chat.OwnerID != claims.UserID {
