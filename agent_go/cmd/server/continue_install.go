@@ -307,7 +307,8 @@ func (api *StreamingAPI) machineAppErr(ctx context.Context, user string, p *cont
 	if app.in.OAuthServer == "" {
 		app.in.CrewID = ""
 		if err := p.installErr(ctx, user, transferInstall{App: &app.in}); err != nil {
-			return false, err.Error()
+			_, msg := boundedTransferAppReason(0, err.Error())
+			return false, msg
 		}
 		return true, ""
 	}
@@ -317,16 +318,19 @@ func (api *StreamingAPI) machineAppErr(ctx context.Context, user string, p *cont
 	}
 	in := transferInstall{Home: home.Server, Person: home.User.ID}
 	if err := p.installErr(ctx, user, in); err != nil {
-		return false, err.Error()
+		_, msg := boundedTransferAppReason(0, err.Error())
+		return false, msg
 	}
 	_, answer := api.moveVaultAppToServer(ctx, user, home, app.vaultID)
 	in.Connector, _ = answer["server_id"].(string)
 	if answer["moved"] != true || in.Connector == "" {
-		msg, _ := answer["error"].(string)
-		return false, firstNonEmptyTrimmed(msg, "could not move sign-in to your company Vault; connect it in Vault")
+		raw, _ := answer["error"].(string)
+		_, msg := boundedTransferAppReason(0, firstNonEmptyTrimmed(raw, "move sign-in"))
+		return false, msg
 	}
 	if err := p.installErr(ctx, user, in); err != nil {
-		return false, err.Error()
+		_, msg := boundedTransferAppReason(0, err.Error())
+		return false, msg
 	}
 	return true, ""
 }

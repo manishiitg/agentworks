@@ -154,17 +154,21 @@ func TestContinueOnlineAppConflictVerifiesDestinationInventory(t *testing.T) {
 		t.Fatalf("key app 409 unhealthy: saved=%d failed=%v", saved, failed)
 	}
 
-	// 5. Key app 502 whose error echoes credential -> secret value must be scrubbed from failure text and logs.
+	// 5. Key app failure with arbitrary provider payload -> bounded known message only (never echoes raw error or secret).
 	var logBuf bytes.Buffer
 	origOut := log.Writer()
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(origOut) })
 
-	replyStatus = http.StatusBadGateway
-	replyBody = `{"error":"rejected credential ` + secretCred + `"}`
+	replyStatus = http.StatusInternalServerError
+	replyBody = `{"error":"raw provider dump ` + secretCred + ` internal_host_10_0_0_9"}`
 	saved, failed, _ = (&StreamingAPI{}).continueOnlineCarryApps(context.Background(), "owner", plan, []onlineAppItem{jam})
-	if saved != 0 || len(failed) != 1 || strings.Contains(failed[0], secretCred) || strings.Contains(logBuf.String(), secretCred) {
-		t.Fatalf("credential leaked: saved=%d failed=%v logs=%s", saved, failed, logBuf.String())
+	if saved != 0 || len(failed) != 1 || !strings.Contains(failed[0], "could not connect this app at the destination") {
+		t.Fatalf("expected bounded fallback message, got saved=%d failed=%v", saved, failed)
+	}
+	if strings.Contains(failed[0], secretCred) || strings.Contains(failed[0], "internal_host_10_0_0_9") ||
+		strings.Contains(logBuf.String(), secretCred) || strings.Contains(logBuf.String(), "internal_host_10_0_0_9") {
+		t.Fatalf("raw provider error leaked: failed=%v logs=%s", failed, logBuf.String())
 	}
 }
 
@@ -205,6 +209,28 @@ func TestContinueOnlineCarryKeysActionableErrorsWithoutValues(t *testing.T) {
 	}
 	if strings.Contains(failed[0], secretVal) || strings.Contains(logBuf.String(), secretVal) {
 		t.Fatalf("secret value leaked into failed=%q or logs=%s", failed[0], logBuf.String())
+	}
+
+	// Unknown Vault error must map to a bounded known message, never echoing raw err.Error().
+	rawErrTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"raw vault trace ` + secretVal + ` internal_detail_xyz"}`))
+	}))
+	t.Cleanup(rawErrTS.Close)
+	rawPlan := &continueOnlinePlan{
+		ProjectID: "proj-online",
+		conn:      desktopConnection{ID: "conn-1", Server: rawErrTS.URL, Token: "tok"},
+	}
+	logBuf.Reset()
+	saved, failed = (&StreamingAPI{}).continueOnlineCarryKeys(context.Background(), "owner", rawPlan, []onlineKeyItem{
+		{kind: "secret", name: "OTHER_KEY", value: secretVal},
+	})
+	if saved != 0 || len(failed) != 1 || !strings.Contains(failed[0], "could not save key in destination Vault") {
+		t.Fatalf("expected bounded key fallback, got saved=%d failed=%v", saved, failed)
+	}
+	if strings.Contains(failed[0], "internal_detail_xyz") || strings.Contains(failed[0], secretVal) ||
+		strings.Contains(logBuf.String(), "internal_detail_xyz") || strings.Contains(logBuf.String(), secretVal) {
+		t.Fatalf("raw vault error leaked: failed=%v logs=%s", failed, logBuf.String())
 	}
 }
 
