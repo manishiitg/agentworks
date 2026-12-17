@@ -101,6 +101,12 @@ func prepareTeamBrain(_ context.Context, c *UserClaims, t crewTeam, brain bool, 
 	return "", fmt.Errorf("Legacy Team Brain has been replaced by GitHub-backed Knowledge Bases; attach a GitHub repository in project Knowledge Bases instead")
 }
 
+// teamBrainRepoForProject returns the optional GitHub Knowledge Base repository attached
+// to a project's Team (#8859). Wired by Team Module Manager in PR 3.
+func teamBrainRepoForProject(_ string) string {
+	return ""
+}
+
 func teamSourceLink(raw string) (string, string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	bad := fmt.Errorf("Use a direct HTTPS link, for example a Slack channel, Linear project, Notion page or Google Doc")

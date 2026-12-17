@@ -20,7 +20,163 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-const toolBrainSearch = "brain_search"
+const (
+	toolBrainSearch = "brain_search"
+
+	brainSourceOrganization = "organization"
+	brainSourceTeam         = "team"
+	brainSourceProject      = "project"
+)
+
+// effectiveBrainRepo is one deduplicated Knowledge Base repository resolved across
+// Organization, Team, and Project layers (#8859, #8870).
+type effectiveBrainRepo struct {
+	Repo             string
+	Description      string
+	Source           string   // primary badge: organization | team | project
+	Sources          []string // all attached layers in priority order
+	Audience         string   // everyone | teams (when attached at organization level)
+	AllowedTeams     []string
+	AllowedTeamNames []string
+}
+
+type brainSearchHitWithSource struct {
+	brainrepo.SearchHit
+	Source  string   `json:"source,omitempty"`
+	Sources []string `json:"sources,omitempty"`
+}
+
+// effectiveBrainRepos resolves and deduplicates Knowledge Base repositories across
+// Organization (companyBrainReposForPerson), Team (teamBrainRepoForProject), and
+// Project (workflow_manifest capabilities.brain_repos). Pure local read; never blocks on HTTP.
+func effectiveBrainRepos(ctx context.Context, person, workspace string) []effectiveBrainRepo {
+	byKey := map[string]*effectiveBrainRepo{}
+	order := []string{}
+
+	add := func(rawRepo, source, description, audience string, allowedTeams, allowedTeamNames []string) {
+		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+		if err != nil {
+			return
+		}
+		key := strings.ToLower(slug)
+		if existing, ok := byKey[key]; ok {
+			found := false
+			for _, s := range existing.Sources {
+				if s == source {
+					found = true
+					break
+				}
+			}
+			if !found {
+				existing.Sources = append(existing.Sources, source)
+			}
+			if existing.Description == "" && description != "" {
+				existing.Description = description
+			}
+			return
+		}
+		entry := &effectiveBrainRepo{
+			Repo:             slug,
+			Description:      strings.TrimSpace(description),
+			Source:           source,
+			Sources:          []string{source},
+			Audience:         audience,
+			AllowedTeams:     append([]string(nil), allowedTeams...),
+			AllowedTeamNames: append([]string(nil), allowedTeamNames...),
+		}
+		byKey[key] = entry
+		order = append(order, key)
+	}
+
+	// 1. Organization-level repos (everyone + caller's Company Teams).
+	orgRepos := companyBrainReposForPerson(person, nil)
+	var teamNames map[string]string
+	if len(orgRepos) > 0 {
+		teamNames = companyTeamNameMap()
+	}
+	for _, r := range orgRepos {
+		var names []string
+		for _, tid := range r.AllowedTeams {
+			if n := strings.TrimSpace(teamNames[tid]); n != "" {
+				names = append(names, n)
+			} else if strings.TrimSpace(tid) != "" {
+				names = append(names, tid)
+			}
+		}
+		add(r.Repo, brainSourceOrganization, r.Description, r.Access, r.AllowedTeams, names)
+	}
+
+	// 2. Team-level repo (optional 1 repo per Team, wired via teamBrainRepoForProject).
+	if projectID := brainRepoProjectID(workspace); projectID != "" {
+		if teamRepo := strings.TrimSpace(teamBrainRepoForProject(projectID)); teamRepo != "" {
+			add(teamRepo, brainSourceTeam, "", "", nil, nil)
+		}
+	}
+
+	// 3. Project-level repos (workflow_manifest capabilities.brain_repos).
+	for _, slug := range projectBrainRepos(ctx, workspace) {
+		add(slug, brainSourceProject, "", "", nil, nil)
+	}
+
+	out := make([]effectiveBrainRepo, 0, len(order))
+	for _, key := range order {
+		out = append(out, *byKey[key])
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Repo) < strings.ToLower(out[j].Repo)
+	})
+	return out
+}
+
+func brainRepoProjectID(workspace string) string {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return ""
+	}
+	if roots, ok, err := crewStorageRoots(workspace); err == nil && ok && strings.TrimSpace(roots.ID) != "" {
+		return strings.TrimSpace(roots.ID)
+	}
+	return ""
+}
+
+func companyTeamNameMap() map[string]string {
+	teams, err := readCompanyTeams()
+	if err != nil || len(teams) == 0 {
+		return nil
+	}
+	names := make(map[string]string, len(teams))
+	for _, t := range teams {
+		if strings.TrimSpace(t.ID) != "" && strings.TrimSpace(t.Name) != "" {
+			names[t.ID] = strings.TrimSpace(t.Name)
+		}
+	}
+	return names
+}
+
+func effectiveBrainRepoSlugs(items []effectiveBrainRepo) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.Repo)
+	}
+	return out
+}
+
+func enrichBrainSearchHits(hits []brainrepo.SearchHit, effective []effectiveBrainRepo) []brainSearchHitWithSource {
+	byKey := make(map[string]effectiveBrainRepo, len(effective))
+	for _, item := range effective {
+		byKey[strings.ToLower(item.Repo)] = item
+	}
+	out := make([]brainSearchHitWithSource, 0, len(hits))
+	for _, h := range hits {
+		item := brainSearchHitWithSource{SearchHit: h}
+		if eff, ok := byKey[strings.ToLower(h.Repo)]; ok {
+			item.Source = eff.Source
+			item.Sources = eff.Sources
+		}
+		out = append(out, item)
+	}
+	return out
+}
 
 var brainRepoInstance struct {
 	sync.Mutex
@@ -180,13 +336,14 @@ func authorizeBrainReposForCaller(ctx context.Context, person, workspace string,
 	return allowed, skipped, tok
 }
 
-// createBrainRepoTools registers the lightweight brain_search tool when a project has GitHub Knowledge Base repos.
+// createBrainRepoTools registers the lightweight brain_search tool when a project has any effective
+// GitHub Knowledge Base repos (Organization, Team, or Project).
 func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {
 		return nil, nil, nil
 	}
-	repos := projectBrainRepos(context.Background(), workspace)
+	repos := effectiveBrainRepos(context.Background(), userID, workspace)
 	if len(repos) == 0 {
 		return nil, nil, nil
 	}
@@ -233,7 +390,8 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			limit = rawLimit
 		}
 
-		currentRepos := projectBrainRepos(ctx, workspace)
+		effective := effectiveBrainRepos(ctx, caller, workspace)
+		currentRepos := effectiveBrainRepoSlugs(effective)
 		if len(currentRepos) == 0 {
 			return `{"hits":[],"message":"No GitHub Knowledge Base repositories are attached to this project."}`, nil
 		}
@@ -259,7 +417,7 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 		allowed, skipped, tok := authorizeBrainReposForCaller(ctx, caller, workspace, targetRepos)
 		if len(allowed) == 0 {
 			payload := map[string]any{
-				"hits":          []brainrepo.SearchHit{},
+				"hits":          []brainSearchHitWithSource{},
 				"skipped_repos": skipped,
 				"message":       "Connect GitHub or ensure your GitHub account has read access to the attached Knowledge Base repositories.",
 			}
@@ -276,7 +434,7 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			return "", err
 		}
 		payload := map[string]any{
-			"hits": hits,
+			"hits": enrichBrainSearchHits(hits, effective),
 		}
 		if len(skipped) > 0 {
 			payload["skipped_repos"] = skipped
@@ -292,8 +450,8 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 
 // connectedBrainReposPromptLine builds a deterministic, prompt-cache-safe Knowledge Base summary for ## Connected here.
 // Pure local read: no timestamps, counts, or network calls.
-func connectedBrainReposPromptLine(ctx context.Context, workspacePath string) string {
-	repos := projectBrainRepos(ctx, workspacePath)
+func connectedBrainReposPromptLine(ctx context.Context, person, workspacePath string) string {
+	repos := effectiveBrainRepos(ctx, person, workspacePath)
 	if len(repos) == 0 {
 		return ""
 	}
@@ -303,33 +461,45 @@ func connectedBrainReposPromptLine(ctx context.Context, workspacePath string) st
 	}
 	var b strings.Builder
 	b.WriteString("- **Knowledge Bases** (GitHub-backed local mirrors — read files or run `rg` directly on the local path, use `brain_search` for ranked/semantic search, and push edits via `git`/PRs):")
-	for _, slug := range repos {
-		st, err := mgr.Status(slug)
+	for _, eff := range repos {
+		st, err := mgr.Status(eff.Repo)
 		if err != nil {
 			continue
 		}
 		b.WriteString("\n  - `")
 		b.WriteString(st.Repo)
-		b.WriteString("` (`")
+		b.WriteString("` [")
+		b.WriteString(eff.Source)
+		b.WriteString("] (`")
 		b.WriteString(st.LocalPath)
 		b.WriteString("`)")
-		if st.ReadmeSummary != "" {
+		summary := st.ReadmeSummary
+		if summary == "" {
+			summary = eff.Description
+		}
+		if summary != "" {
 			b.WriteString(": ")
-			b.WriteString(st.ReadmeSummary)
+			b.WriteString(summary)
 		}
 	}
 	return b.String()
 }
 
 type brainRepoUIItem struct {
-	Repo          string                 `json:"repo"`
-	LocalPath     string                 `json:"local_path"`
-	ReadmeSummary string                 `json:"readme_summary,omitempty"`
-	HeadSHA       string                 `json:"head_sha,omitempty"`
-	LastSyncedAt  string                 `json:"last_synced_at,omitempty"`
-	Synced        bool                   `json:"synced"`
-	GitHubURL     string                 `json:"github_url"`
-	Access        brainrepo.AccessResult `json:"access"`
+	Repo             string                 `json:"repo"`
+	Description      string                 `json:"description,omitempty"`
+	LocalPath        string                 `json:"local_path"`
+	ReadmeSummary    string                 `json:"readme_summary,omitempty"`
+	HeadSHA          string                 `json:"head_sha,omitempty"`
+	LastSyncedAt     string                 `json:"last_synced_at,omitempty"`
+	Synced           bool                   `json:"synced"`
+	GitHubURL        string                 `json:"github_url"`
+	Source           string                 `json:"source,omitempty"`
+	Sources          []string               `json:"sources,omitempty"`
+	Audience         string                 `json:"audience,omitempty"`
+	AllowedTeams     []string               `json:"allowed_teams,omitempty"`
+	AllowedTeamNames []string               `json:"allowed_team_names,omitempty"`
+	Access           brainrepo.AccessResult `json:"access"`
 }
 
 func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request) {
@@ -357,31 +527,37 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 			externalError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 			return
 		}
-		repos := projectBrainRepos(r.Context(), workspace)
+		effective := effectiveBrainRepos(r.Context(), person, workspace)
 		tok, localBypass := callerGitHubTokenForBrain(r.Context(), person, workspace)
 		checker := brainRepoAccessChecker()
 
-		items := make([]brainRepoUIItem, 0, len(repos))
-		for _, slug := range repos {
-			st, err := mgr.Status(slug)
+		items := make([]brainRepoUIItem, 0, len(effective))
+		for _, eff := range effective {
+			st, err := mgr.Status(eff.Repo)
 			if err != nil {
 				continue
 			}
 			var acc brainrepo.AccessResult
 			if localBypass {
-				acc = brainrepo.AccessResult{Repo: slug, Pull: true, Push: true}
+				acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
 			} else {
-				acc = checker.Check(r.Context(), person, tok, slug)
+				acc = checker.Check(r.Context(), person, tok, eff.Repo)
 			}
 			items = append(items, brainRepoUIItem{
-				Repo:          st.Repo,
-				LocalPath:     st.LocalPath,
-				ReadmeSummary: st.ReadmeSummary,
-				HeadSHA:       st.HeadSHA,
-				LastSyncedAt:  st.LastSyncedAt,
-				Synced:        st.Synced,
-				GitHubURL:     "https://github.com/" + st.Repo,
-				Access:        acc,
+				Repo:             st.Repo,
+				Description:      eff.Description,
+				LocalPath:        st.LocalPath,
+				ReadmeSummary:    st.ReadmeSummary,
+				HeadSHA:          st.HeadSHA,
+				LastSyncedAt:     st.LastSyncedAt,
+				Synced:           st.Synced,
+				GitHubURL:        "https://github.com/" + st.Repo,
+				Source:           eff.Source,
+				Sources:          eff.Sources,
+				Audience:         eff.Audience,
+				AllowedTeams:     eff.AllowedTeams,
+				AllowedTeamNames: eff.AllowedTeamNames,
+				Access:           acc,
 			})
 		}
 		knowledgebaseWriteJSON(w, map[string]any{
@@ -514,7 +690,8 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid request body.")
 		return
 	}
-	repos := projectBrainRepos(r.Context(), req.WorkspacePath)
+	effective := effectiveBrainRepos(r.Context(), claims.UserID, req.WorkspacePath)
+	repos := effectiveBrainRepoSlugs(effective)
 	if strings.TrimSpace(req.Repo) != "" {
 		norm, err := brainrepo.NormalizeRepoSlug(req.Repo)
 		if err != nil {
@@ -525,7 +702,7 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 	}
 	allowed, skipped, tok := authorizeBrainReposForCaller(r.Context(), claims.UserID, req.WorkspacePath, repos)
 	if len(allowed) == 0 {
-		knowledgebaseWriteJSON(w, map[string]any{"hits": []brainrepo.SearchHit{}, "skipped_repos": skipped})
+		knowledgebaseWriteJSON(w, map[string]any{"hits": []brainSearchHitWithSource{}, "skipped_repos": skipped})
 		return
 	}
 	mgr, err := brainRepoManager()
@@ -538,11 +715,11 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 		externalError(w, http.StatusBadRequest, "SEARCH_FAILED", err.Error())
 		return
 	}
-	knowledgebaseWriteJSON(w, map[string]any{"hits": hits, "skipped_repos": skipped})
+	knowledgebaseWriteJSON(w, map[string]any{"hits": enrichBrainSearchHits(hits, effective), "skipped_repos": skipped})
 }
 
 func brainReposConfigKey(workspace string) string {
-	return strings.Join(projectBrainRepos(context.Background(), workspace), ",")
+	return strings.Join(effectiveBrainRepoSlugs(effectiveBrainRepos(context.Background(), "", workspace)), ",")
 }
 
 func knowledgebaseWriteJSON(w http.ResponseWriter, payload any) {

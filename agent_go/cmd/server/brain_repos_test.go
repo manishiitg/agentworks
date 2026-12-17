@@ -1,8 +1,14 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 )
 
 func TestNormalizeBrainRepoListDeterministic(t *testing.T) {
@@ -31,5 +37,53 @@ func TestMergeWorkflowCapabilitiesPreservesBrainRepos(t *testing.T) {
 	merged := mergeWorkflowCapabilitiesUpdate(existing, incoming)
 	if !reflect.DeepEqual(merged.BrainRepos, existing.BrainRepos) {
 		t.Fatalf("merged.BrainRepos = %v, want preserved %v", merged.BrainRepos, existing.BrainRepos)
+	}
+}
+
+func TestEnrichBrainSearchHitsAttachesSource(t *testing.T) {
+	effective := []effectiveBrainRepo{
+		{Repo: "example-org/handbook", Source: brainSourceOrganization, Sources: []string{brainSourceOrganization, brainSourceProject}},
+		{Repo: "example-org/service-docs", Source: brainSourceProject, Sources: []string{brainSourceProject}},
+	}
+	hits := []brainrepo.SearchHit{
+		{Repo: "EXAMPLE-ORG/HANDBOOK", Path: "README.md", Title: "Handbook"},
+		{Repo: "example-org/service-docs", Path: "runbook.md", Title: "Runbook"},
+	}
+	enriched := enrichBrainSearchHits(hits, effective)
+	if len(enriched) != 2 {
+		t.Fatalf("got %d hits, want 2", len(enriched))
+	}
+	if enriched[0].Source != brainSourceOrganization || !reflect.DeepEqual(enriched[0].Sources, []string{brainSourceOrganization, brainSourceProject}) {
+		t.Fatalf("hit[0] source=%q sources=%v", enriched[0].Source, enriched[0].Sources)
+	}
+	if enriched[1].Source != brainSourceProject || !reflect.DeepEqual(enriched[1].Sources, []string{brainSourceProject}) {
+		t.Fatalf("hit[1] source=%q sources=%v", enriched[1].Source, enriched[1].Sources)
+	}
+}
+
+func TestEffectiveBrainReposIncludesOrganizationRepos(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("AGENTWORKS_STATE_ROOT", stateDir)
+	raw, err := json.Marshal(companyBrainReposState{
+		Repos: []orgBrainRepo{
+			{Repo: "example-org/zeta", Description: "Zeta docs", Access: orgBrainAccessEveryone},
+			{Repo: "example-org/alpha", Description: "Alpha handbook", Access: orgBrainAccessEveryone},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, companyBrainReposFile), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := effectiveBrainRepos(context.Background(), "alice", "")
+	if len(got) != 2 {
+		t.Fatalf("effectiveBrainRepos = %+v, want 2 org repos", got)
+	}
+	if got[0].Repo != "example-org/alpha" || got[0].Source != brainSourceOrganization || got[0].Description != "Alpha handbook" {
+		t.Fatalf("got[0] = %+v", got[0])
+	}
+	if got[1].Repo != "example-org/zeta" || got[1].Source != brainSourceOrganization {
+		t.Fatalf("got[1] = %+v", got[1])
 	}
 }
