@@ -86,7 +86,7 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
     finally { setBusy(false) }
   }
   const error = failure && <p role="alert" className="text-xs text-destructive">{failure}</p>
-  if (!catalog) return failure ? <div>{error}<button type="button" className={link} onClick={() => reload(n => n + 1)}>Try again</button></div> : <p role="status">{onboarding ? 'Loading team resources…' : 'Loading Team Brain…'}</p>
+  if (!catalog) return failure ? <div>{error}<button type="button" className={link} onClick={() => reload(n => n + 1)}>Try again</button></div> : <p role="status">Loading Team Brain…</p>
   const available = onboarding ? (catalog.available ?? []) : []
   const groups = onboarding ? [
     { name: 'GitHub repositories', icon: GitBranch, items: available.filter(source => source.kind === 'GitHub') },
@@ -108,7 +108,7 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
   const chevron = <ChevronRight aria-hidden className="ml-auto size-3.5 shrink-0 group-open/resource:rotate-90" />
   const showBrain = catalog.team_brain_on && teamBrain?.path && (!term || matches(teamBrain) || 'team brain documents decisions'.includes(term))
   if (reading && (reading.page || teamBrain?.path)) return <div className="space-y-2 text-xs">
-    <button type="button" className={link} onClick={() => setReading(undefined)}>{onboarding ? '‹ Team resources' : '‹ Team Brain'}</button>
+    <button type="button" className={link} onClick={() => setReading(undefined)}>‹ Team Brain</button>
     <TeamBrainReader target={target} folder={teamBrain?.path} page={reading.page} />
     {!onboarding && !reading.page && <button type="button" className={link} onClick={() => void send(firstNote)}>Save a decision with my agent</button>}
     {error}
@@ -127,7 +127,7 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
         console.info('[TEAM_CONTEXT]', { event: 'brain_open', project, target: 'panel' })
         setReading({})
       }}>
-        <BookOpen aria-hidden className="size-4 shrink-0 text-muted-foreground" />Team Brain
+        <BookOpen aria-hidden className="size-4 shrink-0 text-muted-foreground" />Open Team Brain notes
         <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
       {!onboarding && <button type="button" className={link} onClick={() => void send(askBrain)}>Ask my agent</button>}
