@@ -1,13 +1,10 @@
 import CostConversations from './CostConversations'
-import { AccountCostList } from './AccountCosts'
 import { useMemo, useState } from 'react'
 import type {
   CostAggregate,
   CostOverview,
   CostOverviewAggregate,
-  CostOverviewBot,
   CostOverviewItem,
-  CostOverviewMCP,
   CostOverviewUser,
 } from '../../services/api-types'
 import {
@@ -24,14 +21,28 @@ import CostsScheduleSection from '../workflow/costs/CostsScheduleSection'
 import { costAgentLabel } from '../workflow/costs/CostsModelSection'
 import { formatTokens } from '../../utils/formatTokens'
 
-type Group = 'user' | 'project' | 'workflow' | 'model' | 'account' | 'bot' | 'mcp' | 'other'
+export type CostTeamMember = {
+  user_id: string
+  name: string
+  email?: string
+}
+
+export type CostTeam = {
+  id: string
+  name: string
+  people: CostTeamMember[]
+}
+
+type Group = 'project' | 'team' | 'person'
 type SortBy = 'tokens' | 'cost' | 'calls'
 
-type ModelRow = {
-  modelId: string
-  provider: string
-  agentLabel: string
-  usage: CostAggregate
+type TeamSummary = {
+  id: string
+  name: string
+  members: Array<{ id: string; name: string; usage: CostOverviewUser }>
+  usage: CostOverviewAggregate
+  byModel: Record<string, CostAggregate>
+  byScope: Record<string, CostAggregate>
 }
 
 type Row = {
@@ -40,30 +51,17 @@ type Row = {
   badge?: string
   subtitle: string
   ownerEmail?: string
-  usage?: CostOverviewAggregate
+  usage: CostOverviewAggregate
   item?: CostOverviewItem
   user?: CostOverviewUser
-  bot?: CostOverviewBot
-  mcp?: CostOverviewMCP
-  model?: ModelRow
+  team?: TeamSummary
 }
 
 const TABS: { value: Group; label: string }[] = [
-  { value: 'user', label: 'Users' },
   { value: 'project', label: 'Projects' },
-  { value: 'workflow', label: 'Workflows' },
-  { value: 'model', label: 'Models' },
-  { value: 'account', label: 'Accounts' },
-  { value: 'bot', label: 'Bots' },
-  { value: 'mcp', label: 'MCP' },
-  { value: 'other', label: 'Other' },
+  { value: 'team', label: 'Teams' },
+  { value: 'person', label: 'People' },
 ]
-
-const itemGroup = (item: CostOverviewItem): Group => {
-  if (item.kind === 'crew' || item.kind === 'product') return 'project'
-  if (item.kind === 'workflow') return 'workflow'
-  return 'other'
-}
 
 const scopeNames: Record<string, string> = {
   workflow_execution: 'Runs',
@@ -92,11 +90,43 @@ const compactCostLabel = (usage: Partial<CostAggregate>) => {
   return `${basis ? '~' : ''}${currency(total)}`
 }
 
-function sortUsageRows<T extends { usage?: CostAggregate }>(rows: T[], sortBy: SortBy): T[] {
+function addAggregate(target: CostAggregate, source: Partial<CostAggregate>) {
+  target.prompt_tokens = (target.prompt_tokens ?? 0) + (source.prompt_tokens ?? 0)
+  target.completion_tokens = (target.completion_tokens ?? 0) + (source.completion_tokens ?? 0)
+  target.cache_read_tokens = (target.cache_read_tokens ?? 0) + (source.cache_read_tokens ?? 0)
+  target.cache_write_tokens = (target.cache_write_tokens ?? 0) + (source.cache_write_tokens ?? 0)
+  target.reasoning_tokens = (target.reasoning_tokens ?? 0) + (source.reasoning_tokens ?? 0)
+  target.total_cost_usd = (target.total_cost_usd ?? 0) + (source.total_cost_usd ?? 0)
+  target.provider_actual_cost_usd = (target.provider_actual_cost_usd ?? 0) + (source.provider_actual_cost_usd ?? 0)
+  target.token_estimate_cost_usd = (target.token_estimate_cost_usd ?? 0) + (source.token_estimate_cost_usd ?? 0)
+  target.subscription_shadow_cost_usd = (target.subscription_shadow_cost_usd ?? 0) + (source.subscription_shadow_cost_usd ?? 0)
+  target.call_count = (target.call_count ?? 0) + (source.call_count ?? 0)
+  target.unpriced_call_count = (target.unpriced_call_count ?? 0) + (source.unpriced_call_count ?? 0)
+  target.missing_usage_call_count = (target.missing_usage_call_count ?? 0) + (source.missing_usage_call_count ?? 0)
+  if (source.provider && !target.provider) target.provider = source.provider
+}
+
+function emptyAggregate(): CostOverviewAggregate {
+  return {
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 0,
+    total_cost_usd: 0,
+    provider_actual_cost_usd: 0,
+    token_estimate_cost_usd: 0,
+    subscription_shadow_cost_usd: 0,
+    call_count: 0,
+    unpriced_call_count: 0,
+    missing_usage_call_count: 0,
+  }
+}
+
+function sortUsageRows<T extends { usage: CostAggregate }>(rows: T[], sortBy: SortBy): T[] {
   return [...rows].sort((a, b) => {
     const ua = a.usage
     const ub = b.usage
-    if (!ua || !ub) return 0
     if (sortBy === 'cost') {
       return (ub.total_cost_usd - ua.total_cost_usd) || (newTokens(ub) - newTokens(ua)) || (ub.call_count - ua.call_count)
     }
@@ -216,59 +246,120 @@ function PricingDetail({ usage }: { usage: CostOverviewAggregate }) {
   )
 }
 
-export default function CostExplorer({ data, days, itemLabel }: {
+export default function CostExplorer({ data, days, itemLabel, teams = [] }: {
   data: CostOverview
   days: number
   itemLabel: (item: CostOverviewItem) => string
+  teams?: CostTeam[]
 }) {
-  const [group, setGroup] = useState<Group>('user')
+  const [group, setGroup] = useState<Group>('project')
   const [sortBy, setSortBy] = useState<SortBy>('tokens')
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [search, setSearch] = useState('')
 
-  const workItems = useMemo(
-    () => data.items.filter(item => item.total_cost_usd > 0 || item.call_count > 0 || newTokens(item) > 0),
+  const projectItems = useMemo(
+    () =>
+      data.items.filter(
+        item =>
+          (item.kind === 'crew' || item.kind === 'product') &&
+          (item.total_cost_usd > 0 || item.call_count > 0 || newTokens(item) > 0),
+      ),
     [data.items],
   )
-  const workByID = useMemo(() => new Map(workItems.map(item => [item.id, item])), [workItems])
-
-  const providerRows = useMemo(() => Object.entries(data.by_provider || {})
-    .map(([provider, usage]) => ({
-      provider,
-      label: costAgentLabel(provider === 'unknown' ? '' : provider, '') || provider,
-      usage,
-    }))
-    .filter(row => row.usage.total_cost_usd > 0 || row.usage.call_count > 0 || newTokens(row.usage) > 0)
-    .sort((a, b) => newTokens(b.usage) - newTokens(a.usage) || b.usage.total_cost_usd - a.usage.total_cost_usd), [data.by_provider])
-
-  const maxProviderTokens = Math.max(...providerRows.map(row => newTokens(row.usage)), 0)
+  const projectByID = useMemo(() => new Map(projectItems.map(item => [item.id, item])), [projectItems])
 
   const rowsByGroup = useMemo(() => {
     const result: Record<Group, Row[]> = {
-      user: [],
       project: [],
-      workflow: [],
-      model: [],
-      account: [],
-      bot: [],
-      mcp: [],
-      other: [],
+      team: [],
+      person: [],
     }
-    for (const user of (data.by_user || []).filter(value => value.total_cost_usd > 0 || value.call_count > 0 || newTokens(value) > 0)) {
-      const badge = user.kind === 'team' ? 'Team' : user.kind === 'bot' ? 'Bot' : undefined
-      const displayTitle = user.kind === 'team' && user.name.startsWith('Team · ') ? user.name.slice('Team · '.length) : user.name
-      result.user.push({
-        key: `user:${user.id}`,
-        title: displayTitle,
-        badge,
+
+    const activeUsers = (data.by_user || []).filter(
+      value => value.total_cost_usd > 0 || value.call_count > 0 || newTokens(value) > 0,
+    )
+    const userByID = new Map<string, CostOverviewUser>()
+
+    for (const user of activeUsers) {
+      if (user.kind === 'bot') continue
+      if (user.kind === 'team') {
+        const displayTitle = user.name.startsWith('Team · ') ? user.name.slice('Team · '.length) : user.name
+        result.team.push({
+          key: `team-legacy:${user.id}`,
+          title: displayTitle,
+          subtitle: `${formatTokens(newTokens(user))} new · ${formatTokens(user.cache_read_tokens ?? 0)} cached`,
+          usage: user,
+          team: {
+            id: user.id,
+            name: displayTitle,
+            members: [],
+            usage: user,
+            byModel: user.by_model || {},
+            byScope: user.by_scope || {},
+          },
+        })
+        continue
+      }
+      userByID.set(user.id, user)
+      result.person.push({
+        key: `person:${user.id}`,
+        title: user.name,
         subtitle: `${formatTokens(newTokens(user))} new · ${formatTokens(user.cache_read_tokens ?? 0)} cached`,
         usage: user,
         user,
       })
     }
-    for (const item of workItems) {
-      result[itemGroup(item)].push({
-        key: `work:${item.id}`,
+
+    // Aggregate Organization Teams spend from their active members
+    const existingTeamNames = new Set(result.team.map(row => row.title.toLowerCase()))
+    for (const team of teams) {
+      if (existingTeamNames.has(team.name.toLowerCase())) continue
+      const sum = emptyAggregate()
+      const byModel: Record<string, CostAggregate> = {}
+      const byScope: Record<string, CostAggregate> = {}
+      const members: TeamSummary['members'] = []
+      const seenMembers = new Set<string>()
+
+      for (const member of team.people || []) {
+        if (!member.user_id || seenMembers.has(member.user_id)) continue
+        seenMembers.add(member.user_id)
+        const usage = userByID.get(member.user_id)
+        if (!usage) continue
+        addAggregate(sum, usage)
+        for (const [modelId, modelUsage] of Object.entries(usage.by_model || {})) {
+          if (!byModel[modelId]) byModel[modelId] = emptyAggregate()
+          addAggregate(byModel[modelId], modelUsage)
+        }
+        for (const [scopeKey, scopeUsage] of Object.entries(usage.by_scope || {})) {
+          if (!byScope[scopeKey]) byScope[scopeKey] = emptyAggregate()
+          addAggregate(byScope[scopeKey], scopeUsage)
+        }
+        members.push({ id: member.user_id, name: member.name || usage.name, usage })
+      }
+
+      if (sum.call_count <= 0 && sum.total_cost_usd <= 0 && newTokens(sum) <= 0) continue
+      members.sort((a, b) => newTokens(b.usage) - newTokens(a.usage) || b.usage.total_cost_usd - a.usage.total_cost_usd)
+
+      result.team.push({
+        key: `team:${team.id}`,
+        title: team.name,
+        badge: `${members.length} ${members.length === 1 ? 'person' : 'people'}`,
+        subtitle: `${formatTokens(newTokens(sum))} new · ${formatTokens(sum.cache_read_tokens ?? 0)} cached`,
+        usage: sum,
+        team: {
+          id: team.id,
+          name: team.name,
+          members,
+          usage: sum,
+          byModel,
+          byScope,
+        },
+      })
+    }
+
+    for (const item of projectItems) {
+      result.project.push({
+        key: `project:${item.id}`,
         title: itemLabel(item),
         subtitle: `${formatTokens(newTokens(item))} new · ${formatTokens(item.cache_read_tokens ?? 0)} cached`,
         ownerEmail: item.owner_email,
@@ -276,119 +367,57 @@ export default function CostExplorer({ data, days, itemLabel }: {
         item,
       })
     }
-    for (const [modelId, modelUsage] of Object.entries(data.by_model || {})) {
-      if (!modelUsage || (modelUsage.total_cost_usd <= 0 && modelUsage.call_count <= 0 && newTokens(modelUsage) <= 0)) continue
-      const provider = modelUsage.provider || ''
-      const agentLabel = costAgentLabel(provider, modelId)
-      result.model.push({
-        key: `model:${modelId}`,
-        title: modelId,
-        badge: agentLabel || undefined,
-        subtitle: `${modelUsage.call_count.toLocaleString()} calls · ${formatTokens(modelUsage.cache_read_tokens ?? 0)} cached`,
-        usage: modelUsage,
-        model: { modelId, provider, agentLabel, usage: modelUsage },
-      })
-    }
-    for (const bot of (data.by_bot || []).filter(value => value.total_cost_usd > 0 || value.call_count > 0 || newTokens(value) > 0)) {
-      result.bot.push({
-        key: `bot:${bot.id}`,
-        title: bot.name,
-        subtitle: `${formatTokens(newTokens(bot))} new · ${formatTokens(bot.cache_read_tokens ?? 0)} cached`,
-        usage: bot,
-        bot,
-      })
-    }
-    for (const mcp of [...(data.by_mcp || [])].filter(value => value.calls > 0).sort((a, b) => b.calls - a.calls)) {
-      result.mcp.push({
-        key: `mcp:${mcp.server}`,
-        title: mcp.server,
-        subtitle: `${mcp.calls.toLocaleString()} tool calls`,
-        mcp,
-      })
-    }
-    for (const kind of ['user', 'project', 'workflow', 'model', 'bot', 'other'] as const) {
+
+    for (const kind of ['project', 'team', 'person'] as const) {
       result[kind] = sortUsageRows(result[kind], sortBy)
     }
     return result
-  }, [data, itemLabel, workItems, sortBy])
-
-  const accountCount = useMemo(
-    () => (data.by_account || []).reduce((sum, provider) => sum + (provider.accounts?.length ?? 0), 0),
-    [data.by_account],
-  )
-
-  const visibleTabs = TABS.filter(tab => {
-    if (tab.value === 'other') return rowsByGroup.other.length > 0
-    if (tab.value === 'account') return accountCount > 0
-    return true
-  })
-
-  const tabCount = (value: Group) => (value === 'account' ? accountCount : rowsByGroup[value].length)
+  }, [data.by_user, teams, projectItems, itemLabel, sortBy])
 
   const rows = rowsByGroup[group].filter(row =>
     `${row.title} ${row.badge ?? ''} ${row.ownerEmail ?? ''} ${row.subtitle}`.toLowerCase().includes(search.toLowerCase()),
   )
   const selected = rows.find(row => row.key === selectedKey) || rows[0]
 
-  const openWork = (id: string) => {
-    const item = workByID.get(id)
-    if (!item) return
-    setGroup(itemGroup(item))
-    setSelectedKey(`work:${id}`)
+  const openProject = (id: string) => {
+    if (!projectByID.has(id)) return
+    setGroup('project')
+    setSelectedKey(`project:${id}`)
     setSearch('')
   }
 
-  const openUser = (id: string) => {
-    setGroup('user')
-    setSelectedKey(`user:${id}`)
+  const openPerson = (id: string) => {
+    setGroup('person')
+    setSelectedKey(`person:${id}`)
     setSearch('')
   }
 
   const conversations = (data.by_conversation || []).filter(row => {
     if (selected?.user) return row.user_id === selected.user.id
-    const work = selected?.item?.id || selected?.bot?.workflow
+    if (selected?.team) {
+      const ids = new Set(selected.team.members.map(m => m.id))
+      return Boolean(row.user_id && ids.has(row.user_id))
+    }
+    const work = selected?.item?.id
     if (!work) return false
-    if (selected?.bot && (row.user_id !== selected.bot.user_id || row.source_platform !== selected.bot.platform)) return false
-    if (work === 'other') return !data.items.some(item => item.id !== 'other' && (row.workflow_id === item.id || row.workflow_id.startsWith(item.id + '/')))
     return row.workflow_id === work || row.workflow_id.startsWith(work + '/')
   })
 
   const usage = selected?.usage
-  const scopeRows = selected?.item || selected?.user
-    ? Object.entries(selected.item?.by_scope || selected.user?.by_scope || {})
-      .filter(([, value]) => value.call_count > 0 || value.total_cost_usd > 0)
-      .map(([key, value]) => ({ key, label: scopeNames[key] || key, usage: value }))
-      .sort((a, b) => newTokens(b.usage) - newTokens(a.usage) || b.usage.total_cost_usd - a.usage.total_cost_usd)
-    : []
+  const rawScopeMap = selected?.item?.by_scope || selected?.user?.by_scope || selected?.team?.byScope || {}
+  const scopeRows = Object.entries(rawScopeMap)
+    .filter(([, value]) => value.call_count > 0 || value.total_cost_usd > 0)
+    .map(([key, value]) => ({ key, label: scopeNames[key] || key, usage: value }))
+    .sort((a, b) => newTokens(b.usage) - newTokens(a.usage) || b.usage.total_cost_usd - a.usage.total_cost_usd)
 
-  const modelRows = selected?.item || selected?.user
-    ? Object.entries(selected.item?.by_model || selected.user?.by_model || {})
-      .filter(([, value]) => value.call_count > 0 || value.total_cost_usd > 0)
-      .map(([key, value]) => {
-        const agent = costAgentLabel(value.provider || '', key)
-        return { key, label: `${agent} · ${key}${agent === 'Cursor' ? ' · estimated' : ''}`, usage: value }
-      })
-      .sort((a, b) => newTokens(b.usage) - newTokens(a.usage) || b.usage.total_cost_usd - a.usage.total_cost_usd)
-    : []
-
-  // For the Models tab: find which users and projects used the selected model.
-  const modelUsers = useMemo(() => {
-    if (!selected?.model) return []
-    const id = selected.model.modelId
-    return (data.by_user || [])
-      .filter(user => user.by_model?.[id])
-      .map(user => ({ id: user.id, name: user.name, usage: user.by_model![id] }))
-      .sort((a, b) => newTokens(b.usage) - newTokens(a.usage))
-  }, [selected, data.by_user])
-
-  const modelWorks = useMemo(() => {
-    if (!selected?.model) return []
-    const id = selected.model.modelId
-    return workItems
-      .filter(item => item.by_model?.[id])
-      .map(item => ({ id: item.id, name: itemLabel(item), kind: item.kind, usage: item.by_model![id] }))
-      .sort((a, b) => newTokens(b.usage) - newTokens(a.usage))
-  }, [selected, workItems, itemLabel])
+  const rawModelMap = selected?.item?.by_model || selected?.user?.by_model || selected?.team?.byModel || {}
+  const modelRows = Object.entries(rawModelMap)
+    .filter(([, value]) => value.call_count > 0 || value.total_cost_usd > 0)
+    .map(([key, value]) => {
+      const agent = costAgentLabel(value.provider || '', key)
+      return { key, label: `${agent} · ${key}${agent === 'Cursor' ? ' · estimated' : ''}`, usage: value }
+    })
+    .sort((a, b) => newTokens(b.usage) - newTokens(a.usage) || b.usage.total_cost_usd - a.usage.total_cost_usd)
 
   const activeTabLabel = TABS.find(tab => tab.value === group)?.label.toLowerCase() ?? 'items'
 
@@ -396,7 +425,7 @@ export default function CostExplorer({ data, days, itemLabel }: {
     <section className="mt-5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div role="group" aria-label="Cost view" className="flex max-w-full gap-1 overflow-x-auto">
-          {visibleTabs.map(tab => (
+          {TABS.map(tab => (
             <button
               key={tab.value}
               type="button"
@@ -408,377 +437,228 @@ export default function CostExplorer({ data, days, itemLabel }: {
                   : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
               }`}
             >
-              {tab.label} <span className="ml-1 text-xs opacity-70">{tabCount(tab.value)}</span>
+              {tab.label} <span className="ml-1 text-xs opacity-70">{rowsByGroup[tab.value].length}</span>
             </button>
           ))}
         </div>
 
-        {group !== 'account' && group !== 'mcp' && (
-          <div role="group" aria-label="Sort by" className="inline-flex items-center rounded-lg border border-border p-0.5 text-xs">
-            {([
-              { value: 'tokens', label: 'Tokens' },
-              { value: 'cost', label: 'Cost' },
-              { value: 'calls', label: 'Calls' },
-            ] as const).map(option => (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => setSortBy(option.value)}
-                aria-pressed={sortBy === option.value}
-                className={`rounded-md px-2 py-1 font-medium transition-colors ${
-                  sortBy === option.value
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {option.label}
-              </button>
-            ))}
+        <div role="group" aria-label="Sort by" className="inline-flex items-center rounded-lg border border-border p-0.5 text-xs">
+          {([
+            { value: 'tokens', label: 'Tokens' },
+            { value: 'cost', label: 'Cost' },
+            { value: 'calls', label: 'Calls' },
+          ] as const).map(option => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setSortBy(option.value)}
+              aria-pressed={sortBy === option.value}
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                sortBy === option.value
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(16rem,0.82fr)_minmax(0,1.45fr)]">
+        <div className="min-w-0">
+          <input
+            type="search"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            aria-label={`Find ${activeTabLabel}`}
+            placeholder={`Find ${activeTabLabel}…`}
+            className="mb-2 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground outline-none focus:border-violet-400"
+          />
+          {rows.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border px-3 py-8 text-center text-sm text-muted-foreground">
+              {search ? 'No matching entries.' : `No ${activeTabLabel} recorded in the last ${days} days.`}
+            </p>
+          ) : (
+            <div className="max-h-[44rem] space-y-1 overflow-y-auto rounded-xl border border-border bg-card p-1.5">
+              {rows.map(row => {
+                const hasUnpriced = (row.usage.unpriced_call_count ?? 0) > 0
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    onClick={() => setSelectedKey(row.key)}
+                    aria-pressed={selected?.key === row.key}
+                    className={`flex w-full items-start justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
+                      selected?.key === row.key
+                        ? 'bg-violet-50 ring-1 ring-violet-200 dark:bg-violet-500/15 dark:ring-violet-500/30'
+                        : 'hover:bg-muted/50'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium text-foreground" title={row.title}>{row.title}</span>
+                        {row.badge && (
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {row.badge}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">{row.subtitle}</span>
+                      {row.ownerEmail && <span className="block truncate text-[11px] text-muted-foreground">Owner: {row.ownerEmail}</span>}
+                    </span>
+                    <span className="shrink-0 text-right tabular-nums">
+                      <span className="block text-sm font-semibold text-foreground">
+                        {sortBy === 'cost'
+                          ? compactCostLabel(row.usage)
+                          : sortBy === 'calls'
+                            ? `${row.usage.call_count.toLocaleString()} calls`
+                            : formatTokens(newTokens(row.usage))}
+                      </span>
+                      <span className="inline-flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
+                        {sortBy === 'cost' ? formatTokens(newTokens(row.usage)) : compactCostLabel(row.usage)}
+                        {hasUnpriced && (
+                          <span
+                            className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500"
+                            title={`${row.usage.unpriced_call_count!.toLocaleString()} calls without a price`}
+                          />
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {selected && usage && (
+          <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="break-words text-lg font-semibold text-foreground">{selected.title}</h3>
+                  {selected.badge && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                      {selected.badge}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Last {days} days · {usage.call_count.toLocaleString()} {usage.call_count === 1 ? 'call' : 'calls'}
+                  {selected.ownerEmail ? ` · Owner: ${selected.ownerEmail}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Metric
+                label="New tokens"
+                value={formatTokens(newTokens(usage))}
+                sub={`${formatTokens(usage.completion_tokens ?? 0)} out`}
+              />
+              <Metric
+                label="Cache reuse"
+                value={cacheHitPercent(usage) !== null ? `${cacheHitPercent(usage)!.toFixed(1)}%` : '—'}
+                sub={`${formatTokens(usage.cache_read_tokens ?? 0)} read`}
+              />
+              <Metric
+                label="API billed"
+                value={currency(billedPerUseUSD(usage))}
+                sub={billedPerUseUSD(usage) > 0 ? 'Pay per use' : 'None'}
+              />
+              <Metric
+                label="Plan equivalent"
+                value={planEquivalentUSD(usage) > 0 ? `~${currency(planEquivalentUSD(usage))}` : '$0.00'}
+                sub={planEquivalentUSD(usage) > 0 ? 'Not billed' : 'None'}
+              />
+            </div>
+
+            <TokenCompositionStrip usage={usage} />
+
+            <CostConversations key={selected.key} rows={conversations} />
+
+            {selected.team && selected.team.members.length > 0 && (
+              <section className="mt-5">
+                <h4 className="mb-2 text-sm font-semibold text-foreground">People in this team</h4>
+                <div className="space-y-1">
+                  {selected.team.members.map(member => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => openPerson(member.id)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
+                    >
+                      <span className="min-w-0 truncate text-foreground">
+                        {member.name} <span className="text-xs text-muted-foreground">· {formatTokens(newTokens(member.usage))} new</span>
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{compactCostLabel(member.usage)}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {selected.user && (selected.user.by_work?.length ?? 0) > 0 && (
+              <section className="mt-5">
+                <h4 className="mb-2 text-sm font-semibold text-foreground">Projects</h4>
+                <div className="space-y-1">
+                  {selected.user.by_work
+                    ?.filter(work => work.kind === 'crew' || work.kind === 'product' || projectByID.has(work.id))
+                    .map(work => (
+                      <button
+                        key={work.id}
+                        type="button"
+                        onClick={() => openProject(work.id)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
+                      >
+                        <span className="min-w-0 truncate text-foreground">
+                          {projectByID.get(work.id) ? itemLabel(projectByID.get(work.id)!) : work.name}
+                        </span>
+                        <span className="shrink-0 text-right text-xs tabular-nums">
+                          <span className="font-medium text-foreground">{formatTokens(newTokens(work))} new</span>
+                          <span className="ml-2 text-muted-foreground">{compactCostLabel(work)}</span>
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </section>
+            )}
+
+            {selected.item && (selected.item.by_user?.length ?? 0) > 0 && (
+              <section className="mt-5">
+                <h4 className="mb-2 text-sm font-semibold text-foreground">People in this project</h4>
+                <div className="space-y-1">
+                  {selected.item.by_user?.map(actor => (
+                    <button
+                      key={actor.id}
+                      type="button"
+                      onClick={() => openPerson(actor.id)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
+                    >
+                      <span className="min-w-0 truncate text-foreground">
+                        {actor.name} <span className="text-xs text-muted-foreground">· {formatTokens(newTokens(actor))} new</span>
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{compactCostLabel(actor)}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <Breakdown title="Models" rows={modelRows} />
+            <Breakdown title="Activity" rows={scopeRows} />
+
+            {selected.item?.by_source && (
+              <div className="mt-5">
+                <CostsScheduleSection scopedCosts={{ by_source: selected.item.by_source }} />
+              </div>
+            )}
+
+            <PricingDetail usage={usage} />
           </div>
         )}
       </div>
-
-      {group === 'account' ? (
-        <div className="mt-4 rounded-xl border border-border bg-card p-4">
-          <p className="mb-3 text-xs text-muted-foreground">
-            LLM usage grouped by provider account. Shared accounts you do not own show only your usage. Expand an account to see where it was used and by whom.
-          </p>
-          <AccountCostList providers={data.by_account ?? []} />
-        </div>
-      ) : (
-        <>
-          {group === 'model' && providerRows.length > 0 && (
-            <div className="mt-4 rounded-xl border border-border bg-card p-4">
-              <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">By provider</h4>
-              <div className="space-y-2">
-                {providerRows.map(row => (
-                  <div key={row.provider} className="grid grid-cols-[8.5rem_minmax(0,1fr)_9.5rem] items-center gap-3 text-xs">
-                    <span className="truncate font-medium text-foreground">{row.label}</span>
-                    <div className="h-2 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-violet-500/85"
-                        style={{ width: `${maxProviderTokens > 0 ? Math.max(2, (newTokens(row.usage) / maxProviderTokens) * 100) : 0}%` }}
-                      />
-                    </div>
-                    <span className="text-right tabular-nums text-muted-foreground">
-                      <strong className="font-medium text-foreground">{formatTokens(newTokens(row.usage))}</strong> · {compactCostLabel(row.usage)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(16rem,0.82fr)_minmax(0,1.45fr)]">
-            <div className="min-w-0">
-              <input
-                type="search"
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-                aria-label={`Find ${activeTabLabel}`}
-                placeholder={`Find ${activeTabLabel}…`}
-                className="mb-2 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground outline-none focus:border-violet-400"
-              />
-              {rows.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border px-3 py-8 text-center text-sm text-muted-foreground">
-                  {search ? 'No matching entries.' : `No ${activeTabLabel} recorded in the last ${days} days.`}
-                </p>
-              ) : (
-                <div className="max-h-[44rem] space-y-1 overflow-y-auto rounded-xl border border-border bg-card p-1.5">
-                  {rows.map(row => {
-                    const hasUnpriced = (row.usage?.unpriced_call_count ?? 0) > 0
-                    return (
-                      <button
-                        key={row.key}
-                        type="button"
-                        onClick={() => setSelectedKey(row.key)}
-                        aria-pressed={selected?.key === row.key}
-                        className={`flex w-full items-start justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
-                          selected?.key === row.key
-                            ? 'bg-violet-50 ring-1 ring-violet-200 dark:bg-violet-500/15 dark:ring-violet-500/30'
-                            : 'hover:bg-muted/50'
-                        }`}
-                      >
-                        <span className="min-w-0">
-                          <span className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-medium text-foreground" title={row.title}>{row.title}</span>
-                            {row.badge && (
-                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {row.badge}
-                              </span>
-                            )}
-                          </span>
-                          <span className="mt-0.5 block text-xs text-muted-foreground">{row.subtitle}</span>
-                          {row.ownerEmail && <span className="block truncate text-[11px] text-muted-foreground">Owner: {row.ownerEmail}</span>}
-                        </span>
-                        <span className="shrink-0 text-right tabular-nums">
-                          {row.mcp ? (
-                            <>
-                              <span className="block text-sm font-semibold text-foreground">{row.mcp.calls.toLocaleString()}</span>
-                              <span className="block text-[11px] text-muted-foreground">
-                                {row.mcp.recorded_cost_usd > 0 ? currency(row.mcp.recorded_cost_usd) : 'No charge'}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <span className="block text-sm font-semibold text-foreground">
-                                {sortBy === 'cost'
-                                  ? compactCostLabel(row.usage!)
-                                  : sortBy === 'calls'
-                                    ? `${row.usage!.call_count.toLocaleString()} calls`
-                                    : formatTokens(newTokens(row.usage!))}
-                              </span>
-                              <span className="inline-flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
-                                {sortBy === 'cost' ? formatTokens(newTokens(row.usage!)) : compactCostLabel(row.usage!)}
-                                {hasUnpriced && (
-                                  <span
-                                    className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500"
-                                    title={`${row.usage!.unpriced_call_count!.toLocaleString()} calls without a price`}
-                                  />
-                                )}
-                              </span>
-                            </>
-                          )}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {selected && (
-              <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
-                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="break-words text-lg font-semibold text-foreground">{selected.title}</h3>
-                      {selected.badge && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-                          {selected.badge}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Last {days} days
-                      {usage ? ` · ${usage.call_count.toLocaleString()} ${usage.call_count === 1 ? 'call' : 'calls'}` : ''}
-                      {selected.ownerEmail ? ` · Owner: ${selected.ownerEmail}` : ''}
-                    </p>
-                  </div>
-                </div>
-
-                {usage ? (
-                  <>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <Metric
-                        label="New tokens"
-                        value={formatTokens(newTokens(usage))}
-                        sub={`${formatTokens(usage.completion_tokens ?? 0)} out`}
-                      />
-                      <Metric
-                        label="Cache reuse"
-                        value={cacheHitPercent(usage) !== null ? `${cacheHitPercent(usage)!.toFixed(1)}%` : '—'}
-                        sub={`${formatTokens(usage.cache_read_tokens ?? 0)} read`}
-                      />
-                      <Metric
-                        label="API billed"
-                        value={currency(billedPerUseUSD(usage))}
-                        sub={billedPerUseUSD(usage) > 0 ? 'Pay per use' : 'None'}
-                      />
-                      <Metric
-                        label="Plan equivalent"
-                        value={planEquivalentUSD(usage) > 0 ? `~${currency(planEquivalentUSD(usage))}` : '$0.00'}
-                        sub={planEquivalentUSD(usage) > 0 ? 'Not billed' : 'None'}
-                      />
-                    </div>
-
-                    <TokenCompositionStrip usage={usage} />
-
-                    <CostConversations key={selected.key} rows={conversations} />
-
-                    {selected.model && (
-                      <>
-                        {modelUsers.length > 0 && (
-                          <section className="mt-5">
-                            <h4 className="mb-2 text-sm font-semibold text-foreground">Users on this model</h4>
-                            <div className="space-y-1">
-                              {modelUsers.map(actor => (
-                                <button
-                                  key={actor.id}
-                                  type="button"
-                                  onClick={() => openUser(actor.id)}
-                                  className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
-                                >
-                                  <span className="min-w-0 truncate text-foreground">
-                                    {actor.name} <span className="text-xs text-muted-foreground">· {actor.usage.call_count.toLocaleString()} calls</span>
-                                  </span>
-                                  <span className="shrink-0 text-right text-xs tabular-nums">
-                                    <span className="font-medium text-foreground">{formatTokens(newTokens(actor.usage))} new</span>
-                                    <span className="ml-2 text-muted-foreground">{compactCostLabel(actor.usage)}</span>
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </section>
-                        )}
-                        {modelWorks.length > 0 && (
-                          <section className="mt-5">
-                            <h4 className="mb-2 text-sm font-semibold text-foreground">Projects & workflows using this model</h4>
-                            <div className="space-y-1">
-                              {modelWorks.map(work => (
-                                <button
-                                  key={work.id}
-                                  type="button"
-                                  onClick={() => openWork(work.id)}
-                                  className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
-                                >
-                                  <span className="min-w-0 truncate text-foreground">
-                                    {work.name} <span className="text-xs text-muted-foreground">· {work.kind === 'crew' ? 'project' : work.kind}</span>
-                                  </span>
-                                  <span className="shrink-0 text-right text-xs tabular-nums">
-                                    <span className="font-medium text-foreground">{formatTokens(newTokens(work.usage))} new</span>
-                                    <span className="ml-2 text-muted-foreground">{compactCostLabel(work.usage)}</span>
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </section>
-                        )}
-                      </>
-                    )}
-
-                    <Breakdown title="Models" rows={modelRows} />
-                    <Breakdown title="Activity" rows={scopeRows} />
-
-                    {selected.item?.by_source && (
-                      <div className="mt-5">
-                        <CostsScheduleSection scopedCosts={{ by_source: selected.item.by_source }} />
-                      </div>
-                    )}
-
-                    {selected.user && (selected.user.by_work?.length ?? 0) > 0 && (
-                      <section className="mt-5">
-                        <h4 className="mb-2 text-sm font-semibold text-foreground">Where this user worked</h4>
-                        <div className="space-y-1">
-                          {selected.user.by_work?.map(work => (
-                            <button
-                              key={work.id}
-                              type="button"
-                              onClick={() => openWork(work.id)}
-                              className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
-                            >
-                              <span className="min-w-0 truncate text-foreground">
-                                {workByID.get(work.id) ? itemLabel(workByID.get(work.id)!) : work.name}
-                                <span className="text-xs text-muted-foreground"> · {work.kind === 'crew' ? 'project' : work.kind}</span>
-                              </span>
-                              <span className="shrink-0 text-right text-xs tabular-nums">
-                                <span className="font-medium text-foreground">{formatTokens(newTokens(work))} new</span>
-                                <span className="ml-2 text-muted-foreground">{compactCostLabel(work)}</span>
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-
-                    {selected.item && (selected.item.by_user?.length ?? 0) > 0 && (
-                      <section className="mt-5">
-                        <h4 className="mb-2 text-sm font-semibold text-foreground">
-                          Users in this {selected.item.kind === 'workflow' ? 'workflow' : 'project'}
-                        </h4>
-                        <div className="space-y-1">
-                          {selected.item.by_user?.map(actor => (
-                            <button
-                              key={actor.id}
-                              type="button"
-                              onClick={() => openUser(actor.id)}
-                              className="flex w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:border-violet-300 dark:hover:border-violet-500/40"
-                            >
-                              <span className="min-w-0 truncate text-foreground">
-                                {actor.name} <span className="text-xs text-muted-foreground">· {formatTokens(newTokens(actor))} new</span>
-                              </span>
-                              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{compactCostLabel(actor)}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-
-                    {selected.item && (selected.item.by_bot?.length ?? 0) > 0 && (
-                      <Breakdown
-                        title="Bot activity"
-                        rows={(selected.item.by_bot || []).map(bot => ({ key: bot.id, label: bot.name, usage: bot }))}
-                      />
-                    )}
-                    {selected.item && (selected.item.by_mcp?.length ?? 0) > 0 && (
-                      <section className="mt-5">
-                        <h4 className="mb-2 text-sm font-semibold text-foreground">MCP calls</h4>
-                        <div className="space-y-1 text-sm text-muted-foreground">
-                          {selected.item.by_mcp?.map(mcp => (
-                            <div key={mcp.server} className="flex justify-between gap-3">
-                              <span>{mcp.server} · {mcp.calls.toLocaleString()} calls</span>
-                              <span className="tabular-nums text-foreground">
-                                {mcp.recorded_cost_usd > 0 ? currency(mcp.recorded_cost_usd) : 'None recorded'}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-                    {selected.bot && <p className="mt-4 text-xs text-muted-foreground">External channel delivery fees are not included.</p>}
-                    {selected.bot && (
-                      <button
-                        type="button"
-                        onClick={() => openWork(selected.bot!.workflow)}
-                        className="mt-3 text-sm font-medium text-violet-700 hover:underline dark:text-violet-300"
-                      >
-                        View related project or workflow →
-                      </button>
-                    )}
-
-                    <PricingDetail usage={usage} />
-                  </>
-                ) : selected.mcp && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      <Metric label="MCP calls" value={selected.mcp.calls.toLocaleString()} />
-                      <Metric label="Unpriced calls" value={selected.mcp.unpriced_calls.toLocaleString()} />
-                      <Metric
-                        label="Known service charge"
-                        value={selected.mcp.recorded_cost_usd > 0 ? currency(selected.mcp.recorded_cost_usd) : 'None recorded'}
-                      />
-                    </div>
-                    {(selected.mcp.by_user?.length ?? 0) > 0 && (
-                      <section className="mt-5">
-                        <h4 className="mb-2 text-sm font-semibold text-foreground">Users who accessed this MCP</h4>
-                        <div className="divide-y divide-border rounded-lg border border-border">
-                          {selected.mcp.by_user?.map(actor => (
-                            <div key={actor.id} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">
-                              <div className="min-w-0 break-words text-foreground">
-                                <div>{actor.name}</div>
-                                {actor.email && actor.email !== actor.name && (
-                                  <div className="break-all text-xs text-muted-foreground">{actor.email}</div>
-                                )}
-                                <div className="text-xs text-muted-foreground">{actor.calls.toLocaleString()} tool calls</div>
-                              </div>
-                              <span className="shrink-0 tabular-nums text-foreground">
-                                {actor.recorded_cost_usd > 0 ? currency(actor.recorded_cost_usd) : 'None recorded'}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-                    <p className="mt-4 text-xs text-muted-foreground">
-                      Model tokens used to process tool results remain in LLM usage totals.
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        </>
-      )}
     </section>
   )
 }
