@@ -6282,7 +6282,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				// prompt file: native resume is preferred, and an unavailable native
 				// resume falls back to the bounded in-memory tail below.
 				chatQuery = cleanChatHistoryQuery(chatQuery)
-				logfWithContext(queryLogCtx, "[CHAT_HISTORY] Native resume unavailable; refusing unbounded conversation-file prompt fallback")
+				providerName := strings.ToLower(strings.TrimSpace(finalProvider))
+				resumeReason := nativeResumeUnavailableReason(&req, finalProvider, finalModelID, productDefinitionRefreshed)
+				logOnChangeEvery("chat_history_resume_unavailable|"+sessionID+"|"+providerName+"|"+resumeReason, logOnChangeSteady,
+					"[CHAT_HISTORY] event=native_resume_unavailable session=%s provider=%s reason=%s action=archive_fallback",
+					sessionID, providerName, resumeReason)
 			}
 
 			if isCodingAgentProvider(finalProvider, finalModelID) {
@@ -6342,7 +6346,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 						continuityFor(), handoffBudget,
 					)
 					historyToReplay = nil
-					logfWithContext(queryLogCtx, "[CONVERSATION] Native coding-agent continuation unavailable; sending visible archive-read instruction with the current user message for conversation archive %s (in-memory history: %d messages)", codingFallbackConversationPath, len(historyForAgent))
+					providerName := strings.ToLower(strings.TrimSpace(finalProvider))
+					contReason := nativeResumeUnavailableReason(&req, finalProvider, finalModelID, productDefinitionRefreshed)
+					logOnChangeEvery("conversation_continuation_unavailable|"+sessionID+"|"+providerName+"|"+contReason, logOnChangeSteady,
+						"[CONVERSATION] event=continuation_unavailable session=%s provider=%s reason=%s action=archive_read_instruction in_memory_messages=%d",
+						sessionID, providerName, contReason, len(historyForAgent))
 				} else {
 					// A missing archive is an exceptional durability failure. Preserve
 					// enough immediate context to answer rather than starting blind.
@@ -6957,4 +6965,24 @@ func serverReleaseInfoFromExe(exePath string) (string, string) {
 		return filepath.Base(releaseDir), rev
 	}
 	return "", ""
+}
+
+// nativeResumeUnavailableReason returns a stable, safe reason= explaining why
+// native coding-agent continuation was not available on this turn (#8736).
+func nativeResumeUnavailableReason(req *QueryRequest, finalProvider, finalModelID string, productDefinitionRefreshed bool) string {
+	if !isCodingAgentProvider(finalProvider, finalModelID) {
+		return "not_coding_provider"
+	}
+	if req != nil {
+		if strings.TrimSpace(req.providerSwitchedFrom) != "" || (req.resolvedResumeTarget != nil && req.resolvedResumeTarget.crossesProvider(finalProvider)) {
+			return "provider_changed"
+		}
+	}
+	if productDefinitionRefreshed {
+		return "definition_changed"
+	}
+	if req == nil || req.resolvedResumeTarget == nil || req.resolvedResumeTarget.Runtime == nil {
+		return "no_saved_handle"
+	}
+	return "runtime_seed_failed"
 }

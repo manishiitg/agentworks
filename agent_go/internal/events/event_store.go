@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -755,7 +756,8 @@ type EventStore struct {
 	// its in-memory event slice is evicted back to SQLite; 0 disables eviction.
 	idleEvictAfter time.Duration
 	// lastActivity maps sessionID -> int64 UnixNano of the last read/write/subscribe.
-	lastActivity sync.Map
+	lastActivity       sync.Map
+	closedAppendLogged atomic.Bool
 	// turnPhaseEnabled turns on the server's turn-phase announcements (turn_phase.go). Off in a bare store, so code and tests that
 	// count a session's events see only the events they added; the server enables it on its own store.
 	turnPhaseEnabled bool
@@ -1214,7 +1216,14 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 		}
 		if err != nil {
 			unlockSession()
-			log.Printf("[EVENT_STORE] durable append failed; event not published session=%s type=%s id=%s: %v", sessionID, event.Type, event.ID, err)
+			reason := eventStoreAppendFailureReason(err)
+			if reason == "journal_closed" {
+				if es.closedAppendLogged.CompareAndSwap(false, true) {
+					log.Printf("[EVENT_STORE] event=durable_append_skipped session=%s type=%s id=%s reason=journal_closed", sessionID, event.Type, event.ID)
+				}
+				return err
+			}
+			log.Printf("[EVENT_STORE] event=durable_append_failed session=%s type=%s id=%s reason=%s err=%q", sessionID, event.Type, event.ID, reason, err.Error())
 			return err
 		}
 		if !inserted {
@@ -2837,4 +2846,26 @@ func (es *EventStore) OpenNativeCommands(sessionID string) []NativeCommand {
 		}
 	}
 	return result
+}
+
+func eventStoreAppendFailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, ErrEventJournalClosed) {
+		return "journal_closed"
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "database is closed") || strings.Contains(lower, "journal is closed"):
+		return "journal_closed"
+	case strings.Contains(lower, "busy") || strings.Contains(lower, "locked"):
+		return "db_busy"
+	case strings.Contains(lower, "no space") || strings.Contains(lower, "disk full") || strings.Contains(lower, "sqlite_full"):
+		return "disk_full"
+	case strings.Contains(lower, "disk i/o") || strings.Contains(lower, "ioerr"):
+		return "io_error"
+	default:
+		return "write_failed"
+	}
 }
