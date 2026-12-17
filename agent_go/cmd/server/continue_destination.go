@@ -199,7 +199,7 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 		rows = append(rows, group...)
 	}
 	if !selecting {
-		supported := claims.AccessToken == nil && supportsContinuedAccess(ctx, user, server, groups[0])
+		supported := claims.AccessToken == nil && claims.Scope == "" && supportsContinuedAccess(ctx, user, server, groups[0])
 		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d access_supported=%t", project, user, len(rows), supported)
 		externalJSON(w, map[string]any{"places": rows, "access_supported": supported})
 		return
@@ -211,7 +211,7 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 		src := continueSource{user, project, in.Key}
 		pick := &continuePick{place: row, ref: "pick:" + uuid.NewString(), app: in.App}
 		if in.Access != nil {
-			if claims.AccessToken == nil && in.App == "" && in.Access.valid(row) {
+			if claims.AccessToken == nil && claims.Scope == "" && in.App == "" && in.Access.valid(row) {
 				pick.access = prepareContinuedAccess(ctx, src, row, server, *in.Access)
 			}
 			if pick.access == nil {
