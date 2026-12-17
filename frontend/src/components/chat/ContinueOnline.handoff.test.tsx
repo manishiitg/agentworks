@@ -107,3 +107,37 @@ it('mirrors only the mounted plan across retries and tab switches without anothe
     await act(async () => root.unmount())
   }
 })
+
+it('shows unresolved setup first and updates the task summary without transferring anything', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  mockTeamRequest.mockReset().mockResolvedValue({
+    status: 'proposed', id: 'proposal', project_name: 'Demo', space: 'team', messages: 4, files: [], setup: [], skipped: [],
+    notices: ['Check GitHub access'],
+    repos: [{ name: 'service', branch: 'main', files: [], changed: 0, unpushed: 0, fetch: 'ok' }],
+    review: [
+      { id: 'one', label: 'Slack', group: 'Apps & MCPs', selected: true, project_wide: true },
+      { id: 'two', label: 'Google Apps', group: 'Apps & MCPs', selected: false, agent_skipped: true },
+      { id: 'job', label: 'Daily', group: 'Schedules', selected: false },
+    ],
+  })
+  try {
+    await act(async () => { root.render(<ContinueOnlinePlanCard project="demo" chatKey="source" tabId="proposal" streaming={false} />) })
+    const summaries = () => [...host.querySelectorAll('summary')].map(node => node.textContent).join(' ')
+    expect(host.textContent!.indexOf('Check GitHub access')).toBeGreaterThanOrEqual(0)
+    expect(host.textContent!.indexOf('Check GitHub access')).toBeLessThan(host.textContent!.indexOf('Chat & files'))
+    expect(summaries()).toContain('service / main')
+    expect(summaries()).toContain('Slack')
+    expect(summaries()).not.toContain('Google Apps')
+    expect(host.textContent).toContain('People working in this project')
+    const boxes = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    expect(boxes[2].checked).toBe(false)
+    await act(async () => { boxes[0].click(); boxes[1].click() })
+    expect(summaries()).toContain('Google Apps')
+    expect(summaries()).not.toContain('Slack')
+    expect(host.textContent).not.toContain('People working in this project')
+    expect(mockTeamRequest).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
