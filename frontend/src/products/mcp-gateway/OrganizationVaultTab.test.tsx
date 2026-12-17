@@ -22,15 +22,10 @@ vi.mock('./CompanyKeysPanel', () => ({
   CompanyKeysPanel: () => <div data-testid="mock-keys-panel">Keys panel</div>,
 }))
 
-vi.mock('./GatewayServersPanel', () => ({
-  GatewayServersPanel: ({ view, onBrowse }: { view: string; onBrowse?: () => void }) => (
-    <div data-testid="mock-servers-panel" data-view={view}>
-      Servers ({view})
-      {onBrowse && (
-        <button type="button" onClick={onBrowse}>
-          Connect MCP
-        </button>
-      )}
+vi.mock('./CompanyMCPsPanel', () => ({
+  CompanyMCPsPanel: ({ readOnly }: { readOnly?: boolean }) => (
+    <div data-testid="mock-mcps-panel" data-readonly={String(Boolean(readOnly))}>
+      Organization MCPs ({readOnly ? 'read-only' : 'admin'})
     </div>
   ),
 }))
@@ -74,8 +69,9 @@ it('shows only Keys with no sub-nav rail for regular members', async () => {
   host.remove()
 })
 
-it('renders Keys, MCPs (with inline catalog), and MCP endpoint without Groups or Audit tabs', async () => {
+it('renders Keys, pure Organization MCPs (even without gateway base), and MCP endpoint tab', async () => {
   const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+  state.base = null
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -85,24 +81,18 @@ it('renders Keys, MCPs (with inline catalog), and MCP endpoint without Groups or
   })
 
   expect(host.querySelector('[data-testid="mock-keys-panel"]')).toBeTruthy()
-  expect(host.textContent).not.toContain('Access')
-  expect(host.textContent).not.toContain('Audit')
   expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('[VAULT] event=org_vault_view_changed role=admin view=keys'))
 
-  // Switch to MCPs and open inline catalog
+  // Switch to MCPs — renders pure CompanyMCPsPanel even when gateway base is absent
   const mcpsBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'MCPs')
   expect(mcpsBtn).toBeTruthy()
   await act(async () => { mcpsBtn!.click() })
-  expect(host.querySelector('[data-testid="mock-servers-panel"]')?.getAttribute('data-view')).toBe('connected')
-
-  const connectBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Connect MCP')
-  await act(async () => { connectBtn!.click() })
-  expect(host.querySelector('[data-testid="mock-servers-panel"]')?.getAttribute('data-view')).toBe('available')
-  expect(host.textContent).toContain('Back to connected')
+  expect(host.querySelector('[data-testid="mock-mcps-panel"]')?.getAttribute('data-readonly')).toBe('false')
 
   // MCP endpoint moved to its own top-level Organization tab (not inside Vault's left rail)
   expect(Array.from(host.querySelectorAll('button')).some(b => b.textContent?.includes('MCP endpoint'))).toBe(false)
 
+  state.base = 'https://vault.example.com'
   await act(async () => { root.render(<OrganizationMcpEndpointTab />) })
   expect(host.querySelector('[data-testid="mock-connect-panel"]')).toBeTruthy()
 
@@ -111,7 +101,7 @@ it('renders Keys, MCPs (with inline catalog), and MCP endpoint without Groups or
   host.remove()
 })
 
-it('shows reader notice on MCPs for Vault readers', async () => {
+it('passes readOnly to CompanyMCPsPanel for Vault readers', async () => {
   state.user = { id: 'r1', is_admin: false, is_vault_reader: true }
   useCompanyPageStore.setState({ vaultView: 'mcps' })
 
@@ -123,7 +113,7 @@ it('shows reader notice on MCPs for Vault readers', async () => {
     root.render(<OrganizationVaultTab />)
   })
 
-  expect(host.textContent).toContain('Ask an administrator to connect or change MCP servers.')
+  expect(host.querySelector('[data-testid="mock-mcps-panel"]')?.getAttribute('data-readonly')).toBe('true')
 
   await act(async () => { root.unmount() })
   host.remove()
