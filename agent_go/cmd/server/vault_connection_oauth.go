@@ -543,6 +543,37 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 	if level := vaultPersonLevel(userID); level == vaultNone || (level == vaultRead && !vaultReadOperations["manage_vault_access"][operation]) {
 		return "", errors.New("Vault management requires an administrator account")
 	}
+	if operation == "list_mcp_access" {
+		view, err := api.companyMCPAccessFor(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		data, _ := json.Marshal(view)
+		return string(data), nil
+	}
+	if operation == "set_mcp_access" {
+		var in struct {
+			ConnectorID  string   `json:"connector_id"`
+			Access       string   `json:"access"`
+			AllowedTeams []string `json:"allowed_teams,omitempty"`
+			AllowedUsers []string `json:"allowed_users,omitempty"`
+			ReadOnly     bool     `json:"read_only,omitempty"`
+		}
+		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.ConnectorID) == "" {
+			return "", errors.New(`specify connector_id (ID or label), access ("organization" or "scoped"), and optional allowed_teams/allowed_users/read_only`)
+		}
+		item, err := api.saveCompanyMCPAccess(ctx, userID, in.ConnectorID, companyMCPAccessUpdateRequest{
+			Access:       in.Access,
+			AllowedTeams: in.AllowedTeams,
+			AllowedUsers: in.AllowedUsers,
+			ReadOnly:     in.ReadOnly,
+		})
+		if err != nil {
+			return "", err
+		}
+		data, _ := json.Marshal(item)
+		return string(data), nil
+	}
 	if operation == "sign_in_apps" {
 		data, _ := json.Marshal(map[string]any{"apps": withSlackAppManifest(api.adminSignInApps(), api.mcpToolOAuthRedirect(ctx, userID)), "redirect_uri": api.mcpToolOAuthRedirect(ctx, userID)})
 		return string(data), nil
