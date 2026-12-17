@@ -9,7 +9,7 @@ import { UpdateAvailableBar } from './components/UpdateAvailableBar'
 import { applyRuntimeBranding } from './runtime-branding'
 import { useCapabilitiesStore } from './stores/useCapabilitiesStore'
 import { clearStaleChunkReloadFlag, reloadOnceForStaleChunk } from './utils/staleChunkReload'
-import { reportScreenError } from './services/clientEvents'
+import { isBrowserExtensionError, reportScreenError } from './services/clientEvents'
 import { lazy, Suspense } from 'react'
 import { CHAT_VISUAL_IMAGE_PATH } from './pages/chatVisualImageLink'
 
@@ -43,15 +43,17 @@ function isBenignRendererError(message: string): boolean {
 // Capture uncaught renderer errors so a blank screen always leaves a trace in
 // the Electron main log (<userData>/logs/main.log) — DevTools is often
 // impossible to open at the moment the window blanks out.
-function reportRendererError(kind: string, detail: unknown, info?: { componentStack?: string | null }) {
+function reportRendererError(kind: string, detail: unknown, info?: { componentStack?: string | null; filename?: string }) {
   try {
     const message = detail instanceof Error ? detail.message : String(detail)
     if (isBenignRendererError(message)) return
+    const stack = detail instanceof Error ? detail.stack : undefined
     const componentStack = info?.componentStack || undefined
+    if (!componentStack && isBrowserExtensionError(stack, info?.filename)) return
     const payload = {
       kind,
       message,
-      stack: detail instanceof Error ? detail.stack : undefined,
+      stack,
       componentStack,
       url: window.location.href,
       time: new Date().toISOString(),
@@ -73,7 +75,7 @@ window.addEventListener('vite:preloadError', (e) => {
   if (reloadOnceForStaleChunk((e as unknown as { payload?: unknown }).payload ?? e)) e.preventDefault()
 })
 window.addEventListener('load', () => clearStaleChunkReloadFlag())
-window.addEventListener('error', (e) => reportRendererError('window.error', e.error ?? e.message))
+window.addEventListener('error', (e) => reportRendererError('window.error', e.error ?? e.message, { filename: e.filename }))
 window.addEventListener('unhandledrejection', (e) => reportRendererError('unhandledrejection', e.reason))
 
 const ChatVisualImage = lazy(() => import('./pages/ChatVisualImage'))
