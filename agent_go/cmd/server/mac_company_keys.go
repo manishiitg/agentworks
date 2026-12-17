@@ -37,8 +37,13 @@ func (api *StreamingAPI) handleVaultMeCompanyKeys(w http.ResponseWriter, r *http
 			}
 		}
 	}
-	log.Printf("[VAULT_ME] user=%s company_keys=%d", person, len(out))
+	logVaultMeCompanyKeys(person, len(out))
 	writeUsersJSON(w, http.StatusOK, map[string]any{"keys": out})
+}
+
+func logVaultMeCompanyKeys(person string, count int) {
+	opaqueUser := logOpaqueUserID(person)
+	logOnChange("vault_me_company_keys|"+opaqueUser, "[VAULT_ME] user=%s company_keys=%d", opaqueUser, count)
 }
 
 type macCompanyKeysCached struct {

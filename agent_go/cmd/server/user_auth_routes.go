@@ -511,7 +511,7 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 	oidcMember := extUser.CreateAccount && emailDomainAllowed(strings.ToLower(strings.TrimSpace(extUser.Email)))
 	if !externalAuthIdentityApproved(extUser.Email) && !publicNetworkExternalSignup(extUser) && !oidcMember {
 		logOIDCSignIn(extUser, "refused", "no_account")
-		log.Printf("[AUTH] OAuth login refused: email is not in the user directory via provider %s", stateEntry.Provider)
+		log.Printf("[AUTH] OAuth login refused provider=%s reason=not_in_directory", stateEntry.Provider)
 		http.Error(w, `{"error": "This account is not approved for this workspace"}`, http.StatusForbidden)
 		return
 	}
@@ -542,13 +542,13 @@ func (api *StreamingAPI) handleAuthCallback(w http.ResponseWriter, r *http.Reque
 	rec := ensureDirectoryUserForExternal(userID, extUser)
 	if rec == nil {
 		logOIDCSignIn(extUser, "refused", "no_account")
-		log.Printf("[AUTH] OAuth login refused: %s has no account; an administrator must add them", extUser.Email)
+		log.Printf("[AUTH] OAuth login refused provider=%s reason=no_account", stateEntry.Provider)
 		http.Error(w, `{"error": "This account has not been added by an administrator"}`, http.StatusForbidden)
 		return
 	}
 	if rec.Disabled {
 		logOIDCSignIn(extUser, "refused", "account_disabled")
-		log.Printf("[AUTH] OAuth login refused for disabled user %s", extUser.Username)
+		log.Printf("[AUTH] OAuth login refused provider=%s user=%s reason=account_disabled", stateEntry.Provider, logOpaqueUserID(rec.ID))
 		http.Error(w, `{"error": "This account is disabled"}`, http.StatusForbidden)
 		return
 	}
