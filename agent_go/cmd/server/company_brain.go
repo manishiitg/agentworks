@@ -69,6 +69,7 @@ type companyBrainRepoUIItem struct {
 	AllowedTeamNames []string               `json:"allowed_team_names,omitempty"`
 	AddedBy          string                 `json:"added_by,omitempty"`
 	AddedAt          string                 `json:"added_at,omitempty"`
+	ForMe            bool                   `json:"for_me,omitempty"`
 	Access           brainrepo.AccessResult `json:"access"`
 }
 
@@ -91,6 +92,14 @@ var companyBrainStore struct {
 	path  string
 	state companyBrainReposState
 }
+
+var companyBrainRemoteCache struct {
+	mu          sync.Mutex
+	lastRefresh time.Time
+	refreshing  bool
+}
+
+const companyBrainRemoteSyncCooldown = 5 * time.Minute
 
 func companyBrainReposPath() string {
 	state, err := workflowCLIStateRoot()
@@ -186,8 +195,15 @@ func mutateCompanyBrainReposState(fn func(st *companyBrainReposState) error) err
 }
 
 // companyBrainReposForPerson returns Organization Brain repos relevant to the given person / team IDs.
-// Exported seam for effectiveBrainRepos() (#8859): GitHub access is checked separately per caller.
+// Exported seam for effectiveBrainRepos() (#8859): always a pure local read (never blocks on HTTP)
+// so prompt/session assembly stays instant and deterministic. On Mac local mode, reads the local
+// cached copy of the connected organization server's repos and triggers a rate-limited background
+// refresh when stale. GitHub access is checked separately per caller.
 func companyBrainReposForPerson(person string, teamIDs []string) []orgBrainRepo {
+	if IsLocalMode() {
+		maybeRefreshCompanyBrainReposCacheAsync(person)
+		return readCompanyBrainReposState().Repos
+	}
 	st := readCompanyBrainReposState()
 	if len(st.Repos) == 0 {
 		return nil
@@ -215,6 +231,72 @@ func companyBrainReposForPerson(person string, teamIDs []string) []orgBrainRepo 
 		}
 	}
 	return out
+}
+
+func saveLocalCompanyBrainReposCache(items []companyBrainRepoUIItem) {
+	repos := make([]orgBrainRepo, 0, len(items))
+	for _, item := range items {
+		// On Mac, cache only repos relevant to the signed-in person (ForMe=true, or legacy
+		// server responses before ForMe was added where audience != "teams").
+		if !item.ForMe && item.Audience == orgBrainAccessTeams {
+			continue
+		}
+		access := orgBrainAccessEveryone
+		if item.Audience == orgBrainAccessTeams {
+			access = orgBrainAccessTeams
+		}
+		repos = append(repos, orgBrainRepo{
+			Repo:         item.Repo,
+			Description:  item.Description,
+			Access:       access,
+			AllowedTeams: append([]string(nil), item.AllowedTeams...),
+			AddedBy:      item.AddedBy,
+			AddedAt:      item.AddedAt,
+		})
+	}
+	_ = mutateCompanyBrainReposState(func(st *companyBrainReposState) error {
+		st.Repos = repos
+		return nil
+	})
+	companyBrainRemoteCache.mu.Lock()
+	companyBrainRemoteCache.lastRefresh = time.Now()
+	companyBrainRemoteCache.mu.Unlock()
+}
+
+func maybeRefreshCompanyBrainReposCacheAsync(person string) {
+	if !IsLocalMode() || strings.TrimSpace(person) == "" {
+		return
+	}
+	companyBrainRemoteCache.mu.Lock()
+	if companyBrainRemoteCache.refreshing || (!companyBrainRemoteCache.lastRefresh.IsZero() && time.Since(companyBrainRemoteCache.lastRefresh) < companyBrainRemoteSyncCooldown) {
+		companyBrainRemoteCache.mu.Unlock()
+		return
+	}
+	companyBrainRemoteCache.refreshing = true
+	companyBrainRemoteCache.mu.Unlock()
+
+	go func() {
+		defer func() {
+			companyBrainRemoteCache.mu.Lock()
+			companyBrainRemoteCache.refreshing = false
+			companyBrainRemoteCache.lastRefresh = time.Now()
+			companyBrainRemoteCache.mu.Unlock()
+		}()
+		conn, ok := companyKeysRemoteServerFor(person, "")
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		status, data, err := companyKeysRemoteDo(ctx, person, conn, http.MethodGet, "/api/company-brain-repos", nil)
+		if err != nil || status != http.StatusOK {
+			return
+		}
+		var view companyBrainReposResponse
+		if json.Unmarshal(data, &view) == nil {
+			saveLocalCompanyBrainReposCache(view.Repos)
+		}
+	}()
 }
 
 // companyBrainReposCountForTeam counts Organization Brain repos inherited by a Company Team.
@@ -316,13 +398,25 @@ func (api *StreamingAPI) companyBrainViewFor(ctx context.Context, claims *UserCl
 		repos = companyBrainReposForPerson(person, nil)
 	}
 	teamNames, availableTeams := companyBrainTeamNameMap()
+	personTeams := personCompanyTeamIDs(person)
 	mgr, _ := brainRepoManager()
 	tok, localBypass := callerGitHubTokenForBrain(ctx, person, "")
 	checker := brainRepoAccessChecker()
 
 	items := make([]companyBrainRepoUIItem, 0, len(repos))
 	for _, r := range repos {
-		items = append(items, buildCompanyBrainRepoUIItem(ctx, r, mgr, checker, person, tok, localBypass, teamNames))
+		ui := buildCompanyBrainRepoUIItem(ctx, r, mgr, checker, person, tok, localBypass, teamNames)
+		if r.Access != orgBrainAccessTeams {
+			ui.ForMe = true
+		} else {
+			for _, tid := range r.AllowedTeams {
+				if personTeams[tid] {
+					ui.ForMe = true
+					break
+				}
+			}
+		}
+		items = append(items, ui)
 	}
 	resp := companyBrainReposResponse{
 		Admin:           isAdmin,
@@ -447,6 +541,19 @@ func (api *StreamingAPI) proxyCompanyBrainToServer(w http.ResponseWriter, r *htt
 	if err != nil {
 		externalError(w, http.StatusBadGateway, "server_unreachable", "Your organization server could not be reached.")
 		return
+	}
+	if status == http.StatusOK {
+		if method == http.MethodGet {
+			var view companyBrainReposResponse
+			if json.Unmarshal(data, &view) == nil {
+				saveLocalCompanyBrainReposCache(view.Repos)
+			}
+		} else {
+			companyBrainRemoteCache.mu.Lock()
+			companyBrainRemoteCache.lastRefresh = time.Time{}
+			companyBrainRemoteCache.mu.Unlock()
+			maybeRefreshCompanyBrainReposCacheAsync(person)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -687,6 +794,7 @@ func (api *StreamingAPI) externalCompanyBrainRemoteCall(w http.ResponseWriter, r
 			externalError(w, http.StatusBadGateway, "invalid_response", "Invalid response from organization server.")
 			return
 		}
+		saveLocalCompanyBrainReposCache(view.Repos)
 		if action == "list_targets" {
 			if !view.Admin {
 				externalError(w, http.StatusForbidden, "forbidden", "Only organization administrators can manage Organization Brain repositories.")
@@ -717,6 +825,10 @@ func (api *StreamingAPI) externalCompanyBrainRemoteCall(w http.ResponseWriter, r
 			externalError(w, status, "brain_operation_failed", remoteCompanyKeyErrorText(data, "Could not save Organization Brain repository."))
 			return
 		}
+		companyBrainRemoteCache.mu.Lock()
+		companyBrainRemoteCache.lastRefresh = time.Time{}
+		companyBrainRemoteCache.mu.Unlock()
+		maybeRefreshCompanyBrainReposCacheAsync(person)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write(data)
@@ -737,6 +849,10 @@ func (api *StreamingAPI) externalCompanyBrainRemoteCall(w http.ResponseWriter, r
 			externalError(w, status, "brain_operation_failed", remoteCompanyKeyErrorText(data, "Could not remove Organization Brain repository."))
 			return
 		}
+		companyBrainRemoteCache.mu.Lock()
+		companyBrainRemoteCache.lastRefresh = time.Time{}
+		companyBrainRemoteCache.mu.Unlock()
+		maybeRefreshCompanyBrainReposCacheAsync(person)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write(data)
