@@ -87,6 +87,8 @@ export function KnowledgebaseSurface({
   const adminPage = useAppStore(state => state.adminPage)
   const globalPage = !!(showProviders || showSchedules || adminPage)
   const views = bootstrap ? BRAIN_PANELS.filter(item => canManage || item.id === 'library') : []
+  const railViews = views.filter(item => ['library', 'access', 'crew', 'backup'].includes(item.id))
+  const showEmbeddedRail = embedded && !!bootstrap && (railViews.length > 1 || Boolean(networkSwitcher))
   const openView = (next: KnowledgebaseView) => {
     if (!views.some(item => item.id === next)) return
     setView(next); setMobilePane('chat')
@@ -170,20 +172,43 @@ export function KnowledgebaseSurface({
       </Suspense>
       <div className={globalPage ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
         {canManage && <KnowledgebaseAccessConfirmation proposals={proposals} error={approvalError} busy={approving} onConfirm={confirmAccess} />}
-        {!bootstrap ? <div className="grid h-full place-items-center p-6"><div className="max-w-md text-center">{error ? <><p role="alert" className="text-sm text-destructive">{error}</p><button type="button" onClick={() => setAttempt(value => value + 1)} className="mt-4 rounded-md border border-border px-4 py-2 text-sm">Retry</button></> : <p className="text-sm text-muted-foreground">Opening Brain…</p>}</div></div> : <div className="min-h-0 flex-1" data-testid={!canManage ? 'knowledgebase-reader' : undefined}><ProductWorkspaceShell
-          splitRef={containerRef} chatOpen panelOpen={chatOpen} retainWorkspace={canManage && Boolean(chat.tabId)} toolbarWhenPanelClosed splitRatio={ratio} mobilePane={mobilePane} navigationActive={!globalPage}
+        {!bootstrap ? <div className="grid h-full place-items-center p-6"><div className="max-w-md text-center">{error ? <><p role="alert" className="text-sm text-destructive">{error}</p><button type="button" onClick={() => setAttempt(value => value + 1)} className="mt-4 rounded-md border border-border px-4 py-2 text-sm">Retry</button></> : <p className="text-sm text-muted-foreground">Opening Brain…</p>}</div></div> : <div className={`min-h-0 flex-1 ${showEmbeddedRail ? 'flex flex-col md:flex-row' : ''}`} data-testid={!canManage ? 'knowledgebase-reader' : undefined}>
+          {showEmbeddedRail && <nav
+            aria-label="Brain sections"
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-3 py-2 md:w-44 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-visible md:border-b-0 md:border-r md:px-2.5 md:py-3"
+          >
+            {networkSwitcher && <div className="shrink-0 pb-0 pr-1 md:pb-2 md:pr-0">{networkSwitcher}</div>}
+            {railViews.map(item => {
+              const Icon = item.icon
+              const active = effectiveView === item.id
+              const attention = item.id === 'backup' && !bootstrap.backup_configured && bootstrap.is_admin
+              return <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => openView(item.id)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors md:w-full ${active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'}`}
+              >
+                <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                <span className="truncate">{item.label}</span>
+                {attention && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title="Backup not set up" />}
+              </button>
+            })}
+          </nav>}
+          <div className="min-h-0 min-w-0 flex-1"><ProductWorkspaceShell
+          splitRef={containerRef} chatOpen panelOpen={chatOpen} retainWorkspace={canManage && Boolean(chat.tabId)} showToolbar={!embedded || chatOpen} toolbarWhenPanelClosed splitRatio={ratio} mobilePane={mobilePane} navigationActive={!globalPage}
           onOpenChat={() => setMobilePane('chat')} onOpenWorkspace={() => setMobilePane('workspace')}
           chatProps={{ 'aria-label': 'Brain library and management' }} workspaceProps={{ 'aria-label': 'Previous Brain conversation' }}
-          tabs={<div className="flex min-w-0 flex-1 items-center gap-2"><ProductBreadcrumb surface="knowledgebase" menuItems={[
-            ...views.filter(item => ['library', 'access', 'crew', 'backup'].includes(item.id)).map(item => ({ ...item, active: effectiveView === item.id, detail: item.id === 'backup' ? bootstrap.backup_configured ? 'Configured' : 'Not set up' : undefined, attention: item.id === 'backup' && !bootstrap.backup_configured && bootstrap.is_admin, onSelect: () => openView(item.id) })),
+          tabs={embedded ? <div className="flex min-w-0 flex-1 items-center gap-2">{folder && <span className="truncate text-xs text-muted-foreground" title={folder}>{folder}</span>}</div> : <div className="flex min-w-0 flex-1 items-center gap-2"><ProductBreadcrumb surface="knowledgebase" menuItems={[
+            ...railViews.map(item => ({ ...item, active: effectiveView === item.id, detail: item.id === 'backup' ? bootstrap.backup_configured ? 'Configured' : 'Not set up' : undefined, attention: item.id === 'backup' && !bootstrap.backup_configured && bootstrap.is_admin, onSelect: () => openView(item.id) })),
           ]} section={effectiveView === 'library' ? undefined : title} onHome={() => { openView('library'); setFolder(''); closeChat() }} />{folder && <span className="truncate text-xs text-muted-foreground" title={folder}>{folder}</span>}</div>}
           toolbar={<div className="ml-auto flex shrink-0 items-center gap-1">
-            {networkSwitcher}
+            {!showEmbeddedRail && networkSwitcher}
             {chatOpen && <button type="button" onClick={() => setMobilePane(value => value === 'chat' ? 'workspace' : 'chat')} aria-label={mobilePane === 'chat' ? 'Show previous Brain conversation' : 'Show Brain library'} className="grid h-8 w-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted md:hidden"><SlidersHorizontal className="h-4 w-4" /></button>}
           </div>}
           chat={<div className="flex min-h-0 flex-1 flex-col">
             {(error || bootstrap.git_missing) && <p role="status" className="px-4 py-2 text-xs text-destructive">{error || bootstrap.git_missing}</p>}
-            <div className="min-h-0 flex-1"><KnowledgebaseWorkspacePane view={effectiveView} folder={folder} onFolder={setFolder} onRefresh={() => setRevision(value => value + 1)} onAsk={undefined} onGitAsk={undefined} onConnect={canManage ? connect : undefined} revision={revision} onOpenAccess={canManage ? () => openView('access') : undefined} onUseCrew={canManage ? () => openView('crew') : undefined} onPrepared={() => setRevision(value => value + 1)} isAdmin={bootstrap.is_admin} crew={<Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading projects…</p>}><KnowledgebaseUseCrew key={scope} /></Suspense>} backup={<KnowledgebaseBackupPanel bootstrap={bootstrap} onPrepared={() => setRevision(value => value + 1)} onSecrets={() => openView('secrets')} />} modelSettings={chat.tabId ? <KnowledgebaseModelSettings tabId={chat.tabId} /> : <div className="p-4 text-sm text-muted-foreground">{chat.error ? <><p role="alert">{chat.error}</p><button type="button" onClick={chat.retry} className="mt-2 underline">Retry assistant settings</button></> : 'Opening model settings…'}</div>} /></div>
+            <div className="min-h-0 flex-1"><KnowledgebaseWorkspacePane embedded={embedded} view={effectiveView} folder={folder} onFolder={setFolder} onRefresh={() => setRevision(value => value + 1)} onAsk={undefined} onGitAsk={undefined} onConnect={canManage ? connect : undefined} revision={revision} onOpenAccess={canManage ? () => openView('access') : undefined} onUseCrew={canManage ? () => openView('crew') : undefined} onPrepared={() => setRevision(value => value + 1)} isAdmin={bootstrap.is_admin} crew={<Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading projects…</p>}><KnowledgebaseUseCrew key={scope} /></Suspense>} backup={<KnowledgebaseBackupPanel bootstrap={bootstrap} onPrepared={() => setRevision(value => value + 1)} onSecrets={() => openView('secrets')} />} modelSettings={chat.tabId ? <KnowledgebaseModelSettings tabId={chat.tabId} /> : <div className="p-4 text-sm text-muted-foreground">{chat.error ? <><p role="alert">{chat.error}</p><button type="button" onClick={chat.retry} className="mt-2 underline">Retry assistant settings</button></> : 'Opening model settings…'}</div>} /></div>
           </div>}
           divider={<WorkspaceSplitDivider ratio={ratio} onPointerDown={startResize} onStep={delta => changeRatio(ratio + delta)} className="md:row-start-2" />}
           workspace={<div className="h-full min-h-0 overflow-y-auto">
@@ -193,7 +218,7 @@ export function KnowledgebaseSurface({
                 landingContent={<ProductChatLandingCard icon={MessageCircle} title="Previous Brain conversation" examples={[]} description="Revisit previous conversations here. Use a project for new knowledge work." />} /> : chatOpen ? <p className="p-5 text-xs text-muted-foreground">Opening previous conversation…</p> : null}</div>
             </div>}
           </div>}
-        /></div>}
+        /></div></div>}
       </div>
     </div>
   </div></KnowledgebaseConnectionContext.Provider>

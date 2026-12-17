@@ -12,10 +12,10 @@ import { useKnowledgebaseFiles } from './useKnowledgebaseFiles'
 import { ArrowRight, BookOpen, FileText, Plug, ShieldCheck, Users } from 'lucide-react'
 
 export type KnowledgebaseView = 'library' | 'access' | 'models' | 'secrets' | 'backup' | 'crew'
-function KnowledgebaseFiles({ folder, onFolder, onAsk, onGitAsk, onConnect, onRefresh, onOpenAccess, onUseCrew, revision, active }: { onUseCrew?: () => void; folder: string; onGitAsk?: (message: string) => void | Promise<unknown>; onConnect?: () => void; onRefresh?: () => void; onOpenAccess?: () => void; active: boolean; onFolder: (path: string) => void; onAsk?: () => void; revision: number }) {
+function KnowledgebaseFiles({ embedded = false, folder, onFolder, onAsk, onGitAsk, onConnect, onRefresh, onOpenAccess, onUseCrew, revision, active }: { embedded?: boolean; onUseCrew?: () => void; folder: string; onGitAsk?: (message: string) => void | Promise<unknown>; onConnect?: () => void; onRefresh?: () => void; onOpenAccess?: () => void; active: boolean; onFolder: (path: string) => void; onAsk?: () => void; revision: number }) {
   const source = useKnowledgebaseFiles(revision, active, onFolder, folder)
   // Git backup runs with plain git in Brain's folder, from the Brain chat (PLAT-633), not a panel here.
-  return <TooltipProvider><FileWorkspacePane title="Brain" source={onRefresh ? { ...source, refresh: onRefresh } : source} testId="knowledgebase-files" onAsk={onGitAsk} hideAddToChat hideRootActions
+  return <TooltipProvider><FileWorkspacePane title={embedded ? 'Library' : 'Brain'} source={onRefresh ? { ...source, refresh: onRefresh } : source} testId="knowledgebase-files" onAsk={onGitAsk} hideAddToChat hideRootActions
     treeHeader={<p className="text-xs text-muted-foreground">Knowledge your agents can reuse.</p>}
     emptyState={<div className="flex min-h-64 flex-col items-center justify-center gap-3 px-5 py-10 text-center sm:py-14">
       <BookOpen className="h-8 w-8 text-muted-foreground" aria-hidden="true" />
@@ -34,7 +34,7 @@ function KnowledgebaseFiles({ folder, onFolder, onAsk, onGitAsk, onConnect, onRe
 
     headerAction={onOpenAccess && <button type="button" onClick={onOpenAccess} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />Folder access</button>} /></TooltipProvider>
 }
-export function KnowledgebaseWorkspacePane({ view, folder, onFolder, onAsk, revision, modelSettings, onGitAsk, onConnect, onRefresh, onOpenAccess, onUseCrew, backup, crew, onPrepared = () => {}, isAdmin = false }: { onUseCrew?: () => void; crew?: ReactNode; onPrepared?: () => void; isAdmin?: boolean; onGitAsk?: (message: string) => void | Promise<unknown>; onConnect?: () => void; onRefresh?: () => void; onOpenAccess?: () => void; backup?: ReactNode; view: KnowledgebaseView; folder: string; onFolder: (path: string) => void; onAsk?: () => void; revision: number; modelSettings?: ReactNode }) {
+export function KnowledgebaseWorkspacePane({ embedded = false, view, folder, onFolder, onAsk, revision, modelSettings, onGitAsk, onConnect, onRefresh, onOpenAccess, onUseCrew, backup, crew, onPrepared = () => {}, isAdmin = false }: { embedded?: boolean; onUseCrew?: () => void; crew?: ReactNode; onPrepared?: () => void; isAdmin?: boolean; onGitAsk?: (message: string) => void | Promise<unknown>; onConnect?: () => void; onRefresh?: () => void; onOpenAccess?: () => void; backup?: ReactNode; view: KnowledgebaseView; folder: string; onFolder: (path: string) => void; onAsk?: () => void; revision: number; modelSettings?: ReactNode }) {
   const connection = useKnowledgebaseConnection()
   const [access, setAccess] = useState<KnowledgeAccess | null>(null)
   const [error, setError] = useState('')
@@ -46,7 +46,7 @@ export function KnowledgebaseWorkspacePane({ view, folder, onFolder, onAsk, revi
     return () => controller.abort()
   }, [view, folder, revision, connection])
   return <div className="flex h-full min-h-0 flex-col">
-    <div className="min-h-0 flex-1" hidden={view !== 'library'}><KnowledgebaseFiles folder={folder} active={view === 'library'} onFolder={onFolder} onAsk={onAsk} onGitAsk={onGitAsk} onConnect={onConnect} onRefresh={onRefresh} onOpenAccess={onOpenAccess} onUseCrew={onUseCrew} revision={revision} /></div>
+    <div className="min-h-0 flex-1" hidden={view !== 'library'}><KnowledgebaseFiles embedded={embedded} folder={folder} active={view === 'library'} onFolder={onFolder} onAsk={onAsk} onGitAsk={onGitAsk} onConnect={onConnect} onRefresh={onRefresh} onOpenAccess={onOpenAccess} onUseCrew={onUseCrew} revision={revision} /></div>
     {/* Brain's own secrets, not Vault's platform secrets; backup names one with pat_secret. */}
     {view === 'crew' && <div className="min-h-0 flex-1 overflow-y-auto">{crew}</div>}
     {view === 'backup' && <div className="min-h-0 flex-1 overflow-y-auto">{backup}</div>}
