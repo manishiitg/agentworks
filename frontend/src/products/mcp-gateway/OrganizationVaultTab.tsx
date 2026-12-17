@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
-import { KeyRound, Server, type LucideIcon } from 'lucide-react'
-import { gatewayBaseUrl } from '../productSurfaceConfig'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Globe, KeyRound, Server, type LucideIcon } from 'lucide-react'
+import { gatewayBaseUrl, isLocalDeployment } from '../productSurfaceConfig'
 import { useAuthStore } from '../../stores/useAuthStore'
-import { SettingsCardLayout } from '../../components/ui/SettingsCard'
+import { connectedLocations, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useCompanyPageStore, type CompanyVaultView } from '../work/company/companyPageStore'
 import { CompanyKeysPanel } from './CompanyKeysPanel'
 import { CompanyMCPsPanel } from './CompanyMCPsPanel'
@@ -30,28 +30,63 @@ function MissingEndpoint() {
 }
 
 /**
- * Dedicated Organization › MCP endpoint tab: connects external MCP clients (Claude Code, Codex, etc.)
- * directly to the organization's Vault gateway.
+ * Dedicated Organization › MCP endpoint tab (#8857): connects external MCP clients
+ * (Claude, Claude Code, Codex, ChatGPT, Cursor) to the organization server's Vault MCP.
+ * On Mac, always targets the connected network server — never the local Mac runtime.
  */
 export function OrganizationMcpEndpointTab() {
+  const local = isLocalDeployment()
   const base = gatewayBaseUrl()
+  const allConnections = useConnectedWorkStore(connectedLocations)
+  const inventory = useConnectedWorkStore(state => state.inventory)
+  const connectedServers = useMemo(
+    () => allConnections
+      .filter(c => c.id !== 'local' && c.kind !== 'ssh' && !c.ssh && inventory[c.id]?.status === 'connected')
+      .map(c => ({ id: c.id, label: c.name || c.server || c.id })),
+    [allConnections, inventory],
+  )
+  const [selectedServerId, setSelectedServerId] = useState('')
+  const activeServer = local
+    ? (connectedServers.find(server => server.id === selectedServerId) ?? connectedServers[0])
+    : undefined
+
+  const networkSwitcher = local && connectedServers.length > 1 ? (
+    <select
+      aria-label="Organization server"
+      value={activeServer?.id || ''}
+      onChange={event => setSelectedServerId(event.target.value)}
+      className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+    >
+      {connectedServers.map(server => (
+        <option key={server.id} value={server.id}>{server.label}</option>
+      ))}
+    </select>
+  ) : undefined
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
-      <div className="mx-auto max-w-5xl" data-testid="org-vault-endpoint-drawer">
-        <div className="mb-4">
-          <h2 className="text-sm font-semibold">Vault MCP endpoint</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Connect Claude Code, Codex, or another MCP client directly to your organization’s Vault.
-          </p>
-        </div>
-        {base ? (
-          <SettingsCardLayout unboxed>
-            <GatewayFeedbackBoundary>
-              <Suspense fallback={<Loading />}>
-                <GatewayConnectPanel base={base} />
-              </Suspense>
-            </GatewayFeedbackBoundary>
-          </SettingsCardLayout>
+      <div className="mx-auto max-w-4xl" data-testid="org-vault-endpoint-drawer">
+        {local && !activeServer ? (
+          <div className="rounded-xl border border-border bg-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Globe className="h-4 w-4 text-primary" aria-hidden="true" />
+              <span>Connect to your organization server</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The MCP endpoint connects Claude, Claude Code, Codex, and other AI apps to your organization’s hosted server, not your local Mac. Sign in to an organization server to view your URL and setup steps.
+            </p>
+          </div>
+        ) : local || base ? (
+          <GatewayFeedbackBoundary>
+            <Suspense fallback={<Loading />}>
+              <GatewayConnectPanel
+                base={base || undefined}
+                connection={activeServer?.id}
+                networkLabel={activeServer?.label}
+                networkSwitcher={networkSwitcher}
+              />
+            </Suspense>
+          </GatewayFeedbackBoundary>
         ) : (
           <MissingEndpoint />
         )}

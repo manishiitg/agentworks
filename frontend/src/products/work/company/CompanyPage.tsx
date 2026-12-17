@@ -40,7 +40,6 @@ export default function CompanyPage() {
   const allowed = useAuthStore(state => state.user?.allowed_products)
   const canSeeCosts = useCanReviewCode()
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
-  const canManageVault = useAuthStore(state => state.user?.is_admin === true || state.user?.is_vault_reader === true)
   const local = isLocalDeployment()
   const products = navigationProductSurfaceIDs(allowed, serverBrain)
   const { servers: connectedBrains, loading: brainLoading, hasConnectedNetwork } = useConnectedBrainServers(local)
@@ -52,6 +51,8 @@ export default function CompanyPage() {
     ? (connectedBrains.find(server => server.id === brainConnection)?.id ?? connectedBrains[0]?.id)
     : undefined
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
+  // MCP endpoint belongs to the organization server (never local Mac) and is available to all org members.
+  const hasEndpoint = local ? hasConnectedNetwork : hasVault
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     ...(hasSkills ? [{ id: 'skills' as const, label: 'Plugins', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
@@ -60,7 +61,7 @@ export default function CompanyPage() {
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(isAdmin ? [{ id: 'signin' as const, label: 'Connections', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
-    ...(hasVault && canManageVault ? [{ id: 'endpoint' as const, label: 'MCP endpoint', icon: <PlugZap aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasEndpoint ? [{ id: 'endpoint' as const, label: 'MCP endpoint', icon: <PlugZap aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
   ]
   const waitingForNetworkBrain = local && tab === 'brain' && brainLoading

@@ -81,6 +81,7 @@ describe('Organization › Brain embedding (#8766)', () => {
       expect(navButtons[0]).toContain('Vault')
       expect(navButtons.at(-1)).toBe('Brain')
       expect(navButtons).toContain('Plugins')
+      expect(navButtons).toContain('MCP endpoint')
       const surface = host.querySelector('[data-testid="mock-embedded-brain"]')
       expect(surface?.getAttribute('data-connection')).toBe('org-1')
       expect(mocks.capturedBrainProps.at(-1)).toEqual({ embedded: true, connection: 'org-1', hasSwitcher: false })
@@ -104,6 +105,7 @@ describe('Organization › Brain embedding (#8766)', () => {
       const navButtons = [...host.querySelectorAll('nav[aria-label="Organization"] button')].map(btn => btn.textContent?.trim())
       expect(navButtons).not.toContain('Brain')
       expect(navButtons).not.toContain('Plugins')
+      expect(navButtons).not.toContain('MCP endpoint')
       expect(host.querySelector('[data-testid="mock-embedded-brain"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())
