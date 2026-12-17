@@ -15,8 +15,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
-
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
 // Company apps beyond each person's own sign-in (owner, 9 Dec 2026: "integrate vault and brain into company apps"):
@@ -181,37 +179,9 @@ func companyBrainOffered(_ string) bool {
 	return false
 }
 
-// companyBrainRow is Brain for the person in one project: connected (they have a folder role and the project uses
-// Brain), use_here (the project has Brain off) or ask_access (no folder role yet).
-func companyBrainRow(ctx context.Context, person, workspace string) (personCompanyApp, bool) {
-	row := personCompanyApp{Name: companyBrainName}
-	service, err := knowledgebaseService()
-	if err != nil {
-		logOnChange("company_apps_brain|"+person, "[COMPANY_APPS] event=app_skipped name=Brain person=%s reason=brain_unavailable", logUsernameForUserID(person))
-		return row, false
-	}
-	access := userAccessForClaims(&UserClaims{UserID: person})
-	principal := knowledgebase.Principal{IdentityID: person, IsAdmin: access.Admin && !access.Disabled}
-	if !service.CanReadSomewhere(principal) {
-		// A new person gets the default folder on their first sync: sync once, then check again.
-		if err := knowledgebaseSyncIdentities(ctx, service); err != nil || !service.CanReadSomewhere(principal) {
-			row.State = "ask_access"
-			return row, true
-		}
-	}
-	row.State = "connected"
-	if strings.TrimSpace(workspace) == "" {
-		return row, true
-	}
-	project, err := knowledgeProjectLoad(ctx, person, workspace, false)
-	if err != nil {
-		logOnChange("company_apps_brain|"+person+"|"+workspace, "[COMPANY_APPS] event=app_skipped name=Brain person=%s workspace=%q reason=project_unreadable", logUsernameForUserID(person), workspace)
-		return row, false
-	}
-	if project.BrainMode() == "off" {
-		row.State = "use_here"
-	}
-	return row, true
+// companyBrainRow: legacy custom Brain is retired (#8859).
+func companyBrainRow(_ context.Context, _, _ string) (personCompanyApp, bool) {
+	return personCompanyApp{Name: companyBrainName}, false
 }
 
 // companyVaultShare answers whether the company Vault shares an item with a person, from the Vault itself (their
@@ -455,18 +425,7 @@ func (api *StreamingAPI) connectCompanyShared(w http.ResponseWriter, r *http.Req
 		reply["asked"] = true
 		reply["message"] = "Asked. An administrator sees it in Organization › Connections."
 	case "use_here":
-		if app.Name == companyBrainName && !app.CompanyAccount {
-			project, err := knowledgeProjectLoad(r.Context(), person, workspace, true)
-			if err != nil {
-				refuse(http.StatusForbidden, "not_owner", "Only the project's owner can turn Brain on here. Ask them to.")
-				return
-			}
-			args := map[string]any{"action": "set_project_access", "mode": "write", "expected_manifest_version": project.Version, "request_id": "company-apps-" + uuid.NewString()}
-			if _, err := knowledgeProjectExecute(r.Context(), person, workspace, knowledgebase.ToolAccess, args); err != nil {
-				refuse(http.StatusBadRequest, "brain_on_failed", err.Error())
-				return
-			}
-		} else if _, err := api.selectProjectVaultItem(r.Context(), person, workspace, app.connectionKind, app.ConnectionID, true); err != nil {
+		if _, err := api.selectProjectVaultItem(r.Context(), person, workspace, app.connectionKind, app.ConnectionID, true); err != nil {
 			refuse(http.StatusBadRequest, "select_failed", err.Error())
 			return
 		}

@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/secretscan"
 	"github.com/manishiitg/coding-agent-loop/workspace/pluginbundle"
 )
 
@@ -29,7 +29,7 @@ func checkPluginFile(p string, data []byte) error {
 	case "credentials.json", "secrets.json", "secrets.yaml", "auth.json", "id_rsa", "id_ed25519", "settings.local.json":
 		return csErr("INVALID_ARGUMENT", "Remove private settings before sharing.")
 	}
-	if !isText(data) || knowledgebase.ContainsCredential(data) || knowledgebase.ContainsCredential([]byte(p)) {
+	if !isText(data) || secretscan.ContainsCredential(data) || secretscan.ContainsCredential([]byte(p)) {
 		return csErr("INVALID_ARGUMENT", "Remove credentials and non-text files before sharing.")
 	}
 	return nil

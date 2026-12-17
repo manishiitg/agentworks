@@ -9,6 +9,8 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 )
 
+const brainFolderName = "Brain"
+
 // workspaceProxyPolicy decides, per workspace path a proxied request names
 // (URL, query or body field), whether the caller may reach it. It complements
 // the cross-user rule (workspaceProxyPathIsOtherUser):

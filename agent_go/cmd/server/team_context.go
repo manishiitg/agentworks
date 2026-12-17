@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -98,61 +96,9 @@ func teamBrainStarter(team string) string {
 // prepareTeamBrain checks a Brain reference as the person, with their own Brain access, before it is saved: a Team
 // brain folder must open (or is created under Shared/Teams/<team-id> with a starter README), a company page must
 // read. It returns the path to save.
-func prepareTeamBrain(ctx context.Context, c *UserClaims, t crewTeam, brain bool, raw string) (string, error) {
-	ctx = context.WithValue(ctx, UserContextKey, c)
-	refuse := func(reason string, err error) (string, error) {
-		log.Printf("[TEAM_CONTEXT] event=team_brain_refused project=%s person=%s brain=%t reason=%s", t.ProjectID, c.UserID, brain, reason)
-		if !knowledgebaseMCPAllowed(c) {
-			return "", fmt.Errorf("Brain isn't turned on for you on this server. Ask an administrator to turn it on")
-		}
-		return "", fmt.Errorf("Couldn't open that in Brain with your access (%v). Pick a folder or page you can open", err)
-	}
-	if !knowledgebaseMCPAllowed(c) {
-		return refuse("no_brain", nil)
-	}
-	brainCall := func(tool string, args map[string]any) error {
-		_, err := knowledgebaseExecute(ctx, c.UserID, false, tool, args)
-		var kb *knowledgebase.Error
-		if errors.As(err, &kb) && kb.Code == "NAME_CONFLICT" || err != nil && strings.Contains(err.Error(), "NAME_CONFLICT") {
-			return nil // already there: someone started it first
-		}
-		return err
-	}
-	if !brain {
-		path, err := teamBrainPath(raw)
-		if err != nil {
-			return "", err
-		}
-		if err = brainCall(knowledgebase.ToolRead, map[string]any{"action": "read", "path": path, "start_line": 1, "end_line": 1}); err != nil {
-			return refuse("no_access", err)
-		}
-		return path, nil
-	}
-	if strings.TrimSpace(raw) != "" {
-		path, err := teamBrainPath(raw)
-		if err != nil {
-			return "", err
-		}
-		if err = brainCall(knowledgebase.ToolBrowse, map[string]any{"action": "entries", "folder_path": path, "depth": 0, "limit": 1}); err != nil {
-			return refuse("no_access", err)
-		}
-		return path, nil
-	}
-	path := "Shared/Teams/" + t.ProjectID
-	for _, step := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{knowledgebase.ToolUpdate, map[string]any{"action": "create_folder", "folder_path": "Shared", "name": "Teams"}},
-		{knowledgebase.ToolUpdate, map[string]any{"action": "create_folder", "folder_path": "Shared/Teams", "name": t.ProjectID}},
-		{knowledgebase.ToolUpdate, map[string]any{"action": "create", "path": path + "/README.md", "type": "note", "title": firstNonEmptyTrimmed(t.Name, "Team") + " Team brain", "content": teamBrainStarter(firstNonEmptyTrimmed(t.Name, "This"))}},
-	} {
-		if err := brainCall(step.tool, step.args); err != nil {
-			return refuse("start_failed", err)
-		}
-	}
-	log.Printf("[TEAM_CONTEXT] event=team_brain_started project=%s person=%s folder=%s", t.ProjectID, c.UserID, path)
-	return path, nil
+func prepareTeamBrain(_ context.Context, c *UserClaims, t crewTeam, brain bool, _ string) (string, error) {
+	log.Printf("[TEAM_CONTEXT] event=team_brain_refused project=%s person=%s brain=%t reason=legacy_brain_retired", t.ProjectID, c.UserID, brain)
+	return "", fmt.Errorf("Legacy Team Brain has been replaced by GitHub-backed Knowledge Bases; attach a GitHub repository in project Knowledge Bases instead")
 }
 
 func teamSourceLink(raw string) (string, string, error) {

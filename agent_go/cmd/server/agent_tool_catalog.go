@@ -3,7 +3,6 @@ package server
 import (
 	"slices"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 )
 
@@ -58,15 +57,10 @@ func agentSourceCall(tool externalTool, args map[string]any) (externalTool, map[
 }
 
 func agentSourceMutates(source, operation string, original bool) bool {
-	if knowledgebase.IsMCPTool(source) {
-		return knowledgebase.ToolActionMutates(source, operation)
-	}
 	if isExternalVaultTool(source) {
 		return !vaultOperationReads(source, map[string]any{"operation": operation})
 	}
 	switch source {
-	case brainAdminTool:
-		return brainAdminWriteActions[operation]
 	case "manage_schedules":
 		return operation != "list" && operation != "runs" && operation != "scheduler_status"
 	case "manage_triggers":
@@ -130,12 +124,6 @@ func agentSourceConsentAllowed(claims *UserClaims, tool externalTool) bool {
 		return schedulerAdminAllowed(claims)
 	}
 	args := map[string]any{action.SourceParameter(): action.SourceAction}
-	if action.Source == brainAdminTool && brainAdminWriteActions[action.SourceAction] && claims != nil && claims.AccessToken != nil && !claims.AccessToken.Allows("knowledgebase:write") {
-		return false
-	}
-	if knowledgebase.IsMCPTool(action.Source) && !knowledgebaseConnectionAllowsAction(claims, action.Source, args) {
-		return false
-	}
 	if isExternalVaultTool(action.Source) && vaultClaimsLevel(claims) == vaultRead && !vaultOperationReads(action.Source, args) {
 		return false
 	}

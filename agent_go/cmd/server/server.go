@@ -39,7 +39,6 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/codingsdks"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/inspector"
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/knowledgebaseproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/platformtools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/terminalleases"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/terminals"
@@ -810,7 +809,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	// Daily ping to keep a Supabase free-tier auth project from auto-pausing.
 	// No-op unless AUTH_PROVIDERS includes supabase.
 	StartSupabaseKeepalive(context.Background())
-	startBrainAutoPush(context.Background())
 	fmt.Printf("📋 Supported Providers: %s\n", os.Getenv("SUPPORTED_LLM_PROVIDERS"))
 	fmt.Printf("📁 Config: %s\n", config.MCPConfigPath)
 
@@ -1045,21 +1043,6 @@ func runServer(cmd *cobra.Command, args []string) {
 		profile.Product = "mcp-gateway"
 		if err := profileRegistry.RegisterProfile(profile); err != nil {
 			log.Fatalf("Failed to register CapLayer profile: %v", err)
-		}
-	}
-	if productEnabled(knowledgebaseproduct.ProfileID) {
-		if err := profileRegistry.RegisterProfile(knowledgebaseproduct.BuiltinAgentProfile()); err != nil {
-			log.Fatalf("Failed to register Brain profile: %v", err)
-		}
-		if err := knowledgebaseproduct.RegisterAgentProfileRuntime(profileRegistry, knowledgebaseAccessExecutor); err != nil {
-			log.Fatalf("Failed to register Brain runtime: %v", err)
-		}
-		// The chat is told the caller's own role: without it the model could not tell an administrator from anyone else
-		// and asked the owner whether they were one before it would set up backup (server A, 2026-10-06).
-		if err := profileRegistry.RegisterPromptVariables(knowledgebaseproduct.ProfileID, func(_ context.Context, rt agentprofiles.RuntimeContext) (map[string]string, error) {
-			return map[string]string{"CALLER": knowledgebaseCallerLine(rt.UserID)}, nil
-		}); err != nil {
-			log.Fatalf("Failed to register Brain prompt variables: %v", err)
 		}
 	}
 	if productEnabled("work") {
@@ -4496,7 +4479,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		// servers, even if an old conversation saved a broader selection.
 		// A guest's free-text ask mounts no MCP server: guests act only through the functions the owner exposes (856-59).
 		guestAsk := crewAskOnly
-		if guestAsk || (resolvedProfile != nil && resolvedProfile.Definition.ID == knowledgebaseproduct.ProfileID) {
+		if guestAsk {
 			selectedServers = []string{mcpclient.NoServers}
 			agentConfig.RuntimeOverrides = nil
 		}
@@ -4790,20 +4773,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 							common.ReplaceSessionShellEnvPrefix(sessionID, name, map[string]string{name: value})
 						}
 					}
-					// Brain's chat: a person who owns the whole Brain also works in Brain's folder with a shell and git,
-					// like any product's folder (PLAT-633); everyone else stays in their own Brain chat folder.
-					brainGrant := ""
-					var brainEnv map[string]string
-					if strings.EqualFold(resolvedProfile.Definition.ID, knowledgebaseproduct.ProfileID) {
-						if !brainChatAllowed(r) {
-							sendError("The Brain chat is for people who can edit Brain. You can read your folders in the Brain tab.", true)
-							return
-						}
-						if env, ok := brainShellGrant(r); ok {
-							brainGrant, brainEnv = brainFolderName+"/", env
-							guardWrite = append(guardWrite, brainGrant)
-						}
-					}
 					if resolvedProfile.Publication != nil && !crewReadOnlyTurn {
 						guardWriteRoot = ""
 						guardReadOnly = append([]string{profileWrite, resolvedProfile.Publication.sourceRoot() + "/"}, guardReadOnly...)
@@ -4819,9 +4788,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					if crewRunOutput != "" {
 						executorWrite = append(executorWrite, crewRunOutput)
 					}
-					if brainGrant != "" {
-						executorWrite = append(executorWrite, brainGrant)
-					}
 					workspaceExecutors = wrapExecutorsWithPlanFolderGuard(workspaceExecutors, guardWriteRoot, guardReadOnly, executorWrite...)
 					workspace.SetSessionWorkingDir(sessionID, crewFilesPath(profileRoot))
 					if source := publicationSourceForProfile(resolvedProfile); source != "" {
@@ -4829,11 +4795,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					}
 					if p := resolvedProfile.Publication; p != nil {
 						common.ReplaceSessionShellEnvPrefix(sessionID, "AGENTWORKS_PUBLICATION_", publicationShellEnvironment(p))
-					}
-					if brainGrant != "" {
-						syncBrainAfterFileTools(workspaceExecutors, currentUserID)
-						workspace.SetSessionWorkingDir(sessionID, brainFolderName)
-						common.SetSessionShellEnv(sessionID, brainEnv)
 					}
 
 					guardRead := append(append(append([]string{profileWrite}, chatHistoryGrants...), profileReadOnly...), crewRefWrite...)
@@ -4856,9 +4817,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 								cliSecurityPolicy = computerUseCaptureReadPolicy(cliSecurityPolicy, captures)
 							}
 						}
-					}
-					if brainGrant != "" {
-						guardRead = append(guardRead, brainGrant)
 					}
 					workspace.SetSessionFolderGuard(sessionID,
 						guardRead,

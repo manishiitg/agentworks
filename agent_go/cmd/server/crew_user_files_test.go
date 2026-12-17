@@ -156,9 +156,6 @@ func TestManagedCrewUserFilesHTTPAndNativeBoundary(t *testing.T) {
 		t.Fatal("function output", err)
 	}
 	opened.Close()
-	if got, err := knowledgeProjectResource(&knowledgeProject{Workspace: logical, Path: filepath.Join(roots.SettingsDir(), "workflow.json")}, "knowledgebase"); err != nil || got != filepath.Join(roots.Automation, "knowledgebase") {
-		t.Fatal("knowledge source", got, err)
-	}
 	record := &publishedProject{Root: logical, WorkspaceID: "managed-id", ProfileID: "work", OwnerID: "owner", ProjectID: "source-id", Revision: "rev1"}
 	source := filepath.Join(docs, record.sourceRoot(), "code", "main.py")
 	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {

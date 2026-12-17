@@ -4,7 +4,7 @@ import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from '../../productSurfaceConfig'
-import { useConnectedBrainServers } from './ConnectedBrains'
+import { useHasConnectedNetwork } from './ConnectedBrains'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { OrganizationMcpEndpointTab, OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
@@ -30,13 +30,12 @@ export default function CompanyPage() {
   const teamsView = useCompanyPageStore(state => state.teamsView)
   const setTeamsView = useCompanyPageStore(state => state.setTeamsView)
   const close = useCompanyPageStore(state => state.setOpen)
-  const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowed = useAuthStore(state => state.user?.allowed_products)
   const canSeeCosts = useCanReviewCode()
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
   const local = isLocalDeployment()
-  const products = navigationProductSurfaceIDs(allowed, serverBrain)
-  const { hasConnectedNetwork } = useConnectedBrainServers(local)
+  const products = navigationProductSurfaceIDs(allowed)
+  const hasConnectedNetwork = useHasConnectedNetwork(local)
   // Organization skills & plugins also live on the connected company server (proxied via /api/company-skills on Mac).
   const hasSkills = !local || hasConnectedNetwork
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null

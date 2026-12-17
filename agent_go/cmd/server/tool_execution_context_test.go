@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -204,7 +203,6 @@ func TestToolExecutionContextAdmitsTheWhatsAppOwnerPrincipal(t *testing.T) {
 // rather than relying on an interactive-chat test to stand in for it.
 func TestToolExecutionContextTopologyMatrix(t *testing.T) {
 	t.Run("interactive owner and conflicting reader/direct tool invocation", TestToolExecutionContextUsesAuthenticatedQueryForAllTransports)
-	t.Run("Brain executor reused across authenticated sessions", TestKnowledgebaseToolExecutionRejectsForeignIdentity)
 	t.Run("cron manual API and internal triggers/workflow owner/action surfaces", func(t *testing.T) {
 		t.Setenv("MULTI_USER_MODE", "false")
 		t.Setenv("DEFAULT_USER_ID", "legacy-owner")
@@ -299,71 +297,6 @@ func TestToolExecutionContextOwnersDMContinuesWebBoundTools(t *testing.T) {
 		if !tc.allowed && err == nil {
 			t.Errorf("%s: tools ran on a person's web-bound session", tc.name)
 		}
-	}
-}
-
-// Exercise the real KB executor without the shared context wrapper as well as
-// through it: a mixed-up tool table must never invent its registration identity.
-func TestKnowledgebaseToolExecutionRejectsForeignIdentity(t *testing.T) {
-	service, owner, workspace, folderID := knowledgeIntegrationFixture(t)
-	project, err := knowledgeProjectLoad(t.Context(), "admin", workspace, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner.AccessOnly = true
-	knowledgeDispatchTest(t, service, owner, "brain_access", map[string]any{"action": "set_project_access", "workspace_path": workspace, "mode": "read", "expected_manifest_version": project.Version, "request_id": "identity-bind"})
-	owner.AccessOnly = false
-	_, err = service.CallTool(t.Context(), owner, "brain_update", map[string]any{"action": "create", "folder_id": folderID, "filename": "identity.md", "type": "note", "title": "Identity", "content": "identity-bound-marker", "request_id": "identity-create"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const session = "kb-identity-owner"
-	common.SetSessionWorkflowPath(session, workspace)
-	defer common.ClearSessionShellConfig(session)
-	_, tools, _ := createKnowledgebaseTools("admin", session, workspace)
-	read := tools["brain_read"].(func(context.Context, map[string]interface{}) (string, error))
-	args := map[string]any{"action": "read", "path": "Imported/identity.md"}
-	caller := executor.WithSessionID(t.Context(), session)
-	for _, tc := range []struct {
-		name string
-		ctx  context.Context
-	}{
-		{"missing claims", caller},
-		{"user key only", context.WithValue(caller, common.UserIDKey, "admin")},
-		{"foreign authenticated caller", knowledgeTestCaller(caller, "priya")},
-		{"conflicting user key", context.WithValue(knowledgeTestCaller(caller, "admin"), common.UserIDKey, "outsider")},
-		{"missing caller session", knowledgeTestCaller(t.Context(), "admin")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if out, err := read(tc.ctx, args); err == nil || out != "" {
-				t.Fatalf("reused executor admitted caller: %s %v", out, err)
-			}
-		})
-	}
-	api := &StreamingAPI{eventStore: events.NewEventStore(10)}
-	api.eventStore.SetSessionOwner(session, "admin")
-	bound := api.bindToolExecutionContext(knowledgeTestCaller(t.Context(), "admin"), session, QueryRequest{}, false)
-	ctx, err := bound(caller, "brain_read")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := read(ctx, args); err != nil || !strings.Contains(out, "identity-bound-marker") {
-		t.Fatalf("owner read failed: %s %v", out, err)
-	}
-	// A workflow step on a coding CLI calls through its bridge session with no user attached; the workflow's
-	// server-side setup binds the session's authenticated caller (server A latency-report, 2026-10-07).
-	stepTools, stepExecutors, stepCategories := createKnowledgebaseTools("admin", session, workspace)
-	_ = stepTools
-	bindWorkflowStepIdentity(knowledgeTestCaller(t.Context(), "admin"), session, stepExecutors, stepCategories)
-	stepRead := stepExecutors["brain_read"].(func(context.Context, map[string]interface{}) (string, error))
-	if out, err := stepRead(executor.WithSessionID(t.Context(), session), args); err != nil || !strings.Contains(out, "identity-bound-marker") {
-		t.Fatalf("a bound step session must read as its owner: %s %v", out, err)
-	}
-	if out, err := stepRead(executor.WithSessionID(t.Context(), "someone-elses-session"), args); err == nil || out != "" {
-		t.Fatalf("an unrelated session must stay refused: %s %v", out, err)
-	}
-	if _, err := bound(executor.WithSessionID(t.Context(), "foreign-chat"), "brain_read"); err == nil {
-		t.Fatal("foreign session admitted")
 	}
 }
 

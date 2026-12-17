@@ -179,7 +179,7 @@ func (api *StreamingAPI) costsProductVisible(ctx context.Context, c *UserClaims,
 	case "vault":
 		return productpolicy.Enabled("mcp-gateway") && userAllowedProduct(c, "mcp-gateway") && (costsScope(c, "vault:read") || costsScope(c, "vault:manage")) && (vaultClaimsLevel(c) == vaultRead || vaultClaimsLevel(c) == vaultManage)
 	case "brain":
-		return knowledgebaseMCPAllowed(c) && costsScope(c, "knowledgebase:read")
+		return false
 	default:
 		return p.OwnerID != "" && sanitizeUserIDForPath(p.OwnerID) == sanitizeUserIDForPath(c.UserID) &&
 			productpolicy.Enabled(p.Kind) && userAllowedProduct(c, p.Kind) && costsScope(c, "llm:use")

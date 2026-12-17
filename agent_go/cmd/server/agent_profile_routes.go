@@ -606,25 +606,8 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 		return
 	}
 	if input.KnowledgebaseFolderPath != nil {
-		folder := *input.KnowledgebaseFolderPath
-		if len(folder) > 1024 {
-			writeAgentProfileError(w, 400, "invalid Brain folder")
-			return
-		}
-		service, err := knowledgebaseService()
-		if err != nil {
-			knowledgebaseHTTPError(w, r, "store_open", err)
-			return
-		}
-		if err = knowledgebaseSyncIdentities(r.Context(), service); err != nil {
-			knowledgebaseHTTPError(w, r, "identity_sync", err)
-			return
-		}
-		if _, err = service.Call(r.Context(), knowledgebasePrincipal(r, GetUserFromContext(r.Context())), "list_knowledgebase_folders", map[string]any{"folder_path": folder, "depth": 1}); err != nil {
-			knowledgebaseHTTPError(w, r, "folder_check", err)
-			return
-		}
-		query.Query = "Selected Brain folder (context only): " + strconv.Quote(folder) + "\n\n" + query.Query
+		writeAgentProfileError(w, http.StatusGone, "Legacy Brain folder chats have been replaced by GitHub-backed Knowledge Bases.")
+		return
 	}
 
 	encoded, err := json.Marshal(query)

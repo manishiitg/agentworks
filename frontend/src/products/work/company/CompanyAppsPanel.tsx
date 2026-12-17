@@ -9,7 +9,7 @@ import { SignInAppsPanel } from './SignInAppsPanel'
 
 /**
  * Organization › Connections (#6340, #8818): core built-in apps with native sign-in (Google, Slack, GitHub)
- * plus Brain and people's open access requests. All other MCPs (Notion, Dropbox, Linear, Supabase, Sentry,
+ * plus people's open access requests. All other MCPs (Notion, Dropbox, Linear, Supabase, Sentry,
  * custom servers) are managed in Organization › Vault › MCPs.
  */
 export function CompanyAppsPanel() {
@@ -77,7 +77,7 @@ export function CompanyAppsPanel() {
             Asked for access · {data.requests.length}
           </p>
           <p className="mb-2 text-xs text-muted-foreground">
-            Give access in Brain or the organization Vault, then mark it done. A request also closes on its own once the
+            Give access in the organization Vault, then mark it done. A request also closes on its own once the
             person has access.
           </p>
           {data.requests.map(request => (
@@ -103,26 +103,6 @@ export function CompanyAppsPanel() {
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Built in</p>
           {/* Google, Slack and GitHub: one row each, with their set-up inside the row (#7339). */}
           <SignInAppsPanel rowsOnly />
-          {(data.builtins || [])
-            .filter(app => app.kind === 'brain')
-            .map(app => (
-              <div
-                key={app.name}
-                data-testid={`company-builtin-${app.name}`}
-                className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3"
-              >
-                <AppMark name={app.name} />
-                <div className="min-w-[160px] flex-1">
-                  <p className="text-sm font-medium">{app.name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Organization knowledge. People read the folders their Brain role allows; give access in Brain.
-                  </p>
-                </div>
-                <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  Brain access
-                </span>
-              </div>
-            ))}
         </>
       )}
 

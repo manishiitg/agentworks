@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"io"
@@ -125,14 +124,14 @@ func (api *StreamingAPI) handleExternalMCP(w http.ResponseWriter, r *http.Reques
 	allowed := make([]externalTool, 0, len(catalog))
 	for _, tool := range catalog {
 		if externalTokenAllows(claims, tool) {
-			allowed = append(allowed, externalMessageToolForRequest(r, knowledgebaseToolForClaims(claims, tool)))
+			allowed = append(allowed, externalMessageToolForRequest(r, tool))
 		}
 	}
 	instructions := externalMCPReadOnlyInstructions
 	for _, tool := range allowed {
 		// The catalog omits run tools from tokens lacking runs:execute, so
 		// The direct saved-workflow start proves this connection can run work.
-		if tool.Name == "create_dashboard" || tool.Name == "write_file" || tool.Name == "run_full_workflow" || tool.Name == knowledgebase.ToolUpdate || isExternalVaultTool(tool.Name) || tool.Name == serverProductManagementTool {
+		if tool.Name == "create_dashboard" || tool.Name == "write_file" || tool.Name == "run_full_workflow" || isExternalVaultTool(tool.Name) || tool.Name == serverProductManagementTool {
 			instructions = externalMCPInstructions
 			break
 		}
