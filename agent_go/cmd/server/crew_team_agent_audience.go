@@ -38,9 +38,9 @@ func (a crewTeamRegisteredAgent) audience() string {
 	return crewTeamAudienceOnlyMe
 }
 
-// private: only its person works in it or asks it (Pair only_me, Share off, and no ask-only allowlist), the #8197/#8781 meaning of "Private".
+// private: only its person works in it or asks it (Pair only_me, Share off, OrgShared off, and no ask-only allowlist), the #8197/#8781/#8828 meaning of "Private".
 func (a crewTeamRegisteredAgent) private() bool {
-	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared && len(a.AskPeople) == 0
+	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared && !a.OrgShared && len(a.AskPeople) == 0
 }
 
 // pairedWithWholeTeam: Pair is the Whole Team, so every Team member reads and types in its chat.
@@ -73,6 +73,17 @@ func (a crewTeamRegisteredAgent) canBeAsked(viewer string) bool {
 		return false
 	}
 	return a.Shared || slices.Contains(a.AskPeople, viewer) || a.canRead(viewer)
+}
+
+// canBeAskedByOrg: viewer (an active organization member outside the agent's maker) may ask this
+// verified online agent via Organization › Bots (#8828). Online status and active membership are
+// enforced by crewServerOrgAskAdmits.
+func (a crewTeamRegisteredAgent) canBeAskedByOrg(viewer string) bool {
+	viewer = strings.TrimSpace(viewer)
+	if viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
+		return false
+	}
+	return a.OrgShared
 }
 
 // setAudience saves the Pair choice; Whole Team and Chosen people never both hold.

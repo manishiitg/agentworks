@@ -189,6 +189,7 @@ export interface CrewShareAgent {
 export interface CrewShareAsk {
   can_change: boolean;
   can_edit: boolean;
+  can_org_share?: boolean;
   change_ask?: string;
   chat_level: "whole" | "summaries" | "private";
   chat_options: CrewShareChatLevelOption[];
@@ -201,6 +202,7 @@ export interface CrewShareAsk {
   needs_setup: boolean;
   note?: string;
   on: boolean;
+  org_shared?: boolean;
   pair: string;
   pair_access?: TeamPairAccess;
   pair_access_enabled?: boolean;
@@ -312,6 +314,7 @@ export interface TeamTabAgent {
   not_shared_line?: string;
   online: boolean;
   online_project?: string;
+  org_shared?: boolean;
   overlaps?: TeamOverlap[];
   owner_id: string;
   owner_name: string;

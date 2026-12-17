@@ -1,0 +1,328 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Bot, Lock, MessageSquare, RefreshCw, Search } from 'lucide-react'
+import { orgAgentsApi, type OrgSharedBot } from '../../../api/orgAgents'
+import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../../components/chat/ReplyQuote'
+import { useChatStore } from '../../../stores/useChatStore'
+import { CHAT_FOCUS_COMPOSER_EVENT } from '../../../utils/workspacePaneChat'
+import { teamChanged } from '../teamApi'
+import { useCompanyPageStore } from './companyPageStore'
+import { errorText } from './signInApps'
+
+type BotFilter = 'all' | 'free' | 'fixed' | 'mine'
+
+function draftAskInActiveChat(bot: OrgSharedBot, question?: string): boolean {
+  const store = useChatStore.getState()
+  const tabId = store.activeTabId
+  if (!tabId) return false
+  const text = question?.trim()
+    ? `Ask #${bot.name}: ${question.trim()}`
+    : `#${bot.name} `
+  const detail: InsertQuoteDetail = { tabId, text, plain: true }
+  window.dispatchEvent(new CustomEvent<InsertQuoteDetail>(CHAT_INSERT_QUOTE_EVENT, { detail }))
+  if (!detail.handled) {
+    store.setTabConfig(tabId, {
+      inputText: withInsert(store.getTabConfig(tabId)?.inputText || '', detail),
+    })
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 30)
+  }
+  return true
+}
+
+/**
+ * Organization › Bots (#8828): directory of verified Online 24/7 agents shared with everyone in the
+ * organization via Share › Organization. Clicking Ask or a fixed question drafts a question in the
+ * caller's own agent without ever opening the maker's chat or exposing project files.
+ */
+export function OrganizationBotsPanel() {
+  const closeOrg = useCompanyPageStore(state => state.setOpen)
+  const [bots, setBots] = useState<OrgSharedBot[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<BotFilter>('all')
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const resp = await orgAgentsApi.list()
+      setBots(resp.bots)
+    } catch (cause) {
+      setLoadError(errorText(cause, 'Could not load organization bots.'))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return bots.filter(bot => {
+      if (filter === 'fixed' && !bot.questions_only) return false
+      if (filter === 'free' && bot.questions_only) return false
+      if (filter === 'mine' && !bot.mine) return false
+      if (!q) return true
+      const hay = [
+        bot.name,
+        bot.maker_name,
+        bot.project_name,
+        bot.purpose,
+        ...bot.examples,
+        ...bot.functions.map(fn => `${fn.name} ${fn.description || ''}`),
+      ]
+        .join(' ')
+        .toLowerCase()
+      return hay.includes(q)
+    })
+  }, [bots, query, filter])
+
+  const handleAsk = (bot: OrgSharedBot, question?: string) => {
+    setActionError('')
+    if (draftAskInActiveChat(bot, question)) {
+      closeOrg(false)
+      return
+    }
+    setNotice(`Open any chat and mention #${bot.name}${question ? ` (${question})` : ''} to ask this bot.`)
+  }
+
+  const handleTurnOff = async (bot: OrgSharedBot) => {
+    if (busyId) return
+    setBusyId(bot.id)
+    setActionError('')
+    setNotice('')
+    try {
+      await orgAgentsApi.turnOff(bot.project_id, bot.id)
+      setBots(prev => prev.filter(item => item.id !== bot.id))
+      teamChanged()
+      setNotice(`Turned off organization sharing for ${bot.name}. Access was revoked immediately.`)
+    } catch (cause) {
+      setActionError(errorText(cause, `Could not turn off ${bot.name}.`))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const hasFilters = Boolean(query.trim()) || filter !== 'all'
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
+          <span>
+            <strong className="font-semibold text-foreground">Organization bots</strong> run{' '}
+            <strong className="font-semibold text-foreground">Online 24/7</strong> and answer questions from anyone here
+            (or their agent). Chats and project files stay private.
+          </span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+          >
+            <RefreshCw aria-hidden="true" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              aria-label="Search organization bots"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Search bots by name, purpose, question, or function…"
+              className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+          <div role="group" aria-label="Filter organization bots" className="flex flex-wrap gap-1">
+            {(
+              [
+                ['all', 'All'],
+                ['free', 'Free-form'],
+                ['fixed', 'Fixed questions'],
+                ['mine', 'Mine'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                onClick={() => setFilter(id)}
+                className={`rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                  filter === id
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {notice && (
+          <div role="status" className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-foreground">
+            {notice}
+          </div>
+        )}
+
+        {actionError && (
+          <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {actionError}
+          </div>
+        )}
+
+        {loadError ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-3 text-xs text-destructive">
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="rounded-md border border-destructive/40 bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted"
+            >
+              Retry
+            </button>
+          </div>
+        ) : loading ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map(item => (
+              <div key={item} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-8 w-8 animate-pulse rounded-lg bg-muted" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="h-3.5 w-2/3 animate-pulse rounded bg-muted" />
+                    <div className="h-2.5 w-1/2 animate-pulse rounded bg-muted" />
+                  </div>
+                </div>
+                <div className="h-3 w-full animate-pulse rounded bg-muted" />
+                <div className="h-3 w-4/5 animate-pulse rounded bg-muted" />
+              </div>
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-5 py-10 text-center">
+            <Bot aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
+            <h2 className="text-sm font-semibold text-foreground">
+              {hasFilters ? 'No matching bots' : 'No organization bots yet'}
+            </h2>
+            <p className="max-w-md text-xs text-muted-foreground">
+              {hasFilters
+                ? 'Try a different search or clear your filter to see all online bots shared with the organization.'
+                : 'Open any Online 24/7 agent and turn on Share › Organization to make it available here for everyone in the organization.'}
+            </p>
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('')
+                  setFilter('all')
+                }}
+                className="mt-1 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filtered.map(bot => {
+              const initials = bot.name.trim().slice(0, 2).toUpperCase() || 'BO'
+              return (
+                <article
+                  key={bot.address || bot.id}
+                  className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div
+                      aria-hidden="true"
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-bold text-primary"
+                    >
+                      {initials}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-sm font-semibold text-foreground">{bot.name}</h3>
+                      <p className="truncate text-[11.5px] text-muted-foreground">
+                        {bot.mine ? 'You' : bot.maker_name} · {bot.project_name}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                      Online 24/7
+                    </span>
+                    {bot.questions_only && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-400">
+                        <Lock aria-hidden="true" className="h-2.5 w-2.5" />
+                        Fixed questions only
+                      </span>
+                    )}
+                    {bot.functions.map(fn => (
+                      <span
+                        key={fn.name}
+                        className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+                        title={fn.description || fn.name}
+                      >
+                        {fn.name}()
+                      </span>
+                    ))}
+                  </div>
+
+                  {bot.purpose && <p className="text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]">{bot.purpose}</p>}
+
+                  {bot.examples.length > 0 && (
+                    <div role="group" aria-label="Questions you can ask" className="flex flex-wrap gap-1.5">
+                      {bot.examples.map(q => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => handleAsk(bot, q)}
+                          title={q}
+                          className="max-w-full truncate rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-left text-[11px] text-foreground transition-colors hover:border-primary hover:bg-primary/10 hover:text-primary"
+                        >
+                          {q}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleAsk(bot)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:brightness-105"
+                    >
+                      <MessageSquare aria-hidden="true" className="h-3 w-3" />
+                      Ask
+                    </button>
+                    {bot.can_manage ? (
+                      <button
+                        type="button"
+                        disabled={busyId === bot.id}
+                        onClick={() => void handleTurnOff(bot)}
+                        className="text-xs font-medium text-destructive hover:underline disabled:opacity-50"
+                      >
+                        {busyId === bot.id ? 'Turning off…' : 'Turn off'}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">Ask-only · chat stays private</span>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

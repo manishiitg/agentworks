@@ -83,31 +83,45 @@ func crewTeamQuestionsOnlyLine(name string, questions []string) string {
 // Its own person (or online-project maker) and full-pair teammates who can type (canPairType) are exempt;
 // Share-only and View-only teammates must match a listed question (#8197, #8510).
 func crewTeamQuestionsOnlyAdmits(userID string, target triggerTarget, message string) error {
-	id := strings.TrimSpace(target.TeamAgentID)
-	if id == "" || IsLocalMode() {
+	if IsLocalMode() {
 		return nil
 	}
-	project := firstNonEmptyTrimmed(target.TeamProjectID, target.CrewID)
-	t, ok := crewTeamOfAgent(project, id)
-	if !ok {
-		if read, err := readCrewTeam(project); err == nil {
-			if _, found := read.Agents[id]; found {
-				t, ok = read, true
+	var a crewTeamRegisteredAgent
+	var logProject, logAgent string
+	id := strings.TrimSpace(target.TeamAgentID)
+	if id != "" {
+		project := firstNonEmptyTrimmed(target.TeamProjectID, target.CrewID)
+		t, ok := crewTeamOfAgent(project, id)
+		if !ok {
+			if read, err := readCrewTeam(project); err == nil {
+				if _, found := read.Agents[id]; found {
+					t, ok = read, true
+				}
 			}
 		}
-	}
-	if !ok {
+		if !ok {
+			return nil
+		}
+		a = t.withProjectRecord(t.Agents[id])
+		logProject, logAgent = t.ProjectID, id
+	} else if target.Hosted != nil && target.Hosted.Profile == crewProfileID && crewLivesOnServer(target.Hosted.Project) {
+		reg, ok := crewServerProjectAgent(target.Hosted.Project, target.ShareOwnerUserID, target.Hosted.Chat)
+		if !ok {
+			return nil
+		}
+		a = reg
+		logProject, logAgent = target.Hosted.Project, reg.ID
+	} else {
 		return nil
 	}
-	a := t.withProjectRecord(t.Agents[id])
 	if !a.Rule.QuestionsOnly || userID == "" || userID == a.OwnerID || userID == crewTeamProjectMaker(a.OwnerID) || a.canPairType(userID) {
 		return nil
 	}
 	if crewTeamQuestionMatches(a.Examples, message) {
-		log.Printf("[CREW_TEAM] event=questions_only project=%s agent=%s caller=%s outcome=allowed questions=%d", t.ProjectID, id, logUsernameForUserID(userID), len(a.Examples))
+		log.Printf("[CREW_TEAM] event=questions_only project=%s agent=%s caller=%s outcome=allowed questions=%d", logProject, logAgent, logUsernameForUserID(userID), len(a.Examples))
 		return nil
 	}
-	log.Printf("[CREW_TEAM] event=questions_only project=%s agent=%s caller=%s outcome=refused questions=%d reason=questions_only", t.ProjectID, id, logUsernameForUserID(userID), len(a.Examples))
+	log.Printf("[CREW_TEAM] event=questions_only project=%s agent=%s caller=%s outcome=refused questions=%d reason=questions_only", logProject, logAgent, logUsernameForUserID(userID), len(a.Examples))
 	return admissionRefused(crewTeamQuestionsOnlyLine(firstNonEmptyTrimmed(a.Name, a.Tab, "This agent"), a.Examples))
 }
 

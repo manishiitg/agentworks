@@ -210,6 +210,23 @@ func (api *StreamingAPI) resolveBridgeMessageAgent(ctx context.Context, claims *
 			}
 		}
 	}
+	// Organization › Bots (#8828): active org members outside the project may still ask a verified online OrgShared bot.
+	if !IsLocalMode() && crewTeamAccountActive(claims.UserID) {
+		for _, bot := range listOrgSharedBots(ctx, claims.UserID) {
+			if bot.Address != address || bot.Mine {
+				continue
+			}
+			if !crewServerOrgAskAdmits(bot.ProjectID, bot.MakerID, bot.ChatKey, claims.UserID) {
+				continue
+			}
+			binding := hostedBridgeBinding{Profile: crewProfileID, Project: bot.ProjectID, Chat: bot.ChatKey}
+			agent, err := api.registerHostedBridgeChat(ctx, bot.MakerID, binding)
+			if err != nil {
+				return triggerTarget{}, err
+			}
+			return crewSeatTarget(claims.UserID, agent), nil
+		}
+	}
 	return triggerTarget{}, fmt.Errorf("agent unavailable or access denied")
 }
 

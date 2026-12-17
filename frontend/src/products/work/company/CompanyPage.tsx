@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { Activity, LayoutGrid, Building2, DollarSign, KeyRound, PlugZap, Puzzle, Users, X } from 'lucide-react'
+import { Activity, Bot, LayoutGrid, Building2, DollarSign, KeyRound, PlugZap, Puzzle, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
@@ -12,6 +12,7 @@ import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
 import { CompanyTeamsSection } from './CompanyTeamsSection'
+import { OrganizationBotsPanel } from './OrganizationBotsPanel'
 
 const KnowledgebaseSurface = lazy(() => import('../../knowledgebase/KnowledgebaseSurface').then(module => ({ default: module.KnowledgebaseSurface })))
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
@@ -54,6 +55,7 @@ export default function CompanyPage() {
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     ...(hasSkills ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasSkills ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
@@ -109,6 +111,7 @@ export default function CompanyPage() {
         initialFolder={brainFolder || undefined}
       /></Suspense>)}
       {current === 'skills' && <CompanySkillsPanel />}
+      {current === 'bots' && <OrganizationBotsPanel />}
       {current === 'vault' && <OrganizationVaultTab />}
       {current === 'endpoint' && <OrganizationMcpEndpointTab />}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col md:flex-row">
