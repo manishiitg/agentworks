@@ -353,9 +353,9 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(selectors[0].closest('details')?.open).toBe(false)
     expect(selectors[0].textContent).toContain('Choose a teammate')
 
-    // Left list has Team + Slack + grouped Google Apps + Linear + Notion + GitHub + Other AI apps (7 entries).
+    // Organization is separate from Team; Google Apps still occupies one row.
     const destIds = [...document.querySelectorAll<HTMLButtonElement>('[data-share-dest]')].map(btn => btn.dataset.shareDest)
-    expect(destIds).toEqual(['team', 'slack', 'google', 'linear', 'notion', 'github', 'mcp'])
+    expect(destIds).toEqual(['team', 'organization', 'slack', 'google', 'linear', 'notion', 'github', 'mcp'])
     expect(document.querySelector('[data-share-dest="google"]')?.textContent).toContain('Gmail, Docs')
     // MCP with server address registered shows "Address ready", never "On".
     const mcpDest = document.querySelector('[data-share-dest="mcp"]')!
