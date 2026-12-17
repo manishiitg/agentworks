@@ -59,16 +59,16 @@ describe('TeamOnboardingPlan', () => {
         { id: 'folder', title: 'Team brain', kind: 'Team brain', path: folder },
         { id: 'guide', title: 'Test guide', kind: 'Link', url: 'https://example.com/guide' },
       ] })
-      await click('Team resources')
+      await click('Team Brain')
       expect(host.textContent).toContain('Test guide')
-      expect(host.textContent).not.toContain('Add resources')
+      expect(host.textContent).not.toContain('Add shared links')
       expect(host.textContent).not.toContain('Proposed updates')
       expect(brain).not.toHaveBeenCalled()
       brain.mockResolvedValueOnce({ items: [
         { entry_id: 'a', title: 'Test decision', path },
         { entry_id: 'b', title: 'Another team', path: folder + '-other/private.md' },
       ] })
-      await click('Team Brain')
+      await click('Open Team Brain notes')
       expect(brain).toHaveBeenCalledWith(expect.objectContaining(target), 'entries', expect.objectContaining({ folder_path: folder }), expect.anything())
       expect(host.textContent).not.toContain('Another team')
       brain.mockResolvedValueOnce({ content: 'Keep daily smoke tests.' })
@@ -76,13 +76,13 @@ describe('TeamOnboardingPlan', () => {
       expect(brain).toHaveBeenLastCalledWith(expect.objectContaining(target), 'read', { path }, expect.anything())
       expect(host.textContent).toContain('Keep daily smoke tests.')
       expect(host.textContent).toContain('Find the test guide')
-      await click('‹ Team resources')
+      await click('‹ Team Brain')
       expect(host.textContent).toContain('Test guide')
-      await click('Team resources')
+      await click('Team Brain')
       request.mockResolvedValueOnce({ version: 3, sources: [] })
-      await click('Team resources')
+      await click('Team Brain')
       expect(host.textContent).not.toContain('Test guide')
-      expect(host.textContent).not.toContain('Team Brain')
+      expect(host.textContent).not.toContain('Open Team Brain notes')
       expect(request.mock.calls.map(x => x[3])).toEqual([{ action: 'context' }, { action: 'context' }])
     } finally { await cleanup() }
   })
