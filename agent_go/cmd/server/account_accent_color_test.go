@@ -196,3 +196,94 @@ func TestProviderConnectionsAndLimitsAgreeOnDefaultAccentColors(t *testing.T) {
 		t.Fatalf("limits single claude account color = %q, want empty", limByID[claudeOnly.ID].AccentColor)
 	}
 }
+
+// #8727: an admin polling /api/provider-connections and /api/provider-accounts/limits when other
+// users have private accounts must get identical colours and zero default_assigned/default_cleared churn.
+func TestAdminLimitsAndConnectionsDoNotChurnAccountColors(t *testing.T) {
+	_ = newProviderAccountsEnv(t, "")
+	resetLoggedAccountDefaultColorsForTest()
+	t.Cleanup(resetLoggedAccountDefaultColorsForTest)
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "codex-cli")
+	t.Setenv("CODEX_API_KEY", "sk-server-codex")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin-1","username":"admin-1","role":"admin","can_create":true},{"id":"member-1","username":"member-1","can_create":true}]}`)
+
+	api := &StreamingAPI{}
+	ctx := context.Background()
+
+	// member-1 adds a private codex account; admin-1 only has global:codex-cli.
+	raw, _ := json.Marshal(map[string]any{"provider": "codex-cli", "display_name": "Member Codex", "credential": "sk-member-codex"})
+	createReq := httptest.NewRequest(http.MethodPost, "/api/provider-connections", bytes.NewReader(raw))
+	createReq = createReq.WithContext(context.WithValue(createReq.Context(), UserContextKey, &UserClaims{UserID: "member-1", Username: "member-1"}))
+	createRec := httptest.NewRecorder()
+	api.handleProviderConnections(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create member account failed: %d %s", createRec.Code, createRec.Body.String())
+	}
+
+	var logBuf bytes.Buffer
+	oldOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(oldOut) })
+
+	for i := 0; i < 3; i++ {
+		views, err := api.listProviderAccountViews(ctx, "admin-1", true, providerAccountScope{Principal: "admin-1"})
+		if err != nil {
+			t.Fatalf("listProviderAccountViews iter %d: %v", i, err)
+		}
+		limReq := httptest.NewRequest(http.MethodGet, "/api/provider-accounts/limits", nil)
+		limReq = limReq.WithContext(context.WithValue(limReq.Context(), UserContextKey, &UserClaims{UserID: "admin-1", Username: "admin-1", Role: "admin"}))
+		limRec := httptest.NewRecorder()
+		api.handleAccountLimits(limRec, limReq)
+		if limRec.Code != http.StatusOK {
+			t.Fatalf("handleAccountLimits iter %d: %d %s", i, limRec.Code, limRec.Body.String())
+		}
+		var limPayload struct {
+			Accounts []accountLimitsView `json:"accounts"`
+		}
+		if err := json.Unmarshal(limRec.Body.Bytes(), &limPayload); err != nil {
+			t.Fatalf("decode limits iter %d: %v", i, err)
+		}
+		connGlobalColor := ""
+		for _, v := range views {
+			if v.ID == "global:codex-cli" {
+				connGlobalColor = v.AccentColor
+			}
+		}
+		limGlobalColor := ""
+		for _, a := range limPayload.Accounts {
+			if a.AccountID == "global:codex-cli" {
+				limGlobalColor = a.AccentColor
+			}
+		}
+		if connGlobalColor != "" || limGlobalColor != "" {
+			t.Fatalf("iter %d: admin global:codex-cli should have no default color (other user's private account must not count), got conn=%q limits=%q", i, connGlobalColor, limGlobalColor)
+		}
+	}
+	if strings.Contains(logBuf.String(), "[ACCOUNT_COLOR]") {
+		t.Fatalf("alternating admin connections/limits polls should emit zero [ACCOUNT_COLOR] churn, got: %s", logBuf.String())
+	}
+
+	// Workspace-scoped and unscoped evaluations must not flap each other's logOnChange state.
+	configuredTrue := true
+	_ = resolveAccountAccentColorsForScope("admin-1", "", []accountAccentColorInput{
+		{ID: "global:codex-cli", Provider: "codex-cli", Relation: "server", Configured: &configuredTrue},
+	})
+	_ = resolveAccountAccentColorsForScope("admin-1", "Crew/alpha", []accountAccentColorInput{
+		{ID: "global:codex-cli", Provider: "codex-cli", Relation: "server", Configured: &configuredTrue},
+		{ID: "shared-crew-codex", Provider: "codex-cli", Relation: "shared_with_crew"},
+	})
+	logBuf.Reset()
+	for i := 0; i < 3; i++ {
+		_ = resolveAccountAccentColorsForScope("admin-1", "", []accountAccentColorInput{
+			{ID: "global:codex-cli", Provider: "codex-cli", Relation: "server", Configured: &configuredTrue},
+		})
+		_ = resolveAccountAccentColorsForScope("admin-1", "Crew/alpha", []accountAccentColorInput{
+			{ID: "global:codex-cli", Provider: "codex-cli", Relation: "server", Configured: &configuredTrue},
+			{ID: "shared-crew-codex", Provider: "codex-cli", Relation: "shared_with_crew"},
+		})
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("alternating scoped and unscoped polls should not flap [ACCOUNT_COLOR], got: %s", logBuf.String())
+	}
+}

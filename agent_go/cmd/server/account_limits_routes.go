@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 )
 
 // This quota-only projection deliberately does not embed ProviderConnection:
@@ -79,27 +80,35 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 	keys := MergedProviderAPIKeys(ctx)
 	run := api.describeProviderAccountRun(ctx, providerAccountScope{Principal: userID})
 
-	// Resolve effective accent colours across the full visible set of accounts in this
-	// place (including synced company accounts) so /api/provider-accounts/limits shows
-	// the exact same dots as /api/provider-connections.
+	// Resolve effective accent colours across the exact same accounts visible to userID in
+	// /api/provider-connections (own + admitted shared accounts; never other people's private
+	// accounts even for admins) so /api/provider-accounts/limits shows identical dots and never
+	// flaps [ACCOUNT_COLOR] between default_assigned and default_cleared (#8727).
 	colorInputs := []accountAccentColorInput{}
 	for _, provider := range serverAccountProviders() {
-		configured, _ := providerAuthConfigured(provider, keys)
-		c := configured
+		var configuredPtr *bool
+		configured, conclusive, _ := providerAuthConfiguredState(provider, keys)
+		if conclusive {
+			c := configured
+			configuredPtr = &c
+		} else if _, _, err := detectProviderRuntime(provider); err != nil {
+			no := false
+			configuredPtr = &no
+		}
 		colorInputs = append(colorInputs, accountAccentColorInput{
 			ID:          "global:" + provider,
 			Provider:    provider,
 			Relation:    "server",
 			AccentColor: accountSettings.AccentColors[provider],
-			Configured:  &c,
+			Configured:  configuredPtr,
 		})
 	}
 	for _, record := range records {
-		if !providerEnabled(record.Provider) {
+		if record.Removed || !providerEnabled(record.Provider) {
 			continue
 		}
 		own := record.OwnerUserID == userID
-		if !admin && !own && (personalProviderConnectionsLocked(record.Provider) || api.userAccountAdmission(ctx, record, userID, run) == "") {
+		if !own && api.userAccountAdmission(ctx, record, userID, run) == "" {
 			continue
 		}
 		colorInputs = append(colorInputs, accountAccentColorInput{
@@ -168,7 +177,11 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 			// neither credentials nor a runtime handle leave this handler.
 			probePrincipal = record.OwnerUserID
 		}
-		appendView(record.ID, record.Provider, record.DisplayName, logUsernameForUserID(record.OwnerUserID), probePrincipal, resolvedColors[record.ID].Color, record.Paused, false)
+		color := resolvedColors[record.ID].Color
+		if _, inResolved := resolvedColors[record.ID]; !inResolved {
+			color = strings.ToLower(strings.TrimSpace(record.AccentColor))
+		}
+		appendView(record.ID, record.Provider, record.DisplayName, logUsernameForUserID(record.OwnerUserID), probePrincipal, color, record.Paused, false)
 	}
 	// Accounts that need someone come first; the rest keep their order.
 	sort.SliceStable(views, func(i, j int) bool {

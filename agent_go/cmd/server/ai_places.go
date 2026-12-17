@@ -191,7 +191,7 @@ func (api *StreamingAPI) buildLocalAIPlace(ctx context.Context, userID string, a
 		if !providerEnabled(provider) {
 			continue
 		}
-		tool := evaluateAIPlaceTool(ctx, id, kind, name, provider, views, nil, nil, true)
+		tool := evaluateAIPlaceToolForActor(ctx, userID, id, kind, name, provider, views, nil, nil, true)
 		tools = append(tools, tool)
 	}
 	return aiPlaceView{ID: id, Kind: kind, Name: name, Reachable: true, Tools: tools}
@@ -242,15 +242,18 @@ func (api *StreamingAPI) remoteAIPlaceAccounts(ctx context.Context, userID strin
 		kind = "machine"
 	}
 	name := desktopConnectionLabel(c)
+	unreachableKey := "ai_place|unreachable|" + firstNonEmptyTrimmed(userID, "default") + "|" + c.ID
 	views, status, err := remoteAccountViews(ctx, userID, c)
 	if err != nil || status != http.StatusOK {
-		log.Printf("[AI_PLACE] event=place_unreachable actor=%s place=%s kind=%s status=%d reason=remote_error", userID, c.ID, kind, status)
+		logOnChangeEvery(unreachableKey, logOnChangeSteady,
+			"[AI_PLACE] event=place_unreachable actor=%s place=%s kind=%s status=%d reason=remote_error", userID, c.ID, kind, status)
 		return aiPlaceView{ID: c.ID, Kind: kind, Name: name, Reachable: false, Tools: []aiPlaceToolView{}}, nil
 	}
+	logOnChangeLast.Delete(unreachableKey)
 	manifest := fetchRemoteProviderManifest(ctx, userID, c)
 	tools := make([]aiPlaceToolView, 0, len(aiPlaceToolOrder))
 	for _, provider := range aiPlaceToolOrder {
-		tool := evaluateAIPlaceTool(ctx, c.ID, kind, name, provider, views, manifest, localCaps, false)
+		tool := evaluateAIPlaceToolForActor(ctx, userID, c.ID, kind, name, provider, views, manifest, localCaps, false)
 		tools = append(tools, tool)
 	}
 	return aiPlaceView{ID: c.ID, Kind: kind, Name: name, Reachable: true, Tools: tools}, views
@@ -259,6 +262,21 @@ func (api *StreamingAPI) remoteAIPlaceAccounts(ctx context.Context, userID strin
 func evaluateAIPlaceTool(
 	ctx context.Context,
 	placeID, kind, placeName, provider string,
+	views []providerAccountView,
+	manifest map[string]remoteProviderManifestInfo,
+	localCaps map[string]aiPlaceLocalCapability,
+	isLocal bool,
+) aiPlaceToolView {
+	actor := ""
+	if claims := GetUserFromContext(ctx); claims != nil {
+		actor = claims.UserID
+	}
+	return evaluateAIPlaceToolForActor(ctx, actor, placeID, kind, placeName, provider, views, manifest, localCaps, isLocal)
+}
+
+func evaluateAIPlaceToolForActor(
+	ctx context.Context,
+	actor, placeID, kind, placeName, provider string,
 	views []providerAccountView,
 	manifest map[string]remoteProviderManifestInfo,
 	localCaps map[string]aiPlaceLocalCapability,
@@ -389,9 +407,14 @@ func evaluateAIPlaceTool(
 		tool.Method = method
 		tool.Note = note
 	}
+	actorKey := firstNonEmptyTrimmed(actor, "default")
+	logKey := "ai_place|tool_state|" + actorKey + "|" + placeID + "|" + kind + "|" + provider
 	if tool.State == "missing" || tool.State == "expired" {
-		log.Printf("[AI_PLACE] event=tool_state place=%s kind=%s provider=%s state=%s method=%s own_views=%d cfg_nil=%d cfg_false=%d paused=%d unusable=%d",
-			placeID, kind, provider, tool.State, tool.Method, ownViews, ownCfgNil, ownCfgFalse, ownPaused, ownUnusable)
+		logOnChangeEvery(logKey, logOnChangeSteady,
+			"[AI_PLACE] event=tool_state actor=%s place=%s kind=%s provider=%s state=%s method=%s own_views=%d cfg_nil=%d cfg_false=%d paused=%d unusable=%d",
+			actorKey, placeID, kind, provider, tool.State, tool.Method, ownViews, ownCfgNil, ownCfgFalse, ownPaused, ownUnusable)
+	} else {
+		logOnChangeLast.Delete(logKey)
 	}
 	return tool
 }

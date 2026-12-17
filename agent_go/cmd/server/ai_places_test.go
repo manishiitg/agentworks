@@ -1,13 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -228,5 +231,64 @@ func TestAgyLocalAuthProbeAndInconclusiveConfigured(t *testing.T) {
 	toolMissing := evaluateAIPlaceTool(context.Background(), "mac", "mac", "This Mac", "agy-cli", viewsSignedOut, nil, nil, true)
 	if toolMissing.State != "missing" {
 		t.Fatalf("conclusive signed-out agy probe produced ai-place state=%q, want missing", toolMissing.State)
+	}
+}
+
+// #8727: steady missing/expired AI_PLACE tool_state polls must be quiet via logOnChange,
+// log immediately on transitions (missing -> yours -> missing), and stay scoped per actor.
+func TestAIPlaceToolStateLogOnChange(t *testing.T) {
+	resetKeys := func() {
+		logOnChangeLast.Range(func(k, _ any) bool {
+			if key, ok := k.(string); ok && strings.HasPrefix(key, "ai_place|") {
+				logOnChangeLast.Delete(key)
+			}
+			return true
+		})
+	}
+	resetKeys()
+	t.Cleanup(resetKeys)
+
+	var logBuf bytes.Buffer
+	oldOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(oldOut) })
+
+	no := false
+	yes := true
+	missingViews := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "own-1", Provider: "cursor-cli"}, Relation: "own", Usable: true, Configured: &no},
+	}
+	readyViews := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "own-1", Provider: "cursor-cli"}, Relation: "own", Usable: true, Configured: &yes},
+	}
+
+	// First poll logs once.
+	_ = evaluateAIPlaceToolForActor(context.Background(), "alice", "server", "online", "This server", "cursor-cli", missingViews, nil, nil, false)
+	if strings.Count(logBuf.String(), "[AI_PLACE] event=tool_state") != 1 {
+		t.Fatalf("first missing poll should log once, got: %s", logBuf.String())
+	}
+
+	// Repeated identical poll stays quiet.
+	logBuf.Reset()
+	_ = evaluateAIPlaceToolForActor(context.Background(), "alice", "server", "online", "This server", "cursor-cli", missingViews, nil, nil, false)
+	if logBuf.Len() != 0 {
+		t.Fatalf("repeated steady missing poll should stay quiet, got: %s", logBuf.String())
+	}
+
+	// Different actor on same place still logs its own state.
+	_ = evaluateAIPlaceToolForActor(context.Background(), "bob", "server", "online", "This server", "cursor-cli", missingViews, nil, nil, false)
+	if !strings.Contains(logBuf.String(), "actor=bob") {
+		t.Fatalf("separate actor should log its own missing state, got: %s", logBuf.String())
+	}
+
+	// Transition to yours clears the key so a subsequent regression to missing logs again.
+	logBuf.Reset()
+	_ = evaluateAIPlaceToolForActor(context.Background(), "alice", "server", "online", "This server", "cursor-cli", readyViews, nil, nil, false)
+	if logBuf.Len() != 0 {
+		t.Fatalf("yours state should not log tool_state, got: %s", logBuf.String())
+	}
+	_ = evaluateAIPlaceToolForActor(context.Background(), "alice", "server", "online", "This server", "cursor-cli", missingViews, nil, nil, false)
+	if !strings.Contains(logBuf.String(), "actor=alice") {
+		t.Fatalf("regression back to missing after yours should log again, got: %s", logBuf.String())
 	}
 }
