@@ -5102,7 +5102,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			allTools, allExecutors, toolCategories := createCustomTools(false, currentUserID, sessionID, req.SelectedFolder) // session-aware
 			endSpeedSpan6752()
 			if knowledgeProjectBuilderQuery(req, GetUserFromContext(r.Context()), sessionID, sessionID, currentUserIsReadOnly) {
-				projectTools, projectExecs, projectCategories := createKnowledgeProjectBuilderTools()
+				projectTools, projectExecs, projectCategories := createKnowledgeProjectBuilderToolsFor(claimsIsAdmin(GetUserFromContext(r.Context())))
 				// Replace content-only browse/access schemas for this root Builder.
 				for _, tool := range projectTools {
 					replaced := false

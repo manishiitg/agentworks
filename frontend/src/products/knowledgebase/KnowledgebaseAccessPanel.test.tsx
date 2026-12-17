@@ -2,22 +2,41 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
-const prepare=vi.hoisted(()=>vi.fn().mockResolvedValue({proposal_id:'p'}))
-vi.mock('../../services/knowledgebaseApi',()=>({knowledgebaseApi:{prepareAccess:prepare},knowledgebaseError:(e:Error)=>e.message}))
 import { KnowledgebaseAccessPanel } from './KnowledgebaseAccessPanel'
-Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
-it('prepares exact versioned grants, prevents inherited removals, and offers readers no mutations',async()=>{
- const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const done=vi.fn()
- const access={folder_path:'Team',effective_role:'owner' as const,acl_version:'acl-42',identities:[{id:'bob',name:'Bob',type:'user'}],grants:[{identity_id:'bob',role:'reader' as const,folder_path:'',inherited:true}]}
- try{
-  await act(async()=>root.render(<KnowledgebaseAccessPanel access={access} onPrepared={done} onFolder={()=>{}}/>))
-  expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Remove')).toBe(false)
-  const select=host.querySelector('select')!
-  await act(async()=>{select.value='bob';select.dispatchEvent(new Event('change',{bubbles:true}))})
-  await act(async()=>{host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})
-  expect(prepare).toHaveBeenCalledWith(expect.objectContaining({action:'grant',folder_path:'Team',identity_id:'bob',role:'Reader',expected_acl_version:'acl-42'}))
-  expect(done).toHaveBeenCalledOnce();expect(host.textContent).toContain('Access has not changed yet')
-  await act(async()=>root.render(<KnowledgebaseAccessPanel access={{...access,effective_role:'reader'}} onPrepared={done} onFolder={()=>{}}/>))
-  expect(host.querySelector('form')).toBeNull();expect(host.textContent).not.toContain('Manage access in chat')
- }finally{await act(async()=>root.unmount());host.remove()}
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+it('renders Brain folder access as a read-only view with no UI mutation forms even for owners/admins', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const onFolder = vi.fn()
+  const access = {
+    folder_path: 'Shared/Team',
+    effective_role: 'owner' as const,
+    acl_version: 'acl-42',
+    identities: [
+      { id: 'bob', name: 'Bob', type: 'user' },
+      { id: 'svc_1', name: 'Deploy Bot', type: 'service' },
+    ],
+    grants: [
+      { identity_id: 'bob', role: 'editor' as const, folder_path: 'Shared', inherited: true },
+    ],
+  }
+  try {
+    await act(async () => root.render(<KnowledgebaseAccessPanel access={access} isAdmin onFolder={onFolder} />))
+    expect(host.querySelector('form')).toBeNull()
+    expect([...host.querySelectorAll('button')].some(b => /Remove|Review|Disable/i.test(b.textContent || ''))).toBe(false)
+    expect(host.textContent).toContain('Bob')
+    expect(host.textContent).toContain('Can edit')
+    expect(host.textContent).toContain('Deploy Bot')
+    expect(host.textContent).toContain('brain_access')
+    expect(host.textContent).toContain('agentworks brain access')
+    const sharedFrom = host.querySelector('table button') as HTMLButtonElement
+    await act(async () => sharedFrom.click())
+    expect(onFolder).toHaveBeenCalledWith('Shared')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
 })

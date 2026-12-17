@@ -21,12 +21,16 @@ function logBrainEntry(id: string, reason: string) {
  * Brain always belongs to a connected network, never the local Mac runtime (owner, 17 Dec 2026).
  * Check each connected company server's /api/auth/me without switching the desktop session.
  */
-export function useConnectedBrainServers(enabled: boolean): { servers: ConnectedBrainServer[]; loading: boolean } {
+export function useConnectedBrainServers(enabled: boolean): { servers: ConnectedBrainServer[]; loading: boolean; hasConnectedNetwork: boolean } {
   const allConnections = useConnectedWorkStore(connectedLocations)
   const inventory = useConnectedWorkStore(state => state.inventory)
   const candidates = useMemo(
     () => allConnections.filter(c => c.id !== 'local' && c.kind !== 'ssh' && !c.ssh),
     [allConnections],
+  )
+  const hasConnectedNetwork = useMemo(
+    () => candidates.some(c => inventory[c.id]?.status === 'connected'),
+    [candidates, inventory],
   )
   const probeKey = useMemo(
     () => candidates.map(c => `${c.id}:${c.user?.id || ''}:${inventory[c.id]?.status || ''}`).join('|'),
@@ -85,7 +89,7 @@ export function useConnectedBrainServers(enabled: boolean): { servers: Connected
     [candidates, inventory, allowedIds],
   )
 
-  return { servers, loading }
+  return { servers, loading, hasConnectedNetwork }
 }
 
 /** Standalone helper button: opens the network's Brain embedded inside Organization › Brain without leaving the app. */

@@ -7,17 +7,210 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
 var brainSecretNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
-// brainCommand is the person's own side of Brain administration. Agents manage everything else through the brain_admin
-// tool; a secret's VALUE is typed here with hidden input and goes straight to the server over the person's own sign-in,
-// never through an agent conversation (owner decision, 2026-10-12).
+func normalizeBrainRoleArg(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "reader", "read":
+		return "Reader", nil
+	case "editor", "write", "edit":
+		return "Editor", nil
+	case "owner", "admin":
+		return "Owner", nil
+	default:
+		return "", fmt.Errorf("role must be Reader, Editor, or Owner (got %q)", raw)
+	}
+}
+
+func extractBrainACLVersion(raw any) string {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if v, ok := m["acl_version"].(string); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if nested, ok := m["result"].(map[string]any); ok {
+		if v, ok := nested["acl_version"].(string); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func (o *options) resolveBrainACLVersion(cmd *cobra.Command, folderPath, explicit string) (string, error) {
+	if strings.TrimSpace(explicit) != "" {
+		return strings.TrimSpace(explicit), nil
+	}
+	client, err := o.client()
+	if err != nil {
+		return "", err
+	}
+	name, inspectArgs := platformtools.Invocation("brain_access", map[string]any{
+		"action":      "inspect",
+		"folder_path": folderPath,
+	})
+	res, err := client.Call(cmd.Context(), name, inspectArgs)
+	if err != nil {
+		return "", err
+	}
+	version := extractBrainACLVersion(res)
+	if version == "" {
+		return "", errors.New("could not determine current folder acl_version; pass --expected-acl-version explicitly")
+	}
+	return version, nil
+}
+
+// brainCommand is Brain administration for the signed-in person & CLI/agent tooling:
+// - `brain access`: inspect/list/grant/revoke folder permissions and manage service accounts via `brain_access`
+// - `brain secret`: manage Brain's own secrets (values typed directly with hidden input, never through chat).
 func brainCommand(o *options) *cobra.Command {
 	brain := &cobra.Command{Use: "brain", Short: "Brain administration for the signed-in person"}
+
+	access := &cobra.Command{Use: "access", Short: "Inspect and configure Brain folder access (admin / folder owner)"}
+	access.AddCommand(&cobra.Command{
+		Use:   "inspect [FOLDER]",
+		Args:  cobra.MaximumNArgs(1),
+		Short: "Inspect effective role and grants for a Brain folder (empty = root)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			folder := ""
+			if len(args) > 0 {
+				folder = strings.TrimSpace(args[0])
+			}
+			return o.callWithArguments(cmd, "brain_access", map[string]any{
+				"action":      "inspect",
+				"folder_path": folder,
+			})
+		},
+	})
+	access.AddCommand(&cobra.Command{
+		Use:   "list [FOLDER]",
+		Args:  cobra.MaximumNArgs(1),
+		Short: "List Brain folder grants and identities",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			folder := ""
+			if len(args) > 0 {
+				folder = strings.TrimSpace(args[0])
+			}
+			return o.callWithArguments(cmd, "brain_access", map[string]any{
+				"action":      "list",
+				"folder_path": folder,
+			})
+		},
+	})
+
+	var grantACLVersion, grantRequestID string
+	grantCmd := &cobra.Command{
+		Use:   "grant FOLDER IDENTITY ROLE",
+		Args:  cobra.ExactArgs(3),
+		Short: "Grant Reader, Editor, or Owner access on a Brain folder (use \"\" for root)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			folder := strings.TrimSpace(args[0])
+			identity := strings.TrimSpace(args[1])
+			role, err := normalizeBrainRoleArg(args[2])
+			if err != nil {
+				return err
+			}
+			aclVersion, err := o.resolveBrainACLVersion(cmd, folder, grantACLVersion)
+			if err != nil {
+				return err
+			}
+			reqID := strings.TrimSpace(grantRequestID)
+			if reqID == "" {
+				reqID = uuid.NewString()
+			}
+			return o.callWithArguments(cmd, "brain_access", map[string]any{
+				"action":               "grant",
+				"folder_path":          folder,
+				"identity_id":          identity,
+				"role":                 role,
+				"expected_acl_version": aclVersion,
+				"request_id":           reqID,
+			})
+		},
+	}
+	grantCmd.Flags().StringVar(&grantACLVersion, "expected-acl-version", "", "Expected folder acl_version (auto-fetched if omitted)")
+	grantCmd.Flags().StringVar(&grantRequestID, "request-id", "", "Idempotency request_id (auto-generated if omitted)")
+	access.AddCommand(grantCmd)
+
+	var revokeACLVersion, revokeRequestID string
+	revokeCmd := &cobra.Command{
+		Use:   "revoke FOLDER IDENTITY",
+		Args:  cobra.ExactArgs(2),
+		Short: "Revoke a direct grant on a Brain folder (use \"\" for root)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			folder := strings.TrimSpace(args[0])
+			identity := strings.TrimSpace(args[1])
+			aclVersion, err := o.resolveBrainACLVersion(cmd, folder, revokeACLVersion)
+			if err != nil {
+				return err
+			}
+			reqID := strings.TrimSpace(revokeRequestID)
+			if reqID == "" {
+				reqID = uuid.NewString()
+			}
+			return o.callWithArguments(cmd, "brain_access", map[string]any{
+				"action":               "revoke",
+				"folder_path":          folder,
+				"identity_id":          identity,
+				"expected_acl_version": aclVersion,
+				"request_id":           reqID,
+			})
+		},
+	}
+	revokeCmd.Flags().StringVar(&revokeACLVersion, "expected-acl-version", "", "Expected folder acl_version (auto-fetched if omitted)")
+	revokeCmd.Flags().StringVar(&revokeRequestID, "request-id", "", "Idempotency request_id (auto-generated if omitted)")
+	access.AddCommand(revokeCmd)
+
+	serviceAccount := &cobra.Command{Use: "service-account", Short: "Create or disable Brain service accounts (admin)"}
+	var saCreateReqID string
+	saCreateCmd := &cobra.Command{
+		Use:   "create NAME",
+		Args:  cobra.ExactArgs(1),
+		Short: "Create a Brain service account",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			reqID := strings.TrimSpace(saCreateReqID)
+			if reqID == "" {
+				reqID = uuid.NewString()
+			}
+			return o.callWithArguments(cmd, "brain_access", map[string]any{
+				"action":     "create_service_account",
+				"name":       strings.TrimSpace(args[0]),
+				"request_id": reqID,
+			})
+		},
+	}
+	saCreateCmd.Flags().StringVar(&saCreateReqID, "request-id", "", "Idempotency request_id (auto-generated if omitted)")
+	serviceAccount.AddCommand(saCreateCmd)
+
+	var saDisableReqID string
+	saDisableCmd := &cobra.Command{
+		Use:   "disable IDENTITY",
+		Args:  cobra.ExactArgs(1),
+		Short: "Disable a Brain service account",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			reqID := strings.TrimSpace(saDisableReqID)
+			if reqID == "" {
+				reqID = uuid.NewString()
+			}
+			return o.callWithArguments(cmd, "brain_access", map[string]any{
+				"action":      "disable_service_account",
+				"identity_id": strings.TrimSpace(args[0]),
+				"request_id":  reqID,
+			})
+		},
+	}
+	saDisableCmd.Flags().StringVar(&saDisableReqID, "request-id", "", "Idempotency request_id (auto-generated if omitted)")
+	serviceAccount.AddCommand(saDisableCmd)
+	access.AddCommand(serviceAccount)
+	brain.AddCommand(access)
+
 	secret := &cobra.Command{Use: "secret", Short: "Brain's own secrets (for example the Git backup token)"}
 	secret.AddCommand(&cobra.Command{
 		Use: "set NAME", Args: cobra.ExactArgs(1), Short: "Set a Brain secret; the value is typed with hidden input",

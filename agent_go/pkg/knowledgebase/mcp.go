@@ -56,8 +56,15 @@ func ExternalConnectionToolDefinitions(canWrite, canManage, migration bool) []To
 }
 
 // ProjectToolDefinitions reuses the global schemas for the workflow Builder.
-// It can select folders, but cannot grant permissions or manage credentials.
+// Non-admin Builders can inspect and set project Brain access, but cannot grant folder permissions.
 func ProjectToolDefinitions() []ToolDefinition {
+	return ProjectToolDefinitionsFor(false)
+}
+
+// ProjectToolDefinitionsFor returns the project Builder's Brain tools. Organization administrators
+// also receive folder access management actions (list, grant, revoke, service accounts, backup)
+// directly on brain_access so folder access is configured agent-first rather than via UI forms.
+func ProjectToolDefinitionsFor(isAdmin bool) []ToolDefinition {
 	out := []ToolDefinition{}
 	for _, def := range ToolDefinitions() {
 		if def.Name == ToolBrowse {
@@ -65,6 +72,10 @@ func ProjectToolDefinitions() []ToolDefinition {
 			continue
 		}
 		if def.Name != ToolAccess {
+			continue
+		}
+		if isAdmin {
+			out = append(out, def)
 			continue
 		}
 		schema := asMap(def.InputSchema)
