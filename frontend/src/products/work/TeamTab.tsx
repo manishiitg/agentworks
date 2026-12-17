@@ -311,7 +311,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             <section aria-label="Agents" className="pt-2">{agents}</section>
           </details>}
         </>}
-        {selected === 'context' && <TeamContext key={[captureChatIdentity(), target.connection, target.sshConnection, target.project].join(':')} target={target} projectId={projectId} />}
+        {selected === 'context' && <TeamContext onOnboarding={teamPanelMenu(view).some(item => item.key === 'onboarding') ? () => choose('onboarding') : undefined} key={[captureChatIdentity(), target.connection, target.sshConnection, target.project].join(':')} target={target} projectId={projectId} />}
         {(selected === 'instructions' || selected === 'sync') && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
         {selected === 'onboarding' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit sharedPlugins={macTeam} onPlugins={inline?.onPlugins} workspacePath={workspacePath} key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}

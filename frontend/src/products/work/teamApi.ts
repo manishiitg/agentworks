@@ -294,6 +294,12 @@ export async function teamRequest<T>(target: TeamTarget, suffix = '', method = '
   }
 }
 
+// Only the Brain viewer's two read routes. The server checks the signed-in
+// person's folder grants on each request, including after a list was opened.
+export function readTeamBrain<T>(target: TeamTarget, endpoint: 'entries' | 'read', params: Record<string, string>, signal: AbortSignal) {
+  return teamFetch<T>(target, `/api/knowledgebase/${endpoint}?${new URLSearchParams(params)}`, 'GET', undefined, false, signal)
+}
+
 async function teamFetch<T>(target: TeamTarget, route: string, method: string, body: unknown, raw: boolean | 'blob', signal?: AbortSignal): Promise<T> {
   if (!target.connection && !target.sshConnection) {
     const { data } = await api.request<T>({ url: route, method, data: body, skipSessionContext: true, ...(signal ? { signal, timeout: 0 } : {}), ...(raw ? { responseType: raw === 'blob' ? 'blob' : 'text', headers: { 'Content-Type': 'application/octet-stream' } } : {}) })
