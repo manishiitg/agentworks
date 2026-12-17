@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -85,8 +86,28 @@ func TestTeamOnboardingFlowForZeroChatInvitee(t *testing.T) {
 		t.Fatalf("owner draft: %+v", owner)
 	}
 	guide := owner.Candidates[0].ID
-	if w := call("owner", "POST", base+"/checklists", `{"action":"onboarding_save","first_task":"Run the checkout test","featured":["`+guide+`"]}`); w.Code != 200 {
-		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	// A desktop tool call must reach the handler with both fields intact.
+	// First clear the default recommendation so reverting to it can't mask a lost list.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(crewMacPairHeader, "owner-pair")
+		q := r.URL.Query()
+		q.Set("folder_id", team.Folder.ID)
+		r.URL.RawQuery = q.Encode()
+		router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})))
+	}))
+	defer srv.Close()
+	conn := &desktopConnection{ID: "test", Server: srv.URL}
+	for _, ids := range [][]any{{}, {guide}} {
+		raw, err := api.crewChecklistChat(context.Background(), &UserClaims{UserID: "owner"}, conn, "mac-crew", "team-test", "session", "", "", false, "onboarding_save", map[string]any{
+			"first_task": "Run the checkout test", "featured": ids, "owner": "ignored",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved plan
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil || !saved.Saved || saved.FirstTask != "Run the checkout test" || len(saved.Featured) != len(ids) {
+			t.Fatalf("desktop save: %+v, %v", saved, err)
+		}
 	}
 
 	// Company Teams (on everywhere) put added people in at once: nothing to accept, no invitation listed (#8127).
