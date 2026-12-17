@@ -9,7 +9,6 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/agentworksproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/caplayerproduct"
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/knowledgebaseproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
@@ -18,10 +17,9 @@ import (
 // Expose only display metadata; prompts, tool policies and dependencies stay server-side.
 func productWorkingTips() (map[string][]agentprofiles.WorkingTip, error) {
 	loaders := map[string]func() (agentprofiles.ProductManifest, error){
-		"agentworks":    agentworksproduct.AgentWorksManifest,
-		"work":          workproduct.WorkManifest,
-		"knowledgebase": knowledgebaseproduct.Manifest,
-		"mcp-gateway":   func() (agentprofiles.ProductManifest, error) { return caplayerproduct.Manifest(), nil },
+		"agentworks":  agentworksproduct.AgentWorksManifest,
+		"work":        workproduct.WorkManifest,
+		"mcp-gateway": func() (agentprofiles.ProductManifest, error) { return caplayerproduct.Manifest(), nil },
 	}
 	result := make(map[string][]agentprofiles.WorkingTip, len(loaders))
 	definitions := make(map[string]agentprofiles.WorkingTip)

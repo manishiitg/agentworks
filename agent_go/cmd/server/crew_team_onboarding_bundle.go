@@ -19,7 +19,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/secretscan"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/redaction"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -170,7 +170,7 @@ func onboardingItemHasCredential(it teamOnboardingItem) bool {
 	}
 	fields = append(fields, it.Checklist...)
 	for _, f := range fields {
-		if f != "" && secretscan.ContainsCredential([]byte(f)) {
+		if f != "" && redaction.ContainsCredential([]byte(f)) {
 			return true
 		}
 	}
