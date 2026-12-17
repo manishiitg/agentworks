@@ -19,6 +19,7 @@ import { classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlace
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
+import { useCompanyPageStore } from './company/companyPageStore'
 
 const ProfileNudge = lazy(() => import('./ProfileNudge'))
 
@@ -348,6 +349,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const currentPeople = savedPair?.people || card?.ask?.people || chosen
   const currentPairAccess = savedPair ? savedPair.pair_access : card?.ask?.pair_access
   const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
+  const orgSharedNow = card?.ask ? Boolean(card.ask.org_shared) : Boolean(agent?.org_shared)
+  const canOrgShare = Boolean(card?.ask?.can_org_share)
   const cardCall = async (body: Parameters<typeof agentCard>[1]) => {
     if (!sessionId) return undefined
     try { return await agentCard(sessionId, body) } catch (cause) { setError(teamFailure(cause).message); return undefined }
@@ -418,6 +421,18 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     if (requestTeamCard(tabId)) setOpenPanel(null)
     else setError('Shared with Team. Reopen this chat to prepare the card.')
   }
+  const toggleOrgShare = async (on: boolean) => {
+    if (busy) return
+    setSharing(on)
+    const saved = await save({ org_shared: on })
+    setSharing(false)
+    if (!saved) return
+    setCard(prev => prev?.ask && prev.key === agentKey ? { ...prev, ask: { ...prev.ask, org_shared: on } } : prev)
+    if ((saved as { draft_card?: boolean }).draft_card && sessionId) {
+      const drafted = await cardCall({ draft: true })
+      if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
+    }
+  }
   const prepareCard = (request?: string) => {
     if (requestTeamCard(tabId, request)) setOpenPanel(null)
     else setError('Reopen this chat to prepare the card.')
@@ -486,8 +501,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const chipChosen = savedPair?.people || chosen
   const chipPaired = chipAudience !== 'only_me'
   const pairLabel = chipAudience === 'whole_team' ? 'Whole Team' : chipAudience === 'chosen' ? (chipChosen.length > 2 ? `${chipChosen.length} people` : chipChosen.map(person => person.name).join(', ') || 'Chosen people') : 'Off'
-  const teamLabel = sharedNow ? 'Shared' : 'Off'
-  const shareEnabledCount = hasPlaces ? countEnabledSharePlaces(sharedNow, sharePlaces!) : 0
+  const teamLabel = sharedNow || orgSharedNow ? 'Shared' : 'Off'
+  const shareEnabledCount = hasPlaces ? countEnabledSharePlaces(sharedNow, sharePlaces!, orgSharedNow) : 0
   const shareChipLabel = shareEnabledCount > 0 ? String(shareEnabledCount) : 'Off'
   const shareChipAria = hasPlaces ? `Share · ${shareChipLabel}` : 'Share'
   const chipSize = mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
@@ -611,6 +626,75 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     </details>}
   </section>
 
+  // Organization › Bots (#8828): everyone in the organization can ask this verified Online 24/7 agent.
+  const orgPanel = <section aria-label="Share with Organization" className="text-xs [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold">Organization › Bots</h3>
+      {canOrgShare && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">Online 24/7</span>}
+    </div>
+    {!cardRead && !card ? <p className="mt-2 text-muted-foreground">Loading organization sharing…</p>
+      : !canOrgShare ? <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+        <p className="font-semibold text-foreground">Available for Online 24/7 agents only</p>
+        <p className="mt-1 text-muted-foreground">Move this agent online first so everyone in the organization can ask it reliably even when your computer is asleep.</p>
+      </div>
+      : <>
+        <p className="mt-3 font-medium text-primary">Everyone in this organization can ask</p>
+        <p className="my-1">Let anyone in the organization and their agents ask {agent?.name || 'this agent'} questions without seeing your chat or project files. Appears in <strong>Organization › Bots</strong> and agent search.</p>
+        {editPurpose === undefined ? shownLines.purpose && <p className="text-muted-foreground">{shownLines.purpose}</p> :
+          <label className="block">What can people ask?
+            <input className="mt-1 w-full rounded-md border border-border bg-background p-2" value={editPurpose} disabled={busy} onChange={e => setEditPurpose(e.target.value)} />
+          </label>}
+        <div className="my-3 rounded-lg bg-muted p-3">
+          <p className="mb-1 font-medium text-muted-foreground">Example</p>
+          <p>{shownLines.questions[0] || 'What should I know before I start working on this topic?'}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {editPurpose === undefined ? <>
+            <button type="button" role="switch" aria-checked={orgSharedNow} aria-label="Share with Organization" disabled={busy || !cardRead} onClick={() => void toggleOrgShare(!orgSharedNow)}
+              className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50">
+              {sharing ? 'Saving…' : orgSharedNow ? 'Turn off' : 'Turn on'}
+            </button>
+            <button type="button" disabled={busy || !cardRead} className="font-medium text-primary" onClick={() => sessionId ? setEditPurpose(shownLines.purpose) : prepareCard()}>Change</button>
+            {orgSharedNow && <button type="button" className="ml-auto font-medium text-primary hover:underline" onClick={() => { setOpenPanel(null); useCompanyPageStore.getState().show('bots') }}>View in Organization › Bots</button>}
+          </> : <>
+            <button type="button" className="font-medium text-primary" disabled={busy || !editPurpose.trim()} onClick={async () => {
+              setBusy(true)
+              try {
+                const result = await cardCall({ purpose: editPurpose.trim() })
+                if (result?.ok) { setSavedCard(result); setEditPurpose(undefined); teamChanged() }
+                else if (result) setError('Could not update the agent description.')
+              } finally { setBusy(false) }
+            }}>Save changes</button>
+            <button type="button" disabled={busy} onClick={() => setEditPurpose(undefined)}>Cancel</button>
+          </>}
+        </div>
+        {orgSharedNow && <details key={`${agentKey}-org`} className="mt-3 border-t border-border pt-3">
+          <summary className="mb-2 cursor-pointer font-medium">Advanced</summary>
+          <AgentCardPreview teammate profileActions={<>
+            <SettingHelp label="bot card">This shows people in your organization what the bot does, what they can ask and any limits.</SettingHelp>
+            <button type="button" disabled={busy} onClick={() => prepareCard()}
+              className="ml-auto shrink-0 font-medium text-primary hover:underline disabled:opacity-60">
+              {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
+            </button>
+          </>} card={{
+            name: agent?.name || 'Agent', purpose: shownLines.purpose, examples: shownLines.questions,
+            limits: shownLines.when_others_ask, features: agent?.features,
+            responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
+          }} />
+          <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
+            generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
+            rules={body => void save(body)} />
+          {functions.length > 0 && <div>
+            <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
+            {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
+              <span className="truncate font-medium">{fn.name}</span>
+              {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
+            </div>)}
+          </div>}
+        </details>}
+      </>}
+  </section>
+
   // A teammate's chat: the one "Shared with you" chip, with who is in the Team and where the chat came from.
   const sharedWithYou = <section aria-label="Shared with you">
     {teammates.length === 0 ? <>
@@ -650,7 +734,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
             ? 'Let your Team or connected apps ask this agent questions without giving them access to this chat.'
             : 'Let your Team ask this agent questions without giving them access to this chat.'}>
           <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'}
-            onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(hasPlaces ? shareEnabledCount > 0 : sharedNow, 'team', 'team')}`}>
+            onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(hasPlaces ? shareEnabledCount > 0 : (sharedNow || orgSharedNow), 'team', 'team')}`}>
             <Share2 aria-hidden="true" className="size-3.5" />
           </button>
         </HeaderIconHint>
@@ -659,7 +743,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : showShareChip ? 'Share' : 'Team'} data-workspace-collapse-ignore="true"
         className={`fixed z-[110] overflow-y-auto overscroll-contain border border-border bg-popover text-popover-foreground shadow-xl outline-none ${compact ? 'rounded-xl p-3' : 'rounded-b-2xl p-4'}`}>
         {page === 'nudge' && me ? <Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense>
-          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : sharePlacesEnabled && !hasPlaces && !cardRead ? <p className="py-2 text-xs text-muted-foreground">Loading share options…</p> : hasPlaces ? <SharePlacesPanel key={scope} preferenceKey={meId ? 'team-share-place:' + JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined} agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} places={sharePlaces!} pending={visiblePendingPlaces} busy={busy || !cardRead} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : teamPanel}
+          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : sharePlacesEnabled && !hasPlaces && !cardRead ? <p className="py-2 text-xs text-muted-foreground">Loading share options…</p> : hasPlaces ? <SharePlacesPanel key={scope} preferenceKey={meId ? 'team-share-place:' + JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined} agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} orgShared={orgSharedNow} orgPanel={orgPanel} places={sharePlaces!} pending={visiblePendingPlaces} busy={busy || !cardRead} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : <>{teamPanel}{canOrgShare && <div className="mt-4 border-t border-border pt-3">{orgPanel}</div>}</>}
         {error && <p role="alert" className="pt-2 text-xs text-destructive">{error}</p>}
       </div>, document.body)}
     {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} tab={agent.tab} name={agent.name} close={() => setSheet(null)} />}

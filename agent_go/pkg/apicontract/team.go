@@ -767,9 +767,10 @@ type TeamTabAgent struct {
 	InTeam bool   `json:"in_team"`
 	// Audience is the agent's Pair (#8197): who works in its chat (only_me, chosen or whole_team); People are the
 	// chosen ones. Shared is "Let the Team ask it": the whole Team and their agents may ask it without seeing the chat.
-	Audience TeamAudience         `json:"audience,omitempty"`
-	People   []TeamAudiencePerson `json:"people,omitempty"`
-	Shared   bool                 `json:"shared,omitempty"`
+	Audience  TeamAudience         `json:"audience,omitempty"`
+	People    []TeamAudiencePerson `json:"people,omitempty"`
+	Shared    bool                 `json:"shared,omitempty"`
+	OrgShared bool                 `json:"org_shared,omitempty"`
 	// CanMessage: the viewer and their agents may message it (Shared, or the viewer is paired with it).
 	CanMessage       bool                   `json:"can_message,omitempty"`
 	CanChange        bool                   `json:"can_change"`
@@ -1044,6 +1045,8 @@ type CrewShareAsk struct {
 	// Pair is who works in its chat (only_me, chosen or whole_team); Shared is "Let the Team ask it" (#8197).
 	Pair         string                     `json:"pair"`
 	Shared       bool                       `json:"shared"`
+	OrgShared    bool                       `json:"org_shared,omitempty"`
+	CanOrgShare  bool                       `json:"can_org_share,omitempty"`
 	ShareOptions []CrewShareChatOption      `json:"share_options"`
 	ChatLevel    string                     `json:"chat_level" jsonschema:"enum=whole,enum=summaries,enum=private"`
 	ChatPrivate  bool                       `json:"chat_private"`

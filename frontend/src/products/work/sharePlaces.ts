@@ -38,6 +38,7 @@ export interface PendingPlaceEntry {
 
 export type ShareDestination =
   | { kind: 'team'; id: 'team'; title: string }
+  | { kind: 'org'; id: 'organization'; title: 'Organization' }
   | { kind: 'google'; id: 'google'; title: 'Google Apps'; services: CrewSharePlace[] }
   | { kind: 'place'; id: string; title: string; place: CrewSharePlace }
 
@@ -47,13 +48,13 @@ export type ShareDestination =
  * (Gmail, Chat, Docs, Sheets, Calendar), Linear, Notion, GitHub, Other AI apps (MCP),
  * plus any additional server places in order.
  */
-export function buildShareDestinations(places: CrewSharePlace[]): ShareDestination[] {
+export function buildShareDestinations(places: CrewSharePlace[], includeOrg = false): ShareDestination[] {
   const googleById = new Map<string, CrewSharePlace>()
   const othersById = new Map<string, CrewSharePlace>()
   const extraOrder: string[] = []
 
   for (const place of places) {
-    if (!place?.id?.trim() || place.id === 'team') continue
+    if (!place?.id?.trim() || place.id === 'team' || place.id === 'organization') continue
     if (isGooglePlaceId(place.id)) {
       if (!googleById.has(place.id)) googleById.set(place.id, place)
     } else if (!othersById.has(place.id)) {
@@ -69,6 +70,9 @@ export function buildShareDestinations(places: CrewSharePlace[]): ShareDestinati
     .filter((item): item is CrewSharePlace => Boolean(item))
 
   const destinations: ShareDestination[] = [{ kind: 'team', id: 'team', title: 'Team' }]
+  if (includeOrg) {
+    destinations.push({ kind: 'org', id: 'organization', title: 'Organization' })
+  }
 
   for (const id of CANONICAL_TOP_ORDER) {
     if (id === 'google') {
@@ -95,8 +99,8 @@ export function buildShareDestinations(places: CrewSharePlace[]): ShareDestinati
  * each non-Google watch counts once if enabled. Excludes MCP (address-ready only, not an active watch) and
  * never includes unconfirmed pending setup.
  */
-export function countEnabledSharePlaces(sharedWithTeam: boolean, places: CrewSharePlace[]): number {
-  let count = sharedWithTeam ? 1 : 0
+export function countEnabledSharePlaces(sharedWithTeam: boolean, places: CrewSharePlace[], orgShared = false): number {
+  let count = (sharedWithTeam ? 1 : 0) + (orgShared ? 1 : 0)
   let googleOn = false
   const seen = new Set<string>()
   for (const place of places) {

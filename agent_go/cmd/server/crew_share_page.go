@@ -356,20 +356,22 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 // One plain description of the existing server choices; never an admission rule.
 func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	paired := a.Audience == apicontract.TeamAudienceWholeTeam || a.Audience == apicontract.TeamAudienceChosen
-	if !teamOn || !paired && !a.Shared && !a.InTeam {
+	if !a.OrgShared && (!teamOn || !paired && !a.Shared && !a.InTeam) {
 		return "Only you and your agents can reach " + a.Name + "."
 	}
 	line := ""
-	if paired {
+	if teamOn && paired {
 		who := "Everyone in your team"
 		if a.Audience == apicontract.TeamAudienceChosen {
 			who = "The people you chose"
 		}
 		line = who + " can read " + a.Name + "'s chat. Only those with Can type can send messages here. "
 	}
-	if a.Shared {
+	if a.OrgShared {
+		line += "Everyone in this organization and their agents can ask it questions without seeing the chat. "
+	} else if teamOn && a.Shared {
 		line += "Everyone in your team and their agents can ask it questions without seeing the chat. "
-	} else if !paired && a.InTeam {
+	} else if teamOn && !paired && a.InTeam {
 		line += "The people you chose and their agents can ask it questions without seeing the chat. "
 	}
 	// No default limits (owner, 22 Nov): it helps them as it helps you; the owner's written rule is the only layer.
@@ -432,10 +434,12 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	if share == "" {
 		share = crewTeamAudienceOnlyMe
 	}
-	// Two parts (#8197): Work together in this chat (Pair) and Let the Team ask it (Shared).
-	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe || a.Shared, CanChange: a.CanChange, CanEdit: a.CanEditRule,
+	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
+	canOrgShare := serverSharing && a.Kind != "terminal" && a.Place != apicontract.SidebarProjectLocationMac && crewServerProjectBuilder(t.ProjectID, a.OwnerID)
+	// Two parts (#8197) + org-wide Bot sharing on verified online agents (#8828).
+	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe || a.Shared || a.OrgShared, CanChange: a.CanChange, CanEdit: a.CanEditRule,
 		Title: "Work together in this chat", Line: "Only you work in " + a.Name + ".",
-		Pair: share, Shared: a.Shared, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
+		Pair: share, Shared: a.Shared, OrgShared: a.OrgShared, CanOrgShare: canOrgShare, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
 		RulesLabel: "Permissions…"}
 	ask.PairAccessEnabled = crewPairAccessEnabled() && a.Kind != "terminal"
 	if agent, ok := t.sharedAgent(a.Key); ok {
@@ -465,7 +469,6 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	if !a.CanChange && a.Fixed != "" {
 		ask.Fixed = a.Fixed
 	}
-	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {
 	case !t.On && !serverSharing:
 		ask.Line, ask.CanChange = "Turn on Team to share", false

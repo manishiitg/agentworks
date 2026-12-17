@@ -379,12 +379,16 @@ func crewServerQueuedAskAllowed(ctx context.Context, project, maker, key, sessio
 		return false, "no_chat"
 	case !crewTeamAccountActive(sender) || !crewTeamAccountActive(maker):
 		return false, "account_inactive"
-	case onlineProjectSpace(project) != onlineSpaceTeam:
-		return false, "own_space"
 	}
 	rec, _, found, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, maker, crewProfileID, key)
 	if err != nil || !found || rec.SessionID != session {
 		return false, "binding_changed"
+	}
+	if crewServerOrgAskAdmits(project, maker, key, sender) {
+		return true, "org_bot_ask"
+	}
+	if onlineProjectSpace(project) != onlineSpaceTeam {
+		return false, "own_space"
 	}
 	if crewServerAskAdmits(project, maker, key, sender) {
 		return true, "project_ask"

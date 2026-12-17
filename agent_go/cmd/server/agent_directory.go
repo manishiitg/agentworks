@@ -220,23 +220,23 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	// Run independent directory read stages concurrently and share their results
 	// across crew/bridge/named/annotate phases so each store is read once per request (#6901).
 	var (
-		snapshot           agentMessageStore
-		snapshotErr        error
-		hosted             = map[hostedAgentKey]namedMessageAgent{}
-		named              = map[string]namedMessageAgent{}
-		snapMS             int64
-		crews              []map[string]interface{}
-		crewsErr           error
-		crewsMS            int64
-		macRows            []map[string]any
-		callerReaches      []crewTeamReachableAgent
-		callerOwn          []crewTeamReachableAgent
-		viewerBridgeItems  []map[string]interface{}
-		teamBridgeMS       int64
-		preferences        productConversationRegistryDocument
-		preferenceErr      error
-		dirSource          agentInfoDirectorySource
-		hasDirSource       bool
+		snapshot          agentMessageStore
+		snapshotErr       error
+		hosted            = map[hostedAgentKey]namedMessageAgent{}
+		named             = map[string]namedMessageAgent{}
+		snapMS            int64
+		crews             []map[string]interface{}
+		crewsErr          error
+		crewsMS           int64
+		macRows           []map[string]any
+		callerReaches     []crewTeamReachableAgent
+		callerOwn         []crewTeamReachableAgent
+		viewerBridgeItems []map[string]interface{}
+		teamBridgeMS      int64
+		preferences       productConversationRegistryDocument
+		preferenceErr     error
+		dirSource         agentInfoDirectorySource
+		hasDirSource      bool
 	)
 	var initWG sync.WaitGroup
 	initWG.Add(4)
@@ -546,6 +546,43 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			thisCrew = res.thisCrew
 		}
 		agents = append(agents, res.rows...)
+	}
+	// Organization › Bots (#8828): verified online agents shared with everyone in the organization (Ask-only).
+	if !IsLocalMode() && claims != nil && crewTeamAccountActive(claims.UserID) {
+		seenOrgAddr := map[string]bool{}
+		for _, row := range agents {
+			if addr, _ := row["target"].(string); addr != "" {
+				seenOrgAddr[addr] = true
+			}
+		}
+		for _, bot := range listOrgSharedBots(ctx, claims.UserID) {
+			if bot.Address == "" || bot.Mine || seenOrgAddr[bot.Address] {
+				continue
+			}
+			if reach != nil && !reach.allowsScopedAgent(crewProjectRootByID(bot.ProjectID), bot.ProjectID, bot.ChatKey, bot.Address) && !reach.allowsTurnAgent(bot.ChatKey, bot.Address) {
+				continue
+			}
+			seenOrgAddr[bot.Address] = true
+			agents = append(agents, map[string]interface{}{
+				"kind":           "connected_agent",
+				"scope":          "organization",
+				"id":             bot.Address,
+				"target":         bot.Address,
+				"owner_id":       bot.MakerID,
+				"owner":          bot.MakerName,
+				"chat_id":        bot.ChatKey,
+				"crew_id":        bot.ProjectID,
+				"crew_name":      bot.ProjectName,
+				"name":           bot.Name,
+				"purpose":        bot.Purpose,
+				"examples":       bot.Examples,
+				"questions_only": bot.QuestionsOnly,
+				"yours":          false,
+				"presence":       "Online 24/7",
+				"delivery_mode":  "on_request",
+				"reach":          "messages action=send(target=<id>); it answers in the returned inbox_id",
+			})
+		}
 	}
 	// Agents shared from Crews on their owners' Macs, for the people in each agent's audience (PLAT-856-509).
 	if !IsLocalMode() {

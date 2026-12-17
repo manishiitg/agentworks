@@ -26,6 +26,7 @@ type crewTeamRegisteredAgent struct {
 	savedPeople     []string
 	savedPairAccess *crewPairAccess
 	savedShared     bool
+	savedOrgShared  bool
 	savedAskPeople  []string
 
 	Kind     string            `json:"kind,omitempty"`
@@ -46,6 +47,7 @@ type crewTeamRegisteredAgent struct {
 	People            []string          `json:"people,omitempty"`
 	PairAccess        *crewPairAccess   `json:"pair_access,omitempty"`
 	Shared            bool              `json:"shared,omitempty"`
+	OrgShared         bool              `json:"org_shared,omitempty"`
 	AskPeople         []string          `json:"ask_people,omitempty"`
 	AccessEdited      bool              `json:"access_edited,omitempty"`
 	ContinuedAccess   bool              `json:"continued_access_applied,omitempty"`

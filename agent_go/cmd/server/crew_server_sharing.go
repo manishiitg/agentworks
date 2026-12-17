@@ -125,10 +125,14 @@ func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crew
 	return a.canRead(viewer), a.Rule
 }
 
-// crewServerAskAdmits says whether viewer (an active member of the online Team project) may ask maker's
-// registered agent chatKey: both are active in the project, the project is an online Team space, and the saved
-// agent record admits viewer to ask (Shared, AskPeople, or Pair canRead). Never grants chat read or typing.
+// crewServerAskAdmits says whether viewer may ask maker's registered online agent chatKey:
+// either via Organization › Bots (verified online agent with OrgShared=true for any active org member, #8828),
+// or as an active member of the online Team project whose saved agent admits viewer (Shared, AskPeople, or Pair canRead).
+// Never grants chat read or typing.
 func crewServerAskAdmits(project, maker, chatKey, viewer string) bool {
+	if crewServerOrgAskAdmits(project, maker, chatKey, viewer) {
+		return true
+	}
 	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || viewer == "" ||
 		sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker) ||
 		!crewLivesOnServer(project) || onlineProjectSpace(project) != onlineSpaceTeam {
@@ -148,9 +152,12 @@ func crewServerAskAdmits(project, maker, chatKey, viewer string) bool {
 }
 
 // crewServerExplicitAskOrChosen narrows crewServerAskAdmits for non-builder project members on standalone online
-// projects (t.On == false): admits explicit Share, AskPeople, or chosen Pair grants, without widening Whole-Team
-// Pair-only chats into seat-share asks (preserving User seat boundaries in TestServerCoOwnersReachEachOthersAgents).
+// projects (t.On == false): admits OrgShared, explicit Share, AskPeople, or chosen Pair grants, without widening
+// Whole-Team Pair-only chats into seat-share asks (preserving User seat boundaries in TestServerCoOwnersReachEachOthersAgents).
 func crewServerExplicitAskOrChosen(project, maker, chatKey, viewer string) bool {
+	if crewServerOrgAskAdmits(project, maker, chatKey, viewer) {
+		return true
+	}
 	if !crewServerAskAdmits(project, maker, chatKey, viewer) {
 		return false
 	}
@@ -410,11 +417,14 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		applyTeamCardRule(&row, t, reg.Rule, viewerName)
 		row.Audience = apicontract.TeamAudienceOnlyMe
 		hasAskPeople := false
-		if registered && space == onlineSpaceTeam {
-			row.Audience, row.Shared, hasAskPeople = apicontract.TeamAudience(reg.audience()), reg.Shared, len(reg.AskPeople) > 0
+		if registered {
+			row.OrgShared = reg.OrgShared
+			if space == onlineSpaceTeam {
+				row.Audience, row.Shared, hasAskPeople = apicontract.TeamAudience(reg.audience()), reg.Shared, len(reg.AskPeople) > 0
+			}
 		}
 		// Like the Team tab, this is display state, not permission to open a conversation.
-		row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || row.Shared || hasAskPeople
+		row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || row.Shared || row.OrgShared || hasAskPeople
 		if !row.InTeam {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}
@@ -477,6 +487,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Tab:              crewAgentKeyTab(tab.Record.ConversationKey),
 			Audience:         apicontract.TeamAudience(reg.audience()),
 			Shared:           reg.Shared,
+			OrgShared:        reg.OrgShared,
 			CanMessage:       true,
 			Address:          address,
 			Uses:             []crewTeamAgentUse{},

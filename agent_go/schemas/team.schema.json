@@ -283,6 +283,9 @@
         "can_edit": {
           "type": "boolean"
         },
+        "can_org_share": {
+          "type": "boolean"
+        },
         "change_ask": {
           "type": "string"
         },
@@ -325,6 +328,9 @@
           "type": "string"
         },
         "on": {
+          "type": "boolean"
+        },
+        "org_shared": {
           "type": "boolean"
         },
         "pair": {
@@ -2746,6 +2752,9 @@
         },
         "online_project": {
           "type": "string"
+        },
+        "org_shared": {
+          "type": "boolean"
         },
         "overlaps": {
           "items": {

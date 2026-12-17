@@ -1,6 +1,7 @@
 import { initialSharePlace } from './sharePlaces'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
+  Building2,
   Calendar,
   ChevronRight,
   Code2,
@@ -33,6 +34,8 @@ function PlaceIcon({ id, className = 'h-4 w-4 shrink-0' }: { id: string; classNa
   switch (id) {
     case 'team':
       return <Users aria-hidden="true" className={className} />
+    case 'organization':
+      return <Building2 aria-hidden="true" className={className} />
     case 'slack':
       return <Hash aria-hidden="true" className={className} />
     case 'google':
@@ -73,6 +76,8 @@ function StatusDot({ className = '' }: { className?: string }) {
 export function SharePlacesPanel({
   agentName,
   sharedWithTeam,
+  orgShared = false,
+  orgPanel,
   places,
   pending,
   busy,
@@ -82,6 +87,8 @@ export function SharePlacesPanel({
 }: {
   agentName: string
   sharedWithTeam: boolean
+  orgShared?: boolean
+  orgPanel?: ReactNode
   places: CrewSharePlace[]
   pending: Record<string, PendingPlaceAction>
   busy: boolean
@@ -89,7 +96,8 @@ export function SharePlacesPanel({
   preferenceKey?: string
   onRunPrompt: (placeId: string, kind: SharePlaceAction, prompt: string) => boolean
 }) {
-  const destinations = buildShareDestinations(places)
+  const hasOrg = Boolean(orgPanel)
+  const destinations = buildShareDestinations(places, hasOrg)
   const googleDest = destinations.find(dest => dest.kind === 'google')
   const firstGoogleId = googleDest?.kind === 'google' ? googleDest.services[0]?.id : undefined
 
@@ -110,7 +118,7 @@ export function SharePlacesPanel({
 
   // Keep selected destination and Google sub-service valid when server places refresh.
   useEffect(() => {
-    if (selected === 'team') return
+    if (selected === 'team' || (selected === 'organization' && hasOrg)) return
     if (isGooglePlaceId(selected)) {
       if (googleDest?.kind === 'google' && googleDest.services.some(s => s.id === selected)) return
       setSelected(firstGoogleId || 'team')
@@ -121,7 +129,7 @@ export function SharePlacesPanel({
       setSelected('team')
       setEditing(false)
     }
-  }, [selected, places, googleDest, firstGoogleId])
+  }, [selected, places, googleDest, firstGoogleId, hasOrg])
 
   useEffect(() => {
     if (firstGoogleId && googleDest?.kind === 'google' && !googleDest.services.some(s => s.id === selectedGoogle)) {
@@ -129,7 +137,7 @@ export function SharePlacesPanel({
     }
   }, [firstGoogleId, googleDest, selectedGoogle])
 
-  const activePlace = selected === 'team' ? undefined : places.find(p => p.id === selected)
+  const activePlace = selected === 'team' || selected === 'organization' ? undefined : places.find(p => p.id === selected)
   const inGoogle = Boolean(activePlace && isGooglePlaceId(activePlace.id))
 
   const selectDestination = (destId: string) => {
@@ -217,6 +225,9 @@ export function SharePlacesPanel({
               if (dest.kind === 'team') {
                 isOn = sharedWithTeam
                 subLabel = sharedWithTeam ? 'On' : 'Off'
+              } else if (dest.kind === 'org') {
+                isOn = orgShared
+                subLabel = orgShared ? 'On' : 'Off'
               } else if (dest.kind === 'google') {
                 const enabledServices = dest.services.filter(s => s.enabled)
                 const pendingGoogle = dest.services.some(s => !s.enabled && Boolean(s.action.trim()) && pending[s.id] === 'setup')
@@ -279,6 +290,8 @@ export function SharePlacesPanel({
         <div className="min-w-0 pt-3 [@container(min-width:560px)]:pl-4 [@container(min-width:560px)]:pt-0" aria-live="polite">
           {selected === 'team' ? (
             teamPanel
+          ) : selected === 'organization' && orgPanel ? (
+            orgPanel
           ) : activePlace ? (
             <div>
               <div className="flex items-center justify-between gap-2">
