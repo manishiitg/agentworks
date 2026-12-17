@@ -153,3 +153,34 @@ func TestTeammateRowsChangeOnlyAndIDs(t *testing.T) {
 		t.Fatal("missing transition or leaked address")
 	}
 }
+
+func TestTeamOnboardingLogsAccessOnlyOnChange(t *testing.T) {
+	const project, viewer = "onboard-log-test", "viewer@example.com"
+	const key = "team_agent_access|" + project + "|" + viewer + "|agent"
+	logOnChangeLast.Delete(key)
+	t.Cleanup(func() { logOnChangeLast.Delete(key) })
+
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(orig) })
+
+	rows := []crewTeamTabAgent{{ID: "agent", CanMessage: true}}
+	crewTeamTabAccess(project, viewer, rows)
+	// Simulate reopening after the normal poll cooldown without a sleep.
+	entry, ok := logOnChangeLast.Load(key)
+	if !ok {
+		t.Fatal("first access was not recorded")
+	}
+	aged := entry.(logOnChangeEntry)
+	aged.at = time.Time{}
+	logOnChangeLast.Store(key, aged)
+	crewTeamTabAccess(project, viewer, rows)
+	rows[0].ChatInvited = true
+	crewTeamTabAccess(project, viewer, rows)
+	crewTeamTabAccess(project, viewer, rows)
+	got := buf.String()
+	if strings.Count(got, "event=agent_access access=\"ask\"") != 1 || strings.Count(got, "event=agent_access access=\"view\"") != 1 || strings.Contains(got, viewer) {
+		t.Fatal("expected one anonymized log per access transition")
+	}
+}

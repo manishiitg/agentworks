@@ -575,14 +575,18 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 		project := crewResourceProjectID(conversation.ConversationKey)
 		go func() {
 			if crewTeamFirstDownloadPending(caller, project) {
-				log.Printf("[CREW_TEAM_SERVER] project=%s member=%s event=turn_sync skipped=first_download", project, logUsernameForUserID(caller))
+				log.Printf("[CREW_TEAM_SERVER] project=%s member=%s event=turn_sync skipped=first_download", teamLogID(project), teamLogID(caller))
 				return
 			}
 			started := time.Now()
 			sync, done := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 			defer done()
 			_, err := api.syncCrewTeamServerCopy(sync, caller, project, true)
-			log.Printf("[CREW_TEAM_SERVER] project=%s member=%s event=turn_sync seconds=%.1f failed=%t", project, logUsernameForUserID(caller), time.Since(started).Seconds(), err != nil)
+			if err != nil {
+				log.Printf("[CREW_TEAM_SERVER] project=%s member=%s event=turn_sync seconds=%.1f failed=true reason=%s error_type=%T", teamLogID(project), teamLogID(caller), time.Since(started).Seconds(), crewOfflineErrorReason(err), err)
+				return
+			}
+			log.Printf("[CREW_TEAM_SERVER] project=%s member=%s event=turn_sync seconds=%.1f result=ok", teamLogID(project), teamLogID(caller), time.Since(started).Seconds())
 		}()
 	}
 	stages.mark("tab")
