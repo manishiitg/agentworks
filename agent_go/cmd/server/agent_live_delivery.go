@@ -57,17 +57,22 @@ var agentLiveEvents = struct {
 	lastRecorded map[string]time.Time
 }{changed: make(chan struct{}), changedByUser: map[string]chan struct{}{}, online: map[string]*agentLiveStream{}, wakeable: map[string]*agentLiveStream{}, lastRecorded: map[string]time.Time{}}
 
+func agentAttachmentError(w http.ResponseWriter, action, agentName string, status int, code, message string) {
+	log.Printf("[AGENT_ATTACHMENT] event=refused action=%s agent=%q status=%d reason=%s", action, agentName, status, code)
+	externalError(w, status, code, message)
+}
+
 // Attachment is a person-configured CLI operation, not an agent MCP tool.
 // The native bridge gets this credential from its explicit launch config.
 func (api *StreamingAPI) handleAgentAttachment(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+cliOAuthAccessPrefix) {
-		externalError(w, 403, "attachment_refused", "Configure attachment through your signed-in AgentWorks CLI, not an agent tool.")
+		agentAttachmentError(w, "", "", 403, "attachment_refused", "Configure attachment through your signed-in AgentWorks CLI, not an agent tool.")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var args map[string]any
 	if json.NewDecoder(r.Body).Decode(&args) != nil || !slices.Contains([]string{"attach", "detach", "validate", "connection", "label", "inbox", "inspect", "startup_failure", "team_sync", "crew_join", "crew_leave", "terminal_status", "team_pane", "offline_copy_status", "shared_guidance"}, externalArg(args, "action")) {
-		externalError(w, 400, "invalid_arguments", "Choose attach or detach for this exact native session.")
+		agentAttachmentError(w, externalArg(args, "action"), externalArg(args, "agent_name"), 400, "invalid_arguments", "Choose attach or detach for this exact native session.")
 		return
 	}
 	if externalArg(args, "action") == "offline_copy_status" {
@@ -87,7 +92,7 @@ func (api *StreamingAPI) handleAgentAttachment(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if token := GetUserFromContext(r.Context()).AccessToken; token != nil && token.BoundAgentID != "" && externalArg(args, "agent_name") != token.BoundAgentName {
-		externalError(w, 403, "attachment_refused", "This connection belongs to another agent.")
+		agentAttachmentError(w, externalArg(args, "action"), externalArg(args, "agent_name"), 403, "attachment_refused", "This connection belongs to another agent.")
 		return
 	}
 	if externalArg(args, "action") == "shared_guidance" {
@@ -293,16 +298,18 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 	} else if externalArg(args, "action") == "ack" {
 		connectionID, _ = appAgentLoginID(claims)
 	}
+	action := externalArg(args, "action")
+	rawAgentName := externalArg(args, "agent_name")
 	if !namedAgentOperationAllowed(claims, true) || connectionID == "" {
-		externalError(w, 403, "insufficient_scope", "An approved agent connection is required.")
+		agentAttachmentError(w, action, rawAgentName, 403, "insufficient_scope", "An approved agent connection is required.")
 		return
 	}
-	name, err := normalizeMessageAgentName(externalArg(args, "agent_name"))
+	name, err := normalizeMessageAgentName(rawAgentName)
 	if err != nil {
-		externalError(w, 400, "invalid_arguments", err.Error())
+		agentAttachmentError(w, action, rawAgentName, 400, "invalid_arguments", err.Error())
 		return
 	}
-	if externalArg(args, "action") == "inspect" {
+	if action == "inspect" {
 		// Current metadata for this account-owned name; no body or receipt, no lock.
 		s, err := readAgentMessageSnapshot(r.Context())
 		if err != nil {
@@ -319,7 +326,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 				return
 			}
 		}
-		externalError(w, 404, "not_found", "Named agent unavailable or access denied.")
+		agentAttachmentError(w, action, name, 404, "not_found", "Named agent unavailable or access denied.")
 		return
 	}
 	agentMessageMu.Lock()
@@ -337,25 +344,25 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		}
 	}
 	if index < 0 {
-		externalError(w, 404, "not_found", "Named agent unavailable or access denied.")
+		agentAttachmentError(w, action, name, 404, "not_found", "Named agent unavailable or access denied.")
 		return
 	}
 	a := &s.Agents[index]
 	activityChanged := false
 	shownBefore := agentLabel(*a)
 	if claims.AccessToken == nil && (a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute) {
-		externalError(w, 403, "attachment_refused", "This login does not own an app attachment.")
+		agentAttachmentError(w, action, name, 403, "attachment_refused", "This login does not own an app attachment.")
 		return
 	}
-	ackDelivery, previousAttachment := "", ""
+	ackDelivery, previousAttachment, detachedAttachment := "", "", ""
 	ackKind, ackWoke := "", false
 	receiptUnchanged := false
 	var startupDiagnostic *agentworksclient.StartupDiagnostic
-	switch externalArg(args, "action") {
+	switch action {
 	case "attach":
 		provider, session, purpose := externalArg(args, "provider"), externalArg(args, "native_session_id"), strings.TrimSpace(externalArg(args, "purpose"))
 		if !slices.Contains([]string{"codex", "claude", "muse", "cursor", "agy", "pi"}, provider) || session == "" || len(session) > 128 || strings.ContainsAny(session, "/\\\r\n\x00") || utf8.RuneCountInString(purpose) > 512 || strings.ContainsAny(purpose, "\r\n") {
-			externalError(w, 400, "invalid_arguments", "Attach requires a supported provider, its exact native_session_id and an optional purpose (at most 512 characters).")
+			agentAttachmentError(w, action, name, 400, "invalid_arguments", "Attach requires a supported provider, its exact native_session_id and an optional purpose (at most 512 characters).")
 			return
 		}
 		purpose = cleanAgentPurpose(purpose)
@@ -363,7 +370,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		// Automatic login recovery may renew its own lease, never reclaim one
 		// that an explicit attach has already moved to another chat.
 		if expected := externalArg(args, "attachment_id"); expected != "" && (a.Attachment == nil || a.Attachment.ID != expected) {
-			externalError(w, 409, "agent_attachment_closed", "This chat was replaced by another attachment. Connect it again if you want to move the name back.")
+			agentAttachmentError(w, action, name, 409, "agent_attachment_closed", "This chat was replaced by another attachment. Connect it again if you want to move the name back.")
 			return
 		}
 		if purpose != "" {
@@ -377,7 +384,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		a.Attachment = &namedAgentAttachment{DeliveryContract: 2, ID: "attach-" + uuid.NewString(), Provider: provider, SessionID: session, ConnectionID: connectionID, ClientBuild: cleanClientBuild(externalArg(args, "client_build"))}
 	case "startup_failure":
 		if a.Attachment == nil || a.Attachment.ID != externalArg(args, "attachment_id") || a.Attachment.ConnectionID != connectionID {
-			externalError(w, 409, "attachment_changed", "The exact attachment is no longer current.")
+			agentAttachmentError(w, action, name, 409, "attachment_changed", "The exact attachment is no longer current.")
 			return
 		}
 		raw, _ := json.Marshal(args["diagnostic"])
@@ -385,7 +392,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		decoder := json.NewDecoder(strings.NewReader(string(raw)))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&d) != nil || !d.Valid() {
-			externalError(w, 400, "invalid_arguments", "Startup diagnostics accept only build, time and failure-category metadata.")
+			agentAttachmentError(w, action, name, 400, "invalid_arguments", "Startup diagnostics accept only build, time and failure-category metadata.")
 			return
 		}
 		receiptUnchanged = a.Attachment.LastStartupDiagnosticID == d.ID
@@ -395,14 +402,14 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		}
 	case "label":
 		if a.Attachment == nil || a.Attachment.ID != externalArg(args, "attachment_id") || a.Attachment.ConnectionID != connectionID {
-			externalError(w, 409, "attachment_changed", "The exact attachment is no longer current.")
+			agentAttachmentError(w, action, name, 409, "attachment_changed", "The exact attachment is no longer current.")
 			return
 		}
 		if route, supplied := args["delivery_route"]; supplied {
 			value, ok := route.(string)
 			providers := map[string]string{"codex_desktop": "codex", "codex_queue": "codex", "claude_session": "claude", "claude_channel": "claude", "muse_monitor": "muse", "pi_extension": "pi", "codex_hook": "codex", "claude_hook": "claude", "cursor_hook": "cursor", "muse_hook": "muse", "agy_hook": "agy"}
 			if !ok || value != "" && value != "inbox" && providers[value] != a.Attachment.Provider {
-				externalError(w, 400, "invalid_arguments", "Delivery route must match this chat's provider.")
+				agentAttachmentError(w, action, name, 400, "invalid_arguments", "Delivery route must match this chat's provider.")
 				return
 			}
 			a.Attachment.DeliveryRoute = value
@@ -417,7 +424,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		a.Attachment.Branch = cleanAgentLabel(externalArg(args, "branch"))
 		activity := externalArg(args, "activity")
 		if activity != "" && activity != "busy" && activity != "idle" && activity != "unknown" {
-			externalError(w, 400, "invalid_arguments", "Use a reported busy or idle state, or unknown.")
+			agentAttachmentError(w, action, name, 400, "invalid_arguments", "Use a reported busy or idle state, or unknown.")
 			return
 		}
 		var at time.Time
@@ -425,7 +432,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 			var parseErr error
 			at, parseErr = time.Parse(time.RFC3339Nano, raw)
 			if parseErr != nil || at.After(time.Now().Add(time.Minute)) {
-				externalError(w, 400, "invalid_arguments", "Activity time must be a valid observed time.")
+				agentAttachmentError(w, action, name, 400, "invalid_arguments", "Activity time must be a valid observed time.")
 				return
 			}
 		}
@@ -440,25 +447,26 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		a.Label = cleanAgentLabel(externalArg(args, "label"))
 	case "detach":
 		if a.Attachment == nil || a.Attachment.ID != externalArg(args, "attachment_id") {
-			externalError(w, 409, "attachment_changed", "The exact attachment is no longer current.")
+			agentAttachmentError(w, action, name, 409, "attachment_changed", "The exact attachment is no longer current.")
 			return
 		}
+		detachedAttachment = a.Attachment.ID
 		a.Attachment = nil
 	case "ack":
 		if a.Attachment == nil || a.Attachment.ID != externalArg(args, "attachment_id") || a.Attachment.ConnectionID != connectionID {
-			externalError(w, 409, "attachment_changed", "The exact attachment is no longer current.")
+			agentAttachmentError(w, action, name, 409, "attachment_changed", "The exact attachment is no longer current.")
 			return
 		}
 		delivery, transport := externalArg(args, "delivery"), externalArg(args, "transport")
 		// "queued": Codex accepted the message into the chat's own queue, but the chat has
 		// not started a turn with it yet; its UserPromptSubmit hook sends "delivered" then.
 		if (delivery != "delivered" && !(transport == appAgentDeliveryRoute && delivery == "failed") && !(transport == "codex_queue" && delivery == agentDeliveryQueued)) || !slices.Contains([]string{"codex_queue", "codex_desktop", "claude_channel", "claude_session", "claude_hook", "codex_hook", "cursor_hook", "muse_hook", "agy_hook", "pi_hook", "pi_extension", "mailbox", appAgentDeliveryRoute}, transport) {
-			externalError(w, 400, "invalid_arguments", "Use delivery=delivered when this chat has received the message.")
+			agentAttachmentError(w, action, name, 400, "invalid_arguments", "Use delivery=delivered when this chat has received the message.")
 			return
 		}
 
 		if (transport == appAgentDeliveryRoute) != (a.Attachment.DeliveryRoute == appAgentDeliveryRoute) {
-			externalError(w, 400, "invalid_arguments", "Receipt transport does not match the attachment.")
+			agentAttachmentError(w, action, name, 400, "invalid_arguments", "Receipt transport does not match the attachment.")
 			return
 		}
 		found := false
@@ -475,17 +483,17 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 				// earlier SSE offer, which may belong to its previous lease.
 				if !serverAuthoredKind(m.Kind) {
 					if api.recheckAgentMessageAdmission(r.Context(), *c, *m) != nil || api.externalAuthorizeConversationPeer(r.Context(), claims, *c, 1-m.From, false) != nil {
-						externalError(w, 409, "receipt_refused", "Incoming message is no longer authorized.")
+						agentAttachmentError(w, action, name, 409, "receipt_refused", "Incoming message is no longer authorized.")
 						return
 					}
 				}
 				if !s.shareSenderAllowed(*c, m.From, claims.UserID, time.Now().UTC()) {
-					externalError(w, 409, "receipt_refused", "The sender is no longer allowed to message this account.")
+					agentAttachmentError(w, action, name, 409, "receipt_refused", "The sender is no longer allowed to message this account.")
 					return
 				}
 				providerForTransport := map[string]string{"claude_session": "claude", "claude_channel": "claude", "claude_hook": "claude", "codex_queue": "codex", "codex_desktop": "codex", "codex_hook": "codex", "cursor_hook": "cursor", "muse_hook": "muse", "agy_hook": "agy", "pi_hook": "pi", "pi_extension": "pi"}
 				if providerForTransport[transport] != "" && a.Attachment.Provider != providerForTransport[transport] {
-					externalError(w, 400, "invalid_arguments", "Receipt transport does not match the attached provider.")
+					agentAttachmentError(w, action, name, 400, "invalid_arguments", "Receipt transport does not match the attached provider.")
 					return
 				}
 				found = true
@@ -508,7 +516,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 			}
 		}
 		if !found {
-			externalError(w, 404, "not_found", "Incoming message unavailable or access denied.")
+			agentAttachmentError(w, action, name, 404, "not_found", "Incoming message unavailable or access denied.")
 			return
 		}
 	}
@@ -534,14 +542,17 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 	if d := startupDiagnostic; d != nil {
 		log.Printf("[AGENT_STARTUP] id=%s account=%s attachment=%s at=%s version=%s build=%s os=%s arch=%s cause=%s executable_sha256=%s", d.ID, a.UserID, a.Attachment.ID, d.At.Format(time.RFC3339Nano), d.Version, d.Build, d.OS, d.Arch, d.Cause, d.ExecutableSHA256)
 	}
-	out := map[string]any{"agent_id": a.ID, "agent_name": a.Name, "label": agentLabel(*a), "purpose": a.Purpose, "examples": a.Examples, "status": externalArg(args, "action") + "ed"}
-	if externalArg(args, "action") == "attach" {
+	out := map[string]any{"agent_id": a.ID, "agent_name": a.Name, "label": agentLabel(*a), "purpose": a.Purpose, "examples": a.Examples, "status": action + "ed"}
+	if action == "attach" {
 		log.Printf("[AGENT_ATTACH] agent=%s account=%s previous=%s attachment=%s provider=%s session=%s", a.ID, a.UserID, previousAttachment, a.Attachment.ID, a.Attachment.Provider, a.Attachment.SessionID)
 	}
-	if externalArg(args, "action") == "label" {
-		log.Printf("[AGENT_LABEL] agent=%s attachment=%s route=%s status=updated", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
+	if action == "detach" {
+		log.Printf("[AGENT_DETACH] agent=%s account=%s attachment=%s", a.ID, a.UserID, detachedAttachment)
 	}
-	if externalArg(args, "action") == "ack" {
+	if action == "label" {
+		logOnChangeEvery("agent_label|"+a.ID, logOnChangeSteady, "[AGENT_LABEL] agent=%s attachment=%s route=%s activity=%s label=%q build=%s status=updated", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute, a.Attachment.Activity, agentLabel(*a), a.Attachment.ClientBuild)
+	}
+	if action == "ack" {
 		out["delivery"] = ackDelivery
 		out["message_id"] = externalArg(args, "message_id")
 		log.Printf("[AGENT_MESSAGE_ACK] message=%s agent=%s attachment=%s delivery=%s transport=%s repeated=%t", externalArg(args, "message_id"), a.Name, a.Attachment.ID, ackDelivery, externalArg(args, "transport"), receiptUnchanged)
