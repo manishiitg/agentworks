@@ -219,3 +219,48 @@ func TestContinuedAccessOnlySelectedTeam(t *testing.T) {
 		t.Fatal("second Team with identical members widened scope")
 	}
 }
+
+func TestContinuedAccessRequiresRemoteAcknowledgement(t *testing.T) {
+	for _, tc := range []struct {
+		name, probe, apply string
+		supported, applied bool
+	}{
+		{"legacy", `{}`, `{"ok":true}`, false, false},
+		{"mismatched account", `{"access_supported":true,"maker":"other"}`, `{"applied":false}`, false, false},
+		{"missing acknowledgment", `{"access_supported":true,"maker":"maker"}`, `{"access_supported":true}`, true, false},
+		{"supported", `{"access_supported":true,"maker":"maker"}`, `{"applied":true}`, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != continuedAccessRoute("team") {
+					http.NotFound(w, r)
+					return
+				}
+				if r.Method == http.MethodGet {
+					w.Write([]byte(tc.probe))
+					return
+				}
+				w.Write([]byte(tc.apply))
+			}))
+			defer srv.Close()
+			c := desktopConnection{ID: "cloud", Server: srv.URL, User: UserInfo{ID: "maker"}}
+			rows := []continuePlace{{Connection: "cloud", Kind: "server", Team: "team", Space: "team"}}
+			if supportsContinuedAccess(t.Context(), "owner", c, rows) != tc.supported {
+				t.Fatal("wrong destination capability")
+			}
+			key := continueOnlineCardKey("owner", "ack")
+			p := &continueOnlinePlan{conn: c, team: "team", access: &continuedSelection{}, accessReceipt: "one-use", Status: "moved", ProjectID: "target", Done: &continueOnlineDone{ChatID: "new", SetupState: "ready"}}
+			continueOnlineCards.Lock()
+			continueOnlineCards.plans[key] = p
+			continueOnlineCards.Unlock()
+			defer func() {
+				continueOnlineCards.Lock()
+				delete(continueOnlineCards.plans, key)
+				continueOnlineCards.Unlock()
+			}()
+			if finishContinuedAccess(t.Context(), "owner", key, p, "ready", 0) != tc.applied || (p.Done.SetupState == "ready") != tc.applied {
+				t.Fatal("apply was not confirmed correctly")
+			}
+		})
+	}
+}

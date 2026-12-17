@@ -55,13 +55,28 @@ type continuedAccessRequest struct {
 	Chat    string            `json:"chat,omitempty"`
 }
 type continuedAccessResult struct {
-	Ticket  string `json:"ticket,omitempty"`
-	Maker   string `json:"maker,omitempty"`
-	Applied bool   `json:"applied,omitempty"`
+	Supported bool   `json:"access_supported,omitempty"`
+	Ticket    string `json:"ticket,omitempty"`
+	Maker     string `json:"maker,omitempty"`
+	Applied   bool   `json:"applied,omitempty"`
 }
 
 func continuedAccessRoute(team string) string {
 	return "/api/crew-teams/" + url.PathEscape(team) + "/continue-from-mac/access"
+}
+
+// A successful tab lookup alone does not prove that a mixed-version
+// destination can redeem the review. Probe the same authenticated route.
+func supportsContinuedAccess(ctx context.Context, user string, c desktopConnection, places []continuePlace) bool {
+	for _, p := range places {
+		if p.Kind != "server" || p.Space != onlineSpaceTeam || p.Problem != "" || p.Team == "" || p.Connection != c.ID || c.User.ID == "" {
+			continue
+		}
+		var out continuedAccessResult
+		err := crewTeamRemoteJSON(ctx, user, c, http.MethodGet, continuedAccessRoute(p.Team), nil, &out)
+		return err == nil && out.Supported && out.Maker == c.User.ID
+	}
+	return false
 }
 
 func prepareContinuedAccess(ctx context.Context, src continueSource, p continuePlace, c desktopConnection, choice continuedChoice) *continuedSelection {
@@ -229,6 +244,15 @@ func (api *StreamingAPI) handleContinuedAccess(w http.ResponseWriter, req *http.
 	}
 	if !personalContinuationCaller(c, team) {
 		refuse(403, "not_personal")
+		return
+	}
+	if req.Method == http.MethodGet {
+		t, err := readCrewTeamReadOnly(team)
+		if err != nil || !t.On || !t.member(c.UserID) {
+			refuse(403, "team_unavailable")
+			return
+		}
+		externalJSON(w, continuedAccessResult{Supported: true, Maker: c.UserID})
 		return
 	}
 	var in continuedAccessRequest

@@ -199,8 +199,9 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 		rows = append(rows, group...)
 	}
 	if !selecting {
-		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d", project, user, len(rows))
-		externalJSON(w, map[string]any{"places": rows, "access_supported": claims.AccessToken == nil})
+		supported := claims.AccessToken == nil && supportsContinuedAccess(ctx, user, server, groups[0])
+		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d access_supported=%t", project, user, len(rows), supported)
+		externalJSON(w, map[string]any{"places": rows, "access_supported": supported})
 		return
 	}
 	for _, row := range rows {
