@@ -254,9 +254,9 @@ describe('useHeaderTeam (#8446)', () => {
     expect([...profile.querySelectorAll('li')].map(row => row.textContent)).toEqual(['What passed?', 'What is blocked?'])
     expect(document.querySelector('[aria-label="Only these questions"]')).toBeTruthy()
     const instructions = document.querySelector<HTMLDetailsElement>('section[aria-label="Share with Team"] details')!
-    expect(instructions.open).toBe(false)
-    await act(async () => { instructions.querySelector('summary')!.click() })
     expect(instructions.open).toBe(true)
+    await act(async () => { instructions.querySelector('summary')!.click() })
+    expect(instructions.open).toBe(false)
     expect(instructions.querySelector('select')?.textContent).toContain('Peer')
     expect(mocks.teamRequest).not.toHaveBeenCalled()
     await act(async () => { shareSwitch!.click() })
@@ -368,8 +368,18 @@ describe('useHeaderTeam (#8446)', () => {
     expect(result?.standalone).toBeUndefined()
   })
 
-  // #8510: per-person View only / Can type under Chosen people (no temporary typing grant, preserves existing typing default, keeps state on save failure).
-  it('supports per-person View only and Can type in TeamBox Chosen people when pair_access_enabled is true (#8510)', async () => {
+  it('explains Mac availability before pairing without saving anything', async () => {
+    const mac = makeAgent({ place: 'mac', audience: 'only_me' })
+    const state = makeOnlineTeamState({ panel_kind: 'mac_team' }, [mac])
+    mocks.crewSharePage.mockResolvedValue(makeSharePage(mac.key, { pair: 'only_me', pair_access_enabled: true }))
+    await act(async () => root.render(<div data-chat-header><TeamBox state={state} agent={mac} projectId="project" tabId="mac" /></div>))
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-chip="pairing"]')!.click() })
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('asleep, off or offline')
+    expect(mocks.teamRequest).not.toHaveBeenCalled()
+  })
+
+  // #8510: per-person View only / Read and reply under Chosen people (no temporary typing grant, preserves existing typing default, keeps state on save failure).
+  it('supports per-person View only and Read and reply in TeamBox Chosen people when pair_access_enabled is true (#8510)', async () => {
     const teamState = makeOnlineTeamState({
       people: [
         { user_id: 'owner-1', name: 'Owner', you: true, note: 'owner' },
@@ -402,6 +412,8 @@ describe('useHeaderTeam (#8446)', () => {
       select().value = 'maya'
       select().dispatchEvent(new Event('change', { bubbles: true }))
     })
+    expect(mocks.teamRequest).not.toHaveBeenCalled()
+    expect(select().nextElementSibling?.textContent).toBe('Read and reply')
     const viewOnlyGrant = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'View only')!
     await act(async () => { viewOnlyGrant.click() })
 
@@ -409,30 +421,30 @@ describe('useHeaderTeam (#8446)', () => {
       { project: 'online-proj', connection: undefined },
       '/agent-rule',
       'POST',
-      { agent_key: 'team-agent-lead', pair: 'chosen', people: ['maya'], pair_access: { default: 'view', people: { maya: 'view' } } },
+      { agent_key: 'team-agent-lead', pair: 'chosen', people: ['maya'], pair_access: { default: 'type', people: { maya: 'view' } } },
     )
 
-    // Add Eli as Can type while keeping Maya as View only.
+    // Add Eli as Read and reply while keeping Maya as View only.
     const addBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Add a person'))!
     await act(async () => { addBtn.click() })
     await act(async () => {
       select().value = 'eli'
       select().dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const canTypeGrant = [...document.querySelectorAll<HTMLButtonElement>('button')].filter(btn => btn.textContent === 'Can type').at(-1)!
+    const canTypeGrant = [...document.querySelectorAll<HTMLButtonElement>('button')].filter(btn => btn.textContent === 'Read and reply').at(-1)!
     await act(async () => { canTypeGrant.click() })
 
     expect(mocks.teamRequest).toHaveBeenLastCalledWith(
       { project: 'online-proj', connection: undefined },
       '/agent-rule',
       'POST',
-      { agent_key: 'team-agent-lead', pair: 'chosen', people: ['maya', 'eli'], pair_access: { default: 'view', people: { maya: 'view', eli: 'type' } } },
+      { agent_key: 'team-agent-lead', pair: 'chosen', people: ['maya', 'eli'], pair_access: { default: 'type', people: { maya: 'view', eli: 'type' } } },
     )
 
     // Save error leaves Maya's access untouched and renders an alert.
     mocks.teamRequest.mockRejectedValueOnce(new Error('Couldn’t save'))
     const mayaGroup = document.querySelector('[role="group"][aria-label="Access for Maya"]')!
-    const mayaCanType = [...mayaGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Can type')!
+    const mayaCanType = [...mayaGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Read and reply')!
     await act(async () => { mayaCanType.click() })
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save')
     expect([...mayaGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'View only')?.getAttribute('aria-pressed')).toBe('true')
@@ -443,12 +455,20 @@ describe('useHeaderTeam (#8446)', () => {
       { project: 'online-proj', connection: undefined },
       '/agent-rule',
       'POST',
-      { agent_key: 'team-agent-lead', pair: 'chosen', people: ['maya'], pair_access: { default: 'view', people: { maya: 'view' } } },
+      { agent_key: 'team-agent-lead', pair: 'chosen', people: ['maya'], pair_access: { default: 'type', people: { maya: 'view' } } },
+    )
+
+    // Expanding the audience must not upgrade a saved View only member.
+    const everyone = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(btn => btn.textContent?.includes('Whole Team'))!
+    await act(async () => { everyone.click() })
+    expect(mocks.teamRequest).toHaveBeenLastCalledWith(
+      { project: 'online-proj', connection: undefined }, '/agent-rule', 'POST',
+      { agent_key: 'team-agent-lead', pair: 'whole_team', people: [], pair_access: { default: 'type', people: { maya: 'view' } } },
     )
   })
 
-  // #8510: Whole Team starts at View only, supports individual exceptions in both directions, and refreshes stale state when Team view updates.
-  it('supports Whole Team default + individual exceptions, legacy absent pair_access as Can type, and stale view refresh (#8510)', async () => {
+  // #8834: Whole Team starts at Read and reply, supports individual exceptions in both directions, and refreshes stale state when Team view updates.
+  it('supports Whole Team default + individual exceptions, legacy absent pair_access as Read and reply, and stale view refresh (#8510)', async () => {
     const people = [
       { user_id: 'owner-1', name: 'Owner', you: true, note: 'owner' },
       { user_id: 'maya', name: 'Maya', you: false, note: 'Team' },
@@ -456,7 +476,7 @@ describe('useHeaderTeam (#8446)', () => {
     ] as unknown as TeamTabView['people']
     let teamState = makeOnlineTeamState({ people }, [makeAgent({ audience: 'chosen', people: [{ user_id: 'eli', name: 'Eli' }] })])
     const ownChat = makeTab()
-    // Existing pair without pair_access defaults to Can type.
+    // Existing pair without pair_access defaults to Read and reply.
     mocks.crewSharePage.mockResolvedValue(makeSharePage('team-agent-lead', {
       pair: 'chosen',
       people: [{ user_id: 'eli', name: 'Eli' }],
@@ -474,27 +494,33 @@ describe('useHeaderTeam (#8446)', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
     const eliGroup = document.querySelector('[role="group"][aria-label="Access for Eli"]')!
-    expect([...eliGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Can type')?.getAttribute('aria-pressed')).toBe('true')
+    expect([...eliGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Read and reply')?.getAttribute('aria-pressed')).toBe('true')
 
-    // Switching to Whole Team starts at View only.
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('runs on your Mac')
+    // Switching to Whole Team starts at Read and reply.
     const wholeTeamRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(btn => btn.textContent?.includes('Whole Team'))!
     await act(async () => { wholeTeamRadio.click() })
     expect(mocks.teamRequest).toHaveBeenLastCalledWith(
       { project: 'online-proj', connection: undefined },
       '/agent-rule',
       'POST',
-      { agent_key: 'team-agent-lead', pair: 'whole_team', people: [], pair_access: { default: 'view' } },
+      { agent_key: 'team-agent-lead', pair: 'whole_team', people: [], pair_access: { default: 'type' } },
     )
 
-    // Add Eli as a Can type exception under Whole Team View only.
-    const letTypeBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Let someone type'))!
+    const everyone = document.querySelector('[aria-label="Access for Whole Team"]')!
+    const levels = [...everyone.querySelectorAll<HTMLButtonElement>('button')]
+    expect(levels.find(btn => btn.textContent === 'Read and reply')?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { levels.find(btn => btn.textContent === 'View only')!.click() })
+
+    // Add Eli as a Read and reply exception under Whole Team View only.
+    const letTypeBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Let someone reply'))!
     await act(async () => { letTypeBtn.click() })
     const select = () => document.querySelector<HTMLSelectElement>('select[aria-label="Choose a teammate"]')!
     await act(async () => {
       select().value = 'eli'
       select().dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const allowTyping = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Allow typing')!
+    const allowTyping = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Allow replies')!
     await act(async () => { allowTyping.click() })
     expect(mocks.teamRequest).toHaveBeenLastCalledWith(
       { project: 'online-proj', connection: undefined },
@@ -525,7 +551,7 @@ describe('useHeaderTeam (#8446)', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
 
     const wholeGroup = document.querySelector('[role="group"][aria-label="Access for Whole Team"]')!
-    expect([...wholeGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Can type')?.getAttribute('aria-pressed')).toBe('true')
+    expect([...wholeGroup.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Read and reply')?.getAttribute('aria-pressed')).toBe('true')
     const mayaException = document.querySelector('[role="group"][aria-label="Access for Maya"]')!
     expect([...mayaException.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'View only')?.getAttribute('aria-pressed')).toBe('true')
   })

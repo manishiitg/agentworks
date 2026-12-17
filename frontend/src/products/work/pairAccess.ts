@@ -75,7 +75,7 @@ export function chosenPairPayload(levels: Record<string, PairAccessLevel>, order
   return {
     pair: 'chosen',
     people: ids,
-    pair_access: { default: 'view', people: peopleMap },
+    pair_access: { default: 'type', people: peopleMap },
   }
 }
 

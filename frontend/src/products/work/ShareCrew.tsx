@@ -7,7 +7,7 @@ import { OverlapChip } from './OverlapChip'
 import { AgentDetailSection } from '../../components/chat/AgentDetailSection'
 import { Avatar } from '../../components/ui/Avatar'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
-import { PairAccessControls } from './PairAccessControls'
+import { PairAccessControls, PairingAvailability } from './PairAccessControls'
 import { isPairAccessEnabled } from './pairAccess'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
@@ -239,6 +239,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const shareChoice = ask && (ask.can_change || !ask.fixed) && <div className={bare ? 'flex flex-wrap items-center justify-between gap-2' : 'w-full space-y-1.5'}>
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     {pairAccessEnabled ? <div className="w-full">
+      <PairingAvailability agent={row} target={target} />
       <PairAccessControls options={ask.share_options} audience={ask.pair} chosenPeople={ask.people || []} pairAccess={ask.pair_access} teammates={members} connection={target.connection} canChange={ask.can_change} busy={busy} cardRead onSave={payload => save(payload)} />
     </div> : <>
     <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className={`flex overflow-hidden rounded-lg border border-border ${bare ? "" : "w-full"}`}>

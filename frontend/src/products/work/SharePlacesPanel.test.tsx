@@ -346,7 +346,8 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     // First active destination, not the Team tab. Team settings still exist after choosing Team.
     expect(document.querySelector('[role="switch"][aria-label="Share with Team"]')).toBeNull()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-share-dest="team"]')!.click() })
-    // The sole selector belongs to the closed per-person instructions, not setup (#8587).
+    // Advanced is open; the separate per-person instruction editor is still closed.
+    expect(document.querySelector<HTMLDetailsElement>('section[aria-label="Share with Team"] details')?.open).toBe(true)
     const selectors = document.querySelectorAll('[role="dialog"] select')
     expect(selectors).toHaveLength(1)
     expect(selectors[0].closest('details')?.open).toBe(false)

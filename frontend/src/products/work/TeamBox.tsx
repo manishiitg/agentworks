@@ -12,7 +12,7 @@ import { AgentCardPreview } from './AgentCardPreview'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
-import { PairAccessControls } from './PairAccessControls'
+import { PairAccessControls, PairingAvailability } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
 import { classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
@@ -526,9 +526,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const pairPanel = <section aria-label="Pairing: work together in this chat">
     <div className="mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold">Pairing: work together in this chat
       <SettingHelp label="pairing">{pairAccessEnabled
-        ? 'Choose who can open this chat and whether each person is View only or Can type, even when Team sharing is off.'
-        : 'People you pair with can read the conversation and type here with you, even when Team sharing is off.'}</SettingHelp>
+        ? 'Choose who can read this chat and who can reply, even when Team sharing is off.'
+        : 'People you pair with can read the conversation and reply here, even when Team sharing is off.'}</SettingHelp>
     </div>
+    <PairingAvailability agent={agent} target={target} />
     {fixedLine ? <p className="text-xs text-muted-foreground">{fixedLine}</p>
       : !cardRead && !card ? <p className="py-2 text-xs text-muted-foreground">Loading pairing settings…</p>
       : pairAccessEnabled ? <PairAccessControls options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} mirroredViewers={mirroredViewers} onSave={savePairAccess} />
@@ -596,7 +597,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       </>}
     </div>
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
-    {sharedNow && <details key={agentKey} className="mt-3 border-t border-border pt-3">
+    {sharedNow && <details key={agentKey} open className="mt-3 border-t border-border pt-3">
       <summary className="mb-2 cursor-pointer font-medium">Advanced</summary>
       <AgentCardPreview teammate profileActions={<>
         <SettingHelp label="agent card">This shows teammates what the agent does, what they can ask and any limits. Update in chat asks the agent to refresh its purpose and examples.</SettingHelp>
@@ -707,7 +708,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       </div>
       {here.size > 0 && <p className="pb-1 text-xs text-muted-foreground">Here now · {faces.filter(person => here.has(person.user_id)).map(person => person.name).join(', ')}</p>}
       <p className="text-xs text-muted-foreground">{agent?.can_pair_write
-        ? (audience === 'whole_team' ? 'Paired with the whole Team: you read it and type in it.' : 'Paired with you: you read it and type in it.')
+        ? (audience === 'whole_team' ? 'Paired with the whole Team: you can read and reply.' : 'Paired with you: you can read and reply.')
         : agent?.chat_invited
           ? 'View only: you can read this chat and ask through your own agent.'
           : 'Shared with you.'}</p>

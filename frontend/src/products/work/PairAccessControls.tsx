@@ -13,7 +13,15 @@ import {
   type PairAccessLevel,
   type PairAccessPayload,
 } from './pairAccess'
-import type { CrewShareChatOption } from './teamApi'
+import type { CrewShareChatOption, TeamTabAgent, TeamTarget } from './teamApi'
+
+export function PairingAvailability({ agent, target }: { agent?: TeamTabAgent; target?: TeamTarget }) {
+  const onMac = agent?.place ? agent.place === 'mac' : Boolean(target?.localProject)
+  if (!onMac || target?.sshConnection || agent?.online_project) return null
+  return <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+    This agent runs on your Mac. It can’t reply when your Mac is asleep, off or offline.
+  </p>
+}
 
 function AccessSegment({ label, value, disabled, onChange }: {
   label: string
@@ -47,7 +55,7 @@ function AccessSegment({ label, value, disabled, onChange }: {
             : 'border-transparent text-muted-foreground hover:text-foreground'
         }`}
       >
-        Can type
+        Read and reply
       </button>
     </div>
   )
@@ -56,8 +64,8 @@ function AccessSegment({ label, value, disabled, onChange }: {
 /**
  * Per-person and Whole Team pairing access controls (#8510, approved mockup mockups/pair-view-only/index.html):
  * - Off / Chosen people / Whole Team
- * - Chosen people: choose View only or Can type before adding (no temporary typing grant); toggle or remove each person independently.
- * - Whole Team: new invitation starts at View only; Everyone toggle sets the Team default; individual exceptions differ in either direction and return to default when set to the Team setting.
+ * - Chosen people: choose View only or Read and reply before adding (no temporary typing grant); toggle or remove each person independently.
+ * - Whole Team: new invitation starts at Read and reply; Everyone toggle sets the Team default; individual exceptions differ in either direction and return to default when set to the Team setting.
  */
 export function PairAccessControls({
   options,
@@ -141,8 +149,9 @@ export function PairAccessControls({
       return
     }
     if (value === 'whole_team') {
-      // Spec (#8510): Whole Team starts at View only for a new invitation.
-      void onSave(wholeTeamPairPayload('view'))
+      // A larger audience should not upgrade an existing View only invitation.
+      const existing = audience === 'chosen' ? chosenAccessMap(chosenPeople.map(person => person.user_id), pairAccess) : {}
+      void onSave(wholeTeamPairPayload('type', existing))
     }
   }
 
@@ -223,7 +232,12 @@ export function PairAccessControls({
           >
             <span className="min-w-0">
               <span className="block text-sm font-semibold">{choice.label}</span>
-              <span className="block text-xs text-muted-foreground">{choice.line}</span>
+              <span className="block text-xs text-muted-foreground">{
+                choice.value === 'chosen' ? 'Choose who can read this chat and who can also reply.'
+                  : choice.value !== 'whole_team' ? choice.line
+                    : audience === 'whole_team' ? 'Everyone can read. You choose who can reply.'
+                      : 'New teammates can read and reply by default.'
+              }</span>
             </span>
           </button>
         ))}
@@ -284,7 +298,7 @@ export function PairAccessControls({
                     onClick={() => void addWholeTeamException()}
                     className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   >
-                    {normalized.default === 'view' ? 'Allow typing' : 'Set view only'}
+                    {normalized.default === 'view' ? 'Allow replies' : 'Set view only'}
                   </button>
                 )}
                 <button type="button" disabled={busy} onClick={cancelAdding} className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -299,7 +313,7 @@ export function PairAccessControls({
                 className="mt-2.5 inline-flex items-center gap-1 rounded-lg border border-dashed border-primary/60 px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary/5 disabled:opacity-50"
               >
                 <Plus aria-hidden="true" className="h-3 w-3" />
-                {normalized.default === 'view' ? 'Let someone type' : 'Make someone view only'}
+                {normalized.default === 'view' ? 'Let someone reply' : 'Make someone view only'}
               </button>
             )
           )}
@@ -358,18 +372,18 @@ export function PairAccessControls({
                     <button
                       type="button"
                       disabled={locked}
-                      onClick={() => void addChosenPerson('view')}
-                      className="rounded-lg border border-primary bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
+                      onClick={() => void addChosenPerson('type')}
+                      className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                     >
-                      View only
+                      Read and reply
                     </button>
                     <button
                       type="button"
                       disabled={locked}
-                      onClick={() => void addChosenPerson('type')}
-                      className="rounded-lg border border-emerald-500/60 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/15 disabled:opacity-50 dark:text-emerald-400"
+                      onClick={() => void addChosenPerson('view')}
+                      className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
                     >
-                      Can type
+                      View only
                     </button>
                   </>
                 )}
@@ -394,8 +408,8 @@ export function PairAccessControls({
 
       {shownAudience !== 'only_me' ? (
         <div className="mt-3 grid gap-1 text-xs text-muted-foreground">
-          <span><strong className="font-medium text-foreground">View only</strong> · Read this chat and ask through your own agent.</span>
-          <span><strong className="font-medium text-foreground">Can type</strong> · Also send messages directly in this chat.</span>
+          <span><strong className="font-medium text-foreground">View only</strong> · Follow the chat without posting in it.</span>
+          <span><strong className="font-medium text-foreground">Read and reply</strong> · Read the conversation and send messages here.</span>
         </div>
       ) : teammates.length > 0 ? (
         <p className="mt-2.5 text-xs text-muted-foreground">Choose people to give each one their own access.</p>
