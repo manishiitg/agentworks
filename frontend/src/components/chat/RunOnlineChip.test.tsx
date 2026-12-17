@@ -47,6 +47,7 @@ it('needs no Team, leaves blank placement alone and starts only after confirmati
   expect(button()).toBeNull()
   await act(async () => root.render(chip(true)))
   expect(button().getAttribute('aria-label')).toBe('Run online')
+  expect(button().classList.contains('text-muted-foreground')).toBe(true)
   expect(button().textContent).toBe('')
   expect(button().querySelector('svg')).not.toBeNull()
   await act(async () => button().focus())
@@ -134,6 +135,8 @@ it('points to this tab’s plan instead of starting a second transfer or claimin
     expect(button().getAttribute('aria-label')).toBe({
       moving: 'Transferring…', failed: 'Transfer stopped', moved: 'View transfer',
     }[phase])
+    const tone = { moving: 'text-primary', failed: 'text-destructive', moved: 'text-muted-foreground' }[phase]
+    expect(button().classList.contains(tone)).toBe(true)
     expect(button().textContent).toBe('')
     await act(async () => button().click())
     expect(document.activeElement?.id).toBe('online-plan-my-chat')
