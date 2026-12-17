@@ -60,7 +60,7 @@ function MeetSharedAgents({ agents, scope, storageKey, onAsk, faceOf, connection
   <p className="font-semibold text-foreground">Shared with you</p>
 
   {/* Pointing at a row opens its agent card at once, as in the People list (owner, 15 Dec 13:33). */}
-  <ul className="mt-1 space-y-0.5">{rows.map(row=><li key={row.id}><AgentCardOnHover card={{name:row.name,owner:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context,watching:row.watching}}>
+  <ul className="mt-1 space-y-0.5">{rows.map(row=><li key={row.id}><AgentCardOnHover agent={row}>
    <button type="button" onClick={()=>onAsk(row)} className="block w-full min-w-0 rounded-md px-1.5 py-1 text-left hover:bg-background/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate font-medium text-foreground">{row.name}</span><span title={row.person||'a teammate'} className="shrink-0"><Avatar {...faceOf(row.person_id)} name={row.person||'a teammate'} connection={connection} className="h-4 w-4 rounded-full text-[8px]"/></span></span>
     <span className="block text-[11px] text-muted-foreground">
@@ -166,11 +166,10 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    {needsPurpose(row)&&<span className="block truncate pl-3 text-[10px] text-muted-foreground">A purpose helps teammates find this agent</span>}
   </button>
   // Pointing at a teammate's agent opens its card beside the row (owner, 12 Dec).
-  const card={name:name(row),owner:row.mine?undefined:row.person,purpose:row.purpose,features:row.features,responsibilities:row.responsibilities,limits:row.when_others_ask,examples:row.examples,workContext:row.work_context,watching:row.watching}
   if(!target||row.mine)return rowButton
   // One action per row, the row itself (owner, 15 Dec 12:29): no ••• with Message/Summarize/Join; Catch me up on the
   // person covers summaries.
-  return <AgentCardOnHover key={row.id} card={card}>{rowButton}</AgentCardOnHover>
+  return <AgentCardOnHover key={row.id} agent={row}>{rowButton}</AgentCardOnHover>
  }
  // One row per person, not per agent (owner, 11 Dec): photo, name and what they're on; their agents are one click in.
  const teammates=people.filter(item=>item.note!=='invited'&&(panelKind==='online_team'||(!item.you&&item.note!=='you')))

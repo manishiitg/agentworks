@@ -50,6 +50,44 @@ it('does not confuse Pairing with sharing an agent', async () => {
   } finally { await act(async () => root.unmount()) }
 })
 
+it('shows only profile details on Team Agent hover or focus, without sending an ask', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const agent = { id:'one', name:'Release helper', person:'Maintainer', purpose:'Checks releases',
+    examples:['What needs review?'], when_others_ask:'Read only', last_message:'private text',
+    shared:true, can_message:true, address:'agent:release' } as TeamPanelAgent
+  const card = () => document.querySelector('[role="tooltip"] [data-testid="agent-card"]')
+  const mail = vi.mocked(teamAgentMail)
+  mail.mockClear()
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(<TeamRoutes scope="team" agents={[agent]} target={{project:'team'}}/>))
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (1)"]')!
+    await act(async () => toggle.click())
+    const ask = host.querySelector<HTMLButtonElement>('[aria-label="Ask Release helper"]')!
+    await act(async () => {
+      ask.dispatchEvent(new MouseEvent('mouseover', { bubbles:true }))
+      vi.advanceTimersByTime(200)
+    })
+    expect(card()?.textContent).toContain('Maintainer')
+    expect(card()?.textContent).toContain('Checks releases')
+    expect(card()?.textContent).toContain('Read only')
+    expect(card()?.querySelector('li')?.textContent).toBe('What needs review?')
+    expect(card()?.textContent).not.toContain('private text')
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'})) })
+    expect(card()).toBeNull()
+    await act(async () => { ask.focus(); vi.advanceTimersByTime(200) })
+    expect(card()).toBeTruthy()
+    await act(async () => toggle.click())
+    expect(card()).toBeNull()
+    expect(mail).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.useRealTimers()
+  }
+})
+
 it('groups only strictly newer readable activity, asks once on click and acknowledges the captured cutoff', async () => {
   const base = {agent_id:'agent',person_id:'person',person:'Teammate',chat_readable:true,last_message:'do not display',last_message_at:new Date(5000).toISOString()}
   const view = {reachable:[base,{...base,agent_id:'two'}, {...base,person_id:'self'}, {...base,person_id:'denied',chat_readable:false},

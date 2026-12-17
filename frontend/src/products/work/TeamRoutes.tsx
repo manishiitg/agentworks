@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { AgentCardOnHover } from './AgentCardPreview'
 import { Bot } from 'lucide-react'
 import type { TeamPanelAgent } from './TeamPanel'
 import { TeamPanelRow } from './TeamPanelRow'
@@ -21,14 +22,15 @@ export function TeamRoutes({ agents, target, scope }: {
     {/* Preserve an open Ask draft on collapse without mounting the list on first load. */}
     {(expanded || question) && <div hidden={!expanded} className="mx-1.5 divide-y divide-border">
       {specialists.map(row => <div key={row.id} className="py-2">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2">
-          <p className="self-center font-medium leading-4 [overflow-wrap:anywhere]">{row.name}</p>
-          <button type="button" className="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-            aria-expanded={question === row.id} aria-label={'Ask ' + row.name}
-            onClick={() => setQuestion(question === row.id ? '' : row.id)}>Ask</button>
-          <p className="truncate text-[11px] text-muted-foreground" title={row.person}>{row.person}</p>
-          {row.purpose && <p className="col-span-2 mt-1 text-[11px] leading-4 text-muted-foreground [overflow-wrap:anywhere]">{row.purpose}</p>}
-        </div>
+        <AgentCardOnHover agent={row} disabled={!expanded}>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2">
+            <p className="self-center font-medium leading-4 [overflow-wrap:anywhere]">{row.name}</p>
+            <button type="button" className="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={question === row.id} aria-label={'Ask ' + row.name} aria-description={row.purpose}
+              onClick={() => setQuestion(question === row.id ? '' : row.id)}>Ask</button>
+            <p className="col-span-2 truncate text-[11px] text-muted-foreground">{row.person}</p>
+          </div>
+        </AgentCardOnHover>
         {question === row.id && <Suspense fallback={<p>Opening…</p>}>
           <div className="mt-2 flex max-h-80 min-h-32 flex-col overflow-auto">
             <Thread target={target} address={row.address} enabled={expanded} label={'Ask ' + row.name}
