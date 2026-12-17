@@ -52,6 +52,8 @@ export function OrganizationVaultTab() {
   const setVaultEndpoint = useCompanyPageStore(state => state.setVaultEndpoint)
   const browseCatalog = useCompanyPageStore(state => state.vaultBrowseCatalog)
   const setBrowseCatalog = useCompanyPageStore(state => state.setVaultBrowseCatalog)
+  const teamFilter = useCompanyPageStore(state => state.teamFilter)
+  const setTeamFilter = useCompanyPageStore(state => state.setTeamFilter)
   const closeCompany = useCompanyPageStore(state => state.setOpen)
 
   const activeView: CompanyVaultView = canManageVault ? vaultView : 'keys'
@@ -138,6 +140,15 @@ export function OrganizationVaultTab() {
         </nav>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+          {teamFilter && (
+            <div className="mx-auto mb-3 flex max-w-5xl items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
+                Filtered: {teamFilter.name}
+                <button type="button" aria-label="Clear team filter" onClick={() => setTeamFilter(null)} className="hover:opacity-75">×</button>
+              </span>
+              <span className="text-muted-foreground">Showing Organization Vault items for {teamFilter.name}.</span>
+            </div>
+          )}
           {showEndpoint ? (
             <div className="mx-auto max-w-5xl" data-testid="org-vault-endpoint-drawer">
               <div className="mb-4">

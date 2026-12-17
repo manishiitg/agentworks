@@ -12,6 +12,7 @@ import {
   type CompanySkillSummary,
 } from '../../../api/companySkills'
 import { useAuthStore } from '../../../stores/useAuthStore'
+import { useCompanyPageStore } from './companyPageStore'
 import { errorText } from './signInApps'
 
 const SCRIPT_EXTENSIONS = new Set([
@@ -154,15 +155,27 @@ export function CompanySkillsPanel() {
     }
   }
 
+  const teamFilter = useCompanyPageStore(state => state.teamFilter)
+  const setTeamFilter = useCompanyPageStore(state => state.setTeamFilter)
   const q = query.trim().toLowerCase()
   const skills = data?.skills ?? []
-  const filtered = skills.filter(
-    s => !q || `${s.name} ${s.slug} ${s.description} ${s.published_by_name || ''} ${s.updated_by_name || ''}`.toLowerCase().includes(q),
-  )
+  const filtered = skills.filter(s => {
+    if (teamFilter && s.access !== 'company' && !(s.allowed_teams || []).includes(teamFilter.id)) return false
+    return !q || `${s.name} ${s.slug} ${s.description} ${s.published_by_name || ''} ${s.updated_by_name || ''}`.toLowerCase().includes(q)
+  })
   const effectiveUserId = data?.current_user_id || currentUserId
 
   return (
     <section aria-label="Organization skills" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+      {teamFilter && (
+        <div className="mb-3 flex items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
+            Filtered: {teamFilter.name}
+            <button type="button" aria-label="Clear team filter" onClick={() => setTeamFilter(null)} className="hover:opacity-75">×</button>
+          </span>
+          <span className="text-muted-foreground">Showing Organization-wide and {teamFilter.name} skills &amp; plugins.</span>
+        </div>
+      )}
       {notice && (
         <p
           role="status"
