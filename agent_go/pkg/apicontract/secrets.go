@@ -74,13 +74,75 @@ type CompanyKeyMoveRow struct {
 	Groups []string `json:"groups" jsonschema:"nullable"`
 }
 
+// CompanyKeyTarget identifies one Team or person that can be granted access to an Organization key.
+type CompanyKeyTarget struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
+}
+
+// CompanyKeyItem is one Organization Vault key's metadata and access scope (never a value).
+type CompanyKeyItem struct {
+	Name          string             `json:"name"`
+	Access        string             `json:"access" jsonschema:"enum=organization,enum=scoped"`
+	AllowedTeams  []CompanyKeyTarget `json:"allowed_teams,omitempty"`
+	AllowedUsers  []CompanyKeyTarget `json:"allowed_users,omitempty"`
+	UpdatedAt     string             `json:"updated_at,omitempty"`
+	UpdatedBy     string             `json:"updated_by,omitempty"`
+	Revision      uint64             `json:"revision,omitempty"`
+	AudienceLabel string             `json:"audience_label,omitempty"`
+}
+
 // CompanyKeys is returned by GET /api/vault/company-keys.
 type CompanyKeys struct {
-	On     bool                `json:"on"`
-	Admin  bool                `json:"admin"`
-	Keys   []string            `json:"keys"`
-	ToMove []CompanyKeyMoveRow `json:"to_move,omitempty"`
-	Note   string              `json:"note,omitempty"`
+	On             bool                `json:"on"`
+	Admin          bool                `json:"admin"`
+	Keys           []string            `json:"keys"`
+	Items          []CompanyKeyItem    `json:"items,omitempty"`
+	AvailableTeams []CompanyKeyTarget  `json:"available_teams,omitempty"`
+	AvailableUsers []CompanyKeyTarget  `json:"available_users,omitempty"`
+	ToMove         []CompanyKeyMoveRow `json:"to_move,omitempty"`
+	Note           string              `json:"note,omitempty"`
+}
+
+// SaveCompanyKeyRequest is the body of PUT /api/vault/company-keys/{name}.
+type SaveCompanyKeyRequest struct {
+	EncryptedValue string   `json:"encrypted_value"`
+	Access         string   `json:"access,omitempty"`
+	AllowedTeams   []string `json:"allowed_teams,omitempty"`
+	AllowedUsers   []string `json:"allowed_users,omitempty"`
+}
+
+// UpdateCompanyKeyAccessRequest is the body of PUT /api/vault/company-keys/{name}/access.
+type UpdateCompanyKeyAccessRequest struct {
+	Access       string   `json:"access"`
+	AllowedTeams []string `json:"allowed_teams,omitempty"`
+	AllowedUsers []string `json:"allowed_users,omitempty"`
+}
+
+// CompanyKeyNotice is one pending chat-area notice about a newly shared, rotated, or removed Organization key (names only).
+type CompanyKeyNotice struct {
+	NoticeID  string `json:"notice_id"`
+	Kind      string `json:"kind" jsonschema:"enum=available,enum=removed"`
+	Name      string `json:"name"`
+	Audience  string `json:"audience"`
+	UpdatedBy string `json:"updated_by,omitempty"`
+	Revision  uint64 `json:"revision"`
+	Automatic bool   `json:"automatic,omitempty"`
+}
+
+// CompanyKeyNoticesRequest is the body of POST /api/vault/company-keys/notices.
+type CompanyKeyNoticesRequest struct {
+	WorkspacePath string `json:"workspace_path,omitempty"`
+	Project       string `json:"project,omitempty"`
+	Dismiss       string `json:"dismiss,omitempty"`
+	Apply         string `json:"apply,omitempty"`
+	ApplyAll      bool   `json:"apply_all,omitempty"`
+}
+
+// CompanyKeyNoticesResponse is returned by POST /api/vault/company-keys/notices.
+type CompanyKeyNoticesResponse struct {
+	Notices []CompanyKeyNotice `json:"notices"`
 }
 
 // CompanyKeysMoveRequest is the body of POST /api/vault/company-keys.
@@ -96,18 +158,25 @@ type CompanyKeysMoveResponse struct {
 
 // SecretsSchema is the root schema container exported to secrets.schema.json.
 type SecretsSchema struct {
-	CompanyKeyMoveRow       CompanyKeyMoveRow         `json:"company_key_move_row"`
-	CompanyKeys             CompanyKeys               `json:"company_keys"`
-	CompanyKeysMoveRequest  CompanyKeysMoveRequest    `json:"company_keys_move_request"`
-	CompanyKeysMoveResponse CompanyKeysMoveResponse   `json:"company_keys_move_response"`
-	DecryptRequest          SecretDecryptRequest      `json:"decrypt_request"`
-	EncryptRequest          SecretEncryptRequest      `json:"encrypt_request"`
-	EncryptResponse         SecretEncryptResponse     `json:"encrypt_response"`
-	GlobalSecret            GlobalSecretEntry         `json:"global_secret"`
-	SaveGlobalSecretRequest SaveGlobalSecretRequest   `json:"save_global_secret_request"`
-	SecretSourceRow         SecretSourceRow           `json:"secret_source_row"`
-	SecretSources           SecretSources             `json:"secret_sources"`
-	StoreProjectSecret      StoreProjectSecretRequest `json:"store_project_secret"`
-	Success                 SecretsSuccessResponse    `json:"success"`
-	ValueResponse           SecretValueResponse       `json:"value_response"`
+	CompanyKeyItem                CompanyKeyItem                `json:"company_key_item"`
+	CompanyKeyMoveRow             CompanyKeyMoveRow             `json:"company_key_move_row"`
+	CompanyKeyNotice              CompanyKeyNotice              `json:"company_key_notice"`
+	CompanyKeyNoticesRequest      CompanyKeyNoticesRequest      `json:"company_key_notices_request"`
+	CompanyKeyNoticesResponse     CompanyKeyNoticesResponse     `json:"company_key_notices_response"`
+	CompanyKeyTarget              CompanyKeyTarget              `json:"company_key_target"`
+	CompanyKeys                   CompanyKeys                   `json:"company_keys"`
+	CompanyKeysMoveRequest        CompanyKeysMoveRequest        `json:"company_keys_move_request"`
+	CompanyKeysMoveResponse       CompanyKeysMoveResponse       `json:"company_keys_move_response"`
+	DecryptRequest                SecretDecryptRequest          `json:"decrypt_request"`
+	EncryptRequest                SecretEncryptRequest          `json:"encrypt_request"`
+	EncryptResponse               SecretEncryptResponse         `json:"encrypt_response"`
+	GlobalSecret                  GlobalSecretEntry             `json:"global_secret"`
+	SaveCompanyKeyRequest         SaveCompanyKeyRequest         `json:"save_company_key_request"`
+	SaveGlobalSecretRequest       SaveGlobalSecretRequest       `json:"save_global_secret_request"`
+	SecretSourceRow               SecretSourceRow               `json:"secret_source_row"`
+	SecretSources                 SecretSources                 `json:"secret_sources"`
+	StoreProjectSecret            StoreProjectSecretRequest     `json:"store_project_secret"`
+	Success                       SecretsSuccessResponse        `json:"success"`
+	UpdateCompanyKeyAccessRequest UpdateCompanyKeyAccessRequest `json:"update_company_key_access_request"`
+	ValueResponse                 SecretValueResponse           `json:"value_response"`
 }

@@ -346,7 +346,7 @@ func (api *StreamingAPI) crewVaultSecretNames(ctx context.Context, project strin
 		log.Printf("[CREW_VAULT] project=%s secrets unavailable: %v", project, err)
 		return []string{}
 	}
-	names := withProjectCompanyKeys(contents.SecretNames) // company keys reach it directly (#4148)
+	names := withProjectCompanyKeysFor(project, contents.SecretNames) // org-wide + Team-scoped company keys (#4148, #8697)
 	slices.Sort(names)
 	return names
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
@@ -81,26 +82,38 @@ func companyKeyReader(person string) bool {
 	return strings.TrimSpace(person) != "" && !userAccessForClaims(&UserClaims{UserID: person}).Disabled
 }
 
-// withCompanyKeys adds every company key to a person's usable rows once company keys are on.
+// withCompanyKeys adds every Organization Vault key allowed for person to their usable rows once company keys are on.
 func withCompanyKeys(person string, rows []globalSecretEntry, all []globalSecretEntry) []globalSecretEntry {
 	if !companyKeyReader(person) || !companyKeysOn() {
 		return rows
 	}
+	st := readCompanyKeysPolicyState()
+	userTeams := personCompanyTeamIDs(person)
 	have := map[string]bool{}
 	for _, r := range rows {
 		have[r.Name] = true
 	}
 	for _, s := range all {
-		if isCompanyKeyName(s.Name) && !have[s.Name] {
+		if !isCompanyKeyName(s.Name) || have[s.Name] {
+			continue
+		}
+		p := st.Keys[s.Name]
+		if companyKeyPolicyAllowsPerson(p, person, userTeams) {
 			rows = append(rows, s)
 		}
 	}
 	return rows
 }
 
-// withProjectCompanyKeys is an online project's key selection: its project vault's keys plus every company key whose
-// name the project's own vault does not already use (the project's key wins).
+// withProjectCompanyKeys is an online project's key selection without a project ID: its project vault's keys plus
+// every org-wide company key whose name the project's own vault does not already use (the project's key wins).
 func withProjectCompanyKeys(vaultNames []string) []string {
+	return withProjectCompanyKeysFor("", vaultNames)
+}
+
+// withProjectCompanyKeysFor is an online project's key selection: its project vault's keys plus every Organization
+// key allowed for that project (org-wide keys plus Team-scoped keys whose Team is linked to the project).
+func withProjectCompanyKeysFor(project string, vaultNames []string) []string {
 	if !companyKeysOn() {
 		return vaultNames
 	}
@@ -110,7 +123,7 @@ func withProjectCompanyKeys(vaultNames []string) []string {
 	}
 	out := append([]string{}, vaultNames...)
 	for _, n := range companyKeyNames() {
-		if !own[n] {
+		if !own[n] && companyKeyAllowedForProject(n, project) {
 			out = append(out, n)
 		}
 	}
@@ -163,8 +176,16 @@ type companyKeysView = apicontract.CompanyKeys
 func (api *StreamingAPI) companyKeysFor(ctx context.Context, person string) (companyKeysView, error) {
 	view := companyKeysView{On: companyKeysOn(), Admin: canManageGlobalSecrets(person), Keys: []string{}}
 	switch {
-	case view.On || view.Admin:
+	case view.Admin:
 		view.Keys = companyKeyNames()
+	case view.On:
+		st := readCompanyKeysPolicyState()
+		userTeams := personCompanyTeamIDs(person)
+		for _, name := range companyKeyNames() {
+			if companyKeyPolicyAllowsPerson(st.Keys[name], person, userTeams) {
+				view.Keys = append(view.Keys, name)
+			}
+		}
 	default:
 		rows, err := permittedGlobalSecrets(ctx, person)
 		if err != nil {
@@ -176,6 +197,10 @@ func (api *StreamingAPI) companyKeysFor(ctx context.Context, person string) (com
 			}
 		}
 		sort.Strings(view.Keys)
+	}
+	view.Items = companyKeyItemsFor(person, view.Admin, view.Keys)
+	if view.Admin {
+		view.AvailableTeams, view.AvailableUsers = companyKeyTargetsForAdmin()
 	}
 	if !view.On && view.Admin {
 		groups, err := companyKeyGroups(ctx, person)
@@ -243,10 +268,34 @@ func (api *StreamingAPI) moveCompanyKeys(ctx context.Context, actor string, leav
 	return len(names) - left, left, nil
 }
 
-// handleCompanyKeys: GET lists company keys (everyone; administrators also see what the move would change); POST
-// /move runs the one-off move (administrators). Adding, replacing and removing use /api/secrets/global.
+// handleCompanyKeys: GET lists company keys (everyone sees keys allowed for them; admins see all + targets + move preview);
+// POST runs the one-off move (administrators). On Mac local mode, proxies to the signed-in company server when available.
 func (api *StreamingAPI) handleCompanyKeys(w http.ResponseWriter, r *http.Request) {
 	person := GetUserIDFromContext(r.Context())
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			var payload any
+			if r.Method == http.MethodPost {
+				var in apicontract.CompanyKeysMoveRequest
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
+					writeUsersError(w, http.StatusBadRequest, "Send the keys to leave out.")
+					return
+				}
+				payload = in
+			}
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, r.Method, "/api/vault/company-keys", payload)
+			if err == nil {
+				if r.Method == http.MethodPost && status >= 200 && status < 300 {
+					invalidateMacCompanyKeysCache()
+				}
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write(data)
+				return
+			}
+		}
+	}
 	if r.Method == http.MethodPost {
 		var in apicontract.CompanyKeysMoveRequest
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
@@ -272,4 +321,145 @@ func (api *StreamingAPI) handleCompanyKeys(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeUsersJSON(w, http.StatusOK, view)
+}
+
+// PUT /api/vault/company-keys/{name} creates/rotates an Organization key with optional access scope;
+// DELETE /api/vault/company-keys/{name} removes it.
+func (api *StreamingAPI) handleCompanyKeyItem(w http.ResponseWriter, r *http.Request) {
+	person := GetUserIDFromContext(r.Context())
+	name := strings.TrimSpace(mux.Vars(r)["name"])
+	if name == "" || !globalSecretNamePattern.MatchString(name) || isVaultSecretName(name) || len(name) > 128 {
+		writeUsersError(w, http.StatusBadRequest, "Use letters, digits, and underscores for the key name.")
+		return
+	}
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			var payload any
+			if r.Method == http.MethodPut {
+				var in apicontract.SaveCompanyKeyRequest
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
+					writeUsersError(w, http.StatusBadRequest, "Invalid key request.")
+					return
+				}
+				// Local browser encrypted with local key: decrypt locally and re-encrypt on the company server.
+				plaintext, err := decryptSecretValue(in.EncryptedValue)
+				if err != nil || plaintext == "" {
+					writeUsersError(w, http.StatusBadRequest, "Invalid encrypted secret value.")
+					return
+				}
+				encStatus, encData, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodPost, "/api/secrets/encrypt", apicontract.SecretEncryptRequest{Value: plaintext})
+				if err != nil || encStatus != http.StatusOK {
+					writeUsersError(w, http.StatusBadGateway, "Could not reach your company server to save this key.")
+					return
+				}
+				var encResp apicontract.SecretEncryptResponse
+				if json.Unmarshal(encData, &encResp) != nil || encResp.Encrypted == "" {
+					writeUsersError(w, http.StatusBadGateway, "Could not encrypt key on company server.")
+					return
+				}
+				in.EncryptedValue = encResp.Encrypted
+				payload = in
+			}
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, r.Method, "/api/vault/company-keys/"+url.PathEscape(name), payload)
+			if err != nil {
+				writeUsersError(w, http.StatusBadGateway, "Your company server could not be reached.")
+				return
+			}
+			if status >= 200 && status < 300 {
+				invalidateMacCompanyKeysCache()
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write(data)
+			return
+		}
+	}
+	if !canManageGlobalSecrets(person) {
+		log.Printf("[COMPANY_KEYS] event=refused action=%s name=%s actor=%s reason=not_admin", r.Method, name, logUsernameForUserID(person))
+		writeUsersError(w, http.StatusForbidden, "Only Vault admins can manage Organization keys.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodDelete {
+		if err := api.deleteManagedGlobalSecret(r.Context(), person, name); err != nil {
+			globalSecretError(w, err)
+			return
+		}
+		writeUsersJSON(w, http.StatusOK, apicontract.SecretsSuccessResponse{Success: true})
+		return
+	}
+	var in apicontract.SaveCompanyKeyRequest
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
+		writeUsersError(w, http.StatusBadRequest, "Invalid key request.")
+		return
+	}
+	plaintext, err := decryptSecretValue(in.EncryptedValue)
+	if err != nil || plaintext == "" {
+		writeUsersError(w, http.StatusBadRequest, "A valid encrypted value is required.")
+		return
+	}
+	updateAccess := in.Access != "" || len(in.AllowedTeams) > 0 || len(in.AllowedUsers) > 0
+	access := in.Access
+	if updateAccess && access == "" {
+		access = companyKeyAccessScoped
+	}
+	if err := api.saveManagedGlobalSecretWithPolicy(r.Context(), person, name, plaintext, false, access, in.AllowedTeams, in.AllowedUsers, updateAccess); err != nil {
+		globalSecretError(w, err)
+		return
+	}
+	items := companyKeyItemsFor(person, true, []string{name})
+	if len(items) > 0 {
+		writeUsersJSON(w, http.StatusOK, items[0])
+		return
+	}
+	writeUsersJSON(w, http.StatusOK, apicontract.SecretsSuccessResponse{Success: true})
+}
+
+// PUT /api/vault/company-keys/{name}/access updates who can use an existing Organization key without changing its value.
+func (api *StreamingAPI) handleCompanyKeyAccess(w http.ResponseWriter, r *http.Request) {
+	person := GetUserIDFromContext(r.Context())
+	name := strings.TrimSpace(mux.Vars(r)["name"])
+	if name == "" || !globalSecretNamePattern.MatchString(name) || isVaultSecretName(name) {
+		writeUsersError(w, http.StatusBadRequest, "Invalid key name.")
+		return
+	}
+	var in apicontract.UpdateCompanyKeyAccessRequest
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in) != nil {
+		writeUsersError(w, http.StatusBadRequest, "Invalid access request.")
+		return
+	}
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodPut, "/api/vault/company-keys/"+url.PathEscape(name)+"/access", in)
+			if err != nil {
+				writeUsersError(w, http.StatusBadGateway, "Your company server could not be reached.")
+				return
+			}
+			if status >= 200 && status < 300 {
+				invalidateMacCompanyKeysCache()
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write(data)
+			return
+		}
+	}
+	if !canManageGlobalSecrets(person) {
+		log.Printf("[COMPANY_KEYS] event=refused action=set_access name=%s actor=%s reason=not_admin", name, logUsernameForUserID(person))
+		writeUsersError(w, http.StatusForbidden, "Only Vault admins can change Organization key access.")
+		return
+	}
+	if _, err := recordCompanyKeyAccess(name, person, in.Access, in.AllowedTeams, in.AllowedUsers); err != nil {
+		globalSecretError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	items := companyKeyItemsFor(person, true, []string{name})
+	if len(items) > 0 {
+		writeUsersJSON(w, http.StatusOK, items[0])
+		return
+	}
+	writeUsersJSON(w, http.StatusOK, apicontract.SecretsSuccessResponse{Success: true})
 }

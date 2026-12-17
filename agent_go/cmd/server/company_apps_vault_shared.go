@@ -30,6 +30,10 @@ type companyVaultSharedItem struct {
 // companyVaultSharedList is what the company Vault gives the person, and its state in this project. Their own vaults and
 // what is lent to one project are not company sharing and are left out.
 func companyVaultSharedList(access vaultAccessInventory, inventory projectVaultInventory) []companyVaultSharedItem {
+	return companyVaultSharedListFor("", access, inventory)
+}
+
+func companyVaultSharedListFor(person string, access vaultAccessInventory, inventory projectVaultInventory) []companyVaultSharedItem {
 	byKey := map[string]*companyVaultSharedItem{}
 	add := func(kind, id, name, from string) {
 		key := kind + "\x00" + id
@@ -48,6 +52,9 @@ func companyVaultSharedList(access vaultAccessInventory, inventory projectVaultI
 	companyKey := map[string]bool{}
 	if companyKeysOn() {
 		for _, name := range companyKeyNames() {
+			if person != "" && !companyKeyAllowedForPerson(name, person) {
+				continue
+			}
 			companyKey[name] = true
 		}
 	}
@@ -134,7 +141,7 @@ func (api *StreamingAPI) vaultSharedFor(ctx context.Context, person, workspace s
 		logOnChange("company_vault_shared|"+person+"|"+workspace, "[COMPANY_APPS] event=vault_shared_skipped person=%s workspace=%q reason=vault_unreadable", who, workspace)
 		return nil
 	}
-	items := companyVaultSharedList(access, inventory)
+	items := companyVaultSharedListFor(person, access, inventory)
 	counts := map[string]int{}
 	for _, item := range items {
 		counts[item.State]++

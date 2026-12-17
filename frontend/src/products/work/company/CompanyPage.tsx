@@ -80,11 +80,9 @@ export default function CompanyPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold">Organization keys</h2>
-          {canManageVault && <button type="button" onClick={() => openScreen('mcp-gateway')} className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"><Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Manage Vault</button>}
-        </div>
-        <CompanyKeysPanel />
+        <CompanyKeysPanel
+          manageVaultAction={canManageVault ? <button type="button" onClick={() => openScreen('mcp-gateway')} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted"><Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Manage Vault</button> : undefined}
+        />
       </div>}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col">
         {overview && <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-3 sm:px-6">
