@@ -63,6 +63,17 @@ func (api *StreamingAPI) crewChecklistOwnActor(ctx context.Context, claims *User
 	return crewChecklistActor{person: live.UserID, agent: named.ID}, live, nil
 }
 
+// Use the same data fields for desktop forwarding and HTTP validation. Actor
+// and conversation fields are transport-specific and must never be copied from chat arguments.
+var crewChecklistDataFields = map[string]bool{
+	"first_task": true, "featured": true,
+	"sources": true, "source_url": true, "source_id": true, "source_title": true, "source_purpose": true,
+	"source_path": true, "team_brain": true, "context_version": true, "context_since": true,
+	"plugin_notice": true, "setup_id": true, "setup_revision": true, "instruction_revision": true,
+	"setup": true, "done": true, "installed": true, "skip": true, "target_agent_id": true,
+	"submission_id": true, "remaining": true,
+}
+
 // People can share/edit a setup, but the screen has no checklist mutation
 // capability. Native tools pass their verified actor directly to the service;
 // MCP/Mac forwarding prove the current own attachment, never a chosen user ID.
@@ -80,9 +91,9 @@ func (api *StreamingAPI) handleCrewTeamChecklists(w http.ResponseWriter, r *http
 			externalError(w, 400, "invalid_setup", "Give a Team setup action")
 			return
 		}
-		allowed := map[string]bool{"action": true, "current_conversation": true, "current_chat": true, "source_url": true, "source_id": true, "source_title": true, "source_purpose": true, "sources": true, "source_path": true, "team_brain": true, "context_version": true, "context_since": true, "plugin_notice": true, "setup_id": true, "setup_revision": true, "instruction_revision": true, "done": true, "installed": true, "skip": true, "setup": true, "agent_name": true, "attachment_id": true, "target_agent_id": true, "submission_id": true, "remaining": true, "first_task": true, "featured": true}
+		envelope := map[string]bool{"action": true, "current_conversation": true, "current_chat": true, "agent_name": true, "attachment_id": true}
 		for key := range args {
-			if !allowed[key] {
+			if !envelope[key] && !crewChecklistDataFields[key] {
 				externalError(w, 400, "invalid_setup", "Use setup fields only; never supply a person or owner")
 				return
 			}
@@ -189,10 +200,15 @@ func (api *StreamingAPI) crewChecklistChat(ctx context.Context, caller *UserClai
 		return string(raw), err
 	}
 	payload := map[string]any{"action": action}
-	for _, key := range []string{"sources", "source_url", "source_id", "source_title", "source_purpose", "source_path", "team_brain", "context_version", "context_since", "plugin_notice", "setup_id", "setup_revision", "instruction_revision", "setup", "done", "installed", "skip", "target_agent_id", "submission_id", "remaining"} {
+	for key := range crewChecklistDataFields {
 		if value, ok := args[key]; ok {
 			payload[key] = value
 		}
+	}
+	if action == "onboarding_save" {
+		_, task := payload["first_task"]
+		_, featured := payload["featured"]
+		log.Printf("[TEAM_ONBOARDING] event=plan_forward project=%s first_task=%t featured=%t", project, task, featured)
 	}
 	if sources, ok := payload["sources"].([]any); ok && action == "context_save" {
 		log.Printf("[TEAM_CONTEXT] event=batch_forward project=%s count=%d", project, len(sources))
