@@ -21,7 +21,7 @@ func externalCompanySecretsDefinition(add func(string, string, bool, bool, map[s
 	add(externalCompanySecretsTool, "Organization Vault secrets (Organization › Vault). action=list returns accessible organization secret names, env var names ($SECRET_<NAME>) and access scopes (never values); action=list_targets returns active Company Teams and people for scoping access (Vault admins); action=set saves or rotates a secret value with access=\"organization\" (default, everyone) or access=\"scoped\" with allowed_teams and/or allowed_users (Vault admins; values are encrypted and never repeated); action=set_access changes who can use an existing secret without modifying its value (Vault admins); action=delete removes a secret (Vault admins; repeat name in confirm).", true, false, map[string]any{
 		"action": map[string]any{
 			"type":        "string",
-			"enum":        []string{"list", "list_targets", "set", "set_access", "delete"},
+			"enum":        []any{"list", "list_targets", "set", "set_access", "delete"},
 			"description": "Operation to run on Organization Vault secrets.",
 		},
 		"name": externalString("Secret name (letters, digits, underscores, e.g. STRIPE_API_KEY). Required for set, set_access, delete."),
@@ -31,7 +31,7 @@ func externalCompanySecretsDefinition(add func(string, string, bool, bool, map[s
 		},
 		"access": map[string]any{
 			"type":        "string",
-			"enum":        []string{"organization", "scoped"},
+			"enum":        []any{"organization", "scoped"},
 			"description": "Who can use the secret: \"organization\" (everyone on the server) or \"scoped\" (specific Teams and/or people via allowed_teams / allowed_users). Omit on set to keep existing access (new keys default to organization).",
 		},
 		"allowed_teams": map[string]any{
