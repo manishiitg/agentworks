@@ -129,7 +129,7 @@ describe('Calm left menu (#4797)', () => {
     expect(nestedRow.getAttribute('title')).toContain('Worker for Parent')
   })
 
-  it('the pair icon and the share icon are separate; Private shows none (#8197, owner 15 Dec 10:03)', () => {
+  it('paired rows use only the pairing mark even when shared; Private shows none (#8705)', () => {
     act(() => root.render(<>
       <AgentRowLine name="Paired helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'chosen', people: [{ name: 'Ben' }, { name: 'Priya' }] })} state={null} onClick={() => {}} />
       <AgentRowLine name="Both helper" teamShare={agentTeamShareFromRow({ mine: true, audience: 'whole_team', shared: true })} state={null} onClick={() => {}} />
@@ -139,7 +139,8 @@ describe('Calm left menu (#4797)', () => {
     expect(paired.querySelector('[aria-label="Paired with Ben, Priya"]')).not.toBeNull()
     expect(paired.querySelector('svg[class*="lucide-users"]')).toBeNull()
     expect(both.querySelector('[aria-label="Paired with the whole Team · The Team can ask it"]')).not.toBeNull()
-    expect(both.querySelector('svg[class*="lucide-users"]')).not.toBeNull()
+    expect(both.querySelectorAll('svg.lucide-arrow-left-right')).toHaveLength(1)
+    expect(both.querySelector('svg[class*="lucide-users"]')).toBeNull()
     expect(solo.querySelector('[role="img"][aria-label*="Paired"], [role="img"][aria-label*="Team can ask"]')).toBeNull()
   })
 
