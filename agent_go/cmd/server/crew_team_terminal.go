@@ -286,10 +286,8 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 		outcome = "auto_join" // a new chat joined on its own: its Crew's folder (#2820) or its person's one Team (#8077)
 	}
 	registered := team.Agents[id]
-	// Default visibility (#8077, #8197): a newly joined terminal chat starts with Share with Team on (teammates can ask it)
-	// and Pairing off (only its person reads the chat until paired).
-	inTeam := (registered.audience() != crewTeamAudienceOnlyMe || registered.Shared) && team.On
-	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s outcome=%s new=%t shared=%t paired=%t in_team=%t team_on=%t", project, id, named.Attachment.SessionID, outcome, newJoin, registered.Shared, registered.pairedWithWholeTeam(), registered.audience() != crewTeamAudienceOnlyMe || registered.Shared, team.On)
+	// The visibility the person gets by default (#8077): a new row is in the Team unless they made it private.
+	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s outcome=%s new=%t in_team=%t team_on=%t", project, id, named.Attachment.SessionID, outcome, newJoin, registered.pairedWithWholeTeam(), team.On)
 	go pushCrewTeamRecordChanged(team)
 	if action == "join" && newJoin {
 		go api.crewTeamNativeJoinSetup(r.Context(), claims, team, named.ID)
@@ -323,7 +321,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	if team.On {
 		notice += " Team keys stay on the server."
 	}
-	externalJSON(w, map[string]any{"project": project, "name": terminalTeamTitle(r.Context(), team), "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": inTeam, "shared": registered.Shared && team.On, "paired": registered.pairedWithWholeTeam() && team.On, "notice": notice})
+	externalJSON(w, map[string]any{"project": project, "name": terminalTeamTitle(r.Context(), team), "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "notice": notice})
 }
 
 // Reasons are fixed codes; neither provider text nor a caller's post enters logs.
@@ -964,8 +962,7 @@ func crewTeamTerminalRebind(project string, a crewTeamRegisteredAgent, previous,
 
 // A chat its person tells to join the Team is In team, like every new chat in a Team project (owner, 12 Dec, #7509).
 func newCrewTeamTerminalAgent(id, owner string, named namedMessageAgent) crewTeamRegisteredAgent {
-	// Default on join (#8197): Share with Team on so teammates can ask it; Pairing off so only its person reads the chat.
-	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: false, Shared: true, Rule: crewTeamDefaultRule()}
+	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: true, Rule: crewTeamDefaultRule()}
 }
 
 // Same Team operations as the screen/chat, with actor stamped from the exact

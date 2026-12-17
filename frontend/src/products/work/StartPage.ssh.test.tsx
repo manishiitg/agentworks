@@ -14,20 +14,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../stores/useConnectedWorkStore', () => ({
-  useConnectedWorkStore: Object.assign(
-    (select: (state: { connections: typeof mocks.connections }) => unknown) => select({ connections: mocks.connections }),
-    { getState: () => ({ refresh: vi.fn().mockResolvedValue(undefined) }) },
-  ),
-}))
-
-vi.mock('./MachineChatsImportPanel', () => ({
-  MachineChatsImportPanel: ({ connectionId, machineName, onImported }: { connectionId: string; machineName: string; onImported?: (result: { created_projects: number; imported_chats: number; skipped_duplicates: number; project_ids: string[]; errors: unknown[] }) => void }) => (
-    <div data-testid="mock-machine-import-panel" data-connection={connectionId} data-machine={machineName}>
-      <button type="button" data-testid="mock-finish-import" onClick={() => onImported?.({ created_projects: 1, imported_chats: 2, skipped_duplicates: 0, project_ids: ['proj-imported-1'], errors: [] })}>
-        Finish Import
-      </button>
-    </div>
-  ),
+  useConnectedWorkStore: (select: (state: { connections: typeof mocks.connections }) => unknown) => select({ connections: mocks.connections }),
 }))
 
 vi.mock('../../services/api', () => ({
@@ -108,8 +95,8 @@ describe('StartPage SSH machine flow', () => {
       await act(async () => {
         root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={servers} onSend={vi.fn()} />)
       })
-      await act(async () => { findButtonByText(host, 'Manage SSH').click() })
-      const choices = [...host.querySelectorAll('button')].filter(b => b.textContent?.includes('Choose key file'))
+      await act(async () => { host.querySelector<HTMLButtonElement>(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)!.click() })
+      const choices = [...host.querySelectorAll('details button')].filter(b => b.textContent?.includes('Choose key file'))
       expect(choices).toHaveLength(1)
       await act(async () => { (choices[0] as HTMLButtonElement).click() })
       expect(pickSSHKeyFile).toHaveBeenCalledOnce()
@@ -129,8 +116,8 @@ describe('StartPage SSH machine flow', () => {
         root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={[]} onSend={vi.fn()} />)
       })
 
-      // Inline Runs on bar shows This Mac (default) and Add SSH machine… visibly without opening a dropdown.
-      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][data-id="mac"][aria-checked="true"]`)).not.toBeNull()
+      const locBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement
+      await act(async () => { locBtn.click() })
       expect(host.textContent).toContain('Add SSH machine…')
 
       await act(async () => { findButtonByText(host, 'Add SSH machine…').click() })
@@ -140,6 +127,9 @@ describe('StartPage SSH machine flow', () => {
       await act(async () => { finishBtn.click() })
       expect(host.textContent).toContain('gpu-box')
       expect(host.querySelector('[data-testid="mock-model-chip"]')?.getAttribute('data-connection')).toBe('aabbccdd11223344aabbccdd11223344')
+      // Machine choices stay behind the selector (#7288, #7310) and reflect the connected machine when expanded.
+      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][aria-checked="true"]`)?.textContent).toContain('gpu-box')
     } finally {
       await act(async () => root.unmount())
@@ -147,7 +137,7 @@ describe('StartPage SSH machine flow', () => {
     }
   })
 
-  it('toggles between New project and Existing project, pre-selecting the active project and routing to onThread (#8841)', async () => {
+  it('routes a project selection to a thread on its machine, then resets to new project when changing place', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
@@ -156,25 +146,16 @@ describe('StartPage SSH machine flow', () => {
     const project = { id: 'x', name: 'Example', connection: 'lab', place: 'Lab' }
     try {
       await act(async () => {
-        root.render(<StartPage mode="new" place="This Mac" canChooseFolder defaultProjectId="2" projects={[
+        root.render(<StartPage mode="new" place="This Mac" canChooseFolder projects={[
           ...Array.from({ length: 5 }, (_, index) => ({ id: String(index), name: 'Sample', place: 'This Mac', folder: '/work/' + index })), project,
         ]}
           servers={[{ id: 'lab', name: 'Lab', kind: 'ssh', online: true }]} onSend={onSend} onThread={onThread} />)
       })
       const click = (id: string) => act(async () => { host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click() })
-      // Starts on New project with Mac selected.
-      expect(host.querySelector(`[data-testid="${TID.NEW_MODE_NEW_PROJECT}"]`)?.getAttribute('aria-selected')).toBe('true')
-      expect(host.querySelector(`[data-testid="${TID.NEW_MODE_EXISTING_PROJECT}"]`)?.getAttribute('aria-selected')).toBe('false')
-
-      // Switch to Existing project -> pre-selects defaultProjectId ("2") and opens searchable projects-only picker.
-      await click(TID.NEW_MODE_EXISTING_PROJECT)
-      expect(host.querySelector(`[data-testid="${TID.NEW_MODE_EXISTING_PROJECT}"]`)?.getAttribute('aria-selected')).toBe('true')
-      expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_IMPORT_CLAUDE}"]`)).toBeNull()
-
       await click(TID.NEW_PROJECT_FOLDER)
       expect(host.textContent).toContain('Projects · 6')
       expect(host.textContent).toContain('/work/4')
-      expect(host.textContent).not.toContain('New folder')
+      expect(host.textContent).not.toContain('named from your first message')
       const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'LAB')
@@ -186,55 +167,13 @@ describe('StartPage SSH machine flow', () => {
       expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)?.textContent).toContain('Lab')
       await act(async () => { setTextareaValue(host.querySelector('textarea')!, 'Review draft') })
       await click(TID.NEW_PROJECT_SEND)
-      expect(onThread).toHaveBeenCalledWith('Review draft', project, undefined)
+      expect(onThread).toHaveBeenCalledWith('Review draft', project)
       expect(onSend).not.toHaveBeenCalled()
-
-      // Switch back to New project -> resets to This Mac and sends as new project.
-      await click(TID.NEW_MODE_NEW_PROJECT)
+      await click(TID.NEW_PROJECT_LOCATION)
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-id="mac"]')!.click() })
       await click(TID.NEW_PROJECT_SEND)
       expect(onSend).toHaveBeenCalledWith('Review draft', undefined, undefined, undefined, true)
       expect(onThread).toHaveBeenCalledTimes(1)
-    } finally {
-      await act(async () => root.unmount())
-      host.remove()
-    }
-  })
-
-  it('hides the mode toggle when there are no projects yet and offers Import from Claude on Mac and SSH (#8841)', async () => {
-    const onImportDone = vi.fn()
-    const servers: StartServer[] = [
-      { id: '11112222333344441111222233334444', name: 'devbox', online: true, kind: 'ssh', sshTarget: 'dev@devbox', sshUser: 'dev', sshState: 'online' },
-      { id: '55556666777788885555666677778888', name: 'Company Cloud', online: true, kind: 'server' },
-    ]
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    try {
-      await act(async () => {
-        root.render(<StartPage mode="new" place="This Mac" canChooseFolder projects={[]} servers={servers} onSend={vi.fn()} onImportDone={onImportDone} />)
-      })
-      expect(host.querySelector(`[data-testid="${TID.NEW_MODE_NEW_PROJECT}"]`)).toBeNull()
-
-      // Mac default shows Import from Claude -> opens MachineChatsImportPanel for local.
-      const importBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_IMPORT_CLAUDE}"]`) as HTMLButtonElement
-      expect(importBtn).not.toBeNull()
-      await act(async () => { importBtn.click() })
-      const panel = document.body.querySelector('[data-testid="mock-machine-import-panel"]')
-      expect(panel?.getAttribute('data-connection')).toBe('local')
-
-      await act(async () => { (document.body.querySelector('[data-testid="mock-finish-import"]') as HTMLButtonElement).click() })
-      await act(async () => { findButtonByText(document.body, 'Open project').click() })
-      expect(onImportDone).toHaveBeenCalledWith('proj-imported-1', undefined)
-
-      // Switching to Online hides Import from Claude and folder picker.
-      await act(async () => { (host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][data-id="55556666777788885555666677778888"]`) as HTMLButtonElement).click() })
-      expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_IMPORT_CLAUDE}"]`)).toBeNull()
-      expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_FOLDER}"]`)).toBeNull()
-
-      // Switching to SSH restores Import from Claude pointed at that SSH machine.
-      await act(async () => { (host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][data-id="11112222333344441111222233334444"]`) as HTMLButtonElement).click() })
-      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_IMPORT_CLAUDE}"]`) as HTMLButtonElement).click() })
-      expect(document.body.querySelector('[data-testid="mock-machine-import-panel"]')?.getAttribute('data-connection')).toBe('11112222333344441111222233334444')
     } finally {
       await act(async () => root.unmount())
       host.remove()
@@ -256,8 +195,8 @@ describe('StartPage SSH machine flow', () => {
         root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={servers} onSend={onSend} />)
       })
 
-      // Inline Runs on bar shows Mac (default), SSH machine, and Online server; Send works immediately with default new folder.
-      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"][data-id="mac"][aria-checked="true"]`)).not.toBeNull()
+      // Machine choices are hidden until the selector opens (#7288, #7310), and Send works immediately with default new folder.
+      expect(host.querySelector(`[data-testid="${TID.AGENT_PLACE}"]`)).toBeNull()
       const input = host.querySelector(`[data-testid="${TID.NEW_PROJECT_INPUT}"]`) as HTMLTextAreaElement
       await act(async () => { setTextareaValue(input, 'Fix the worker queue') })
 
@@ -266,7 +205,8 @@ describe('StartPage SSH machine flow', () => {
       await act(async () => { sendBtn.click() })
       expect(onSend).toHaveBeenLastCalledWith('Fix the worker queue', undefined, undefined, undefined, true)
 
-      // Switch to SSH machine via the inline place selector -> Send stays enabled (new_folder: true), and choosing an existing remote folder sends it.
+      // Switch to SSH machine via the machine selector -> Send stays enabled (new_folder: true), and choosing an existing remote folder sends it.
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       await act(async () => { findButtonByText(host, 'devbox').click() })
       expect(sendBtn.disabled).toBe(false)
       await act(async () => { sendBtn.click() })
@@ -296,6 +236,7 @@ describe('StartPage SSH machine flow', () => {
       )
 
       // Online server sends neither folder nor new_folder.
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
       await act(async () => { findButtonByText(host, 'Company Cloud').click() })
       await act(async () => { sendBtn.click() })
       expect(onSend).toHaveBeenLastCalledWith(

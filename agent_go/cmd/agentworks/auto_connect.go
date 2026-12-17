@@ -184,7 +184,7 @@ func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.L
 	if !joined.InTeam {
 		return "", ""
 	}
-	note = "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team (Share with Team on so teammates can ask it; Pairing is off). Type /agentworks pair to share the chat live, or /agentworks private to keep it to yourself."
+	note = "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team (Share with Team on so teammates can ask it; Pairing is off). Type /agentworks private to keep it completely to yourself."
 	return note, note + teamPurposeAsk(joined.Project, hasPurpose)
 }
 
