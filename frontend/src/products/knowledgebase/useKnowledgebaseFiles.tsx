@@ -54,6 +54,7 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
   const cache = useRef(new Map<string, { folders: KnowledgeFolder[]; entries: KnowledgeEntry[] }>())
   const expandedRef = useRef(expandedFolders)
   expandedRef.current = expandedFolders
+  const autoExpandedScope = useRef<string | null>(null)
   const treeController = useRef<AbortController | null>(null)
 
   const fetchFolder = useCallback(async (path: string, signal: AbortSignal) => {
@@ -111,6 +112,19 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
     cache.current = new Map()
     void Promise.all(['', ...expandedRef.current].map(path => fetchFolder(path, controller.signal))).then(async () => {
       if (controller.signal.aborted) return
+      const scopeKey = connection ?? ''
+      if (autoExpandedScope.current !== scopeKey) {
+        autoExpandedScope.current = scopeKey
+        const firstLevel = (cache.current.get('')?.folders ?? []).map(f => f.path).filter(Boolean)
+        const missing = firstLevel.filter(path => !expandedRef.current.has(path))
+        if (missing.length > 0) {
+          const nextExpanded = new Set([...expandedRef.current, ...missing])
+          expandedRef.current = nextExpanded
+          setExpandedFolders(nextExpanded)
+          await Promise.all(missing.map(path => fetchFolder(path, controller.signal)))
+          if (controller.signal.aborted) return
+        }
+      }
       rebuild()
       const next = entryIndex.current
       const paths = new Set(tabsRef.current.map(tab => tab.path))

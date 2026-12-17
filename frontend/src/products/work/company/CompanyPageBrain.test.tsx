@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   local: true,
   brainServers: [{ id: 'org-1', label: 'Acme Network' }] as Array<{ id: string; label: string }>,
   brainLoading: false,
+  hasConnectedNetwork: true,
   capturedBrainProps: [] as Array<{ embedded?: boolean; connection?: string; hasSwitcher: boolean }>,
 }))
 
@@ -17,7 +18,11 @@ vi.mock('../../productSurfaceConfig', () => ({
   navigationProductSurfaceIDs: () => ['work'],
 }))
 vi.mock('./ConnectedBrains', () => ({
-  useConnectedBrainServers: () => ({ servers: mocks.brainServers, loading: mocks.brainLoading }),
+  useConnectedBrainServers: () => ({
+    servers: mocks.brainServers,
+    loading: mocks.brainLoading,
+    hasConnectedNetwork: mocks.hasConnectedNetwork,
+  }),
 }))
 vi.mock('../../knowledgebase/KnowledgebaseSurface', () => ({
   KnowledgebaseSurface: (props: { embedded?: boolean; connection?: string; networkSwitcher?: React.ReactNode }) => {
@@ -56,10 +61,11 @@ describe('Organization › Brain embedding (#8766)', () => {
     expect(next.brainConnection).toBe('org-1')
   })
 
-  it('embeds the single connected network Brain inside Organization on Mac without a network picker', async () => {
+  it('embeds the single connected network Brain inside Organization on Mac without a network picker and shows Skills', async () => {
     mocks.local = true
     mocks.brainServers = [{ id: 'org-1', label: 'Acme Network' }]
     mocks.brainLoading = false
+    mocks.hasConnectedNetwork = true
     mocks.capturedBrainProps = []
     useCompanyPageStore.setState({ open: true, tab: 'brain', brainView: '', brainFolder: '', brainConnection: '' })
 
@@ -67,8 +73,9 @@ describe('Organization › Brain embedding (#8766)', () => {
     const root = createRoot(host)
     try {
       await act(async () => root.render(<CompanyPage />))
-      const brainTab = [...host.querySelectorAll('nav[aria-label="Organization"] button')].find(btn => btn.textContent?.trim() === 'Brain')
-      expect(brainTab).toBeTruthy()
+      const navButtons = [...host.querySelectorAll('nav[aria-label="Organization"] button')].map(btn => btn.textContent?.trim())
+      expect(navButtons).toContain('Brain')
+      expect(navButtons).toContain('Skills')
       const surface = host.querySelector('[data-testid="mock-embedded-brain"]')
       expect(surface?.getAttribute('data-connection')).toBe('org-1')
       expect(mocks.capturedBrainProps.at(-1)).toEqual({ embedded: true, connection: 'org-1', hasSwitcher: false })
@@ -78,18 +85,20 @@ describe('Organization › Brain embedding (#8766)', () => {
     }
   })
 
-  it('hides Brain on Mac when no connected network provides Brain', async () => {
+  it('hides Brain and Skills on Mac when no connected network is available', async () => {
     mocks.local = true
     mocks.brainServers = []
     mocks.brainLoading = false
+    mocks.hasConnectedNetwork = false
     useCompanyPageStore.setState({ open: true, tab: 'brain', brainView: '', brainFolder: '', brainConnection: '' })
 
     const host = document.createElement('div')
     const root = createRoot(host)
     try {
       await act(async () => root.render(<CompanyPage />))
-      const brainTab = [...host.querySelectorAll('nav[aria-label="Organization"] button')].find(btn => btn.textContent?.trim() === 'Brain')
-      expect(brainTab).toBeUndefined()
+      const navButtons = [...host.querySelectorAll('nav[aria-label="Organization"] button')].map(btn => btn.textContent?.trim())
+      expect(navButtons).not.toContain('Brain')
+      expect(navButtons).not.toContain('Skills')
       expect(host.querySelector('[data-testid="mock-embedded-brain"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())

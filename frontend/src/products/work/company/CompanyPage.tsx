@@ -41,16 +41,18 @@ export default function CompanyPage() {
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
   const local = isLocalDeployment()
   const products = navigationProductSurfaceIDs(allowed, serverBrain)
-  const { servers: connectedBrains, loading: brainLoading } = useConnectedBrainServers(local)
+  const { servers: connectedBrains, loading: brainLoading, hasConnectedNetwork } = useConnectedBrainServers(local)
   // Brain is always network-backed (never local): on Mac show it only when a connected network provides Brain.
   const hasBrain = local ? connectedBrains.length > 0 : products.includes('knowledgebase')
+  // Organization skills & plugins also live on the connected company server (proxied via /api/company-skills on Mac).
+  const hasSkills = !local || hasConnectedNetwork
   const activeBrainConnection = local
     ? (connectedBrains.find(server => server.id === brainConnection)?.id ?? connectedBrains[0]?.id)
     : undefined
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
-    ...(!local ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasSkills ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },

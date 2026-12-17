@@ -19,6 +19,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/coding-agent-loop/workspace/handlers"
 	"github.com/manishiitg/mcpagent/executor"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/spf13/viper"
@@ -484,5 +485,84 @@ func TestBrainUnownedWorkflowBelongsToTheLocalPerson(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	if _, err := knowledgeProjectLoad(t.Context(), "admin", workspace, true); err == nil {
 		t.Fatal("a multi-user local install must still refuse an unowned workflow")
+	}
+}
+
+func TestAdminChatBrainFolderAccessTools(t *testing.T) {
+	service, admin, workspace, _ := knowledgeIntegrationFixture(t)
+	if _, err := service.Call(t.Context(), admin, "create_knowledgebase_folder", map[string]any{
+		"folder_path": "", "name": "Engineering", "request_id": "eng-admin-tool",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	adminTools, _, _ := createKnowledgeProjectBuilderToolsFor(true)
+	nonAdminTools, _, _ := createKnowledgeProjectBuilderToolsFor(false)
+	extractActions := func(tools []llmtypes.Tool) map[string]bool {
+		out := map[string]bool{}
+		for _, tool := range tools {
+			if tool.Function == nil || tool.Function.Name != "brain_access" || tool.Function.Parameters == nil {
+				continue
+			}
+			raw, _ := json.Marshal(tool.Function.Parameters)
+			var schema map[string]any
+			_ = json.Unmarshal(raw, &schema)
+			props, _ := schema["properties"].(map[string]any)
+			act, _ := props["action"].(map[string]any)
+			for _, item := range act["enum"].([]any) {
+				out[item.(string)] = true
+			}
+		}
+		return out
+	}
+	adminActions := extractActions(adminTools)
+	for _, want := range []string{"inspect", "list", "grant", "revoke", "create_service_account", "disable_service_account", "configure_backup"} {
+		if !adminActions[want] {
+			t.Fatalf("admin brain_access missing action %q: %v", want, adminActions)
+		}
+	}
+	nonAdminActions := extractActions(nonAdminTools)
+	for _, forbidden := range []string{"grant", "revoke", "list", "create_service_account"} {
+		if nonAdminActions[forbidden] {
+			t.Fatalf("non-admin brain_access should not expose %q: %v", forbidden, nonAdminActions)
+		}
+	}
+
+	// Non-admin must be refused folder access mutations via project chat executor.
+	priyaCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "priya", Username: "priya"})
+	if _, err := knowledgeProjectExecute(priyaCtx, "priya", workspace, "brain_access", map[string]any{
+		"action": "list", "folder_path": "Engineering",
+	}); err == nil {
+		t.Fatal("non-admin should be refused admin folder access list")
+	}
+
+	// Admin can list, grant, and revoke folder access directly in interactive chat (even without project Brain attached).
+	adminCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "admin", Username: "admin"})
+	if _, err := knowledgeProjectExecute(adminCtx, "admin", "Crew/unrelated-unattached", "brain_access", map[string]any{
+		"action": "list", "folder_path": "Engineering",
+	}); err != nil {
+		t.Fatalf("admin list failed: %v", err)
+	}
+	aclRaw, err := service.Call(t.Context(), admin, "get_knowledgebase_access", map[string]any{"folder_path": "Engineering"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aclVersion := aclRaw.(map[string]any)["acl_version"].(string)
+	if _, err := knowledgeProjectExecute(adminCtx, "admin", "Crew/unrelated-unattached", "brain_access", map[string]any{
+		"action": "grant", "folder_path": "Engineering", "identity_id": "priya", "role": "Editor",
+		"expected_acl_version": aclVersion, "request_id": "admin-chat-grant-1",
+	}); err != nil {
+		t.Fatalf("admin grant failed: %v", err)
+	}
+	aclRaw2, err := service.Call(t.Context(), admin, "get_knowledgebase_access", map[string]any{"folder_path": "Engineering"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aclVersion2 := aclRaw2.(map[string]any)["acl_version"].(string)
+	if _, err := knowledgeProjectExecute(adminCtx, "admin", "Crew/unrelated-unattached", "brain_access", map[string]any{
+		"action": "revoke", "folder_path": "Engineering", "identity_id": "priya",
+		"expected_acl_version": aclVersion2, "request_id": "admin-chat-revoke-1",
+	}); err != nil {
+		t.Fatalf("admin revoke failed: %v", err)
 	}
 }

@@ -31,8 +31,47 @@ func knowledgeProjectBuilderQuery(req QueryRequest, claims *UserClaims, authorit
 		knowledgebaseConnectionAllowsAction(claims, knowledgebase.ToolAccess, map[string]any{"action": "set_project_access"})
 }
 
+func isKnowledgebaseAdminAccessAction(action string) bool {
+	switch action {
+	case "list", "grant", "revoke", "create_service_account", "disable_service_account", "configure_backup":
+		return true
+	default:
+		return false
+	}
+}
+
 func knowledgeProjectExecute(ctx context.Context, userID, workspace, tool string, args map[string]any) (string, error) {
 	claims := GetUserFromContext(ctx)
+	copy := make(map[string]any, len(args)+1)
+	for k, v := range args {
+		copy[k] = v
+	}
+	action := fmt.Sprint(copy["action"])
+	if tool == knowledgebase.ToolAccess && isKnowledgebaseAdminAccessAction(action) {
+		if claims == nil || claims.UserID != userID || !knowledgebaseProductAllowed(claims) || !claimsIsAdmin(claims) ||
+			!knowledgebaseConnectionAllowsAction(claims, tool, copy) || workflowAccessForClaims(claims) == WorkflowAccessRead {
+			log.Printf("[BRAIN_ACCESS] event=admin_chat_call user=%s action=%s folder=%q allowed=false reason=forbidden", userID, action, fmt.Sprint(copy["folder_path"]))
+			return "", &knowledgebase.Error{Code: "FORBIDDEN", Message: "Administrator access is required to manage Brain folder access."}
+		}
+		service, err := knowledgebaseService()
+		if err != nil {
+			return "", err
+		}
+		if err := knowledgebaseSyncIdentities(ctx, service); err != nil {
+			return "", err
+		}
+		r := (&http.Request{}).WithContext(context.WithValue(ctx, UserContextKey, claims))
+		p := knowledgebasePrincipal(r, claims)
+		p.AccessOnly = true
+		result, err := knowledgebaseDispatch(ctx, service, p, userID, tool, copy)
+		if err != nil {
+			log.Printf("[BRAIN_ACCESS] event=admin_chat_call user=%s action=%s folder=%q allowed=false reason=dispatch_error", userID, action, fmt.Sprint(copy["folder_path"]))
+			return "", err
+		}
+		log.Printf("[BRAIN_ACCESS] event=admin_chat_call user=%s action=%s folder=%q allowed=true", userID, action, fmt.Sprint(copy["folder_path"]))
+		data, err := json.Marshal(result)
+		return string(data), err
+	}
 	if claims == nil || claims.UserID != userID || !knowledgebaseProductAllowed(claims) ||
 		!knowledgebaseConnectionAllowsAction(claims, knowledgebase.ToolAccess, map[string]any{"action": "set_project_access"}) ||
 		workflowAccessForClaims(claims) == WorkflowAccessRead {
@@ -45,11 +84,7 @@ func knowledgeProjectExecute(ctx context.Context, userID, workspace, tool string
 	if err := knowledgeProjectConnectionCheck(ctx, project); err != nil {
 		return "", err
 	}
-	copy := make(map[string]any, len(args)+1)
-	for k, v := range args {
-		copy[k] = v
-	}
-	if tool == knowledgebase.ToolAccess && knowledgebase.IsProjectAction(fmt.Sprint(copy["action"])) {
+	if tool == knowledgebase.ToolAccess && knowledgebase.IsProjectAction(action) {
 		if value, ok := copy["workspace_path"]; ok && value != workspace {
 			return "", &knowledgebase.Error{Code: "FORBIDDEN", Message: "Use the current workflow workspace"}
 		}
@@ -97,13 +132,17 @@ func knowledgeProjectBuilderExecute(ctx context.Context, tool string, args map[s
 }
 
 func createKnowledgeProjectBuilderTools() ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
+	return createKnowledgeProjectBuilderToolsFor(false)
+}
+
+func createKnowledgeProjectBuilderToolsFor(isAdmin bool) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
 	tools := []llmtypes.Tool{}
 	execs := map[string]interface{}{}
 	categories := map[string]string{}
 	if !productEnabled("knowledgebase") {
 		return tools, execs, categories
 	}
-	for _, def := range knowledgebase.ProjectToolDefinitions() {
+	for _, def := range knowledgebase.ProjectToolDefinitionsFor(isAdmin) {
 		def := def
 		data, _ := json.Marshal(def.InputSchema)
 		params := new(llmtypes.Parameters)
