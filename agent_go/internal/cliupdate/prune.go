@@ -5,9 +5,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// keepPriorReleases is the number of previous releases kept alongside the
+// active release. Keeping one prior release protects chats launched through a
+// symlink just before an upgrade (whose ps argv[0] does not contain the version
+// path) and allows quick rollback, while still capping disk use at 2 releases.
+const keepPriorReleases = 1
 
 // versionStores are the self-updaters that download each release beside the
 // previous ones and never delete the old ones (cursor-agent keeps every
@@ -16,6 +25,104 @@ import (
 var versionStores = map[string]string{
 	"cursor-agent": filepath.Join("cursor-agent", "versions"),
 	"claude":       filepath.Join("claude", "versions"),
+}
+
+// versionReleaseNameRe matches release names used by supported CLI version
+// stores, such as semver ("2.1.351"), macOS bundles ("2.1.351@f4f43b9b.4ec3"),
+// and date-based releases ("2026.12.15-99da7c2"). Non-version sidecar entries
+// ("bundles", "cache", "metadata", dotfiles, etc.) never match and are never
+// deleted.
+var versionReleaseNameRe = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?([-.@+][0-9A-Za-z._-]+)*$`)
+
+func isVersionReleaseName(name string) bool {
+	return versionReleaseNameRe.MatchString(name)
+}
+
+// compareVersionNames compares two version-like names numerically by their
+// leading dot-separated integer segments, falling back to string order.
+func compareVersionNames(a, b string) int {
+	pa := leadingVersionNums(a)
+	pb := leadingVersionNums(b)
+	n := len(pa)
+	if len(pb) < n {
+		n = len(pb)
+	}
+	for i := 0; i < n; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	if len(pa) != len(pb) {
+		if len(pa) < len(pb) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+func leadingVersionNums(name string) []int {
+	end := 0
+	for end < len(name) && ((name[end] >= '0' && name[end] <= '9') || name[end] == '.') {
+		end++
+	}
+	parts := strings.Split(strings.TrimSuffix(name[:end], "."), ".")
+	nums := make([]int, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		v, err := strconv.Atoi(part)
+		if err != nil {
+			break
+		}
+		nums = append(nums, v)
+	}
+	return nums
+}
+
+// selectPriorReleases splits stale release candidates in dir into the newest
+// maxKeep entries to preserve (by Lstat ModTime descending, tie-breaking by
+// version descending) and the remaining older entries eligible for removal.
+func selectPriorReleases(dir string, candidates []string, maxKeep int) (kept, removable []string) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	type item struct {
+		name    string
+		modTime time.Time
+	}
+	items := make([]item, 0, len(candidates))
+	for _, name := range candidates {
+		var mod time.Time
+		if info, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			mod = info.ModTime()
+		}
+		items = append(items, item{name: name, modTime: mod})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].modTime.Equal(items[j].modTime) {
+			return items[i].modTime.After(items[j].modTime)
+		}
+		return compareVersionNames(items[i].name, items[j].name) > 0
+	})
+	if maxKeep < 0 {
+		maxKeep = 0
+	}
+	if maxKeep > len(items) {
+		maxKeep = len(items)
+	}
+	for _, it := range items[:maxKeep] {
+		kept = append(kept, it.name)
+	}
+	for _, it := range items[maxKeep:] {
+		removable = append(removable, it.name)
+	}
+	sort.Strings(removable)
+	return kept, removable
 }
 
 // runningCommandLines lists every process's command line; a release a live
@@ -82,11 +189,11 @@ func childUnderDir(dir, p string) string {
 	return seg
 }
 
-// pruneOldVersions keeps the release referenced by executable (including every
-// intermediate symlink hop in its chain) and any release a running process
-// still uses. For bundle layouts (versions/bundles/<bundle>/...), stale
-// sibling bundles are also pruned while keeping active/in-use bundles.
-// Returns the removed release names.
+// pruneOldVersions keeps the active release (including every intermediate
+// symlink hop in its chain), the most recent prior release, any non-version
+// sidecar entry, and any release a running process still uses. For bundle
+// layouts (versions/bundles/<bundle>/...), stale version-named sibling bundles
+// are pruned with the same retention rules. Returns the removed release names.
 func pruneOldVersions(ctx context.Context, provider, executable string) ([]string, error) {
 	store, ok := versionStores[provider]
 	if !ok || executable == "" {
@@ -118,11 +225,16 @@ func pruneOldVersions(ctx context.Context, provider, executable string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	var stale []string
+	var candidates []string
 	for _, entry := range entries {
-		if name := entry.Name(); !keep[name] && !strings.HasPrefix(name, ".") {
-			stale = append(stale, name)
+		name := entry.Name()
+		if !keep[name] && isVersionReleaseName(name) {
+			candidates = append(candidates, name)
 		}
+	}
+	keptPrior, stale := selectPriorReleases(versionsDir, candidates, keepPriorReleases)
+	for _, name := range keptPrior {
+		keep[name] = true
 	}
 
 	// Check whether the resolved binary lives inside versions/bundles/<bundle>/...
@@ -133,14 +245,19 @@ func pruneOldVersions(ctx context.Context, provider, executable string) ([]strin
 			keepBundles[seg] = true
 		}
 	}
-	var bundleEntries []os.DirEntry
+	var bundleCandidates []string
 	if len(keepBundles) > 0 {
 		if list, readErr := os.ReadDir(bundlesDir); readErr == nil {
-			bundleEntries = list
+			for _, entry := range list {
+				name := entry.Name()
+				if !keepBundles[name] && isVersionReleaseName(name) {
+					bundleCandidates = append(bundleCandidates, name)
+				}
+			}
 		}
 	}
 
-	if len(stale) == 0 && len(bundleEntries) <= len(keepBundles) {
+	if len(stale) == 0 && len(bundleCandidates) == 0 {
 		return nil, nil
 	}
 	running, err := runningCommandLines(ctx)
@@ -165,8 +282,9 @@ func pruneOldVersions(ctx context.Context, provider, executable string) ([]strin
 		removed = append(removed, name)
 	}
 
-	if len(bundleEntries) > 0 {
-		// Protect any bundle referenced by a surviving top-level symlink (active or still running).
+	if len(bundleCandidates) > 0 {
+		// Protect any bundle referenced by a surviving top-level symlink (active,
+		// kept prior release, or still running).
 		for _, name := range keptTopLevel {
 			if name == "bundles" {
 				continue
@@ -177,11 +295,18 @@ func pruneOldVersions(ctx context.Context, provider, executable string) ([]strin
 				}
 			}
 		}
-		for _, entry := range bundleEntries {
-			name := entry.Name()
-			if keepBundles[name] || strings.HasPrefix(name, ".") {
-				continue
+		var unreferencedBundles []string
+		for _, name := range bundleCandidates {
+			if !keepBundles[name] {
+				unreferencedBundles = append(unreferencedBundles, name)
 			}
+		}
+		remainingPrior := 1 + keepPriorReleases - len(keepBundles)
+		if remainingPrior < 0 {
+			remainingPrior = 0
+		}
+		_, staleBundles := selectPriorReleases(bundlesDir, unreferencedBundles, remainingPrior)
+		for _, name := range staleBundles {
 			path := filepath.Join(bundlesDir, name)
 			if strings.Contains(running, path) {
 				continue
