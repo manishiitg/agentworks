@@ -101,6 +101,7 @@ func (j *SQLiteEventJournal) CompactSession(sessionID string, olderThan time.Tim
 			return compacted, err
 		}
 		if affected, _ := result.RowsAffected(); affected == 1 {
+			j.revisions.bump(sessionID)
 			compacted++
 		}
 	}

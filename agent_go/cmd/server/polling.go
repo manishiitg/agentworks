@@ -979,8 +979,12 @@ type sessionUserInputCacheKey struct {
 }
 
 type cachedUserInputState struct {
-	seq          int64
-	inMemory     bool
+	seq      int64
+	inMemory bool
+	// revision is the journal revision the saved events were read at; settled means that read succeeded, so the answer
+	// holds until the revision changes. Without it the answer only lasts sessionUserInputColdTTL.
+	revision     uint64
+	settled      bool
 	checkedAt    time.Time
 	waiting      bool
 	eventType    string
@@ -1025,8 +1029,14 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 		if inMemory && cached.inMemory && cached.seq == seq {
 			return cached.waiting, cached.eventType, cached.waitingSince, cached.message
 		}
-		if !inMemory && !cached.inMemory && cached.seq == seq && time.Since(cached.checkedAt) < sessionUserInputColdTTL {
-			return cached.waiting, cached.eventType, cached.waitingSince, cached.message
+		if !inMemory && !cached.inMemory {
+			if cached.settled {
+				if api.eventStore.DiskTailUnchanged(sessionID, cached.revision) {
+					return cached.waiting, cached.eventType, cached.waitingSince, cached.message
+				}
+			} else if cached.seq == seq && time.Since(cached.checkedAt) < sessionUserInputColdTTL {
+				return cached.waiting, cached.eventType, cached.waitingSince, cached.message
+			}
 		}
 	}
 
@@ -1039,7 +1049,9 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 		message      string
 		settledMuse  map[string]bool
 	)
-	usedInMemory, scannedSeq := api.eventStore.VisitLastEventsNoHydrate(sessionID, 300, func(event events.Event) bool {
+	// Taken before the scan: a write during it changes the revision and the next poll reads again.
+	revision, hasRevision := api.eventStore.DurableRevision(sessionID)
+	usedInMemory, scannedSeq, scanErr := api.eventStore.VisitLastEventsNoHydrateChecked(sessionID, 300, func(event events.Event) bool {
 		switch event.Type {
 		case "workflow_error", "conversation_end", "context_cancelled":
 			return false
@@ -1085,6 +1097,8 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 	sessionUserInputStateCache.entries[cacheKey] = cachedUserInputState{
 		seq:          cachedSeq,
 		inMemory:     usedInMemory,
+		revision:     revision,
+		settled:      hasRevision && scanErr == nil,
 		checkedAt:    time.Now(),
 		waiting:      waiting,
 		eventType:    eventType,

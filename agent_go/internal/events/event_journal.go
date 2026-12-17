@@ -40,6 +40,8 @@ type SQLiteEventJournal struct {
 	path    string
 	closeMu sync.RWMutex
 	closed  atomic.Bool
+	// revisions changes with every committed write to a session's rows (journal_revision.go).
+	revisions sessionRevisions
 }
 
 func (j *SQLiteEventJournal) reader() *sql.DB {
@@ -437,6 +439,7 @@ func (j *SQLiteEventJournal) Append(sessionID string, event Event) (Event, bool,
 	if err := tx.Commit(); err != nil {
 		return Event{}, false, err
 	}
+	j.revisions.bump(sessionID)
 	return event, true, nil
 }
 
@@ -529,6 +532,9 @@ func (j *SQLiteEventJournal) AppendBatch(sessionID string, batch []Event) (int, 
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
+	}
+	if inserted > 0 {
+		j.revisions.bump(sessionID)
 	}
 	return inserted, bytesWritten, nil
 }
@@ -783,6 +789,7 @@ func (j *SQLiteEventJournal) DeleteSessions(sessionIDs []string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	j.revisions.bump(sessionIDs...)
 	var errs []error
 	for _, sessionID := range sessionIDs {
 		if sessionID != "" {
@@ -843,5 +850,6 @@ func (j *SQLiteEventJournal) DeleteEvents(sessionID string, eventIDs []string) (
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	j.revisions.bump(sessionID)
 	return deleted, nil
 }
