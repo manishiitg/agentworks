@@ -240,8 +240,13 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 	var text strings.Builder
 	// Reply text is framed in blocks that a steer closes: text written before a
 	// message sent mid-turn stays above that message, and the rest goes below it.
+	// If a steer arrives while the current reply is still mid-stream (before its
+	// closing usage_update), keep that block open until the reply finishes so its
+	// trailing chunks (e.g. the closing ``` of a ```next block) stay in the
+	// earlier block above the steered message instead of bleeding into the new reply.
 	blockN, blockOpen, blockFinished, answered := 1, false, false, false
 	answering := rawPrompt
+	splitAfterReply, pendingAnswering := false, ""
 	blockID := func() string { return fmt.Sprintf("acp:%s:%s:%d", s.agent.ID, sessionID, blockN) }
 	recordAnswer := func(id, content, promptText string) {
 		if !recordAnswers || strings.TrimSpace(content) == "" {
@@ -299,6 +304,18 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 		}
 		blockFinished = false
 	}
+	closeSteeredReply := func(reason string) {
+		if !splitAfterReply {
+			return
+		}
+		closedID := blockID()
+		splitAfterReply = false
+		endBlock(true)
+		answering = pendingAnswering
+		pendingAnswering = ""
+		answered = false
+		log.Printf("[ACP_CLI] session=%s agent=%s action=steer_block_closed block=%s reason=%s", s.rpc.owner, s.agent.ID, closedID, reason)
+	}
 	finishAnswer := func(answer string) string {
 		if leftover := genImages.flushStream(); leftover != "" {
 			text.WriteString(leftover)
@@ -353,6 +370,11 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 		}
 		if json.Unmarshal(msg.Params, &envelope) != nil || envelope.SessionID != sessionID {
 			return ""
+		}
+		// While a deferred steer split is pending, a new thought or tool call marks
+		// the end of the previous reply's prose even if usage_update was omitted.
+		if splitAfterReply && (envelope.Update.Kind == "agent_thought_chunk" || envelope.Update.Kind == "tool_call") {
+			closeSteeredReply(envelope.Update.Kind)
 		}
 		if !s.handleUpdateWithImages(envelope.Update, meta, tools, &text, genImages, planArtifacts, emit) {
 			return ""
@@ -494,6 +516,27 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 		turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: &end})
 	}
 	defer func() { endRetry(turnErr == nil && turnResp != nil) }()
+	applyEvent := func(msg message) string {
+		kind := handle(msg)
+		switch kind {
+		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+			endRetry(true)
+		}
+		switch kind {
+		case "tool_call":
+			blockFinished = false
+		case "usage_update":
+			// Every agy reply ends with usage_update: record the block immediately so a later
+			// cancel/restart cannot lose a completed reply even if the turn is still held open.
+			if splitAfterReply {
+				closeSteeredReply("usage_update")
+			} else if blockOpen && strings.TrimSpace(text.String()) != "" {
+				blockFinished = true
+				recordAnswer(blockID(), text.String(), answering)
+			}
+		}
+		return kind
+	}
 	cancelled := false
 	resumed := 0
 	for {
@@ -512,22 +555,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			lastProgress = time.Now()
 			liveChildCheckedAt = time.Time{}
 			liveChildExtendedLogged = false
-			kind := handle(msg)
-			switch kind {
-			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
-				endRetry(true)
-			}
-			switch kind {
-			case "tool_call":
-				blockFinished = false
-			case "usage_update":
-				// Every agy reply ends with usage_update: record the block immediately so a later
-				// cancel/restart cannot lose a completed reply even if the turn is still held open.
-				if blockOpen && strings.TrimSpace(text.String()) != "" {
-					blockFinished = true
-					recordAnswer(blockID(), text.String(), answering)
-				}
-			}
+			kind := applyEvent(msg)
 			if !settled {
 				continue
 			}
@@ -605,7 +633,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 				continue
 			}
 			for len(events) > 0 {
-				handle(<-events)
+				applyEvent(<-events)
 			}
 			// The agent's record shows the reply done, but its prompt never answered (or stayed held open only by
 			// a silent background command): end the turn with that reply, and stop the process so the stuck command
@@ -625,11 +653,21 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 				continue
 			}
 			for len(events) > 0 {
-				handle(<-events)
+				applyEvent(<-events)
 			}
-			endBlock(true)
-			answering = req.text
-			answered = false
+			prevSplit, prevPending := splitAfterReply, pendingAnswering
+			deferred := false
+			if blockOpen && !blockFinished {
+				// Prompt 1 is still mid-stream; keep its block open until its closing
+				// usage_update (or next thought/tool) so trailing chunks don't bleed into block 2.
+				splitAfterReply = true
+				pendingAnswering = req.text
+				deferred = true
+			} else {
+				endBlock(true)
+				answering = req.text
+				answered = false
+			}
 			lastProgress = time.Now()
 			// A message sent while the turn is held steers into it: the new prompt owns the turn (T3 Code #39767).
 			settled, replyOpen = false, false
@@ -645,9 +683,15 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			sendPrompt(seq, params)
 			if image, ok := params.(*imageParams); ok {
 				if err := <-image.wrote; err != nil {
+					if deferred {
+						splitAfterReply, pendingAnswering = prevSplit, prevPending
+					}
 					req.reply <- err
 					continue
 				}
+			}
+			if deferred {
+				log.Printf("[ACP_CLI] session=%s agent=%s action=steer_block_deferred block=%s prompt=%d", s.rpc.owner, s.agent.ID, blockID(), seq)
 			}
 			log.Printf("[ACP_CLI] session=%s agent=%s action=steered prompt=%d", s.rpc.owner, s.agent.ID, seq)
 			req.reply <- nil
@@ -662,7 +706,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			}
 			err, result := done.err, done.result
 			for len(events) > 0 {
-				handle(<-events)
+				applyEvent(<-events)
 			}
 			if cancelled || result.StopReason == "cancelled" {
 				return nil, context.Canceled
@@ -703,6 +747,11 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 						}
 						turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: retry})
 						endBlock(blockFinished)
+						if splitAfterReply {
+							splitAfterReply = false
+							answering = pendingAnswering
+							pendingAnswering = ""
+						}
 						answered = false
 						lastProgress = time.Now()
 						steeredUsage = addUsage(steeredUsage, promptUsage(result))
@@ -724,6 +773,11 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 					settled, replyOpen = true, false
 					settledText, settledUsage = text.String(), usage
 					endBlock(true)
+					if splitAfterReply {
+						splitAfterReply = false
+						answering = pendingAnswering
+						pendingAnswering = ""
+					}
 					log.Printf("[ACP_CLI] session=%s agent=%s action=held reason=%s", s.rpc.owner, s.agent.ID, reason)
 					if holdTick == nil {
 						ticker := time.NewTicker(holdCheckEvery)
