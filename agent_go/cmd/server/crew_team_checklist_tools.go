@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 
@@ -188,10 +189,13 @@ func (api *StreamingAPI) crewChecklistChat(ctx context.Context, caller *UserClai
 		return string(raw), err
 	}
 	payload := map[string]any{"action": action}
-	for _, key := range []string{"source_url", "source_id", "source_title", "source_purpose", "source_path", "team_brain", "context_version", "context_since", "plugin_notice", "setup_id", "setup_revision", "instruction_revision", "setup", "done", "installed", "skip", "target_agent_id", "submission_id", "remaining"} {
+	for _, key := range []string{"sources", "source_url", "source_id", "source_title", "source_purpose", "source_path", "team_brain", "context_version", "context_since", "plugin_notice", "setup_id", "setup_revision", "instruction_revision", "setup", "done", "installed", "skip", "target_agent_id", "submission_id", "remaining"} {
 		if value, ok := args[key]; ok {
 			payload[key] = value
 		}
+	}
+	if sources, ok := payload["sources"].([]any); ok && action == "context_save" {
+		log.Printf("[TEAM_CONTEXT] event=batch_forward project=%s count=%d", project, len(sources))
 	}
 	if action == "setup_checklist" {
 		// Register only the current, freshly owned local chat. No input-supplied
