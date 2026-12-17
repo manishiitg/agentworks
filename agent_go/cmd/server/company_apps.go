@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"github.com/manishiitg/mcpagent/mcpclient"
 )
@@ -42,10 +43,50 @@ type companyApp struct {
 	// SignsIn is who signs in: "" (each person, their own account) or "company" (one company account from the company
 	// Vault, owner 9 Dec). A company account is the Vault item VaultKind ("mcp" connection or "shared_secret" key) /
 	// VaultItem (connection ID or secret name); people reach it through the Vault's own sharing (company_apps_shared.go).
-	SignsIn    string `json:"signs_in,omitempty"`
-	VaultKind  string `json:"vault_kind,omitempty"`
-	VaultItem  string `json:"vault_item,omitempty"`
-	VaultLabel string `json:"vault_label,omitempty"`
+	SignsIn      string   `json:"signs_in,omitempty"`
+	VaultKind    string   `json:"vault_kind,omitempty"`
+	VaultItem    string   `json:"vault_item,omitempty"`
+	VaultLabel   string   `json:"vault_label,omitempty"`
+	Access       string   `json:"access,omitempty"`
+	AllowedTeams []string `json:"allowed_teams,omitempty"`
+	AllowedUsers []string `json:"allowed_users,omitempty"`
+	// LinkedKey is an optional Organization Vault key name (e.g. SENTRY_AUTH_TOKEN) automatically linked
+	// when a teammate installs/connects this MCP in a project (#8818).
+	LinkedKey string `json:"linked_key,omitempty"`
+}
+
+func companyAppAllowedForPerson(app companyApp, person string) bool {
+	if strings.ToLower(strings.TrimSpace(app.Access)) != companyMCPAccessScoped {
+		return true
+	}
+	p := strings.TrimSpace(person)
+	if p == "" {
+		return false
+	}
+	for _, uid := range app.AllowedUsers {
+		if strings.TrimSpace(uid) == p {
+			return true
+		}
+	}
+	if len(app.AllowedTeams) > 0 {
+		teamSet := make(map[string]bool, len(app.AllowedTeams))
+		for _, tid := range app.AllowedTeams {
+			teamSet[strings.TrimSpace(tid)] = true
+		}
+		if teams, err := readCompanyTeams(); err == nil {
+			for _, t := range teams {
+				if !teamSet[t.ID] {
+					continue
+				}
+				for _, member := range t.Members {
+					if strings.TrimSpace(member) == p {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (a companyApp) companyAccount() bool { return a.SignsIn == companySignsInCompany }
@@ -189,19 +230,24 @@ func (api *StreamingAPI) companyAppKeys() map[string]bool {
 	return keys
 }
 
-// adminCompanyApp is one row of Company › Apps.
+// adminCompanyApp is one row of Company › Apps / Organization › Vault › MCPs.
 type adminCompanyApp struct {
-	Name            string `json:"name"`
-	NeedsCompanyApp bool   `json:"needs_company_app"`
-	AppKey          string `json:"app_key,omitempty"`
-	Ready           bool   `json:"ready"`
-	InCatalog       bool   `json:"in_catalog"`
-	AddedBy         string `json:"added_by,omitempty"`
-	AddedAt         string `json:"added_at,omitempty"`
-	SignsIn         string `json:"signs_in,omitempty"`
-	VaultKind       string `json:"vault_kind,omitempty"`
-	VaultItem       string `json:"vault_item,omitempty"`
-	VaultLabel      string `json:"vault_label,omitempty"`
+	Name            string                         `json:"name"`
+	NeedsCompanyApp bool                           `json:"needs_company_app"`
+	AppKey          string                         `json:"app_key,omitempty"`
+	Ready           bool                           `json:"ready"`
+	InCatalog       bool                           `json:"in_catalog"`
+	AddedBy         string                         `json:"added_by,omitempty"`
+	AddedAt         string                         `json:"added_at,omitempty"`
+	SignsIn         string                         `json:"signs_in,omitempty"`
+	VaultKind       string                         `json:"vault_kind,omitempty"`
+	VaultItem       string                         `json:"vault_item,omitempty"`
+	VaultLabel      string                         `json:"vault_label,omitempty"`
+	Access          string                         `json:"access,omitempty"`
+	AllowedTeams    []apicontract.CompanyKeyTarget `json:"allowed_teams,omitempty"`
+	AllowedUsers    []apicontract.CompanyKeyTarget `json:"allowed_users,omitempty"`
+	AudienceLabel   string                         `json:"audience_label,omitempty"`
+	LinkedKey       string                         `json:"linked_key,omitempty"`
 }
 
 // adminCatalogApp is one app the admin can add.
@@ -217,12 +263,30 @@ type adminCompanyAppsView struct {
 	// Builtins are the apps every project gets without a pick (Google, Slack, GitHub, Brain).
 	Builtins []adminBuiltinApp `json:"builtins"`
 	// Requests are people's open asks for access to a company app (Brain or a company account).
-	Requests []adminCompanyAppRequest `json:"requests"`
+	Requests       []adminCompanyAppRequest       `json:"requests"`
+	AvailableTeams []apicontract.CompanyKeyTarget `json:"available_teams,omitempty"`
+	AvailableUsers []apicontract.CompanyKeyTarget `json:"available_users,omitempty"`
+	AvailableKeys  []string                       `json:"available_keys,omitempty"`
 }
 
 // adminCompanyApps lists the company's apps and the catalog apps that can be added.
 func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
-	out := adminCompanyAppsView{Apps: []adminCompanyApp{}, Catalog: []adminCatalogApp{}}
+	teams, users := companyKeyTargetsForAdmin()
+	teamMap := make(map[string]apicontract.CompanyKeyTarget, len(teams))
+	for _, t := range teams {
+		teamMap[t.ID] = t
+	}
+	userMap := make(map[string]apicontract.CompanyKeyTarget, len(users))
+	for _, u := range users {
+		userMap[u.ID] = u
+	}
+	out := adminCompanyAppsView{
+		Apps:           []adminCompanyApp{},
+		Catalog:        []adminCatalogApp{},
+		AvailableTeams: teams,
+		AvailableUsers: users,
+		AvailableKeys:  availableCompanyKeyNames(),
+	}
 	apps, err := readCompanyApps()
 	if err != nil {
 		return out, err
@@ -236,8 +300,18 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 		info, ok := catalog.info(app.Name)
 		listed[strings.ToLower(info.Canonical)] = ok
 		ok = ok && api.companyAppConnectable(info.Canonical)
-		row := adminCompanyApp{Name: app.Name, InCatalog: ok, AddedBy: logUsernameForUserID(app.AddedBy), AddedAt: app.AddedAt,
-			SignsIn: app.SignsIn, VaultKind: app.VaultKind, VaultItem: app.VaultItem, VaultLabel: app.VaultLabel}
+		accessMode := companyMCPAccessOrg
+		if strings.ToLower(strings.TrimSpace(app.Access)) == companyMCPAccessScoped {
+			accessMode = companyMCPAccessScoped
+		}
+		policy := companyMCPAccessPolicy{Access: accessMode, AllowedTeams: app.AllowedTeams, AllowedUsers: app.AllowedUsers}
+		mapped := buildCompanyMCPAccessItem(app.Name, policy, teamMap, userMap)
+		row := adminCompanyApp{
+			Name: app.Name, InCatalog: ok, AddedBy: logUsernameForUserID(app.AddedBy), AddedAt: app.AddedAt,
+			SignsIn: app.SignsIn, VaultKind: app.VaultKind, VaultItem: app.VaultItem, VaultLabel: app.VaultLabel,
+			Access: mapped.Access, AllowedTeams: mapped.AllowedTeams, AllowedUsers: mapped.AllowedUsers,
+			AudienceLabel: mapped.AudienceLabel, LinkedKey: app.LinkedKey,
+		}
 		if app.companyAccount() {
 			row.InCatalog, row.Ready = true, app.VaultItem != "" // no personal sign-in: the Vault item is the setup
 		} else if ok {
@@ -299,6 +373,33 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 	} else if !api.companyAppConnectable(info.Canonical) {
 		return refuse("not_connectable", "people can't connect that app on this server; check its catalog entry")
 	}
+	hasAccessUpdate := strings.TrimSpace(who.Access) != "" || who.AllowedTeams != nil || who.AllowedUsers != nil
+	if hasAccessUpdate {
+		accessMode := strings.ToLower(strings.TrimSpace(who.Access))
+		if accessMode == "" {
+			if len(who.AllowedTeams) > 0 || len(who.AllowedUsers) > 0 {
+				accessMode = companyMCPAccessScoped
+			} else {
+				accessMode = companyMCPAccessOrg
+			}
+		}
+		if accessMode != companyMCPAccessOrg && accessMode != companyMCPAccessScoped {
+			return refuse("bad_access", `access must be "organization" or "scoped"`)
+		}
+		entry.Access = accessMode
+		if accessMode == companyMCPAccessScoped {
+			entry.AllowedTeams = resolveCompanyKeyAllowedTeams(who.AllowedTeams)
+			entry.AllowedUsers = resolveCompanyKeyAllowedUsers(who.AllowedUsers)
+		}
+	}
+	hasLinkedKeyUpdate := who.LinkedKey != nil
+	if hasLinkedKeyUpdate {
+		lk, err := validateLinkedCompanyKey(*who.LinkedKey)
+		if err != nil {
+			return refuse("bad_linked_key", err.Error())
+		}
+		entry.LinkedKey = lk
+	}
 	companyAppsMu.Lock()
 	defer companyAppsMu.Unlock()
 	apps, err := readCompanyApps()
@@ -307,16 +408,25 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 	}
 	for i, app := range apps {
 		if strings.EqualFold(app.Name, info.Canonical) {
-			if who.SignsIn == "" {
+			if who.SignsIn == "" && !hasAccessUpdate && !hasLinkedKeyUpdate {
 				log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s already=true", info.Canonical, actor, via)
 				return info.Canonical, nil // no choice given: keep who signs in as it is
 			}
-			// Already listed: the call changes who signs in (each person, or one company account).
-			apps[i].SignsIn, apps[i].VaultKind, apps[i].VaultItem, apps[i].VaultLabel = entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel
+			// Already listed: update only the supplied fields (sign-in mode, audience, linked Vault key).
+			if who.SignsIn != "" {
+				apps[i].SignsIn, apps[i].VaultKind, apps[i].VaultItem, apps[i].VaultLabel = entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel
+			}
+			if hasAccessUpdate {
+				apps[i].Access, apps[i].AllowedTeams, apps[i].AllowedUsers = entry.Access, entry.AllowedTeams, entry.AllowedUsers
+			}
+			if hasLinkedKeyUpdate {
+				apps[i].LinkedKey = entry.LinkedKey
+			}
 			if err := writeCompanyApps(apps); err != nil {
 				return refuse("write_failed", "could not save the company's apps")
 			}
-			log.Printf("[COMPANY_APPS] event=changed name=%s actor=%s via=%s signs_in=%s vault_kind=%s vault_item=%s", info.Canonical, actor, via, entry.signsInLabel(), entry.VaultKind, entry.VaultItem)
+			log.Printf("[COMPANY_APPS] event=changed name=%s actor=%s via=%s signs_in=%s access=%s teams=%d users=%d linked_key=%q vault_kind=%s vault_item=%s",
+				info.Canonical, actor, via, apps[i].signsInLabel(), apps[i].Access, len(apps[i].AllowedTeams), len(apps[i].AllowedUsers), apps[i].LinkedKey, apps[i].VaultKind, apps[i].VaultItem)
 			return info.Canonical, nil
 		}
 	}
@@ -449,6 +559,8 @@ type personCompanyApp struct {
 	Opens string `json:"opens,omitempty"`
 	// CompanyAccount: the app is one company account from the company Vault; nobody signs in.
 	CompanyAccount bool `json:"company_account,omitempty"`
+	// LinkedKey is an optional Organization Vault key linked automatically when the person connects this MCP (#8818).
+	LinkedKey string `json:"linked_key,omitempty"`
 	// connectionKind is the Vault item kind of ConnectionID, which Use here selects (built-ins and company accounts).
 	connectionKind string
 }
@@ -530,12 +642,22 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 		if companyBuiltinFor(app.Name) != nil {
 			continue // an older list may name a built-in app; it is listed once, above
 		}
+		if !companyAppAllowedForPerson(app, person) {
+			continue
+		}
 		if app.companyAccount() {
 			if share == nil {
 				got := companyVaultShareFor(ctx, person)
 				share = &got
 			}
-			out.Apps = append(out.Apps, companyAccountRow(app, inventory, workspace != "", *share))
+			row := companyAccountRow(app, inventory, workspace != "", *share)
+			if row.LinkedKey == "" {
+				row.LinkedKey = app.LinkedKey
+			}
+			if row.LinkedKey == "" && app.VaultKind == "mcp" {
+				row.LinkedKey = linkedKeyForCompanyMCP(app.VaultItem)
+			}
+			out.Apps = append(out.Apps, row)
 			continue
 		}
 		if !api.companyAppConnectable(app.Name) {
@@ -543,7 +665,7 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 			logOnChange("company_apps_unconnectable|"+app.Name, "[COMPANY_APPS] event=app_skipped name=%s reason=not_connectable", app.Name)
 			continue
 		}
-		row := personCompanyApp{Name: app.Name}
+		row := personCompanyApp{Name: app.Name, LinkedKey: app.LinkedKey}
 		row.State, row.ConnectionID = companyAppState(inventory, app.Name)
 		if row.State == "connect" {
 			if info, ok := catalog.info(app.Name); ok && !info.ready() {
@@ -815,10 +937,32 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 			reply["setup"] = started.Setup
 		}
 	}
-	log.Printf("[COMPANY_APPS] event=connect name=%s person=%s workspace=%q from_state=%s sign_in_started=%t project_vault=%t", app.Name, who, body.WorkspacePath, app.State, signInStarted, inventory.ProjectVaultMode)
+	if linked := api.attachLinkedVaultKey(ctx, person, body.WorkspacePath, app.LinkedKey, app.Name); linked != "" {
+		reply["linked_key"] = linked
+	}
+	log.Printf("[COMPANY_APPS] event=connect name=%s person=%s workspace=%q from_state=%s sign_in_started=%t project_vault=%t linked_key=%q", app.Name, who, body.WorkspacePath, app.State, signInStarted, inventory.ProjectVaultMode, app.LinkedKey)
 	publishCrewPanelForPerson(person)
 	w.Header().Set("Cache-Control", "no-store")
 	writeUsersJSON(w, http.StatusOK, reply)
+}
+
+// attachLinkedVaultKey selects an MCP's linked Organization Vault key in the project when the person
+// installs/connects the MCP, strictly respecting the key's own Organization/Team/User access policy (#8818).
+func (api *StreamingAPI) attachLinkedVaultKey(ctx context.Context, person, workspace, keyName, mcpName string) string {
+	key := strings.TrimSpace(keyName)
+	if key == "" || strings.TrimSpace(workspace) == "" {
+		return ""
+	}
+	if !companyKeyAllowedForPerson(key, person) {
+		log.Printf("[VAULT_MCP] event=linked_key_skipped mcp=%q key=%s person=%s workspace=%q reason=not_authorized", mcpName, key, logUsernameForUserID(person), workspace)
+		return ""
+	}
+	if _, err := api.selectProjectVaultItem(ctx, person, workspace, "shared_secret", key, true); err != nil {
+		log.Printf("[VAULT_MCP] event=linked_key_failed mcp=%q key=%s person=%s workspace=%q reason=%q", mcpName, key, logUsernameForUserID(person), workspace, err.Error())
+		return ""
+	}
+	log.Printf("[VAULT_MCP] event=linked_key_attached mcp=%q key=%s person=%s workspace=%q", mcpName, key, logUsernameForUserID(person), workspace)
+	return key
 }
 
 // companyAppConnectStart is the part of a connect/sign_in result the one-click Connect passes on.

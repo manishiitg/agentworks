@@ -155,10 +155,15 @@ func TestCompanyMCPAccessTeamsAndPeopleSync(t *testing.T) {
 	}))
 	defer gw.Close()
 
-	t.Setenv("CAPLAYER_URL", gw.URL)
-	t.Setenv("CAPLAYER_SERVICE_SECRET", "service-test-private-token-at-least-32-characters")
+	t.Setenv("CAPLAYER_SERVICE_URL", gw.URL)
+	t.Setenv("CAPLAYER_SERVICE_TOKEN", "service-test-private-token-at-least-32-characters")
+	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
 
 	ctx := context.Background()
+
+	if err := api.storeManagedGlobalSecret(ctx, "SENTRY_AUTH_TOKEN", "example-sentry-token", false); err != nil {
+		t.Fatalf("seed company key: %v", err)
+	}
 
 	// 1. Initial read reflects live Platform grant (Everyone) and excludes personal vault connector.
 	view, err := api.companyMCPAccessFor(ctx, "admin")
@@ -167,6 +172,9 @@ func TestCompanyMCPAccessTeamsAndPeopleSync(t *testing.T) {
 	}
 	if _, hasPersonal := view.Items["conn-personal"]; hasPersonal {
 		t.Fatal("personal vault connector must not appear in organization MCP access")
+	}
+	if len(view.AvailableKeys) != 1 || view.AvailableKeys[0] != "SENTRY_AUTH_TOKEN" {
+		t.Fatalf("unexpected AvailableKeys: %v", view.AvailableKeys)
 	}
 	pg, ok := view.Items["conn-pg"]
 	if !ok || pg.Access != companyMCPAccessOrg || pg.AudienceLabel != "Everyone" {
@@ -178,18 +186,30 @@ func TestCompanyMCPAccessTeamsAndPeopleSync(t *testing.T) {
 		t.Fatalf("expected errGlobalAdmin for non-admin, got %v", err)
 	}
 
-	// 3. Scope conn-pg to Engineering team + sam (read-only) by connector label.
+	// 3. Scope conn-pg to Engineering team + sam (read-only) with a linked Vault key by connector label.
 	updated, err := api.saveCompanyMCPAccess(ctx, "admin", "Postgres prod", companyMCPAccessUpdateRequest{
 		Access:       companyMCPAccessScoped,
 		AllowedTeams: []string{"Engineering"},
 		AllowedUsers: []string{"sam@example.com"},
 		ReadOnly:     true,
+		LinkedKey:    "SENTRY_AUTH_TOKEN",
 	})
 	if err != nil {
 		t.Fatalf("saveCompanyMCPAccess scoped: %v", err)
 	}
-	if updated.Access != companyMCPAccessScoped || !updated.ReadOnly || len(updated.AllowedTeams) != 1 || len(updated.AllowedUsers) != 1 {
+	if updated.Access != companyMCPAccessScoped || !updated.ReadOnly || updated.LinkedKey != "SENTRY_AUTH_TOKEN" || len(updated.AllowedTeams) != 1 || len(updated.AllowedUsers) != 1 {
 		t.Fatalf("unexpected scoped item: %+v", updated)
+	}
+	if got := linkedKeyForCompanyMCP("conn-pg"); got != "SENTRY_AUTH_TOKEN" {
+		t.Fatalf("linkedKeyForCompanyMCP(conn-pg) = %q, want SENTRY_AUTH_TOKEN", got)
+	}
+	// Per-person org MCP audience check: Engineering member (priya) and explicit user (sam) allowed, admin (not in list) excluded.
+	scopedApp := companyApp{Name: "Dropbox", Access: companyMCPAccessScoped, AllowedTeams: []string{"cteam_eng"}, AllowedUsers: []string{"sam"}}
+	if !companyAppAllowedForPerson(scopedApp, "priya") || !companyAppAllowedForPerson(scopedApp, "sam") || companyAppAllowedForPerson(scopedApp, "admin") {
+		t.Fatal("companyAppAllowedForPerson did not honor Engineering team + explicit user scope")
+	}
+	if !companyAppAllowedForPerson(companyApp{Name: "Dropbox"}, "admin") {
+		t.Fatal("default organization-scoped app should allow everyone")
 	}
 
 	shadowID := companyMCPShadowGroupID("conn-pg")

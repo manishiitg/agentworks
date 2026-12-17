@@ -63,6 +63,7 @@ export interface CompanyMCPAccessItem {
   allowed_teams?: CompanyMCPAccessTarget[]
   allowed_users?: CompanyMCPAccessTarget[]
   audience_label: string
+  linked_key?: string
   legacy_groups?: string[]
   updated_at?: string
   updated_by?: string
@@ -73,6 +74,7 @@ export interface CompanyMCPAccessView {
   items: Record<string, CompanyMCPAccessItem>
   available_teams: CompanyMCPAccessTarget[]
   available_users: CompanyMCPAccessTarget[]
+  available_keys?: string[]
 }
 
 export async function getCompanyMCPAccess(): Promise<CompanyMCPAccessView> {
@@ -82,7 +84,7 @@ export async function getCompanyMCPAccess(): Promise<CompanyMCPAccessView> {
 
 export async function updateCompanyMCPAccess(
   connectorId: string,
-  body: { access: 'organization' | 'scoped'; allowed_teams?: string[]; allowed_users?: string[]; read_only?: boolean },
+  body: { access: 'organization' | 'scoped'; allowed_teams?: string[]; allowed_users?: string[]; read_only?: boolean; linked_key?: string },
 ): Promise<CompanyMCPAccessItem> {
   const { data } = await api.put<CompanyMCPAccessItem>(
     `/api/vault/company-mcps/${encodeURIComponent(connectorId)}/access`,
