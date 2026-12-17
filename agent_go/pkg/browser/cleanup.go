@@ -108,7 +108,13 @@ func cleanupDir(dir string) {
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		log.Printf("[BROWSER_CLEANUP] Could not read %s: %v", dir, err)
+		// /tmp is shared by every account on the machine: a folder there this one cannot read is another account's,
+		// and so are the browsers in it. Nothing to clean, once per server start.
+		reason := "read_failed"
+		if os.IsPermission(err) {
+			reason = "permission_denied"
+		}
+		log.Printf("[BROWSER_CLEANUP] event=folder_skipped folder=%s reason=%s", dir, reason)
 		return
 	}
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -249,6 +250,35 @@ func codeShellFailureReason(err error) string {
 	return text
 }
 
+// logCodeShellStartRefused says why a terminal did not start, without the workspace's raw answer (it names server
+// folders). An open terminal retries every few seconds, so an unchanged reason is written once, not per try.
+// person_is_owner explains most permission_denied lines: the terminal runs as the person's own account on the server,
+// and a project's folder is open to its owner's.
+func logCodeShellStartRefused(shellID, userID, ownerID, projectID string, err error) {
+	reason := codeShellStartReason(err)
+	detail := ""
+	if reason == "start_failed" { // not a known cause: keep one short line of what it said
+		detail = fmt.Sprintf(" detail=%.200q", codeShellFailureReason(err))
+	}
+	logOnChange("code_shell_start|"+shellID, "[CODE_SHELL] event=start_refused shell=%s user=%s owner=%s project=%s person_is_owner=%t reason=%s%s",
+		shellID, userID, ownerID, projectID, userID == ownerID, reason, detail)
+}
+
+func codeShellStartReason(err error) string {
+	text := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(text, "permission denied"):
+		return "permission_denied"
+	case strings.Contains(text, "needs a personal account"):
+		return "no_personal_account"
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(text, "timeout"):
+		return "timeout"
+	case strings.Contains(text, "connection refused"):
+		return "workspace_unreachable"
+	}
+	return "start_failed"
+}
+
 var codeShellStop = func(ctx context.Context, shellID string) error {
 	body, _ := json.Marshal(map[string]string{"shell_id": shellID})
 	return codeShellWorkspaceCall(ctx, "/api/shell/interactive/stop", body, nil)
@@ -329,7 +359,7 @@ func (api *StreamingAPI) handleCodeShellStream(w http.ResponseWriter, r *http.Re
 	}
 	socket, err := codeShellStart(withCodeShellUser(r.Context(), userID), shellID, workDir, api.codeShellFolderGuard(r.Context(), userID, root), cols, rows)
 	if err != nil {
-		log.Printf("[CODE_SHELL] start shell=%s user=%s owner=%s project=%s workspace=%q: %v", shellID, userID, ownerID, projectID, workDir, err)
+		logCodeShellStartRefused(shellID, userID, ownerID, projectID, err)
 		api.refuseCodeShell(w, r, codeShellFailureReason(err))
 		return
 	}
