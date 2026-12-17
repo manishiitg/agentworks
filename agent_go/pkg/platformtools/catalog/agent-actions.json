@@ -486,6 +486,46 @@
   },
   {
     "family": "brain",
+    "name": "company_brain_list",
+    "member": "company_brain__list",
+    "description": "List accessible Organization Brain GitHub repositories and their Team relevance scope.",
+    "source": "company_brain",
+    "source_action": "list"
+  },
+  {
+    "family": "brain",
+    "name": "company_brain_targets",
+    "member": "company_brain__list_targets",
+    "description": "List active Organization Teams that can be scoped to an Organization Brain repository (admins only).",
+    "source": "company_brain",
+    "source_action": "list_targets"
+  },
+  {
+    "family": "brain",
+    "name": "company_brain_add",
+    "member": "company_brain__add",
+    "description": "Add or update an Organization Brain GitHub repository (owner/repo, optional description, access: everyone or teams with allowed_teams; admins only).",
+    "source": "company_brain",
+    "source_action": "add"
+  },
+  {
+    "family": "brain",
+    "name": "company_brain_set_access",
+    "member": "company_brain__set_access",
+    "description": "Change Organization Brain repository inheritance scope (everyone or teams with allowed_teams; admins only).",
+    "source": "company_brain",
+    "source_action": "set_access"
+  },
+  {
+    "family": "brain",
+    "name": "company_brain_remove",
+    "member": "company_brain__remove",
+    "description": "Remove a GitHub repository from Organization Brain (admins only).",
+    "source": "company_brain",
+    "source_action": "remove"
+  },
+  {
+    "family": "brain",
     "name": "access_inspect",
     "member": "brain_access__inspect",
     "description": "Show who can read or edit a Brain folder.",

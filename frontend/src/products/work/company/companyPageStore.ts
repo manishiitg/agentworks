@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
-/** The Company page's own tabs (Vault & MCP endpoint embedded in-app, #8752; Bots #8828). */
-export type CompanyTab = 'skills' | 'bots' | 'teams' | 'vault' | 'endpoint' | 'dashboards' | 'costs' | 'signin'
+/** The Company page's own tabs (Vault & MCP endpoint #8752; Bots #8828; GitHub-backed Brain #8870). */
+export type CompanyTab = 'skills' | 'bots' | 'teams' | 'vault' | 'endpoint' | 'dashboards' | 'costs' | 'signin' | 'brain'
 
 /** The Teams tab's two views (owner, 15 Dec, #8127): the company Teams list, and the Overview of who is working where. */
 export type CompanyTeamsView = 'teams' | 'overview'
@@ -31,7 +31,7 @@ export const useCompanyPageStore = create<{
   setVaultBrowseCatalog: (open: boolean) => void
   setTeamFilter: (team: CompanyTeamFilter | null) => void
   showVault: (view?: CompanyVaultView, opts?: ShowVaultOptions) => void
-  showForTeam: (tab: 'skills' | 'vault', team: CompanyTeamFilter, vaultView?: CompanyVaultView) => void
+  showForTeam: (tab: 'skills' | 'vault' | 'brain', team: CompanyTeamFilter, vaultView?: CompanyVaultView) => void
 }>(set => ({
   open: false, tab: 'vault', teamsView: 'teams',
   vaultView: 'keys', vaultEndpoint: false, vaultBrowseCatalog: false,

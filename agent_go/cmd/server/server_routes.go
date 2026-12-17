@@ -198,6 +198,9 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/agent-profiles/{id}/query", api.handleAgentProfileChatQuery).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/brain-repos", api.handleBrainRepos).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/brain-repos/search", api.handleBrainReposSearch).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/company-brain-repos", api.handleListCompanyBrainRepos).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/admin/company-brain-repos", api.handlePutCompanyBrainRepo).Methods("PUT", "OPTIONS")
+	apiRouter.HandleFunc("/admin/company-brain-repos/{owner}/{repo}", api.handleDeleteCompanyBrainRepo).Methods("DELETE", "OPTIONS")
 	apiRouter.PathPrefix("/knowledgebase/").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
