@@ -11,6 +11,17 @@ export function reportClientEvent(kind: ClientEventKind, ids: { project?: string
 const MAX_STACK_LINES = 4
 const MAX_STACK_CHARS = 800
 const MAX_COMPONENT_NAMES = 8
+const BROWSER_EXTENSION_URL = /\b(?:chrome|moz|safari|safari-web|edge|ms-browser)-extension:\/\//i
+const STACK_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s)"']+/gi
+
+/** Returns true when an error comes exclusively from a third-party browser extension (no app frames). */
+export function isBrowserExtensionError(stack?: string, filename?: string): boolean {
+  const urls = stack ? stack.match(STACK_URL) : null
+  if (urls && urls.length > 0) {
+    return urls.every(url => BROWSER_EXTENSION_URL.test(url))
+  }
+  return Boolean(filename && BROWSER_EXTENSION_URL.test(filename))
+}
 
 function isVendorStackFrame(line: string): boolean {
   return /node_modules\/|react-dom|react_refresh|@vite\/client/.test(line)
@@ -64,6 +75,7 @@ export function formatScreenErrorStack(stack?: string, componentStack?: string |
  * its stack (with React component chain when caught by ErrorBoundary) and the page path (no query). On the Mac app
  * this goes to the Mac, which forwards it to its server. */
 export function reportScreenError(source: string, message: string, stack?: string, componentStack?: string | null) {
+  if (!componentStack && isBrowserExtensionError(stack)) return
   void api.post('/api/client-events', {
     kind: 'screen_error',
     detail: source.toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 64),

@@ -6,7 +6,7 @@ vi.mock('./api', () => ({
   default: { post: (...args: unknown[]) => postMock(...args) },
 }))
 
-import { formatScreenErrorStack, reportScreenError } from './clientEvents'
+import { formatScreenErrorStack, isBrowserExtensionError, reportScreenError } from './clientEvents'
 
 describe('formatScreenErrorStack', () => {
   beforeEach(() => {
@@ -71,5 +71,30 @@ describe('formatScreenErrorStack', () => {
       message: 'Rendered fewer hooks',
     })
     expect((body as { stack: string }).stack).toContain('components: WorkContextAccessFooter < WorkSurface')
+  })
+
+  it('ignores errors originating exclusively from third-party browser extensions', () => {
+    const extStack = [
+      "TypeError: Cannot read properties of undefined (reading 'EXT_PROP')",
+      '    at b (chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/executors/200.js:1:761)',
+      '    at XMLHttpRequest.onreadystatechange (chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/executors/200.js:1:2598)',
+    ].join('\n')
+
+    expect(isBrowserExtensionError(extStack)).toBe(true)
+    expect(isBrowserExtensionError(undefined, 'moz-extension://1111/content.js')).toBe(true)
+    reportScreenError('unhandledrejection', "Cannot read properties of undefined (reading 'EXT_PROP')", extStack)
+    expect(postMock).not.toHaveBeenCalled()
+  })
+
+  it('still reports errors that include an app frame alongside an extension frame', () => {
+    const mixedStack = [
+      'TypeError: failure',
+      '    at helper (chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inject.js:1:10)',
+      '    at submit (https://app.example.com/assets/index.js:2:100)',
+    ].join('\n')
+
+    expect(isBrowserExtensionError(mixedStack)).toBe(false)
+    reportScreenError('unhandledrejection', 'failure', mixedStack)
+    expect(postMock).toHaveBeenCalledTimes(1)
   })
 })

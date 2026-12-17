@@ -1087,6 +1087,15 @@ func crewRelayMacLog(sock *crewMacSocket, lines []string) {
 		if m := desktopClientLogProject.FindStringSubmatch(line); m != nil && m[1] != missingServerLogContextValue && !offered[m[1]] {
 			continue
 		}
+		if project, summary, ok := parseForwardedScreenError(line); ok {
+			logOnChange(
+				"mac_screen_error|"+sock.device+"|"+summary.Detail+"|"+summary.Signature,
+				"[MAC_LOG] user=%s device=%s mac=%q app_version=%q [CLIENT_EVENT] project=%s kind=screen_error detail=%s reason=%s origin=%s route=%s component=%s frame=%s sig=%s",
+				logUsernameForUserID(sock.owner), sock.device, sock.name, sock.version,
+				logContextValue(project), summary.Detail, summary.Reason, summary.Origin, summary.Route, summary.Component, summary.Frame, summary.Signature,
+			)
+			continue
+		}
 		log.Printf("[MAC_LOG] user=%s device=%s mac=%q app_version=%q %s", logUsernameForUserID(sock.owner), sock.device, sock.name, sock.version, line)
 	}
 }
