@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Download, ExternalLink, FolderPlus, Loader2, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Cloud, Code2, Download, ExternalLink, FolderPlus, Laptop, Loader2, Search, Server, Terminal, X } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { MachineChatsImportPanel } from '../../products/work/MachineChatsImportPanel'
 import ModalPortal from '../ui/ModalPortal'
 
-/** One claude.ai session from the server's Claude Code sessions list (claude_sessions_api.go, #8241, #8767). */
+/** One claude.ai session from the server's Claude Code sessions list (claude_sessions_api.go, #8241, #8767, #8825). */
 export type ClaudeSessionView = {
   session_id: string
   title: string
@@ -16,10 +16,75 @@ export type ClaudeSessionView = {
   machine_name?: string
   host_name?: string
   host_connection_id?: string
+  environment_kind?: string
+  origin?: string
+  surface?: 'cloud' | 'terminal' | 'vscode' | 'desktop' | 'web' | ''
   folder?: string
   folder_here: boolean
   url: string
   tab?: string
+}
+
+export type ClaudeSessionBadgeKind = 'cloud' | 'ssh' | 'vscode' | 'terminal' | 'desktop' | 'claude'
+
+export function describeClaudeSessionOrigin(session: ClaudeSessionView): {
+  kind: ClaudeSessionBadgeKind
+  label: string
+  surfaceLabel?: string
+} {
+  const surface = session.surface || (session.environment_kind === 'anthropic_cloud' ? 'cloud' : '')
+  const surfaceLabel = surface === 'vscode' ? 'VS Code' : surface === 'terminal' ? 'Terminal' : surface === 'desktop' ? 'Desktop' : undefined
+  if (surface === 'cloud') {
+    return { kind: 'cloud', label: 'Cloud' }
+  }
+  if (session.host_name) {
+    return { kind: 'ssh', label: `SSH · ${session.host_name}`, surfaceLabel }
+  }
+  if (surface === 'vscode') {
+    return { kind: 'vscode', label: 'VS Code' }
+  }
+  if (surface === 'terminal') {
+    return { kind: 'terminal', label: 'Terminal' }
+  }
+  if (surface === 'desktop') {
+    return { kind: 'desktop', label: 'Desktop' }
+  }
+  return { kind: 'claude', label: 'claude.ai' }
+}
+
+export function ClaudeSessionOriginBadge({ session }: { session: ClaudeSessionView }) {
+  const info = describeClaudeSessionOrigin(session)
+  const tone =
+    info.kind === 'cloud'
+      ? 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+      : info.kind === 'ssh'
+        ? 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+        : info.kind === 'vscode'
+          ? 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+          : 'border-border text-muted-foreground'
+  const Icon =
+    info.kind === 'cloud'
+      ? Cloud
+      : info.kind === 'ssh'
+        ? Server
+        : info.kind === 'vscode'
+          ? Code2
+          : info.kind === 'terminal'
+            ? Terminal
+            : info.kind === 'desktop'
+              ? Laptop
+              : null
+  return (
+    <span
+      data-testid={`claude-session-badge-${session.session_id}`}
+      data-origin-kind={info.kind}
+      title={info.surfaceLabel ? `${info.label} (${info.surfaceLabel})` : info.label}
+      className={`ml-auto inline-flex max-w-28 shrink-0 items-center gap-1 truncate rounded border px-1 py-0.5 text-[10px] leading-none ${tone}`}
+    >
+      {Icon && <Icon className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />}
+      <span className="truncate">{info.label}</span>
+    </span>
+  )
 }
 type ClaudeSessionsView = { sessions: ClaudeSessionView[]; archived: number }
 export type ClaudeSessionPickProject = {
@@ -119,7 +184,7 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
   }, [projects, query, showAllProjects])
 
   const rows = (view?.sessions || []).filter(s => s.project_id === FROM_CLAUDE_CODE)
-  const importableLiveRows = rows.filter(s => Boolean(s.folder && (s.folder_here || s.host_connection_id)))
+  const importableLiveRows = rows.filter(s => s.surface !== 'cloud' && Boolean(s.folder && (s.folder_here || s.host_connection_id)))
   if (!rows.length && sshMachines.length === 0) return null
 
   const machineTabs = [
@@ -254,19 +319,25 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
       </button>
     </div>
     {!collapsed && rows.length > 0 && <div className="space-y-0.5">
-      {rows.map(session => <div key={session.session_id}>
+      {rows.map(session => {
+        const originInfo = describeClaudeSessionOrigin(session)
+        return <div key={session.session_id}>
         <button type="button" onClick={() => toggleRow(session.session_id)}
           className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span aria-label={session.state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${session.state === 'working' ? 'bg-info' : session.state === 'waiting' ? 'bg-[hsl(var(--warning))]' : 'bg-muted-foreground/40'}`} />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{session.title}</span>
-            {session.host_name && <span className="block truncate text-[10px] text-muted-foreground">On {session.host_name}</span>}
+            {session.host_name && (
+              <span className="block truncate text-[10px] text-muted-foreground">
+                On {session.host_name}{originInfo.surfaceLabel ? ` · ${originInfo.surfaceLabel}` : ''}
+              </span>
+            )}
           </span>
-          <span className="ml-auto shrink-0 rounded border border-border px-1 text-[10px] text-muted-foreground">claude.ai</span>
+          <ClaudeSessionOriginBadge session={session} />
         </button>
         {openId === session.session_id && <div className="mx-2 mb-1 space-y-1.5 rounded-lg border border-border bg-popover p-2 text-xs">
           <a href={session.url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-foreground hover:underline"><ExternalLink className="h-3 w-3" aria-hidden="true" />Open on claude.ai</a>
-          {session.folder && (session.folder_here || session.host_connection_id) && <button type="button" disabled={busy} onClick={() => void addFolder(session)} className="flex items-center gap-1.5 text-foreground hover:underline disabled:opacity-50">
+          {session.surface !== 'cloud' && session.folder && (session.folder_here || session.host_connection_id) && <button type="button" disabled={busy} onClick={() => void addFolder(session)} className="flex items-center gap-1.5 text-foreground hover:underline disabled:opacity-50">
             {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <FolderPlus className="h-3 w-3" aria-hidden="true" />}
             Add {baseName(session.folder)}{!session.folder_here && session.host_name ? ` on ${session.host_name}` : ''} as a project
           </button>}
@@ -316,7 +387,8 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
           </div>}
           {error && <p role="alert" className="text-destructive">{error}</p>}
         </div>}
-      </div>)}
+      </div>
+      })}
     </div>}
     {importOpen && (
       <ModalPortal>

@@ -273,4 +273,81 @@ describe('SidebarClaudeSessions with SSH machine projects (#8767)', () => {
       { connection: 'local' },
     )
   })
+
+  it('shows Cloud, Terminal, VS Code, and SSH origin badges cleanly (#8825)', async () => {
+    mockApi.get.mockResolvedValueOnce({
+      data: {
+        archived: 0,
+        sessions: [
+          {
+            session_id: 'cse_cloud',
+            title: 'Cloud PR review',
+            state: 'idle',
+            updated_at: '2026-12-17T10:00:00Z',
+            project_id: 'from_claude_code',
+            environment_kind: 'anthropic_cloud',
+            origin: 'web_claude_ai',
+            surface: 'cloud',
+            folder_here: false,
+            url: 'https://claude.ai/code/session_cloud',
+          },
+          {
+            session_id: 'cse_vscode',
+            title: 'VS Code refactor',
+            state: 'working',
+            updated_at: '2026-12-17T10:01:00Z',
+            project_id: 'from_claude_code',
+            environment_kind: 'bridge',
+            origin: 'claude_code_vscode',
+            surface: 'vscode',
+            folder_here: false,
+            url: 'https://claude.ai/code/session_vscode',
+          },
+          {
+            session_id: 'cse_term',
+            title: 'Local terminal debug',
+            state: 'idle',
+            updated_at: '2026-12-17T10:02:00Z',
+            project_id: 'from_claude_code',
+            environment_kind: 'bridge',
+            origin: 'claude_code_cli',
+            surface: 'terminal',
+            folder_here: false,
+            url: 'https://claude.ai/code/session_term',
+          },
+          {
+            session_id: 'cse_ssh',
+            title: 'GPU training run',
+            state: 'working',
+            updated_at: '2026-12-17T10:03:00Z',
+            project_id: 'from_claude_code',
+            environment_kind: 'bridge',
+            origin: 'claude_code_cli',
+            surface: 'terminal',
+            host_name: 'gpu-box',
+            host_connection_id: 'ssh-gpu',
+            folder: '/home/dev/ml',
+            folder_here: false,
+            url: 'https://claude.ai/code/session_ssh',
+          },
+        ],
+      },
+    })
+
+    const el = await renderInto(<SidebarClaudeSessions projects={[]} />)
+    const cloudBadge = el.querySelector('[data-testid="claude-session-badge-cse_cloud"]')
+    const vscodeBadge = el.querySelector('[data-testid="claude-session-badge-cse_vscode"]')
+    const termBadge = el.querySelector('[data-testid="claude-session-badge-cse_term"]')
+    const sshBadge = el.querySelector('[data-testid="claude-session-badge-cse_ssh"]')
+
+    expect(cloudBadge?.getAttribute('data-origin-kind')).toBe('cloud')
+    expect(cloudBadge?.textContent).toContain('Cloud')
+    expect(vscodeBadge?.getAttribute('data-origin-kind')).toBe('vscode')
+    expect(vscodeBadge?.textContent).toContain('VS Code')
+    expect(termBadge?.getAttribute('data-origin-kind')).toBe('terminal')
+    expect(termBadge?.textContent).toContain('Terminal')
+    expect(sshBadge?.getAttribute('data-origin-kind')).toBe('ssh')
+    expect(sshBadge?.textContent).toContain('SSH · gpu-box')
+    expect(el.textContent).toContain('On gpu-box · Terminal')
+  })
 })

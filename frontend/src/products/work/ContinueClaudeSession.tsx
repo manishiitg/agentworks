@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, Loader2, X } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
 import { openAppProduct } from '../../utils/appNavigation'
-import type { ClaudeSessionView } from '../../components/workspace/SidebarClaudeSessions'
+import { ClaudeSessionOriginBadge, describeClaudeSessionOrigin, type ClaudeSessionView } from '../../components/workspace/SidebarClaudeSessions'
 
 const PATH = '/api/agent-profiles/work/claude-sessions'
 
@@ -106,14 +106,24 @@ export function ContinueClaudeSessionSheet({ sessions, project, projects = [], o
         <button type="button" aria-label="Close" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-border p-1">
-        {sessions.map(session => <div key={session.session_id} className={`rounded-lg ${chosen === session.session_id ? 'bg-muted/60' : ''}`}>
+        {sessions.map(session => {
+          const originInfo = describeClaudeSessionOrigin(session)
+          return <div key={session.session_id} className={`rounded-lg ${chosen === session.session_id ? 'bg-muted/60' : ''}`}>
           <div className="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-muted">
             <button type="button" disabled={busy} onClick={() => choose(session)} className="min-w-0 flex-1 text-left text-sm disabled:opacity-60">
-              <span className="flex items-center gap-1.5"><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${session.state === 'working' ? 'bg-info' : session.state === 'waiting' ? 'bg-[hsl(var(--warning))]' : 'bg-muted-foreground/40'}`} /><span className="truncate">{session.title}</span></span>
+              <span className="flex items-center gap-1.5">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${session.state === 'working' ? 'bg-info' : session.state === 'waiting' ? 'bg-[hsl(var(--warning))]' : 'bg-muted-foreground/40'}`} />
+                <span className="truncate">{session.title}</span>
+                <ClaudeSessionOriginBadge session={session} />
+              </span>
               <span className="block truncate text-xs text-muted-foreground">
                 {session.tab
                   ? `In ${nameOf(session.project_id, session.connection_id) || (session.machine_name ? `project (${session.machine_name})` : 'a project')}`
-                  : session.host_name ? `On ${session.host_name} · Not in a project yet` : 'Not in a project yet'}
+                  : session.host_name
+                    ? `On ${session.host_name}${originInfo.surfaceLabel ? ` · ${originInfo.surfaceLabel}` : ''} · Not in a project yet`
+                    : originInfo.kind !== 'claude'
+                      ? `${originInfo.label} · Not in a project yet`
+                      : 'Not in a project yet'}
               </span>
             </button>
             <a href={session.url} target="_blank" rel="noreferrer" aria-label="Open on claude.ai" title="Open on claude.ai" className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"><ExternalLink className="h-3.5 w-3.5" /></a>
@@ -136,7 +146,8 @@ export function ContinueClaudeSessionSheet({ sessions, project, projects = [], o
               <button type="button" disabled={busy || !into} onClick={() => void continueIn(session, into)} className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50">{busy && <Loader2 className="h-3 w-3 animate-spin" />}Open</button>
             </label>
           </div>}
-        </div>)}
+        </div>
+        })}
       </div>
       {error && <p role="alert" className="border-t border-border px-4 py-2 text-xs text-destructive">{error}</p>}
     </div>

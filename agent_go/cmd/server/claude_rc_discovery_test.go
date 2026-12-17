@@ -67,3 +67,24 @@ func TestRCInventoryEnrichesRepoFromSessionContext(t *testing.T) {
 		t.Fatalf("external_metadata overwritten: %+v", rows[2].Checkout)
 	}
 }
+
+func TestRCInventoryDecodesEnvironmentKindAndOrigin(t *testing.T) {
+	rows, err := readRCInventory(context.Background(), func(_ context.Context, _ string, dest any) error {
+		return json.Unmarshal([]byte(`{"data":[
+			{"id":"cse_cloud_web","environment_kind":"anthropic_cloud","environment_id":"env_01A","config":{"origin":"web_claude_ai"},"tags":["remote-control-auto"]},
+			{"id":"cse_cloud_desk","environment_kind":"anthropic_cloud","environment_id":"env_01B","config":{"origin":"desktop_app"}},
+			{"id":"cse_cli_nodir","environment_kind":"bridge","environment_id":"","config":{"origin":"claude_code_cli"},"tags":["remote-control-auto"]},
+			{"id":"cse_vscode","environment_kind":"bridge","environment_id":"","config":{"origin":"claude_code_vscode"}},
+			{"id":"cse_desk_bridge","environment_kind":"bridge","environment_id":"","config":{"origin":"desktop_app"}}
+		]}`), dest)
+	})
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("readRCInventory() = (%d, %v), want 5 rows", len(rows), err)
+	}
+	want := []string{"cloud", "cloud", "terminal", "vscode", "desktop"}
+	for i, w := range want {
+		if got := rcSessionSurface(rows[i]); got != w {
+			t.Fatalf("row[%d] (%s) rcSessionSurface = %q, want %q (env=%q origin=%q)", i, rows[i].ID, got, w, rows[i].EnvironmentKind, rows[i].Config.Origin)
+		}
+	}
+}
