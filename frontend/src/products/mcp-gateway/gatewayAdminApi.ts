@@ -1,4 +1,4 @@
-import api, { getApiBaseUrl, getAuthToken } from '../../services/api'
+import { getApiBaseUrl, getAuthToken } from '../../services/api'
 import type {
   GatewayAPIKey,
   GatewayAccessCondition,
@@ -50,48 +50,6 @@ export type {
  *
  * Wire DTOs are generated from `agent_go/pkg/apicontract/mcp_gateway_admin.go`.
  */
-export interface CompanyMCPAccessTarget {
-  id: string
-  name: string
-  email?: string
-}
-
-export interface CompanyMCPAccessItem {
-  connector_id: string
-  access: 'organization' | 'scoped'
-  read_only: boolean
-  allowed_teams?: CompanyMCPAccessTarget[]
-  allowed_users?: CompanyMCPAccessTarget[]
-  audience_label: string
-  legacy_groups?: string[]
-  updated_at?: string
-  updated_by?: string
-}
-
-export interface CompanyMCPAccessView {
-  admin: boolean
-  items: Record<string, CompanyMCPAccessItem>
-  available_teams: CompanyMCPAccessTarget[]
-  available_users: CompanyMCPAccessTarget[]
-}
-
-export async function getCompanyMCPAccess(): Promise<CompanyMCPAccessView> {
-  const { data } = await api.get<CompanyMCPAccessView>('/api/vault/company-mcps/access', { skipSessionContext: true })
-  return data
-}
-
-export async function updateCompanyMCPAccess(
-  connectorId: string,
-  body: { access: 'organization' | 'scoped'; allowed_teams?: string[]; allowed_users?: string[]; read_only?: boolean },
-): Promise<CompanyMCPAccessItem> {
-  const { data } = await api.put<CompanyMCPAccessItem>(
-    `/api/vault/company-mcps/${encodeURIComponent(connectorId)}/access`,
-    body,
-    { skipSessionContext: true },
-  )
-  return data
-}
-
 export function getAuditSettings(base: string): Promise<GatewayAuditSettings> {
   return request(base, '/api/admin/audit/settings')
 }

@@ -82,6 +82,7 @@ export function quickNavigationItems(
     if (user) menu('mcp', 'Connect Claude, ChatGPT or Grok', 'Use AgentWorks from your own AI app')
   }
   if (products.includes('mcp-gateway') && gatewayAdminUrl() && (user?.is_admin || user?.is_vault_reader)) {
+    menu('vault-audit', 'Vault audit logs', 'Organization › Vault · audit and analysis')
     menu('vault-connect', 'Vault MCP endpoint', 'Organization › Vault · connection details')
   }
   return items
@@ -108,8 +109,8 @@ export function openQuickNavigation(item: QuickNavigationItem): boolean {
     useCommandDialogStore.getState().requestProductCreate(destination as ProductCreateSurface)
     return true
   }
-  if (item.action === 'vault-connect') {
-    openOrganizationVaultPanel('connect')
+  if (item.action === 'vault-audit' || item.action === 'vault-connect') {
+    openOrganizationVaultPanel(item.action === 'vault-audit' ? 'audit' : 'connect')
     return true
   }
   const products = visibleProductSurfaceIDs(user?.allowed_products, user?.brain_available)

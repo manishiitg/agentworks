@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef } from 'react'
-import { ArrowLeft, KeyRound, PlugZap, Server, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, BarChart3, KeyRound, PlugZap, ScrollText, Server, ShieldCheck, UserRound, UsersRound, type LucideIcon } from 'lucide-react'
 import { gatewayBaseUrl } from '../productSurfaceConfig'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
@@ -13,11 +13,16 @@ import { GATEWAY_AUTH_REQUIRED_EVENT } from './gatewayAdminApi'
 import { VaultReadOnlyContext } from './vaultReadOnly'
 
 const GatewayServersPanel = lazy(() => import('./GatewayServersPanel').then(m => ({ default: m.GatewayServersPanel })))
+const GatewayGroupsPanel = lazy(() => import('./GatewayGroupsPanel').then(m => ({ default: m.GatewayGroupsPanel })))
+const GatewayUsersPanel = lazy(() => import('./GatewayUsersPanel').then(m => ({ default: m.GatewayUsersPanel })))
+const GatewayAuditPanel = lazy(() => import('./GatewayAuditPanel').then(m => ({ default: m.GatewayAuditPanel })))
 const GatewayConnectPanel = lazy(() => import('./GatewayConnectPanel').then(m => ({ default: m.GatewayConnectPanel })))
 
 const VAULT_VIEWS: ReadonlyArray<{ id: CompanyVaultView; label: string; icon: LucideIcon }> = [
   { id: 'keys', label: 'Keys', icon: KeyRound },
   { id: 'mcps', label: 'MCPs', icon: Server },
+  { id: 'access', label: 'Access', icon: ShieldCheck },
+  { id: 'audit', label: 'Audit', icon: ScrollText },
 ]
 
 function Loading() {
@@ -35,8 +40,9 @@ function MissingEndpoint() {
 /**
  * Unified Organization › Vault tab (#8752).
  * Regular members see only Organization keys (no sub-navigation).
- * Administrators and Vault readers see a slim left navigation rail (Keys · MCPs · MCP endpoint),
- * with both Keys and MCPs sharing by Everyone / Organization Teams / People (no separate Groups or Audit tabs).
+ * Administrators and Vault readers get a slim left navigation rail (collapsing to a flush
+ * horizontal strip on narrow viewports) so Vault sub-sections never stack as boxy tabs under
+ * the main Organization tab bar.
  */
 export function OrganizationVaultTab() {
   const user = useAuthStore(state => state.user)
@@ -52,7 +58,11 @@ export function OrganizationVaultTab() {
   const setVaultEndpoint = useCompanyPageStore(state => state.setVaultEndpoint)
   const browseCatalog = useCompanyPageStore(state => state.vaultBrowseCatalog)
   const setBrowseCatalog = useCompanyPageStore(state => state.setVaultBrowseCatalog)
+  const accessTab = useCompanyPageStore(state => state.vaultAccessTab)
+  const setAccessTab = useCompanyPageStore(state => state.setVaultAccessTab)
   const closeCompany = useCompanyPageStore(state => state.setOpen)
+
+  const [auditTab, setAuditTab] = useState<'logs' | 'analysis'>('logs')
 
   const activeView: CompanyVaultView = canManageVault ? vaultView : 'keys'
   const showEndpoint = canManageVault && vaultEndpoint
@@ -60,13 +70,13 @@ export function OrganizationVaultTab() {
 
   const lastLoggedRef = useRef('')
   useEffect(() => {
-    const key = `${role}:${activeView}:${showEndpoint ? 1 : 0}:${browseCatalog ? 1 : 0}`
+    const key = `${role}:${activeView}:${showEndpoint ? 1 : 0}:${browseCatalog ? 1 : 0}:${accessTab}:${auditTab}`
     if (lastLoggedRef.current === key) return
     lastLoggedRef.current = key
     console.info(
       `[VAULT] event=org_vault_view_changed role=${role} view=${activeView} endpoint=${showEndpoint} catalog=${browseCatalog} has_base=${Boolean(base)}`,
     )
-  }, [role, activeView, showEndpoint, browseCatalog, base])
+  }, [role, activeView, showEndpoint, browseCatalog, accessTab, auditTab, base])
 
   useEffect(() => {
     if (!canManageVault) return
@@ -101,6 +111,13 @@ export function OrganizationVaultTab() {
       active
         ? 'bg-muted text-foreground'
         : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+    }`
+
+  const inlineTabClass = (active: boolean) =>
+    `-mb-px inline-flex items-center gap-1.5 border-b-2 pb-2 text-xs font-medium transition-colors ${
+      active
+        ? 'border-primary text-foreground'
+        : 'border-transparent text-muted-foreground hover:text-foreground'
     }`
 
   return (
@@ -160,7 +177,7 @@ export function OrganizationVaultTab() {
             </div>
           ) : activeView === 'keys' ? (
             <CompanyKeysPanel />
-          ) : (
+          ) : activeView === 'mcps' ? (
             <div className="mx-auto max-w-5xl">
               {!base ? (
                 <MissingEndpoint />
@@ -169,7 +186,7 @@ export function OrganizationVaultTab() {
                   <GatewayFeedbackBoundary>
                     {readOnly && (
                       <p role="status" className="mb-3 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                        You can view Vault connections and keys here. Ask an administrator to connect or change MCP servers.
+                        You can view Vault connections, keys, and audit logs here. Ask an administrator to connect or change MCP servers.
                       </p>
                     )}
                     {browseCatalog && (
@@ -195,6 +212,90 @@ export function OrganizationVaultTab() {
                     </Suspense>
                   </GatewayFeedbackBoundary>
                 </SettingsCardLayout>
+              )}
+            </div>
+          ) : activeView === 'access' ? (
+            <div className="mx-auto max-w-5xl space-y-4">
+              {!base ? (
+                <MissingEndpoint />
+              ) : (
+                <>
+                  <div role="radiogroup" aria-label="Access views" className="flex items-center gap-5 border-b border-border/60">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={accessTab === 'groups'}
+                      onClick={() => setAccessTab('groups')}
+                      className={inlineTabClass(accessTab === 'groups')}
+                    >
+                      <UsersRound aria-hidden="true" className="h-3.5 w-3.5" />
+                      Groups
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={accessTab === 'users'}
+                      onClick={() => setAccessTab('users')}
+                      className={inlineTabClass(accessTab === 'users')}
+                    >
+                      <UserRound aria-hidden="true" className="h-3.5 w-3.5" />
+                      Users
+                    </button>
+                  </div>
+                  <SettingsCardLayout unboxed>
+                    <GatewayFeedbackBoundary>
+                      <Suspense fallback={<Loading />}>
+                        {accessTab === 'groups' ? (
+                          <GatewayGroupsPanel base={base} />
+                        ) : readOnly ? (
+                          <p className="rounded-md border border-border/60 p-3 text-xs text-muted-foreground" role="status">
+                            Accounts are managed by administrators. To see what one person can reach, ask in your project chat.
+                          </p>
+                        ) : (
+                          <GatewayUsersPanel base={base} />
+                        )}
+                      </Suspense>
+                    </GatewayFeedbackBoundary>
+                  </SettingsCardLayout>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="mx-auto max-w-5xl space-y-4">
+              {!base ? (
+                <MissingEndpoint />
+              ) : (
+                <>
+                  <div role="radiogroup" aria-label="Audit views" className="flex items-center gap-5 border-b border-border/60">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={auditTab === 'logs'}
+                      onClick={() => setAuditTab('logs')}
+                      className={inlineTabClass(auditTab === 'logs')}
+                    >
+                      <ScrollText aria-hidden="true" className="h-3.5 w-3.5" />
+                      Logs
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={auditTab === 'analysis'}
+                      onClick={() => setAuditTab('analysis')}
+                      className={inlineTabClass(auditTab === 'analysis')}
+                    >
+                      <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" />
+                      Analysis
+                    </button>
+                  </div>
+                  <SettingsCardLayout unboxed>
+                    <GatewayFeedbackBoundary>
+                      <Suspense fallback={<Loading />}>
+                        <GatewayAuditPanel base={base} tab={auditTab} />
+                      </Suspense>
+                    </GatewayFeedbackBoundary>
+                  </SettingsCardLayout>
+                </>
               )}
             </div>
           )}
