@@ -188,6 +188,98 @@ func TestOwnDefaultProviderAccountID(t *testing.T) {
 	}
 }
 
+// #8711 / #6224: on a Mac with a synced company account (ViaConnection != ""),
+// ownDefaultProviderAccountID must prefer the Mac's own login (global:<provider>)
+// and personal local accounts over the synced company proxy, falling back to the
+// synced account only when the Mac has no ready local login of its own.
+func TestOwnDefaultProviderAccountPrefersLocalOverSyncedCompany(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AUTH_SECRET", "account-test-only-secret")
+	t.Setenv("LLM_CONFIG_LOCKED", "")
+	t.Setenv("ALLOW_PERSONAL_PROVIDER_CONNECTIONS", "")
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "claude-code")
+	t.Setenv("MULTI_USER_MODE", "false")
+	mock := &mockWorkspaceAPI{files: map[string]string{}}
+	ws := httptest.NewServer(mock)
+	defer ws.Close()
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	syncedCompany := storedProviderConnection{
+		ProviderConnection: ProviderConnection{
+			ID:            "synced-company-claude",
+			Provider:      "claude-code",
+			DisplayName:   "Company · Claude Code (company)",
+			OwnerUserID:   "default",
+			Scope:         "user",
+			AuthMethod:    "api_key",
+			ViaConnection: "srv-company",
+			UpdatedAt:     now.Add(2 * time.Minute),
+		},
+		Credential: "sk-ant-oat01-agentworks-placeholder",
+	}
+	if err := saveProviderConnections(ctx, []storedProviderConnection{syncedCompany}); err != nil {
+		t.Fatalf("save synced company account: %v", err)
+	}
+
+	prevReady := localServerAccountReadyForDefault
+	t.Cleanup(func() { localServerAccountReadyForDefault = prevReady })
+
+	// 1. Local Mac login (global:claude-code) is ready: must win over synced company account.
+	localServerAccountReadyForDefault = func(_ context.Context, _ string) bool { return true }
+	if got := ownDefaultProviderAccountID(ctx, "default", "claude-code"); got != "" {
+		t.Fatalf("with ready local Mac login, got %q, want empty (global:claude-code)", got)
+	}
+
+	// 2. Local Mac login is not configured/paused: fall back to synced company account.
+	localServerAccountReadyForDefault = func(_ context.Context, _ string) bool { return false }
+	if got := ownDefaultProviderAccountID(ctx, "default", "claude-code"); got != syncedCompany.ID {
+		t.Fatalf("without local Mac login, got %q, want synced company fallback %q", got, syncedCompany.ID)
+	}
+
+	// 3. Synced OwnOnServer account beats synced company account when falling back.
+	syncedOwn := storedProviderConnection{
+		ProviderConnection: ProviderConnection{
+			ID:            "synced-own-claude",
+			Provider:      "claude-code",
+			DisplayName:   "Company · Claude Code (yours, Mac + online)",
+			OwnerUserID:   "default",
+			Scope:         "user",
+			AuthMethod:    "api_key",
+			ViaConnection: "srv-company",
+			OwnOnServer:   true,
+			UpdatedAt:     now.Add(1 * time.Minute),
+		},
+		Credential: "sk-ant-oat01-agentworks-own",
+	}
+	if err := saveProviderConnections(ctx, []storedProviderConnection{syncedCompany, syncedOwn}); err != nil {
+		t.Fatalf("save synced accounts: %v", err)
+	}
+	if got := ownDefaultProviderAccountID(ctx, "default", "claude-code"); got != syncedOwn.ID {
+		t.Fatalf("synced OwnOnServer should beat company fallback: got %q, want %q", got, syncedOwn.ID)
+	}
+
+	// 4. Personal local account (ViaConnection == "") beats synced accounts even if older.
+	personalLocal := storedProviderConnection{
+		ProviderConnection: ProviderConnection{
+			ID:          "personal-local-claude",
+			Provider:    "claude-code",
+			DisplayName: "Personal Claude",
+			OwnerUserID: "default",
+			Scope:       "user",
+			AuthMethod:  "cli_login",
+			UpdatedAt:   now,
+		},
+	}
+	if err := saveProviderConnections(ctx, []storedProviderConnection{syncedCompany, syncedOwn, personalLocal}); err != nil {
+		t.Fatalf("save accounts with personal local: %v", err)
+	}
+	if got := ownDefaultProviderAccountID(ctx, "default", "claude-code"); got != personalLocal.ID {
+		t.Fatalf("personal local account should beat newer synced accounts: got %q, want %q", got, personalLocal.ID)
+	}
+}
+
 // #4271: normal GET /api/provider-connections returns cached accounts without
 // blocking on remote company-account sync.
 func TestProviderConnectionsGetDoesNotBlockOnCompanySync(t *testing.T) {
