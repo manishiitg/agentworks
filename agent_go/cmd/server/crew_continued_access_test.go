@@ -45,9 +45,17 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	for _, u := range []string{"alice", "bob", "carol", "dave"} {
+		if _, err := defaultProjectOwners().AddUser(crewProfileID, "linked-team-folder", u); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
 		Product: crewProfileID, Folder: "other-team-folder", OwnerID: "owner", ProjectID: "other-team",
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser(crewProfileID, "other-team-folder", "outsider"); err != nil {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()
@@ -462,6 +470,9 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := defaultProjectOwners().RemoveUser(crewProfileID, "test-team", "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().RemoveUser(crewProfileID, "linked-team-folder", "carol"); err != nil {
 		t.Fatal(err)
 	}
 	linkedTeam.People = []crewTeamPerson{{UserID: "alice"}, {UserID: "bob"}, {UserID: "dave"}}
