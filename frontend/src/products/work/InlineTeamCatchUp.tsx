@@ -76,12 +76,13 @@ type Result = {
   isRecap: boolean
 }
 
-export function InlineTeamCatchUp({ view, target, projectId, activity }: {
+export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }: {
   view: TeamTabView
   target: TeamTarget
   projectId?: string
   activity: Pick<ReturnType<typeof useCatchUpActivity>, 'key' | 'viewer' | 'people' | 'fresh' | 'markSeen'> &
     Partial<Pick<ReturnType<typeof useCatchUpActivity>, 'config' | 'savePrompt' | 'recheck'>>
+  onHide?: () => void
 }) {
   const config = activity.config ?? DEFAULT_CATCH_UP_STATE
   const effectiveProjectId = projectId || target.localProject || target.project
@@ -296,13 +297,38 @@ export function InlineTeamCatchUp({ view, target, projectId, activity }: {
       ? 'Overrides the Team default for you only (synced across Mac & Web).'
       : (config.team_prompt ? 'Inheriting Team default. Saving creates your own override.' : 'Using built-in default. Saving creates your own prompt.'))
 
+  const compactIdle = !activity.fresh && !busy && !customizeOpen && !noPrivateReason && !failure && !(canShow && result)
+
+  if (compactIdle) {
+    return <section aria-label="Catch up" className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border px-2.5 py-2 text-xs">
+      <h3 className="flex items-center gap-1.5 font-medium"><Sparkles className="size-3.5 text-primary" />All caught up</h3>
+      <span aria-hidden="true" className="text-border">·</span>
+      <button type="button" onClick={() => runRecap('today')}
+        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary">Today</button>
+      <button type="button" onClick={() => runRecap('7d')}
+        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary">Last 7 days</button>
+      <span className="ml-auto flex items-center gap-0.5">
+        {activity.savePrompt && <button type="button" aria-expanded={false} onClick={openCustomize}
+          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">Customize</button>}
+        {onHide && <button type="button" aria-label="Hide Catch up" title="Hide Catch up into ⚙" onClick={onHide}
+          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>}
+      </span>
+    </section>
+  }
+
   return <section aria-label="Catch up" className="space-y-2 rounded-xl border border-border p-3 text-xs">
     <div className="flex items-center justify-between gap-2">
       <h3 className="flex items-center gap-2 font-medium"><Sparkles className="size-4 text-primary" />{activity.fresh ? 'Catch up' : 'All caught up'}</h3>
-      {activity.savePrompt && <button type="button" aria-expanded={customizeOpen} onClick={openCustomize}
-        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-        {customizeOpen ? 'Close' : 'Customize'}
-      </button>}
+      <span className="flex items-center gap-0.5">
+        {activity.savePrompt && <button type="button" aria-expanded={customizeOpen} onClick={openCustomize}
+          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+          {customizeOpen ? 'Close' : 'Customize'}
+        </button>}
+        {onHide && <button type="button" aria-label="Hide Catch up" title="Hide Catch up into ⚙" onClick={onHide}
+          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
+          Hide
+        </button>}
+      </span>
     </div>
 
     <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">

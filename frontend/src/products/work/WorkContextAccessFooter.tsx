@@ -8,10 +8,11 @@ import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
-import type { PeopleListSlot } from './TeamPanel'
+import type { PeopleListSlot, TeamPanelSectionDisplay } from './TeamPanel'
 import { TeamTab } from './TeamTab'
 import { TeamPanelHeader } from './TeamPanelHeader'
-import { TeamPanelMenu, openTeamPanelSheet, teamPanelMenu } from './TeamPanelShell'
+import { TeamPanelMenu, openTeamPanelSheet, teamPanelMenu, type TeamPanelSectionControl } from './TeamPanelShell'
+import { availableTeamPanelSections, useTeamPanelPrefs } from './teamPanelPrefs'
 import type { CrewMenuItem } from './crewProjectMenu'
 import type { TeamTabState } from './teamApi'
 import type { CrewPanelAccess } from './useCrewPanel'
@@ -85,6 +86,7 @@ export function WorkContextAccessFooter({
   onToggleTeamCollapsed: () => void
   onHideTeam: () => void
 }) {
+  const panelPrefs = useTeamPanelPrefs(projectId, teamState.target)
   // Remote Control and Artifacts live in WorkContextToolsStrip (#5754); this footer owns Team rows.
   const visibleItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const teamPanelActive = hasTeamPanel(teamState.view)
@@ -121,9 +123,9 @@ export function WorkContextAccessFooter({
     </div>
   })
 
-  const roster = (onCatchUp: ((users?: string[]) => void) | null, list?: PeopleListSlot) => <CrewTeamPanel projectId={projectId}
+  const roster = (onCatchUp: ((users?: string[]) => void) | null, list?: PeopleListSlot, sectionDisplay?: TeamPanelSectionDisplay) => <CrewTeamPanel projectId={projectId}
     scope={scope} team={teamState} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson}
-    onCatchUp={onCatchUp} list={list} />
+    onCatchUp={onCatchUp} list={list} sectionDisplay={sectionDisplay} />
 
   const renderAccessRow = (item: CrewMenuItem) => noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
@@ -133,18 +135,31 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const renderTeamPanel = () => <>
-    <TeamPanelHeader view={teamState.view} connection={teamState.target?.connection}
-      menu={teamState.view && <TeamPanelMenu menu={teamPanelMenu(teamState.view)} onPick={key => openTeamPanelSheet(projectId, key)} />}
-      hints={!showTeam && <FoldedTeamHints state={teamState} projectId={projectId} expand={onToggleTeamCollapsed} />}
-      selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam}
-      onToggle={onToggleTeamCollapsed} needsCount={needsCount} />
-    <PendingAgentForks state={teamState} place="menu" />
-    {showTeam && <div className="min-w-0 pt-1 pb-0.5">
-      <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath}
-        initialTab={selectedPerson ? 'people' : undefined} inline={{ roster, onPlugins, select: onSelectPerson }} />
-    </div>}
-  </>
+  const renderTeamPanel = () => {
+    const menu = teamState.view ? teamPanelMenu(teamState.view) : []
+    const sections = teamState.view ? availableTeamPanelSections(teamState.view, menu.map(item => item.key)) : []
+    const sectionControl: TeamPanelSectionControl | undefined = sections.length > 0 ? {
+      sections,
+      hidden: panelPrefs.hidden,
+      onToggle: key => panelPrefs.toggleSection(key),
+      onOpenHidden: key => {
+        if (!showTeam) onToggleTeamCollapsed()
+        openTeamPanelSheet(projectId, key)
+      },
+    } : undefined
+    return <>
+      <TeamPanelHeader view={teamState.view} connection={teamState.target?.connection}
+        menu={teamState.view && <TeamPanelMenu menu={menu} sectionControl={sectionControl} onPick={key => { if (!showTeam) onToggleTeamCollapsed(); openTeamPanelSheet(projectId, key) }} />}
+        hints={!showTeam && <FoldedTeamHints state={teamState} projectId={projectId} expand={onToggleTeamCollapsed} />}
+        selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam}
+        onToggle={onToggleTeamCollapsed} needsCount={needsCount} />
+      <PendingAgentForks state={teamState} place="menu" />
+      {showTeam && <div className="min-w-0 pt-1 pb-0.5">
+        <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath}
+          initialTab={selectedPerson ? 'people' : undefined} inline={{ roster, onPlugins, select: onSelectPerson }} />
+      </div>}
+    </>
+  }
 
   if (visibleItems.length === 0) {
     return <div className="space-y-0.5"><div>{renderTeamPanel()}</div></div>

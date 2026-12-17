@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { TeamFilesRow } from './TeamFilesRow'
-import { TeamPanel, type PeopleListSlot, type TeamPanelAgent } from './TeamPanel'
+import { TeamPanel, type PeopleListSlot, type TeamPanelAgent, type TeamPanelSectionDisplay } from './TeamPanel'
 import type { TeamTabState } from './teamApi'
 import { openTeammateAgent } from './openTeammateAgent'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
@@ -15,7 +15,7 @@ import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 
-export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPersonSelect, collapsed=false, onCatchUp, setupsToDo, list }: {list?:PeopleListSlot;collapsed?:boolean;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onCatchUp?:((users?:string[])=>void)|null;setupsToDo?:number;scope:string; projectId:string; team:TeamTabState}) {
+export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPersonSelect, collapsed=false, onCatchUp, setupsToDo, list, sectionDisplay }: {list?:PeopleListSlot;collapsed?:boolean;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onCatchUp?:((users?:string[])=>void)|null;setupsToDo?:number;scope:string; projectId:string; team:TeamTabState; sectionDisplay?:TeamPanelSectionDisplay}) {
  const triggerCatchUp = onCatchUp && hasTeamPanel(team.view) ? onCatchUp : undefined
  const user = useAuthStore(state => state.user?.id)
  // Subscribe only to the static tab metadata fields used below so draft typing,
@@ -91,5 +91,5 @@ export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPerson
  }
  const openProject=(id:string)=>{const project=id.replace(/^project:/,'');if(target?.connection)openProjectInPlace(target.connection,{surface:'work',id:project},'team_panel');else window.open(`/projects/${encodeURIComponent(project)}`,'_blank','noopener')}
  const current=activeTabMeta.hasActiveTab ? openChatTeamAgent(team,projectId) : undefined
- return <TeamPanel viewerScope={JSON.stringify([server,user,target?.connection,target?.project])} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} teamName={team.view.team.name} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={team.view.panel_kind!=='online_team' && (team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} panelKind={team.view.panel_kind} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} scope={scope} agents={rows} onAsk={ask} list={list}/>
+ return <TeamPanel viewerScope={JSON.stringify([server,user,target?.connection,target?.project])} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} teamName={team.view.team.name} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={team.view.panel_kind!=='online_team' && (team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} panelKind={team.view.panel_kind} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} scope={scope} agents={rows} onAsk={ask} list={list} sectionDisplay={sectionDisplay}/>
 }
