@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,13 +26,20 @@ type DurableEventJournal interface {
 	Close() error
 }
 
+// ErrEventJournalClosed is returned by Append once SQLiteEventJournal.Close has
+// started (for example, when detached turn goroutines emit final cancel/snapshot
+// events during server shutdown).
+var ErrEventJournalClosed = errors.New("event journal is closed")
+
 type SQLiteEventJournal struct {
 	db *sql.DB
 	// read serves chat page loads. db has one connection, so a page load queued behind every save; on a busy host one
 	// save took 3.2s and a chat load waited 15s, past the browser's limit (4 Nov 2026). WAL lets these reads run beside
 	// the writer, and query_only keeps this pool from ever writing.
-	read *sql.DB
-	path string
+	read    *sql.DB
+	path    string
+	closeMu sync.RWMutex
+	closed  atomic.Bool
 }
 
 func (j *SQLiteEventJournal) reader() *sql.DB {
@@ -364,6 +372,14 @@ func (j *SQLiteEventJournal) MarkMigrationComplete(sessionID string) error {
 func (j *SQLiteEventJournal) Append(sessionID string, event Event) (Event, bool, error) {
 	if j == nil || j.db == nil || sessionID == "" || event.ID == "" {
 		return Event{}, false, fmt.Errorf("structured event journal requires session_id and event_id")
+	}
+	if j.closed.Load() {
+		return Event{}, false, ErrEventJournalClosed
+	}
+	j.closeMu.RLock()
+	defer j.closeMu.RUnlock()
+	if j.closed.Load() {
+		return Event{}, false, ErrEventJournalClosed
 	}
 	// Written before the transaction so file IO never holds the database; a
 	// replayed duplicate simply rewrites the same artifact content.
@@ -786,6 +802,13 @@ func (j *SQLiteEventJournal) Close() error {
 	if j == nil || j.db == nil {
 		return nil
 	}
+	if !j.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	// Wait for any in-flight Append transaction to finish before closing SQLite,
+	// preventing mid-transaction "sql: database is closed" races during shutdown (#8736).
+	j.closeMu.Lock()
+	defer j.closeMu.Unlock()
 	if j.read != nil {
 		_ = j.read.Close()
 	}

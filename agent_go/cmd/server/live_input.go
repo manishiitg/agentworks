@@ -147,6 +147,62 @@ func liveInputErrorProvesNoTarget(err error) bool {
 		strings.Contains(err.Error(), "session is closed")
 }
 
+// liveInputNoTargetMeta extracts a safe provider and reason for normal new-turn
+// fallthroughs when no live CLI session is active, avoiding raw CodingAgentDeliveryError
+// "delivery error" text in routine [QUERY->LIVE] logs (#8736).
+func liveInputNoTargetMeta(err error) (provider, reason string) {
+	provider = "unknown"
+	reason = "no_live_target"
+	if err == nil {
+		return provider, reason
+	}
+	var deliveryErr *mcpagent.CodingAgentDeliveryError
+	if errors.As(err, &deliveryErr) {
+		if p := strings.TrimSpace(string(deliveryErr.Provider)); p != "" {
+			provider = p
+		}
+		if k := strings.TrimSpace(string(deliveryErr.Kind)); k != "" {
+			reason = k
+		}
+		return provider, reason
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "session is closed"):
+		reason = "session_closed"
+	case strings.Contains(msg, "session registered for owner"):
+		reason = "session_unregistered"
+	}
+	return provider, reason
+}
+
+// liveInputFailureMeta extracts a safe provider and reason for genuine
+// [QUERY->LIVE] delivery failures / uncertain outcomes (#8736).
+func liveInputFailureMeta(err error) (provider, reason string) {
+	provider = "unknown"
+	reason = "delivery_failed"
+	if err == nil {
+		return provider, reason
+	}
+	var deliveryErr *mcpagent.CodingAgentDeliveryError
+	if errors.As(err, &deliveryErr) {
+		if p := strings.TrimSpace(string(deliveryErr.Provider)); p != "" {
+			provider = p
+		}
+		if k := strings.TrimSpace(string(deliveryErr.Kind)); k != "" {
+			reason = k
+		}
+		return provider, reason
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "timeout"
+	case errors.Is(err, context.Canceled):
+		reason = "canceled"
+	}
+	return provider, reason
+}
+
 // recoverUnsentLiveInput carries acknowledged-but-unwritten queue entries into
 // the replacement turn; a typed NoSession must never silently discard them.
 
@@ -229,7 +285,7 @@ func (api *StreamingAPI) tryDeliverQueryAsLiveInput(w http.ResponseWriter, r *ht
 		handled := false
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				log.Printf("[QUERY->LIVE] Delivery panicked for session %s: %v", sessionID, recovered)
+				log.Printf("[QUERY->LIVE] event=delivery_failed session=%s reason=panic err=%v", sessionID, recovered)
 				recorded = &internalResponseCapture{header: http.Header{}}
 				writeSubmissionUncertain(recorded, detached.Header.Get("Idempotency-Key"))
 				handled = true
@@ -287,7 +343,13 @@ func (api *StreamingAPI) tryDeliverQueryAsLiveInput(w http.ResponseWriter, r *ht
 		body := recorded.body.Bytes()
 		failed := !handled || status >= 400 || submissionStateForResponse(status, body) == "delivery_uncertain"
 		if failed {
-			log.Printf("[QUERY->LIVE] Background delivery for session %s did not complete (handled=%t status=%d); marking uncertain", sessionID, handled, status)
+			failReason := "http_error"
+			if !handled {
+				failReason = "late_turn_not_handled"
+			} else if submissionStateForResponse(status, body) == "delivery_uncertain" {
+				failReason = "delivery_uncertain"
+			}
+			log.Printf("[QUERY->LIVE] event=delivery_failed session=%s reason=%s handled=%t status=%d action=marked_uncertain", sessionID, failReason, handled, status)
 			if !handled || status < 400 {
 				recorded = &internalResponseCapture{header: http.Header{}}
 				writeSubmissionUncertain(recorded, submission.ID)
@@ -324,7 +386,7 @@ func (api *StreamingAPI) startTurnAfterLateNoTarget(w http.ResponseWriter, r *ht
 	}
 	if !known {
 		// No base request to start the turn from: the message stays uncertain.
-		log.Printf("[QUERY->LIVE] Late no-target delivery for session %s has no base request; leaving it uncertain", sessionID)
+		log.Printf("[QUERY->LIVE] event=delivery_failed session=%s reason=missing_base_request action=marked_uncertain", sessionID)
 		return false
 	}
 	req.Query, req.Message = message, message
@@ -370,7 +432,7 @@ func (api *StreamingAPI) endLateDeliveryWorkingState(sessionID, queryID, submiss
 		return
 	}
 	if api.hasActiveTurnCancel(sessionID) || api.isSessionBusy(sessionID) || api.retainedMainTurnTracked(sessionID) {
-		log.Printf("[QUERY->LIVE] Late delivery failed for session %s query_id=%s; a turn is running, its working state stays", sessionID, queryID)
+		log.Printf("[QUERY->LIVE] event=late_delivery_failed session=%s query_id=%s reason=turn_running action=keep_working_state", sessionID, queryID)
 		return
 	}
 	now := time.Now()
@@ -385,7 +447,7 @@ func (api *StreamingAPI) endLateDeliveryWorkingState(sessionID, queryID, submiss
 		ID: "late-delivery-failed-" + queryID, Type: string(unifiedevents.EventTypeUnifiedCompletion), Timestamp: now,
 		SessionID: sessionID, ExecutionID: queryID, ExecutionKind: "main_agent", TerminalOwnerID: "main:" + sessionID, Data: agentEvent,
 	})
-	log.Printf("[QUERY->LIVE] Late delivery failed for idle session %s query_id=%s submission=%s; ended its working state", sessionID, queryID, submissionID)
+	log.Printf("[QUERY->LIVE] event=late_delivery_failed session=%s query_id=%s submission=%s reason=session_idle action=end_working_state", sessionID, queryID, submissionID)
 }
 
 // liveInputFastResponseWindow bounds how long a /query waits on live-input
@@ -479,10 +541,13 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 					// The CLI has no turn, so a retained mark left by earlier live
 					// input can never settle; it would queue this message forever.
 					api.releaseStaleRetainedMainTurn(sessionID, "no_active_session")
-					log.Printf("[QUERY->LIVE] No live target for session %s; starting a new turn: %v", sessionID, err)
+					provider, reason := liveInputNoTargetMeta(err)
+					logOnChange("query_live_new_turn|"+sessionID+"|"+provider+"|"+reason,
+						"[QUERY->LIVE] session=%s provider=%s action=new_turn reason=%s", sessionID, provider, reason)
 					return false
 				}
-				log.Printf("[QUERY->LIVE] Delivery uncertain for session %s: %v", sessionID, err)
+				provider, failReason := liveInputFailureMeta(err)
+				log.Printf("[QUERY->LIVE] event=delivery_uncertain session=%s provider=%s reason=%s err=%v", sessionID, provider, failReason, err)
 				writeLiveInputUncertain(w, r.Header.Get("Idempotency-Key"), err)
 				return true
 			} else if delivery.Status == mcpagent.UserMessageDeliveryStatusSentToCLI {
@@ -537,10 +602,19 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 				// stale record cleared (Code on server B, 2026-10-04: three 409s after a provider switch).
 				if liveInputErrorProvesNoTarget(err) {
 					api.recoverUnsentLiveInput(sessionID, err, recovered)
-					log.Printf("[QUERY->LIVE] Retained terminal for session %s has no live target; starting a new turn: %v", sessionID, err)
+					provider, reason := liveInputNoTargetMeta(err)
+					if provider == "unknown" && retainedProvider != "" {
+						provider = retainedProvider
+					}
+					logOnChange("query_live_retained_new_turn|"+sessionID+"|"+provider+"|"+reason,
+						"[QUERY->LIVE] session=%s provider=%s source=retained_terminal action=new_turn reason=%s", sessionID, provider, reason)
 					return false
 				}
-				log.Printf("[QUERY->LIVE] Retained-terminal fallback uncertain for session %s: %v", sessionID, err)
+				provider, failReason := liveInputFailureMeta(err)
+				if provider == "unknown" && retainedProvider != "" {
+					provider = retainedProvider
+				}
+				log.Printf("[QUERY->LIVE] event=delivery_uncertain session=%s provider=%s source=retained_terminal reason=%s err=%v", sessionID, provider, failReason, err)
 				writeLiveInputUncertain(w, r.Header.Get("Idempotency-Key"), err)
 				return true
 			}
@@ -595,12 +669,15 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 		}
 		if liveInputErrorProvesNoTarget(err) {
 			api.recoverUnsentLiveInput(sessionID, err, recovered)
-			log.Printf("[QUERY→LIVE] No live target for session %s; starting a new turn: %v", sessionID, err)
+			provider, reason := liveInputNoTargetMeta(err)
+			logOnChange("query_live_running_new_turn|"+sessionID+"|"+provider+"|"+reason,
+				"[QUERY->LIVE] session=%s provider=%s source=running_agent action=new_turn reason=%s", sessionID, provider, reason)
 			return false
 		}
 		// Transport errors do not prove the CLI did not receive the input.
 		// Keep the accepted submission uncertain instead of dispatching twice.
-		log.Printf("[QUERY→LIVE] Delivery uncertain for session %s: %v", sessionID, err)
+		provider, failReason := liveInputFailureMeta(err)
+		log.Printf("[QUERY->LIVE] event=delivery_uncertain session=%s provider=%s source=running_agent reason=%s err=%v", sessionID, provider, failReason, err)
 		writeLiveInputUncertain(w, r.Header.Get("Idempotency-Key"), err)
 		return true
 	}
@@ -612,7 +689,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 		return true
 	}
 	if delivery.DeliveryStatus != mcpagent.UserMessageDeliveryStatusSentToCLI {
-		log.Printf("[QUERY→LIVE] Provider did not confirm CLI submission for session %s status=%s", sessionID, delivery.DeliveryStatus)
+		log.Printf("[QUERY->LIVE] event=delivery_uncertain session=%s provider=%s source=running_agent reason=unconfirmed_status status=%s", sessionID, delivery.Provider, delivery.DeliveryStatus)
 		writeLiveInputUncertain(w, r.Header.Get("Idempotency-Key"), err)
 		return true
 	}
