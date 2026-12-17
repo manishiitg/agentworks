@@ -595,8 +595,8 @@ func (c *conditionService) dispatch(ctx context.Context, cfg conditiontrigger.Co
 	chat := codeChat{Key: chatKey, ID: chatID, Name: "Project agent", SessionID: conversation.SessionID}
 	target := codeChatTarget(codeChatProject{OwnerID: job.UserID, ProfileID: workproduct.ProfileID, ProjectID: job.ProjectID}, chat, job.WorkspacePath)
 	payload, _ := json.Marshal(ev.Payload)
-	if len(payload) > 8*1024 {
-		return "", conditiontrigger.PermanentError{Err: errors.New("agent event payload exceeds 8 KiB")}
+	if len(payload) > conditiontrigger.MaxPayload {
+		return "", conditiontrigger.PermanentError{Err: errors.New("agent event payload exceeds 16 KiB")}
 	}
 	kind := "external data"
 	if cfg.CheckMode == "inbox" {

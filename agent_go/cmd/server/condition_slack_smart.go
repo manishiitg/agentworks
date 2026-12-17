@@ -36,8 +36,8 @@ const (
 	smartSlackMaxPreviewCap      = 50
 	smartSlackPreviewThreadCap   = 3
 	smartSlackBatchChunkSize     = 25
-	smartSlackMsgPromptMaxRunes  = 350
-	smartSlackParentMaxRunes     = 140
+	smartSlackMsgPromptMaxRunes  = 1500
+	smartSlackParentMaxRunes     = 300
 )
 
 // A watch cannot change chat, connection or channel in place. Match all three
