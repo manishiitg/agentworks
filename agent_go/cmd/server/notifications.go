@@ -501,7 +501,8 @@ func (api *StreamingAPI) handleNotifyFocus(w http.ResponseWriter, r *http.Reques
 		notifyFocus.Store(in.Device, notifyFocusEntry{user: user, session: in.Session, at: notifyNowFn(), isMac: isMac, isMobile: isMobile})
 		notifyCancelPhoneFallback(user, in.Session, "focused")
 	}
-	log.Printf("[NOTIFY_FOCUS] user=%s device=%.8s focused=%t session=%s", logUsernameForUserID(user), in.Device, in.Session != "", in.Session)
+	// An open chat reports its unchanged focus every minute to outlast notifyFocusTTL; log focus and chat changes.
+	logOnChange("notify_focus|"+user+"|"+in.Device, "[NOTIFY_FOCUS] user=%s device=%.8s focused=%t session=%s", user, in.Device, in.Session != "", in.Session)
 	w.WriteHeader(http.StatusNoContent)
 }
 
