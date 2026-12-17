@@ -120,7 +120,7 @@ func TestCrewDashboardsTabMotionAndSidebarSkipSharedArtifacts(t *testing.T) {
 	logText := logs.String()
 	for _, want := range []string{
 		"kind=motion read_shared=false",
-		"kind=sidebar read_shared=false",
+		"kind=sidebar read_shared=false rows=2 items=2", // the artifact is left out of the list, not filtered afterwards
 		"kind=all read_shared=true",
 	} {
 		found := false

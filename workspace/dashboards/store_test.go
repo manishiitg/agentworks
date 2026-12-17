@@ -315,3 +315,56 @@ func TestReadOnlyDashboardActionsDoNotBlockOnGlobalWorkspaceLock(t *testing.T) {
 		t.Fatalf("list blocked or failed under global lock: (%+v, %v)", listed.Dashboards, err)
 	}
 }
+
+// Speed check 17 Dec: the left menu listed 227 pages to show 3 and resolved the project's storage about seven times
+// per page (~315 ms). Listing resolves it a fixed number of times, and the menu's list leaves Artifacts out.
+func TestDashboardListResolvesStorageOnceAndSkipsArtifacts(t *testing.T) {
+	docs := t.TempDir()
+	root := "Crew/example"
+	if err := os.MkdirAll(filepath.Join(docs, root), 0755); err != nil {
+		t.Fatal(err)
+	}
+	artifact, plain := true, false
+	create := func(id string, kind *bool) {
+		t.Helper()
+		if _, err := Execute(context.Background(), docs, Request{Root: root, Action: "create", ID: id, Title: id, Artifact: kind, Edit: true, Files: map[string]string{"index.html": "<p>Page</p>"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(skip bool) ([]Dashboard, int) {
+		t.Helper()
+		r, err := openProjectRoot(docs, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		rows, err := listDashboards(r, Request{Root: root, Action: "list", SkipArtifacts: skip})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows, r.routes
+	}
+	create("sales", &plain)
+	create("plan-a", &artifact)
+	_, few := list(false)
+	for _, id := range []string{"plan-b", "plan-c", "plan-d", "plan-e"} {
+		create(id, &artifact)
+	}
+	rows, many := list(false)
+	if len(rows) != 6 || many != few {
+		t.Fatalf("listed %d pages with %d path resolutions, want 6 pages with %d as for 2 pages", len(rows), many, few)
+	}
+	if rows, _ = list(true); len(rows) != 1 || rows[0].ID != "sales" || rows[0].UpdatedAt == 0 {
+		t.Fatalf("list without artifacts = %+v, want only sales with its save time", rows)
+	}
+	// A linked record is still refused, never followed.
+	if err := os.Remove(filepath.Join(docs, root, StatePath("plan-a"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(docs, root, StatePath("sales")), filepath.Join(docs, root, StatePath("plan-a"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(context.Background(), docs, Request{Root: root, Action: "list"}); wf.StatusCode(err) != 403 {
+		t.Fatalf("linked record: %v, want 403", err)
+	}
+}

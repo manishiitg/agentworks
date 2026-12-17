@@ -19,6 +19,7 @@ type projectRoot struct {
 	docs, virtual string
 	anchors       map[string]*os.Root
 	mapped        bool
+	routes        int // path resolutions so far; a list's must not grow with its number of pages
 }
 
 func openProjectRoot(docs, virtual string) (*projectRoot, error) {
@@ -82,6 +83,7 @@ func openProjectRoot(docs, virtual string) (*projectRoot, error) {
 }
 
 func (r *projectRoot) route(name string) (*os.Root, string, error) {
+	r.routes++
 	clean, err := wf.CleanRelative(name)
 	if err != nil || clean != name {
 		return nil, "", fail(403, "unsafe dashboard path")
@@ -123,6 +125,13 @@ func (r *projectRoot) Open(name string) (*os.File, error) {
 		return nil, err
 	}
 	return root.Open(rel)
+}
+func (r *projectRoot) OpenRoot(name string) (*os.Root, error) {
+	root, rel, err := r.route(name)
+	if err != nil {
+		return nil, err
+	}
+	return root.OpenRoot(rel)
 }
 func (r *projectRoot) OpenFile(name string, flags int, mode os.FileMode) (*os.File, error) {
 	root, rel, err := r.route(name)

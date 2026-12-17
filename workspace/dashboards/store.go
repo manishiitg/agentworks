@@ -54,6 +54,8 @@ type Request struct {
 	// Edit: the caller may change this project's dashboards (create, update, restore, delete) and read any of its revisions.
 	Edit  bool            `json:"edit,omitempty"`
 	Guard *wf.FolderGuard `json:"guard,omitempty"`
+	// SkipArtifacts leaves Artifacts out of a list: the left menu shows dashboards and motion pages only.
+	SkipArtifacts bool `json:"skip_artifacts,omitempty"`
 }
 type Snapshot struct {
 	Title    string            `json:"title"`
@@ -260,14 +262,47 @@ func summaryMeta(s state, meta snapshotMeta) Dashboard {
 func loadState(root *projectRoot, id string) (state, error) {
 	var s state
 	err := readJSON(root, StatePath(id), &s)
-	if err == nil && s.Revision == "" && s.LegacyDraft != "" {
+	s.adoptLegacyDraft(err == nil)
+	return s, err
+}
+
+func (s *state) adoptLegacyDraft(loaded bool) {
+	if loaded && s.Revision == "" && s.LegacyDraft != "" {
 		s.Revision, s.Meta = s.LegacyDraft, s.LegacyDraftMeta
 		if !contains(s.History, s.Revision) {
 			s.History = append(s.History, s.Revision)
 		}
 	}
 	s.LegacyDraft, s.LegacyDraftMeta = "", nil
-	return s, err
+}
+
+// listState reads one record through the already opened state folder, with its save time. Going through projectRoot
+// instead resolves the project's storage again for every parent folder of every record: about seven times a page,
+// ~315 ms for 227 pages. os.Root keeps the read inside the state folder; links are refused as in readJSON.
+func listState(states *os.Root, id string) (s state, updated int64, err error) {
+	dir, err := states.Lstat(id)
+	if err != nil {
+		return s, 0, err
+	}
+	if !dir.IsDir() {
+		return s, 0, fail(403, "unsafe dashboard directory")
+	}
+	name := id + "/state.json"
+	info, err := states.Lstat(name)
+	if err != nil {
+		return s, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return s, 0, fail(403, "unsafe dashboard file")
+	}
+	f, err := states.Open(name)
+	if err != nil {
+		return s, 0, err
+	}
+	defer f.Close()
+	err = json.NewDecoder(io.LimitReader(f, MaxBytes+1)).Decode(&s)
+	s.adoptLegacyDraft(err == nil)
+	return s, info.ModTime().Unix(), err
 }
 func loadSnapshot(root *projectRoot, id, rev string) (Snapshot, error) {
 	var s Snapshot
@@ -313,6 +348,62 @@ func Execute(ctx context.Context, docs string, req Request) (Result, error) {
 	return executeLocked(ctx, docs, req)
 }
 
+func listDashboards(root *projectRoot, req Request) ([]Dashboard, error) {
+	const stateDir = "db/reports/.dashboard-state"
+	// checkParents covers every folder above the path it is given, so this admits the state folder itself.
+	if err := checkParents(root, stateDir+"/state.json"); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	states, err := root.OpenRoot(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	defer states.Close()
+	dir, err := states.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := dir.ReadDir(-1)
+	dir.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	var out []Dashboard
+	for _, entry := range entries {
+		if !entry.IsDir() || !identifier.MatchString(entry.Name()) {
+			continue
+		}
+		s, updated, err := listState(states, entry.Name())
+		if os.IsNotExist(err) {
+			continue // Deleted records leave their revision files in place.
+		}
+		if err != nil {
+			return nil, err
+		}
+		if s.Revision == "" {
+			continue
+		}
+		var meta snapshotMeta
+		if s.Meta != nil && s.Meta.Title != "" {
+			meta = *s.Meta
+		} else if meta, err = loadSnapshotMeta(root, s.ID, s.Revision); err != nil {
+			return nil, err
+		}
+		if req.SkipArtifacts && meta.Artifact && !meta.Motion {
+			continue
+		}
+		if req.Guard == nil || req.Guard.Allows(Document(s.ID, s.Revision), false) {
+			d := summaryMeta(s, meta)
+			d.UpdatedAt = updated
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
 func executeLocked(ctx context.Context, docs string, req Request) (Result, error) {
 	var out Result
 	clean, err := wf.CleanRelative(req.Root)
@@ -356,51 +447,8 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		return out, nil
 	}
 	if req.Action == "list" {
-		dir, e := root.Open("db/reports/.dashboard-state")
-		if e == nil {
-			entries, e := dir.ReadDir(-1)
-			dir.Close()
-			if e != nil && !errors.Is(e, io.EOF) {
-				return out, e
-			}
-			for _, entry := range entries {
-				if !entry.IsDir() || !identifier.MatchString(entry.Name()) {
-					continue
-				}
-				s, e := loadState(root, entry.Name())
-				if os.IsNotExist(e) {
-					continue // Deleted records leave their revision files in place.
-				}
-				if e != nil {
-					return out, e
-				}
-				rev, cachedMeta := s.Revision, s.Meta
-				if rev == "" {
-					continue
-				}
-				var meta snapshotMeta
-				if cachedMeta != nil && cachedMeta.Title != "" {
-					meta = *cachedMeta
-				} else {
-					meta, e = loadSnapshotMeta(root, s.ID, rev)
-					if e != nil {
-						return out, e
-					}
-				}
-				if req.Guard == nil || req.Guard.Allows(Document(s.ID, rev), false) {
-					d := summaryMeta(s, meta)
-					if info, e := root.Stat(StatePath(s.ID)); e == nil {
-						d.UpdatedAt = info.ModTime().Unix()
-					}
-					out.Dashboards = append(out.Dashboards, d)
-				}
-			}
-		}
-		if e != nil && !os.IsNotExist(e) {
-			return out, e
-		}
-		sort.Slice(out.Dashboards, func(i, j int) bool { return out.Dashboards[i].ID < out.Dashboards[j].ID })
-		return out, nil
+		out.Dashboards, err = listDashboards(root, req)
+		return out, err
 	}
 	if req.Action == "resolve" {
 		p := req.DocumentPath
