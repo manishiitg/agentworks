@@ -62,7 +62,8 @@ export function KnowledgebaseSurface({
   const [attempt, setAttempt] = useState(0)
   const [revision, setRevision] = useState(0)
   const [view, setView] = useWorkspaceViewPreference<KnowledgebaseView>('knowledgebase', 'main', 'library', normalizeBrainView)
-  const effectiveView = canManage ? view : 'library'
+  // Folder access is agentic (managed via chat prompts, MCP brain_access, or CLI), not a dedicated UI screen.
+  const effectiveView = canManage && view !== 'access' ? view : 'library'
   const [folder, setFolder] = useState(() =>
     initialFolder ?? (currentProductRoute()?.surface === 'knowledgebase' ? currentProductRoute()?.folder ?? '' : ''),
   )
@@ -86,14 +87,14 @@ export function KnowledgebaseSurface({
   const showSchedules = useAppStore(state => state.showSchedulesOverview)
   const adminPage = useAppStore(state => state.adminPage)
   const globalPage = !!(showProviders || showSchedules || adminPage)
-  const views = bootstrap ? BRAIN_PANELS.filter(item => canManage || item.id === 'library') : []
-  const railViews = views.filter(item => ['library', 'access', 'crew', 'backup'].includes(item.id))
+  const views = bootstrap ? BRAIN_PANELS.filter(item => item.id !== 'access' && (canManage || item.id === 'library')) : []
+  const railViews = views.filter(item => ['library', 'crew', 'backup'].includes(item.id))
   const showEmbeddedRail = embedded && !!bootstrap && (railViews.length > 1 || Boolean(networkSwitcher))
   const openView = (next: KnowledgebaseView) => {
     if (!views.some(item => item.id === next)) return
     setView(next); setMobilePane('chat')
   }
-  useRegisterPanelSwitcher('knowledgebase', views.filter(item => ['library', 'access', 'backup', 'crew'].includes(item.id)), id => { const next = normalizeBrainView(id); if (next) openView(next) })
+  useRegisterPanelSwitcher('knowledgebase', views.filter(item => ['library', 'backup', 'crew'].includes(item.id)), id => { const next = normalizeBrainView(id); if (next) openView(next) })
   const closeChat = () => { setOpenScope(null); setMobilePane('chat') }
   useEffect(() => {
     const home = (event: Event) => { if ((event as CustomEvent).detail === 'knowledgebase') { setView('library'); setFolder(''); setOpenScope(null); setMobilePane('chat') } }
@@ -208,7 +209,7 @@ export function KnowledgebaseSurface({
           </div>}
           chat={<div className="flex min-h-0 flex-1 flex-col">
             {(error || bootstrap.git_missing) && <p role="status" className="px-4 py-2 text-xs text-destructive">{error || bootstrap.git_missing}</p>}
-            <div className="min-h-0 flex-1"><KnowledgebaseWorkspacePane embedded={embedded} view={effectiveView} folder={folder} onFolder={setFolder} onRefresh={() => setRevision(value => value + 1)} onAsk={undefined} onGitAsk={undefined} onConnect={canManage ? connect : undefined} revision={revision} onOpenAccess={canManage ? () => openView('access') : undefined} onUseCrew={canManage ? () => openView('crew') : undefined} onPrepared={() => setRevision(value => value + 1)} isAdmin={bootstrap.is_admin} crew={<Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading projects…</p>}><KnowledgebaseUseCrew key={scope} /></Suspense>} backup={<KnowledgebaseBackupPanel bootstrap={bootstrap} onPrepared={() => setRevision(value => value + 1)} onSecrets={() => openView('secrets')} />} modelSettings={chat.tabId ? <KnowledgebaseModelSettings tabId={chat.tabId} /> : <div className="p-4 text-sm text-muted-foreground">{chat.error ? <><p role="alert">{chat.error}</p><button type="button" onClick={chat.retry} className="mt-2 underline">Retry assistant settings</button></> : 'Opening model settings…'}</div>} /></div>
+            <div className="min-h-0 flex-1"><KnowledgebaseWorkspacePane embedded={embedded} view={effectiveView} folder={folder} onFolder={setFolder} onRefresh={() => setRevision(value => value + 1)} onAsk={undefined} onGitAsk={undefined} onConnect={canManage ? connect : undefined} revision={revision} onUseCrew={canManage ? () => openView('crew') : undefined} onPrepared={() => setRevision(value => value + 1)} isAdmin={bootstrap.is_admin} crew={<Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading projects…</p>}><KnowledgebaseUseCrew key={scope} /></Suspense>} backup={<KnowledgebaseBackupPanel bootstrap={bootstrap} onPrepared={() => setRevision(value => value + 1)} onSecrets={() => openView('secrets')} />} modelSettings={chat.tabId ? <KnowledgebaseModelSettings tabId={chat.tabId} /> : <div className="p-4 text-sm text-muted-foreground">{chat.error ? <><p role="alert">{chat.error}</p><button type="button" onClick={chat.retry} className="mt-2 underline">Retry assistant settings</button></> : 'Opening model settings…'}</div>} /></div>
           </div>}
           divider={<WorkspaceSplitDivider ratio={ratio} onPointerDown={startResize} onStep={delta => changeRatio(ratio + delta)} className="md:row-start-2" />}
           workspace={<div className="h-full min-h-0 overflow-y-auto">
