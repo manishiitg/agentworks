@@ -22,11 +22,13 @@ it('renders copyable agentic prompts for Brain folder access and supports Copy +
   document.body.append(host)
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<KnowledgebaseAccessPromptBar folder="Shared/Engineering" />))
+    await act(async () => root.render(<KnowledgebaseAccessPromptBar folder="Shared/Engineering" backupConfigured={false} />))
     expect(host.querySelector('form')).toBeNull()
     expect(host.textContent).toContain('Shared/Engineering')
     expect(host.textContent).toContain('brain_access')
-    expect(host.textContent).toContain('agentworks brain access')
+    expect(host.textContent).toContain('Configure Git backup')
+    expect(host.textContent).toContain('Not set up')
+    expect(host.textContent).toContain('agentworks brain secret set')
 
     const copyBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Copy prompt')) as HTMLButtonElement
     await act(async () => copyBtn.click())

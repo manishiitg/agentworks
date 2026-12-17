@@ -51,13 +51,13 @@ export default function CompanyPage() {
     : undefined
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
-    ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
-    ...(hasSkills ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
+    ...(hasSkills ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(isAdmin ? [{ id: 'signin' as const, label: 'Connections', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
   ]
   const waitingForNetworkBrain = local && tab === 'brain' && brainLoading
   const current = waitingForNetworkBrain ? 'brain' : (tabs.some(item => item.id === tab) ? tab : tabs[0].id)
