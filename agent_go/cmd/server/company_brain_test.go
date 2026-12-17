@@ -144,4 +144,15 @@ func TestCompanyBrainReposStoreScopingHTTPAndTool(t *testing.T) {
 	if got := len(companyBrainReposForPerson("priya", nil)); got != 1 {
 		t.Fatalf("after delete priyaRepos len = %d, want 1", got)
 	}
+
+	// Verify Mac local cache stores only ForMe-eligible repos and reads locally without HTTP.
+	saveLocalCompanyBrainReposCache([]companyBrainRepoUIItem{
+		{Repo: "acme/handbook", Audience: orgBrainAccessEveryone, ForMe: true},
+		{Repo: "acme/eng-docs", Audience: orgBrainAccessTeams, AllowedTeams: []string{"cteam_eng"}, ForMe: true},
+		{Repo: "acme/sales-only", Audience: orgBrainAccessTeams, AllowedTeams: []string{"cteam_sales"}, ForMe: false},
+	})
+	cached := readCompanyBrainReposState().Repos
+	if len(cached) != 2 || cached[0].Repo != "acme/eng-docs" || cached[1].Repo != "acme/handbook" {
+		t.Fatalf("cached Mac repos = %+v, want [acme/eng-docs, acme/handbook]", cached)
+	}
 }
