@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -173,4 +174,199 @@ func TestAgyUpdateStepsBecomesTheTaskList(t *testing.T) {
 	if strings.Join(plans, "|") != strings.Join(want, "|") || starts != 1 {
 		t.Fatalf("plans = %q, tool rows = %d; want %q and 1", plans, starts, want)
 	}
+}
+
+// #8865: Steering mid-reply while agy acp is still streaming prompt 1 (for example inside a trailing ```next block)
+// must keep prompt 1's remaining chunks in block 1 until its usage_update, so the orphaned closing ``` never bleeds
+// into block 2 and turns the steered reply into a raw code block.
+func TestAgyMidStreamSteerKeepsTrailingNextFenceInEarlierBlock(t *testing.T) {
+	withAgyLaunch(t, "GEMINI_API_KEY=test-only")
+	var answersMu sync.Mutex
+	var recorded []TurnAnswer
+	SetTurnAnswerListener(func(a TurnAnswer) {
+		answersMu.Lock()
+		recorded = append(recorded, a)
+		answersMu.Unlock()
+	})
+	t.Cleanup(func() { SetTurnAnswerListener(nil) })
+
+	part1 := "First reply.\n\n```next\n{\"summary\":\"First half "
+	part1Tail := "and second half\",\"question\":\"Proceed?\",\"options\":[\"Yes\",\"No\"]}\n```\n"
+	part2 := "Yes — that makes complete sense.\n\n- **Option A**: zero setup"
+
+	var firstID string
+	installStuckCommandPeer(t, func(promptNum int, id string, send func(string)) {
+		switch promptNum {
+		case 1:
+			firstID = id
+			raw, _ := json.Marshal(part1)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":` + string(raw) + `}}}}`)
+		case 2:
+			send(`{"jsonrpc":"2.0","id":` + firstID + `,"result":{"stopReason":"end_turn"}}`)
+			rawTail, _ := json.Marshal(part1Tail)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":` + string(rawTail) + `}}}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"usage_update","used":120,"size":100000}}}`)
+			raw2, _ := json.Marshal(part2)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":` + string(raw2) + `}}}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"usage_update","used":240,"size":100000}}}`)
+			send(`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`)
+		}
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-midstream-steer"
+	ctx := context.Background()
+	stream := make(chan llmtypes.StreamChunk, 256)
+	type outcome struct {
+		resp *llmtypes.ContentResponse
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		resp, err := Generate(ctx, "agy", "gemini-4-pro-high", human("first question"), agyCall(owner, workdir, "", llmtypes.WithStreamingChan(stream)))
+		done <- outcome{resp: resp, err: err}
+	}()
+
+	var chunks []llmtypes.StreamChunk
+	steered := false
+	for !steered {
+		select {
+		case c := <-stream:
+			chunks = append(chunks, c)
+			if c.Type == llmtypes.StreamChunkTypeContent && strings.Contains(c.Content, "First half") {
+				if err := SteerTurn(ctx, owner, "agy", "interrupting mid-stream"); err != nil {
+					t.Fatalf("SteerTurn = %v", err)
+				}
+				steered = true
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("prompt 1 never streamed first chunk")
+		}
+	}
+	var got outcome
+	for finished := false; !finished; {
+		select {
+		case c := <-stream:
+			chunks = append(chunks, c)
+		case got = <-done:
+			finished = true
+		case <-time.After(10 * time.Second):
+			t.Fatal("steered turn never finished")
+		}
+	}
+	for len(stream) > 0 {
+		chunks = append(chunks, <-stream)
+	}
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.resp.Choices[0].Content != part2 {
+		t.Fatalf("final answer = %q, want %q", got.resp.Choices[0].Content, part2)
+	}
+	var ends []llmtypes.StreamChunk
+	for _, c := range chunks {
+		if c.Type == llmtypes.StreamChunkTypeAssistantBlock && c.Metadata[llmtypes.AssistantBlockPhaseMetadataKey] == "end" {
+			ends = append(ends, c)
+		}
+	}
+	if len(ends) != 2 {
+		t.Fatalf("want 2 assistant block ends, got %d: %+v", len(ends), ends)
+	}
+	if ends[0].Content != part1+part1Tail {
+		t.Fatalf("block 1 = %q, want complete prompt 1 reply %q", ends[0].Content, part1+part1Tail)
+	}
+	if ends[1].Content != part2 {
+		t.Fatalf("block 2 = %q, want clean prompt 2 reply %q", ends[1].Content, part2)
+	}
+	answersMu.Lock()
+	defer answersMu.Unlock()
+	byBlock := map[string]TurnAnswer{}
+	for _, a := range recorded {
+		byBlock[a.BlockID] = a
+	}
+	b1, ok1 := byBlock["acp:agy:agy_stuck_sess:1"]
+	b2, ok2 := byBlock["acp:agy:agy_stuck_sess:2"]
+	if len(byBlock) != 2 || !ok1 || !ok2 || b1.Text != part1+part1Tail || b1.Answers != "first question" || b2.Text != part2 || b2.Answers != "interrupting mid-stream" {
+		t.Fatalf("recorded TurnAnswers by block = %+v, want 2 intact answers matched to their prompts", byBlock)
+	}
+	CloseAgentSession(owner, "agy")
+}
+
+// #8865: Even if an ACP peer omits usage_update between replies, a subsequent agent_thought_chunk closes the deferred
+// earlier block so the steered reply still lands in its own clean block.
+func TestAgyMidStreamSteerSplitsBeforeThoughtWithoutUsageUpdate(t *testing.T) {
+	withAgyLaunch(t, "GEMINI_API_KEY=test-only")
+	var firstID string
+	installStuckCommandPeer(t, func(promptNum int, id string, send func(string)) {
+		switch promptNum {
+		case 1:
+			firstID = id
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Part 1 "}}}}`)
+		case 2:
+			send(`{"jsonrpc":"2.0","id":` + firstID + `,"result":{"stopReason":"end_turn"}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"still part 1."}}}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking about steer"}}}}`)
+			send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy_stuck_sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Steered answer."}}}}`)
+			send(`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`)
+		}
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-midstream-thought-split"
+	ctx := context.Background()
+	stream := make(chan llmtypes.StreamChunk, 256)
+	type outcome struct {
+		resp *llmtypes.ContentResponse
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		resp, err := Generate(ctx, "agy", "gemini-4-pro-high", human("first"), agyCall(owner, workdir, "", llmtypes.WithStreamingChan(stream)))
+		done <- outcome{resp: resp, err: err}
+	}()
+
+	var chunks []llmtypes.StreamChunk
+	steered := false
+	for !steered {
+		select {
+		case c := <-stream:
+			chunks = append(chunks, c)
+			if c.Type == llmtypes.StreamChunkTypeContent && strings.Contains(c.Content, "Part 1") {
+				if err := SteerTurn(ctx, owner, "agy", "second"); err != nil {
+					t.Fatalf("SteerTurn = %v", err)
+				}
+				steered = true
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("prompt 1 never streamed")
+		}
+	}
+	var got outcome
+	for finished := false; !finished; {
+		select {
+		case c := <-stream:
+			chunks = append(chunks, c)
+		case got = <-done:
+			finished = true
+		case <-time.After(10 * time.Second):
+			t.Fatal("turn never finished")
+		}
+	}
+	for len(stream) > 0 {
+		chunks = append(chunks, <-stream)
+	}
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.resp.Choices[0].Content != "Steered answer." {
+		t.Fatalf("final answer = %q, want %q", got.resp.Choices[0].Content, "Steered answer.")
+	}
+	var ends []llmtypes.StreamChunk
+	for _, c := range chunks {
+		if c.Type == llmtypes.StreamChunkTypeAssistantBlock && c.Metadata[llmtypes.AssistantBlockPhaseMetadataKey] == "end" {
+			ends = append(ends, c)
+		}
+	}
+	if len(ends) != 2 || ends[0].Content != "Part 1 still part 1." || ends[1].Content != "Steered answer." {
+		t.Fatalf("blocks = %+v, want [Part 1 still part 1., Steered answer.]", ends)
+	}
+	CloseAgentSession(owner, "agy")
 }
