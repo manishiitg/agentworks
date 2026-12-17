@@ -19,16 +19,19 @@ import (
 // PLAT-746-2473. Browser selections refer only to opaque, per-proposal rows.
 // No credential values, timer inputs or plugin manifests are held on the card.
 type transferChoice struct {
-	ID          string `json:"id"`
-	Group       string `json:"group"`
-	Label       string `json:"label"`
-	Detail      string `json:"detail"`
-	Selected    bool   `json:"selected"`
-	Unavailable bool   `json:"unavailable,omitempty"`
-	kind, ref   string
-	signature   [32]byte
-	pin         *portablePluginPin
-	scope       string
+	ID           string `json:"id"`
+	Group        string `json:"group"`
+	Label        string `json:"label"`
+	Detail       string `json:"detail"`
+	Selected     bool   `json:"selected"`
+	Unavailable  bool   `json:"unavailable,omitempty"`
+	AgentSkipped bool   `json:"agent_skipped,omitempty"`
+	ProjectWide  bool   `json:"project_wide,omitempty"`
+	reuseOnly    bool   // existing personal connector on this same account; never import
+	kind, ref    string
+	signature    [32]byte
+	pin          *portablePluginPin
+	scope        string
 }
 
 const (
@@ -88,10 +91,14 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 		if k.kind == "github" {
 			label = "GitHub · " + k.name
 		}
-		p.option(transferSecrets, "key", k.name, label, audience)
+		p.option(transferSecrets, "key", k.name, label, audience).ProjectWide = !p.Machine
 	}
 	apps := api.continueOnlineAppItems(ctx, user, p, false)
 	p.Carry = carrySummary(keys, len(apps))
+	var home desktopConnection
+	if !p.Machine && slices.ContainsFunc(apps, func(a onlineAppItem) bool { return a.homeConnector != "" }) {
+		home, _ = homeVaultServer(ctx, user)
+	}
 	for _, app := range apps {
 		detail := audience
 		if app.homeConnector != "" {
@@ -99,7 +106,9 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 		} else if app.in.OAuthServer != "" {
 			detail = "Personal · May need a sign-in"
 		}
-		p.option(transferApps, "app", app.vaultID, app.name, detail)
+		row := p.option(transferApps, "app", app.vaultID, app.name, detail)
+		row.reuseOnly = app.homeConnector != "" && home.ID != "" && home.ID == p.conn.ID && home.User.ID != "" && home.User.ID == p.conn.User.ID && app.vaultID == serverVaultName(home.ID, app.homeConnector)
+		row.ProjectWide = !p.Machine && app.homeConnector == "" && app.in.OAuthServer == ""
 	}
 	// A key already on all my computers stays personal. Match it through
 	// the box's own home Vault, never via an export to a shared project.

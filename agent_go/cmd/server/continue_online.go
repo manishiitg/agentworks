@@ -123,6 +123,7 @@ type continueOnlinePlan struct {
 	CheckTeam       bool              `json:"check_team,omitempty"`
 	linkedTeam      linkedMachineTeam
 	linkError       error
+	agentChecks     []string // unresolved task dependencies for the destination check
 	setupIncomplete bool
 	timers          map[string]bool // protected by continueOnlineCards; at most one transfer per selected ID
 	requirements    agentRequirements
@@ -156,7 +157,7 @@ func (plan *continueOnlinePlan) needsKey() bool {
 func (plan *continueOnlinePlan) shouldAutoStart() bool {
 	// The private destination can go straight to preparation. Keep the Move
 	// card when the plan includes accounts, keys or tools (#8089).
-	if plan.Carry != nil || len(plan.Review) > 0 || len(plan.Notices) > 0 {
+	if len(plan.Notices) > 0 || ((plan.Carry != nil || len(plan.Review) > 0) && !plan.onlyReusesPersonalApps()) {
 		return false
 	}
 	// The old machine action only carried text. Show the actual payload before

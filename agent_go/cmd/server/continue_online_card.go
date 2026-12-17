@@ -65,7 +65,7 @@ func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
 		return out
 	}
 	out := map[string]any{"space": plan.Space, "goes_to": plan.ProjectName, "new_project": plan.NewProject, "server": plan.Server, "messages": plan.Messages, "repositories": repos, "files": lines(plan.Files), "setup": lines(plan.Setup), "stays_on_mac": plan.Skipped}
-	out["review"] = plan.Review
+	out["review"] = plan.setupSuggestions()
 	out["notices"] = plan.Notices
 	if len(plan.Also) > 0 {
 		also := []string{}
@@ -102,7 +102,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["project_dependency_check"] = api.destinationResourceCheck(ctx, userID, plan)
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
-	out["next"] = "Review it against what the online agent needs. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
+	out["next"] = "Use the task, actual tools used, dependency files and destination checks. Compare GitHub revision and edits, read-only inputs, Vault key names, Slack, Google, other apps, MCPs, skills and plugins. On propose pass unused_setup with omit_id values ONLY for clearly unrelated review items. Keep dependencies and uncertain items selected. Never omit an app or key required by a selected tool. For a required item missing from both the transfer and destination pass missing_setup categories and describe the check in handoff_note. A missing destination item already being carried is not a gap. Leave schedules and Watchers to the person. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The dev box uses its own AI account. The person reviews setup and optional schedules on the card. Never include secret values."
 	}
@@ -116,7 +116,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 
 // continueOnlinePropose is continue_online_propose: code's plan with the Mac agent's changes, checked against the
 // rules, saved as this chat's card.
-func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes, alsoUsed []any, keepAI bool) (map[string]any, error) {
+func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes, alsoUsed, unusedSetup, missingSetup []any, keepAI bool) (map[string]any, error) {
 	if strings.TrimSpace(note) == "" {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=empty_handoff_note", macProject)
 		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, decisions made, what is next, keys it needs by name)")
@@ -188,6 +188,9 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	if len(problems) > 0 {
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s problems=%d reason=invalid_changes", macProject, len(problems))
 		return nil, fmt.Errorf("nothing saved; fix these and propose again:\n- %s", strings.Join(problems, "\n- "))
+	}
+	if err := plan.applySetupAdvice(unusedSetup, missingSetup); err != nil {
+		return nil, err
 	}
 	plan.ID, plan.Note, plan.Ready, plan.agentChanged = uuid.NewString(), strings.TrimSpace(note), true, len(changes) > plan.agentUntick
 	if plan.agentUntick > 0 {
@@ -686,7 +689,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 				continue
 			}
 			i := slices.IndexFunc(apps, func(a onlineAppItem) bool { return a.vaultID == row.ref })
-			if i < 0 {
+			if i < 0 || (row.reuseOnly && apps[i].homeConnector == "") {
 				missing = append(missing, row.Label)
 			} else {
 				selected = append(selected, apps[i])
@@ -864,6 +867,9 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		}
 		done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the review's revision and review_key. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
 		log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, plan.App, plan.ProjectID, reply.ChatID)
+	}
+	if len(plan.agentChecks) > 0 {
+		done.FollowUp += " Specifically confirm " + strings.Join(plan.agentChecks, ", ") + " in that same reply. Report missing if any required item remains unverified. Use read-only checks; never print key values."
 	}
 	done.SetupState = "pending"
 	done.FollowUp += fmt.Sprintf(" After receiving the destination reply, update the Mac card with server_project_files action=continue_online_status project=%q chat_id=%q setup_state=ready only if required checks passed, or setup_state=missing if anything required is missing. Describe missing items in chat without secrets. If awaiting a reply, leave the card pending and update it when the reply arrives.", plan.ProjectID, reply.ChatID)
