@@ -1,10 +1,9 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { Activity, LayoutGrid, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Users, X } from 'lucide-react'
+import { Activity, LayoutGrid, Building2, DollarSign, KeyRound, Puzzle, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from '../../productSurfaceConfig'
-import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
 import { ConnectedBrains } from './ConnectedBrains'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
@@ -14,6 +13,7 @@ import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
 import { CompanyTeamsSection } from './CompanyTeamsSection'
 
+const KnowledgebaseSurface = lazy(() => import('../../knowledgebase/KnowledgebaseSurface').then(module => ({ default: module.KnowledgebaseSurface })))
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
 const TeamsOverviewPage = lazy(() => import('../../../components/workspace/TeamsOverviewPage'))
@@ -32,6 +32,8 @@ export default function CompanyPage() {
   const show = useCompanyPageStore(state => state.show)
   const teamsView = useCompanyPageStore(state => state.teamsView)
   const setTeamsView = useCompanyPageStore(state => state.setTeamsView)
+  const brainView = useCompanyPageStore(state => state.brainView)
+  const brainFolder = useCompanyPageStore(state => state.brainFolder)
   const close = useCompanyPageStore(state => state.setOpen)
   const serverBrain = useAuthStore(state => state.user?.brain_available)
   const allowed = useAuthStore(state => state.user?.allowed_products)
@@ -42,6 +44,7 @@ export default function CompanyPage() {
   const hasBrain = products.includes('knowledgebase')
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
+    ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
     ...(!local ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
@@ -62,7 +65,6 @@ export default function CompanyPage() {
   }, [current])
   const shownTeamsView = overview ? teamsView : 'teams'
   const tabClass = (on: boolean) => `inline-flex h-9 items-center gap-1.5 border-b-2 px-3 text-xs font-medium ${on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`
-  const openScreen = (surface: 'knowledgebase') => { close(false); openProductWorkspace(surface) }
   const tabButton = (item: (typeof tabs)[number]) => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <header className="flex h-12 shrink-0 items-center gap-2 px-4">
@@ -73,10 +75,10 @@ export default function CompanyPage() {
     </header>
     <nav aria-label="Organization" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
       {local && <ConnectedBrains className={tabClass(false)} />}
-      {hasBrain && <button type="button" className={tabClass(false)} title="Opens the Brain" onClick={() => openScreen('knowledgebase')}><BrainMark className="h-3.5 w-3.5" />Brain<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
       {tabs.map(tabButton)}
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
+      {current === 'brain' && <Suspense fallback={<Loading />}><KnowledgebaseSurface embedded initialView={brainView || undefined} initialFolder={brainFolder || undefined} /></Suspense>}
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <OrganizationVaultTab />}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col md:flex-row">

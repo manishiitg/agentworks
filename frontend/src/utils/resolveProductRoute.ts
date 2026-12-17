@@ -10,7 +10,7 @@ import { useCommandDialogStore } from '../stores/useCommandDialogStore'
 import { useModeStore } from '../stores/useModeStore'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
 import { enabledProductSurfaces } from '../products/productSurfaceConfig'
-import { openOrganizationVaultPanel } from '../products/work/company/companyPageStore'
+import { openOrganizationBrainPanel, openOrganizationVaultPanel } from '../products/work/company/companyPageStore'
 import { openProductWorkspace } from './productWorkspaceNavigation'
 import { selectWorkflowPreset } from './workflowNavigation'
 import type { ProductRoute } from './productRoutes'
@@ -130,6 +130,12 @@ export async function resolveProductRoute(route: ProductRoute, signal: AbortSign
     const standaloneVaultOnly = enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'mcp-gateway'
     if (route.surface === 'mcp-gateway' && !standaloneVaultOnly) {
       openOrganizationVaultPanel(route.view)
+      return
+    }
+    // Deep links to /brain?view=...&folder=... open Organization › Brain in-app (#8766) unless running standalone Brain.
+    const standaloneBrainOnly = enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'knowledgebase'
+    if (route.surface === 'knowledgebase' && !standaloneBrainOnly) {
+      openOrganizationBrainPanel(route.view, route.folder)
       return
     }
     openProductWorkspace(route.surface)

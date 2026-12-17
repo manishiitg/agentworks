@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
-/** The Company page's own tabs. Brain is a full screen of its own; its Company tab opens it. */
-export type CompanyTab = 'skills' | 'teams' | 'vault' | 'dashboards' | 'costs' | 'signin'
+/** The Company page's own tabs (Brain & Vault embedded in-app, #8752, #8766). */
+export type CompanyTab = 'brain' | 'skills' | 'teams' | 'vault' | 'dashboards' | 'costs' | 'signin'
 
 /** The Teams tab's two views (owner, 15 Dec, #8127): the company Teams list, and the Overview of who is working where. */
 export type CompanyTeamsView = 'teams' | 'overview'
@@ -23,6 +23,7 @@ export type CompanyTeamFilter = { id: string; name: string }
 export const useCompanyPageStore = create<{
   open: boolean; tab: CompanyTab; teamsView: CompanyTeamsView
   vaultView: CompanyVaultView; vaultEndpoint: boolean; vaultBrowseCatalog: boolean
+  brainView: string; brainFolder: string
   teamFilter: CompanyTeamFilter | null
   setOpen: (open: boolean) => void; show: (tab?: CompanyTab, teamsView?: CompanyTeamsView) => void
   setTeamsView: (teamsView: CompanyTeamsView) => void
@@ -31,10 +32,12 @@ export const useCompanyPageStore = create<{
   setVaultBrowseCatalog: (open: boolean) => void
   setTeamFilter: (team: CompanyTeamFilter | null) => void
   showVault: (view?: CompanyVaultView, opts?: ShowVaultOptions) => void
+  showBrain: (opts?: { view?: string; folder?: string }) => void
   showForTeam: (tab: 'skills' | 'vault', team: CompanyTeamFilter, vaultView?: CompanyVaultView) => void
 }>(set => ({
   open: false, tab: 'teams', teamsView: 'teams',
   vaultView: 'keys', vaultEndpoint: false, vaultBrowseCatalog: false,
+  brainView: '', brainFolder: '',
   teamFilter: null,
   setOpen: open => set({ open }),
   show: (tab, teamsView) => set(state => ({ open: true, tab: tab ?? state.tab, teamsView: teamsView ?? state.teamsView })),
@@ -50,6 +53,12 @@ export const useCompanyPageStore = create<{
     vaultEndpoint: opts?.endpoint ?? false,
     vaultBrowseCatalog: opts?.browseCatalog ?? false,
   })),
+  showBrain: opts => set(state => ({
+    open: true,
+    tab: 'brain',
+    brainView: opts?.view !== undefined ? opts.view : state.brainView,
+    brainFolder: opts?.folder !== undefined ? opts.folder : state.brainFolder,
+  })),
   showForTeam: (tab, team, vaultView) => set(state => ({
     open: true,
     tab,
@@ -59,6 +68,14 @@ export const useCompanyPageStore = create<{
     vaultBrowseCatalog: false,
   })),
 }))
+
+/** Open Brain embedded inside Organization › Brain (#8766). */
+export function openOrganizationBrainPanel(view?: string | null, folder?: string | null): void {
+  useCompanyPageStore.getState().showBrain({
+    view: (view || '').trim(),
+    folder: (folder || '').trim(),
+  })
+}
 
 /** Map legacy standalone Vault panel IDs into Organization › Vault (#8752). */
 export function openOrganizationVaultPanel(panel?: string | null): void {

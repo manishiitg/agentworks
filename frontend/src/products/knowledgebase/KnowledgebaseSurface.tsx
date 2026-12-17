@@ -38,7 +38,15 @@ const SchedulesPage = lazy(() => import('../../components/SchedulesPage'))
 const normalizeBrainView = normalizeViewFrom(BRAIN_PANELS.map(view => view.id))
 function readRatio(): number { try { const ratio = Number(localStorage.getItem('knowledgebase:split')); return ratio >= .15 && ratio <= .85 ? 1 - ratio : .62 } catch { return .62 } }
 
-export function KnowledgebaseSurface() {
+export function KnowledgebaseSurface({
+  embedded = false,
+  initialView,
+  initialFolder,
+}: {
+  embedded?: boolean
+  initialView?: string
+  initialFolder?: string
+} = {}) {
   const account = useAuthStore(state => state.user?.id)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const scope = JSON.stringify([account, server])
@@ -50,8 +58,17 @@ export function KnowledgebaseSurface() {
   const [revision, setRevision] = useState(0)
   const [view, setView] = useWorkspaceViewPreference<KnowledgebaseView>('knowledgebase', 'main', 'library', normalizeBrainView)
   const effectiveView = canManage ? view : 'library'
-  const [folder, setFolder] = useState(() => currentProductRoute()?.surface === 'knowledgebase' ? currentProductRoute()?.folder ?? '' : '')
-  useProductUrlView('knowledgebase', { view: effectiveView, folder })
+  const [folder, setFolder] = useState(() =>
+    initialFolder ?? (currentProductRoute()?.surface === 'knowledgebase' ? currentProductRoute()?.folder ?? '' : ''),
+  )
+  useEffect(() => {
+    const normalized = initialView ? normalizeBrainView(initialView) : null
+    if (normalized) setView(normalized)
+  }, [initialView, setView])
+  useEffect(() => {
+    if (initialFolder !== undefined) setFolder(initialFolder)
+  }, [initialFolder])
+  useProductUrlView('knowledgebase', { view: effectiveView, folder }, undefined, !embedded)
   const [openScope, setOpenScope] = useState<string | null>(null)
   const chatOpen = canManage && openScope === scope
   const navigation = currentServiceChatRequest(useServiceChatNavigation(state => state.request), 'knowledgebase')
@@ -138,8 +155,8 @@ export function KnowledgebaseSurface() {
     if (bounds) drag.start(event, { onMove: clientX => changeRatio((clientX - bounds.left) / bounds.width), onEnd: () => {} })
   }
   const title = BRAIN_PANELS.find(item => item.id === effectiveView)?.label ?? 'Library'
-  return <div className="flex h-full min-h-0 overflow-hidden bg-background text-foreground" data-product="knowledgebase">
-    <ModePresetBar reduced />
+  return <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-background text-foreground" data-product="knowledgebase" data-testid={embedded ? 'organization-brain-tab' : undefined}>
+    {!embedded && <ModePresetBar reduced />}
     <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <LlmModalHost />
       <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Opening page…</div>}>
