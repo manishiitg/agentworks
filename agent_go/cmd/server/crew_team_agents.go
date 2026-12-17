@@ -420,20 +420,20 @@ func logTeammateRows(project, viewer, person string, shown, askOnly, hidden int)
 			return
 		}
 	}
-	// Some legacy IDs are themselves email addresses. Never resolve IDs to
-	// display names, and give those legacy values a stable opaque label.
-	id := func(value string) string {
-		if strings.ContainsAny(value, "@\r\n") {
-			return shortHash(value)
-		}
-		return value
-	}
 	const line = "[CREW_TEAM] event=teammate_rows project=%s viewer=%s person=%s shown=%d ask_only=%d hidden=%d"
 	if hidden == 0 {
-		log.Printf(line, id(project), id(viewer), id(person), shown, askOnly, hidden)
+		log.Printf(line, teamLogID(project), teamLogID(viewer), teamLogID(person), shown, askOnly, hidden)
 		return
 	}
-	logOnChangeEvery(key, 0, line+" reason=not_shared", id(project), id(viewer), id(person), shown, askOnly, hidden)
+	logOnChangeEvery(key, 0, line+" reason=not_shared", teamLogID(project), teamLogID(viewer), teamLogID(person), shown, askOnly, hidden)
+}
+
+// Legacy user IDs may be email addresses. Keep a stable correlation key without exposing the address.
+func teamLogID(value string) string {
+	if strings.ContainsAny(value, "@\r\n") {
+		return shortHash(value)
+	}
+	return value
 }
 
 // crewTeamKeepAskOnlyCards reduces each teammate row the caller may ask but not read to its public card; it returns

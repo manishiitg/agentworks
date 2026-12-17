@@ -46,7 +46,7 @@ func (api *StreamingAPI) handleTeamSidebarWorkflows(w http.ResponseWriter, r *ht
 			rows = append(rows, row{v.ID, id, v.Workspace, firstNonEmptyTrimmed(v.Manifest.Label, v.ID), space})
 		}
 	}
-	logOnChange("team_workflows|"+team.ProjectID+"|"+claims.UserID, "[CREW_EXECUTABLES] event=team_projects_listed project=%s viewer=%s projects=%d skipped=%d listed=%d", team.ProjectID, claims.UserID, len(team.Projects), skipped, len(rows))
+	logOnChangeEvery("team_workflows|"+team.ProjectID+"|"+claims.UserID, 0, "[CREW_EXECUTABLES] event=team_projects_listed project=%s viewer=%s projects=%d skipped=%d listed=%d", teamLogID(team.ProjectID), teamLogID(claims.UserID), len(team.Projects), skipped, len(rows))
 	w.Header().Set("Cache-Control", "no-store")
 	externalJSON(w, rows)
 }

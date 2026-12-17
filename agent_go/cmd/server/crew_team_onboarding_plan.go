@@ -289,7 +289,7 @@ func crewTeamTabAccess(project, viewer string, rows []crewTeamTabAgent) {
 			row.Access = ""
 		}
 		if !row.Mine {
-			logOnChange("team_agent_access|"+project+"|"+viewer+"|"+row.ID, "[TEAM_ONBOARDING] project=%q person=%q agent=%q event=agent_access access=%q chat_invited=%t can_pair_write=%t can_message=%t", project, viewer, row.ID, row.Access, row.ChatInvited, row.CanPairWrite, row.CanMessage)
+			logOnChangeEvery("team_agent_access|"+project+"|"+viewer+"|"+row.ID, 0, "[TEAM_ONBOARDING] project=%q person=%q agent=%q event=agent_access access=%q chat_invited=%t can_pair_write=%t can_message=%t", teamLogID(project), teamLogID(viewer), teamLogID(row.ID), row.Access, row.ChatInvited, row.CanPairWrite, row.CanMessage)
 		}
 	}
 }
