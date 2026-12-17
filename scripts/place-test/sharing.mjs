@@ -109,7 +109,7 @@ async function shareCard(context, place) {
   return cards.find(entry => !entry.team || entry.team === place.team) || cards[0]
 }
 
-/** #8510: invite Ben under Chosen people directly as View only or Can type (no temporary typing grant). */
+/** #8510: invite Ben under Chosen people directly as View only or Read and reply (no temporary typing grant). */
 async function pairChosenPerson(context, place, levelLabel) {
   const benId = await benUserID(context, place)
   return save(context, place, 'Pairing', async menu => {
@@ -123,7 +123,7 @@ async function pairChosenPerson(context, place, levelLabel) {
   })
 }
 
-/** #8510: switch an already-paired person (or Whole Team default) between View only and Can type. */
+/** #8510: switch an already-paired person (or Whole Team default) between View only and Read and reply. */
 function setAccessInPairing(context, place, targetLabel, levelLabel) {
   return save(context, place, 'Pairing', async menu => {
     const group = menu.getByRole('group', { name: targetLabel })
@@ -356,10 +356,12 @@ export const sharing = [
       needsAddress(place)
       const card = await shareCard(context, place)
       assert.equal(card?.ask?.pair_access_enabled, true, 'Share card did not advertise pair_access_enabled under test ring')
-      // #8510: a new Whole Team invitation starts at View only (chat_invited=true, can_pair_write=false, can_message=true).
+      // Check the writable default before explicitly exercising read-only access.
       const payload = await pair(context, place, 'Whole Team')
       assert.equal(payload.pair, 'whole_team', 'Whole Team did not save pair=whole_team')
-      assert.equal(payload.pair_access?.default, 'view', 'New Whole Team invitation did not start at View only')
+      assert.equal(payload.pair_access?.default, 'type', 'New Whole Team invitation did not start at Read and reply')
+      await checkAccess(context, place, true, true, { canWrite: true, canMessage: true })
+      await setAccessInPairing(context, place, 'Access for Whole Team', 'View only')
       await checkAccess(context, place, true, true, { canWrite: false, canMessage: true })
       await openAsBen(context, place)
       assert.ok(place.session, 'No session was opened')
@@ -384,7 +386,7 @@ export const sharing = [
     name: 'Pairing without Share: the teammate types and both people see the message',
     async run(context, place) {
       needsAddress(place)
-      await setAccessInPairing(context, place, 'Access for Whole Team', 'Can type')
+      await setAccessInPairing(context, place, 'Access for Whole Team', 'Read and reply')
       await toggleShare(context, place)
       await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
       await context.ben.page.reload()
@@ -522,19 +524,19 @@ export const sharing = [
     },
   },
   {
-    // #8510: upgrade existing View-only pair to Can type, downgrade back to View only (keeping chat_invited reads +
+    // #8510: upgrade existing View-only pair to Read and reply, downgrade back to View only (keeping chat_invited reads +
     // joinAsBen without composer and refusing direct sends), then revoke to Off.
-    name: 'Pairing View only: upgrade to Can type, downgrade back to View only, and revoke',
+    name: 'Pairing View only: upgrade to Read and reply, downgrade back to View only, and revoke',
     async run(context, place) {
       needsAddress(place)
       const benId = await benUserID(context, place)
-      const upgraded = await setAccessInPairing(context, place, /Access for ben/i, 'Can type')
+      const upgraded = await setAccessInPairing(context, place, /Access for ben/i, 'Read and reply')
       assert.equal(upgraded.pair, 'chosen', 'Upgrade did not keep pair=chosen')
       assert.equal(upgraded.pair_access?.people?.[benId] ?? upgraded.pair_access?.default, 'type', 'Upgrade did not save type access for Ben')
       await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
       await context.ben.page.reload()
       await joinAsBen(context.ben.page, place, place.latestMessage || inChat(place))
-      const upgradedMessage = `Hello after upgrade to Can type in ${place.id}`
+      const upgradedMessage = `Hello after upgrade to Read and reply in ${place.id}`
       await writeAsBen(context, place, upgradedMessage)
 
       const downgraded = await setAccessInPairing(context, place, /Access for ben/i, 'View only')
@@ -558,7 +560,7 @@ export const sharing = [
     name: 'Private: pair with a chosen person, then revoke again',
     async run(context, place) {
       needsAddress(place)
-      await pairChosenPerson(context, place, 'Can type')
+      await pairChosenPerson(context, place, 'Read and reply')
       await checkAccess(context, place, false, true, { canWrite: true, canMessage: true })
       await context.ben.page.reload()
       await joinAsBen(context.ben.page, place, place.latestMessage || inChat(place))
