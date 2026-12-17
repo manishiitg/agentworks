@@ -21,12 +21,12 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// A chat told to join starts Team (listed and readable, owner 12 Dec, #7509) with no limits.
+// A chat told to join starts Shared with Team (teammates can ask it, Pairing off, owner 17 Dec) with no limits.
 func TestTerminalTeamJoinStartsTeamAndKeepsNativeSessionIdentity(t *testing.T) {
 	named := namedMessageAgent{ID: "named-agent", UserID: "owner", Name: "session-label", Attachment: &namedAgentAttachment{ID: "lease", SessionID: "exact-native-session", Provider: "claude"}}
 	a := newCrewTeamTerminalAgent(crewTeamAgentIDPrefix+"11111111-1111-4111-8111-111111111111", "owner", named)
-	if !a.InTeam || !a.Rule.empty() {
-		t.Fatal("joining must start the agent in the Team with no limits")
+	if !a.Shared || a.InTeam || !a.Rule.empty() {
+		t.Fatal("joining must start the agent Shared with Team (Pairing off) with no limits")
 	}
 	if a.ChatKey != named.Attachment.SessionID || a.OwnerID != named.UserID || a.Kind != "terminal" {
 		t.Fatal("terminal identity must come from the admitted native attachment")
@@ -334,18 +334,18 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			}
 			id, _ := out["agent_id"].(string)
 			row := saved.Agents[id]
-			// An explicit join is In team (owner, 12 Dec, #7509; newCrewTeamTerminalAgent).
-			if row.ID == "" || !row.InTeam || !row.Rule.empty() || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
-				t.Fatal("join did not preserve exact native identity and the In team default")
+			// A joined native chat starts Share with Team on and Pairing off (newCrewTeamTerminalAgent).
+			if row.ID == "" || !row.Shared || row.InTeam || !row.Rule.empty() || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
+				t.Fatal("join did not preserve exact native identity and the Share-on / Pair-off default")
 			}
 			// #6242: the joined chat sets its own sharing from its Team tool, through the app's agent-rule checks (on the
 			// owner's Mac Crew too, from the row's proven Mac pair). It never names another agent, and another person's
 			// session cannot reach this row.
-			extra = map[string]any{"pair": "only_me"}
-			if status, out := request(token, attached, "agent_rule"); status != 200 || out["pair"] != "only_me" {
+			extra = map[string]any{"pair": "only_me", "share": false}
+			if status, out := request(token, attached, "agent_rule"); status != 200 || out["pair"] != "only_me" || out["share"] != false {
 				t.Fatalf("own chat could not set its sharing: %d %v", status, out)
 			}
-			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
+			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam || saved.Agents[id].Shared {
 				t.Fatal("own agent rule was not saved on the session's row")
 			}
 			extra = map[string]any{"pair": "whole_team", "agent_key": "teammate-agent"}
@@ -356,15 +356,15 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			if status, _ := request(memberToken, invited, "agent_rule"); status != 403 {
 				t.Fatalf("another person's session changed this chat's sharing: %d", status)
 			}
-			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam {
+			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].InTeam || saved.Agents[id].Shared {
 				t.Fatal("a refused change altered the session's row")
 			}
-			extra = map[string]any{"pair": "whole_team"}
+			extra = map[string]any{"pair": "whole_team", "share": true}
 			if status, _ := request(token, attached, "agent_rule"); status != 200 {
 				t.Fatalf("own chat could not restore its sharing: %d", status)
 			}
 			extra = nil
-			if saved, _ = readCrewTeam("alpha"); !saved.Agents[id].InTeam {
+			if saved, _ = readCrewTeam("alpha"); !saved.Agents[id].InTeam || !saved.Agents[id].Shared {
 				t.Fatal("own chat's Team choice was not saved")
 			}
 			row = saved.Agents[id]
@@ -552,6 +552,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 
 			// Explicit Only me remains available and survives rejoin.
 			row.InTeam = false
+			row.Shared = false
 			saved.Agents[id] = row
 			if e = writeCrewTeamAgentFixture(saved); e != nil {
 				t.Fatal(e)
@@ -862,6 +863,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			beta = readJoined("beta")
 			privateRow := beta.Agents[betaID]
 			privateRow.InTeam = false
+			privateRow.Shared = false
 			wanted, wantedErr := crewOfflineAppWanted(beta, privateRow)
 			if wantedErr != nil || !wanted {
 				t.Fatal("private joined terminal required Put online", wantedErr)
@@ -873,7 +875,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				t.Fatal("native join turned Team on")
 			}
 
-			if a := beta.Agents[betaID]; !a.InTeam || !a.Rule.empty() {
+			if a := beta.Agents[betaID]; !a.Shared || a.InTeam || !a.Rule.empty() {
 				t.Fatal("off-Team join lost the future sharing defaults")
 			}
 			crewProject = "alpha"
@@ -882,9 +884,6 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			}
 			beta.On = true
 			beta.People = []crewTeamPerson{{UserID: "other"}}
-			shared := beta.Agents[betaID] // its person shared it while the Team was off
-			shared.InTeam = true
-			beta.Agents[betaID] = shared
 			if e = writeCrewTeamAgentFixture(beta); e != nil {
 				t.Fatal(e)
 			}
