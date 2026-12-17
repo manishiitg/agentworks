@@ -29,7 +29,7 @@ vi.mock('./useCrewPanel',()=>({useCrewPanel:()=>({data:{sections:[{id:'connectio
 vi.mock('./ActivitySection',()=>({CrewActivitySection:({onNeedsCount}:any)=>{React.useEffect(()=>{onNeedsCount?.(f.needsCount)},[onNeedsCount,f.needsCount]);return null}}))
 vi.mock('./CrewTeamPanel',()=>({CrewTeamPanel:({collapsed}:any)=>collapsed?null:<section aria-label="Team pane"/>}))
 vi.mock('./YourComputerPanel',()=>({cloudStateIcon:()=>BookOpen,useYourComputerSummary:()=>undefined,useCrewLivesOnMac:()=>false,useCrewAsking:()=>[],openCrewAccess:()=>{},openCrewAskThread:()=>{}}))
-vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,useChatTeam:()=>({state:f.team}),teamRequest:async()=>({agents:{},manage:false}),teamAgentForTab:()=>undefined,agentSetupForTab:()=>f.agentSetup}))
+vi.mock('./teamApi',async importOriginal=>({...await importOriginal<typeof import('./teamApi')>(),useTeamTab:()=>f.team,useChatTeam:()=>({state:f.team}),teamRequest:async()=>({agents:{},manage:false}),agentSetupForTab:()=>f.agentSetup}))
 vi.mock('../../components/chat/TerminalResume',()=>({continueInTerminal:()=>{}}))
 vi.mock('../../components/chat/AgentWorksChatTabItem',()=>({AgentWorksChatTabItem:()=>null}))
 vi.mock('../../components/workspace/SidebarCrewAgents',()=>({SidebarCrewAgents:()=>null}))
@@ -131,6 +131,35 @@ it('keeps the tools strip without a duplicate Team pane when switching Team proj
   await act(async()=>root.render(<WorkContextPanel workspacePath={`Crew/${id}`} projectId={id} panels={menu} onOpen={f.opened}/>))
   expect(host.querySelector('[data-testid="context-tools-strip"]')).not.toBeNull()
   expect(host.querySelector('[aria-label="Team pane"]')).toBeNull()
+ }
+})
+
+it('keeps a single online action beside Pairing and Share when switching local chats', async () => {
+ const tabs = ['one', 'two'].map(tabId => ({
+  tabId, name: tabId, isCompleted: true,
+  metadata: { agentProfileId: 'work', agentProfileProjectId: 'example', agentProfileConversationKey: 'example:chat:' + tabId },
+ }))
+ const listed = tabs.map(tab => ({ conversation_key: tab.metadata.agentProfileConversationKey, name: tab.name, can_write: true, pinned: true }))
+ f.team = {
+  target: { project: 'team', localProject: 'example' },
+  view: { team: { on: true }, people: [], reachable: [], share_places_enabled: true,
+   agents: tabs.map(({ tabId }) => ({ tab: tabId, id: tabId, key: tabId, mine: true, can_set_purpose: true, name: tabId })),
+  },
+ }
+ f.state.chatTabs = Object.fromEntries(tabs.map(tab => [tab.tabId, tab]))
+ type Props = React.ComponentProps<typeof ProjectAgentTabs>
+ for (const activeTabId of ['one', 'two', 'one', 'two', 'one']) {
+  Object.assign(f.state, { activeTabId })
+  await act(async () => root.render(<ProjectAgentTabs tabs={tabs as Props['tabs']} listed={listed as Props['listed']}
+   canonicalTabId="main" projectName="Example" projectId="example" allowSideChats opening={false} surface="work"
+   onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={()=>{}} onSelectTab={()=>{}} />))
+  const online = host.querySelectorAll<HTMLButtonElement>('[data-testid="run-online"]')
+  expect(online).toHaveLength(1)
+  expect(host.querySelectorAll('[data-chip="pairing"]')).toHaveLength(1)
+  expect(host.querySelectorAll('[data-chip="team"]')).toHaveLength(1)
+  expect(document.querySelector('dialog[open]')).toBeNull()
+  await act(async () => online[0].click())
+  expect(document.querySelectorAll('dialog[open]')).toHaveLength(1)
  }
 })
 
