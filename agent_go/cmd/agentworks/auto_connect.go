@@ -128,6 +128,20 @@ func autoConnectChat(ctx context.Context, root string, o *options, req agentwork
 	}
 	if err == nil && out.Attached && !out.Offline && (req.Provider == "claude" || req.Provider == "codex") {
 		o.teamJoinNote, o.teamJoinContext = autoJoinTeamFolder(ctx, root, req, cfg.Server, cwd, strings.TrimSpace(out.Attachment.Purpose) != "")
+		if req.Provider == "claude" {
+			if syncNote := autoSyncClaudeTeamBundle(ctx, o); syncNote != "" {
+				if o.teamJoinNote != "" {
+					o.teamJoinNote += "\n" + syncNote
+				} else {
+					o.teamJoinNote = syncNote
+				}
+				if o.teamJoinContext != "" {
+					o.teamJoinContext += "\n" + syncNote
+				} else {
+					o.teamJoinContext = syncNote
+				}
+			}
+		}
 	}
 	return err
 }
@@ -170,7 +184,7 @@ func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.L
 	if !joined.InTeam {
 		return "", ""
 	}
-	note = "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team: teammates can read it. Say \"make this agent Shared\" to let them ask it. /agentworks private keeps it to you."
+	note = "AgentWorks: this chat joined the " + firstNonEmpty(joined.Name, "project's") + " Team (Share with Team on so teammates can ask it; Pairing is off). Type /agentworks private to keep it completely to yourself."
 	return note, note + teamPurposeAsk(joined.Project, hasPurpose)
 }
 

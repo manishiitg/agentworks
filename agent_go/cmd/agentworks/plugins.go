@@ -262,6 +262,8 @@ func pluginCommand(o *options) *cobra.Command {
 				return pluginBlock(o, personShareCommand(ctx, root, o, req, words))
 			case "private":
 				return pluginBlock(o, personPrivateCommand(ctx, root, o, req, words))
+			case "sync":
+				return pluginBlock(o, personSyncCommand(ctx, o, words))
 			case "detach", "agents":
 				if len(words) == 4 && words[1] == "detach" && words[2] == "--from" {
 					req.Network = words[3]

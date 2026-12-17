@@ -48,6 +48,10 @@ func setupDesktopCommand(o *options) *cobra.Command {
 		for i := range apps {
 			apps[i].Cleanup = cleanups[apps[i].Provider]
 		}
+		if !disable {
+			// Best-effort user-scope sync of safe Org/Team commands & text-only plugins into ~/.claude (#8785).
+			_ = autoSyncClaudeTeamBundle(cmd.Context(), o)
+		}
 		return json.NewEncoder(o.stdout).Encode(map[string]any{"apps": apps})
 	}}
 	cmd.Flags().BoolVar(&disable, "disable", false, "Remove native hooks, keeping the tools and provider trust choices")
