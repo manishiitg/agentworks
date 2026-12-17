@@ -635,13 +635,18 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         <Users aria-hidden="true" className="h-3 w-3" /><span className="max-sm:hidden">Shared with you</span><ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
       </button>
       : <>
-        <HeaderIconHint label={`Pairing · ${pairLabel}`}>
+        <HeaderIconHint label={`Pairing · ${pairLabel}`}
+          description="Choose who can read this chat and who can reply in it.">
           <button ref={pairChip} type="button" data-testid="team-box" data-chip="pairing" aria-haspopup="dialog" aria-expanded={open === 'pair'}
             onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(chipPaired, 'pair', 'pair')}>
             <ArrowLeftRight aria-hidden="true" className="size-3.5" />
           </button>
         </HeaderIconHint>
-        <HeaderIconHint label={showShareChip ? shareChipAria : `Team · ${teamLabel}`}>
+        <HeaderIconHint label={showShareChip ? shareChipAria : `Team · ${teamLabel}`}
+          heading={hasPlaces && shareEnabledCount ? `Share · ${shareEnabledCount} active ${shareEnabledCount === 1 ? 'place' : 'places'}` : undefined}
+          description={showShareChip
+            ? 'Let your Team or connected apps ask this agent questions without giving them access to this chat.'
+            : 'Let your Team ask this agent questions without giving them access to this chat.'}>
           <button ref={teamChip} type="button" data-testid="team-chip" data-chip="team" aria-haspopup="dialog" aria-expanded={open === 'team'}
             onClick={() => setOpen(open === 'team' ? null : 'team')} className={`ms-1.5 ${chip(hasPlaces ? shareEnabledCount > 0 : sharedNow, 'team', 'team')}`}>
             <Share2 aria-hidden="true" className="size-3.5" />
