@@ -228,12 +228,12 @@ func (api *StreamingAPI) apiRequestLogMiddleware(next http.Handler) http.Handler
 				logfWithContext(api.httpRequestLogContext(r), "[MODEL_PROXY] event=not_offered provider=%s status=%d request_id=%q", mux.Vars(r)["provider"], status, requestLogID(r))
 				return
 			}
-			if quiet && (status < http.StatusBadRequest || status == http.StatusConflict) {
-				return
-			}
 			if !traceRequest && status < http.StatusBadRequest && elapsed >= slow {
 				logfWithContext(api.httpRequestLogContext(r), "[API] slow %s %s request_id=%q status=%d bytes=%d duration=%s workspace_reads=%d workspace_read_ms=%d",
 					r.Method, requestLogPath(r), requestLogID(r), status, recorder.bytes, elapsed.Round(time.Millisecond), reads.Reads(), reads.Millis())
+				return
+			}
+			if quiet && (status < http.StatusBadRequest || (status == http.StatusConflict && isQuietAPIRoute(route))) {
 				return
 			}
 			if traceRequest {
