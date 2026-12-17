@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, FolderPlus, Loader2, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, ExternalLink, FolderPlus, Loader2, Search, X } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { MachineChatsImportPanel } from '../../products/work/MachineChatsImportPanel'
+import ModalPortal from '../ui/ModalPortal'
 
 /** One claude.ai session from the server's Claude Code sessions list (claude_sessions_api.go, #8241, #8767). */
 export type ClaudeSessionView = {
@@ -12,6 +15,7 @@ export type ClaudeSessionView = {
   connection_id?: string
   machine_name?: string
   host_name?: string
+  host_connection_id?: string
   folder?: string
   folder_here: boolean
   url: string
@@ -45,7 +49,7 @@ function writeCollapsed(collapsed: boolean) {
 }
 
 /** "From Claude Code" in the left menu: collapsible section listing claude.ai sessions whose folder and repository
- * match no project, with a searchable pinned/recent-first Add to project picker. */
+ * match no project, with a searchable pinned/recent-first Add to project picker and a 1-click Import button (#8767). */
 export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPickProject[] }) {
   const [view, setView] = useState<ClaudeSessionsView | null>(null)
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed)
@@ -54,6 +58,16 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
   const [showAllProjects, setShowAllProjects] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [selectedMachineId, setSelectedMachineId] = useState<string>('')
+  const [importingLive, setImportingLive] = useState(false)
+  const [liveImportNote, setLiveImportNote] = useState<string | null>(null)
+
+  const connections = useConnectedWorkStore(state => state.connections)
+  const sshMachines = useMemo(
+    () => (connections || []).filter(c => c.kind === 'ssh'),
+    [connections],
+  )
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -85,7 +99,7 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
     setOpenId(prev => (prev === sessionId ? null : sessionId))
   }
 
-  const hasMultipleMachines = useMemo(() => projects.some(p => p.isSSH), [projects])
+  const hasMultipleMachines = useMemo(() => projects.some(p => p.isSSH) || sshMachines.length > 0, [projects, sshMachines.length])
 
   const { visibleProjects, hiddenCount } = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -105,7 +119,21 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
   }, [projects, query, showAllProjects])
 
   const rows = (view?.sessions || []).filter(s => s.project_id === FROM_CLAUDE_CODE)
-  if (!rows.length) return null
+  const importableLiveRows = rows.filter(s => Boolean(s.folder && (s.folder_here || s.host_connection_id)))
+  if (!rows.length && sshMachines.length === 0) return null
+
+  const machineTabs = [
+    ...sshMachines.map(m => ({
+      id: m.id,
+      name: m.name || m.id,
+      online: m.ssh_state !== 'offline' && m.ssh_state !== 'error',
+      isSSH: true,
+    })),
+    { id: 'local', name: 'This Mac', online: true, isSSH: false },
+  ]
+  const activeMachine = machineTabs.find(m => m.id === selectedMachineId)
+    || machineTabs.find(m => m.isSSH && m.online)
+    || machineTabs[0]
 
   const place = async (session: ClaudeSessionView, target: Pick<ClaudeSessionPickProject, 'id' | 'connectionId'>) => {
     setBusy(true)
@@ -131,37 +159,101 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
       setBusy(false)
     }
   }
-  // A session whose folder is on this Mac becomes that folder's project (an existing one opens as it is).
+  // A session whose folder is on this Mac or a connected SSH machine becomes that folder's project (an existing one opens as it is).
   const addFolder = async (session: ClaudeSessionView) => {
     if (!session.folder) return
+    const targetConn = session.folder_here ? 'local' : (session.host_connection_id || '')
+    if (!targetConn) return
     setBusy(true)
     setError(null)
     try {
-      const created = await agentApi.createProductProject('work', { name: '', purpose: '', root_path: session.folder }, 'local')
-      await place(session, { id: created.id })
+      const created = await agentApi.createProductProject('work', { name: '', purpose: '', root_path: session.folder }, targetConn)
+      await place(session, { id: created.id, connectionId: targetConn === 'local' ? undefined : targetConn })
+      if (targetConn !== 'local') void useConnectedWorkStore.getState().refresh(true)
     } catch {
       setError(`Could not add ${baseName(session.folder)} as a project. Try again.`)
       setBusy(false)
     }
   }
 
+  // 1-click import for all unplaced live Claude Code sessions whose folder is on this Mac or a connected SSH machine.
+  const importAllLive = async () => {
+    if (importableLiveRows.length === 0) return
+    setImportingLive(true)
+    setLiveImportNote(null)
+    const folderProjectCache = new Map<string, string>()
+    let placedCount = 0
+    let failedCount = 0
+    let latestView: ClaudeSessionsView | null = null
+    for (const session of importableLiveRows) {
+      if (!session.folder) continue
+      const targetConn = session.folder_here ? 'local' : (session.host_connection_id || '')
+      if (!targetConn) continue
+      const cacheKey = `${targetConn}:${session.folder}`
+      try {
+        let projectId = folderProjectCache.get(cacheKey)
+        if (!projectId) {
+          const created = await agentApi.createProductProject('work', { name: '', purpose: '', root_path: session.folder }, targetConn)
+          projectId = created.id
+          folderProjectCache.set(cacheKey, projectId)
+        }
+        const { data } = await api.post<ClaudeSessionsView>(
+          PATH,
+          {
+            session_id: session.session_id,
+            project_id: projectId,
+            ...(targetConn === 'local' ? {} : { connection_id: targetConn }),
+          },
+          { connection: 'local' },
+        )
+        latestView = data
+        placedCount++
+        window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId } }))
+      } catch {
+        failedCount++
+      }
+    }
+    if (latestView) setView(latestView)
+    if (placedCount > 0) void useConnectedWorkStore.getState().refresh(true)
+    setLiveImportNote(
+      failedCount > 0
+        ? `Added ${placedCount} live ${placedCount === 1 ? 'session' : 'sessions'} (${failedCount} could not be added).`
+        : `Added ${placedCount} live ${placedCount === 1 ? 'session' : 'sessions'} to AgentWorks.`,
+    )
+    setImportingLive(false)
+  }
+
   return <section aria-label="From Claude Code" data-testid="sidebar-claude-sessions" className="mb-2 shrink-0 space-y-1">
-    <button
-      type="button"
-      onClick={toggleCollapsed}
-      aria-expanded={!collapsed}
-      data-testid="sidebar-claude-sessions-toggle"
-      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {collapsed
-        ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-      <span className="min-w-0 flex-1 truncate">From Claude Code</span>
-      <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground" title={view && view.archived > 0 ? `${rows.length} shown · ${view.archived} archived on claude.ai` : undefined}>
-        {rows.length}
-      </span>
-    </button>
-    {!collapsed && <div className="space-y-0.5">
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={toggleCollapsed}
+        aria-expanded={!collapsed}
+        data-testid="sidebar-claude-sessions-toggle"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {collapsed
+          ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+        <span className="min-w-0 flex-1 truncate">From Claude Code</span>
+        {rows.length > 0 && (
+          <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground" title={view && view.archived > 0 ? `${rows.length} shown · ${view.archived} archived on claude.ai` : undefined}>
+            {rows.length}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        data-testid="sidebar-claude-import-btn"
+        title="1-click import chats from this Mac or connected SSH machines"
+        onClick={() => { setLiveImportNote(null); setImportOpen(true) }}
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Download className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+        <span>Import</span>
+      </button>
+    </div>
+    {!collapsed && rows.length > 0 && <div className="space-y-0.5">
       {rows.map(session => <div key={session.session_id}>
         <button type="button" onClick={() => toggleRow(session.session_id)}
           className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -174,8 +266,9 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
         </button>
         {openId === session.session_id && <div className="mx-2 mb-1 space-y-1.5 rounded-lg border border-border bg-popover p-2 text-xs">
           <a href={session.url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-foreground hover:underline"><ExternalLink className="h-3 w-3" aria-hidden="true" />Open on claude.ai</a>
-          {session.folder_here && session.folder && <button type="button" disabled={busy} onClick={() => void addFolder(session)} className="flex items-center gap-1.5 text-foreground hover:underline disabled:opacity-50">
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <FolderPlus className="h-3 w-3" aria-hidden="true" />}Add {baseName(session.folder)} as a project
+          {session.folder && (session.folder_here || session.host_connection_id) && <button type="button" disabled={busy} onClick={() => void addFolder(session)} className="flex items-center gap-1.5 text-foreground hover:underline disabled:opacity-50">
+            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <FolderPlus className="h-3 w-3" aria-hidden="true" />}
+            Add {baseName(session.folder)}{!session.folder_here && session.host_name ? ` on ${session.host_name}` : ''} as a project
           </button>}
           {projects.length > 0 && <div className="space-y-1 border-t border-border pt-1.5">
             <div className="relative">
@@ -225,5 +318,107 @@ export function SidebarClaudeSessions({ projects }: { projects: ClaudeSessionPic
         </div>}
       </div>)}
     </div>}
+    {importOpen && (
+      <ModalPortal>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Import Claude chats"
+          data-testid="sidebar-claude-import-modal"
+          className="fixed inset-0 z-50 grid place-items-center bg-background/70 p-4 backdrop-blur-sm"
+          onMouseDown={event => { if (event.target === event.currentTarget && !importingLive) setImportOpen(false) }}
+        >
+          <div className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
+            <div className="flex items-start gap-2 border-b border-border px-4 py-3.5">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-semibold text-foreground">Import Claude chats</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Bring live Claude Code sessions and saved CLI chats from your Mac or connected SSH machines into AgentWorks in one click.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setImportOpen(false)}
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              {(importableLiveRows.length > 0 || liveImportNote) && (
+                <div data-testid="sidebar-live-import-banner" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/5 px-3 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1">
+                    {liveImportNote ? (
+                      <p className="font-medium text-foreground">{liveImportNote}</p>
+                    ) : (
+                      <>
+                        <p className="font-medium text-foreground">
+                          {importableLiveRows.length} live Claude Code {importableLiveRows.length === 1 ? 'session' : 'sessions'} ready
+                        </p>
+                        <p className="mt-0.5 text-muted-foreground">
+                          Adds each session to its folder&apos;s project and keeps it live with Claude Code.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                  {importableLiveRows.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={importingLive}
+                      onClick={() => void importAllLive()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                    >
+                      {importingLive && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                      {importingLive ? 'Adding…' : `Import ${importableLiveRows.length} live`}
+                    </button>
+                  )}
+                </div>
+              )}
+              {machineTabs.length > 1 && (
+                <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Machines">
+                  {machineTabs.map(machine => {
+                    const selected = activeMachine?.id === machine.id
+                    return (
+                      <button
+                        key={machine.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setSelectedMachineId(machine.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          selected
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-background text-foreground hover:bg-muted'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            machine.online
+                              ? (selected ? 'bg-primary-foreground' : 'bg-emerald-500')
+                              : 'bg-amber-500'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>{machine.name}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {activeMachine && (
+                <MachineChatsImportPanel
+                  key={activeMachine.id}
+                  connectionId={activeMachine.id}
+                  machineName={activeMachine.name}
+                  online={activeMachine.online}
+                  onReconnect={() => { void useConnectedWorkStore.getState().refresh(true) }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </ModalPortal>
+    )}
   </section>
 }

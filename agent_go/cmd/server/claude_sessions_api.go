@@ -26,10 +26,11 @@ type claudeSessionView struct {
 	State        string    `json:"state"` // working, waiting, idle, offline
 	UpdatedAt    time.Time `json:"updated_at"`
 	ProjectID    string    `json:"project_id"` // a project ID, or "from_claude_code"
-	ConnectionID string    `json:"connection_id,omitempty"`
-	MachineName  string    `json:"machine_name,omitempty"`
-	HostName     string    `json:"host_name,omitempty"`
-	Folder       string    `json:"folder,omitempty"`
+	ConnectionID     string    `json:"connection_id,omitempty"`
+	MachineName      string    `json:"machine_name,omitempty"`
+	HostName         string    `json:"host_name,omitempty"`
+	HostConnectionID string    `json:"host_connection_id,omitempty"`
+	Folder           string    `json:"folder,omitempty"`
 	FolderHere   bool      `json:"folder_here"` // the session's folder is on this Mac, so it can become a project
 	URL          string    `json:"url"`
 	// Tab is the AgentWorks chat the session is in, when it sits in a project (opened with project_id).
@@ -72,7 +73,7 @@ func (api *StreamingAPI) claudeSessionsFor(userID string) claudeSessionsView {
 		r := byID[s.SessionID]
 		v := claudeSessionView{SessionID: r.SessionID, Title: sanitizeRCTitle(r.Title), State: claudeSessionState(r.WorkerStatus, r.ConnectionStatus),
 			UpdatedAt: r.UpdatedAt, ProjectID: firstNonEmptyTrimmed(r.ProjectID, claudeSessionsFromClaudeCode),
-			ConnectionID: r.ConnectionID, MachineName: r.MachineName, HostName: r.HostName,
+			ConnectionID: r.ConnectionID, MachineName: r.MachineName, HostName: r.HostName, HostConnectionID: r.HostConnectionID,
 			URL: claudeCodeWebURL(r.SessionID)}
 		if _, tab, ok := strings.Cut(r.TabKey, codeChatSideMarker); ok && v.ProjectID != claudeSessionsFromClaudeCode {
 			v.Tab = tab
