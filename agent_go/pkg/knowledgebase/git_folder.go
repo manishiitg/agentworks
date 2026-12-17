@@ -145,8 +145,19 @@ func (s *Service) CanWriteSomewhere(p Principal) bool {
 	if p.IsAdmin {
 		return true
 	}
-	var one int
-	return s.db.QueryRow(`SELECT 1 FROM grants WHERE identity_id=? AND role>=? LIMIT 1`, p.IdentityID, roleEditor).Scan(&one) == nil
+	if s.effective(p, "") >= roleEditor {
+		return true
+	}
+	folders, err := s.registries()
+	if err != nil {
+		return false
+	}
+	for _, folder := range folders {
+		if s.effective(p, folder.Path) >= roleEditor {
+			return true
+		}
+	}
+	return false
 }
 
 // PromptFolderSummary returns a compact, deterministic, cache-safe list of
