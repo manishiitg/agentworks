@@ -10,6 +10,7 @@ import { getRawActiveWorkspaceId, useWorkspaceConnectionStore } from '../../stor
 import { useAuthStore } from '../../stores/useAuthStore'
 import { connectedWorkHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
+import { JoiningTeamProject } from '../../products/work/teamWelcomeScope'
 import { JoinWelcome, type JoinWelcomeInfo } from './JoinWelcome'
 
 /** The server's words for one-tap Join (crew_team_invite_notice.go, owner 12 Dec, #7510). */
@@ -64,7 +65,7 @@ function ScopedTeamInvites({children}:{children:ReactNode}) {
   if(scope)useProjectMenuHistoryStore.getState().setPinned(scope,key,true)
   // The welcome reads the joined project's Team; this window's own server needs no connection.
   const welcomeConnection=targetConnection==='local'||targetConnection===workspace?undefined:targetConnection
-  markAnswered(invite);setJoined({key,project,connection:welcomeConnection,inviter:invite.owner_name,team:invite.name,folder,existing:choice&&'local_project' in choice?existing:undefined})
+  markAnswered(invite);setJoined({key,project,connection:welcomeConnection,team:invite.name,folder,existing:choice&&'local_project' in choice?existing:undefined})
   window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
   open(project,targetConnection)
  }
@@ -77,7 +78,7 @@ function ScopedTeamInvites({children}:{children:ReactNode}) {
  }
  const notNow=(invite:TeamInvite)=>{report('not_now',invite);setLater(current=>({...current,[inviteKey(invite)]:true}))}
  const waiting=invites.filter(invite=>!answered[inviteKey(invite)]&&!later[inviteKey(invite)])
- return <TeamInvitesContext.Provider value={{waiting,busy,error,joined,join:(invite,choice,existing)=>run([invite],choice,existing),projects,joinAll:()=>run(waiting.filter(invite=>!macInvite(invite))),notNow,dismissJoined:()=>setJoined(undefined)}}>{children}</TeamInvitesContext.Provider>
+ return <TeamInvitesContext.Provider value={{waiting,busy,error,joined,join:(invite,choice,existing)=>run([invite],choice,existing),projects,joinAll:()=>run(waiting.filter(invite=>!macInvite(invite))),notNow,dismissJoined:()=>setJoined(undefined)}}><JoiningTeamProject.Provider value={joined?.project}>{children}</JoiningTeamProject.Provider></TeamInvitesContext.Provider>
 }
 
 /** A bar across the top of every page, under the app header (owner, 12 Dec): seen with the left menu closed and on a
@@ -120,7 +121,7 @@ export function TeamInviteRow({invite}:{invite:TeamInvite}){
    {mac&&<button type="button" disabled={state.busy} onClick={()=>setPicking(true)} className="text-xs text-primary disabled:opacity-50">{copy?.existing}</button>}
   </>}
   {picking&&<ProjectPicker invite={invite}/>}
-  {!picking&&invite.onboarding&&<InvitePlan plan={invite.onboarding} mac={mac}/>}
+  {!picking&&invite.onboarding&&<InvitePlan mac={mac}/>}
  </div>
 }
 
@@ -151,12 +152,10 @@ function ProjectPicker({invite}:{invite:TeamInvite}){
  </div>
 }
 
-/** The Team's onboarding plan before joining (#8644): the first task and who you'll meet, names and purposes only. */
-function InvitePlan({plan,mac}:{plan:NonNullable<TeamInvite['onboarding']>;mac:boolean}){
+/** Show the destination, not a task or agent directory, before joining. */
+function InvitePlan({mac}:{mac:boolean}){
  // One place, no picker (owner, 16 Dec): the Mac app makes the person's own copy on this Mac, the website works online.
  return <div className="basis-full text-xs text-muted-foreground">
   <p><span className="font-medium text-foreground">Your own copy:</span> {mac?'a folder on this Mac, separate from the owner\'s files':'online, nothing on your Mac'}</p>
-  {plan.first_task&&<p className="[overflow-wrap:anywhere]"><span className="font-medium text-foreground">First task:</span> {plan.first_task}</p>}
-  {plan.agents.length>0&&<p className="[overflow-wrap:anywhere]"><span className="font-medium text-foreground">You'll meet:</span> {plan.agents.map(agent=>`${agent.name} (${agent.owner_name.split('@')[0]})`).join(', ')}</p>}
  </div>
 }
