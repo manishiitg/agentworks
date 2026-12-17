@@ -740,8 +740,32 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Get input text from tab config via a narrow primitive selector (source of truth for persistence)
   const storedInputText = useChatStore(state => activeTabId ? (state.chatTabs[activeTabId]?.config?.inputText || '') : '')
 
-  // Local state for immediate UI updates (prevents Zustand updates on every keystroke)
-  const [localInputText, setLocalInputText] = useState(storedInputText)
+  // Local state for immediate UI updates (prevents Zustand updates on every keystroke).
+  // Keyed by a monotonic tab-visit sequence so switching tabs derives the next tab's stored draft
+  // synchronously on the first render without a useLayoutEffect setState nested-update (#8300).
+  const lastRenderedTabIdRef = useRef(activeTabId)
+  const tabVisitSeqRef = useRef(0)
+  if (lastRenderedTabIdRef.current !== activeTabId) {
+    lastRenderedTabIdRef.current = activeTabId
+    tabVisitSeqRef.current += 1
+  }
+  const tabVisitSeq = tabVisitSeqRef.current
+  const storedInputTextRef = useRef(storedInputText)
+  storedInputTextRef.current = storedInputText
+  const [localDraft, setLocalDraft] = useState<{ seq: number; text: string }>(() => ({
+    seq: tabVisitSeq,
+    text: storedInputText,
+  }))
+  const localInputText = localDraft.seq === tabVisitSeq ? localDraft.text : storedInputText
+  const setLocalInputText = useCallback((next: string | ((prev: string) => string)) => {
+    const seq = tabVisitSeqRef.current
+    setLocalDraft(prev => {
+      const base = prev.seq === seq ? prev.text : storedInputTextRef.current
+      const resolved = typeof next === 'function' ? next(base) : next
+      if (prev.seq === seq && prev.text === resolved) return prev
+      return { seq, text: resolved }
+    })
+  }, [])
 
   // Voice dictation (MicButton) delivers the whole utterance ONCE, on stop —
   // the composer appends it to whatever was typed. AgentWorks leaves sending
@@ -790,18 +814,23 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
   // Debounce ref for syncing to store (300 ms idle, flushed immediately on blur/tab-switch/submit/unmount)
   const syncToStoreTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingDebouncedDraftRef = useRef<{ tabId: string; text: string } | null>(null)
+  const previousCommittedDraftRef = useRef(storedInputText)
   const flushPendingDraftToStore = useCallback(() => {
     if (!syncToStoreTimeoutRef.current) return
     clearTimeout(syncToStoreTimeoutRef.current)
     syncToStoreTimeoutRef.current = null
-    const ownerTabId = inputOwnerTabIdRef.current
+    const pending = pendingDebouncedDraftRef.current
+    pendingDebouncedDraftRef.current = null
+    const ownerTabId = pending?.tabId ?? inputOwnerTabIdRef.current
     if (ownerTabId) {
-      useChatStore.getState().setTabConfig(ownerTabId, { inputText: latestInputTextRef.current })
+      useChatStore.getState().setTabConfig(ownerTabId, { inputText: pending ? pending.text : latestInputTextRef.current })
     }
   }, [])
   const writeComposerText = useCallback((text: string, patch: Partial<ChatTabConfig> = {}) => {
     if (syncToStoreTimeoutRef.current) clearTimeout(syncToStoreTimeoutRef.current)
     syncToStoreTimeoutRef.current = null
+    pendingDebouncedDraftRef.current = null
     const previousText = latestInputTextRef.current
     latestInputTextRef.current = text
     setLocalInputText(text)
@@ -892,11 +921,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // previous tab into the next tab.
     if (inputOwnerTabIdRef.current !== activeTabId) {
       const previousTabId = inputOwnerTabIdRef.current
+      const pending = pendingDebouncedDraftRef.current
       if (syncToStoreTimeoutRef.current) {
         clearTimeout(syncToStoreTimeoutRef.current)
         syncToStoreTimeoutRef.current = null
-        if (previousTabId) {
-          useChatStore.getState().setTabConfig(previousTabId, { inputText: latestInputTextRef.current })
+        pendingDebouncedDraftRef.current = null
+        const flushTabId = pending?.tabId ?? previousTabId
+        if (flushTabId) {
+          useChatStore.getState().setTabConfig(flushTabId, { inputText: pending ? pending.text : latestInputTextRef.current })
         }
       }
       inputOwnerTabIdRef.current = activeTabId
@@ -904,11 +936,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       composerIdentityRef.current = captureChatIdentity()
       dictatedDraftRef.current = false
       pendingVoiceDeliveryRef.current = undefined
-      const draftChanged = latestInputTextRef.current !== storedInputText
+      const previousDraft = pending?.text ?? previousCommittedDraftRef.current
+      const draftChanged = previousDraft !== storedInputText
+      previousCommittedDraftRef.current = storedInputText
       latestInputTextRef.current = storedInputText
-      if (draftChanged) {
-        setLocalInputText(storedInputText)
-      }
       tabSwitchCountRef.current += 1
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
       const commitMs = tabSwitchStartedAtRef.current !== null ? Math.max(0, now - tabSwitchStartedAtRef.current) : 0
@@ -918,9 +949,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       )
       return
     }
+    previousCommittedDraftRef.current = localInputText
     // Only sync if store value differs and we're not in the middle of typing
     if (storedInputText !== localInputText && !syncToStoreTimeoutRef.current) {
       latestInputTextRef.current = storedInputText
+      previousCommittedDraftRef.current = storedInputText
       setLocalInputText(storedInputText)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -937,9 +970,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return () => {
       if (syncToStoreTimeoutRef.current) {
         clearTimeout(syncToStoreTimeoutRef.current)
-        const ownerTabId = inputOwnerTabIdRef.current
+        const pending = pendingDebouncedDraftRef.current
+        pendingDebouncedDraftRef.current = null
+        const ownerTabId = pending?.tabId ?? inputOwnerTabIdRef.current
         if (ownerTabId) {
-          useChatStore.getState().setTabConfig(ownerTabId, { inputText: latestInputTextRef.current })
+          useChatStore.getState().setTabConfig(ownerTabId, { inputText: pending ? pending.text : latestInputTextRef.current })
         }
       }
     }
@@ -1590,7 +1625,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const visible = store.activeTabId === activeTabId && composerMountedRef.current
     const draft = visible ? latestInputTextRef.current : tab.config.inputText || ''
     const text = draft.trim() ? `${content}\n\n${draft}` : content
-    if (syncToStoreTimeoutRef.current) clearTimeout(syncToStoreTimeoutRef.current)
+    if (syncToStoreTimeoutRef.current) {
+      clearTimeout(syncToStoreTimeoutRef.current)
+      syncToStoreTimeoutRef.current = null
+      pendingDebouncedDraftRef.current = null
+    }
     const fileContext = [...(tab.config.fileContext || [])]
     for (const path of attachments) {
       if (!fileContext.some(file => file.path === path)) fileContext.push({ path, name: attachmentDisplayName(path), type: 'file' })
@@ -2057,6 +2096,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (syncToStoreTimeoutRef.current) {
       clearTimeout(syncToStoreTimeoutRef.current)
       syncToStoreTimeoutRef.current = null
+      pendingDebouncedDraftRef.current = null
     }
     if (activeTabId) {
       setTabConfig(activeTabId, { inputText: '', pendingCommand: undefined, requestedSkillId: undefined, inlineSkillName: undefined, ...(clearFiles ? { fileContext: [] } : {}) })
@@ -2241,6 +2281,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (syncToStoreTimeoutRef.current) {
       clearTimeout(syncToStoreTimeoutRef.current)
       syncToStoreTimeoutRef.current = null
+      pendingDebouncedDraftRef.current = null
     }
 
     const nextFiles = reconcileFileReferences(previousValue, newValue, chatFileContext)
@@ -2256,10 +2297,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       // so stale submit acknowledgements cannot overwrite typing during this 300ms
       // debounce window (#7574). Avoid cloning chatTabs in Zustand on every keystroke.
       const scheduledTabId = activeTabId
+      pendingDebouncedDraftRef.current = { tabId: scheduledTabId, text: newValue }
       syncToStoreTimeoutRef.current = setTimeout(() => {
         syncToStoreTimeoutRef.current = null
+        const pending = pendingDebouncedDraftRef.current
+        pendingDebouncedDraftRef.current = null
         if (inputOwnerTabIdRef.current !== scheduledTabId) return
-        useChatStore.getState().setTabConfig(scheduledTabId, { inputText: latestInputTextRef.current })
+        useChatStore.getState().setTabConfig(scheduledTabId, { inputText: pending ? pending.text : latestInputTextRef.current })
       }, 300)
     }
 
@@ -3509,9 +3553,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Bot runs still use the separate footer in ChatArea.
   const hasRunFooter = !!activeTab?.metadata?.isBotRun && !activeTab?.metadata?.isScheduledRun
   const showStopButton = !!tabSessionId && isTurnShownInFlight && !hasRunFooter
-  const stopButton = activeTabId ? <SessionStopButton key={activeTabId} tabId={activeTabId} /> : null
+  const stopButton = activeTabId ? <SessionStopButton tabId={activeTabId} /> : null
   const backgroundWorkPill = activeTabId && tabSessionId && !hasRunFooter
-    ? <BackgroundWorkPill key={`bg-${activeTabId}`} tabId={activeTabId} />
+    ? <BackgroundWorkPill tabId={activeTabId} />
     : null
   // Compact composer controls stay inside the input card.
 
@@ -3838,7 +3882,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               <CompanyAppsChatNotice workspacePath={agentProfileWorkspace}>
               <LongFileChatNotice workspacePath={agentProfileWorkspace} chatId={activeTabId || undefined} busy={isTurnInFlight} onSendPrompt={msg => routeSubmit(msg, 'queue')}>
               <NewCompanySkillBanner
-                key={[captureChatIdentity(), activeTabId, agentProfileWorkspace].join(':')}
+                key={[captureChatIdentity(), agentProfileWorkspace].join(':')}
                 project={agentProfileProjectId}
                 draftRequest={(id, digest, update) => {
                   if (!activeTabId || !agentProfileProjectId || activeTabId !== useChatStore.getState().activeTabId ||
@@ -4391,7 +4435,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     // While work runs it goes as its own queued message, so the limit is that message's alone.
                     if (!executeSlashCommandFromQuery(query.trim())) await routeSubmit(query, isTurnInFlight ? 'queue' : undefined, undefined, 'limit')
                   })() }} />}
-                {developerMode && (nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
+                {developerMode && (nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={chatModePlan} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
                   goal={chatModeGoal}
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}

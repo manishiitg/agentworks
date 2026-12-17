@@ -1,5 +1,5 @@
 import { LoadingIndicator } from './ui/LoadingIndicator'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Square } from 'lucide-react'
 import { agentApi } from '../services/api'
 import { useChatStore } from '../stores/useChatStore'
@@ -15,7 +15,7 @@ interface SessionStopButtonProps {
 
 // Shared by the composer and scheduled-run footer. The composer's Stop interrupts the current turn (like Escape);
 // the footer's Stop ends the whole scheduled/triggered run and its background work.
-export function SessionStopButton({ tabId, footer = false }: SessionStopButtonProps) {
+export const SessionStopButton = memo(function SessionStopButton({ tabId, footer = false }: SessionStopButtonProps) {
   const tab = useChatStore(state => state.chatTabs[tabId])
   const [stopping, setStopping] = useState(false)
   const inFlight = useRef(false)
@@ -27,6 +27,12 @@ export function SessionStopButton({ tabId, footer = false }: SessionStopButtonPr
   // Force stop (#3188): when the agent is still working 10 s after Stop, offer to close its program for this chat.
   const [stopSentAt, setStopSentAt] = useState(0)
   const [offerForce, setOfferForce] = useState(false)
+  useEffect(() => {
+    inFlight.current = false
+    setStopping(false)
+    setStopSentAt(0)
+    setOfferForce(false)
+  }, [tabId, footer])
   useEffect(() => {
     if (!turnActive) { setStopSentAt(0); setOfferForce(false); return }
     if (!stopSentAt || footer) return
@@ -112,4 +118,4 @@ export function SessionStopButton({ tabId, footer = false }: SessionStopButtonPr
   return footer
     ? <div className="flex shrink-0 justify-end border-t border-border px-4 py-3">{button}</div>
     : button
-}
+})

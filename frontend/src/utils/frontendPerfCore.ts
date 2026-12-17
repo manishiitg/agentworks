@@ -80,6 +80,7 @@ export interface TabSwitchProfileRecord {
   activate_ms: number
   notify_ms: number
   handler_ms: number
+  post_flush_ms?: number
   click_to_raf_ms: number
   target_events: number
 }
@@ -361,6 +362,7 @@ export class FrontendPerfCollector {
     activateMs: number
     notifyMs: number
     handlerMs: number
+    postFlushMs?: number
     clickToRafMs: number
     targetEvents: number
   }): void {
@@ -374,6 +376,7 @@ export class FrontendPerfCollector {
       activate_ms: round1(Math.max(0, entry.activateMs)),
       notify_ms: round1(Math.max(0, entry.notifyMs)),
       handler_ms: round1(Math.max(0, entry.handlerMs)),
+      ...(entry.postFlushMs !== undefined ? { post_flush_ms: round1(Math.max(0, entry.postFlushMs)) } : {}),
       click_to_raf_ms: round1(Math.max(0, entry.clickToRafMs)),
       target_events: Math.max(0, Math.round(entry.targetEvents)),
     })

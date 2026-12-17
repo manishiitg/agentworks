@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { AlertTriangle, ArrowLeftRight, Check, X } from 'lucide-react'
 import { teamAgentForTab, useTeamTab, type TeamOverlap } from './teamApi'
 import { OverlapCoordinateForm } from './OverlapCoordinateForm'
@@ -35,7 +35,7 @@ function fileBasename(p: string): string {
  * inside the user's own colliding chat tab (#5714). Reads directly from the
  * existing cached useTeamTab projection (zero extra polling).
  */
-export function OwnChatOverlapBanner({
+export const OwnChatOverlapBanner = memo(function OwnChatOverlapBanner({
   projectId,
   chatKey,
   isDefault,
@@ -48,11 +48,23 @@ export function OwnChatOverlapBanner({
   const agent = teamAgentForTab(team, chatKey, Boolean(isDefault), true)
   // Banner is strictly for teammate collisions (#5729); own parallel tabs stay in the quiet header chip.
   const closedKey = `overlap-closed:${projectId}:${chatKey || ''}`
-  const [closed, setClosed] = useState(() => readClosed(closedKey))
-  const overlaps = (agent?.overlaps || []).filter(o => !o.peer_mine && !closed.includes(overlapPeer(o)))
+  const rawOverlaps = agent?.overlaps || []
+  const [closedState, setClosedState] = useState<{ key: string; peers: string[] }>(() => ({
+    key: closedKey,
+    peers: rawOverlaps.length > 0 ? readClosed(closedKey) : [],
+  }))
+  const closed = closedState.key === closedKey
+    ? closedState.peers
+    : (rawOverlaps.length > 0 ? readClosed(closedKey) : [])
+  const setClosed = (peers: string[]) => setClosedState({ key: closedKey, peers })
+  const overlaps = rawOverlaps.filter(o => !o.peer_mine && !closed.includes(overlapPeer(o)))
 
   const [coordOpen, setCoordOpen] = useState(false)
   const [sentPeer, setSentPeer] = useState('')
+  useEffect(() => {
+    setCoordOpen(false)
+    setSentPeer('')
+  }, [closedKey])
   const viewer = useAuthStore(state => state.user?.id)
 
   if (overlaps.length === 0) return null
@@ -150,4 +162,4 @@ export function OwnChatOverlapBanner({
       )}
     </div>
   )
-}
+})

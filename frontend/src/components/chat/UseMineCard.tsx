@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { memo, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { UseMineButton, fetchAiPlaces } from '../providers/UseMineButton'
 import { agentApi } from '../../services/api'
@@ -18,7 +18,7 @@ const card = 'mb-2 flex w-full flex-wrap items-center gap-x-3 gap-y-2 px-3 text-
  * "move personal accounts there easily"). The server decides the state and how the account gets there. While the
  * company's account is in use it is offered only in an empty chat, so a working chat is never interrupted.
  */
-export function UseMineCard({ tab, empty }: { tab: ChatTab; empty: boolean }) {
+export const UseMineCard = memo(function UseMineCard({ tab, empty }: { tab: ChatTab; empty: boolean }) {
   const meta = tab.metadata
   const queryClient = useQueryClient()
   const { projectId, sourceConnection } = useChatMachinePlace(meta)
@@ -81,4 +81,4 @@ export function UseMineCard({ tab, empty }: { tab: ChatTab; empty: boolean }) {
       <UseMineButton place={place} provider={tool.provider} label={expired ? 'Sign in again' : `Use my ${tool.label} here`} onDone={id => void done(id)} />
     </div>
   </div>
-}
+})
