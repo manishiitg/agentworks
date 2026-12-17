@@ -1,3 +1,2 @@
-// The pre-commit hook increments this product patch version automatically.
-// Shown in the product switcher dropdown.
-export const APP_VERSION = '0.50.6808'
+// Auto-updated by pre-commit hook on every commit
+export const APP_VERSION = '0.50.6809'
