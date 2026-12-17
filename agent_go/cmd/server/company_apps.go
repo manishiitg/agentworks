@@ -53,7 +53,15 @@ type companyApp struct {
 	AllowedUsers []string `json:"allowed_users,omitempty"`
 	// LinkedKey is an optional Organization Vault key name (e.g. SENTRY_AUTH_TOKEN) automatically linked
 	// when a teammate installs/connects this MCP in a project (#8818).
-	LinkedKey string `json:"linked_key,omitempty"`
+	LinkedKey   string            `json:"linked_key,omitempty"`
+	Custom      bool              `json:"custom,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Protocol    string            `json:"protocol,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	Description string            `json:"description,omitempty"`
 }
 
 func companyAppAllowedForPerson(app companyApp, person string) bool {
@@ -249,6 +257,12 @@ type adminCompanyApp struct {
 	AllowedUsers    []apicontract.CompanyKeyTarget `json:"allowed_users,omitempty"`
 	AudienceLabel   string                         `json:"audience_label,omitempty"`
 	LinkedKey       string                         `json:"linked_key,omitempty"`
+	Custom          bool                           `json:"custom,omitempty"`
+	URL             string                         `json:"url,omitempty"`
+	Protocol        string                         `json:"protocol,omitempty"`
+	Command         string                         `json:"command,omitempty"`
+	Args            []string                       `json:"args,omitempty"`
+	Description     string                         `json:"description,omitempty"`
 }
 
 // adminCatalogApp is one app the admin can add.
@@ -312,8 +326,11 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 			SignsIn: app.SignsIn, VaultKind: app.VaultKind, VaultItem: app.VaultItem, VaultLabel: app.VaultLabel,
 			Access: mapped.Access, AllowedTeams: mapped.AllowedTeams, AllowedUsers: mapped.AllowedUsers,
 			AudienceLabel: mapped.AudienceLabel, LinkedKey: app.LinkedKey,
+			Custom: app.Custom, URL: app.URL, Protocol: app.Protocol, Command: app.Command, Args: app.Args, Description: app.Description,
 		}
-		if app.companyAccount() {
+		if app.Custom {
+			row.Ready = strings.TrimSpace(app.URL) != "" || strings.TrimSpace(app.Command) != ""
+		} else if app.companyAccount() {
 			row.InCatalog, row.Ready = true, app.VaultItem != "" // no personal sign-in: the Vault item is the setup
 		} else if ok {
 			row.NeedsCompanyApp, row.AppKey, row.Ready = info.NeedsCompanyApp, info.AppKey, info.ready()
@@ -344,25 +361,66 @@ func (api *StreamingAPI) companyAppConnectable(name string) bool {
 	return ok
 }
 
-// addCompanyApp puts a catalog app on the company's list. It returns the canonical name.
+// addCompanyApp puts a catalog or custom MCP on the organization's list. It returns the canonical name.
 func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via string, who companyAppSignIn) (string, error) {
 	refuse := func(reason, message string) (string, error) {
 		log.Printf("[COMPANY_APPS] event=refused action=add name=%q actor=%s via=%s reason=%s", name, actor, via, reason)
 		return "", errors.New(message)
 	}
-	catalog, err := api.loadCompanyAppCatalog()
-	if err != nil {
-		return refuse("catalog_unreadable", "the app catalog could not be read")
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return refuse("empty_name", "name the MCP to add")
 	}
-	info, ok := catalog.info(strings.TrimSpace(name))
-	if !ok || catalog.config.MCPServers[info.Canonical].URL == "" {
-		return refuse("not_in_catalog", "that app is not in this server's catalog")
+	hasCustomSpec := strings.TrimSpace(who.URL) != "" || strings.TrimSpace(who.Command) != ""
+	catalog, catalogErr := api.loadCompanyAppCatalog()
+	var info companyAppCatalogInfo
+	var inCatalog bool
+	if catalogErr == nil {
+		info, inCatalog = catalog.info(trimmedName)
 	}
-	if info.signInListed() {
+	if inCatalog && info.signInListed() {
 		return refuse("sign_in_app", "Google, Slack and GitHub are already company apps; set up their sign-in apps instead")
 	}
-	entry := companyApp{Name: info.Canonical, AddedBy: actor, AddedAt: time.Now().UTC().Format(time.RFC3339)}
-	if who.SignsIn == companySignsInCompany {
+	existingApps, _ := readCompanyApps()
+	var existingCustom *companyApp
+	for i := range existingApps {
+		if strings.EqualFold(existingApps[i].Name, trimmedName) && existingApps[i].Custom {
+			existingCustom = &existingApps[i]
+			break
+		}
+	}
+	isCustom := hasCustomSpec || (!inCatalog && existingCustom != nil)
+	canonical := trimmedName
+	if !isCustom {
+		if catalogErr != nil {
+			return refuse("catalog_unreadable", "the app catalog could not be read")
+		}
+		if !inCatalog || catalog.config.MCPServers[info.Canonical].URL == "" {
+			return refuse("not_in_catalog", "that app is not in this server's catalog; pass url or command to add a custom MCP")
+		}
+		canonical = info.Canonical
+	} else {
+		lowerName := strings.ToLower(trimmedName)
+		if lowerName == "google" || lowerName == "slack" || lowerName == "github" || lowerName == "brain" {
+			return refuse("sign_in_app", "Google, Slack, GitHub and Brain are built-in organization apps")
+		}
+		if rawURL := strings.TrimSpace(who.URL); rawURL != "" {
+			parsed, err := url.Parse(rawURL)
+			if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+				return refuse("bad_url", "custom MCP url must be a valid http:// or https:// address")
+			}
+		}
+	}
+	entry := companyApp{Name: canonical, AddedBy: actor, AddedAt: time.Now().UTC().Format(time.RFC3339), Custom: isCustom}
+	if isCustom {
+		entry.URL = strings.TrimSpace(who.URL)
+		entry.Protocol = strings.TrimSpace(who.Protocol)
+		entry.Command = strings.TrimSpace(who.Command)
+		entry.Args = who.Args
+		entry.Headers = who.Headers
+		entry.Env = who.Env
+		entry.Description = strings.TrimSpace(who.Description)
+	} else if who.SignsIn == companySignsInCompany {
 		// One company account: the Vault item must be one the company Vault holds (a connection or a key).
 		item, err := companyVaultItem(ctx, actor, who.VaultKind, who.VaultItem)
 		if err != nil {
@@ -371,7 +429,7 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 		entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel = companySignsInCompany, item.Kind, item.ID, item.Label
 	} else if who.SignsIn != "" && who.SignsIn != companySignsInEach {
 		return refuse("bad_signs_in", `who signs in must be "each" or "company"`)
-	} else if !api.companyAppConnectable(info.Canonical) {
+	} else if !api.companyAppConnectable(canonical) {
 		return refuse("not_connectable", "people can't connect that app on this server; check its catalog entry")
 	}
 	hasAccessUpdate := strings.TrimSpace(who.Access) != "" || who.AllowedTeams != nil || who.AllowedUsers != nil
@@ -408,13 +466,13 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 		return refuse("read_failed", err.Error())
 	}
 	for i, app := range apps {
-		if strings.EqualFold(app.Name, info.Canonical) {
-			if who.SignsIn == "" && !hasAccessUpdate && !hasLinkedKeyUpdate {
-				log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s already=true", info.Canonical, actor, via)
-				return info.Canonical, nil // no choice given: keep who signs in as it is
+		if strings.EqualFold(app.Name, canonical) {
+			if who.SignsIn == "" && !hasAccessUpdate && !hasLinkedKeyUpdate && !hasCustomSpec && strings.TrimSpace(who.Description) == "" {
+				log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s already=true", canonical, actor, via)
+				return canonical, nil // no choice given: keep as is
 			}
-			// Already listed: update only the supplied fields (sign-in mode, audience, linked Vault key).
-			if who.SignsIn != "" {
+			// Already listed: update only the supplied fields (sign-in mode, audience, linked Vault key, custom spec).
+			if who.SignsIn != "" && !isCustom {
 				apps[i].SignsIn, apps[i].VaultKind, apps[i].VaultItem, apps[i].VaultLabel = entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel
 			}
 			if hasAccessUpdate {
@@ -423,20 +481,45 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 			if hasLinkedKeyUpdate {
 				apps[i].LinkedKey = entry.LinkedKey
 			}
+			if isCustom {
+				apps[i].Custom = true
+				if entry.URL != "" {
+					apps[i].URL = entry.URL
+				}
+				if entry.Protocol != "" {
+					apps[i].Protocol = entry.Protocol
+				}
+				if entry.Command != "" {
+					apps[i].Command = entry.Command
+				}
+				if who.Args != nil {
+					apps[i].Args = entry.Args
+				}
+				if who.Headers != nil {
+					apps[i].Headers = entry.Headers
+				}
+				if who.Env != nil {
+					apps[i].Env = entry.Env
+				}
+				if entry.Description != "" {
+					apps[i].Description = entry.Description
+				}
+			}
 			if err := writeCompanyApps(apps); err != nil {
 				return refuse("write_failed", "could not save the company's apps")
 			}
-			log.Printf("[COMPANY_APPS] event=changed name=%s actor=%s via=%s signs_in=%s access=%s teams=%d users=%d linked_key=%q vault_kind=%s vault_item=%s",
-				info.Canonical, actor, via, apps[i].signsInLabel(), apps[i].Access, len(apps[i].AllowedTeams), len(apps[i].AllowedUsers), apps[i].LinkedKey, apps[i].VaultKind, apps[i].VaultItem)
-			return info.Canonical, nil
+			log.Printf("[COMPANY_APPS] event=changed name=%s actor=%s via=%s custom=%t signs_in=%s access=%s teams=%d users=%d linked_key=%q",
+				canonical, actor, via, apps[i].Custom, apps[i].signsInLabel(), apps[i].Access, len(apps[i].AllowedTeams), len(apps[i].AllowedUsers), apps[i].LinkedKey)
+			return canonical, nil
 		}
 	}
 	apps = append(apps, entry)
 	if err := writeCompanyApps(apps); err != nil {
 		return refuse("write_failed", "could not save the company's apps")
 	}
-	log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s signs_in=%s vault_kind=%s vault_item=%s needs_company_app=%t ready=%t count=%d", info.Canonical, actor, via, entry.signsInLabel(), entry.VaultKind, entry.VaultItem, info.NeedsCompanyApp, info.ready(), len(apps))
-	return info.Canonical, nil
+	log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s custom=%t signs_in=%s access=%s linked_key=%q count=%d",
+		canonical, actor, via, entry.Custom, entry.signsInLabel(), entry.Access, entry.LinkedKey, len(apps))
+	return canonical, nil
 }
 
 // removeCompanyApp takes an app off the list. Accounts people already connected stay.

@@ -317,6 +317,115 @@ func resolveCompanySkillAllowedTeams(raw []string) []string {
 	return companyskills.NormalizeAllowedUsers(resolved)
 }
 
+// enrichCompanySkillAudienceNames fills AllowedTeamNames and AllowedUserNames on each summary
+// so UIs show actual Team names and People names instead of raw IDs or generic counts.
+func enrichCompanySkillAudienceNames(items []companyskills.SkillSummary) {
+	if len(items) == 0 {
+		return
+	}
+	needTeams, needUsers := false, false
+	for _, item := range items {
+		if len(item.AllowedTeams) > 0 {
+			needTeams = true
+		}
+		if len(item.AllowedUsers) > 0 {
+			needUsers = true
+		}
+	}
+	teamNames := map[string]string{}
+	if needTeams {
+		if root, err := crewroot.StateRoot(); err == nil && root != "" {
+			if entries, err := os.ReadDir(filepath.Join(root, "team-folders")); err == nil {
+				for _, entry := range entries {
+					if !entry.IsDir() {
+						continue
+					}
+					t, err := readCrewTeamRecord(entry.Name())
+					if err != nil {
+						continue
+					}
+					if name := strings.TrimSpace(t.Name); name != "" {
+						teamNames[t.ProjectID] = name
+						teamNames[strings.ToLower(t.ProjectID)] = name
+						teamNames[strings.ToLower(name)] = name
+					}
+				}
+			}
+		}
+		if companyTeams, err := readCompanyTeams(); err == nil {
+			for _, t := range companyTeams {
+				if name := strings.TrimSpace(t.Name); name != "" {
+					teamNames[t.ID] = name
+					teamNames[strings.ToLower(t.ID)] = name
+					teamNames[strings.ToLower(name)] = name
+				}
+			}
+		}
+	}
+	userNames := map[string]string{}
+	if needUsers {
+		if dir, err := loadUserDirectory(); err == nil && dir != nil {
+			for _, u := range dir.Users {
+				display := strings.TrimSpace(u.Username)
+				if display == "" {
+					display = strings.TrimSpace(u.Email)
+				}
+				if display == "" {
+					display = strings.TrimSpace(u.ID)
+				}
+				if display == "" {
+					continue
+				}
+				userNames[u.ID] = display
+				if e := strings.ToLower(strings.TrimSpace(u.Email)); e != "" {
+					userNames[e] = display
+				}
+				if n := strings.ToLower(strings.TrimSpace(u.Username)); n != "" {
+					userNames[n] = display
+				}
+			}
+		}
+	}
+	for i := range items {
+		if len(items[i].AllowedTeams) > 0 {
+			seen := map[string]bool{}
+			names := make([]string, 0, len(items[i].AllowedTeams))
+			for _, raw := range items[i].AllowedTeams {
+				label := teamNames[raw]
+				if label == "" {
+					label = teamNames[strings.ToLower(strings.TrimSpace(raw))]
+				}
+				if label == "" {
+					label = strings.TrimSpace(raw)
+				}
+				if label != "" && !seen[strings.ToLower(label)] {
+					seen[strings.ToLower(label)] = true
+					names = append(names, label)
+				}
+			}
+			items[i].AllowedTeamNames = names
+		}
+		if len(items[i].AllowedUsers) > 0 {
+			seen := map[string]bool{}
+			names := make([]string, 0, len(items[i].AllowedUsers))
+			for _, raw := range items[i].AllowedUsers {
+				label := userNames[raw]
+				if label == "" {
+					label = userNames[strings.ToLower(strings.TrimSpace(raw))]
+				}
+				if label == "" {
+					label = strings.TrimSpace(raw)
+				}
+				if label != "" && !seen[strings.ToLower(label)] {
+					seen[strings.ToLower(label)] = true
+					names = append(names, label)
+				}
+			}
+			items[i].AllowedUserNames = names
+		}
+	}
+}
+
 // syncWorkspaceCompanySkillsIfNeeded is the zero-I/O fast path called at chat turn start.
 // Normal turns do one atomic integer comparison and return immediately. When the global
 // store generation (or linked company server catalog generation in local mode) advances,
@@ -735,7 +844,7 @@ func shortSkillVersion(v string) string {
 
 // externalCompanySkillsDefinition registers the standalone company_skills tool in the external MCP catalog.
 func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(externalCompanySkillsTool, "Company skills & live Shared guidance (separate from Brain knowledge). action=guides lists live Org/Team skills and plugin guides you can read right away with zero install (even before joining a project); action=read_guide reads one live guide's SKILL.md or supporting file by guide_id (and optional guide_file); action=list finds accessible company skills; action=get returns one skill's files; action=list_targets returns active company people and accessible Teams for scoping access; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) — new skills require explicit access (\"company\" or \"users\" with allowed_users/allowed_teams), updates keep existing access when omitted (text-only skills: any signed-in user; updates require original author or admin; skills with scripts: administrators only); action=set_access changes who can see and install a skill; action=delete removes a company skill.", true, false, map[string]any{
+	add(externalCompanySkillsTool, "Organization Plugins & live Shared guidance (separate from Brain knowledge). action=guides lists live Org/Team plugin guides you can read right away with zero install; action=read_guide reads one live guide's SKILL.md or supporting file by guide_id (and optional guide_file); action=list finds accessible Organization Plugins (with resolved allowed_team_names and allowed_user_names); action=get returns one plugin's files; action=list_targets returns active company people and accessible Teams for scoping access; action=publish (administrators only) publishes or updates a plugin package — new plugins require explicit access (\"company\" or \"users\" with allowed_users/allowed_teams); action=set_access (administrators only) changes who can see and install a plugin; action=delete (administrators only) removes an Organization Plugin.", true, false, map[string]any{
 		"action":     map[string]any{"type": "string", "enum": []any{"guides", "read_guide", "list", "get", "list_targets", "publish", "set_access", "delete"}, "description": "Action to perform."},
 		"guide_id":   externalString("Live shared guide ID from action=guides (for example \"my-skill\" or \"my-plugin:review\"); required for read_guide."),
 		"guide_file": externalString("Optional supporting file path inside the guide for read_guide (defaults to SKILL.md)."),
@@ -1079,6 +1188,7 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			writeCompanySkillsError(w, err)
 			return
 		}
+		enrichCompanySkillAudienceNames(items)
 		externalJSON(w, map[string]any{"skills": items})
 	case "get":
 		slug := externalArg(args, "slug")
@@ -1095,6 +1205,11 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		people, teams := listCompanySkillTargets(actor, externalArg(args, "query"))
 		externalJSON(w, map[string]any{"people": people, "teams": teams})
 	case "publish":
+		if !actor.IsAdmin {
+			log.Printf("[COMPANY_SKILLS] event=publish_refused actor=%s via=tool reason=admin_required", actor.UserID)
+			externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can publish or update Organization Plugins.")
+			return
+		}
 		files, err := parseSkillFileInputs(args["files"])
 		if err != nil {
 			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
@@ -1121,6 +1236,11 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		}
 		externalJSON(w, summary)
 	case "set_access":
+		if !actor.IsAdmin {
+			log.Printf("[COMPANY_SKILLS] event=set_access_refused actor=%s via=tool reason=admin_required", actor.UserID)
+			externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can change access for Organization Plugins.")
+			return
+		}
 		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])), resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])))
 		if err != nil {
 			writeCompanySkillsError(w, err)
@@ -1128,6 +1248,11 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		}
 		externalJSON(w, summary)
 	case "delete":
+		if !actor.IsAdmin {
+			log.Printf("[COMPANY_SKILLS] event=delete_refused actor=%s via=tool reason=admin_required", actor.UserID)
+			externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can remove Organization Plugins.")
+			return
+		}
 		if err := store.DeleteFor(actor, externalArg(args, "slug")); err != nil {
 			writeCompanySkillsError(w, err)
 			return
@@ -1230,6 +1355,7 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		writeCompanySkillsError(w, err)
 		return
 	}
+	enrichCompanySkillAudienceNames(items)
 	var withdrawals []pluginWithdrawal
 	if complete && actor.UserID != "" && r.URL.Query().Get("withdrawals") == "1" && r.URL.Query().Get("query") == "" {
 		w.Header().Set("Cache-Control", "no-store")
@@ -1241,7 +1367,7 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		"plugin_catalog_complete":     complete && r.URL.Query().Get("query") == "",
 		"allow_withdrawn_plugin_copy": os.Getenv("AGENTWORKS_ALLOW_WITHDRAWN_PLUGIN_COPY") == "true",
 		"available":                   true,
-		"can_publish":                 true,
+		"can_publish":                 actor.IsAdmin,
 		"can_publish_scripts":         actor.IsAdmin,
 		"current_user_id":             actor.UserID,
 		"is_admin":                    actor.IsAdmin,
@@ -1345,6 +1471,11 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		externalJSON(w, summary)
 		return
 	}
+	if !actor.IsAdmin {
+		log.Printf("[COMPANY_SKILLS] event=publish_refused actor=%s via=http reason=admin_required", actor.UserID)
+		externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can publish or update Organization Plugins.")
+		return
+	}
 	store, err := companySkillsStore()
 	if err != nil {
 		writeCompanySkillsError(w, err)
@@ -1399,6 +1530,11 @@ func (api *StreamingAPI) handleUpdateCompanySkillAccess(w http.ResponseWriter, r
 			return
 		}
 		externalJSON(w, summary)
+		return
+	}
+	if !actor.IsAdmin {
+		log.Printf("[COMPANY_SKILLS] event=set_access_refused actor=%s via=http reason=admin_required", actor.UserID)
+		externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can change access for Organization Plugins.")
 		return
 	}
 	store, err := companySkillsStore()
@@ -1484,6 +1620,11 @@ func (api *StreamingAPI) handleDeleteCompanySkill(w http.ResponseWriter, r *http
 			return
 		}
 		externalJSON(w, map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(slug)})
+		return
+	}
+	if !actor.IsAdmin {
+		log.Printf("[COMPANY_SKILLS] event=delete_refused actor=%s via=http reason=admin_required", actor.UserID)
+		externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can remove Organization Plugins.")
 		return
 	}
 	store, err := companySkillsStore()

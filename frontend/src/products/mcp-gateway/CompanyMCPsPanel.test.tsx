@@ -5,23 +5,12 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   adminList: vi.fn(),
-  add: vi.fn(),
-  remove: vi.fn(),
-  saveApp: vi.fn(),
 }))
 
 vi.mock('../../api/companyApps', () => ({
   companyAppsApi: {
     adminList: mocks.adminList,
-    add: mocks.add,
-    remove: mocks.remove,
-    saveApp: mocks.saveApp,
   },
-}))
-
-vi.mock('../../components/ui/ConfirmationDialog', () => ({
-  default: ({ isOpen, onConfirm, title }: { isOpen: boolean; onConfirm: () => void; title: string }) =>
-    isOpen ? <div role="dialog"><p>{title}</p><button type="button" onClick={onConfirm}>Confirm</button></div> : null,
 }))
 
 import { CompanyMCPsPanel } from './CompanyMCPsPanel'
@@ -29,11 +18,8 @@ import { useCompanyPageStore } from '../work/company/companyPageStore'
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  Object.values(mocks).forEach(fn => fn.mockReset())
-  useCompanyPageStore.setState({ teamFilter: null, vaultBrowseCatalog: false })
-  mocks.add.mockResolvedValue(undefined)
-  mocks.remove.mockResolvedValue(undefined)
-  mocks.saveApp.mockResolvedValue(undefined)
+  mocks.adminList.mockReset()
+  useCompanyPageStore.setState({ teamFilter: null })
 })
 
 async function render(readOnly = false) {
@@ -47,141 +33,68 @@ async function render(readOnly = false) {
 }
 
 const findButton = (el: HTMLElement, text: string) =>
-  Array.from(el.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement
+  Array.from(el.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement | undefined
 
-it('lists offered MCPs with linked keys, adds from inline catalog, and updates audience + linked_key (#8818)', async () => {
-  mocks.adminList
-    .mockResolvedValueOnce({
-      apps: [
-        {
-          name: 'Sentry',
-          needs_company_app: false,
-          ready: true,
-          in_catalog: true,
-          access: 'organization',
-          audience_label: 'Everyone',
-          linked_key: 'SENTRY_AUTH_TOKEN',
-        },
-      ],
-      catalog: [
-        { name: 'Notion', needs_company_app: false },
-        { name: 'Dropbox', needs_company_app: true },
-      ],
-      available_teams: [{ id: 'cteam_eng', name: 'Engineering' }],
-      available_users: [{ id: 'u1', name: 'Alex' }],
-      available_keys: ['SENTRY_AUTH_TOKEN', 'LINEAR_API_KEY'],
-    })
-    .mockResolvedValueOnce({
-      apps: [
-        {
-          name: 'Notion',
-          needs_company_app: false,
-          ready: true,
-          in_catalog: true,
-          access: 'organization',
-          audience_label: 'Everyone',
-        },
-        {
-          name: 'Sentry',
-          needs_company_app: false,
-          ready: true,
-          in_catalog: true,
-          access: 'organization',
-          audience_label: 'Everyone',
-          linked_key: 'SENTRY_AUTH_TOKEN',
-        },
-      ],
-      catalog: [{ name: 'Dropbox', needs_company_app: true }],
-      available_teams: [{ id: 'cteam_eng', name: 'Engineering' }],
-      available_users: [{ id: 'u1', name: 'Alex' }],
-      available_keys: ['SENTRY_AUTH_TOKEN', 'LINEAR_API_KEY'],
-    })
-    .mockResolvedValueOnce({
-      apps: [
-        {
-          name: 'Notion',
-          needs_company_app: false,
-          ready: true,
-          in_catalog: true,
-          access: 'organization',
-          audience_label: 'Everyone',
-        },
-        {
-          name: 'Sentry',
-          needs_company_app: false,
-          ready: true,
-          in_catalog: true,
-          access: 'scoped',
-          allowed_teams: [{ id: 'cteam_eng', name: 'Engineering' }],
-          audience_label: 'Engineering',
-          linked_key: 'LINEAR_API_KEY',
-        },
-      ],
-      catalog: [{ name: 'Dropbox', needs_company_app: true }],
-      available_teams: [{ id: 'cteam_eng', name: 'Engineering' }],
-      available_users: [{ id: 'u1', name: 'Alex' }],
-      available_keys: ['SENTRY_AUTH_TOKEN', 'LINEAR_API_KEY'],
-    })
+it('renders a view-only Organization MCPs list (catalog + custom + linked keys) with Manage via chat for admins (#8818)', async () => {
+  mocks.adminList.mockResolvedValueOnce({
+    apps: [
+      {
+        name: 'Notion',
+        needs_company_app: false,
+        ready: true,
+        in_catalog: true,
+        access: 'organization',
+        audience_label: 'Everyone',
+      },
+      {
+        name: 'Sentry',
+        custom: true,
+        url: 'https://mcp.sentry.dev/mcp',
+        ready: true,
+        in_catalog: false,
+        access: 'scoped',
+        audience_label: 'Engineering, Alex',
+        linked_key: 'SENTRY_AUTH_TOKEN',
+      },
+    ],
+    catalog: [],
+  })
 
-  const { host, unmount } = await render()
+  const { host, unmount } = await render(false)
 
+  expect(host.textContent).toContain('Notion')
+  expect(host.textContent).toContain('Everyone')
   expect(host.textContent).toContain('Sentry')
+  expect(host.textContent).toContain('Custom')
+  expect(host.textContent).toContain('Engineering, Alex')
   expect(host.textContent).toContain('Key: SENTRY_AUTH_TOKEN')
-  // Pure list: no gateway connections, no tools browser, no Shared/Each mode toggle.
+  expect(host.textContent).toContain('https://mcp.sentry.dev/mcp')
+
+  // View-only UI: no Add MCP drawer, Access editor, Remove button, or tool browser
+  expect(host.textContent).not.toContain('Add MCP')
   expect(host.textContent).not.toContain('View tools')
-  expect(host.textContent).not.toContain('Shared account')
-  expect(host.textContent).not.toContain('Finish setup in chat')
+  expect(findButton(host, 'Access')).toBeUndefined()
+  expect(host.querySelector('button[aria-label="Remove Notion"]')).toBeNull()
 
-  // Open inline "+ Add MCP" drawer and add Notion in one click
+  // Admin sees Manage via chat toggle
+  const manageBtn = findButton(host, 'Manage via chat')
+  expect(manageBtn).toBeTruthy()
   await act(async () => {
-    findButton(host, 'Add MCP').click()
+    manageBtn!.click()
   })
-  const addNotion = host.querySelector('[data-testid="org-mcp-catalog-Notion"]') as HTMLButtonElement
-  await act(async () => {
-    addNotion.click()
-  })
-  expect(mocks.add).toHaveBeenCalledWith('Notion', { signs_in: 'each', access: 'organization' })
-  expect(host.textContent).toContain('Notion added')
-
-  // Edit Sentry audience (Engineering team) + linked Vault key (LINEAR_API_KEY)
-  const sentryRow = host.querySelector('[data-testid="org-mcp-Sentry"]') as HTMLElement
-  await act(async () => {
-    findButton(sentryRow, 'Access').click()
-  })
-  await act(async () => {
-    findButton(sentryRow, 'Specific teams & people').click()
-  })
-  await act(async () => {
-    findButton(sentryRow, 'Engineering').click()
-  })
-  const keySelect = sentryRow.querySelector('select[aria-label="Linked Vault key for Sentry"]') as HTMLSelectElement
-  await act(async () => {
-    keySelect.value = 'LINEAR_API_KEY'
-    keySelect.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  await act(async () => {
-    findButton(sentryRow, 'Save access').click()
-  })
-
-  expect(mocks.add).toHaveBeenLastCalledWith('Sentry', {
-    signs_in: 'each',
-    access: 'scoped',
-    allowed_teams: ['cteam_eng'],
-    allowed_users: [],
-    linked_key: 'LINEAR_API_KEY',
-  })
+  expect(host.querySelector('[data-testid="org-mcps-chat-guide"]')?.textContent).toContain('Add Sentry MCP')
 
   await unmount()
 })
 
-it('hides admin actions in readOnly mode', async () => {
+it('hides Manage via chat in readOnly mode for non-admins', async () => {
   mocks.adminList.mockResolvedValueOnce({
     apps: [{ name: 'Notion', needs_company_app: false, ready: true, in_catalog: true, audience_label: 'Everyone' }],
-    catalog: [{ name: 'Linear', needs_company_app: false }],
+    catalog: [],
   })
   const { host, unmount } = await render(true)
   expect(host.textContent).toContain('Notion')
-  expect(host.textContent).not.toContain('Add MCP')
-  expect(findButton(host, 'Access')).toBeUndefined()
+  expect(findButton(host, 'Manage via chat')).toBeUndefined()
+  expect(host.querySelector('[data-testid="org-mcps-chat-guide"]')).toBeNull()
   await unmount()
 })

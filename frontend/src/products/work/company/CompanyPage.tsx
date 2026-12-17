@@ -54,7 +54,7 @@ export default function CompanyPage() {
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
-    ...(hasSkills ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasSkills ? [{ id: 'skills' as const, label: 'Plugins', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasSkills ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },

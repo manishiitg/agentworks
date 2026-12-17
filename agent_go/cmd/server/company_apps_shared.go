@@ -33,15 +33,22 @@ const (
 	companyBrainName      = "Brain"
 )
 
-// companyAppSignIn is who signs in to a company app, its audience scope, and optional linked Vault key (#8818).
+// companyAppSignIn is who signs in to a company app, its audience scope, optional custom MCP config, and linked Vault key (#8818).
 type companyAppSignIn struct {
-	SignsIn      string   `json:"signs_in,omitempty"`
-	VaultKind    string   `json:"vault_kind,omitempty"`
-	VaultItem    string   `json:"vault_item,omitempty"`
-	Access       string   `json:"access,omitempty"`
-	AllowedTeams []string `json:"allowed_teams,omitempty"`
-	AllowedUsers []string `json:"allowed_users,omitempty"`
-	LinkedKey    *string  `json:"linked_key,omitempty"`
+	SignsIn      string            `json:"signs_in,omitempty"`
+	VaultKind    string            `json:"vault_kind,omitempty"`
+	VaultItem    string            `json:"vault_item,omitempty"`
+	Access       string            `json:"access,omitempty"`
+	AllowedTeams []string          `json:"allowed_teams,omitempty"`
+	AllowedUsers []string          `json:"allowed_users,omitempty"`
+	LinkedKey    *string           `json:"linked_key,omitempty"`
+	URL          string            `json:"url,omitempty"`
+	Protocol     string            `json:"protocol,omitempty"`
+	Command      string            `json:"command,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+	Headers      map[string]string `json:"headers,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	Description  string            `json:"description,omitempty"`
 }
 
 func (a companyApp) signsInLabel() string {

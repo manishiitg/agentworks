@@ -25,7 +25,9 @@ export type CompanySkillSummary = {
   updated_by_name?: string
   access?: CompanySkillAccess
   allowed_users?: string[]
+  allowed_user_names?: string[]
   allowed_teams?: string[]
+  allowed_team_names?: string[]
 }
 
 export function formatCompanySkillVersion(skill: Pick<CompanySkillSummary, 'display_version' | 'version'>): string {
