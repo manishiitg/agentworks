@@ -184,36 +184,82 @@ func findVaultSecretByShortName(inv projectVaultInventory, shortName string) (pr
 	return projectVaultItem{}, false
 }
 
-// sanitizeTransferReason returns a concise, actionable failure detail guaranteed not to include
-// any secret value or token passed in secrets.
-func sanitizeTransferReason(raw string, secrets ...string) string {
-	msg := strings.TrimSpace(raw)
-	for _, s := range secrets {
-		if len(s) >= 4 && strings.Contains(msg, s) {
-			msg = strings.ReplaceAll(msg, s, "[redacted]")
-		}
-	}
-	msg = strings.TrimSpace(laptopActionErrorText(msg))
-	if msg == "" {
-		return "check connection in Vault"
-	}
-	return msg
-}
-
-func safeTransferKeyReason(err error, secretValue string) string {
+// boundedTransferKeyReason maps a Vault key transfer error to a bounded, static reason code and
+// actionable message; raw error text is never returned or logged.
+func boundedTransferKeyReason(err error) (string, string) {
 	if err == nil {
-		return ""
+		return "", ""
 	}
 	low := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(low, "already exists") || strings.Contains(low, "conflict"):
-		return "already exists in destination Vault with a different value; check or replace it there"
-	case strings.Contains(low, "forbidden") || strings.Contains(low, "permission") || strings.Contains(low, "owner") || strings.Contains(low, "denied"):
-		return "destination Vault permission denied; check your project role"
-	case strings.Contains(low, "unreachable") || strings.Contains(low, "timeout") || strings.Contains(low, "unavailable"):
-		return "destination Vault could not be reached"
+	case strings.Contains(low, "already exists") || strings.Contains(low, "conflict") || strings.Contains(low, "different value"):
+		return "key_conflict", "already exists in destination Vault with a different value; check or replace it there"
+	case strings.Contains(low, "forbidden") || strings.Contains(low, "permission") || strings.Contains(low, "owner") || strings.Contains(low, "denied") || strings.Contains(low, "sign in") || strings.Contains(low, "401") || strings.Contains(low, "403"):
+		return "permission_denied", "destination Vault permission denied; check your sign-in and project role"
+	case strings.Contains(low, "unreachable") || strings.Contains(low, "timeout") || strings.Contains(low, "unavailable") || strings.Contains(low, "can't be reached") || strings.Contains(low, "502") || strings.Contains(low, "503") || strings.Contains(low, "504"):
+		return "vault_unreachable", "destination Vault could not be reached"
+	case strings.Contains(low, "not found") || strings.Contains(low, "missing"):
+		return "key_missing", "key was not found in your Vault"
+	case strings.Contains(low, "select") || strings.Contains(low, "attach"):
+		return "select_failed", "could not attach the key to the destination project"
+	case strings.Contains(low, "verify") || strings.Contains(low, "confirm"):
+		return "unverified", "could not verify the key in the destination Vault"
 	default:
-		return sanitizeTransferReason(err.Error(), secretValue)
+		return "vault_save_failed", "could not save key in destination Vault; check in Vault"
+	}
+}
+
+// boundedTransferAppReason maps a Vault/MCP app transfer failure to a bounded, static reason code
+// and actionable message; raw provider or Vault error strings are never returned or logged.
+func boundedTransferAppReason(status int, rawErr string) (string, string) {
+	low := strings.ToLower(strings.TrimSpace(rawErr))
+	switch {
+	case strings.Contains(low, "same company vault") || strings.Contains(low, "home vault") || strings.Contains(low, "different server"):
+		return "home_vault_mismatch", "sign in to the same company Vault server and account on the dev box"
+	case strings.Contains(low, "disconnected") || strings.Contains(low, "revoked"):
+		return "connector_disconnected", "disconnected or revoked in your Vault; reconnect in Vault"
+	case strings.Contains(low, "custom sign-in") || strings.Contains(low, "custom oauth"):
+		return "custom_sign_in", "custom sign-in app must be connected in the destination Vault"
+	case status == http.StatusUnauthorized || status == http.StatusForbidden || strings.Contains(low, "forbidden") || strings.Contains(low, "permission") || strings.Contains(low, "owner") || strings.Contains(low, "denied"):
+		return "permission_denied", "destination Vault permission denied; check your sign-in and project role"
+	case status == http.StatusNotFound:
+		return "unsupported_destination", "destination does not support moving this app; connect it in Vault"
+	case status == http.StatusConflict || strings.Contains(low, "already exists") || strings.Contains(low, "conflict"):
+		return "already_exists", "already exists in destination Vault; check or sign in there"
+	case status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout || strings.Contains(low, "unreachable") || strings.Contains(low, "timeout") || strings.Contains(low, "unavailable") || strings.Contains(low, "can't be reached"):
+		return "destination_unreachable", "destination Vault could not be reached"
+	case strings.Contains(low, "select") || strings.Contains(low, "attach"):
+		return "select_failed", "could not select this app for the destination project"
+	case strings.Contains(low, "verify") || strings.Contains(low, "confirm"):
+		return "unverified", "could not verify this app at the destination; check in Vault"
+	case strings.Contains(low, "move sign-in"):
+		return "sign_in_move_failed", "could not move sign-in to your company Vault; connect it in Vault"
+	default:
+		return "app_connect_failed", "could not connect this app at the destination; check in Vault"
+	}
+}
+
+// boundedHomeKeyInstallReason maps a dev-box home_key attach error to a bounded static code and message.
+func boundedHomeKeyInstallReason(err error) (string, string) {
+	if err == nil {
+		return "", ""
+	}
+	low := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(low, "same company vault") || strings.Contains(low, "home vault"):
+		return "home_vault_mismatch", "sign in to the same company Vault server and account on the dev box"
+	case strings.Contains(low, "not found") || strings.Contains(low, "missing"):
+		return "home_key_missing", "key was not found in your home Vault on the dev box"
+	case strings.Contains(low, "incomplete") || strings.Contains(low, "unreachable") || strings.Contains(low, "unavailable") || strings.Contains(low, "can't be reached"):
+		return "home_vault_unavailable", "could not read your home Vault on the dev box"
+	case strings.Contains(low, "select") || strings.Contains(low, "attach"):
+		return "home_key_select_failed", "could not attach this key to the dev box project"
+	case strings.Contains(low, "verify") || strings.Contains(low, "confirm"):
+		return "home_key_unverified", "could not verify this key in the dev box Vault"
+	case strings.Contains(low, "forbidden") || strings.Contains(low, "permission") || strings.Contains(low, "owner"):
+		return "permission_denied", "dev box Vault permission denied; check your sign-in"
+	default:
+		return "home_key_attach_failed", "check this key in the dev box Vault"
 	}
 }
 
@@ -276,11 +322,11 @@ func (api *StreamingAPI) verifyHomeKeyTransfer(ctx context.Context, userID strin
 		return false, "Sign in to your home Vault server on this Mac and dev box to use " + row.Label
 	}
 	if err := plan.installErr(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, ExistingKey: row.ref}); err != nil {
-		reason := sanitizeTransferReason(err.Error())
-		log.Printf("[CONTINUE_ONLINE] event=connection_check project=%s online_project=%s kind=home_key name=%s outcome=failed reason=install_refused", plan.macProject, plan.ProjectID, row.ref)
-		return false, "Could not attach " + row.Label + " on the dev box (" + reason + ")"
+		code, detail := boundedHomeKeyInstallReason(err)
+		log.Printf("[CONTINUE_ONLINE] event=connection_check project=%s online_project=%s actor=%s kind=home_key name=%s outcome=failed reason=%s", plan.macProject, plan.ProjectID, userID, row.ref, code)
+		return false, "Could not attach " + row.Label + " on the dev box (" + detail + ")"
 	}
-	log.Printf("[CONTINUE_ONLINE] event=connection_check project=%s online_project=%s kind=home_key name=%s outcome=ok", plan.macProject, plan.ProjectID, row.ref)
+	log.Printf("[CONTINUE_ONLINE] event=connection_check project=%s online_project=%s actor=%s kind=home_key name=%s outcome=ok", plan.macProject, plan.ProjectID, userID, row.ref)
 	return true, "Using existing " + row.Label
 }
 
@@ -321,20 +367,20 @@ func verifyMissingAppReason(ctx context.Context, row *transferChoice, inv projec
 // selected account and is actively connected before attempting to carry it.
 func (api *StreamingAPI) verifyGoogleTransfer(ctx context.Context, userID string, plan *continueOnlinePlan, row *transferChoice, check *continueConnectionCheck) (bool, string) {
 	if check.googleInventoryUnavailable() {
-		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=google name=%q outcome=failed reason=source_inventory_unavailable", plan.ProjectID, logUsernameForUserID(userID), row.ref)
+		log.Printf("[ONLINE_KEYS] event=carried project=%s actor=%s kind=google name=%q outcome=failed reason=source_inventory_unavailable", plan.ProjectID, userID, row.ref)
 		return false, "Google Apps: could not verify Mac account status; sign in once at the destination"
 	}
 	svc, account, ok := continueCheckGoogleAccount(userID, plan.macRoot)
 	if !ok || row.ref != account.ID {
-		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=google name=%q outcome=failed reason=source_changed", plan.ProjectID, logUsernameForUserID(userID), row.ref)
+		log.Printf("[ONLINE_KEYS] event=carried project=%s actor=%s kind=google name=%q outcome=failed reason=source_changed", plan.ProjectID, userID, row.ref)
 		return false, "Google Apps: selected account changed or was detached on this Mac; reconnect or sign in once at the destination"
 	}
 	if !account.Enabled || account.Status != services.GmailConnectionConnected {
-		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=google name=%q outcome=failed reason=source_disconnected", plan.ProjectID, logUsernameForUserID(userID), account.ID)
+		log.Printf("[ONLINE_KEYS] event=carried project=%s actor=%s kind=google name=%q outcome=failed reason=source_disconnected", plan.ProjectID, userID, account.ID)
 		return false, "Google Apps: disconnected on this Mac; reconnect here or sign in once at the destination"
 	}
 	if invItem, found := findVaultItem(check.srcInv, "google", account.ID); found && invItem.Status != "connected" {
-		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=google name=%q outcome=failed reason=inventory_disconnected", plan.ProjectID, logUsernameForUserID(userID), account.ID)
+		log.Printf("[ONLINE_KEYS] event=carried project=%s actor=%s kind=google name=%q outcome=failed reason=inventory_disconnected", plan.ProjectID, userID, account.ID)
 		return false, "Google Apps: disconnected on this Mac; reconnect here or sign in once at the destination"
 	}
 	line := api.continueOnlineCarryGoogle(ctx, userID, plan, svc, account)

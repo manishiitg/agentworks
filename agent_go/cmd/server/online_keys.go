@@ -202,7 +202,7 @@ func (api *StreamingAPI) continueOnlineAppItemsFromInventory(ctx context.Context
 			}
 			seen[item.ID] = true
 			if item.Status != "connected" {
-				log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=skipped reason=source_disconnected", plan.ProjectID, logUsernameForUserID(userID), firstNonEmptyTrimmed(item.Name, item.Provider, item.ID))
+				log.Printf("[ONLINE_KEYS] event=carried project=%s actor=%s kind=mcp name=%q outcome=skipped reason=source_disconnected", plan.ProjectID, userID, firstNonEmptyTrimmed(item.Name, item.Provider, item.ID))
 				continue
 			}
 			if item.Everywhere && item.Location == "server" {
@@ -266,8 +266,7 @@ func (api *StreamingAPI) continueOnlineCarryAppsChecked(ctx context.Context, use
 				detail = "lives in a different Vault server; connect it in the destination Vault"
 			case plan.Machine:
 				if err := plan.installErr(ctx, userID, transferInstall{Home: home.Server, Person: home.User.ID, Connector: app.homeConnector}); err != nil {
-					reason = "machine_attach_failed"
-					detail = sanitizeTransferReason(err.Error())
+					reason, detail = boundedTransferAppReason(0, err.Error())
 				} else {
 					verified = true
 				}
@@ -303,7 +302,7 @@ func (api *StreamingAPI) continueOnlineCarryAppsChecked(ctx context.Context, use
 			if ok {
 				saved++
 			} else {
-				failed = append(failed, fmt.Sprintf("%s (%s)", app.name, sanitizeTransferReason(detail, app.in.Credential)))
+				failed = append(failed, fmt.Sprintf("%s (%s)", app.name, detail))
 			}
 			log.Printf("[AGENT_DESTINATION] event=machine_app project=%s connected=%t", plan.ProjectID, ok)
 			continue
@@ -352,8 +351,10 @@ func (api *StreamingAPI) continueOnlineCarryAppsChecked(ctx context.Context, use
 				failed = append(failed, app.name+" (already in destination Vault, but disconnected or needs attention; check in Vault)")
 			}
 		default:
-			outcome, reason = "failed", sanitizeTransferReason(firstNonEmptyTrimmed(answer.Error, fmt.Sprintf("status %d", status)), app.in.Credential)
-			failed = append(failed, fmt.Sprintf("%s (%s)", app.name, reason))
+			var detail string
+			reason, detail = boundedTransferAppReason(status, answer.Error)
+			outcome = "failed"
+			failed = append(failed, fmt.Sprintf("%s (%s)", app.name, detail))
 		}
 		log.Printf("[ONLINE_KEYS] event=carried project=%s maker=%s kind=mcp name=%q outcome=%s reason=%q", plan.ProjectID, logUsernameForUserID(userID), app.name, outcome, reason)
 	}
@@ -467,9 +468,10 @@ func (api *StreamingAPI) continueOnlineCarryKeysChecked(ctx context.Context, use
 		}
 		outcome, reason := "ok", ""
 		if err != nil {
-			reason = safeTransferKeyReason(err, item.value)
+			var detail string
+			reason, detail = boundedTransferKeyReason(err)
 			outcome = "failed"
-			failed = append(failed, fmt.Sprintf("%s (%s)", item.name, reason))
+			failed = append(failed, fmt.Sprintf("%s (%s)", item.name, detail))
 		} else {
 			saved++
 		}
