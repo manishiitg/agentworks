@@ -1,3 +1,4 @@
+import { TeamPanelRow } from './TeamPanelRow'
 import { TeamRoutes } from './TeamRoutes'
 import { pairedPeer, inPeople, teamRowAction } from './teamRoster'
 import { OnlineProjectRow } from './OnlineProjectRow'
@@ -316,15 +317,10 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   {target && <TeamRoutes key={'routes:' + introKey} scope={introKey} agents={agents} target={target}/>}
   <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
-  <button type="button" aria-label={`People (${sorted.length})`} aria-expanded={peopleOpen}
-   onClick={togglePeople} className={personRow}>
-   <Users aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground"/>
-   <span className="font-medium">People</span>
-   <span className="text-[11px] tabular-nums text-muted-foreground">{sorted.length}</span>
+  <TeamPanelRow icon={Users} label="People" count={sorted.length} expanded={peopleOpen} onClick={togglePeople}>
    {selfSummary&&<span title={selfHint} className="truncate text-[11px] text-muted-foreground">· {selfSummary}</span>}
-   <span className="mr-auto"/>
    {!peopleOpen&&faces.length>0&&<>
-    <span className="flex -space-x-1.5">
+    <span className="ml-auto flex -space-x-1.5">
      {faces.map(({id,label,item})=><span key={id} title={label+' · Online'} className="relative flex">
       <Avatar {...item} name={label} connection={avatarConnection} className="h-6 w-6 text-[10px] ring-2 ring-background"/>
       <span aria-hidden className="absolute bottom-0 right-0 h-2 w-2 rounded-full border border-background bg-emerald-500"/>
@@ -332,8 +328,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
     </span>
     {remaining>0&&<span className="text-[11px] tabular-nums text-muted-foreground">+{remaining}</span>}
    </>}
-   <ChevronRight aria-hidden className={peopleOpen?'h-3.5 w-3.5 shrink-0 rotate-90':'h-3.5 w-3.5 shrink-0'}/>
-  </button>
+  </TeamPanelRow>
   {peopleOpen&&(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
    onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
