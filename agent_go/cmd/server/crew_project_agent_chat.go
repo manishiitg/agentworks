@@ -37,7 +37,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		externalError(w, 403, "not_online_project", "This project runs on a Mac; its agents are shared from there.")
 		return
 	}
-	if !websiteDeviceClaims(claims) || !crewTeamClaims(claims, project, write) || !slices.Contains(projectAgentAudience(project), user) {
+	if !websiteDeviceClaims(claims) || !crewTeamClaims(claims, project, write) || !crewServerProjectHasPerson(project, user) {
 		logOnChange("project_agent_refused|"+project+"|"+user, "[PROJECT_AGENT] event=refused project=%q user=%q reason=project_access", project, user)
 		externalError(w, 403, "project_access", "Open a project you have access to.")
 		return

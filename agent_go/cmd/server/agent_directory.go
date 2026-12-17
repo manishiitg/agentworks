@@ -479,7 +479,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			row["chats"] = selected
 		}
 		row["reach"] = crewDirectoryReach(true)
-		if profileID == crewProfileID && crewLivesOnServer(id) && onlineProjectSpace(id) == onlineSpaceTeam && slices.Contains(projectAgentAudience(id), claims.UserID) {
+		if profileID == crewProfileID && crewLivesOnServer(id) && onlineProjectSpace(id) == onlineSpaceTeam && crewServerProjectHasPerson(id, claims.UserID) {
 			if st, ok := readCrewServerTeamCached(id); ok {
 				seenAddr := map[string]bool{}
 				for _, r := range outRows {

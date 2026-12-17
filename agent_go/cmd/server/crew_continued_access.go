@@ -159,7 +159,8 @@ func applyContinuedAccess(project, maker, chatID, mode string, grants map[string
 }
 
 // crewContinuedAccessEligiblePeople returns the exact sorted, active user IDs in this online project
-// (excluding maker and excluding unrelated Teams).
+// (excluding maker and excluding unrelated Teams), matching continuedScope: projectAgentAudience and
+// crewServerProjectAudiencePeople (linked Mac Teams via crewTeamsJoinedBy), plus t.On members when on.
 func crewContinuedAccessEligiblePeople(t crewTeam, project, maker string) []string {
 	out := []string{}
 	add := func(id string) {
@@ -170,6 +171,9 @@ func crewContinuedAccessEligiblePeople(t crewTeam, project, maker string) []stri
 		out = append(out, id)
 	}
 	for _, id := range projectAgentAudience(project) {
+		add(id)
+	}
+	for _, id := range crewServerProjectAudiencePeople(project) {
 		add(id)
 	}
 	if t.On {
@@ -184,7 +188,7 @@ func crewContinuedAccessEligiblePeople(t crewTeam, project, maker string) []stri
 	return out
 }
 
-func buildContinuedAccessState(project, mode string, eligible []string, grants map[string]string) (continuedAccessState, string, error) {
+func buildContinuedAccessState(_, mode string, eligible []string, grants map[string]string) (continuedAccessState, string, error) {
 	switch mode {
 	case continuedAccessModeAsk:
 		return continuedAccessState{shared: true}, "", nil
@@ -200,9 +204,6 @@ func buildContinuedAccessState(project, mode string, eligible []string, grants m
 		for id, level := range grants {
 			if id == "" || strings.TrimSpace(id) != id || !eligibleSet[id] {
 				return continuedAccessState{}, "ineligible_person", fmt.Errorf("person %q is not an eligible current member of this project; review access again", id)
-			}
-			if (level == continuedAccessGrantNone || level == continuedAccessGrantAsk) && crewServerProjectBuilder(project, id) {
-				return continuedAccessState{}, "co_owner_exclusion", errors.New("project owners and co-owners automatically have read access in this online project; review access again")
 			}
 			switch level {
 			case continuedAccessGrantNone:

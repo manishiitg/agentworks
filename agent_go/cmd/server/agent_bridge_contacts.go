@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -189,7 +188,7 @@ func (api *StreamingAPI) resolveBridgeMessageAgent(ctx context.Context, claims *
 				return triggerTarget{NamedAgentID: agent.ID, Hosted: agent.Hosted, Kind: triggerCallerUser, Label: agentLabel(agent)}, nil
 			}
 		}
-		if profile == crewProfileID && crewLivesOnServer(id) && onlineProjectSpace(id) == onlineSpaceTeam && slices.Contains(projectAgentAudience(id), claims.UserID) {
+		if profile == crewProfileID && crewLivesOnServer(id) && onlineProjectSpace(id) == onlineSpaceTeam && crewServerProjectHasPerson(id, claims.UserID) {
 			if t, ok := readCrewServerTeamCached(id); ok {
 				for _, reg := range t.Agents {
 					if reg.ID == "" || reg.OwnerID == claims.UserID || reg.ChatKey == "" || reg.Kind == "terminal" || hiddenFromTabStrip(reg.ChatKey) || crewFunctionTabKey(reg.ChatKey) {
