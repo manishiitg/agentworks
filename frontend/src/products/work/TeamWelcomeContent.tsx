@@ -4,8 +4,6 @@ import { ArrowRight, CheckCircle2, Circle } from 'lucide-react'
 export type WelcomeMember = { id: string; name: string; online: boolean; avatar?: ReactNode }
 export type WelcomeSetup = { ready: string[]; remaining: number; next?: string }
 
-// The local replay supplies examples and an in-memory click handler. The actual welcome
-// supplies the signed-in viewer's state and navigation, never a fake completion.
 export function TeamWelcomeContent({ members, setup, retry, proceed }: {
   members: WelcomeMember[]
   setup?: WelcomeSetup
