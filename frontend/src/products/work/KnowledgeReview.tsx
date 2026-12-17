@@ -43,7 +43,7 @@ export function KnowledgeReview({target, requestSetup}: {target: TeamTarget; req
       <h4 className="font-medium">Proposed updates</h4>
       <button type="button" className="text-primary" disabled={busy} onClick={() => refresh(n => n + 1)}>Refresh</button>
     </div>
-    <p className="text-muted-foreground">Only approved updates become Team Knowledge. Check each draft before sharing.</p>
+    <p className="text-muted-foreground">Review drafts before adding them to team notes.</p>
     {pending.map(item => <article key={item.id} className="space-y-2 border-t border-border pt-2 [overflow-wrap:anywhere]">
       <a href={item.link} target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">{item.title} ↗</a>
       <p className="whitespace-pre-wrap">{item.note}</p>
