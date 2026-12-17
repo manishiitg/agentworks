@@ -12,7 +12,7 @@ assets. Keep live data in dashboards. Never embed private data in shared art.
 
 For motion dashboards, prefer 3D when position, shape or movement through space carries meaning. For a warehouse layout, frame the whole floor first, highlight the selected bay and keep the aisle labels anchored as the camera moves. Give the reader a way back to the overview. For stock by shelf, use the recorded bay and level to place each highlight. Keep counts in a flat overlay so perspective cannot distort the comparison.
 
-Fit the subject to the available viewport on resize, with space for controls. Keep the horizon stable and avoid moving the camera and the subject together unless needed. Use a key light and soft fill for solid meshes. Check silhouettes against both themes. Keep labels in a readable overlay and hide overlapping secondary labels before shrinking type.
+Fit the subject to the available viewport on resize, with space for controls. Keep the horizon stable and avoid moving the camera and the subject together unless needed. Use a key light and soft fill for solid meshes. Check silhouettes against each designed background. Keep labels in a readable overlay and hide overlapping secondary labels before shrinking type.
 
 For Three.js or raw WebGL, size the drawing buffer to the displayed area and limit pixel density when needed. Reuse geometry and materials. Redraw after resize, selection and each seek, even while paused. Check the canvas itself in captured frames. A working toolbar can sit over a blank scene.
 

@@ -78,14 +78,13 @@ runtime; a dashboard edit does not authorize workflow source or execution change
   path plus a run/version identifier, not the expiring signed URL; repeated
   `innerHTML` replacement or `src` assignment resets playback. Initialize the
   player once after data is ready, and ignore stale asynchronous media responses.
-- Theme off the app, not the OS: dark styles under `:root.dark` /
-  `[data-theme="dark"]` (or the injected `hsl(var(--token))` palette), with
-  `report:theme` for live re-styling. `prefers-color-scheme` alone follows
-  the viewer's OS and ignores the in-app toggle.
+- The page owns its colours and mode. Set foreground and background together.
+  For optional host integration use HSL palette variables or read
+  `window.report.theme` on ready and on `report:theme`.
 - After editing, call `dashboard action=validate` for every changed document. Beyond the document shape it
   runs every literal `window.report.query` SQL against the live
   `db/db.sqlite`, confirms every referenced `db/` file exists, checks local
-  stylesheet/script references, and warns on OS-only dark mode. HTTPS CDN
+  stylesheet/script references. HTTPS CDN
   stylesheets and scripts are valid Dashboard dependencies.
 - `dashboard action=validate` is static and fast; it cannot tell you the page
   actually renders. Call `dashboard action=preview` for each changed document after it passes, or whenever

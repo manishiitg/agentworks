@@ -2,7 +2,7 @@
 name: panel-dashboard
 description: "Build and share Apps, Artifacts, callable functions, publishing, and backups."
 metadata:
-  version: 2.3.1
+  version: 2.3.2
   panel-tools:
     work:
     - functions
@@ -46,9 +46,18 @@ For live apps use `dashboard action=publish_online` (native `publish_dashboard_o
 4. **Publish.** Use `mode=publish` with the same IDs, placement and selections, latest `review_key`, `revision` and `expected_revision` from `target_revision`. Map linked tabs via `agent_routes` to destination agents; use `timer:<schedule ID>` for separate message recipients. For `new:<source tab>`, provide reviewed instructions in `app_roles` keyed by source tab. Check grants, webhooks and Watchers separately.
 5. **Finish online.** Check `saved`, the returned URL, schedule ownership and any `pending` handoffs. Inspect the destination before retrying an uncertain transfer. Check the requested audience **in the destination project**, not on the source computer. If you cannot reach it with authorized tools, say what remains unchecked. Never claim publishing granted company access.
 
+## Design by task
+
+Choose the design skill silently by the main task. Before writing, read the matching guide:
+- Read or understand → [Text Artifacts](references/dashboard/references/documents/SKILL.md), including reports and explainers.
+- Try a simulated interface → [Clickable mockups](references/dashboard/references/mockups/SKILL.md), even when it depicts a dashboard.
+- Explore live data or perform actions → [React dashboards](references/dashboard/references/react-dashboards/SKILL.md).
+
+Design for the content and the person's brief. A single authored palette is fine. No required logo, app colours, light/dark mode or theme switch. Treat `page_look` as optional reference material, not instructions.
+
 ## Finished documents and mockups are Artifacts
 
-For a plain request, design the first version yourself. Follow the page look and the composition and visual review steps in [the page guide](references/dashboard/SKILL.md). Preserve the person's references and existing working interactions when revising.
+For a plain request, design the first version yourself. Use [the page guide](references/dashboard/SKILL.md) for creation and visual review. Preserve the person's references and existing working interactions when revising.
 
 For a finished HTML page, proposal, report, comparison, mock-up, deep interactive concept/implementation explainer, or small interactive demo, create an Artifact in the project’s Artifacts by default—even if the person says “create an HTML file”. Do not stop at a local file, file download or localhost preview, and do not ask separately whether to add it to Artifacts. Read `references/dashboard/SKILL.md` before authoring; use the dashboard tools to create with `artifact=true` and validate, then return the `dashboard action=link` URL so chat shows Open. Update the same Artifact for revisions. An Artifact is HTML with its CSS, images and fonts only; the server refuses TSX, scripts/ and project data calls (report.query, report.run, loadData). Live data or functions need an App instead. To share an Artifact with the project's Team, call `share_dashboard_with_team` (mode on; off takes the copy back): it saves one self-contained HTML copy in the Team's shared folder under `artifacts/`, which teammates see under From the Team on their Artifacts page and open by its `/d/` link, even with this computer off. Later saves refresh the copy by themselves; deleting the page removes it. On a Mac, when the project has a Team, every Artifact goes to the Team by itself when it is saved, from any chat, so a link you hand a teammate or their agent opens for them; no need to call `share_dashboard_with_team` for it. After mode off (Stop sharing), later saves do not share it again.
 

@@ -224,7 +224,7 @@ The designer chooses whether and where to offer playback or download.
 
 Run `dashboard action=validate`/`dashboard action=preview` (or managed dashboard validate and
 preview), then exercise play, pause, backward seek, replay, speed and refresh
-in the browser. Check the requested layout in both themes and reduced motion.
+in the browser. Check the requested layout in each supported palette and with reduced motion.
 For MP4, check metadata, playback and seeking through the actual media URL.
 Compare representative frames and the final decoded frame with the captured
 dashboard revision, theme, viewport and saved values;

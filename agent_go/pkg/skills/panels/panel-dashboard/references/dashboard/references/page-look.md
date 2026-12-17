@@ -1,16 +1,10 @@
 # Page look: AgentWorks
 
-The built-in look for dashboards and Artifacts. A server's own `brand/page-look.md` replaces it,
-in this same shape.
+Optional reference for pages intentionally matching the app. A server can supply its own brand reference. Neither is required. Choose a complete palette, with text and background defined together.
 
-## Light or dark
+## Optional app colours
 
-Follow each person's app: the page gets the app's colours as CSS variables, so use them and it
-switches with the app. When a page must pick one (an export, a public link), use dark.
-
-## Colours
-
-Use the app's variables, each with its fallback for a page opened outside the app:
+For an adaptive app palette, use these HSL variables with fallbacks outside the viewer. To react to the host preference explicitly, read `window.report.theme` on ready and on `report:theme`. The viewer does not set page classes or data-theme.
 
 | Role | Variable | Dark fallback | Light fallback |
 | --- | --- | --- | --- |
@@ -27,7 +21,7 @@ One accent colour. Green, amber and red only for good, warning and bad.
 ## Font
 
 `system-ui, -apple-system, "Segoe UI", Inter, sans-serif`; numbers with `font-variant-numeric:
-tabular-nums`; code in `"JetBrains Mono", Menlo, monospace`. Body 14–15px, headings weight 600.
+tabular-nums`; code in `"JetBrains Mono", Menlo, monospace`. Compact UI 14–15px; reading text 16–18px, headings weight 600.
 
 ## Shape
 
