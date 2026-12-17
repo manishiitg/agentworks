@@ -61,19 +61,19 @@ describe('GatewayConnectPanel (#8857)', () => {
       expect(addToClaude?.getAttribute('href')).toContain(encodeURIComponent('https://org.example.com/api/vault/mcp'))
 
       // Switch directly to Claude Code tab
-      const claudeCodeTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent === 'Claude Code')
+      const claudeCodeTab = Array.from(host.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(b => b.textContent === 'Claude Code')
       expect(claudeCodeTab).toBeTruthy()
       await act(async () => { claudeCodeTab!.click() })
       expect(host.textContent).toContain("claude mcp add --transport http vault 'https://org.example.com/api/vault/mcp'")
 
       // Switch to Codex tab
-      const codexTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent === 'Codex')
+      const codexTab = Array.from(host.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(b => b.textContent === 'Codex')
       await act(async () => { codexTab!.click() })
       expect(host.textContent).toContain("codex mcp add vault --url 'https://org.example.com/api/vault/mcp'")
       expect(host.textContent).toContain('codex mcp login vault')
 
       // Switch to Cursor & other tab
-      const otherTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent === 'Cursor & other')
+      const otherTab = Array.from(host.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(b => b.textContent === 'Cursor & other')
       await act(async () => { otherTab!.click() })
       expect(host.textContent).toContain('"mcpServers"')
 
@@ -108,7 +108,7 @@ describe('GatewayConnectPanel (#8857)', () => {
       expect(host.textContent).toContain('local address')
       expect(host.querySelector('a[href*="claude.ai/customize/connectors"]')).toBeNull()
 
-      const claudeCodeTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent === 'Claude Code')
+      const claudeCodeTab = Array.from(host.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(b => b.textContent === 'Claude Code')
       await act(async () => { claudeCodeTab!.click() })
       expect(host.textContent).toContain("claude mcp add --transport http vault 'http://127.0.0.1:8080/api/vault/mcp'")
     } finally {
