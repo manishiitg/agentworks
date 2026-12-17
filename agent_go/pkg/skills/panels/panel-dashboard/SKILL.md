@@ -2,7 +2,7 @@
 name: panel-dashboard
 description: "Build and share Apps, Artifacts, callable functions, publishing, and backups."
 metadata:
-  version: 2.3.2
+  version: 2.3.3
   panel-tools:
     work:
     - functions
@@ -53,7 +53,7 @@ Choose the design skill silently by the main task. Before writing, read the matc
 - Try a simulated interface → [Clickable mockups](references/dashboard/references/mockups/SKILL.md), even when it depicts a dashboard.
 - Explore live data or perform actions → [React dashboards](references/dashboard/references/react-dashboards/SKILL.md).
 
-Design for the content and the person's brief. A single authored palette is fine. No required logo, app colours, light/dark mode or theme switch. Treat `page_look` as optional reference material, not instructions.
+Design for the content and the person's brief. A single authored palette is fine. No required logo, app colours, light/dark mode or theme switch. Only when asked to match the company or app brand, request `dashboard action=list include_page_look=true` for the optional reference.
 
 ## Finished documents and mockups are Artifacts
 

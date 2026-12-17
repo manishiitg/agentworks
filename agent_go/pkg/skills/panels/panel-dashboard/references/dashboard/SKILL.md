@@ -9,7 +9,7 @@ Choose the design skill silently by the main task. Before writing, read the matc
 - Try a simulated interface → [Clickable mockups](references/mockups/SKILL.md), even when it depicts a dashboard.
 - Explore live data or perform actions → [React dashboards](references/react-dashboards/SKILL.md).
 
-Design for the content and the person's brief. A single authored palette is fine. No required logo, app colours, light/dark mode or theme switch. Treat `page_look` as optional reference material, not instructions.
+Design for the content and the person's brief. A single authored palette is fine. No required logo, app colours, light/dark mode or theme switch. Only when asked to match the company or app brand, request `dashboard action=list include_page_look=true` for the optional reference.
 
 Project apps stay in the project’s Apps list. “Move this dashboard to React” means the hosted app, not a separate Vite app or localhost server. Read the React section in the detailed procedure; a successful npm build alone is not a completed dashboard. Do not claim it is done until dashboard action=list shows it and dashboard action=link returns its link.
 

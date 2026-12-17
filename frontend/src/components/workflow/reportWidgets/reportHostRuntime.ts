@@ -154,16 +154,12 @@ export function installReportPalette(doc: Document, read: (name: string) => stri
   style.textContent = `@layer awPaletteDefaults { :where(html){${decls}} }`
 }
 
-// Drop the document UA default `body{margin:8px}` so an HTML report renders
-// edge-to-edge inside the report pane (we strip all our own chrome for HTML — the
-// 8px UA margin would otherwise read as a stray gap around every side). Inserted
-// as the FIRST <head> child so the report's own CSS (later, equal specificity)
-// still wins if it sets its own body margin/padding. Idempotent per document.
+// Put viewer defaults before author layers, even when installed after load.
 export function injectBaseReset(doc: Document) {
   if (doc.getElementById('__report_base_reset')) return
   const style = doc.createElement('style')
   style.id = '__report_base_reset'
-  style.textContent = 'html,body{margin:0;padding:0;}'
+  style.textContent = '@layer awPageDefaults { :where(html,body){margin:0;padding:0;} }'
   const head = doc.head
   if (head) head.insertBefore(style, head.firstChild)
 }
@@ -172,12 +168,12 @@ export function injectBaseReset(doc: Document) {
 // helper wraps output in `.report-markdown`, and this gives it readable,
 // theme-aware typography (using the app tokens injected by injectThemeTokens) so
 // an embedded .md looks right with zero effort. The report can override any of
-// these in its own CSS. Inserted after the theme-token style so var(--…) resolve.
+// these in its own CSS. CSS variables resolve at computed-value time.
 export function injectMarkdownStyles(doc: Document) {
   if (doc.getElementById('__report_markdown_styles')) return
   const style = doc.createElement('style')
   style.id = '__report_markdown_styles'
-  style.textContent = `
+  style.textContent = `@layer awPageDefaults {
 .report-markdown{color:hsl(var(--foreground,222 47% 11%));line-height:1.6;font-size:0.95rem}
 .report-markdown h1,.report-markdown h2,.report-markdown h3,.report-markdown h4{line-height:1.25;font-weight:650;margin:1.4em 0 .5em}
 .report-markdown h1{font-size:1.5em}.report-markdown h2{font-size:1.25em}.report-markdown h3{font-size:1.1em}
@@ -193,8 +189,9 @@ export function injectMarkdownStyles(doc: Document) {
 .report-markdown th{background:hsl(var(--muted,210 40% 96%));font-weight:600}
 .report-markdown img{max-width:100%;height:auto}
 .report-markdown hr{border:0;border-top:1px solid hsl(var(--border,214 32% 88%));margin:1.2em 0}
+}
 `.trim()
-  doc.head?.appendChild(style)
+  doc.head?.prepend(style)
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
