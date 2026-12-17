@@ -337,7 +337,7 @@ func TestContinueOnlineVerifyAdditionalAndUnsupportedConnections(t *testing.T) {
 		continueCheckHomeVault = prevHome
 	})
 
-	conn := desktopConnection{ID: "conn-1", Name: "Example Cloud", Server: "https://cloud.example.com", User: UserInfo{ID: "u-owner"}}
+	conn := desktopConnection{ID: "conn-11112222", Name: "Example Cloud", Server: "https://cloud.example.com", User: UserInfo{ID: "u-owner"}}
 	continueCheckHomeVault = func(context.Context, string) (desktopConnection, bool) { return conn, true }
 
 	plan := &continueOnlinePlan{
@@ -370,7 +370,7 @@ func TestContinueOnlineVerifyAdditionalAndUnsupportedConnections(t *testing.T) {
 			{ID: "OPTED_OUT_KEY", Name: "OPTED_OUT_KEY", Kind: "shared_secret", Status: "stored", Selected: true, Location: "mac"},
 			{ID: "REVOKED_HOME_KEY", Name: "REVOKED_HOME_KEY", Kind: "shared_secret", Status: "stored", Selected: true, Location: "server", Everywhere: true},
 			{ID: "c-broken-mcp", Name: "Broken Linear", Provider: "linear", Kind: "mcp", Status: "needs_attention", Selected: true, Location: "mac"},
-			{ID: serverVaultName("conn-1", "c-revoked-srv"), Name: "Revoked Org MCP", Provider: "jira", Kind: "mcp", Status: "connected", Selected: true, Location: "server"},
+			{ID: serverVaultName("conn-11112222", "c-deadbeef"), Name: "Revoked Org MCP", Provider: "jira", Kind: "mcp", Status: "connected", Selected: true, Location: "server"},
 			{ID: "slack-native-1", Name: "Workspace Slack", Provider: "Slack", Kind: "slack", Status: "connected", Selected: true, Location: "mac"},
 			{ID: "g-company-1", Name: "Company Google", Provider: "Google", Kind: "google", Status: "connected", Selected: true, Location: "server"},
 			{ID: "c-custom", Name: "Custom OAuth App", Provider: "custom", Kind: "mcp", Status: "connected", Selected: true, Location: "mac"},
@@ -402,7 +402,7 @@ func TestContinueOnlineVerifyAdditionalAndUnsupportedConnections(t *testing.T) {
 		return &destinationResources{VaultKnown: true, Keys: []string{"EXISTING_PROJ_KEY"}, Providers: []string{"slack"}}
 	}
 	continueCheckFetchServerTools = func(context.Context, string, desktopConnection) ([]vaultRuntimeServer, error) {
-		return []vaultRuntimeServer{{ID: "c-live-srv", Provider: "jira", Own: false}}, nil
+		return []vaultRuntimeServer{{ID: "c-11223344", Provider: "jira", Own: false}}, nil
 	}
 	continueCheckFetchServerOwn = func(context.Context, string, desktopConnection) macOwnVaultEntry {
 		return macOwnVaultEntry{own: macOwnVault{Keys: []string{"HOME_OK_KEY"}}, ok: true}
@@ -412,7 +412,7 @@ func TestContinueOnlineVerifyAdditionalAndUnsupportedConnections(t *testing.T) {
 		srcInv: projectVaultInventory{Vaults: []projectVaultGroup{{Items: []projectVaultItem{
 			{ID: "HOME_OK_KEY", Name: "HOME_OK_KEY", Kind: "shared_secret", Status: "stored", Selected: true, Location: "server", Everywhere: true},
 			{ID: "EXISTING_PROJ_KEY", Name: "EXISTING_PROJ_KEY", Kind: "shared_secret", Status: "stored", Selected: true, Location: "mac"},
-			{ID: serverVaultName("conn-1", "c-live-srv"), Name: "Live Org Jira", Provider: "jira", Kind: "mcp", Status: "connected", Selected: true, Location: "server"},
+			{ID: serverVaultName("conn-11112222", "c-11223344"), Name: "Live Org Jira", Provider: "jira", Kind: "mcp", Status: "connected", Selected: true, Location: "server"},
 			{ID: "slack-native-1", Name: "Workspace Slack", Provider: "Slack", Kind: "slack", Status: "connected", Selected: true, Location: "mac"},
 		}}}},
 	}
@@ -468,13 +468,13 @@ func TestContinueInstallHomeConnectorAndKeyVerification(t *testing.T) {
 	prevTools := continueCheckFetchServerTools
 	t.Cleanup(func() { continueCheckFetchServerTools = prevTools })
 
-	home := desktopConnection{ID: "conn-1", Server: "https://cloud.example.com", User: UserInfo{ID: "u-owner"}}
+	home := desktopConnection{ID: "conn-11112222", Server: "https://cloud.example.com", User: UserInfo{ID: "u-owner"}}
 
 	// 1. Revoked connector on home server is rejected before touching dev box selection.
 	continueCheckFetchServerTools = func(context.Context, string, desktopConnection) ([]vaultRuntimeServer, error) {
-		return []vaultRuntimeServer{{ID: "c-other", Own: true}}, nil
+		return []vaultRuntimeServer{{ID: "c-11223344", Own: true}}, nil
 	}
-	ok, reason, msg := (&StreamingAPI{}).useHomeConnectorDetail(context.Background(), "owner", "Crew/team", home, "c-revoked")
+	ok, reason, msg := (&StreamingAPI{}).useHomeConnectorDetail(context.Background(), "owner", "Crew/team", home, "c-deadbeef")
 	if ok || reason != "connector_disconnected" || !strings.Contains(msg, "disconnected or revoked") {
 		t.Fatalf("revoked connector: ok=%v reason=%q msg=%q", ok, reason, msg)
 	}
@@ -483,7 +483,7 @@ func TestContinueInstallHomeConnectorAndKeyVerification(t *testing.T) {
 	continueCheckFetchServerTools = func(context.Context, string, desktopConnection) ([]vaultRuntimeServer, error) {
 		return nil, errors.New("unreachable")
 	}
-	ok, reason, msg = (&StreamingAPI{}).useHomeConnectorDetail(context.Background(), "owner", "Crew/team", home, "c-slack")
+	ok, reason, msg = (&StreamingAPI{}).useHomeConnectorDetail(context.Background(), "owner", "Crew/team", home, "c-aabbccdd")
 	if ok || reason != "home_vault_unreachable" || !strings.Contains(msg, "Could not reach") {
 		t.Fatalf("unreachable home vault: ok=%v reason=%q msg=%q", ok, reason, msg)
 	}

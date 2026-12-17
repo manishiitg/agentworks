@@ -482,7 +482,8 @@ func (api *StreamingAPI) verifyAdditionalConnections(ctx context.Context, userID
 				}
 				provider := strings.ToLower(strings.TrimSpace(item.Provider))
 				if item.Location == "server" {
-					connID, connectorID, hasServerID := parseServerVaultName(item.ID)
+					conn8, connectorID, hasServerID := parseServerVaultName(item.ID)
+					sameServer := hasServerID && conn8 == serverVaultConnShort(plan.conn.ID) && serverVaultName(plan.conn.ID, connectorID) == item.ID
 					if plan.Machine {
 						dest := check.destResources()
 						if dest != nil && dest.VaultKnown && provider != "" && slices.Contains(dest.Providers, provider) {
@@ -491,7 +492,7 @@ func (api *StreamingAPI) verifyAdditionalConnections(ctx context.Context, userID
 						addProblem(label + " (not connected on the dev box; select it in the dev box Vault)")
 						continue
 					}
-					if hasServerID && connID == plan.conn.ID {
+					if sameServer {
 						tools, err := check.liveServerTools()
 						if err == nil && slices.ContainsFunc(tools, func(r vaultRuntimeServer) bool { return r.ID == connectorID }) {
 							continue
@@ -505,7 +506,7 @@ func (api *StreamingAPI) verifyAdditionalConnections(ctx context.Context, userID
 					if dest != nil && dest.VaultKnown && provider != "" && slices.Contains(dest.Providers, provider) {
 						continue
 					}
-					if hasServerID && connID != plan.conn.ID {
+					if hasServerID && !sameServer {
 						addProblem(label + " (connected on another server; connect it on " + destLabel + ")")
 					} else {
 						addProblem(label + " (disconnected or revoked in Vault on " + destLabel + "; reconnect in Vault)")
