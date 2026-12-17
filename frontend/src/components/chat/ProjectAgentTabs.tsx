@@ -601,10 +601,11 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
   const embeddedPlace = ownChat?.metadata?.agentProfileOnlineProject
   const ownOnline = !!embeddedPlace && (!embeddedPlace.kind || embeddedPlace.kind === 'online')
   const access = ownChat && placeProject && showTeam
-    ? <TeamBox key={ownChat.tabId} state={chatTeam} agent={ownTeamRow} identity={listedFor(ownChat)} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined} />
+    ? <TeamBox state={chatTeam} agent={ownTeamRow} identity={listedFor(ownChat)} projectId={placeProject} tabId={ownChat.tabId} sessionId={ownChat.sessionId ?? undefined} />
     : null
-  const chatAccess = ownChat && (localSource || ownOnline || access) ? <span className="inline-flex items-center gap-1.5">
-    {localSource && <RunOnlineChip key={ownChat.tabId} tabId={ownChat.tabId} sessionId={ownChat.sessionId}
+  // Reset the whole group on a tab switch. Reusing the tab key on siblings left old online buttons mounted.
+  const chatAccess = ownChat && (localSource || ownOnline || access) ? <span key={ownChat.tabId} className="inline-flex items-center gap-1.5">
+    {localSource && <RunOnlineChip tabId={ownChat.tabId} sessionId={ownChat.sessionId}
       started={Boolean(listedFor(ownChat)?.last_message_at || ownChat.isStreaming || ownChat.isCompleted)}
       onContinue={() => setDestination(localSource)} />}
     {ownOnline && <AgentPlacePill tab={ownChat} />}
