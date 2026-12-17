@@ -206,7 +206,7 @@ func TestAdminLimitsAndConnectionsDoNotChurnAccountColors(t *testing.T) {
 	t.Setenv("SUPPORTED_LLM_PROVIDERS", "codex-cli")
 	t.Setenv("CODEX_API_KEY", "sk-server-codex")
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin-1","username":"admin-1","role":"admin","can_create":true},{"id":"member-1","username":"member-1","can_create":true}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin-1","username":"admin-1","admin":true,"role":"admin","can_create":true},{"id":"member-1","username":"member-1","can_create":true}]}`)
 
 	api := &StreamingAPI{}
 	ctx := context.Background()
@@ -232,7 +232,7 @@ func TestAdminLimitsAndConnectionsDoNotChurnAccountColors(t *testing.T) {
 			t.Fatalf("listProviderAccountViews iter %d: %v", i, err)
 		}
 		limReq := httptest.NewRequest(http.MethodGet, "/api/provider-accounts/limits", nil)
-		limReq = limReq.WithContext(context.WithValue(limReq.Context(), UserContextKey, &UserClaims{UserID: "admin-1", Username: "admin-1", Role: "admin"}))
+		limReq = limReq.WithContext(context.WithValue(limReq.Context(), UserContextKey, &UserClaims{UserID: "admin-1", Username: "admin-1"}))
 		limRec := httptest.NewRecorder()
 		api.handleAccountLimits(limRec, limReq)
 		if limRec.Code != http.StatusOK {
