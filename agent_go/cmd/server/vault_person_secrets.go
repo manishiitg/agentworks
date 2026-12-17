@@ -14,6 +14,7 @@ import (
 // through chat; tool replies contain names only and never echo a value.
 
 const vaultSecretPrefix = "VLT_"
+const brainSecretsPath = "Brain"
 
 var vaultSecretUserName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
@@ -115,8 +116,8 @@ func (api *StreamingAPI) checkVaultSecretProjectScope(ctx context.Context, perso
 	}
 	if root == brainSecretsPath {
 		r := (&http.Request{}).WithContext(context.WithValue(ctx, UserContextKey, &UserClaims{UserID: person}))
-		if !brainSecretsManager(r) {
-			return errors.New("only whole-Brain owners manage these secrets")
+		if !currentUserIsAdmin(r) {
+			return errors.New("only administrators can manage legacy Brain secrets")
 		}
 		return nil
 	}

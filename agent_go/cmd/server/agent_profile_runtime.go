@@ -1155,7 +1155,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			}
 		}
 	}
-	knowledgeKey := knowledgeRuntimeConfigKey(workspacePath)
+	knowledgeKey := brainReposConfigKey(workspacePath)
 	if publication != nil {
 		req.Provider, req.ModelID, req.ConnectionID = publication.Provider, publication.ModelID, publication.ConnectionID
 		if req.LLMConfig != nil {

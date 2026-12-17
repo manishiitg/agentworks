@@ -75,7 +75,7 @@ func resolveWorkflowChatPolicy(session string, req QueryRequest, active *ActiveS
 	} else if strings.TrimSpace(session) != "" {
 		chatPolicyRoles.Store(session, chatPolicyRoleSnapshot{Origin: origin, Authority: authority})
 	}
-	return workflowChatPolicy{ChatInstructionsKey: projectChatInstructionsKey(workspace), KnowledgeKey: knowledgeRuntimeConfigKey(workspace), Mode: normalized, Origin: origin, RoleOrigin: roleOrigin, Capabilities: agentworksproduct.ChatCapabilities(normalized, roleOrigin, readOnly), AuthorityKey: authority, ProductProfileID: strings.TrimSpace(req.AgentProfileID)}
+	return workflowChatPolicy{ChatInstructionsKey: projectChatInstructionsKey(workspace), KnowledgeKey: brainReposConfigKey(workspace), Mode: normalized, Origin: origin, RoleOrigin: roleOrigin, Capabilities: agentworksproduct.ChatCapabilities(normalized, roleOrigin, readOnly), AuthorityKey: authority, ProductProfileID: strings.TrimSpace(req.AgentProfileID)}
 }
 
 // describe is the readable form of the parts that make up sessionKey, for the log line that says why a chat's native
