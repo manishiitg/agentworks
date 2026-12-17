@@ -46,30 +46,48 @@ export function normalizeKnowledgeSearch(data: Page & { results?: Array<{ entry:
 
 export type BrainAccessMode = KnowledgeProject['brain_access']
 
+function kbConfig(
+  connection?: string,
+  extra: { params?: Record<string, unknown>; signal?: AbortSignal } = {},
+) {
+  return connection ? { ...extra, connection, skipSessionContext: true } : extra
+}
+
 export const knowledgebaseApi = {
-  prepareAccess: async (args: Record<string, unknown>): Promise<{ proposal_id: string }> => (await api.post('/api/knowledgebase/manage', args)).data,
-  project: async (workspace_path: string, signal?: AbortSignal): Promise<KnowledgeProject> => (await api.get('/api/knowledgebase/project', { params: { workspace_path }, signal })).data,
-  setProjectAccess: async (args: { workspace_path: string; mode: BrainAccessMode; expected_manifest_version: string; request_id: string }): Promise<{ brain_access: BrainAccessMode; manifest_version: string }> => (await api.post('/api/knowledgebase/project', { action: 'set_project_access', ...args })).data,
- proposals: async (): Promise<KnowledgeAccessProposalsResponse> => (await api.get("/api/knowledgebase/access-proposals")).data,
- confirmAccess: async (id: string, approve: boolean, pat?: string): Promise<unknown> => { const body: KnowledgeAccessDecisionRequest = { id, approve, ...(pat ? { pat } : {}) }; return (await api.post("/api/knowledgebase/access-proposals", body)).data },
-  bootstrap: async (signal?: AbortSignal): Promise<KnowledgeBootstrap> => (await api.get('/api/knowledgebase/bootstrap', { signal })).data,
-  folders: async (folder_path: string, cursor = '', signal?: AbortSignal): Promise<{ folders: KnowledgeFolder[]; next_cursor?: string }> => {
-    const { data } = await api.get<Page & { folders?: KnowledgeFolder[] }>('/api/knowledgebase/folders', { params: { folder_path, depth: 1, cursor, limit: 100 }, signal })
+  prepareAccess: async (args: Record<string, unknown>, connection?: string): Promise<{ proposal_id: string }> =>
+    (await api.post('/api/knowledgebase/manage', args, kbConfig(connection))).data,
+  project: async (workspace_path: string, signal?: AbortSignal, connection?: string): Promise<KnowledgeProject> =>
+    (await api.get('/api/knowledgebase/project', kbConfig(connection, { params: { workspace_path }, signal }))).data,
+  setProjectAccess: async (args: { workspace_path: string; mode: BrainAccessMode; expected_manifest_version: string; request_id: string }, connection?: string): Promise<{ brain_access: BrainAccessMode; manifest_version: string }> =>
+    (await api.post('/api/knowledgebase/project', { action: 'set_project_access', ...args }, kbConfig(connection))).data,
+  proposals: async (connection?: string): Promise<KnowledgeAccessProposalsResponse> =>
+    (await api.get('/api/knowledgebase/access-proposals', kbConfig(connection))).data,
+  confirmAccess: async (id: string, approve: boolean, pat?: string, connection?: string): Promise<unknown> => {
+    const body: KnowledgeAccessDecisionRequest = { id, approve, ...(pat ? { pat } : {}) }
+    return (await api.post('/api/knowledgebase/access-proposals', body, kbConfig(connection))).data
+  },
+  bootstrap: async (signal?: AbortSignal, connection?: string): Promise<KnowledgeBootstrap> =>
+    (await api.get('/api/knowledgebase/bootstrap', kbConfig(connection, { signal }))).data,
+  folders: async (folder_path: string, cursor = '', signal?: AbortSignal, connection?: string): Promise<{ folders: KnowledgeFolder[]; next_cursor?: string }> => {
+    const { data } = await api.get<Page & { folders?: KnowledgeFolder[] }>('/api/knowledgebase/folders', kbConfig(connection, { params: { folder_path, depth: 1, cursor, limit: 100 }, signal }))
     return { folders: ((data.items || data.folders || []) as KnowledgeFolder[]).map(folder => ({ ...folder, effective_role: normalizeKnowledgeRole(folder.effective_role) })), next_cursor: data.next_cursor || undefined }
   },
-  entries: async (params: KnowledgeListQuery, signal?: AbortSignal): Promise<{ entries: KnowledgeEntry[]; next_cursor?: string }> => {
-    const { data } = await api.get<Page & { entries?: KnowledgeEntry[] }>('/api/knowledgebase/entries', { params: { limit: 50, ...params }, signal })
+  entries: async (params: KnowledgeListQuery, signal?: AbortSignal, connection?: string): Promise<{ entries: KnowledgeEntry[]; next_cursor?: string }> => {
+    const { data } = await api.get<Page & { entries?: KnowledgeEntry[] }>('/api/knowledgebase/entries', kbConfig(connection, { params: { limit: 50, ...params }, signal }))
     return { entries: (data.items ? data.items.filter(item => item.kind === 'entry' || item.entry_id) : data.entries || []) as KnowledgeEntry[], next_cursor: data.next_cursor || undefined }
   },
-  readPath: async (path: string, signal?: AbortSignal): Promise<KnowledgeRead> => (await api.get('/api/knowledgebase/read', { params: { path }, signal })).data,
-  read: async (entry_id: string, signal?: AbortSignal): Promise<KnowledgeRead> => (await api.get('/api/knowledgebase/read', { params: { entry_id }, signal })).data,
-  search: async (params: KnowledgeListQuery & { query: string }, signal?: AbortSignal): Promise<{ results: Array<{ entry: KnowledgeEntry; excerpt?: string }>; next_cursor?: string }> => {
-    const { data } = await api.get('/api/knowledgebase/search', { params: { limit: 50, ...params }, signal })
+  readPath: async (path: string, signal?: AbortSignal, connection?: string): Promise<KnowledgeRead> =>
+    (await api.get('/api/knowledgebase/read', kbConfig(connection, { params: { path }, signal }))).data,
+  read: async (entry_id: string, signal?: AbortSignal, connection?: string): Promise<KnowledgeRead> =>
+    (await api.get('/api/knowledgebase/read', kbConfig(connection, { params: { entry_id }, signal }))).data,
+  search: async (params: KnowledgeListQuery & { query: string }, signal?: AbortSignal, connection?: string): Promise<{ results: Array<{ entry: KnowledgeEntry; excerpt?: string }>; next_cursor?: string }> => {
+    const { data } = await api.get('/api/knowledgebase/search', kbConfig(connection, { params: { limit: 50, ...params }, signal }))
     return { results: normalizeKnowledgeSearch(data), next_cursor: data.next_cursor || undefined }
   },
-  access: async (folder_path: string, signal?: AbortSignal): Promise<KnowledgeAccess> => normalizeKnowledgeAccess((await api.get('/api/knowledgebase/access', { params: { folder_path }, signal })).data),
-  backup: async (folder_path: string, signal?: AbortSignal): Promise<KnowledgeBackup> => {
-    const { data } = await api.get('/api/knowledgebase/backup', { params: { folder_path }, signal })
+  access: async (folder_path: string, signal?: AbortSignal, connection?: string): Promise<KnowledgeAccess> =>
+    normalizeKnowledgeAccess((await api.get('/api/knowledgebase/access', kbConfig(connection, { params: { folder_path }, signal }))).data),
+  backup: async (folder_path: string, signal?: AbortSignal, connection?: string): Promise<KnowledgeBackup> => {
+    const { data } = await api.get('/api/knowledgebase/backup', kbConfig(connection, { params: { folder_path }, signal }))
     return { ...data, entries: (data.entries || []).map((entry: { entry_id: string; path: string; status?: string; backup_status?: string }) => ({ ...entry, status: entry.status || entry.backup_status || 'pending' })) }
   },
 }

@@ -3,7 +3,7 @@ import { currentProductRoute } from '../../utils/productRoutes'
 import { useProductUrlView } from '../../hooks/useProductUrlView'
 import { useWorkspaceViewPreference } from '../../hooks/useWorkspaceViewPreference'
 import { normalizeViewFrom } from '../../utils/workspaceViewPreference'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { MessageCircle, SlidersHorizontal, X } from 'lucide-react'
 import ChatArea from '../../components/ChatArea'
 import { ModePresetBar } from '../../components/ModePresetBar'
@@ -14,6 +14,7 @@ import { WorkspaceSplitDivider } from '../../components/workspace/WorkspaceSplit
 import { WorkspaceViewIconButton } from '../../components/workflow/WorkspaceViewIconButton'
 import { usePointerDrag } from '../../hooks/usePointerDrag'
 import { knowledgebaseApi, knowledgebaseError, type KnowledgeAccessProposal, type KnowledgeBootstrap } from '../../services/knowledgebaseApi'
+import { KnowledgebaseConnectionContext } from './knowledgebaseConnection'
 import { useAppStore } from '../../stores/useAppStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -40,16 +41,20 @@ function readRatio(): number { try { const ratio = Number(localStorage.getItem('
 
 export function KnowledgebaseSurface({
   embedded = false,
+  connection,
+  networkSwitcher,
   initialView,
   initialFolder,
 }: {
   embedded?: boolean
+  connection?: string
+  networkSwitcher?: ReactNode
   initialView?: string
   initialFolder?: string
 } = {}) {
   const account = useAuthStore(state => state.user?.id)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
-  const scope = JSON.stringify([account, server])
+  const scope = JSON.stringify([account, server, connection ?? ''])
   const [snapshot, setSnapshot] = useState<{ scope: string; data: KnowledgeBootstrap } | null>(null)
   const bootstrap = snapshot?.scope === scope ? snapshot.data : null
   const canManage = !!bootstrap && bootstrap.can_write !== false
@@ -72,7 +77,7 @@ export function KnowledgebaseSurface({
   const [openScope, setOpenScope] = useState<string | null>(null)
   const chatOpen = canManage && openScope === scope
   const navigation = currentServiceChatRequest(useServiceChatNavigation(state => state.request), 'knowledgebase')
-  const chat = useKnowledgebaseChat(bootstrap, scope, canManage && view === 'models', navigation?.tabId, navigation?.token)
+  const chat = useKnowledgebaseChat(bootstrap, scope, canManage && view === 'models', navigation?.tabId, navigation?.token, connection)
   const [ratio, setRatio] = useState(readRatio)
   const [mobilePane, setMobilePane] = useState<'chat' | 'workspace'>('chat')
   const containerRef = useRef<HTMLDivElement>(null)
@@ -98,7 +103,7 @@ export function KnowledgebaseSurface({
   useEffect(() => {
     const controller = new AbortController()
     setError('')
-    void knowledgebaseApi.bootstrap(controller.signal).then(data => {
+    void knowledgebaseApi.bootstrap(controller.signal, connection).then(data => {
       if (controller.signal.aborted) return
       setSnapshot({ scope, data })
       if (data.can_write === false) setOpenScope(null)
@@ -107,7 +112,7 @@ export function KnowledgebaseSurface({
       useAppStore.getState().setAgentMode('multi-agent')
     }).catch(failure => { if (!controller.signal.aborted) setError(knowledgebaseError(failure)) })
     return () => controller.abort()
-  }, [scope, attempt, revision])
+  }, [scope, attempt, revision, connection])
   useEffect(() => {
     setOpenScope(null); setMobilePane('chat'); drag.stop()
     setFolder(currentProductRoute()?.surface === 'knowledgebase' ? currentProductRoute()?.folder ?? '' : '')
@@ -134,14 +139,14 @@ export function KnowledgebaseSurface({
     let active = true
     setProposals([]); setApprovalError('')
     if (!canManage) return
-    const refresh = () => { knowledgebaseApi.proposals().then(data => { if (active) setProposals(data.proposals) }).catch(() => {}) }
+    const refresh = () => { knowledgebaseApi.proposals(connection).then(data => { if (active) setProposals(data.proposals) }).catch(() => {}) }
     refresh(); const timer = window.setInterval(refresh, 15000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [scope, canManage, revision])
+  }, [scope, canManage, revision, connection])
   async function confirmAccess(id: string, approve: boolean, pat?: string) {
     if (!canManage) return
     setApproving(true); setApprovalError('')
-    try { await knowledgebaseApi.confirmAccess(id, approve, pat); setProposals(items => items.filter(item => item.id !== id)); setRevision(value => value + 1) }
+    try { await knowledgebaseApi.confirmAccess(id, approve, pat, connection); setProposals(items => items.filter(item => item.id !== id)); setRevision(value => value + 1) }
     catch (failure) { setApprovalError(knowledgebaseError(failure)) }
     finally { setApproving(false) }
   }
@@ -155,7 +160,7 @@ export function KnowledgebaseSurface({
     if (bounds) drag.start(event, { onMove: clientX => changeRatio((clientX - bounds.left) / bounds.width), onEnd: () => {} })
   }
   const title = BRAIN_PANELS.find(item => item.id === effectiveView)?.label ?? 'Library'
-  return <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-background text-foreground" data-product="knowledgebase" data-testid={embedded ? 'organization-brain-tab' : undefined}>
+  return <KnowledgebaseConnectionContext.Provider value={connection}><div className="flex h-full min-h-0 flex-1 overflow-hidden bg-background text-foreground" data-product="knowledgebase" data-testid={embedded ? 'organization-brain-tab' : undefined}>
     {!embedded && <ModePresetBar reduced />}
     <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <LlmModalHost />
@@ -173,6 +178,7 @@ export function KnowledgebaseSurface({
             ...views.filter(item => ['library', 'access', 'crew', 'backup'].includes(item.id)).map(item => ({ ...item, active: effectiveView === item.id, detail: item.id === 'backup' ? bootstrap.backup_configured ? 'Configured' : 'Not set up' : undefined, attention: item.id === 'backup' && !bootstrap.backup_configured && bootstrap.is_admin, onSelect: () => openView(item.id) })),
           ]} section={effectiveView === 'library' ? undefined : title} onHome={() => { openView('library'); setFolder(''); closeChat() }} />{folder && <span className="truncate text-xs text-muted-foreground" title={folder}>{folder}</span>}</div>}
           toolbar={<div className="ml-auto flex shrink-0 items-center gap-1">
+            {networkSwitcher}
             {chatOpen && <button type="button" onClick={() => setMobilePane(value => value === 'chat' ? 'workspace' : 'chat')} aria-label={mobilePane === 'chat' ? 'Show previous Brain conversation' : 'Show Brain library'} className="grid h-8 w-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted md:hidden"><SlidersHorizontal className="h-4 w-4" /></button>}
           </div>}
           chat={<div className="flex min-h-0 flex-1 flex-col">
@@ -190,5 +196,5 @@ export function KnowledgebaseSurface({
         /></div>}
       </div>
     </div>
-  </div>
+  </div></KnowledgebaseConnectionContext.Provider>
 }

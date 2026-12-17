@@ -2,10 +2,12 @@ import { randomUUID } from '../../utils/randomUUID'
 import { useState, type FormEvent } from 'react'
 import { Archive, CheckCircle2, CircleAlert } from 'lucide-react'
 import { knowledgebaseApi, knowledgebaseError, type KnowledgeBootstrap } from '../../services/knowledgebaseApi'
+import { useKnowledgebaseConnection } from './knowledgebaseConnection'
 import { Button } from '../../components/ui/Button'
 import { WorkspacePageContent } from '../../components/workspace/WorkspacePageContent'
 
 export function KnowledgebaseBackupPanel({ bootstrap, onPrepared, onSecrets }: { bootstrap: KnowledgeBootstrap; onPrepared: () => void; onSecrets: () => void }) {
+  const connection = useKnowledgebaseConnection()
   const [editing, setEditing] = useState(false)
   const [remote, setRemote] = useState('')
   const [username, setUsername] = useState('')
@@ -21,7 +23,8 @@ export function KnowledgebaseBackupPanel({ bootstrap, onPrepared, onSecrets }: {
     event.preventDefault(); if (!canConfigure || busy) return
     setBusy(true); setError(''); setPrepared(false)
     try {
-      await knowledgebaseApi.prepareAccess({ action: 'configure_backup', remote_url: remote.trim(), username: username.trim(), branch: branch.trim(), request_id: randomUUID(), ...(secret.trim() ? { pat_secret: secret.trim() } : {}) })
+      const payload = { action: 'configure_backup', remote_url: remote.trim(), username: username.trim(), branch: branch.trim(), request_id: randomUUID(), ...(secret.trim() ? { pat_secret: secret.trim() } : {}) }
+      await (connection ? knowledgebaseApi.prepareAccess(payload, connection) : knowledgebaseApi.prepareAccess(payload))
       setPrepared(true); setEditing(false); onPrepared()
     } catch (cause) { setError(knowledgebaseError(cause)) }
     finally { setBusy(false) }

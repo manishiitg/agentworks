@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { knowledgebaseApi, knowledgebaseError, type KnowledgeFolder } from '../../services/knowledgebaseApi'
+import { useKnowledgebaseConnection } from './knowledgebaseConnection'
 
 function FolderBranch({ path, name, selected, onSelect, revision, root = false }: { path: string; name: string; selected: string; onSelect: (path: string) => void; revision: number; root?: boolean }) {
+  const connection = useKnowledgebaseConnection()
   const [open, setOpen] = useState(root)
   const [folders, setFolders] = useState<KnowledgeFolder[]>([])
   const [nextCursor, setNextCursor] = useState<string>()
@@ -12,15 +14,15 @@ function FolderBranch({ path, name, selected, onSelect, revision, root = false }
     if (!open) return
     const controller = new AbortController()
     setLoading(true); setError('')
-    void knowledgebaseApi.folders(path, '', controller.signal).then(data => { setFolders(data.folders || []); setNextCursor(data.next_cursor) })
+    void knowledgebaseApi.folders(path, '', controller.signal, connection).then(data => { setFolders(data.folders || []); setNextCursor(data.next_cursor) })
       .catch(error => { if (!controller.signal.aborted) { setFolders([]); setError(knowledgebaseError(error)) } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [path, open, revision])
+  }, [path, open, revision, connection])
   async function more() {
     if (!nextCursor || loading) return
     setLoading(true)
-    try { const data = await knowledgebaseApi.folders(path, nextCursor); setFolders(previous => [...previous, ...(data.folders || [])]); setNextCursor(data.next_cursor) }
+    try { const data = await knowledgebaseApi.folders(path, nextCursor, undefined, connection); setFolders(previous => [...previous, ...(data.folders || [])]); setNextCursor(data.next_cursor) }
     catch (error) { setError(knowledgebaseError(error)) }
     finally { setLoading(false) }
   }

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlannerFile } from '../../services/api-types'
 import { knowledgebaseApi, knowledgebaseError, type KnowledgeEntry, type KnowledgeFolder, type KnowledgeRead } from '../../services/knowledgebaseApi'
+import { useKnowledgebaseConnection } from './knowledgebaseConnection'
 import type { ReadOnlyFileWorkspaceSource } from '../../components/workspace/fileWorkspaceSource'
 import { BinaryFilePreview } from './BinaryFilePreview'
 
 export function useKnowledgebaseFiles(revision: number, active: boolean, onFolder: (path: string) => void, folder = ''): ReadOnlyFileWorkspaceSource {
+  const connection = useKnowledgebaseConnection()
   const reportedFolder = useRef<string | null>(null)
   const reportFolder = (path: string) => { reportedFolder.current = path; onFolder(path) }
   const [files, setFiles] = useState<PlannerFile[]>([])
@@ -33,7 +35,7 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
     setRead(null); setSelectedPath(path); selectedRef.current = path; setShowFileContent(true); setLoadingFileContent(true); setError(null)
     reportFolder(entry?.folder_path ?? path.split('/').slice(0, -1).join('/'))
     try {
-      const result = entry ? await knowledgebaseApi.read(entry.entry_id, controller.signal) : await knowledgebaseApi.readPath(path, controller.signal)
+      const result = entry ? await knowledgebaseApi.read(entry.entry_id, controller.signal, connection) : await knowledgebaseApi.readPath(path, controller.signal, connection)
       if (controller.signal.aborted) return
       entryIndex.current.set(path, result.entry)
       setRead(result)
@@ -43,7 +45,7 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
       setRead(null); setShowFileContent(false); setSelectedPath(null); selectedRef.current = null
       setOpenTabs(tabs => tabs.filter(tab => tab.path !== path)); setError(knowledgebaseError(failure))
     } finally { if (!controller.signal.aborted) setLoadingFileContent(false) }
-  }, [onFolder])
+  }, [onFolder, connection])
 
   // Each folder's direct children are fetched once and cached. Expanding a folder fetches only that folder, and the
   // tree is rebuilt from the cache at once; a refresh refetches the root and every open folder in parallel. The old
@@ -58,12 +60,12 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
     const [folders, entries] = await Promise.all([
       (async () => {
         const items: KnowledgeFolder[] = []; let cursor = ''
-        do { const page = await knowledgebaseApi.folders(path, cursor, signal); items.push(...page.folders); cursor = page.next_cursor || '' } while (cursor)
+        do { const page = await knowledgebaseApi.folders(path, cursor, signal, connection); items.push(...page.folders); cursor = page.next_cursor || '' } while (cursor)
         return items.filter(folder => folder.path !== path)
       })(),
       (async () => {
         const items: KnowledgeEntry[] = []; let cursor = ''
-        do { const page = await knowledgebaseApi.entries({ folder_path: path, cursor, limit: 100 }, signal); items.push(...page.entries); cursor = page.next_cursor || '' } while (cursor)
+        do { const page = await knowledgebaseApi.entries({ folder_path: path, cursor, limit: 100 }, signal, connection); items.push(...page.entries); cursor = page.next_cursor || '' } while (cursor)
         return items.filter(entry => entry.folder_path === path)
       })(),
     ])
@@ -72,7 +74,7 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
     const next = new Map(entryIndex.current)
     for (const entry of entries) next.set(entry.path, entry)
     entryIndex.current = next
-  }, [])
+  }, [connection])
 
   const rebuild = useCallback(() => {
     const build = (path: string): PlannerFile[] => {
@@ -117,7 +119,7 @@ export function useKnowledgebaseFiles(revision: number, active: boolean, onFolde
         const entry = next.get(path)
         if (!entry) return
         try {
-          const result = await knowledgebaseApi.read(entry.entry_id, controller.signal)
+          const result = await knowledgebaseApi.read(entry.entry_id, controller.signal, connection)
           if (!controller.signal.aborted && selectedRef.current === path && readGeneration.current === readVersion) setRead(result)
         } catch (failure) {
           if (controller.signal.aborted || readGeneration.current !== readVersion) return
