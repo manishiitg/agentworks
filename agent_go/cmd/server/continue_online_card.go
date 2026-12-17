@@ -51,7 +51,7 @@ func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
 			}
 			files = append(files, line)
 		}
-		repos = append(repos, map[string]any{"name": repo.Name, "branch": repo.Branch, "unpushed_commits": repo.Unpushed, "changes": files, "online_can_fetch": repo.Fetch})
+		repos = append(repos, map[string]any{"name": repo.Name, "branch": repo.Branch, "head": repo.Head, "checkout_only": repo.CheckoutOnly, "checkout": repo.Checkout, "remote": repo.Remote, "unpushed_commits": repo.Unpushed, "changes": files, "online_can_fetch": repo.Fetch})
 	}
 	lines := func(list []continueOnlineFile) []string {
 		out := []string{}
@@ -748,16 +748,18 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		if !repo.sends() {
 			continue
 		}
-		n := step("Pushing " + repo.Branch + " (" + repo.Name + ")")
-		sha, err := continueOnlineSnapshot(repo)
-		if err == nil {
-			_, err = continueOnlineGitErr(repo.Root, 2*time.Minute, "push", "origin", "+"+sha+":refs/heads/"+repo.Branch) // the branch is this move's own; trying again replaces it
-		}
+		n := step("Checking the version of " + repo.Name)
+		sha, err := continueOnlinePrepareGit(repo)
 		if err != nil {
-			fail(n, "push_failed", repo.Name+": "+err.Error(), repo.Name+": push failed ("+err.Error()+"). Check you can push to "+repo.Remote+", then try again.")
+			fail(n, "git_failed", repo.Name+": "+err.Error(), repo.Name+": "+err.Error())
 			return
 		}
-		finish(n, "Pushed "+repo.Branch+" ("+repo.Name+"); your other uncommitted work stays as it is")
+		repo.Head = sha
+		if repo.CheckoutOnly {
+			finish(n, "Pinned "+repo.Name+" at "+sha[:12]+" for online checkout (no push)")
+		} else {
+			finish(n, "Pushed "+repo.Branch+" ("+repo.Name+"); your other uncommitted work stays as it is")
+		}
 		branches = append(branches, repo)
 	}
 	copied, problems := []string{}, []string{}
