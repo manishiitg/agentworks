@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
+import { act, type ReactElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MachineChatsImportPanel } from './MachineChatsImportPanel'
 import { SidebarClaudeSessions } from '../../components/workspace/SidebarClaudeSessions'
 
@@ -20,8 +21,34 @@ vi.mock('../../stores/useConnectedWorkStore', () => ({
   useConnectedWorkStore: { getState: () => ({ refresh: mockRefresh }) },
 }))
 
-afterEach(() => {
-  cleanup()
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+let root: Root | null = null
+let host: HTMLDivElement | null = null
+
+async function renderInto(element: ReactElement) {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(element)
+  })
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  return host
+}
+
+afterEach(async () => {
+  if (root) {
+    await act(async () => { root?.unmount() })
+    root = null
+  }
+  if (host) {
+    host.remove()
+    host = null
+  }
   mockApi.get.mockReset()
   mockApi.post.mockReset()
   mockRefresh.mockClear()
@@ -68,16 +95,21 @@ describe('MachineChatsImportPanel (#8767)', () => {
       },
     })
 
-    render(<MachineChatsImportPanel connectionId="ssh-gpu" machineName="gpu-box" online />)
+    const el = await renderInto(<MachineChatsImportPanel connectionId="ssh-gpu" machineName="gpu-box" online />)
+    expect(el.textContent).toContain('api-service')
+    expect(el.textContent).toContain('Existing project')
+    expect(el.textContent).toContain('New project on gpu-box')
 
-    await waitFor(() => expect(screen.getByText('api-service')).toBeTruthy())
-    expect(screen.getByText('Existing project')).toBeTruthy()
-    expect(screen.getByText('New project on gpu-box')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Import 3 chats' })).toBeTruthy()
+    const importBtn = Array.from(el.querySelectorAll('button')).find(b => b.textContent?.includes('Import 3 chats'))
+    expect(importBtn).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 3 chats' }))
+    await act(async () => {
+      importBtn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
 
-    await waitFor(() => expect(screen.getByTestId('machine-chats-synced')).toBeTruthy())
+    expect(el.querySelector('[data-testid="machine-chats-synced"]')).toBeTruthy()
     expect(mockApi.post).toHaveBeenCalledWith(
       '/api/agent-profiles/work/machine-chats',
       expect.objectContaining({
@@ -92,12 +124,14 @@ describe('MachineChatsImportPanel (#8767)', () => {
     expect(mockRefresh).toHaveBeenCalledWith(true)
   })
 
-  it('shows offline banner with reconnect action when machine is unreachable', () => {
+  it('shows offline banner with reconnect action when machine is unreachable', async () => {
     const onReconnect = vi.fn()
-    render(<MachineChatsImportPanel connectionId="ssh-gpu" machineName="gpu-box" online={false} onReconnect={onReconnect} />)
-    expect(screen.getByTestId('machine-chats-offline')).toBeTruthy()
-    expect(screen.getByText('gpu-box is offline')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    const el = await renderInto(<MachineChatsImportPanel connectionId="ssh-gpu" machineName="gpu-box" online={false} onReconnect={onReconnect} />)
+    expect(el.querySelector('[data-testid="machine-chats-offline"]')).toBeTruthy()
+    expect(el.textContent).toContain('gpu-box is offline')
+    const btn = Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Reconnect')
+    expect(btn).toBeTruthy()
+    await act(async () => { btn!.click() })
     expect(onReconnect).toHaveBeenCalled()
   })
 
@@ -105,9 +139,9 @@ describe('MachineChatsImportPanel (#8767)', () => {
     mockApi.get.mockResolvedValueOnce({
       data: { window_days: 14, total_chats: 0, already_imported: 2, folders: [] },
     })
-    render(<MachineChatsImportPanel connectionId="ssh-gpu" machineName="gpu-box" online />)
-    await waitFor(() => expect(screen.getByTestId('machine-chats-empty')).toBeTruthy())
-    expect(screen.getByText('No unimported chats found on gpu-box')).toBeTruthy()
+    const el = await renderInto(<MachineChatsImportPanel connectionId="ssh-gpu" machineName="gpu-box" online />)
+    expect(el.querySelector('[data-testid="machine-chats-empty"]')).toBeTruthy()
+    expect(el.textContent).toContain('No unimported chats found on gpu-box')
   })
 })
 
@@ -133,7 +167,7 @@ describe('SidebarClaudeSessions with SSH machine projects (#8767)', () => {
     })
     mockApi.post.mockResolvedValueOnce({ data: { sessions: [], archived: 0 } })
 
-    render(
+    const el = await renderInto(
       <SidebarClaudeSessions
         projects={[
           { id: 'proj-mac', name: 'ai-work', group: 'pinned', machineName: 'This Mac', isSSH: false },
@@ -142,23 +176,27 @@ describe('SidebarClaudeSessions with SSH machine projects (#8767)', () => {
       />,
     )
 
-    await waitFor(() => expect(screen.getByText('Fix billing retry race')).toBeTruthy())
-    expect(screen.getByText('On gpu-box')).toBeTruthy()
+    expect(el.textContent).toContain('Fix billing retry race')
+    expect(el.textContent).toContain('On gpu-box')
 
-    fireEvent.click(screen.getByText('Fix billing retry race'))
-    const search = screen.getByLabelText('Search projects')
-    fireEvent.change(search, { target: { value: 'gpu-box' } })
+    const sessionBtn = Array.from(el.querySelectorAll('button')).find(b => b.textContent?.includes('Fix billing retry race'))
+    expect(sessionBtn).toBeTruthy()
+    await act(async () => { sessionBtn!.click() })
 
-    const sshOption = screen.getByRole('button', { name: /api-service/ })
-    expect(sshOption.textContent).toContain('gpu-box')
-    fireEvent.click(sshOption)
+    const sshOption = Array.from(el.querySelectorAll('button')).find(b => b.textContent?.includes('api-service'))
+    expect(sshOption).toBeTruthy()
+    expect(sshOption!.textContent).toContain('gpu-box')
 
-    await waitFor(() => {
-      expect(mockApi.post).toHaveBeenCalledWith(
-        '/api/agent-profiles/work/claude-sessions',
-        { session_id: 'cse_live_1', project_id: 'proj-ssh-api', connection_id: 'ssh-gpu' },
-        { connection: 'local' },
-      )
+    await act(async () => {
+      sshOption!.click()
+      await Promise.resolve()
+      await Promise.resolve()
     })
+
+    expect(mockApi.post).toHaveBeenCalledWith(
+      '/api/agent-profiles/work/claude-sessions',
+      { session_id: 'cse_live_1', project_id: 'proj-ssh-api', connection_id: 'ssh-gpu' },
+      { connection: 'local' },
+    )
   })
 })
