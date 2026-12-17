@@ -4,6 +4,7 @@ import { teamFailure, teamRequest } from '../../products/work/teamApi'
 import { sendToTab } from '../../utils/agentPurposeDraft'
 import { CONTINUE_ONLINE_ASK } from './ContinueOnline'
 import { RunOnlineReview, isPersonal, type Place } from './RunOnlineReview'
+import type { OnlineAccess } from './RunOnlineAccess'
 
 const route = '/continue-online/destinations'
 
@@ -33,6 +34,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
   const dialog = useRef<HTMLDialogElement>(null)
   const [places, setPlaces] = useState<Place[]>()
   const [choice, choose] = useState<Place>()
+  const [accessSupported, setAccessSupported] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
@@ -47,7 +49,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
     setBusy(false)
     setPlaces(undefined)
     choose(undefined)
-    teamRequest<{ places: Place[] }>({ project }, route, 'GET', undefined, false, request.signal)
+    teamRequest<{ places: Place[]; access_supported?: boolean }>({ project }, route, 'GET', undefined, false, request.signal)
       .then(data => {
         if (request.signal.aborted) return
         const usable = (data.places || []).filter(row => !row.problem)
@@ -60,6 +62,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
           void confirm(usable[0], request.signal)
           return
         }
+        setAccessSupported(!app && data.access_supported === true)
         setPlaces(usable)
         choose(initial)
         if (!usable.length) setError(data.places?.find(row => row.problem)?.problem || 'No destination is available right now.')
@@ -68,7 +71,7 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
     return () => request.abort()
   }, [project, chatKey, tabId, attempt])
 
-  async function confirm(place: Place, signal?: AbortSignal) {
+  async function confirm(place: Place, signal?: AbortSignal, access?: OnlineAccess) {
     setBusy(true)
     setError('')
     onStep?.(`confirm,place=${place.kind}-${place.space || 'none'}`)
@@ -79,7 +82,9 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
         setError("The app's agent chat didn't open. Open it from the left menu and try again.")
         return
       }
-      const { ref } = await withLimit(teamRequest<{ ref: string }>({ project }, route, 'POST', { key: chat.chatKey, place, ...(app ? { app: app.id } : {}) }, false, signal), 30000, 'pick')
+      const { ref } = await withLimit(teamRequest<{ ref: string }>({ project }, route, 'POST', {
+        key: chat.chatKey, place, ...(app ? { app: app.id } : {}), ...(access ? { access } : {}),
+      }, false, signal), 30000, 'pick')
       onStep?.('picked')
       if (signal?.aborted || !dialog.current?.open) {
         onStep?.(`stopped,aborted=${!!signal?.aborted}`)
@@ -107,11 +112,12 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
   }
 
   if (!app) return <dialog ref={dialog} aria-labelledby="continue-title"
-    className="m-auto max-h-[94dvh] w-[29.5rem] max-w-[96vw] overflow-y-auto rounded-2xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-background/50 sm:p-5"
+    className="m-auto max-h-[94dvh] w-[31.625rem] max-w-[96vw] overflow-y-auto rounded-2xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-background/50 sm:p-5"
     onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <RunOnlineReview key={attempt} places={places} choice={choice} busy={busy} error={error}
       choose={place => { choose(place); setError('') }} close={close} retry={() => retry(n => n + 1)}
-      confirm={place => void confirm(place)} />
+      source={{ project, tabId, chatKey }} accessSupported={accessSupported}
+      confirm={(place, access) => void confirm(place, undefined, access)} />
   </dialog>
 
   return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-foreground/20"

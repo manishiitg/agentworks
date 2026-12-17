@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { ArrowRight, Check, ChevronLeft, Cloud, Laptop, Loader2, Lock, Server, Users, X } from 'lucide-react'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { openConnectedServers } from '../workspace/ConnectedServersMenuItem'
+import { RunOnlineAccess, type OnlineAccess } from './RunOnlineAccess'
+import type { Source } from './useOnlineAccessDraft'
 
 export type Place = {
   kind: 'server' | 'ssh'; space?: 'mine' | 'team'; connection: string; team?: string; project: string
@@ -14,24 +16,26 @@ const link = 'inline-flex items-center gap-1 rounded font-medium text-primary ho
 const heading = 'text-xl font-semibold tracking-tight'
 const note = 'mt-1.5 leading-relaxed text-muted-foreground'
 
-function Destination({ place }: { place: Place }) {
+function Destination({ place, combined }: { place: Place; combined: boolean }) {
   const machine = place.kind === 'ssh'
-  const Icon = machine ? Server : isPersonal(place) ? Cloud : Users
+  const cloud = !machine && (combined || isPersonal(place))
+  const Icon = machine ? Server : cloud ? Cloud : Users
   return <>
     <Icon aria-hidden size={18} className="shrink-0 text-primary" />
     <span className="min-w-0 flex-1">
-      <span className="block font-medium">{machine ? place.name : isPersonal(place) ? 'Company cloud' : place.project_name}
-        {isPersonal(place) && <span className="ml-2 inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">Recommended</span>}
+      <span className="block font-medium">{machine ? place.name : cloud ? 'Company cloud' : place.project_name}
+        {cloud && <span className="ml-2 inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">Recommended</span>}
       </span>
-      <span className="mt-0.5 block text-xs text-muted-foreground">{machine ? place.project_name + ' · SSH' : isPersonal(place)
+      <span className="mt-0.5 block text-xs text-muted-foreground">{machine ? place.project_name + ' · SSH' : combined ? 'Run privately or let your Team use the agent.' : isPersonal(place)
         ? 'Private online project · Just me' : 'Team project · Co-owners can read the new chat'}</span>
     </span>
   </>
 }
 
-export function RunOnlineReview({ places, choice, busy, error, choose, close, retry, confirm }: {
+export function RunOnlineReview({ source, accessSupported, places, choice, busy, error, choose, close, retry, confirm }: {
+  source: Source; accessSupported: boolean
   places?: Place[]; choice?: Place; busy: boolean; error: string
-  choose: (place: Place) => void; close: () => void; retry: () => void; confirm: (place: Place) => void
+  choose: (place: Place) => void; close: () => void; retry: () => void; confirm: (place: Place, access?: OnlineAccess) => void
 }) {
   const [step, setStep] = useState<'review' | 'choose' | 'machine'>('review')
   const here = desktopLabels()
@@ -40,11 +44,17 @@ export function RunOnlineReview({ places, choice, busy, error, choose, close, re
   const team = choice && !machine && !isPersonal(choice)
   const Target = machine ? Server : Cloud
   const Audience = team ? Users : Lock
-  const options = (kind: Place['kind']) => places?.filter(row => row.kind === kind).map(row =>
+  // Both destinations use one company connection. Only combine that exact pair.
+  const mine = places?.find(isPersonal)
+  const shared = places?.find(row => row.kind === 'server' && row.space === 'team')
+  const combined = !!(accessSupported && mine && shared && mine.team === shared.team &&
+    mine.connection === shared.connection && places?.filter(row => row.kind === 'server').length === 2)
+  const locations = combined ? places?.filter(row => row !== shared) : places
+  const options = (kind: Place['kind']) => locations?.filter(row => row.kind === kind).map(row =>
     <button key={JSON.stringify([row.kind, row.space, row.connection, row.project])}
       aria-pressed={row === choice} className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/5"
       onClick={() => { choose(row); setStep('review') }}>
-      <Destination place={row} />
+      <Destination place={row} combined={combined} />
       {row === choice && <Check aria-hidden size={16} className="shrink-0 text-primary" />}
     </button>)
   const back = <button disabled={busy} className={link} onClick={() => setStep('review')}><ChevronLeft size={15} />Back</button>
@@ -76,7 +86,11 @@ export function RunOnlineReview({ places, choice, busy, error, choose, close, re
         <div className="space-y-2">{options('ssh')}</div>
         <p className={note}>A linked machine needs to stay on and connected.</p>
       </>}
-    </> : choice && <>
+    </> : combined && mine && shared && choice === mine ?
+      <RunOnlineAccess source={source} mine={mine} team={shared} busy={busy} error={error}
+        change={locations && locations.length > 1 ? () => setStep('choose') : undefined}
+        cancel={close} clearError={() => choose(mine)} confirm={confirm} />
+    : choice && <>
       {step === 'machine' ? <>
         <h3 className={heading}>Continue on {choice.name}?</h3>
         <p className={note}>Keep this machine on and connected. Your agent will check what it needs before transferring.</p>
