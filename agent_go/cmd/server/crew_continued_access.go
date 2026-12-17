@@ -118,7 +118,7 @@ func applyContinuedAccess(project, maker, chatID, mode string, grants map[string
 		return refuse(reg.ID, "no_eligible_people", "There are no other active people in this online project to share with.")
 	}
 
-	want, reason, err := buildContinuedAccessState(mode, eligible, grants)
+	want, reason, err := buildContinuedAccessState(project, mode, eligible, grants)
 	if err != nil {
 		return refuse(reg.ID, reason, err.Error())
 	}
@@ -184,7 +184,7 @@ func crewContinuedAccessEligiblePeople(t crewTeam, project, maker string) []stri
 	return out
 }
 
-func buildContinuedAccessState(mode string, eligible []string, grants map[string]string) (continuedAccessState, string, error) {
+func buildContinuedAccessState(project, mode string, eligible []string, grants map[string]string) (continuedAccessState, string, error) {
 	switch mode {
 	case continuedAccessModeAsk:
 		return continuedAccessState{shared: true}, "", nil
@@ -200,6 +200,9 @@ func buildContinuedAccessState(mode string, eligible []string, grants map[string
 		for id, level := range grants {
 			if id == "" || strings.TrimSpace(id) != id || !eligibleSet[id] {
 				return continuedAccessState{}, "ineligible_person", fmt.Errorf("person %q is not an eligible current member of this project; review access again", id)
+			}
+			if (level == continuedAccessGrantNone || level == continuedAccessGrantAsk) && crewServerProjectBuilder(project, id) {
+				return continuedAccessState{}, "co_owner_exclusion", errors.New("project owners and co-owners automatically have read access in this online project; review access again")
 			}
 			switch level {
 			case continuedAccessGrantNone:
