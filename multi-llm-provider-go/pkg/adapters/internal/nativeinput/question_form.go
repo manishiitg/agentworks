@@ -1,4 +1,4 @@
-package acpcli
+package nativeinput
 
 import (
 	"context"
@@ -8,17 +8,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/nativeinput"
 )
 
-// Agents such as OpenCode and Antigravity (agy) ask multiple-choice questions
-// as an elicitation form: a "qN" field with choices, plus an optional companion
-// string field ("qN_custom" in OpenCode, "qN_other" in agy) for a typed answer.
-// Shown as a generic form, each companion would become a second question; here
-// each pair is one question whose typed answer fills the companion.
+// Several agents and MCP servers (OpenCode: qN + qN_custom, Antigravity:
+// qN + qN_other, AgentWorks workspace elicitation: qN + qN_other) ask
+// multiple-choice questions as paired elicitation form fields. Shown as a
+// generic form, each companion becomes a second question and breaks
+// AllowOther; here each pair collapses into one card question whose typed
+// answer populates the companion field.
 type questionForm struct {
-	questions       []nativeinput.Question
+	questions       []Question
 	values          []map[string]string // per question: choice label -> const/enum value
 	companionSuffix []string            // "", "_custom", or "_other"
 }
@@ -58,15 +57,18 @@ func questionCompanion(id string, field questionSchemaField) (owner, suffix stri
 		}
 	}
 	if owner, cut := strings.CutSuffix(id, "_other"); cut && questionFieldID.MatchString(owner) {
-		if strings.HasPrefix(field.Description, "Optional free-form answer") || strings.EqualFold(strings.TrimSpace(field.Title), "Other") {
+		title := strings.TrimSpace(field.Title)
+		if strings.HasPrefix(field.Description, "Optional free-form answer") ||
+			strings.EqualFold(title, "Other") ||
+			strings.HasSuffix(title, " — another answer") {
 			return owner, "_other", true
 		}
 	}
 	return "", "", false
 }
 
-func extractQuestionChoices(enum, enumNames []string, titled []questionChoice) ([]nativeinput.Option, map[string]string, bool) {
-	options := make([]nativeinput.Option, 0, len(titled)+len(enum))
+func extractQuestionChoices(enum, enumNames []string, titled []questionChoice) ([]Option, map[string]string, bool) {
+	options := make([]Option, 0, len(titled)+len(enum))
 	values := map[string]string{}
 	add := func(label, value, desc string) bool {
 		label = strings.TrimSpace(label)
@@ -80,7 +82,7 @@ func extractQuestionChoices(enum, enumNames []string, titled []questionChoice) (
 			label += " (" + value + ")"
 		}
 		values[label] = value
-		options = append(options, nativeinput.Option{Label: label, Description: strings.TrimSpace(desc)})
+		options = append(options, Option{Label: label, Description: strings.TrimSpace(desc)})
 		return true
 	}
 	if len(titled) > 0 {
@@ -132,6 +134,9 @@ func parseQuestionForm(raw json.RawMessage) (questionForm, bool) {
 		}
 		companions[owner] = suffix
 	}
+	if len(ids) == 0 || len(ids) > 12 {
+		return questionForm{}, false
+	}
 	sort.Slice(ids, func(i, j int) bool {
 		a, _ := strconv.Atoi(ids[i][1:])
 		b, _ := strconv.Atoi(ids[j][1:])
@@ -141,16 +146,23 @@ func parseQuestionForm(raw json.RawMessage) (questionForm, bool) {
 	choices := 0
 	for _, id := range ids {
 		field := schema.Properties[id]
-		if strings.TrimSpace(field.Title) == "" {
+		title := strings.TrimSpace(field.Title)
+		if title == "" {
 			return questionForm{}, false
 		}
+		desc := strings.TrimSpace(field.Description)
 		suffix := companions[id]
-		text := strings.TrimSpace(field.Description)
-		if text == "" {
-			text = strings.TrimSpace(field.Title)
+		// OpenCode puts a short header in title and the prompt in description alongside oneOf options.
+		// Enum/array schemas (agy, AgentWorks workspace elicitation) put the question in title and
+		// optional option hints in description.
+		text := title
+		if len(field.OneOf) > 0 && desc != "" {
+			text = desc
+		} else if desc != "" && desc != title {
+			text = title + "\n" + desc
 		}
-		q := nativeinput.Question{ID: id, Header: strings.TrimSpace(field.Title), Question: text}
-		var options []nativeinput.Option
+		q := Question{ID: id, Header: title, Question: text}
+		var options []Option
 		var values map[string]string
 		var ok bool
 		switch field.Type {
@@ -179,6 +191,9 @@ func parseQuestionForm(raw json.RawMessage) (questionForm, bool) {
 		default:
 			return questionForm{}, false
 		}
+		if len(options) > 12 {
+			return questionForm{}, false
+		}
 		q.Options = options
 		if len(q.Options) > 0 {
 			choices++
@@ -191,11 +206,11 @@ func parseQuestionForm(raw json.RawMessage) (questionForm, bool) {
 	return form, choices > 0
 }
 
-func (f questionForm) ask(ctx context.Context, provider, agent string) nativeinput.FormResult {
-	answers, err := nativeinput.AskWithKind(ctx, nativeinput.FormRequest, f.questions)
+func (f questionForm) ask(ctx context.Context, provider, server string) FormResult {
+	answers, err := AskWithKind(ctx, FormRequest, f.questions)
 	if err != nil {
-		log.Printf("[NATIVE_FORM] provider=%s agent=%s questions=%d action=cancel reason=not_answered", provider, agent, len(f.questions))
-		return nativeinput.FormResult{Action: "cancel"}
+		log.Printf("[NATIVE_FORM] provider=%s server=%s mode=question_form questions=%d action=cancel reason=not_answered", provider, server, len(f.questions))
+		return FormResult{Action: "cancel"}
 	}
 	content := map[string]any{}
 	for i, q := range f.questions {
@@ -203,16 +218,16 @@ func (f questionForm) ask(ctx context.Context, provider, agent string) nativeinp
 		trimmedOther := strings.TrimSpace(a.OtherText)
 		if q.MultiSelect {
 			if len(a.SelectedLabels) == 0 && trimmedOther == "" {
-				log.Printf("[NATIVE_FORM] provider=%s agent=%s questions=%d action=cancel reason=invalid_answer field=%s", provider, agent, len(f.questions), q.ID)
-				return nativeinput.FormResult{Action: "cancel"}
+				log.Printf("[NATIVE_FORM] provider=%s server=%s mode=question_form questions=%d action=cancel reason=invalid_answer field=%s", provider, server, len(f.questions), q.ID)
+				return FormResult{Action: "cancel"}
 			}
 			if len(a.SelectedLabels) > 0 {
 				picked := make([]string, 0, len(a.SelectedLabels))
 				for _, label := range a.SelectedLabels {
 					val, ok := f.values[i][label]
 					if !ok {
-						log.Printf("[NATIVE_FORM] provider=%s agent=%s questions=%d action=cancel reason=invalid_answer field=%s", provider, agent, len(f.questions), q.ID)
-						return nativeinput.FormResult{Action: "cancel"}
+						log.Printf("[NATIVE_FORM] provider=%s server=%s mode=question_form questions=%d action=cancel reason=invalid_answer field=%s", provider, server, len(f.questions), q.ID)
+						return FormResult{Action: "cancel"}
 					}
 					picked = append(picked, val)
 				}
@@ -232,8 +247,8 @@ func (f questionForm) ask(ctx context.Context, provider, agent string) nativeinp
 		case len(a.SelectedLabels) == 1 && trimmedOther == "":
 			val, ok := f.values[i][a.SelectedLabels[0]]
 			if !ok {
-				log.Printf("[NATIVE_FORM] provider=%s agent=%s questions=%d action=cancel reason=invalid_answer field=%s", provider, agent, len(f.questions), q.ID)
-				return nativeinput.FormResult{Action: "cancel"}
+				log.Printf("[NATIVE_FORM] provider=%s server=%s mode=question_form questions=%d action=cancel reason=invalid_answer field=%s", provider, server, len(f.questions), q.ID)
+				return FormResult{Action: "cancel"}
 			}
 			content[q.ID] = val
 		case len(a.SelectedLabels) == 0 && trimmedOther != "":
@@ -243,10 +258,10 @@ func (f questionForm) ask(ctx context.Context, provider, agent string) nativeinp
 				content[q.ID] = trimmedOther
 			}
 		default:
-			log.Printf("[NATIVE_FORM] provider=%s agent=%s questions=%d action=cancel reason=invalid_answer field=%s", provider, agent, len(f.questions), q.ID)
-			return nativeinput.FormResult{Action: "cancel"}
+			log.Printf("[NATIVE_FORM] provider=%s server=%s mode=question_form questions=%d action=cancel reason=invalid_answer field=%s", provider, server, len(f.questions), q.ID)
+			return FormResult{Action: "cancel"}
 		}
 	}
-	log.Printf("[NATIVE_FORM] provider=%s agent=%s questions=%d action=accept", provider, agent, len(f.questions))
-	return nativeinput.FormResult{Action: "accept", Content: content}
+	log.Printf("[NATIVE_FORM] provider=%s server=%s mode=question_form questions=%d action=accept", provider, server, len(f.questions))
+	return FormResult{Action: "accept", Content: content}
 }
