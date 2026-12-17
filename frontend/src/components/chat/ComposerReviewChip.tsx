@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { CheckCheck, Loader2, MessageSquare } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import {
@@ -43,7 +43,7 @@ export function reviewChipState(drafts: number, threads: ReviewThread[], now = D
 /** Above the message box: review comments not sent yet; once sent, how many
  * are open or addressed (Resolve addressed); once all are resolved and the
  * repository has uncommitted files, Commit (ready to ship). */
-export function ComposerReviewChip({ tabId, sessionId, workspacePath = '', canSend = true }: { tabId: string; sessionId: string; workspacePath?: string; canSend?: boolean }) {
+export const ComposerReviewChip = memo(function ComposerReviewChip({ tabId, sessionId, workspacePath = '', canSend = true }: { tabId: string; sessionId: string; workspacePath?: string; canSend?: boolean }) {
   const batch = useDiffReviewBatchStore(selectDiffReviewBatch(diffReviewBatchKey(tabId, sessionId)))
   const threads = useDiffReviewBatchStore(selectReviewThreads(sessionId))
   const canReview = useDiffReviewBatchStore(state => Boolean(state.sessions[sessionId]?.canReview))
@@ -55,6 +55,12 @@ export function ComposerReviewChip({ tabId, sessionId, workspacePath = '', canSe
   const [error, setError] = useState('')
   const [shipDismissed, setShipDismissed] = useState('')
   const project = workspacePath || threadsWorkspace
+
+  useEffect(() => {
+    setBusy(null)
+    setError('')
+    setShipDismissed('')
+  }, [tabId, sessionId])
 
   useEffect(() => {
     if (workspacePath) void loadReviewThreads(tabId, sessionId, workspacePath)
@@ -147,4 +153,4 @@ export function ComposerReviewChip({ tabId, sessionId, workspacePath = '', canSe
     </div>
     {error && <p role="alert" className="mt-1 text-destructive">{error}</p>}
   </div>
-}
+})

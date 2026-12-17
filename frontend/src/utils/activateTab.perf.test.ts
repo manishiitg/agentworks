@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activateTab } from './activateTab'
 import { openAgentTab } from './openAgentTab'
+import { FrontendPerfCollector } from './frontendPerfCore'
 import { createBufferedPersistStorage } from './bufferedPersistStorage'
 import { GlobalHumanFeedbackPrompt } from '../components/GlobalHumanFeedbackPrompt'
 import { useAppStore } from '../stores/useAppStore'
@@ -194,5 +195,33 @@ describe('tab-switch overlay store guards (#8300)', () => {
     } finally {
       await act(async () => root.unmount())
     }
+  })
+
+  it('records post_flush_ms in tab_switch_profile collector records (#8300)', () => {
+    const flushed: Array<Record<string, unknown>> = []
+    const collector = new FrontendPerfCollector({
+      flush: entries => flushed.push(...entries),
+      getRoute: () => '/projects/demo',
+      nowIso: () => '2026-12-17T04:00:00.000Z',
+    })
+    collector.recordTabSwitchProfile({
+      overlayMs: 0.1,
+      pushStateMs: 0.4,
+      activateMs: 2.3,
+      notifyMs: 0.1,
+      handlerMs: 3.1,
+      postFlushMs: 42.6,
+      clickToRafMs: 58.2,
+      targetEvents: 0,
+    })
+    collector.flush(false)
+    expect(flushed).toHaveLength(1)
+    expect(flushed[0]).toMatchObject({
+      kind: 'tab_switch_profile',
+      handler_ms: 3.1,
+      post_flush_ms: 42.6,
+      click_to_raf_ms: 58.2,
+      target_events: 0,
+    })
   })
 })

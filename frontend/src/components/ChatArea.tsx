@@ -3924,12 +3924,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} onPinnedChange={handlePinnedBackgroundChange} />}
       {!hideInput && observingOwnerTab && pairTasks && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} pair={pairTasks} />}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
-        <ComposerReviewChip key={`${activeTab.tabId}:${activeSessionId}`} tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
+        <ComposerReviewChip tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab?.metadata?.agentProfileProjectId && (
         <>
           <OwnChatOverlapBanner
-            key={`${activeTab.metadata.agentProfileProjectId}:${activeTab.metadata.agentProfileConversationKey || activeSessionId || ''}`}
             projectId={activeTab.metadata.agentProfileProjectId}
             chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
             isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}
@@ -3937,7 +3936,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         </>
       )}
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && !activeTab.metadata.isViewOnly && !isReadOnlyRunView && (
-        <UseMineCard key={`use-mine:${activeTab.tabId}`} tab={activeTab} empty={transcriptEvents.length === 0 && !activeHistoryPending && !historyRestore.error} />
+        <UseMineCard tab={activeTab} empty={transcriptEvents.length === 0 && !activeHistoryPending && !historyRestore.error} />
       )}
       {!hideInput && (
         <PerfProfiler id="chat_input">
@@ -3981,7 +3980,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {/* Scheduled runs show a compact stop action beside the terminal toggle.
           Keep the footer for bot runs and surfaces that hide the input row. */}
       {!observingOwnerTab && isReadOnlyRunView && activeTab && (!activeTab.metadata?.isScheduledRun || hideInput) && (
-        <SessionStopButton key={`run-stop-${activeTab.tabId}`} tabId={activeTab.tabId} footer />
+        <SessionStopButton tabId={activeTab.tabId} footer />
       )}
 
       {/* Toasts render from ToastHost at the app root, so they also appear on

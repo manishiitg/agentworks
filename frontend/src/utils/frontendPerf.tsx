@@ -50,6 +50,7 @@ export function recordTabSwitchProfile(entry: {
   activateMs: number
   notifyMs: number
   handlerMs: number
+  postFlushMs?: number
   clickToRafMs: number
   targetEvents: number
 }): void {

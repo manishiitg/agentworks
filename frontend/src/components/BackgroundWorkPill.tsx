@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { openStepInspection } from '../utils/stepInspection'
 import { Loader2, Square } from 'lucide-react'
 import type { SessionBackgroundWorkItem } from '../services/api-types'
@@ -43,10 +43,11 @@ function transcriptCard(itemId: string): Element | null {
 // steps, workflow runs, sub-agents, calls to other chats or Crews. Each item
 // shows what it is doing now and has its own Stop, which ends only that item.
 // Editable chats use these same rows inside the send-options menu (PLAT-791).
-export function BackgroundWorkPill({ tabId }: { tabId: string }) {
+export const BackgroundWorkPill = memo(function BackgroundWorkPill({ tabId }: { tabId: string }) {
   const [open, setOpen] = useState(false)
   const work = useSessionBackgroundWork(tabId, open)
   const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { setOpen(false) }, [tabId])
   useEffect(() => { if (!work.active) setOpen(false) }, [work.active])
 
   useEffect(() => {
@@ -91,7 +92,7 @@ export function BackgroundWorkPill({ tabId }: { tabId: string }) {
       )}
     </div>
   )
-}
+})
 
 /** Shared rows; the caller can wrap buttons in its menu's keyboard primitives. */
 export function BackgroundWorkList({ work, onOpen, renderAction }: {

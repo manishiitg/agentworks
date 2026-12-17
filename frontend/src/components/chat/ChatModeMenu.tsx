@@ -170,6 +170,16 @@ export const ChatModeMenu = memo(function ChatModeMenu({ sessionId, projectId, p
   const [reachReload, setReachReload] = useState(0)
   const skipCloseAutoFocusRef = useRef(false)
 
+  // Reset transient popover state on tab/session switch so ChatModeMenu can stay mounted across tabs (#8300).
+  useEffect(() => {
+    setOpen(false)
+    setTab('replies')
+    setSubView('main')
+    setWorkerDetails(false)
+    setSaving(false)
+    setGranting(false)
+  }, [sessionId, projectId])
+
   useEffect(() => {
     if (!phone || !open) return
     const onKey = (event: KeyboardEvent) => {

@@ -257,3 +257,23 @@ it('stays mounted without extra mounts when hidden toggles across own and teamma
   expect(getTextarea()).toBeTruthy()
   expect(profilerPhases.filter(p => p === 'mount')).toHaveLength(1)
 })
+
+it('derives the target tab draft on the first render without a nested-update commit (#8300)', async () => {
+  const tabA = makeTab('tab-a', 'session-a', 'Draft A')
+  const tabB = makeTab('tab-b', 'session-b', 'Draft B')
+  useChatStore.setState({
+    activeTabId: tabA.tabId,
+    chatTabs: { [tabA.tabId]: tabA, [tabB.tabId]: tabB },
+    activeSessionsCache: [],
+    tabEvents: {},
+  })
+
+  await renderComposer(tabA.tabId)
+  expect(getTextarea().value).toBe('Draft A')
+  profilerPhases = []
+
+  useChatStore.setState({ activeTabId: tabB.tabId })
+  await renderComposer(tabB.tabId)
+  expect(getTextarea().value).toBe('Draft B')
+  expect(profilerPhases.filter(p => p === 'nested-update')).toEqual([])
+})

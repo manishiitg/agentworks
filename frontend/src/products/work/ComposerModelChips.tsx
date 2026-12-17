@@ -27,7 +27,7 @@ import { fetchChatContextShared, useChatContextView } from './useChatContextView
 import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../../utils/agyModels'
 import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
 
-import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
+import { changeChatContext, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { useChatMachinePlace } from './chatMachinePlace'
@@ -373,7 +373,7 @@ const ComposerModelChips = memo(function ComposerModelChips({ tabId, workspacePa
     const timer = window.setInterval(() => {
       if (document.hidden) return
       void fetchChatContextShared(sessionId, true).then(view => {
-        window.dispatchEvent(new CustomEvent(chatContextChangedEvent, { detail: view }))
+        // fetchChatContextShared already updates contextCache and notifies all useChatContextView subscribers.
         if (!view.model_switch) void queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
       }).catch(() => undefined)
     }, 3000)

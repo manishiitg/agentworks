@@ -25,6 +25,13 @@ function finishTabSwitchProfile(
   targetEvents: number,
 ) {
   const handlerMs = Math.max(0, perfNow() - startedAt)
+  let postFlushMs: number | undefined
+  const scheduleMicrotask = typeof queueMicrotask === 'function'
+    ? queueMicrotask
+    : (cb: () => void) => { void Promise.resolve().then(cb) }
+  scheduleMicrotask(() => {
+    postFlushMs = Math.max(0, perfNow() - startedAt)
+  })
   console.info(
     `[TAB_SWITCH_PERF] event=click_profile overlay_ms=${overlayMs.toFixed(1)} push_state_ms=${pushStateMs.toFixed(1)} activate_ms=${activateMs.toFixed(1)} notify_ms=${notifyMs.toFixed(1)} handler_ms=${handlerMs.toFixed(1)} target_events=${targetEvents}`,
   )
@@ -36,6 +43,7 @@ function finishTabSwitchProfile(
         activateMs,
         notifyMs,
         handlerMs,
+        postFlushMs,
         clickToRafMs: Math.max(0, perfNow() - startedAt),
         targetEvents,
       })
@@ -47,6 +55,7 @@ function finishTabSwitchProfile(
       activateMs,
       notifyMs,
       handlerMs,
+      postFlushMs: handlerMs,
       clickToRafMs: handlerMs,
       targetEvents,
     })

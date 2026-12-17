@@ -75,6 +75,51 @@ const contextNeedsFollowUp = new Map<string, { identity: number; sessionId: stri
 const contextListeners = new Map<string, Set<(view: ChatContextView) => void>>()
 let contextCacheIdentity = captureChatIdentity()
 let lastAccountLimitsNoticeAt = 0
+let contextChangedWindowListenerAttached = false
+let contextChangedEventDispatches = 0
+let contextChangedNotifications = 0
+let contextChangedSkippedDuplicates = 0
+
+function handleSharedContextChangedEvent(event: Event) {
+  const next = (event as CustomEvent<ChatContextView>).detail
+  const sessionId = next?.session_id
+  if (!sessionId) return
+  if (!contextListeners.has(sessionId) && !contextCache.has(`${contextCacheIdentity}:${sessionId}`)) return
+  contextChangedEventDispatches += 1
+  const identity = ensureCurrentContextCache()
+  setContextCacheAndNotify(identity, sessionId, next, 'window_event')
+}
+
+function attachSharedContextChangedListener() {
+  if (contextChangedWindowListenerAttached || typeof window === 'undefined') return
+  window.addEventListener('agentworks:chat-context-changed', handleSharedContextChangedEvent)
+  contextChangedWindowListenerAttached = true
+}
+
+function detachSharedContextChangedListenerIfIdle() {
+  if (!contextChangedWindowListenerAttached || contextListeners.size > 0 || typeof window === 'undefined') return
+  window.removeEventListener('agentworks:chat-context-changed', handleSharedContextChangedEvent)
+  contextChangedWindowListenerAttached = false
+}
+
+export function getChatContextEventPerfStatsForTest() {
+  return {
+    dispatches: contextChangedEventDispatches,
+    notifications: contextChangedNotifications,
+    skippedDuplicates: contextChangedSkippedDuplicates,
+    windowListenerAttached: contextChangedWindowListenerAttached,
+  }
+}
+
+export function resetChatContextEventPerfStatsForTest() {
+  contextChangedEventDispatches = 0
+  contextChangedNotifications = 0
+  contextChangedSkippedDuplicates = 0
+  contextCache.clear()
+  contextInFlight.clear()
+  contextInFlightReason.clear()
+  contextNeedsFollowUp.clear()
+}
 
 type AccountLimitsFeedEntry = {
   refs: number
@@ -98,13 +143,30 @@ function ensureCurrentContextCache(): number {
   return identity
 }
 
-function setContextCacheAndNotify(identity: number, sessionId: string, view: ChatContextView) {
+function setContextCacheAndNotify(
+  identity: number,
+  sessionId: string,
+  view: ChatContextView,
+  source: 'fetch' | 'window_event' = 'fetch',
+) {
   if (!isChatIdentityCurrent(identity)) return
-  contextCache.set(`${identity}:${sessionId}`, { at: Date.now(), view })
+  const key = `${identity}:${sessionId}`
+  const previous = contextCache.get(key)
+  contextCache.set(key, { at: Date.now(), view })
+  if (previous && previous.view === view) {
+    contextChangedSkippedDuplicates += 1
+    return
+  }
   const listeners = contextListeners.get(sessionId)
-  if (!listeners) return
+  if (!listeners || listeners.size === 0) return
   for (const listener of listeners) {
     listener(view)
+  }
+  if (source === 'window_event') {
+    contextChangedNotifications += listeners.size
+    console.info(
+      `[CHAT_CONTEXT_PERF] event=context_changed_fanout subscribers=${listeners.size} dispatches=${contextChangedEventDispatches} skipped_duplicates=${contextChangedSkippedDuplicates}`,
+    )
   }
 }
 
@@ -115,9 +177,11 @@ function subscribeContextListener(sessionId: string, listener: (view: ChatContex
     contextListeners.set(sessionId, set)
   }
   set.add(listener)
+  attachSharedContextChangedListener()
   return () => {
     set?.delete(listener)
     if (set && set.size === 0) contextListeners.delete(sessionId)
+    detachSharedContextChangedListenerIfIdle()
   }
 }
 
@@ -240,11 +304,15 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
     if (!enabled || !sessionId) return undefined
     return selectChatContextRevision(state.tabEvents[sessionId])
   })
-  const [view, setView] = useState<ChatContextView | null>(() => {
-    if (!enabled || !sessionId) return null
-    const identity = ensureCurrentContextCache()
-    return contextCache.get(`${identity}:${sessionId}`)?.view ?? null
-  })
+  const cachedViewForSession = enabled && sessionId
+    ? (contextCache.get(`${ensureCurrentContextCache()}:${sessionId}`)?.view ?? null)
+    : null
+  const [view, setView] = useState<ChatContextView | null>(() => cachedViewForSession)
+  const resolvedView = !enabled || !sessionId
+    ? null
+    : view?.session_id === sessionId
+      ? view
+      : cachedViewForSession
   const [coldRetry, setColdRetry] = useState<{ sessionId: string; count: number }>({ sessionId, count: 0 })
   const retryCount = coldRetry.sessionId === sessionId ? coldRetry.count : 0
 
@@ -252,7 +320,9 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
     if (!enabled || !sessionId || document.visibilityState === 'hidden') return
     const identity = captureChatIdentity()
     void fetchChatContextShared(sessionId, force, reasonKey).then(next => {
-      if (!isCancelled?.() && isChatIdentityCurrent(identity)) setView(next)
+      if (!isCancelled?.() && isChatIdentityCurrent(identity)) {
+        setView(prev => (prev === next ? prev : next))
+      }
     }).catch(() => undefined)
   }, [enabled, sessionId])
 
@@ -261,17 +331,10 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
     let cancelled = false
     const isCancelled = () => cancelled
     const unsubscribeListener = subscribeContextListener(sessionId, next => {
-      if (!cancelled) setView(next)
+      if (!cancelled) setView(prev => (prev === next ? prev : next))
     })
     const unsubscribeAccountLimits = subscribeAccountLimitsFeed(sessionId)
     refresh(false, isCancelled)
-    const changed = (event: Event) => {
-      const next = (event as CustomEvent<ChatContextView>).detail
-      if (next?.session_id === sessionId) {
-        const identity = ensureCurrentContextCache()
-        setContextCacheAndNotify(identity, sessionId, next)
-      }
-    }
     const wakeKey = `chat-context:${sessionId}`
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
@@ -281,7 +344,6 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
       scheduleWakeRefresh(wakeKey, () => refresh(false, isCancelled), 160)
     }
     const interval = busy ? window.setInterval(() => refresh(true, isCancelled, `poll:${Date.now()}`), 30000) : undefined
-    window.addEventListener('agentworks:chat-context-changed', changed)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       cancelled = true
@@ -289,7 +351,6 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
       unsubscribeAccountLimits()
       cancelWakeRefresh(wakeKey)
       if (interval !== undefined) window.clearInterval(interval)
-      window.removeEventListener('agentworks:chat-context-changed', changed)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [sessionId, busy, enabled, refresh])
@@ -306,8 +367,8 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
   // while the server's background usage probe was still running, re-check briefly.
   useEffect(() => {
     if (!enabled || !sessionId || busy) return
-    if (view?.session_id !== sessionId) return
-    if ((view.limits && view.limits.length > 0) || view.limits_note) return
+    if (resolvedView?.session_id !== sessionId) return
+    if ((resolvedView.limits && resolvedView.limits.length > 0) || resolvedView.limits_note) return
     if (retryCount >= COLD_PROBE_RETRY_DELAYS_MS.length) return
     let cancelled = false
     const delay = COLD_PROBE_RETRY_DELAYS_MS[retryCount]
@@ -316,7 +377,7 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
       const identity = captureChatIdentity()
       void fetchChatContextShared(sessionId, false).then(next => {
         if (cancelled || !isChatIdentityCurrent(identity)) return
-        setView(next)
+        setView(prev => (prev === next ? prev : next))
         setColdRetry({ sessionId, count: retryCount + 1 })
       }).catch(() => {
         if (!cancelled) setColdRetry({ sessionId, count: retryCount + 1 })
@@ -326,7 +387,7 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [enabled, sessionId, busy, view, retryCount])
+  }, [enabled, sessionId, busy, resolvedView, retryCount])
 
-  return view?.session_id === sessionId ? view : null
+  return resolvedView
 }
