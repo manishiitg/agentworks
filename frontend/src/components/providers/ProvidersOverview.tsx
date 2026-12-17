@@ -308,16 +308,16 @@ export function ConnectServerForm({ onConnected }: { onConnected?: () => void } 
     return () => window.removeEventListener(SIGN_IN_AGAIN_EVENT, again)
   })
   return (
-    <form noValidate onSubmit={event => { event.preventDefault(); if (server.trim()) void connect(server) }} className="rounded-xl border border-dashed border-gray-300 p-4 dark:border-gray-700">
+    <form noValidate onSubmit={event => { event.preventDefault(); if (server.trim()) void connect(server) }} className="rounded-xl border border-dashed border-border p-4">
       <p className="flex items-center gap-2 text-sm font-medium text-foreground"><Plus className="h-4 w-4" />Connect a server</p>
       <p className="mt-1 text-xs text-muted-foreground">Paste any link from your server's website, then sign in in your browser.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <input type="url" value={server} onChange={event => setServer(event.target.value)} placeholder="https://agents.example.com" disabled={busy || !!pending} aria-label="Server address"
-          className="min-w-64 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800" />
+          className="min-w-64 flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground" />
         <button disabled={busy || !!pending || !server.trim()} className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">{pending ? 'Waiting for sign-in…' : busy ? 'Opening…' : 'Sign in with browser'}</button>
       </div>
-      {pending && <p role="status" className="mt-2 text-xs text-gray-500">Finish signing in in your browser; this updates by itself.</p>}
-      {error && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {pending && <p role="status" className="mt-2 text-xs text-muted-foreground">Finish signing in in your browser; this updates by itself.</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
     </form>
   )
 }
