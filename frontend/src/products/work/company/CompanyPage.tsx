@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { Activity, Bot, LayoutGrid, Building2, DollarSign, KeyRound, PlugZap, Puzzle, Users, X } from 'lucide-react'
+import { Activity, BookOpen, Bot, LayoutGrid, Building2, DollarSign, KeyRound, PlugZap, Puzzle, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
@@ -9,6 +9,7 @@ import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { OrganizationMcpEndpointTab, OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
+import { CompanyBrainPanel } from './CompanyBrainPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
 import { CompanyTeamsSection } from './CompanyTeamsSection'
 import { OrganizationBotsPanel } from './OrganizationBotsPanel'
@@ -50,6 +51,7 @@ export default function CompanyPage() {
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(isAdmin ? [{ id: 'signin' as const, label: 'Connections', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasEndpoint ? [{ id: 'endpoint' as const, label: 'MCP endpoint', icon: <PlugZap aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasSkills ? [{ id: 'brain' as const, label: 'Brain', icon: <BookOpen aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
   ]
   const current = tabs.some(item => item.id === tab) ? tab : tabs[0].id
   useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])
@@ -80,6 +82,7 @@ export default function CompanyPage() {
       {current === 'bots' && <OrganizationBotsPanel />}
       {current === 'vault' && <OrganizationVaultTab />}
       {current === 'endpoint' && <OrganizationMcpEndpointTab />}
+      {current === 'brain' && <CompanyBrainPanel />}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {overview && <nav
           aria-label="Teams view"

@@ -306,6 +306,7 @@ func externalTools() ([]externalTool, error) {
 		externalCrewDiagnosticsDefinition(add)
 		externalCompanySkillsDefinition(add)
 		externalCompanySecretsDefinition(add)
+		externalCompanyBrainDefinition(add)
 		externalCrewTeamSyncDefinition(add)
 		if err := externalCrewExecutionDefinition(add); err != nil {
 			externalCatalogErr = err
@@ -743,6 +744,10 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 	}
 	if tool.Name == externalCompanySecretsTool {
 		api.externalCompanySecretsCall(w, r, call.Arguments)
+		return
+	}
+	if tool.Name == externalCompanyBrainTool {
+		api.externalCompanyBrainCall(w, r, call.Arguments)
 		return
 	}
 	if isExternalCrewTool(tool.Name) {

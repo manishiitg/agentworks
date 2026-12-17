@@ -93,7 +93,7 @@ export type TeamOnboardingApplyOp =
   | 'dismiss_banner'
 
 export type CompanyTeamDefaultsSummaryLink = {
-  tab: 'skills' | 'vault' | 'teams'
+  tab: 'skills' | 'vault' | 'teams' | 'brain'
   section?: 'keys' | 'mcps'
   team_id: string
 }
@@ -104,6 +104,7 @@ export type CompanyTeamDefaultsSummary = {
   plugins_count: number
   vault_keys_count: number
   mcps_count: number
+  brain_repos_count?: number
   onboarding_items_count: number
   links: Record<string, CompanyTeamDefaultsSummaryLink>
 }
