@@ -6,7 +6,11 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   user: { id: 'u1', is_admin: true, is_vault_reader: false } as { id: string; is_admin?: boolean; is_vault_reader?: boolean } | null,
   base: 'https://vault.example.com' as string | null,
+  local: false,
+  connections: [] as Array<{ id: string; name: string; server: string; kind?: string; ssh?: unknown }>,
+  inventory: {} as Record<string, { status: string }>,
   checkAuth: vi.fn(),
+  lastConnectProps: null as { connection?: string; networkLabel?: string; hasSwitcher?: boolean } | null,
 }))
 
 vi.mock('../../stores/useAuthStore', () => ({
@@ -14,8 +18,15 @@ vi.mock('../../stores/useAuthStore', () => ({
     selector({ user: state.user, checkAuth: state.checkAuth }),
 }))
 
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  connectedLocations: (s: { connections: typeof state.connections }) => s.connections,
+  useConnectedWorkStore: (selector: (s: { connections: typeof state.connections; inventory: typeof state.inventory }) => unknown) =>
+    selector({ connections: state.connections, inventory: state.inventory }),
+}))
+
 vi.mock('../productSurfaceConfig', () => ({
   gatewayBaseUrl: () => state.base,
+  isLocalDeployment: () => state.local,
 }))
 
 vi.mock('./CompanyKeysPanel', () => ({
@@ -31,7 +42,14 @@ vi.mock('./CompanyMCPsPanel', () => ({
 }))
 
 vi.mock('./GatewayConnectPanel', () => ({
-  GatewayConnectPanel: () => <div data-testid="mock-connect-panel">Endpoint panel</div>,
+  GatewayConnectPanel: (props: { connection?: string; networkLabel?: string; networkSwitcher?: unknown }) => {
+    state.lastConnectProps = {
+      connection: props.connection,
+      networkLabel: props.networkLabel,
+      hasSwitcher: Boolean(props.networkSwitcher),
+    }
+    return <div data-testid="mock-connect-panel" data-connection={props.connection || ''}>Endpoint panel</div>
+  },
 }))
 
 import { OrganizationMcpEndpointTab, OrganizationVaultTab } from './OrganizationVaultTab'
@@ -41,6 +59,10 @@ beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   state.user = { id: 'u1', is_admin: true, is_vault_reader: false }
   state.base = 'https://vault.example.com'
+  state.local = false
+  state.connections = []
+  state.inventory = {}
+  state.lastConnectProps = null
   state.checkAuth.mockReset()
   useCompanyPageStore.setState({
     open: true,
@@ -134,4 +156,31 @@ it('maps legacy standalone Vault panel names into Keys, MCPs, or MCP endpoint', 
 
   openOrganizationVaultPanel('secrets')
   expect(useCompanyPageStore.getState()).toMatchObject({ open: true, tab: 'vault', vaultView: 'keys', vaultEndpoint: false })
+})
+
+it('resolves connected network server on Mac and never falls back to localhost', async () => {
+  state.local = true
+  state.base = null
+  state.connections = [
+    { id: 'local', name: 'Local', server: '' },
+    { id: 'org-1', name: 'Acme Org', server: 'https://org.example.com' },
+  ]
+  state.inventory = { 'org-1': { status: 'connected' } }
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+
+  await act(async () => { root.render(<OrganizationMcpEndpointTab />) })
+  expect(host.querySelector('[data-testid="mock-connect-panel"]')?.getAttribute('data-connection')).toBe('org-1')
+  expect(state.lastConnectProps).toEqual({ connection: 'org-1', networkLabel: 'Acme Org', hasSwitcher: false })
+
+  // Disconnected: shows network prompt instead of localhost
+  state.inventory = {}
+  await act(async () => { root.render(<OrganizationMcpEndpointTab />) })
+  expect(host.querySelector('[data-testid="mock-connect-panel"]')).toBeNull()
+  expect(host.textContent).toContain('Connect to your organization server')
+
+  await act(async () => { root.unmount() })
+  host.remove()
 })
