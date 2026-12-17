@@ -292,3 +292,98 @@ func TestContinuedAccessRequiresRemoteAcknowledgement(t *testing.T) {
 		})
 	}
 }
+
+// The draft is resolved while no online project exists. Only the same
+// people on the newly linked Team project may redeem the resulting pick.
+func TestContinuedAccessFirstProjectFromReviewedDraft(t *testing.T) {
+	var review continuedReview
+	var members []crewTeamPerson
+	if !t.Run("local draft", func(t *testing.T) {
+		f := newContinueAccessDraftFixture(t)
+		f.tabReply.OnlineProjects = nil
+		f.tabReply.People[1].Name = "Reviewer"
+		for _, p := range f.tabReply.People[1:4] {
+			members = append(members, crewTeamPerson{UserID: p.UserID})
+		}
+		const request = "req-first-project"
+		_, err := f.api.continueAccessDraftTool(t.Context(), f.owner, f.macProject, f.chatKey, map[string]any{
+			"request_id": request, "access_request": "Only Reviewer may ask", "access_default": "none",
+			"access_exceptions": []any{map[string]any{"name": "Reviewer", "level": "ask"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := f.getDraft(t, &UserClaims{UserID: f.owner, Username: f.owner}, f.macProject, f.chatKey, request)
+		var draft continueAccessDraftResponse
+		if json.Unmarshal(response.Body.Bytes(), &draft) != nil || draft.Status != "ready" {
+			t.Fatal("draft not ready")
+		}
+		grants, err := reviewedContinueAccess(f.owner, f.macProject, f.chatKey, f.connID, f.teamID, "", draft.DraftRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		review = continuedReview{team: f.teamID, maker: f.tabReply.People[0].UserID, source: f.macProject, key: f.chatKey, mode: "custom", grants: grants}
+		if len(grants) != 3 || grants[f.tabReply.People[1].UserID] != "ask" || grants[f.tabReply.People[2].UserID] != "none" || grants[f.tabReply.People[3].UserID] != "none" {
+			t.Fatal("draft lost explicit denials")
+		}
+	}) {
+		return
+	}
+
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	owners := withProjectOwnerRegistry(t)
+	register := func(id string) {
+		t.Helper()
+		if err := owners.Register(projectOwnerRecord{Product: crewProfileID, Folder: id + "-12345678", OwnerID: review.maker, Shared: true, ProjectID: id}); err != nil {
+			t.Fatal(err)
+		}
+		resetCrewOwnerCache()
+	}
+	team := crewTeam{ProjectID: review.team, OwnerID: review.maker, On: true}
+	team.People = members
+	users := []map[string]any{}
+	for _, id := range []string{review.maker, members[0].UserID, members[1].UserID, members[2].UserID} {
+		users = append(users, map[string]any{"id": id, "username": id, "products": []string{"work"}})
+	}
+	directory, err := json.Marshal(map[string]any{"users": users})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withMemoryUserDirectory(t, string(directory))
+	register(review.team)
+	macCrewOnlineCopy(t, review.team)
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	review.scope = continuedScope(review.team, review.maker, "")
+	if !review.valid() {
+		t.Fatal("review not admitted before project creation")
+	}
+	ticket := storeContinuedReview(&review)
+	const dest = "first-online"
+	register(dest)
+	if review.current(dest) {
+		t.Fatal("unlinked personal project matched Team scope")
+	}
+	team.Projects = []crewTeamProject{{ProjectID: dest}}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if !review.current(dest) || continuedScope(review.team, review.maker, "") != nil {
+		t.Fatal("first link changed scope or empty destination remained eligible")
+	}
+	fork := consumeContinuedReview(ticket, review.team, review.maker, dest, review.source, review.key)
+	if fork == nil || !maps.Equal(fork.grants, review.grants) {
+		t.Fatal("review lost on first project")
+	}
+	fork.target, fork.chat = dest, "fresh"
+	receipt := storeContinuedReview(fork)
+	if takeContinuedReview(receipt, "other-team", review.maker, dest, "", "", fork.chat) != nil || takeContinuedReview(receipt, review.team, review.maker, "personal", "", "", fork.chat) != nil {
+		t.Fatal("receipt worked outside reviewed Team project")
+	}
+	if takeContinuedReview(receipt, review.team, review.maker, dest, "", "", fork.chat) != fork {
+		t.Fatal("matching Team receipt refused")
+	}
+}
