@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_RETAINED_INACTIVE_SESSIONS, useChatStore, type ChatTab } from './useChatStore'
+import {
+  MAX_RETAINED_EVENT_TEXT_CHARS,
+  MAX_RETAINED_INACTIVE_EVENTS,
+  MAX_RETAINED_INACTIVE_SESSIONS,
+  MAX_RETAINED_INACTIVE_TEXT_CHARS,
+  useChatStore,
+  type ChatTab,
+} from './useChatStore'
 import type { PollingEvent } from '../services/api-types'
 
 function makeTab(id: string, sessionId: string, overrides: Partial<ChatTab> = {}): ChatTab {
@@ -130,5 +137,64 @@ describe('useChatStore inactive session LRU eviction (#8288)', () => {
     expect(state.tabEvents['sess-bg']).toHaveLength(1)
     expect(state.tabEvents['sess-sse']).toHaveLength(1)
     expect(state.tabEvents['sess-provisional']).toHaveLength(1)
+  })
+
+  it('evicts oldest idle sessions when inactive text-char or event-count budget is exceeded even below MAX_RETAINED_INACTIVE_SESSIONS (#8690)', () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const chatTabs: Record<string, ChatTab> = {
+      active: makeTab('active', 'sess-active'),
+      idleOld: makeTab('idleOld', 'sess-idle-old'),
+      idleMid: makeTab('idleMid', 'sess-idle-mid'),
+      idleNew: makeTab('idleNew', 'sess-idle-new'),
+    }
+    useChatStore.setState({ activeTabId: 'active', chatTabs })
+
+    const bigText = 'x'.repeat(MAX_RETAINED_EVENT_TEXT_CHARS + 5_000)
+    const makeLargeOutputEvent = (sid: string, id: string): PollingEvent => ({
+      id,
+      type: 'tool_call_end',
+      sequence: 1,
+      session_id: sid,
+      timestamp: '2026-12-17T00:00:00.000Z',
+      data: {
+        type: 'tool_call_end',
+        data: {
+          tool_output: bigText,
+          stdout: 'y'.repeat(40_000),
+        },
+      },
+    } as PollingEvent)
+
+    const store = useChatStore.getState()
+    // Populate 3 idle sessions (well below MAX_RETAINED_INACTIVE_SESSIONS = 8) with large tool_output payloads.
+    store.setTabEvents('sess-idle-old', [makeLargeOutputEvent('sess-idle-old', 'o1'), makeLargeOutputEvent('sess-idle-old', 'o2')])
+    store.setTabEvents('sess-idle-mid', [makeLargeOutputEvent('sess-idle-mid', 'm1'), makeLargeOutputEvent('sess-idle-mid', 'm2')])
+    store.setTabEvents('sess-idle-new', [makeLargeOutputEvent('sess-idle-new', 'n1'), makeLargeOutputEvent('sess-idle-new', 'n2')])
+    store.setTabEvents('sess-active', [makeEvent('sess-active', 'a1')])
+
+    // Large tool_output field must have been truncated in-place to MAX_RETAINED_EVENT_TEXT_CHARS + banner.
+    const retainedMidPayload = (useChatStore.getState().tabEvents['sess-idle-mid']?.[0]?.data as { data?: { tool_output?: string } })?.data?.tool_output ?? ''
+    expect(retainedMidPayload).toContain('[Truncated 5,000 chars from tool_output')
+    expect(retainedMidPayload.length).toBeLessThan(bigText.length)
+
+    // Trigger budget eviction with a tight char cap that fits only the newest idle session.
+    const evictedByChars = store.evictInactiveSessionEvents(MAX_RETAINED_INACTIVE_SESSIONS, MAX_RETAINED_INACTIVE_EVENTS, 400_000)
+    expect(evictedByChars).toBe(2)
+    expect(useChatStore.getState().tabEvents['sess-idle-old']).toBeUndefined()
+    expect(useChatStore.getState().tabEvents['sess-idle-mid']).toBeUndefined()
+    expect(useChatStore.getState().tabEvents['sess-idle-new']).toHaveLength(2)
+    expect(useChatStore.getState().tabEvents['sess-active']).toHaveLength(1)
+
+    const memLogs = infoSpy.mock.calls
+      .map(args => String(args[0] ?? ''))
+      .filter(line => line.startsWith('[CHAT_STORE_MEM]'))
+    expect(memLogs.some(line => line.includes('reason=chars') && line.includes('inactive_chars_before='))).toBe(true)
+
+    // Verify event-count cap also evicts oldest idle session when below session count cap.
+    store.setTabEvents('sess-idle-old', [makeEvent('sess-idle-old', 'e1'), makeEvent('sess-idle-old', 'e2'), makeEvent('sess-idle-old', 'e3')])
+    const evictedByEvents = store.evictInactiveSessionEvents(MAX_RETAINED_INACTIVE_SESSIONS, 3, MAX_RETAINED_INACTIVE_TEXT_CHARS)
+    expect(evictedByEvents).toBe(1)
+    expect(useChatStore.getState().tabEvents['sess-idle-new']).toBeUndefined()
+    expect(useChatStore.getState().tabEvents['sess-idle-old']).toHaveLength(3)
   })
 })
