@@ -3,9 +3,23 @@ package server
 import (
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 )
+
+// logOpaqueUserID returns a stable log-safe user identifier: never a display name,
+// email address, or newline-bearing string. Legacy email-shaped IDs become a short hash.
+func logOpaqueUserID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "-"
+	}
+	if strings.ContainsAny(value, "@\r\n") {
+		return shortHash(value)
+	}
+	return value
+}
 
 // logOnChange is the one way to log anything a screen or client polls (lists, menus, live views, empty sync checks):
 // the line is written only when it differs from the last one for the same key, and an unchanged one at most every

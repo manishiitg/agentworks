@@ -103,7 +103,7 @@ func workspaceProxyHandler() http.Handler {
 				defer cleanup()
 			}
 			if status != 0 {
-				log.Printf("[WORKSPACE PROXY] Denied workspace access for %q: %s (status %d)", claims.UserID, detail, status)
+				log.Printf("[WORKSPACE PROXY] Denied workspace access user=%s status=%d reason=%s", logOpaqueUserID(claims.UserID), status, workspaceProxyDenyReason(detail))
 				message := detail
 				if status == http.StatusForbidden {
 					// A policy refusal ("<where>: <reason>") shows its reason, which says what the person can do
@@ -689,6 +689,58 @@ func workspaceProxyRefusalDetail(where, reason string) string {
 		return where
 	}
 	return where + ": " + reason
+}
+
+// workspaceProxyDenyReason classifies a proxy refusal into a safe snake_case code
+// for server logs (no free text, paths, or email addresses).
+func workspaceProxyDenyReason(detail string) string {
+	where, hasPolicyReason := detail, false
+	if prefix, reason, ok := strings.Cut(detail, ": "); ok && reason != "" {
+		where, hasPolicyReason = prefix, true
+	}
+	switch {
+	case where == "server-only route":
+		return "server_only_route"
+	case where == "url path":
+		if hasPolicyReason {
+			return "policy_url_path"
+		}
+		return "cross_user_url_path"
+	case strings.HasPrefix(where, "query param "):
+		if hasPolicyReason {
+			return "policy_query_param"
+		}
+		return "cross_user_query_param"
+	case where == "whole workspace":
+		return "policy_whole_workspace"
+	case where == "request body too large to inspect":
+		return "body_too_large"
+	case where == "request body could not be read":
+		return "body_unreadable"
+	case where == "request body is not valid JSON":
+		return "invalid_json"
+	case where == "request body is not valid multipart":
+		return "invalid_multipart"
+	case where == "request body field reserved for the server":
+		return "server_only_body_field"
+	case where == "request body path":
+		if hasPolicyReason {
+			return "policy_body_path"
+		}
+		return "cross_user_body_path"
+	case where == "multipart form path":
+		if hasPolicyReason {
+			return "policy_multipart_path"
+		}
+		return "cross_user_multipart_path"
+	case where == "uploaded file":
+		if hasPolicyReason {
+			return "policy_upload_file"
+		}
+		return "cross_user_upload_file"
+	default:
+		return "access_denied"
+	}
 }
 
 func workspaceProxyJSONAddressesOtherUser(node any, policy workspaceProxyPolicy) (bool, string) {
