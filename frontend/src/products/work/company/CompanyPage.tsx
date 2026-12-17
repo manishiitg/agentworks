@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { LayoutGrid, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Users, X } from 'lucide-react'
+import { Activity, LayoutGrid, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
@@ -79,15 +79,31 @@ export default function CompanyPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <OrganizationVaultTab />}
-      {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col">
-        {overview && <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-3 sm:px-6">
-          <span role="radiogroup" aria-label="Teams view" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-            {([['teams', 'Teams'], ['overview', 'Overview']] as const).map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={teamsView === id} onClick={() => setTeamsView(id)} className={`rounded px-2.5 py-1 ${teamsView === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>{label}</button>)}
-          </span>
-        </div>}
+      {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        {overview && <nav
+          aria-label="Teams view"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-3 py-2 md:w-44 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-visible md:border-b-0 md:border-r md:px-2.5 md:py-3"
+        >
+          {([
+            ['teams', 'Teams', Users],
+            ['overview', 'Overview', Activity],
+          ] as const).map(([id, label, Icon]) => {
+            const active = teamsView === id
+            return <button
+              key={id}
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setTeamsView(id)}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors md:w-full ${active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'}`}
+            >
+              <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-80" />
+              <span>{label}</span>
+            </button>
+          })}
+        </nav>}
         {shownTeamsView === 'teams'
-          ? <div className="min-h-0 flex-1 overflow-y-auto"><CompanyTeamsSection /></div>
-          : <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
+          ? <div className="min-h-0 min-w-0 flex-1 overflow-y-auto"><CompanyTeamsSection /></div>
+          : <Suspense fallback={<Loading />}><div className="min-h-0 min-w-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
       </div>}
       {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
       {current === 'signin' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CompanyAppsPanel /></div>}

@@ -556,8 +556,6 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/vault/company-keys/notices", api.handleCompanyKeyNotices).Methods("POST")
 	apiRouter.HandleFunc("/vault/company-keys/{name}/access", api.handleCompanyKeyAccess).Methods("PUT")
 	apiRouter.HandleFunc("/vault/company-keys/{name}", api.handleCompanyKeyItem).Methods("PUT", "DELETE")
-	apiRouter.HandleFunc("/vault/company-mcps/access", api.handleCompanyMCPAccessList).Methods("GET")
-	apiRouter.HandleFunc("/vault/company-mcps/{id}/access", api.handleCompanyMCPAccessUpdate).Methods("PUT")
 	apiRouter.HandleFunc("/secrets/global", api.handleGetGlobalSecrets).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/my-vaults/op", api.handleMyVaultsOp).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/secrets/global", api.handleManageGlobalSecret).Methods("PUT", "DELETE")
