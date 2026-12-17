@@ -43,6 +43,8 @@ func crewChecklistProperties(props map[string]any, mcp bool) map[string]any {
 	props["done"] = map[string]any{"type": "object", "maxProperties": 32, "additionalProperties": map[string]any{"type": "boolean"}, "description": "Current checklist item IDs to mark done or not done; never a person ID."}
 	props["installed"] = map[string]any{"type": "object", "maxProperties": 32, "additionalProperties": map[string]any{"type": "boolean"}, "description": "setup_checklist: the Todo's MCP and skill names (kind mcp or skill) you checked in your own app, true if installed and false if not. Report only what you checked."}
 	props["skip"] = map[string]any{"type": "boolean", "description": "setup_skip: true to skip an undone setup step for yourself (removes it from your to-do list without marking it done); false to undo and bring it back."}
+	props["bundle_items"] = map[string]any{"type": "array", "maxItems": 64, "description": "onboarding_bundle_publish: typed items to add or update in one Team Onboarding revision (plugin, skill, command, schedule, secret, mcp, step). Secret values are rejected; share secrets in Team Vault first and reference by name only.", "items": map[string]any{"type": "object"}}
+	props["remove_ids"] = map[string]any{"type": "array", "maxItems": 64, "items": map[string]any{"type": "string"}, "description": "onboarding_bundle_publish: item IDs to remove from Team Onboarding."}
 	if mcp {
 		props["agent_name"] = externalString("setup_checklist only: your own connected agent name, from your current AgentWorks connection.")
 		props["attachment_id"] = externalString("setup_checklist only: that own agent's current attachment ID; never another person's.")
@@ -71,7 +73,7 @@ var crewChecklistDataFields = map[string]bool{
 	"source_path": true, "team_brain": true, "context_version": true, "context_since": true,
 	"plugin_notice": true, "setup_id": true, "setup_revision": true, "instruction_revision": true,
 	"setup": true, "done": true, "installed": true, "skip": true, "target_agent_id": true,
-	"submission_id": true, "remaining": true,
+	"submission_id": true, "remaining": true, "bundle_items": true, "remove_ids": true,
 }
 
 // People can share/edit a setup, but the screen has no checklist mutation

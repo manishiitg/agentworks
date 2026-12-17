@@ -60,6 +60,20 @@ func recordTeamPluginShare(before, after companyskills.SkillSummary) {
 	isCompany := after.Slug != "" && after.Access == companyskills.AccessCompany
 	sameRecipients := wasCompany == isCompany && slices.Equal(before.AllowedTeams, after.AllowedTeams)
 	if sameRecipients && before.IsPlugin() == after.IsPlugin() && slices.Equal(before.AllowedUsers, after.AllowedUsers) {
+		// Still push a live Team update when a shared plugin/skill publishes a new version
+		// so connected laptops immediately see "Update available" without manual refresh (#8688).
+		if before.Version != "" && after.Version != "" && before.Version != after.Version && len(after.AllowedTeams) > 0 {
+			pushed := 0
+			for _, id := range after.AllowedTeams {
+				if t, err := readCrewTeamRecord(id); err == nil && t.On {
+					pushCrewTeamRecordChangedForce(t)
+					pushed++
+				}
+			}
+			if pushed > 0 {
+				log.Printf("[TEAM_SETUP] event=plugin_version_pushed slug=%s version=%s teams=%d", after.Slug, after.Version, pushed)
+			}
+		}
 		return
 	}
 	old, current := map[string]bool{}, map[string]bool{}
