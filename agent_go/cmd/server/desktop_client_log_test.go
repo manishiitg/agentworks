@@ -61,6 +61,10 @@ func TestDesktopClientLogWantedRelaysClaudeSDKFailuresOnly(t *testing.T) {
 		{`[CLAUDE_SDK] event=steer session=s1 person_typed=true`, false},
 		{`[SDK_BACKGROUND] list session=s1 tasks=1 closed=`, false},
 		{`[SDK_BACKGROUND] stopped session=s1 tasks=0 reason=not_kept`, false},
+		{`[NATIVE_FORM] provider=agy-cli agent=agy mode=generic_form reason=not_question_form`, true},
+		{`[NATIVE_FORM] provider=agy-cli agent=agy questions=4 action=cancel reason=invalid_answer field=q0`, true},
+		{`[NATIVE_FORM] provider=agy-cli server=Antigravity action=decline reason=unsupported_field`, true},
+		{`[NATIVE_FORM] provider=agy-cli agent=agy questions=4 action=accept`, false},
 	} {
 		if got := desktopClientLogWanted(tc.line); got != tc.want {
 			t.Errorf("desktopClientLogWanted(%q) = %v, want %v", tc.line, got, tc.want)

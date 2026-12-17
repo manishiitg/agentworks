@@ -72,6 +72,14 @@ func desktopClientLogWanted(line string) bool {
 	if strings.Contains(line, "[API]") {
 		return false
 	}
+	if strings.Contains(line, "[NATIVE_FORM]") {
+		for _, mark := range []string{"action=cancel", "action=decline", "reason="} {
+			if strings.Contains(line, mark) {
+				return true
+			}
+		}
+		return false
+	}
 	if desktopClientLogSDKTag.MatchString(line) {
 		for _, mark := range []string{"failed", "error", "refused", "resume_fallback", "dropped"} {
 			if strings.Contains(line, mark) {
