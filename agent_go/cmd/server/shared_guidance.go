@@ -164,10 +164,22 @@ func sharedSummaries(ctx context.Context) (*companyskills.Store, companyskills.A
 	if err != nil {
 		return nil, actor, nil, err
 	}
-	// Use the same roster as the Team panel (including linked company Teams).
+	// Use the same roster as the Team panel, including Organization Teams
+	// (personCompanyTeamIDs, #8766/#8785) even before joining a project Team.
 	// Never infer membership from a display name, pending invite or admin role.
+	seenTeams := map[string]bool{}
+	for tid := range personCompanyTeamIDs(actor.UserID) {
+		if tid != "" && !seenTeams[tid] {
+			seenTeams[tid] = true
+			actor.TeamIDs = append(actor.TeamIDs, tid)
+		}
+	}
 	for _, ref := range store.ReferencedTeamIDs() {
+		if seenTeams[ref] {
+			continue
+		}
 		if t, e := readCrewTeamRecord(ref); e == nil && t.On && t.ProjectID == ref && t.member(actor.UserID) {
+			seenTeams[ref] = true
 			actor.TeamIDs = append(actor.TeamIDs, ref)
 		}
 	}

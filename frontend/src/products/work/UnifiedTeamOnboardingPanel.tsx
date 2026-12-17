@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Lock, Plus } from 'lucide-react'
+import { Check, ExternalLink, Lock, Plus } from 'lucide-react'
 import {
   teamOnboardingApi,
   type TeamOnboardingApplyOp,
@@ -11,6 +11,7 @@ import {
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCompanyAppSetup } from '../../components/integrations/CompanyAppsChatNotice'
+import { claudeConnectorLink } from '../../components/integrations/HostedAiAppGuide'
 import { teamFailure, type TeamTarget } from './teamApi'
 
 const KIND_LABELS: Record<TeamOnboardingItemKind, string> = {
@@ -320,6 +321,12 @@ export function UnifiedTeamOnboardingPanel({
     </div>
   )
 
+  const webOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const canConnectClaudeWeb = /^https?:\/\//i.test(webOrigin) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(webOrigin)
+  const claudeWebConnectHref = canConnectClaudeWeb
+    ? claudeConnectorLink('AgentWorks', `${webOrigin}/api/external/v1/mcp`)
+    : ''
+
   return (
     <section aria-label="Unified Team Onboarding" className="mb-3 space-y-2.5 border-b border-border pb-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
@@ -330,6 +337,18 @@ export function UnifiedTeamOnboardingPanel({
           <p className="text-[11px] text-muted-foreground">rev {state.revision}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {claudeWebConnectHref && (
+            <a
+              href={claudeWebConnectHref}
+              target="_blank"
+              rel="noreferrer"
+              title="Connect AgentWorks (Team skills, Vault MCPs, Brain, and Team Agents) in claude.ai"
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+            >
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              Connect in claude.ai
+            </a>
+          )}
           {actionable.length > 0 && (
             <button
               type="button"
