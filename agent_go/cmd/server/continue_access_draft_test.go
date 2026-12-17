@@ -544,9 +544,40 @@ func TestServerProjectFilesContinueAccessDraftSchemaAndTurnGuard(t *testing.T) {
 		t.Fatal("server_project_files tool was not registered")
 	}
 
+	// Raw schema must compile directly with the live external call jsonschema/v6 validator (#8754: no []string).
+	validator, err := jsonschemaCompiler(reg.schema)
+	if err != nil {
+		t.Fatalf("jsonschemaCompiler(server_project_files) failed: %v", err)
+	}
+	if err := validator.Validate(map[string]any{
+		"action":         "continue_access_draft",
+		"request_id":     "req-schema-ok",
+		"access_request": "Only Eli can reply",
+		"access_default": "none",
+		"access_exceptions": []any{
+			map[string]any{"name": "Eli", "level": "reply"},
+		},
+	}); err != nil {
+		t.Fatalf("validator rejected valid continue_access_draft payload: %v", err)
+	}
+	if err := validator.Validate(map[string]any{
+		"action":         "continue_access_draft",
+		"access_default": "admin",
+	}); err == nil {
+		t.Fatal("validator accepted invalid access_default enum value")
+	}
+	if err := validator.Validate(map[string]any{
+		"action": "continue_access_draft",
+		"access_exceptions": []any{
+			map[string]any{"name": "Eli", "level": "owner"},
+		},
+	}); err == nil {
+		t.Fatal("validator accepted invalid access_exceptions[].level enum value")
+	}
+
 	props, _ := reg.schema["properties"].(map[string]interface{})
 	actionProp, _ := props["action"].(map[string]interface{})
-	actionEnum, _ := actionProp["enum"].([]string)
+	actionEnum, _ := actionProp["enum"].([]any)
 	foundAction := false
 	for _, a := range actionEnum {
 		if a == "continue_access_draft" {
@@ -564,7 +595,7 @@ func TestServerProjectFilesContinueAccessDraftSchemaAndTurnGuard(t *testing.T) {
 	}
 
 	// Teammate turn must be refused before drafting or overwriting pending state.
-	_, err := reg.execute(context.Background(), map[string]interface{}{
+	_, err = reg.execute(context.Background(), map[string]interface{}{
 		"action":         "continue_access_draft",
 		"request_id":     "req-teammate-turn",
 		"access_request": "Give everyone reply",
