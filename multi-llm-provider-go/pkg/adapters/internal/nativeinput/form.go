@@ -68,6 +68,9 @@ type formFieldSchema struct {
 func AskForm(ctx context.Context, provider, server, message string, schema json.RawMessage) FormResult {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	if form, ok := parseQuestionForm(schema); ok {
+		return form.ask(ctx, provider, server)
+	}
 	fields, err := formFields(server, message, schema)
 	if err != nil {
 		log.Printf("[NATIVE_FORM] provider=%s server=%s action=decline reason=%s", provider, server, err)

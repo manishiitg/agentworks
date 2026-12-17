@@ -206,13 +206,6 @@ func (s *session) askForm(ctx context.Context, raw json.RawMessage) map[string]a
 	case "url":
 		result = nativeinput.AskURL(ctx, s.agent.providerID(), s.agent.Label, req.Message, req.URL)
 	case "form", "":
-		if s.agent.QuestionForm {
-			if form, ok := parseQuestionForm(req.RequestedSchema); ok {
-				result = form.ask(ctx, s.agent.providerID(), s.agent.ID)
-				break
-			}
-			log.Printf("[NATIVE_FORM] provider=%s agent=%s mode=generic_form reason=not_question_form", s.agent.providerID(), s.agent.ID)
-		}
 		result = nativeinput.AskForm(ctx, s.agent.providerID(), s.agent.Label, req.Message, req.RequestedSchema)
 	default:
 		log.Printf("[NATIVE_FORM] provider=%s agent=%s mode=%s action=decline reason=unsupported_mode", s.agent.providerID(), s.agent.ID, req.Mode)

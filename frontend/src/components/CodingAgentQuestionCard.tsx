@@ -147,8 +147,8 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
         const checked = pending ? (directText || !!useOther[question.id]) : (optionalFreeText || !!submitted)
         const full = question.multiSelect && !checked && (selected[question.id]?.length || 0) >= bounds(question).max
         const disabled = !pending || submitting || !onAnswer || full
-        return <div className={`rounded-md border px-3 py-2.5 sm:px-2.5 sm:py-1.5 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-card ${checked ? 'border-primary/40 bg-primary/10' : 'border-border bg-background/30'}`}>
-          <label className={`flex min-h-6 items-center gap-2 text-sm sm:min-h-0 sm:text-xs ${disabled || directText ? 'cursor-default' : 'cursor-pointer'}`}>
+        return <div className={`rounded-md border focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-card ${checked ? 'border-primary/40 bg-primary/10' : 'border-border bg-background/30'}`}>
+          <label className={`flex min-h-11 items-center gap-2 px-3 py-2.5 text-sm sm:min-h-0 sm:px-2.5 sm:py-1.5 sm:text-xs ${disabled || directText ? 'cursor-default' : 'cursor-pointer hover:bg-muted/40'}`}>
             {!directText && <>
             <input className="sr-only" type={question.multiSelect ? 'checkbox' : 'radio'} name={`${prompt.provider}:${prompt.promptId}:${question.id}`} checked={checked} disabled={disabled} onChange={() => {
               setUseOther(current => ({ ...current, [question.id]: !checked }))
@@ -160,7 +160,7 @@ export function CodingAgentQuestionCard({ prompt, onAnswer, docked }: {
             </>}
             <span className="font-medium">{directText ? (optionalFreeText ? 'Your answer (optional)' : 'Your answer') : 'Other'}</span>
           </label>
-          {checked && (pending ? <textarea autoFocus={!directText} aria-label={`${directText ? 'Answer' : 'Other answer'} for ${question.question}`} maxLength={2000} value={otherText[question.id] || ''} disabled={disabled} onChange={event => setOtherText(current => ({ ...current, [question.id]: event.target.value }))} placeholder={optionalFreeText ? 'Type your answer, or leave empty' : 'Type your answer'} className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /> : <p className={`${directText ? '' : 'ml-7 '}mt-1 text-sm ${submitted ? '' : 'text-muted-foreground'}`}>{submitted || 'Left empty'}</p>)}
+          {checked && <div className="px-3 pb-2.5 sm:px-2.5 sm:pb-1.5">{pending ? <textarea autoFocus={!directText} aria-label={`${directText ? 'Answer' : 'Other answer'} for ${question.question}`} maxLength={2000} value={otherText[question.id] || ''} disabled={disabled} onChange={event => setOtherText(current => ({ ...current, [question.id]: event.target.value }))} placeholder={optionalFreeText ? 'Type your answer, or leave empty' : 'Type your answer'} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /> : <p className={`${directText ? '' : 'ml-6 '}text-sm ${submitted ? '' : 'text-muted-foreground'}`}>{submitted || 'Left empty'}</p>}</div>}
         </div>
       })()}
     </fieldset>)}
