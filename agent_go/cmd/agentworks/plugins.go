@@ -259,7 +259,9 @@ func pluginCommand(o *options) *cobra.Command {
 					return pluginBlock(o, err.Error())
 				}
 			case "share", "unshare":
-				return pluginBlock(o, personShareCommand(ctx, root, o, req, words))
+				return pluginBlock(o, personTeamShareCommand(ctx, root, o, req, words))
+			case "pair":
+				return pluginBlock(o, personTeamPairCommand(ctx, root, o, req, words))
 			case "private":
 				return pluginBlock(o, personPrivateCommand(ctx, root, o, req, words))
 			case "sync":
