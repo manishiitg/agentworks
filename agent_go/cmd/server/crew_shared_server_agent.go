@@ -25,7 +25,7 @@ func crewServerProjectMaker(project, user string) bool {
 	if IsLocalMode() || project == "" || user == "" || !crewLivesOnServer(project) {
 		return false
 	}
-	return crewServerProjectBuilder(project, user) || slices.Contains(projectAgentAudience(project), user)
+	return crewServerProjectBuilder(project, user) || crewServerProjectHasPerson(project, user)
 }
 
 // projectAgentAudience is everyone in an online project: the owner, co-owners, Users and linked Teams' people.
@@ -190,7 +190,7 @@ func projectAgentTypeRefusal(reason string) (int, string, string) {
 
 // projectAgentForViewer is the paired agent on key, for someone in the project who may read it.
 func projectAgentForViewer(ctx context.Context, project, person, key string) (projectAgentBinding, bool) {
-	if !slices.Contains(projectAgentAudience(project), person) {
+	if !crewServerProjectHasPerson(project, person) {
 		return projectAgentBinding{}, false
 	}
 	t, ok := readCrewServerTeamCached(project)

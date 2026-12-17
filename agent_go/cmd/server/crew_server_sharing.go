@@ -24,18 +24,24 @@ func crewServerProjectBuilder(project, user string) bool {
 	return root != "" && crewSeatBuilder(root, user)
 }
 
-// crewServerOnlineTeamMember says whether user is an active member of an online Team project (including via company
-// Team only, when team.json has On=false or does not exist yet). Used for read-only Team tab / terminal-agents
-// admission without widening write, folder, or builder permissions.
-func crewServerOnlineTeamMember(project, user string) bool {
+// crewServerProjectHasPerson says whether user is an active member of this online project
+// (owner, co-owner, User, company Team, or linked Mac Team via crewTeamsJoinedBy).
+func crewServerProjectHasPerson(project, user string) bool {
 	user = strings.TrimSpace(user)
 	if IsLocalMode() || strings.TrimSpace(project) == "" || user == "" || !crewLivesOnServer(project) || !crewTeamAccountActive(user) {
 		return false
 	}
+	return slices.Contains(projectAgentAudience(project), user) || crewServerProjectAudienceAllows(project, user)
+}
+
+// crewServerOnlineTeamMember says whether user is an active member of an online Team project (including via company
+// Team or linked Mac Team, when team.json has On=false or does not exist yet). Used for read-only Team tab / terminal-agents
+// admission without widening write, folder, or builder permissions.
+func crewServerOnlineTeamMember(project, user string) bool {
 	if onlineProjectSpace(project) != onlineSpaceTeam {
 		return false
 	}
-	return slices.Contains(projectAgentAudience(project), user)
+	return crewServerProjectHasPerson(project, user)
 }
 
 // crewServerProjectAudiencePeople are the active people a Pair on an agent in a server project may include: active builders (main owner + co-owners) plus active members of every linked Team.
@@ -131,7 +137,7 @@ func crewServerAskAdmits(project, maker, chatKey, viewer string) bool {
 	if !crewTeamAccountActive(viewer) || !crewTeamAccountActive(maker) {
 		return false
 	}
-	if !crewServerProjectMaker(project, maker) || !slices.Contains(projectAgentAudience(project), viewer) {
+	if !crewServerProjectMaker(project, maker) || !crewServerProjectHasPerson(project, viewer) {
 		return false
 	}
 	a, ok := crewServerProjectAgent(project, maker, chatKey)
@@ -277,8 +283,13 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	if root == "" {
 		return
 	}
-	// The panel shows the full project audience, not just the people eligible for Pair.
-	audienceIDs := projectAgentAudience(t.ProjectID)
+	// The panel shows the full project audience, including linked Mac Team members.
+	audienceIDs := slices.Clone(projectAgentAudience(t.ProjectID))
+	for _, id := range crewServerProjectAudiencePeople(t.ProjectID) {
+		if !slices.Contains(audienceIDs, id) {
+			audienceIDs = append(audienceIDs, id)
+		}
+	}
 	for _, id := range audienceIDs {
 		note := ""
 		switch {

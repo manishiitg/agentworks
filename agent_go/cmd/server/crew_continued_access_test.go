@@ -501,22 +501,22 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 		t.Fatal("removed member carol's queued turn still ran")
 	}
 
-	// Role drift refusal: if a User is promoted to co-owner before apply, none/ask for them is refused.
-	coownerChat := createChat("c6", "Coowner Floor Agent")
-	_ = coownerChat
+	// Co-owner with "none" (#8781, 56f333eedb): preserve "none" without auto-elevating co-owners into Pair or Ask.
+	coownerChat := createChat("c6", "Coowner None Agent")
 	if _, err := defaultProjectOwners().AddCoOwner(crewProfileID, "test-team", "dave"); err != nil {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()
 	if err := applyContinuedAccess("team", "owner", "c6", "custom", map[string]string{
 		"alice": "ask", "bob": "read", "dave": "none",
-	}); err == nil || !strings.Contains(err.Error(), "co-owners automatically have read access") {
-		t.Fatalf("expected co_owner_exclusion refusal for builder set to none, got: %v", err)
-	}
-	if err := applyContinuedAccess("team", "owner", "c6", "custom", map[string]string{
-		"alice": "ask", "bob": "read", "dave": "read",
 	}); err != nil {
-		t.Fatalf("expected co-owner with read to succeed, got: %v", err)
+		t.Fatalf("expected co-owner with none to succeed without auto-granting Pair/Ask: %v", err)
+	}
+	if reg, ok := crewServerProjectAgent("team", "owner", coownerChat.ConversationKey); !ok || reg.Shared || reg.InTeam || slices.Contains(reg.People, "dave") || slices.Contains(reg.AskPeople, "dave") {
+		t.Fatalf("co-owner with none was unexpectedly granted Pair or Ask: %+v", reg)
+	}
+	if ok, _ := projectAgentCanType(internalBotRequestContext(t.Context(), "dave"), "team", coownerChat.ConversationKey, coownerChat.SessionID, "owner", "dave"); ok {
+		t.Fatal("co-owner with none must not gain typing access")
 	}
 
 	// Own-space refusal: a personal online project with no other people refuses applyContinuedAccess.
@@ -539,5 +539,318 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 	crewServerRegisterNewAgent(ownerCtx, "solo-online", "owner", soloKey, "Solo Agent")
 	if err := applyContinuedAccess("solo-online", "owner", "s1", "ask", nil); err == nil || !strings.Contains(err.Error(), "Only you") {
 		t.Fatalf("expected own_space refusal on solo online project, got: %v", err)
+	}
+}
+
+// #8781: linked Mac Team members (joined ONLY via crewTeamsJoinedBy, with ZERO direct Users/CoOwners on the
+// online project and project t.On == false) must match continuedScope, receive custom/preset continued access,
+// pass every live discovery/ask/read/typing/queued check, and lose all access immediately on Team removal or unlink.
+func TestApplyContinuedAccessLinkedMacTeamMembers(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"alice","username":"alice","role":"member","products":["work"]},
+		{"id":"bob","username":"bob","role":"member","products":["work"]},
+		{"id":"carol","username":"carol","role":"member","products":["work"]},
+		{"id":"dave","username":"dave","role":"member","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"member","products":["work"]}
+	]}`)
+	activateTestAccounts(t, "owner", "alice", "bob", "carol", "dave", "outsider")
+
+	// Online destination project with ZERO direct Users/CoOwners and t.On == false.
+	const onlineProj = "online-mac-link"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: crewProfileID, Folder: onlineProj, OwnerID: "owner", ProjectID: onlineProj, Shared: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, filepath.Join("Crew", onlineProj, ".agentworks", "settings", "product.json"), `{"schema_version":1,"product":"work","id":"`+onlineProj+`","title":"Online Linked","session_id":"sess-online-linked"}`)
+	f.write(t, filepath.Join("Crew", onlineProj, ".agentworks", "settings", "workflow.json"), `{"id":"`+onlineProj+`","label":"Online Linked","created_by":"owner"}`)
+
+	// Standard linked Mac Team (relay twin on server: Mode="relay", Side="server", Editing="local", On=true).
+	const macTeamID = "mac-team"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: crewProfileID, Folder: "mac-team-folder", OwnerID: "owner", Shared: true, ProjectID: macTeamID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	macCrewOnlineCopy(t, macTeamID)
+	macTeamDir, err := crewTeamDir(macTeamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	macTeam := crewTeam{
+		RegistryVersion: 1,
+		SharingModel:    crewTeamSharingModel,
+		ProjectID:       macTeamID,
+		Name:            "Mac Team",
+		OwnerID:         "owner",
+		On:              true,
+		People: []crewTeamPerson{
+			{UserID: "alice"},
+			{UserID: "bob"},
+			{UserID: "carol"},
+			{UserID: "dave"},
+		},
+		Projects: []crewTeamProject{{ProjectID: onlineProj, Name: "Online Linked"}},
+		Agents:   map[string]crewTeamRegisteredAgent{},
+	}
+	if err := writeCrewTeamFileAtomic(macTeamDir, macTeam); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unrelated Mac Team with outsider (must never be eligible).
+	const otherMacTeamID = "other-mac-team"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: crewProfileID, Folder: "other-mac-team-folder", OwnerID: "owner", Shared: true, ProjectID: otherMacTeamID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	macCrewOnlineCopy(t, otherMacTeamID)
+	otherDir, err := crewTeamDir(otherMacTeamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeamFileAtomic(otherDir, crewTeam{
+		RegistryVersion: 1,
+		SharingModel:    crewTeamSharingModel,
+		ProjectID:       otherMacTeamID,
+		Name:            "Other Mac Team",
+		OwnerID:         "owner",
+		On:              true,
+		People:          []crewTeamPerson{{UserID: "outsider"}},
+		Agents:          map[string]crewTeamRegisteredAgent{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+
+	// Create and register fresh private online chat under owner.
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCtx := internalBotRequestContext(t.Context(), "owner")
+	chatKey := onlineProj + codeChatSideMarker + "m1"
+	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, chatKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ownerCtx, onlineProj, "owner", chatKey, "Linked Agent")
+
+	// Register the projected online row in the linked Mac Team.
+	onlineTeamRec, err := readCrewTeam(onlineProj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onlineTeamRec.On {
+		t.Fatal("expected online project team.json to have On=false")
+	}
+	reg, ok := onlineTeamRec.registeredAgent("owner", chatKey)
+	if !ok {
+		t.Fatal("expected registered agent on online project")
+	}
+	macTeam.Agents[reg.ID] = crewTeamRegisteredAgent{
+		ID:      reg.ID,
+		OwnerID: crewTeamProjectMakerID(onlineProj, "owner"),
+		Tab:     "m1",
+		ChatKey: chatKey,
+		Name:    "Linked Agent",
+		Place:   "server",
+	}
+	macTeam.Revision++
+	if err := writeCrewTeamFileAtomic(macTeamDir, macTeam); err != nil {
+		t.Fatal(err)
+	}
+
+	// Eligible set must match continuedScope exactly (alice, bob, carol, dave — never outsider).
+	gotEligible := crewContinuedAccessEligiblePeople(onlineTeamRec, onlineProj, "owner")
+	if !slices.Equal(gotEligible, []string{"alice", "bob", "carol", "dave"}) {
+		t.Fatalf("crewContinuedAccessEligiblePeople = %v, want [alice bob carol dave]", gotEligible)
+	}
+	scope := continuedScope(macTeamID, "owner", onlineProj)
+	if len(scope) != 5 || scope["owner"] != "owner" || scope["alice"] == "" || scope["bob"] == "" || scope["carol"] == "" || scope["dave"] == "" {
+		t.Fatalf("continuedScope mismatch: %+v", scope)
+	}
+
+	// Reject outsider from unrelated Mac Team.
+	if err := applyContinuedAccess(onlineProj, "owner", "m1", "custom", map[string]string{
+		"alice": "ask", "bob": "read", "carol": "reply", "dave": "none", "outsider": "ask",
+	}); err == nil {
+		t.Fatal("accepted outsider from unrelated Mac Team")
+	}
+
+	// Apply custom grants to linked Mac Team members.
+	if err := applyContinuedAccess(onlineProj, "owner", "m1", "custom", map[string]string{
+		"alice": "ask", "bob": "read", "carol": "reply", "dave": "none",
+	}); err != nil {
+		t.Fatalf("applyContinuedAccess on linked Mac Team project failed: %v", err)
+	}
+
+	loadedMacTeam, err := readCrewTeam(macTeamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadedOnlineTeam, err := readCrewTeam(onlineProj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatAddr := bridgeChatAddress("owner", crewProfileID, onlineProj, chatKey)
+
+	for _, tc := range []struct {
+		user      string
+		wantAsk   bool
+		wantRead  bool
+		wantReply bool
+		inTeam    bool
+	}{
+		{"alice", true, false, false, true},
+		{"bob", true, true, false, true},
+		{"carol", true, true, true, true},
+		{"dave", false, false, false, true},
+		{"outsider", false, false, false, false},
+	} {
+		uctx := internalBotRequestContext(t.Context(), tc.user)
+		if got := crewTeamReachRow(loadedMacTeam, tc.user, loadedMacTeam.Agents[reg.ID]); got != tc.wantAsk {
+			t.Fatalf("%s: linked Mac Team crewTeamReachRow=%v want %v", tc.user, got, tc.wantAsk)
+		}
+		if _, err := f.api.resolveBridgeMessageAgent(uctx, &UserClaims{UserID: tc.user, Username: tc.user}, chatAddr, ""); (err == nil) != tc.wantAsk {
+			t.Fatalf("%s: resolveBridgeMessageAgent err=%v wantAsk=%v", tc.user, err, tc.wantAsk)
+		}
+		if _, ok := projectAgentForViewer(uctx, onlineProj, tc.user, chatKey); ok != tc.wantRead {
+			t.Fatalf("%s: projectAgentForViewer=%v want %v", tc.user, ok, tc.wantRead)
+		}
+		if ok, why := projectAgentCanType(uctx, onlineProj, chatKey, rec.SessionID, "owner", tc.user); ok != tc.wantReply {
+			t.Fatalf("%s: projectAgentCanType=%v (%s) want %v", tc.user, ok, why, tc.wantReply)
+		}
+		if tc.inTeam {
+			// Linked Mac Team tab: alice gets ask-only card (Shared=false, CanMessage=true, ChatPrivateLine!=""), matching TeamRoutes.tsx.
+			macTab := crewTeamTabFor(uctx, loadedMacTeam, tc.user)
+			sawMacRow := false
+			for _, row := range macTab.Agents {
+				if row.ID == reg.ID {
+					sawMacRow = true
+					if row.Shared {
+						t.Fatalf("%s: linked Mac Team row set Shared=true for subset", tc.user)
+					}
+					if row.CanMessage != tc.wantAsk || row.ChatInvited != tc.wantRead || row.CanPairWrite != tc.wantReply {
+						t.Fatalf("%s: linked Mac Team row mismatch: %+v", tc.user, row)
+					}
+					if tc.wantAsk && !tc.wantRead && row.ChatPrivateLine == "" {
+						t.Fatalf("%s: ask-only linked Mac Team row missing ChatPrivateLine", tc.user)
+					}
+				}
+			}
+			if sawMacRow != tc.wantAsk {
+				t.Fatalf("%s: linked Mac Team tab contains row=%v want %v", tc.user, sawMacRow, tc.wantAsk)
+			}
+			// Online project tab (t.On=false): also reflects linked Mac Team roster and ask-only card.
+			onlineTab := crewTeamTabFor(uctx, loadedOnlineTeam, tc.user)
+			sawOnlineReach := false
+			for _, r := range onlineTab.Reachable {
+				if r.ID == reg.ID {
+					sawOnlineReach = true
+					if r.ChatReadable != tc.wantRead {
+						t.Fatalf("%s: online tab Reachable.ChatReadable=%v want %v", tc.user, r.ChatReadable, tc.wantRead)
+					}
+				}
+			}
+			if sawOnlineReach != tc.wantAsk {
+				t.Fatalf("%s: online tab Reachable=%v want %v", tc.user, sawOnlineReach, tc.wantAsk)
+			}
+		}
+		// Queued ask and queued pair checks.
+		askTurn := queuedConversationTurn{
+			ID: "qa-mac-" + tc.user, UserID: "owner", SessionID: rec.SessionID,
+			Request: QueryRequest{AgentProfileConversationKey: chatKey, AgentMessageFromOtherPerson: true, AskedBy: tc.user},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessage:        map[string]interface{}{"source": "agent_message", "sender_user_id": tc.user},
+				DeliveredMessageUser:    "owner",
+				DeliveredMessageSession: rec.SessionID,
+			},
+		}
+		if err := f.api.crewAgentMessageQueuedTurnRecheck(uctx, askTurn); (err == nil) != tc.wantAsk {
+			t.Fatalf("%s: queued ask recheck err=%v wantAsk=%v", tc.user, err, tc.wantAsk)
+		}
+		pairTurn := queuedConversationTurn{
+			ID: "qp-mac-" + tc.user, UserID: "owner", SessionID: rec.SessionID,
+			Request: QueryRequest{AgentProfileConversationKey: chatKey},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessage:        crewPairAttribution(tc.user, tc.user, "hi", "sub-mac"),
+				DeliveredMessageUser:    "owner",
+				DeliveredMessageSession: rec.SessionID,
+			},
+		}
+		if err := crewPairQueuedTurnRecheck(uctx, pairTurn); (err == nil) != tc.wantReply {
+			t.Fatalf("%s: queued pair recheck err=%v wantReply=%v", tc.user, err, tc.wantReply)
+		}
+	}
+
+	// Revocation 1: remove alice and carol from linked Mac Team -> both lose all access immediately.
+	macTeam.People = []crewTeamPerson{{UserID: "bob"}, {UserID: "dave"}}
+	macTeam.Revision++
+	if err := writeCrewTeamFileAtomic(macTeamDir, macTeam); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	reloadedMacTeam, err := readCrewTeam(macTeamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceCtx := internalBotRequestContext(t.Context(), "alice")
+	carolCtx := internalBotRequestContext(t.Context(), "carol")
+	if crewTeamReachRow(reloadedMacTeam, "alice", reloadedMacTeam.Agents[reg.ID]) {
+		t.Fatal("removed Mac Team member alice still passed crewTeamReachRow")
+	}
+	if _, err := f.api.resolveBridgeMessageAgent(aliceCtx, &UserClaims{UserID: "alice", Username: "alice"}, chatAddr, ""); err == nil {
+		t.Fatal("removed Mac Team member alice still resolved ask address")
+	}
+	if err := f.api.crewAgentMessageQueuedTurnRecheck(aliceCtx, queuedConversationTurn{
+		ID: "qa-alice-mac-revoked", UserID: "owner", SessionID: rec.SessionID,
+		Request: QueryRequest{AgentProfileConversationKey: chatKey, AgentMessageFromOtherPerson: true, AskedBy: "alice"},
+		Principal: queuedConversationPrincipal{
+			DeliveredMessage:        map[string]interface{}{"source": "agent_message", "sender_user_id": "alice"},
+			DeliveredMessageUser:    "owner",
+			DeliveredMessageSession: rec.SessionID,
+		},
+	}); err == nil {
+		t.Fatal("removed Mac Team member alice's queued ask still ran")
+	}
+	if _, ok := projectAgentForViewer(carolCtx, onlineProj, "carol", chatKey); ok {
+		t.Fatal("removed Mac Team member carol still read chat")
+	}
+	if ok, _ := projectAgentCanType(carolCtx, onlineProj, chatKey, rec.SessionID, "owner", "carol"); ok {
+		t.Fatal("removed Mac Team member carol still typed")
+	}
+	if err := crewPairQueuedTurnRecheck(carolCtx, queuedConversationTurn{
+		ID: "qp-carol-mac-revoked", UserID: "owner", SessionID: rec.SessionID,
+		Request: QueryRequest{AgentProfileConversationKey: chatKey},
+		Principal: queuedConversationPrincipal{
+			DeliveredMessage:        crewPairAttribution("carol", "carol", "hi", "sub-mac-2"),
+			DeliveredMessageUser:    "owner",
+			DeliveredMessageSession: rec.SessionID,
+		},
+	}); err == nil {
+		t.Fatal("removed Mac Team member carol's queued pair turn still ran")
+	}
+
+	// Revocation 2: turning linked Mac Team off revokes remaining member bob immediately too.
+	macTeam.On = false
+	macTeam.Revision++
+	if err := writeCrewTeamFileAtomic(macTeamDir, macTeam); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	bobCtx := internalBotRequestContext(t.Context(), "bob")
+	if _, ok := projectAgentForViewer(bobCtx, onlineProj, "bob", chatKey); ok {
+		t.Fatal("bob still read chat after linked Mac Team turned off")
+	}
+	if _, err := f.api.resolveBridgeMessageAgent(bobCtx, &UserClaims{UserID: "bob", Username: "bob"}, chatAddr, ""); err == nil {
+		t.Fatal("bob still resolved ask address after linked Mac Team turned off")
 	}
 }
