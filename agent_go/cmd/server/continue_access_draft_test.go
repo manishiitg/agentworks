@@ -34,6 +34,7 @@ type accessDraftFixture struct {
 
 func newContinueAccessDraftFixture(t *testing.T) *accessDraftFixture {
 	t.Helper()
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	ext, _ := newExternalCrewCommandFixture(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	t.Setenv("DEFAULT_USER_ID", "owner")
@@ -105,6 +106,7 @@ func newContinueAccessDraftFixture(t *testing.T) *accessDraftFixture {
 		Name:   "Example Cloud",
 		Server: remote.URL,
 		Token:  "test-token",
+		User:   UserInfo{ID: "u-owner", Username: "owner"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
