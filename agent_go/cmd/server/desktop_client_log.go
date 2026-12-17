@@ -27,6 +27,7 @@ const (
 
 var (
 	desktopClientLogTag     = regexp.MustCompile(`\[(CLIENT_EVENT|CREW_[A-Z_]+|TEAM_[A-Z_]+)\]`)
+	desktopClientLogSDKTag  = regexp.MustCompile(`\[(CLAUDE_SDK|SDK_BACKGROUND)\]`)
 	desktopClientLogStamp   = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? `)
 	desktopClientLogProject = regexp.MustCompile(`\bproject=([A-Za-z0-9._:-]+)`)
 )
@@ -68,7 +69,18 @@ func desktopClientLogMarkSent(connection string, seq uint64) {
 
 // desktopClientLogWanted keeps decision lines only: refusals, events and errors, never request lines.
 func desktopClientLogWanted(line string) bool {
-	if !desktopClientLogTag.MatchString(line) || strings.Contains(line, "[API]") {
+	if strings.Contains(line, "[API]") {
+		return false
+	}
+	if desktopClientLogSDKTag.MatchString(line) {
+		for _, mark := range []string{"failed", "error", "refused", "resume_fallback", "dropped"} {
+			if strings.Contains(line, mark) {
+				return true
+			}
+		}
+		return false
+	}
+	if !desktopClientLogTag.MatchString(line) {
 		return false
 	}
 	if strings.Contains(line, "[CLIENT_EVENT]") {

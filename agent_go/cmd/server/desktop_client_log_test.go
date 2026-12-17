@@ -44,3 +44,26 @@ func TestDesktopClientLogSeqPersistsAcrossReconnect(t *testing.T) {
 		t.Fatalf("seq after reconnect = %d, want 42", got)
 	}
 }
+
+// #8717: Mac Claude SDK failure/drop lines reach [MAC_LOG] while routine SDK turn lines stay local.
+func TestDesktopClientLogWantedRelaysClaudeSDKFailuresOnly(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{`[CLAUDE_SDK] event=sdk_failed session=s1 name=Error code=EXIT_1 message="exited" stderr="auth failed"`, true},
+		{`[CLAUDE_SDK] event=startup_failed session=s1 reason=invalid_session`, true},
+		{`[CLAUDE_SDK] event=run_failed session=s1 err="exit status 1" stderr="fatal"`, true},
+		{`[CLAUDE_SDK] session=s1 action=resume_fallback lost=old reason=session_not_found`, true},
+		{`[SDK_BACKGROUND] dropped a model turn that was not this chat turn session=s1 reason=before_prompt is_error=false`, true},
+		{`[SDK_BACKGROUND] refused tool request between turns session=s1 tool=Bash`, true},
+		{`[CLAUDE_SDK] result session=s1 continues=false`, false},
+		{`[CLAUDE_SDK] event=steer session=s1 person_typed=true`, false},
+		{`[SDK_BACKGROUND] list session=s1 tasks=1 closed=`, false},
+		{`[SDK_BACKGROUND] stopped session=s1 tasks=0 reason=not_kept`, false},
+	} {
+		if got := desktopClientLogWanted(tc.line); got != tc.want {
+			t.Errorf("desktopClientLogWanted(%q) = %v, want %v", tc.line, got, tc.want)
+		}
+	}
+}
