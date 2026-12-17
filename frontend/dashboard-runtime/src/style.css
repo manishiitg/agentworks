@@ -27,11 +27,14 @@
     --destructive: 0 70% 48%; --destructive-foreground: 0 0% 100%;
     --border: 214 22% 88%; --input: 214 22% 88%; --ring: 200 100% 40%;
     --radius: .75rem;
-    --dashboard-page-width: 80rem;
-    --dashboard-page-padding: clamp(1rem, 3vw, 2rem);
     --dashboard-font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --dashboard-card-padding: 1.25rem;
     --dashboard-metric-size: clamp(1.5rem, 3vw, 2.25rem);
+  }
+  /* Only supply a reading column when the page has no bundled stylesheet. */
+  :where(:root:not([data-authored-css])) {
+    --dashboard-page-width: 80rem;
+    --dashboard-page-padding: clamp(1rem, 3vw, 2rem);
   }
   :where(:root.dark) {
     --background: 220 13% 6%; --foreground: 220 16% 91%;
@@ -44,14 +47,14 @@
   }
   :where(*, ::before, ::after) { border-color: hsl(var(--border)); }
   :where(html, body) { margin: 0; min-width: 0; background: hsl(var(--background)); color: hsl(var(--foreground)); font-family: var(--dashboard-font-family); line-height: 1.6; }
-  :where(#dashboard-root) { box-sizing: border-box; width: 100%; max-width: var(--dashboard-page-width); padding: var(--dashboard-page-padding); margin-inline: auto; }
+  :where(#dashboard-root) { box-sizing: border-box; width: 100%; max-width: var(--dashboard-page-width, none); padding: var(--dashboard-page-padding, 0); margin-inline: auto; }
   :where(#dashboard-root > *, .dashboard-grid > *) { min-width: 0; }
   :where(button, a, input, select, textarea) { font: inherit; }
-  :where(a) { color: hsl(var(--foreground)); text-decoration: underline; text-underline-offset: .2em; }
+  :where(html:not([data-authored-css]) a) { color: hsl(var(--foreground)); text-decoration: underline; text-underline-offset: .2em; }
   :where(figure) { margin: 0; }
-  :where(svg) { max-width: 100%; display: block; }
-  :where(table) { width: 100%; text-align: left; }
-  :where(th, td) { overflow-wrap: anywhere; }
+  :where(html:not([data-authored-css]) svg) { max-width: 100%; display: block; }
+  :where(html:not([data-authored-css]) table) { width: 100%; text-align: left; }
+  :where(html:not([data-authored-css]) :is(th, td)) { overflow-wrap: anywhere; }
 }
 @layer components {
   .dashboard-button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; padding: .625rem 1rem; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--secondary)); color: hsl(var(--secondary-foreground)); font-weight: 600; cursor: pointer; }

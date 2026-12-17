@@ -73,6 +73,13 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 	rev2 := updated["dashboard"].(map[string]any)["revision"].(string)
 	// The library is the same HTTP/MCP list and shows the latest save: there are no drafts (owner, 9 Dec 2026).
 	library := call("dashboard", map[string]any{"action": "list", "limit": 1})
+	if _, ok := library["page_look"]; ok {
+		t.Fatal("ordinary list supplied unsolicited page styling")
+	}
+	branded := call("dashboard", map[string]any{"action": "list", "include_page_look": true})
+	if branded["page_look"] == nil {
+		t.Fatal("requested brand reference missing")
+	}
 	liveRows := library["dashboards"].([]any)
 	if library["total"] != float64(1) || library["has_more"] != false || len(liveRows) != 1 {
 		t.Fatalf("library: %v", library)

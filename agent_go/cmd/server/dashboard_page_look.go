@@ -11,7 +11,7 @@ import (
 
 // The page look (#7189) is optional inspiration for dashboards and Artifacts: the server's
 // own brand/page-look.md, shipped with its deploy beside the brand logo, or else the built-in
-// AgentWorks look. The dashboard list hands it to the agent before it makes a page.
+// AgentWorks look. Only return it on explicit request.
 const (
 	dashboardPageLookMaxText = 8 << 10
 	dashboardPageLookMaxLogo = 32 << 10

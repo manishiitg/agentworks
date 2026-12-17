@@ -368,3 +368,21 @@ func TestDashboardListResolvesStorageOnceAndSkipsArtifacts(t *testing.T) {
 		t.Fatalf("linked record: %v, want 403", err)
 	}
 }
+
+func TestDashboardCanvasFollowsBundledCSS(t *testing.T) {
+	for _, styled := range []bool{false, true} {
+		entry := "export default function Page() { return null }"
+		if styled {
+			entry = "import './layout.css';" + entry
+		}
+		files, err := CompileTSX("Example", map[string]string{
+			"index.tsx": entry, "layout.css": "main { display: grid }",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(files["index.html"], " data-authored-css") != styled {
+			t.Fatalf("unexpected canvas for imported CSS = %t", styled)
+		}
+	}
+}

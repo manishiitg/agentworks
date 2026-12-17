@@ -468,6 +468,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		Mode                  string            `json:"mode"`
 		Access                string            `json:"access"`
 		CreateDashboard       bool              `json:"create_dashboard"`
+		IncludePageLook       bool              `json:"include_page_look"`
 		SharedWithMe          bool              `json:"shared_with_me"`
 		SkipQuestionResources bool              `json:"skip_question_resources"`
 		SkipArtifacts         bool              `json:"skip_artifacts"`
@@ -497,8 +498,12 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		externalJSON(w, dashboards.AuthoringCatalog())
 		return
 	}
+	var pageLook map[string]any
+	if args.Action == "list" && args.IncludePageLook {
+		pageLook = dashboardPageLook()
+	}
 	if args.Action == "list" && args.Workspace == "" {
-		api.listAccessibleDashboards(w, r, args.Limit, args.Offset, args.SharedWithMe)
+		api.listAccessibleDashboards(w, r, args.Limit, args.Offset, args.SharedWithMe, pageLook)
 		return
 	}
 	target, err := api.dashboardTarget(r.Context(), claims, args.Workspace)
@@ -709,11 +714,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		if !args.SkipQuestionResources {
 			addDashboardQuestionResources(r.Context(), resources)
 		}
-		var look map[string]any
-		if !args.SkipQuestionResources {
-			look = dashboardPageLook()
-		}
-		writeDashboardPage(w, rows, args.Limit, args.Offset, look)
+		writeDashboardPage(w, rows, args.Limit, args.Offset, pageLook)
 		return
 	}
 	if args.Action == "get" && result.Dashboard != nil && result.Dashboard.Managed {

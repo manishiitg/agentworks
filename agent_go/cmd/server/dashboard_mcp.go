@@ -33,6 +33,7 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 			required = []string{"file_name", "content_base64"}
 		}
 		if action == "list" {
+			props["include_page_look"] = map[string]any{"type": "boolean", "description": "Only true when the person asks for brand or app styling."}
 			props["limit"] = externalInteger(1, 200)
 			props["shared_with_me"] = map[string]any{"type": "boolean", "description": "true lists only dashboards other people shared with you."}
 			props["offset"] = externalInteger(0, 10000)
@@ -325,7 +326,7 @@ func parseDashboardURL(raw, p string) (string, error) {
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
-func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http.Request, limit, offset int, sharedOnly bool) {
+func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http.Request, limit, offset int, sharedOnly bool, look map[string]any) {
 	claims := GetUserFromContext(r.Context())
 	roots := []string{}
 	discovered, err := DiscoverWorkflowManifests(r.Context())
@@ -399,7 +400,7 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 	})
 	start, end := dashboardPageBounds(rows, limit, offset)
 	out := map[string]any{"dashboards": rows[start:end], "total": len(rows), "next_offset": end, "has_more": end < len(rows), "unavailable_projects": failed, "authentication": "Sign in with current project access; URLs grant no access.", "note": "Dashboards of an unshared project stay owner-only. For HTML pages use document_path with validation/preview/link."}
-	if look := dashboardPageLook(); look != nil {
+	if look != nil {
 		out["page_look"] = look
 	}
 	externalJSON(w, out)

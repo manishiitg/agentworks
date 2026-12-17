@@ -37,7 +37,7 @@ platform. Relative imports resolve only within the submitted bundle: .tsx, .ts,
 are not installed by this authoring path; bundle needed browser code as local
 files or use the supplied modules. No server code runs during compilation.
 
-Prefer the shared components exported by `@agentworks/dashboard`: Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, FunctionButton and MotionControls. `components.Name` exposes the complete catalog; `RefreshButton` refreshes loadData. BarChart and LineChart use Recharts. For more complex charts, import Recharts primitives directly from `recharts`. Do not copy platform component implementations or build a JSON interpreter.
+When useful, choose components from `@agentworks/dashboard`: Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, FunctionButton and MotionControls. `components.Name` exposes the complete catalog; `RefreshButton` refreshes loadData. BarChart and LineChart use Recharts. For more complex charts, import Recharts primitives directly from `recharts`. Do not copy platform component implementations or build a JSON interpreter.
 
 Pass catalog props directly in TSX; nullable props may be omitted. Button uses `onPress`; other catalog events use `on={{change: callback}}`. `useDashboardBinding(path)` returns a state value/setter, `useDashboardStore()` exposes the shared store, and `bindings={{value: path}}` connects inputs or Tabs to that state. The host supplies the providers. Use ordinary React state, conditions, loops and composition for bespoke layouts and interactions. JSON files may still contain data; they are not a dashboard layout format.
 
@@ -175,9 +175,10 @@ For “How are orders doing?”, lead with the measured period and result. Plot 
    content: readable text, metrics, charts, forms or tables as needed. A catalog
    is a set of available controls, not a complete page design. Use the actual
    data shape and include meaningful loading, empty and error states.
-3. Style the composition deliberately. The default theme supplies page spacing,
-   typography, themed surfaces, buttons and metric styling. Grid uses one column
-   below640px, then its requested columns. Override it through supported
+3. Style the composition deliberately. Imported CSS gets an edge-to-edge canvas. Choose gutters,
+   content width, typography and surfaces for the task. Without imported CSS,
+   a centered column with padding is supplied. Grid uses one column
+   below 640px, then its requested columns. Override it through supported
    className/CSS when the user's layout needs different behavior. Check long
    labels, dense tables, keyboard focus and names for icon-only controls.
    Let the page grow with its content and use `position: sticky` for side
@@ -188,8 +189,8 @@ For “How are orders doing?”, lead with the measured period and result. Plot 
    surface. Override `--dashboard-page-width`, `--dashboard-page-padding`,
    `--dashboard-font-family`, `--dashboard-card-padding`,
    `--dashboard-metric-size` and the app's palette/radius variables as needed.
-   These are CSS properties, not new dashboard settings. A full-width design can
-   set page width to none and page padding to0. Do not hand-edit generated HTML.
+   These are CSS properties, not new dashboard settings. For a reading column, set
+   a maximum width and comfortable inline padding. Do not hand-edit generated HTML.
 5. Validate, then preview at desktop and mobile widths in the user's chosen
    theme; check both light and dark if the page supports them. Preview uses real
    browser widths (1280px desktop,390px mobile;768px tablet is also available).
