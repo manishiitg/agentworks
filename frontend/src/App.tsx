@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
-import { openOrganizationVaultPanel, useCompanyPageStore } from './products/work/company/companyPageStore'
+import { openOrganizationBrainPanel, openOrganizationVaultPanel, useCompanyPageStore } from './products/work/company/companyPageStore'
 import { currentProductRoute } from './utils/productRoutes'
 import { replaceProductSelection } from './utils/productUrlNavigation'
 import { useCommandDialogStore } from './stores/useCommandDialogStore'
@@ -115,6 +115,19 @@ const VaultOrganizationRedirect = () => {
     openOrganizationVaultPanel(view)
   }, [])
   return <ProductSurfaceFallback label="Vault" />
+}
+
+const BrainOrganizationRedirect = () => {
+  useEffect(() => {
+    const route = currentProductRoute()
+    const view = route?.surface === 'knowledgebase' ? route.view : undefined
+    const folder = route?.surface === 'knowledgebase' ? route.folder : undefined
+    replaceProductSelection(() => {
+      useProductSurfaceStore.getState().setProductSurface('work')
+    })
+    openOrganizationBrainPanel(view, folder)
+  }, [])
+  return <ProductSurfaceFallback label="Brain" />
 }
 
 function AppWorkspace() {
@@ -684,7 +697,9 @@ function AppWorkspace() {
         ) : productSurface === 'bullpen' ? (
           <Suspense fallback={<ProductSurfaceFallback label="AgentBridge" />}><BullpenSurface /></Suspense>
         ) : productSurface === 'knowledgebase' ? (
-          <Suspense fallback={<FileSurfaceFallback />}><KnowledgebaseSurface /></Suspense>
+          enabledProductSurfaces().length === 1 && enabledProductSurfaces()[0] === 'knowledgebase'
+            ? <Suspense fallback={<FileSurfaceFallback />}><KnowledgebaseSurface /></Suspense>
+            : <BrainOrganizationRedirect />
         ) : productSurface === 'work' ? (
           <Suspense fallback={<ProductSurfaceFallback label="Project" />}><WorkSurface key="work" /></Suspense>
         ) : productSurface === 'llm-gateway' ? (
