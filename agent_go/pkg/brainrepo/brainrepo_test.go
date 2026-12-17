@@ -1,0 +1,191 @@
+package brainrepo
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestNormalizeRepoSlug(t *testing.T) {
+	valid := map[string]string{
+		"example-org/docs":                     "example-org/docs",
+		"https://github.com/example-org/docs":  "example-org/docs",
+		"https://github.com/example-org/docs.git": "example-org/docs",
+		"git@github.com:example-org/docs.git":  "example-org/docs",
+	}
+	for in, want := range valid {
+		got, err := NormalizeRepoSlug(in)
+		if err != nil || got != want {
+			t.Fatalf("NormalizeRepoSlug(%q) = (%q, %v), want (%q, nil)", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "onlyone", "../evil/repo", "a/b/c", "owner/.."} {
+		if _, err := NormalizeRepoSlug(bad); err == nil {
+			t.Fatalf("NormalizeRepoSlug(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+type fakeEmbedder struct{}
+
+func (f fakeEmbedder) Model() string { return "test:fake-v1" }
+
+func (f fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i, txt := range texts {
+		lower := strings.ToLower(txt)
+		vec := []float32{0.01, 0.01, 0.01}
+		if strings.Contains(lower, "session expiry") || strings.Contains(lower, "login timeout") {
+			vec[0] = 1.0
+		}
+		if strings.Contains(lower, "billing") || strings.Contains(lower, "invoice") {
+			vec[1] = 1.0
+		}
+		out[i] = vec
+	}
+	return out, nil
+}
+
+func runTestGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+	}
+}
+
+func TestMirrorSyncIncrementalIndexAndHybridSearch(t *testing.T) {
+	tmp := t.TempDir()
+	originDir := filepath.Join(tmp, "origin")
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, originDir, "init")
+	if err := os.WriteFile(filepath.Join(originDir, "README.md"), []byte("# Engineering Handbook\n\n![badge](https://example.com/b.svg)\n\nArchitecture decisions, runbooks, and service guides for the platform.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(originDir, "auth.md"), []byte("# Auth\n\nSession expiry happens after 24 hours; refresh tokens rotate on use.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(originDir, "old.md"), []byte("# Old Guide\n\nDeprecated legacy note.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, originDir, "add", ".")
+	runTestGit(t, originDir, "commit", "-m", "initial docs")
+
+	mgr := NewManager(filepath.Join(tmp, "mirrors"), fakeEmbedder{})
+	mgr.RemoteURLOverride = func(string) string { return originDir }
+
+	ctx := context.Background()
+	st, err := mgr.Sync(ctx, "example-org/handbook", "", true)
+	if err != nil {
+		t.Fatalf("initial Sync failed: %v", err)
+	}
+	if !st.Synced || st.HeadSHA == "" {
+		t.Fatalf("expected synced status with SHA, got %+v", st)
+	}
+	if want := "Architecture decisions, runbooks, and service guides for the platform."; st.ReadmeSummary != want {
+		t.Fatalf("ReadmeSummary = %q, want %q", st.ReadmeSummary, want)
+	}
+
+	// Semantic search ("login timeout") should find auth.md ("Session expiry") via fakeEmbedder.
+	hits, err := mgr.Search(ctx, []string{"example-org/handbook"}, "", "login timeout", 5)
+	if err != nil {
+		t.Fatalf("Search failed: %v", err)
+	}
+	if len(hits) == 0 || hits[0].Path != "auth.md" {
+		t.Fatalf("expected auth.md as top semantic hit, got %+v", hits)
+	}
+
+	// Delete old.md and add billing.md, then force sync to verify incremental update + deletion.
+	_ = os.Remove(filepath.Join(originDir, "old.md"))
+	if err := os.WriteFile(filepath.Join(originDir, "billing.md"), []byte("# Billing\n\nInvoice reconciliation runs nightly.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, originDir, "add", "-A")
+	runTestGit(t, originDir, "commit", "-m", "update docs")
+
+	st2, err := mgr.Sync(ctx, "example-org/handbook", "", true)
+	if err != nil {
+		t.Fatalf("second Sync failed: %v", err)
+	}
+	if st2.HeadSHA == st.HeadSHA {
+		t.Fatalf("expected updated HEAD SHA after new commit")
+	}
+
+	hits, err = mgr.Search(ctx, []string{"example-org/handbook"}, "", "invoice reconciliation", 5)
+	if err != nil || len(hits) == 0 || hits[0].Path != "billing.md" {
+		t.Fatalf("expected billing.md hit, got (%+v, %v)", hits, err)
+	}
+
+	hits, err = mgr.Search(ctx, []string{"example-org/handbook"}, "", "Deprecated legacy", 5)
+	if err != nil {
+		t.Fatalf("Search deleted doc failed: %v", err)
+	}
+	for _, h := range hits {
+		if h.Path == "old.md" {
+			t.Fatalf("deleted doc old.md should not be returned")
+		}
+	}
+}
+
+func TestAccessCheckerPermissionsAndCache(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		switch r.URL.Path {
+		case "/repos/example-org/private-docs":
+			if r.Header.Get("Authorization") == "Bearer tok-alice" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"private":true,"permissions":{"pull":true,"push":true}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	checker := NewAccessChecker(srv.URL, 5*time.Minute)
+	ctx := context.Background()
+
+	// Empty token refused without network call.
+	res := checker.Check(ctx, "bob", "", "example-org/private-docs")
+	if res.Pull || res.Reason != "no_github_token" {
+		t.Fatalf("expected no_github_token, got %+v", res)
+	}
+	if atomic.LoadInt32(&calls) != 0 {
+		t.Fatalf("expected 0 HTTP calls for empty token")
+	}
+
+	// Alice allowed and cached.
+	res = checker.Check(ctx, "alice", "tok-alice", "example-org/private-docs")
+	if !res.Pull || !res.Push {
+		t.Fatalf("expected alice pull+push, got %+v", res)
+	}
+	res2 := checker.Check(ctx, "alice", "tok-alice", "example-org/private-docs")
+	if !res2.Pull || atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("expected cached result with 1 total call, got calls=%d", atomic.LoadInt32(&calls))
+	}
+
+	// Bob gets 404 even though Alice is cached.
+	resBob := checker.Check(ctx, "bob", "tok-bob", "example-org/private-docs")
+	if resBob.Pull || resBob.Reason != "github_404" {
+		t.Fatalf("expected bob github_404, got %+v", resBob)
+	}
+}

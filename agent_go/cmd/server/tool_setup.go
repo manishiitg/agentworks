@@ -319,6 +319,14 @@ func createCustomTools(workflowMode bool, sessionInfo ...string) ([]llmtypes.Too
 	for name, category := range kbCategories {
 		toolCategories[name] = category
 	}
+	brTools, brExecutors, brCategories := createBrainRepoTools(userID, kbWorkspace)
+	allTools = append(allTools, brTools...)
+	for name, execute := range brExecutors {
+		allExecutors[name] = execute
+	}
+	for name, category := range brCategories {
+		toolCategories[name] = category
+	}
 	admitted := allTools[:0]
 	selection := builderProductSelection(&UserClaims{UserID: userID})
 	for _, tool := range allTools {

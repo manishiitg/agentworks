@@ -7,6 +7,7 @@ import { WORKFLOW_KNOWLEDGE_SOURCES_REFRESH_EVENT } from './workflowEvents'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { ProjectBrainLibrary } from './ProjectBrainLibrary'
+import { ProjectBrainReposSection } from './ProjectBrainReposSection'
 import { WorkspacePanelActions } from '../workspace/WorkspacePanelHeaderSlots'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { integrationProductAvailable } from '../integrations/integrationSections'
@@ -72,8 +73,15 @@ function ProjectBrainContents({ workspacePath, disabled = false }: Props) {
     { value: 'read', label: 'Read only', hint: 'Agents can read permitted knowledge; they cannot change it.' },
     { value: 'off', label: 'Off', hint: 'Agents here cannot use Brain.' },
   ]
-  if (!brainAvailable) return null
+  if (!brainAvailable) {
+    return (
+      <div className="space-y-4 text-xs">
+        <ProjectBrainReposSection workspacePath={workspacePath} disabled={disabled} />
+      </div>
+    )
+  }
   return <div className="space-y-4 text-xs">
+    <ProjectBrainReposSection workspacePath={workspacePath} disabled={disabled} />
     <WorkspacePanelActions>
       <Button size="sm" variant="outline" onClick={() => useProductSurfaceStore.getState().setProductSurface('knowledgebase')}>Open Brain</Button>
       <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Refresh Brain" disabled={loading || busy} onClick={() => void refresh()}><RefreshCw className={loading ? 'animate-spin' : ''}/></Button>

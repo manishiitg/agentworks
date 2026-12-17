@@ -217,6 +217,11 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 		lines = append(lines, brainLine)
 	}
 
+	// 7. GitHub-backed Knowledge Bases: deterministic local mirror paths & README summaries.
+	if brainReposLine := connectedBrainReposPromptLine(ctx, workspacePath); brainReposLine != "" {
+		lines = append(lines, brainReposLine)
+	}
+
 	if len(lines) == 0 {
 		return ""
 	}
