@@ -232,7 +232,7 @@ func (r *continuedReview) valid() bool {
 }
 
 func personalContinuationCaller(c *UserClaims, team string) bool {
-	return !IsLocalMode() && c != nil && c.AccessToken == nil && c.Provider != "bot_route" && crewTeamClaims(c, team, true)
+	return !IsLocalMode() && c != nil && c.AccessToken == nil && c.Scope == "" && c.Provider != "bot_route" && crewTeamClaims(c, team, true)
 }
 
 func (api *StreamingAPI) handleContinuedAccess(w http.ResponseWriter, req *http.Request) {
@@ -309,19 +309,25 @@ func finishContinuedAccess(ctx context.Context, user, key string, p *continueOnl
 	p.accessReceipt = ""
 	continueOnlineCards.Unlock()
 	reason := "setup_incomplete"
+	text := "Team access wasn’t added because setup didn’t finish. Check the online chat."
 	if ready && in.Receipt != "" {
 		var out continuedAccessResult
 		if crewTeamRemoteJSON(ctx, user, p.conn, http.MethodPost, continuedAccessRoute(p.team), in, &out) == nil && out.Applied {
+			continueOnlineCards.Lock()
+			p.Steps = append(p.Steps, continueOnlineStep{State: "done", Text: "The access you chose is active on the online chat."})
+			continueOnlineCards.Unlock()
 			return true
 		}
 		reason = "apply_not_confirmed"
+		text = "Couldn’t confirm Team access. Check who has access on the online chat."
 	} else if ready {
 		reason = "missing_receipt"
+		text = "Team access wasn’t added. Review access on the online chat."
 	}
 	log.Printf("[CONTINUE_ONLINE] event=access_refused project=%s chat=%s reason=%s", in.Project, in.Chat, reason)
 	continueOnlineCards.Lock()
 	p.Done.SetupState = "missing"
-	p.Steps = append(p.Steps, continueOnlineStep{State: "failed", Text: "Could not confirm Team access. Check access on the online chat before trying again."})
+	p.Steps = append(p.Steps, continueOnlineStep{State: "failed", Text: text})
 	continueOnlineCards.Unlock()
 	return false
 }

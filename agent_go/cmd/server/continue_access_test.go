@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 )
 
 func TestContinuedAccessBoundPick(t *testing.T) {
@@ -176,6 +177,15 @@ func TestContinuedAccessOnlySelectedTeam(t *testing.T) {
 	}
 	prepare := continuedAccessRequest{Project: "team", Source: "local", Key: "local:chat:original", Mode: "ask"}
 	call("", prepare, 403)
+	for _, limited := range []*UserClaims{
+		{UserID: "owner", Provider: "bot_route"},
+		{UserID: "owner", Scope: "report-preview"},
+		{UserID: "owner", AccessToken: &accesstokens.Token{ProjectKind: "work", ProjectIdentity: "team"}},
+	} {
+		if personalContinuationCaller(limited, "mac") {
+			t.Fatal("limited caller admitted as personal session")
+		}
+	}
 	out := call("owner", prepare, 200)
 	fork := consumeContinuedReview(out.Ticket, "mac", "owner", "team", prepare.Source, prepare.Key)
 	if fork == nil {
@@ -201,6 +211,17 @@ func TestContinuedAccessOnlySelectedTeam(t *testing.T) {
 	call("owner", apply, 409)
 	apply.Chat = tab
 	call("other", apply, 409)
+	// A receipt issued against a different roster cannot grant access,
+	// even to the right maker and private chat.
+	stale := *fork
+	stale.scope = maps.Clone(fork.scope)
+	stale.scope["former"] = "member"
+	changed := apply
+	changed.Receipt = storeContinuedReview(&stale)
+	call("owner", changed, 409)
+	tampered := apply
+	tampered.Mode = "collaborate"
+	call("owner", tampered, 400)
 	if row, ok := crewTeamProjectRecordAgent("team", "owner", key); !ok || !row.private() {
 		t.Fatal("sibling was not private before confirmation")
 	}
@@ -260,6 +281,13 @@ func TestContinuedAccessRequiresRemoteAcknowledgement(t *testing.T) {
 			}()
 			if finishContinuedAccess(t.Context(), "owner", key, p, "ready", 0) != tc.applied || (p.Done.SetupState == "ready") != tc.applied {
 				t.Fatal("apply was not confirmed correctly")
+			}
+			want := "failed"
+			if tc.applied {
+				want = "done"
+			}
+			if len(p.Steps) != 1 || p.Steps[0].State != want || p.Steps[0].Text == "" || p.Status != "moved" {
+				t.Fatal("access result missing or incorrect on the moved card")
 			}
 		})
 	}
