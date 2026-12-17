@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -72,7 +73,10 @@ type continueOnlineRepo struct {
 	Remote string `json:"remote"`
 	Branch string `json:"branch"`
 	// Checkout is where the online agent checks the branch out, inside the online project.
-	Checkout string `json:"checkout"`
+	Checkout     string `json:"checkout"`
+	Head         string `json:"head,omitempty"` // reviewed base; the destination copy pins the snapshot instead
+	scanFailed   bool
+	CheckoutOnly bool `json:"checkout_only,omitempty"`
 	// Changed: files sent on the branch; Unpushed: commits not on any remote yet (always sent with HEAD).
 	Changed  int                      `json:"changed"`
 	Unpushed int                      `json:"unpushed"`
@@ -527,11 +531,11 @@ func continueOnlinePublic(origin string) bool {
 func continueOnlineHTTPS(origin string) string {
 	origin = strings.TrimSpace(origin)
 	if u, err := url.Parse(origin); err == nil && u.Host != "" {
-		return "https://" + u.Host + u.Path // ssh://git@host/path and https://user:token@host/path alike
+		return "https://" + u.Host + u.EscapedPath() // ssh://git@host/path and https://user:token@host/path alike
 	}
-	if _, rest, ok := strings.Cut(origin, "@"); ok { // git@host:owner/repo.git
+	if rest, ok := strings.CutPrefix(origin, "git@"); ok { // git@host:owner/repo.git
 		if host, path, ok := strings.Cut(rest, ":"); ok {
-			return "https://" + host + "/" + strings.TrimPrefix(path, "/")
+			return continueOnlineHTTPS("https://" + host + "/" + strings.TrimPrefix(path, "/"))
 		}
 	}
 	return ""
@@ -665,8 +669,15 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 		if repo.Name == "" || repo.Name == "." || names[repo.Name] {
 			repo.Name = filepath.Base(top) // two checkouts of one repository (worktrees) keep apart
 		}
-		names[repo.Name] = true
-		repo.Branch = "agentworks/continue-" + continueOnlineSlug(plan.Chat) + "-" + stamp
+		if !continueGitName.MatchString(repo.Name) || strings.Contains(repo.Name, "..") {
+			repo.Name = continueOnlineSlug(repo.Name)
+		}
+		base := repo.Name
+		for i := 2; names[strings.ToLower(repo.Name)]; i++ {
+			repo.Name = fmt.Sprintf("%s-%d", base, i)
+		}
+		names[strings.ToLower(repo.Name)] = true
+		repo.Branch = "agentworks/continue-" + continueOnlineSlug(plan.Chat) + "-" + stamp + "-" + uuid.NewString()[:8]
 		repo.Checkout = "code/" + repo.Name
 		repos[top] = repo
 		tops = append(tops, top)
@@ -700,9 +711,13 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 		if more > 0 {
 			plan.Skipped = append(plan.Skipped, continueOnlineCount(more, "more changed file")+" in "+repo.Name+" stay on this Mac")
 		}
-		_, _ = fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", "HEAD", "--not", "--remotes"), &repo.Unpushed)
+		repo.Head = continueOnlineGit(top, "rev-parse", "--verify", "HEAD^{commit}")
+		if repo.Head != "" {
+			_, err := fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", repo.Head, "--not", "--remotes"), &repo.Unpushed)
+			repo.scanFailed = err != nil || listed == nil
+		}
 		repo.count()
-		if len(repo.Files) > 0 || repo.Unpushed > 0 {
+		if len(repo.Files) > 0 || repo.Head != "" {
 			plan.Repos = append(plan.Repos, *repo)
 		}
 	}
@@ -831,6 +846,7 @@ func (r *continueOnlineRepo) count() {
 			r.Changed++
 		}
 	}
+	r.CheckoutOnly = r.Head != "" && r.Changed == 0 && r.Unpushed == 0 && !r.scanFailed
 }
 
 func (r *continueOnlineRepo) has(rel string) bool {
@@ -842,9 +858,9 @@ func (r *continueOnlineRepo) has(rel string) bool {
 	return false
 }
 
-// sends is whether the repository goes along: kept changes, or commits not pushed anywhere yet.
+// sends is whether the repository goes along: pinned checkout, kept changes or unpushed commits.
 func (r *continueOnlineRepo) sends() bool {
-	return !r.Dropped && (r.Changed > 0 || r.Unpushed > 0)
+	return !r.Dropped && (r.Head != "" || r.Changed > 0 || r.Unpushed > 0)
 }
 
 func continueOnlineWriteTool(name string) bool {
@@ -879,8 +895,8 @@ func continueOnlineSlug(s string) string {
 // other uncommitted work in the folder, the person's staging and the stash list stay untouched.
 func continueOnlineSnapshot(repo continueOnlineRepo) (string, error) {
 	head := continueOnlineGit(repo.Root, "rev-parse", "HEAD")
-	if head == "" {
-		return "", fmt.Errorf("no commit to start from")
+	if head == "" || (repo.Head != "" && head != repo.Head) {
+		return "", fmt.Errorf("missing or changed base commit")
 	}
 	paths := []string{}
 	for _, f := range repo.Files {
@@ -901,7 +917,7 @@ func continueOnlineSnapshot(repo continueOnlineRepo) (string, error) {
 	index.Close()
 	defer os.Remove(index.Name())
 	env := []string{"GIT_INDEX_FILE=" + index.Name()}
-	if _, err := continueOnlineGitEnv(repo.Root, env, "read-tree", "HEAD"); err != nil {
+	if _, err := continueOnlineGitEnv(repo.Root, env, "read-tree", head); err != nil {
 		return "", err
 	}
 	if _, err := continueOnlineGitEnv(repo.Root, env, append([]string{"add", "-A", "--"}, paths...)...); err != nil {
@@ -1095,14 +1111,7 @@ func continueOnlineRemoteName(origin string) string {
 func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnlineRepo, copied, problems []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Continued from the person's Mac: this chat carries on %q from the Mac project %q. The conversation above came from there.\n\nHandoff note from the agent on the Mac:\n%s\n", plan.Chat, plan.macName, strings.TrimSpace(plan.Note))
-	if len(branches) > 0 {
-		b.WriteString("\nRepository changes, pushed as branches (HEAD plus the kept uncommitted changes). Check each one out before anything else, in this project:\n")
-		for _, repo := range branches {
-			https := continueOnlineHTTPS(repo.Origin)
-			fmt.Fprintf(&b, "- %s: branch %s. If %s is missing: git clone %s %s. Then: git -C %s fetch origin %s && git -C %s checkout %s\n", repo.Name, repo.Branch, repo.Checkout, https, repo.Checkout, repo.Checkout, repo.Branch, repo.Checkout, repo.Branch)
-		}
-		b.WriteString("For a private repository fetch with the GITHUB_TOKEN key (https://x-access-token:$SECRET_GITHUB_TOKEN@<host>/<path>), never printing it. Push your work to the same branch.\n")
-	}
+	continueOnlineCheckoutInstructions(&b, branches)
 	files, setup := []string{}, false
 	for _, path := range copied {
 		if strings.HasPrefix(path, "from-mac/setup/") {
