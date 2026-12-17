@@ -320,7 +320,29 @@ func (api *StreamingAPI) handleListMCPApps(w http.ResponseWriter, r *http.Reques
 // PUT /api/admin/mcp-apps/{key} {client_id, client_secret}; DELETE removes it.
 func (api *StreamingAPI) handlePutMCPApp(w http.ResponseWriter, r *http.Request) {
 	key := strings.ToLower(strings.TrimSpace(mux.Vars(r)["key"]))
-	actor := sanitizeUserIDForPath(strings.TrimSpace(GetUserIDFromContext(r.Context())))
+	person := GetUserIDFromContext(r.Context())
+	actor := sanitizeUserIDForPath(strings.TrimSpace(person))
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			var payload any
+			if r.Method == http.MethodPut && r.ContentLength != 0 {
+				var body map[string]any
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body) == nil {
+					payload = body
+				}
+			}
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, r.Method, "/api/admin/mcp-apps/"+url.PathEscape(key), payload)
+			if err != nil {
+				writeAgentProfileError(w, http.StatusBadGateway, "Your company server could not be reached.")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(status)
+			_, _ = w.Write(data)
+			return
+		}
+	}
 	refuse := func(status int, reason, message string) {
 		log.Printf("[SIGN_IN_APPS] event=refused key=%q actor=%s method=%s reason=%s", key, actor, r.Method, reason)
 		writeAgentProfileError(w, status, message)
