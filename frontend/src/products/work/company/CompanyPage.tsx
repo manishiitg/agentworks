@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { Activity, LayoutGrid, Building2, DollarSign, KeyRound, Puzzle, Users, X } from 'lucide-react'
+import { Activity, LayoutGrid, Building2, DollarSign, KeyRound, PlugZap, Puzzle, Users, X } from 'lucide-react'
 import api from '../../../services/api'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
@@ -7,7 +7,7 @@ import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from 
 import { useConnectedBrainServers } from './ConnectedBrains'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
-import { OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
+import { OrganizationMcpEndpointTab, OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
@@ -39,6 +39,7 @@ export default function CompanyPage() {
   const allowed = useAuthStore(state => state.user?.allowed_products)
   const canSeeCosts = useCanReviewCode()
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
+  const canManageVault = useAuthStore(state => state.user?.is_admin === true || state.user?.is_vault_reader === true)
   const local = isLocalDeployment()
   const products = navigationProductSurfaceIDs(allowed, serverBrain)
   const { servers: connectedBrains, loading: brainLoading, hasConnectedNetwork } = useConnectedBrainServers(local)
@@ -57,6 +58,7 @@ export default function CompanyPage() {
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(isAdmin ? [{ id: 'signin' as const, label: 'Connections', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasVault && canManageVault ? [{ id: 'endpoint' as const, label: 'MCP endpoint', icon: <PlugZap aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasBrain ? [{ id: 'brain' as const, label: 'Brain', icon: <BrainMark className="h-3.5 w-3.5" /> }] : []),
   ]
   const waitingForNetworkBrain = local && tab === 'brain' && brainLoading
@@ -108,6 +110,7 @@ export default function CompanyPage() {
       /></Suspense>)}
       {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <OrganizationVaultTab />}
+      {current === 'endpoint' && <OrganizationMcpEndpointTab />}
       {current === 'teams' && <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {overview && <nav
           aria-label="Teams view"

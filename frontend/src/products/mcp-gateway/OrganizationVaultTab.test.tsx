@@ -39,7 +39,7 @@ vi.mock('./GatewayConnectPanel', () => ({
   GatewayConnectPanel: () => <div data-testid="mock-connect-panel">Endpoint panel</div>,
 }))
 
-import { OrganizationVaultTab } from './OrganizationVaultTab'
+import { OrganizationMcpEndpointTab, OrganizationVaultTab } from './OrganizationVaultTab'
 import { openOrganizationVaultPanel, useCompanyPageStore } from '../work/company/companyPageStore'
 
 beforeEach(() => {
@@ -100,9 +100,10 @@ it('renders Keys, MCPs (with inline catalog), and MCP endpoint without Groups or
   expect(host.querySelector('[data-testid="mock-servers-panel"]')?.getAttribute('data-view')).toBe('available')
   expect(host.textContent).toContain('Back to connected')
 
-  // Switch to MCP endpoint view
-  const endpointBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('MCP endpoint'))
-  await act(async () => { endpointBtn!.click() })
+  // MCP endpoint moved to its own top-level Organization tab (not inside Vault's left rail)
+  expect(Array.from(host.querySelectorAll('button')).some(b => b.textContent?.includes('MCP endpoint'))).toBe(false)
+
+  await act(async () => { root.render(<OrganizationMcpEndpointTab />) })
   expect(host.querySelector('[data-testid="mock-connect-panel"]')).toBeTruthy()
 
   infoSpy.mockRestore()
@@ -139,7 +140,7 @@ it('maps legacy standalone Vault panel names into Keys, MCPs, or MCP endpoint', 
   expect(useCompanyPageStore.getState()).toMatchObject({ open: true, tab: 'vault', vaultView: 'mcps' })
 
   openOrganizationVaultPanel('connect')
-  expect(useCompanyPageStore.getState()).toMatchObject({ open: true, tab: 'vault', vaultEndpoint: true })
+  expect(useCompanyPageStore.getState()).toMatchObject({ open: true, tab: 'endpoint', vaultEndpoint: true })
 
   openOrganizationVaultPanel('secrets')
   expect(useCompanyPageStore.getState()).toMatchObject({ open: true, tab: 'vault', vaultView: 'keys', vaultEndpoint: false })
