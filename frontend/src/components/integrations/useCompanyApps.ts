@@ -113,7 +113,16 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
         }
         else if (result.setup) setError(result.setup.message || `${app.name} needs its company app before you can connect.`)
         else if (result.asked) setNote(result.message || 'Asked. An administrator will give you access.')
-        else if (result.connected) setNote(app.name === 'Brain' ? 'Brain is on in this project. Agents here can search and read company knowledge.' : app.company_account ? `This project now uses the company’s ${app.name} account. Nothing to sign in.` : `${app.name} connected and added to this project.`)
+        else if (result.connected) {
+          const keySuffix = result.linked_key ? ` Linked key ${result.linked_key} was also attached.` : ''
+          setNote(
+            app.name === 'Brain'
+              ? 'Brain is on in this project. Agents here can search and read company knowledge.'
+              : app.company_account
+                ? `This project now uses the company’s ${app.name} account. Nothing to sign in.${keySuffix}`
+                : `${app.name} connected and added to this project.${keySuffix}`,
+          )
+        }
       }
       await load()
       announce()

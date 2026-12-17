@@ -48,6 +48,7 @@ type companyMCPAccessPolicy struct {
 	AllowedTeams []string `json:"allowed_teams,omitempty"`
 	AllowedUsers []string `json:"allowed_users,omitempty"`
 	ReadOnly     bool     `json:"read_only,omitempty"`
+	LinkedKey    string   `json:"linked_key,omitempty"`
 	UpdatedAt    string   `json:"updated_at,omitempty"`
 	UpdatedBy    string   `json:"updated_by,omitempty"`
 }
@@ -57,22 +58,24 @@ type companyMCPAccessState struct {
 }
 
 type companyMCPAccessItem struct {
-	ConnectorID   string                       `json:"connector_id"`
-	Access        string                       `json:"access"`
-	ReadOnly      bool                         `json:"read_only"`
+	ConnectorID   string                         `json:"connector_id"`
+	Access        string                         `json:"access"`
+	ReadOnly      bool                           `json:"read_only"`
+	LinkedKey     string                         `json:"linked_key,omitempty"`
 	AllowedTeams  []apicontract.CompanyKeyTarget `json:"allowed_teams,omitempty"`
 	AllowedUsers  []apicontract.CompanyKeyTarget `json:"allowed_users,omitempty"`
-	AudienceLabel string                       `json:"audience_label"`
-	LegacyGroups  []string                     `json:"legacy_groups,omitempty"`
-	UpdatedAt     string                       `json:"updated_at,omitempty"`
-	UpdatedBy     string                       `json:"updated_by,omitempty"`
+	AudienceLabel string                         `json:"audience_label"`
+	LegacyGroups  []string                       `json:"legacy_groups,omitempty"`
+	UpdatedAt     string                         `json:"updated_at,omitempty"`
+	UpdatedBy     string                         `json:"updated_by,omitempty"`
 }
 
 type companyMCPAccessResponse struct {
-	Admin          bool                           `json:"admin"`
+	Admin          bool                            `json:"admin"`
 	Items          map[string]companyMCPAccessItem `json:"items"`
-	AvailableTeams []apicontract.CompanyKeyTarget `json:"available_teams"`
-	AvailableUsers []apicontract.CompanyKeyTarget `json:"available_users"`
+	AvailableTeams []apicontract.CompanyKeyTarget  `json:"available_teams"`
+	AvailableUsers []apicontract.CompanyKeyTarget  `json:"available_users"`
+	AvailableKeys  []string                        `json:"available_keys,omitempty"`
 }
 
 type companyMCPAccessUpdateRequest struct {
@@ -80,6 +83,7 @@ type companyMCPAccessUpdateRequest struct {
 	AllowedTeams []string `json:"allowed_teams,omitempty"`
 	AllowedUsers []string `json:"allowed_users,omitempty"`
 	ReadOnly     bool     `json:"read_only,omitempty"`
+	LinkedKey    string   `json:"linked_key,omitempty"`
 }
 
 var companyMCPAccessStore struct {
@@ -278,11 +282,44 @@ func companyMCPAudienceLabel(p companyMCPAccessPolicy, teamMap, userMap map[stri
 	return fmt.Sprintf("%s, %s +%d", parts[0], parts[1], len(parts)-2)
 }
 
+func linkedKeyForCompanyMCP(connectorID string) string {
+	id := strings.TrimSpace(connectorID)
+	if id == "" {
+		return ""
+	}
+	st := readCompanyMCPAccessState()
+	return strings.TrimSpace(st.Connectors[id].LinkedKey)
+}
+
+func availableCompanyKeyNames() []string {
+	names := companyKeyNames()
+	sort.Strings(names)
+	return names
+}
+
+func validateLinkedCompanyKey(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", nil
+	}
+	knownNames := companyKeyNames()
+	if len(knownNames) > 0 {
+		for _, known := range knownNames {
+			if strings.EqualFold(known, name) {
+				return known, nil
+			}
+		}
+		return "", fmt.Errorf("linked Vault key %q was not found in Organization › Vault › Keys", name)
+	}
+	return name, nil
+}
+
 func buildCompanyMCPAccessItem(connectorID string, p companyMCPAccessPolicy, teamMap, userMap map[string]apicontract.CompanyKeyTarget) companyMCPAccessItem {
 	item := companyMCPAccessItem{
 		ConnectorID:   connectorID,
 		Access:        p.Access,
 		ReadOnly:      p.ReadOnly,
+		LinkedKey:     p.LinkedKey,
 		AudienceLabel: companyMCPAudienceLabel(p, teamMap, userMap),
 		UpdatedAt:     p.UpdatedAt,
 		UpdatedBy:     p.UpdatedBy,
@@ -327,6 +364,7 @@ func (api *StreamingAPI) companyMCPAccessFor(ctx context.Context, person string)
 		Items:          map[string]companyMCPAccessItem{},
 		AvailableTeams: teams,
 		AvailableUsers: users,
+		AvailableKeys:  availableCompanyKeyNames(),
 	}
 	if !vaultConfigured() {
 		return out, nil
@@ -646,9 +684,15 @@ func (api *StreamingAPI) saveCompanyMCPAccess(ctx context.Context, actor, connec
 		return companyMCPAccessItem{}, errors.New(`access must be "organization" or "scoped"`)
 	}
 
+	linkedKey, err := validateLinkedCompanyKey(req.LinkedKey)
+	if err != nil {
+		return companyMCPAccessItem{}, err
+	}
+
 	policy := companyMCPAccessPolicy{
 		Access:    access,
 		ReadOnly:  req.ReadOnly,
+		LinkedKey: linkedKey,
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 		UpdatedBy: actor,
 	}
@@ -669,8 +713,8 @@ func (api *StreamingAPI) saveCompanyMCPAccess(ctx context.Context, actor, connec
 		return companyMCPAccessItem{}, err
 	}
 
-	log.Printf("[VAULT] event=company_mcp_access_updated connector=%s access=%s read_only=%t teams=%d users=%d resolved_members=%d actor=%s",
-		matched.ID, policy.Access, policy.ReadOnly, len(policy.AllowedTeams), len(policy.AllowedUsers), memberCount, actor)
+	log.Printf("[VAULT] event=company_mcp_access_updated connector=%s access=%s read_only=%t linked_key=%q teams=%d users=%d resolved_members=%d actor=%s",
+		matched.ID, policy.Access, policy.ReadOnly, policy.LinkedKey, len(policy.AllowedTeams), len(policy.AllowedUsers), memberCount, actor)
 
 	teams, users := companyKeyTargetsForAdmin()
 	teamMap := make(map[string]apicontract.CompanyKeyTarget, len(teams))

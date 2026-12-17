@@ -33,11 +33,15 @@ const (
 	companyBrainName      = "Brain"
 )
 
-// companyAppSignIn is who signs in to a company app, as the admin chose it.
+// companyAppSignIn is who signs in to a company app, its audience scope, and optional linked Vault key (#8818).
 type companyAppSignIn struct {
-	SignsIn   string `json:"signs_in,omitempty"`
-	VaultKind string `json:"vault_kind,omitempty"`
-	VaultItem string `json:"vault_item,omitempty"`
+	SignsIn      string   `json:"signs_in,omitempty"`
+	VaultKind    string   `json:"vault_kind,omitempty"`
+	VaultItem    string   `json:"vault_item,omitempty"`
+	Access       string   `json:"access,omitempty"`
+	AllowedTeams []string `json:"allowed_teams,omitempty"`
+	AllowedUsers []string `json:"allowed_users,omitempty"`
+	LinkedKey    *string  `json:"linked_key,omitempty"`
 }
 
 func (a companyApp) signsInLabel() string {
@@ -466,6 +470,15 @@ func (api *StreamingAPI) connectCompanyShared(w http.ResponseWriter, r *http.Req
 	default:
 		refuse(http.StatusConflict, "not_available_here", "This company account can't be used in this project: online projects use their own Project vault.")
 		return
+	}
+	if reply["connected"] == true {
+		linkedName := app.LinkedKey
+		if linkedName == "" && app.connectionKind == "mcp" {
+			linkedName = linkedKeyForCompanyMCP(app.ConnectionID)
+		}
+		if linked := api.attachLinkedVaultKey(r.Context(), person, workspace, linkedName, app.Name); linked != "" {
+			reply["linked_key"] = linked
+		}
 	}
 	log.Printf("[COMPANY_APPS] event=connect name=%s person=%s workspace=%q from_state=%s company_account=%t via=shared", app.Name, who, workspace, app.State, app.CompanyAccount)
 	publishCrewPanelForPerson(person)

@@ -139,6 +139,12 @@ func (api *StreamingAPI) selectProjectVaultItem(ctx context.Context, person, wor
 		settings["secrets"] = map[string]any{operation: names}
 	case "mcp":
 		err = api.selectVaultServer(ctx, person, root, id, selected)
+		if err == nil && selected {
+			if linkedKey := linkedKeyForCompanyMCP(id); linkedKey != "" && companyKeyAllowedForPerson(linkedKey, person) {
+				settings["secrets"] = map[string]any{"select": []any{linkedKey}}
+				log.Printf("[VAULT_MCP] event=linked_key_attached connector=%s key=%s person=%s workspace=%q", id, linkedKey, logUsernameForUserID(person), root)
+			}
+		}
 	default:
 		return before, errors.New("Choose an app, secret or computer from Vault")
 	}

@@ -558,15 +558,17 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 			AllowedTeams []string `json:"allowed_teams,omitempty"`
 			AllowedUsers []string `json:"allowed_users,omitempty"`
 			ReadOnly     bool     `json:"read_only,omitempty"`
+			LinkedKey    string   `json:"linked_key,omitempty"`
 		}
 		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.ConnectorID) == "" {
-			return "", errors.New(`specify connector_id (ID or label), access ("organization" or "scoped"), and optional allowed_teams/allowed_users/read_only`)
+			return "", errors.New(`specify connector_id (ID or label), access ("organization" or "scoped"), and optional allowed_teams/allowed_users/read_only/linked_key`)
 		}
 		item, err := api.saveCompanyMCPAccess(ctx, userID, in.ConnectorID, companyMCPAccessUpdateRequest{
 			Access:       in.Access,
 			AllowedTeams: in.AllowedTeams,
 			AllowedUsers: in.AllowedUsers,
 			ReadOnly:     in.ReadOnly,
+			LinkedKey:    in.LinkedKey,
 		})
 		if err != nil {
 			return "", err

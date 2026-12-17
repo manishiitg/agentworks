@@ -114,3 +114,16 @@ it('shows a copy-link icon next to Finish signing in for Google and logs without
   opened.mockRestore()
   info.mockRestore()
 })
+
+it('shows linked Vault key badge and mentions linked key when connected (#8818)', async () => {
+  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 1, apps: [
+    { name: 'Sentry', state: 'connect', needs_you: true, linked_key: 'SENTRY_AUTH_TOKEN' },
+  ] } })
+  apiPost.mockResolvedValueOnce({ data: { name: 'Sentry', connected: true, linked_key: 'SENTRY_AUTH_TOKEN' } })
+  const host = await render()
+  await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
+  const sentryRow = host.querySelector('[data-testid="company-app-panel-Sentry"]') as HTMLElement
+  expect(sentryRow.textContent).toContain('Key: SENTRY_AUTH_TOKEN')
+  await act(async () => { button(sentryRow, 'Connect').click() })
+  expect(host.textContent).toContain('Linked key SENTRY_AUTH_TOKEN was also attached.')
+})
