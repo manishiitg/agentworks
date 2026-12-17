@@ -123,6 +123,7 @@ type RCReconciledRow struct {
 	ConnectionID     string     `json:"connection_id,omitempty"`
 	MachineName      string     `json:"machine_name,omitempty"`
 	HostName         string     `json:"host_name,omitempty"`
+	HostConnectionID string     `json:"host_connection_id,omitempty"`
 	Source           string     `json:"source"`
 }
 

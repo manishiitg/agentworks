@@ -457,7 +457,7 @@ func (m *rcDiscoveryManager) discoverAllProjects(
 	ctx context.Context,
 	userID string,
 	forceSSH bool,
-) ([]rcProjectTarget, map[string]rcSSHHostHint, map[string]string) {
+) ([]rcProjectTarget, map[string]rcSSHHostHint, map[string]rcSSHHostHint) {
 	localProjects := m.discoverLocalProjects(ctx, userID)
 	sshProjects, sessionHosts, folderHosts := m.discoverSSHProjects(ctx, userID, forceSSH)
 	all := make([]rcProjectTarget, 0, len(localProjects)+len(sshProjects))
@@ -470,9 +470,9 @@ func (m *rcDiscoveryManager) discoverSSHProjects(
 	ctx context.Context,
 	userID string,
 	force bool,
-) ([]rcProjectTarget, map[string]rcSSHHostHint, map[string]string) {
+) ([]rcProjectTarget, map[string]rcSSHHostHint, map[string]rcSSHHostHint) {
 	sessionHosts := map[string]rcSSHHostHint{}
-	folderHosts := map[string]string{}
+	folderHosts := map[string]rcSSHHostHint{}
 	if m == nil || m.api == nil || !IsLocalMode() || IsMultiUserMode() {
 		return nil, sessionHosts, folderHosts
 	}
@@ -534,13 +534,16 @@ func (m *rcDiscoveryManager) discoverSSHProjects(
 	wg.Wait()
 
 	var out []rcProjectTarget
-	folderCounts := map[string]int{}
+	folderConns := map[string]map[string]bool{}
 	for _, res := range results {
 		out = append(out, res.projects...)
 		for _, p := range res.projects {
 			if p.diskFolder != "" {
-				folderCounts[p.diskFolder]++
-				folderHosts[p.diskFolder] = res.name
+				if folderConns[p.diskFolder] == nil {
+					folderConns[p.diskFolder] = map[string]bool{}
+				}
+				folderConns[p.diskFolder][res.connID] = true
+				folderHosts[p.diskFolder] = rcSSHHostHint{connectionID: res.connID, machineName: res.name, folder: p.diskFolder}
 			}
 		}
 		for nativeID, folder := range res.sessions {
@@ -553,14 +556,17 @@ func (m *rcDiscoveryManager) discoverSSHProjects(
 				folder:       folder,
 			}
 			if folder != "" {
-				folderCounts[folder]++
-				folderHosts[folder] = res.name
+				if folderConns[folder] == nil {
+					folderConns[folder] = map[string]bool{}
+				}
+				folderConns[folder][res.connID] = true
+				folderHosts[folder] = rcSSHHostHint{connectionID: res.connID, machineName: res.name, folder: folder}
 			}
 		}
 	}
-	// Drop ambiguous folder->host labels when two different SSH machines share the same path.
-	for folder, count := range folderCounts {
-		if count > 1 {
+	// Drop ambiguous folder->host hints when two different SSH machines share the same path.
+	for folder, conns := range folderConns {
+		if len(conns) > 1 {
 			delete(folderHosts, folder)
 		}
 	}
@@ -779,7 +785,7 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 	match rcMatch,
 	placeProjects []claudePlaceProject,
 	sessionHostByID map[string]rcSSHHostHint,
-	folderHostByPath map[string]string,
+	folderHostByPath map[string]rcSSHHostHint,
 ) RCReconciledRow {
 	linkKey := accountID + "\x00" + s.ID
 	m.mu.Lock()
@@ -801,12 +807,14 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 			tabKey = tab
 		}
 	}
-	hostName := machineName
+	hostConnID, hostName := connID, machineName
 	if hostName == "" {
-		_, hostName = rcSessionHostHint(s, sessionHostByID)
+		hostConnID, hostName = rcSessionHostHint(s, sessionHostByID)
 	}
 	if hostName == "" && strings.TrimSpace(s.Checkout.Dir) != "" {
-		hostName = folderHostByPath[filepath.Clean(strings.TrimSpace(s.Checkout.Dir))]
+		if hint, ok := folderHostByPath[filepath.Clean(strings.TrimSpace(s.Checkout.Dir))]; ok {
+			hostConnID, hostName = hint.connectionID, hint.machineName
+		}
 	}
 	updatedAt := parseRCSessionTime(s.UpdatedAt)
 	if updatedAt.IsZero() && entry != nil {
@@ -826,6 +834,7 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 		ConnectionID:     connID,
 		MachineName:      machineName,
 		HostName:         hostName,
+		HostConnectionID: hostConnID,
 		Source:           rcSourceClaudeCode,
 	}
 }

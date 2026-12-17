@@ -11,14 +11,21 @@ const mockApi = vi.hoisted(() => ({
 }))
 
 const mockRefresh = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockCreateProject = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'proj-created-1' }))
+const mockConnections = vi.hoisted(() => ({
+  current: [] as Array<{ id: string; name: string; kind?: string; ssh_state?: string }>,
+}))
 
 vi.mock('../../services/api', () => ({
   default: mockApi,
-  agentApi: { createProductProject: vi.fn() },
+  agentApi: { createProductProject: mockCreateProject },
 }))
 
 vi.mock('../../stores/useConnectedWorkStore', () => ({
-  useConnectedWorkStore: { getState: () => ({ refresh: mockRefresh }) },
+  useConnectedWorkStore: Object.assign(
+    (selector: (state: { connections: typeof mockConnections.current }) => unknown) => selector({ connections: mockConnections.current }),
+    { getState: () => ({ connections: mockConnections.current, refresh: mockRefresh }) },
+  ),
 }))
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -52,6 +59,8 @@ afterEach(async () => {
   mockApi.get.mockReset()
   mockApi.post.mockReset()
   mockRefresh.mockClear()
+  mockCreateProject.mockClear()
+  mockConnections.current = []
 })
 
 describe('MachineChatsImportPanel (#8767)', () => {
@@ -196,6 +205,71 @@ describe('SidebarClaudeSessions with SSH machine projects (#8767)', () => {
     expect(mockApi.post).toHaveBeenCalledWith(
       '/api/agent-profiles/work/claude-sessions',
       { session_id: 'cse_live_1', project_id: 'proj-ssh-api', connection_id: 'ssh-gpu' },
+      { connection: 'local' },
+    )
+  })
+
+  it('shows a 1-click Import button in From Claude Code that opens machine import and imports live sessions', async () => {
+    mockConnections.current = [{ id: 'ssh-gpu', name: 'gpu-box', kind: 'ssh', ssh_state: 'online' }]
+    mockApi.get.mockImplementation((url: string) => {
+      if (url === '/api/agent-profiles/work/claude-sessions') {
+        return Promise.resolve({
+          data: {
+            sessions: [
+              {
+                session_id: 'cse_live_ssh',
+                title: 'Eval batch OOM debug',
+                state: 'working',
+                updated_at: new Date().toISOString(),
+                project_id: 'from_claude_code',
+                host_name: 'gpu-box',
+                host_connection_id: 'ssh-gpu',
+                folder: '/home/dev/work/ml-trainer',
+                folder_here: false,
+                url: 'https://claude.ai/code/session_live_ssh',
+              },
+            ],
+            archived: 0,
+          },
+        })
+      }
+      return Promise.resolve({
+        data: { window_days: 14, total_chats: 0, already_imported: 0, folders: [] },
+      })
+    })
+    mockApi.post.mockResolvedValueOnce({ data: { sessions: [], archived: 0 } })
+
+    const el = await renderInto(<SidebarClaudeSessions projects={[]} />)
+    const importBtn = el.querySelector('[data-testid="sidebar-claude-import-btn"]') as HTMLButtonElement | null
+    expect(importBtn).toBeTruthy()
+
+    await act(async () => {
+      importBtn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const modal = document.body.querySelector('[data-testid="sidebar-claude-import-modal"]')
+    expect(modal).toBeTruthy()
+    expect(modal!.textContent).toContain('gpu-box')
+    expect(modal!.textContent).toContain('This Mac')
+
+    const importLiveBtn = Array.from(modal!.querySelectorAll('button')).find(b => b.textContent?.includes('Import 1 live'))
+    expect(importLiveBtn).toBeTruthy()
+    await act(async () => {
+      importLiveBtn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(mockCreateProject).toHaveBeenCalledWith(
+      'work',
+      { name: '', purpose: '', root_path: '/home/dev/work/ml-trainer' },
+      'ssh-gpu',
+    )
+    expect(mockApi.post).toHaveBeenCalledWith(
+      '/api/agent-profiles/work/claude-sessions',
+      { session_id: 'cse_live_ssh', project_id: 'proj-created-1', connection_id: 'ssh-gpu' },
       { connection: 'local' },
     )
   })
