@@ -15,9 +15,10 @@ import (
 func TestAgentAttachmentLoggingQuietRefreshesAndPreservesTransitions(t *testing.T) {
 	env := newTriggerLinkEnv(t)
 	env.api.agentProfiles = env.svc.registry
+	const testOrigin = "http://127.0.0.1:18080"
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AUTH_SECRET", "attachment-log-test-secret")
-	t.Setenv("PUBLIC_URL", "http://example.test")
+	t.Setenv("PUBLIC_URL", testOrigin)
 	t.Setenv("API_SLOW_REQUEST_MS", "25")
 	t.Setenv("API_REQUEST_LOG", "true")
 
@@ -34,7 +35,7 @@ func TestAgentAttachmentLoggingQuietRefreshesAndPreservesTransitions(t *testing.
 	if err := store.DecideCLIDevice(context.Background(), verification, &UserClaims{UserID: "owner", Username: "owner"}, true); err != nil {
 		t.Fatal(err)
 	}
-	_, token, _, err := store.PollCLIDevice(context.Background(), device, "http://example.test/api/external/v1")
+	_, token, _, err := store.PollCLIDevice(context.Background(), device, testOrigin+"/api/external/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
