@@ -8,7 +8,7 @@ import { useChatStore } from '../../stores/useChatStore'
 
 type Line = { path: string; to?: string; status?: string; dropped?: boolean; reason?: string; by?: string }
 type Choice = { id: string; group: string; label: string; detail: string; selected: boolean; unavailable?: boolean; agent_skipped?: boolean; project_wide?: boolean }
-type Repo = { name: string; remote: string; branch: string; checkout: string; changed: number; unpushed: number; files: Line[]; dropped?: boolean; reason?: string; fetch: 'ok' | 'needs_key' | 'unknown' | '' }
+type Repo = { name: string; head?: string; remote: string; branch: string; checkout: string; changed: number; unpushed: number; files: Line[]; dropped?: boolean; reason?: string; fetch: 'ok' | 'needs_key' | 'unknown' | '' }
 
 /** What the Mac says would move (continue_online.go continueOnlinePlan); the card only shows it. */
 type ContinueOnlinePlan = {
@@ -46,8 +46,9 @@ function shortList(names: string[]) {
   return names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3} more` : '')
 }
 
-function repoSummary(repo: Repo) {
-  return [repo.changed ? count(repo.changed, 'changed file') : '', repo.unpushed ? count(repo.unpushed, 'unpushed commit') : ''].filter(Boolean).join(', ') || 'no local edits'
+function repoSummary(repo: Repo, changes: number) {
+  if (repo.head && !repo.dropped && !changes && !repo.unpushed) return 'Use existing commit · no push'
+  return [changes ? count(changes, 'changed file') : '', repo.unpushed ? count(repo.unpushed, 'unpushed commit') : ''].filter(Boolean).join(', ') || 'no local edits'
 }
 
 /** Continue online, the plan card (#4520 v3, #6721 v4): shows the running move when nothing needed a decision (with
@@ -200,8 +201,14 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const minimized = !!plan.id && minimizedPlan === plan.id
   const showPlan = plan.status === 'proposed' || plan.status === 'failed'
   const filesKept = [...plan.files, ...plan.setup].filter(line => ticked(line.path, line)).length
-  const repos = plan.repos.filter(repo => !repo.dropped)
-  const repoEdits = repos.flatMap(repo => repo.files.filter(file => ticked(`${repo.name}/${file.path}`, file))).length
+  const edits = (repo: Repo) => repo.files.filter(file => ticked(`${repo.name}/${file.path}`, file)).length
+  const repos = plan.repos.filter(repo => !repo.dropped || repo.files.some(file => send[`${repo.name}/${file.path}`]))
+  const repoEdits = repos.reduce((total, repo) => total + edits(repo), 0)
+  const repoLabel = (repo: Repo) => {
+    const label = repo.branch && !repo.branch.startsWith('agentworks/continue-') ? repo.name + ' / ' + repo.branch : repo.name
+    if (!repo.head) return label
+    return label + ' · ' + repo.head.slice(0, 8) + (edits(repo) || repo.unpushed ? ' · push new branch' : ' · no push')
+  }
   const wideSetup = plan.space === 'team' && (review.some(row => row.project_wide && chosen(row)) ||
     plan.also?.some(row => !row.problem && ticked('also:' + row.id, row)))
   const movedFiles = [
@@ -224,7 +231,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
       <div hidden={minimized} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 [overflow-wrap:anywhere]">
         {showPlan && <>
           {plan.notices?.map((notice, i) => <p key={i} className="mt-2 rounded-md bg-warning/10 px-2 py-1.5 text-warning">{notice}</p>)}
-          {plan.repos.filter(repo => !repo.dropped && (repo.fetch === 'needs_key' || repo.fetch === 'unknown')).map(repo =>
+          {repos.filter(repo => repo.fetch === 'needs_key' || repo.fetch === 'unknown').map(repo =>
             <div key={repo.name} className="mt-2">
               <span className="font-medium">{repo.name}</span>
               {repo.fetch === 'needs_key' && <p className="mt-1 rounded-md bg-warning/10 p-1.5 text-warning">The online project has no GITHUB_TOKEN, so its agent can't fetch this private repository.{' '}
@@ -240,7 +247,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
           <details className="border-b border-border py-2">
             <summary className="cursor-pointer font-medium hover:text-primary">Chat &amp; files
               <span className="ml-2 font-normal text-muted-foreground">{count(plan.messages, 'message')} · {count(filesKept, 'file')}{repoEdits > 0 && ` · ${count(repoEdits, 'code change')}`}</span>
-              {repos.length > 0 && <span className="mt-1 block font-normal text-muted-foreground">Git · {shortList(repos.map(repo => repo.branch ? repo.name + ' / ' + repo.branch : repo.name))}</span>}
+              {repos.length > 0 && <span className="mt-1 block font-normal text-muted-foreground">Git · {shortList(repos.map(repoLabel))}</span>}
             </summary>
             <p className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-foreground">{plan.note}</p>
             {plan.repos.length > 0 && <p className={section}>Code</p>}
@@ -248,8 +255,8 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
               const shown = open[repo.name] ? repo.files : repo.files.filter(line => !line.dropped || line.by)
               const hidden = repo.files.length - shown.length
               return <div key={repo.name} className="mt-1">
-                <p><span className="font-mono">{repo.name}</span> → branch <span className="font-mono">{repo.branch}</span> <span className="text-muted-foreground">· {repoSummary(repo)} · destination: <span className="font-mono">{repo.checkout}</span></span></p>
-                {repo.dropped && <p className="text-muted-foreground">Stays here: {repo.reason}</p>}
+                <p><span className="font-mono">{repo.name}</span> → branch <span className="font-mono">{repo.branch}</span> <span className="text-muted-foreground">· {repoSummary(repo, edits(repo))} · destination: <span className="font-mono">{repo.checkout}</span></span></p>
+                {!repos.includes(repo) && <p className="text-muted-foreground">Stays here: {repo.reason}</p>}
                 <ul className="mt-0.5 pl-1">{shown.map(line => lineRow(`${repo.name}/${line.path}`, line.path, line))}</ul>
                 {hidden > 0 && <button type="button" className="pl-1 text-[11px] text-primary" onClick={() => setOpen(current => ({ ...current, [repo.name]: true }))}>{count(hidden, 'other change')} stay here (not written by this chat) · show</button>}
               </div>
