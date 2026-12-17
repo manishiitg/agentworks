@@ -190,7 +190,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root)
+		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root, filter == "sidebar")
 	}()
 	if readShared {
 		wg.Add(2)
@@ -351,7 +351,7 @@ func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, 
 			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+user, "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s reason=%q", t.ProjectID, p.ProjectID, reason)
 			continue
 		}
-		rows, status, code, _ := api.fetchCrewTeamDashboardRows(r, crewTeam{ProjectID: p.ProjectID}, root)
+		rows, status, code, _ := api.fetchCrewTeamDashboardRows(r, crewTeam{ProjectID: p.ProjectID}, root, true)
 		if status != 0 || code != "" {
 			skipped++
 			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+user, "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s status=%d reason=%q", t.ProjectID, p.ProjectID, status, code)

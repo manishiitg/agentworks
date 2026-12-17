@@ -286,7 +286,7 @@ func dashboardWorkspaceRequest(ctx context.Context, req dashboards.Request) (das
 		return result, err
 	}
 	cleanRoot := strings.Trim(path.Clean("/"+strings.TrimSpace(req.Root)), "/")
-	flightKey := apiURL + "\x00" + req.Action + "\x00" + cleanRoot + "\x00" + strconv.FormatBool(req.Edit)
+	flightKey := apiURL + "\x00" + req.Action + "\x00" + cleanRoot + "\x00" + strconv.FormatBool(req.Edit) + "\x00" + strconv.FormatBool(req.SkipArtifacts)
 	now := time.Now()
 	dashboardListCache.mu.RLock()
 	if entry, ok := dashboardListCache.entries[flightKey]; ok && now.Before(entry.expires) {
@@ -470,6 +470,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		CreateDashboard       bool              `json:"create_dashboard"`
 		SharedWithMe          bool              `json:"shared_with_me"`
 		SkipQuestionResources bool              `json:"skip_question_resources"`
+		SkipArtifacts         bool              `json:"skip_artifacts"`
 		Emails                []string          `json:"emails"`
 		crewAgentShareChange
 	}
@@ -598,7 +599,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		api.appPublishCall(w, r, claims, target, args.ID, args.Mode, args.Revision, args.Expected, args.appPublishOptions, false)
 		return
 	}
-	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Artifact: args.Artifact, Files: args.Files, Edits: args.Edits, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
+	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Artifact: args.Artifact, Files: args.Files, Edits: args.Edits, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit, SkipArtifacts: args.SkipArtifacts}
 	if claims.AccessToken != nil {
 		req.Guard = claims.AccessToken.FileGuard
 	}
