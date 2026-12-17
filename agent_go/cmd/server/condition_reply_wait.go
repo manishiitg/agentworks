@@ -24,8 +24,8 @@ const (
 	replyWaitOngoingStepDownAfter = 24 * time.Hour
 	replyWaitOngoingStepDownEvery = 5 * time.Minute
 	replyWaitMaxReplies           = 10
-	replyWaitReplyBytes           = 600
-	replyWaitPayloadBytes         = 7000
+	replyWaitReplyBytes           = 6000
+	replyWaitPayloadBytes         = 14000
 	replyWaitMaxSeenIDs           = 500
 	replyWaitMaxActiveThreads     = 100
 )
@@ -91,6 +91,7 @@ type replyWaitSpec struct {
 type replyWaitPollResult struct {
 	Out             conditiontrigger.Output
 	Delivered       int
+	Truncated       int // delivered replies whose text was cut to fit per-reply or payload caps (#8849)
 	SkippedSent     int // messages a chat sent itself
 	Filtered        int // messages dropped by pre-LLM wake filters (#6961)
 	FilteredReasons map[string]int
@@ -284,12 +285,16 @@ func replyWaitPoll(
 				continue
 			}
 		}
+		truncated := len(it.Text) > replyWaitReplyBytes
 		reply := map[string]interface{}{
 			"from":           githubWatchText(it.AuthorName, 120),
 			"time":           it.Time,
 			idField:          it.ID,
 			"untrusted_text": githubWatchText(it.Text, replyWaitReplyBytes),
 			"role":           role,
+		}
+		if truncated {
+			reply["truncated"] = true
 		}
 		if it.AuthorID != "" {
 			reply[authorIDField] = it.AuthorID
@@ -305,8 +310,16 @@ func replyWaitPoll(
 			if len(replies) > 0 {
 				break // this reply waits for the next check's event
 			}
-			reply["untrusted_text"] = githubWatchText(it.Text, 200)
-			candidate = []map[string]interface{}{reply}
+			// A single reply's JSON-escaped text + metadata exceeded the event budget:
+			// step down cleanly while staying inside replyWaitPayloadBytes (#8849).
+			reply["truncated"] = true
+			for _, limit := range []int{2000, 600, 200} {
+				reply["untrusted_text"] = githubWatchText(it.Text, limit)
+				candidate = []map[string]interface{}{reply}
+				if data, _ := json.Marshal(payloadOf(candidate)); len(data) <= replyWaitPayloadBytes {
+					break
+				}
+			}
 		}
 		replies = candidate
 		idents = append(idents, it.ID)
@@ -327,6 +340,9 @@ func replyWaitPoll(
 		res.Roles = map[string]int{}
 		for _, r := range replies {
 			res.Roles[r["role"].(string)]++
+			if trunc, _ := r["truncated"].(bool); trunc {
+				res.Truncated++
+			}
 			if spec.TrackActiveThreads {
 				threadTS, _ := r["thread_ts"].(string)
 				if threadTS == "" {

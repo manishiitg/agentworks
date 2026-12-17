@@ -345,3 +345,29 @@ func TestSmartSlackActiveThreadIsolationAndExpiry(t *testing.T) {
 		t.Fatal("a delivered thread should stay active")
 	}
 }
+
+// #8849: Smart Watcher's classifier sees beyond the old 350-byte cut so long posts match accurately.
+func TestSmartSlackFilterSeesLongMessageContext(t *testing.T) {
+	longText := strings.Repeat("context ", 120) + "DEPLOY_FAILURE_KEYWORD"
+	var seen string
+	_, summary, err := smartSlackFilterMessages(context.Background(), smartSlackFilterRequest{
+		ChannelID:  "C0RELEASES",
+		FilterRule: "deploy failures",
+		OwnerUID:   "U0OWNER01",
+	}, []slackMsg{
+		{Name: "Teammate", UID: "U0TEAM001", TS: "1796286001.000000", Text: longText},
+	}, func(_ context.Context, _, _ string, _ bool, items []smartSlackModelItem) (map[string]smartSlackModelDecision, error) {
+		if len(items) == 1 {
+			seen = items[0].Text
+		}
+		return map[string]smartSlackModelDecision{
+			"1796286001.000000": {ID: "1796286001.000000", Match: strings.Contains(seen, "DEPLOY_FAILURE_KEYWORD"), Reason: "matched"},
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("smartSlackFilterMessages failed: %v", err)
+	}
+	if !strings.Contains(seen, "DEPLOY_FAILURE_KEYWORD") || summary.Matched != 1 {
+		t.Fatalf("classifier missed tail of 1000-byte post: len=%d matched=%d", len(seen), summary.Matched)
+	}
+}

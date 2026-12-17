@@ -256,7 +256,7 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 				"thread_ts": m.ThreadTS,
 			}
 			if m.ParentText != "" {
-				extra["untrusted_thread_parent"] = githubWatchText(m.ParentText, 160)
+				extra["untrusted_thread_parent"] = githubWatchText(m.ParentText, 300)
 			}
 		}
 		if strings.TrimSpace(m.smartGuidance) != "" {
@@ -484,7 +484,7 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 		log.Printf("[SLACK_WAIT] event=filtered watch=%s project=%s channel=%s thread=%s skipped=%d reasons=%v", job.Schedule.ID, job.ProjectID, w.TargetID, w.ThreadID, res.Filtered, res.FilteredReasons)
 	}
 	if res.Delivered > 0 {
-		log.Printf("[SLACK_WAIT] event=reply_delivered watch=%s project=%s session=%s channel=%s thread=%s replies=%d roles=you:%d,bot:%d,recipient:%d,other:%d", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, w.ThreadID, res.Delivered, res.Roles["you"], res.Roles["bot"], res.Roles["recipient"], res.Roles["other"])
+		log.Printf("[SLACK_WAIT] event=reply_delivered watch=%s project=%s session=%s channel=%s thread=%s replies=%d truncated=%d roles=you:%d,bot:%d,recipient:%d,other:%d", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, w.ThreadID, res.Delivered, res.Truncated, res.Roles["you"], res.Roles["bot"], res.Roles["recipient"], res.Roles["other"])
 	}
 	if res.Expired {
 		log.Printf("[SLACK_WAIT] event=expired watch=%s project=%s session=%s channel=%s thread=%s", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, w.ThreadID)

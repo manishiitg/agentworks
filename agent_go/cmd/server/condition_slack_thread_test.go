@@ -494,3 +494,96 @@ func TestSlackWaitSavesSharedImageForTheAgent(t *testing.T) {
 		t.Fatalf("downloads = %d, want 1 (a saved image is not fetched again)", downloads)
 	}
 }
+
+// #8849: multi-paragraph Slack posts up to 6,000 bytes arrive whole; longer posts or heavily
+// JSON-escaped posts truncate cleanly within replyWaitPayloadBytes and set truncated=true.
+func TestSlackWaitPreservesLongMessagesAndFlagsTruncation(t *testing.T) {
+	thread := slackWaitTestThread(time.Now().Add(time.Hour))
+
+	// 1. A 3,500-byte post arrives whole with no truncated flag.
+	medium := strings.Repeat("a", 3490) + " TAIL_WORD"
+	msgs := []slackMsg{
+		{Name: "Owner", UID: "U0OWNER01", TS: thread.SentID, Text: "question"},
+		{Name: "Teammate", UID: "U0TEAM001", TS: "1796284850.000001", Text: medium},
+	}
+	res, err := slackWaitPoll("cond-long-1", "rev-1", thread, nil, "U0OWNER01", msgs, time.Now())
+	if err != nil || res.Delivered != 1 || res.Truncated != 0 {
+		t.Fatalf("medium poll = %+v err=%v", res, err)
+	}
+	replies := res.Out.Events[0].Payload["replies"].([]map[string]interface{})
+	if replies[0]["untrusted_text"] != medium {
+		t.Fatalf("medium message was altered: len=%d want=%d", len(fmt.Sprint(replies[0]["untrusted_text"])), len(medium))
+	}
+	if _, hasTrunc := replies[0]["truncated"]; hasTrunc {
+		t.Fatalf("untruncated reply must not set truncated: %+v", replies[0])
+	}
+
+	// 2. A 7,500-byte post is cut at replyWaitReplyBytes and marked truncated=true.
+	over := strings.Repeat("b", 7500)
+	resOver, err := slackWaitPoll("cond-long-2", "rev-2", thread, nil, "U0OWNER01", []slackMsg{
+		msgs[0],
+		{Name: "Teammate", UID: "U0TEAM001", TS: "1796284850.000002", Text: over},
+	}, time.Now())
+	if err != nil || resOver.Delivered != 1 || resOver.Truncated != 1 {
+		t.Fatalf("over-cap poll = %+v err=%v", resOver, err)
+	}
+	overReplies := resOver.Out.Events[0].Payload["replies"].([]map[string]interface{})
+	gotOver := fmt.Sprint(overReplies[0]["untrusted_text"])
+	if !strings.HasSuffix(gotOver, "…") || len(strings.TrimSuffix(gotOver, "…")) != replyWaitReplyBytes {
+		t.Fatalf("over-cap text len=%d (trimmed=%d), want %d + ellipsis", len(gotOver), len(strings.TrimSuffix(gotOver, "…")), replyWaitReplyBytes)
+	}
+	if overReplies[0]["truncated"] != true {
+		t.Fatalf("over-cap reply missing truncated=true: %+v", overReplies[0])
+	}
+
+	// 3. Three 5,500-byte posts batch across checks so none is truncated.
+	batchMsgs := []slackMsg{msgs[0]}
+	for i := 0; i < 3; i++ {
+		batchMsgs = append(batchMsgs, slackMsg{
+			Name: "Teammate", UID: "U0TEAM001",
+			TS:   fmt.Sprintf("179628486%d.000000", i),
+			Text: strings.Repeat(fmt.Sprintf("%d", i), 5500),
+		})
+	}
+	var state json.RawMessage
+	delivered, events := 0, 0
+	for i := 0; i < 5 && delivered < 3; i++ {
+		r, err := slackWaitPoll("cond-long-3", "rev-3", thread, state, "U0OWNER01", batchMsgs, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Truncated != 0 {
+			t.Fatalf("batch poll truncated %d replies, want 0", r.Truncated)
+		}
+		for _, ev := range r.Out.Events {
+			data, _ := json.Marshal(ev.Payload)
+			if len(data) > replyWaitPayloadBytes {
+				t.Fatalf("batch payload %d bytes > %d", len(data), replyWaitPayloadBytes)
+			}
+			delivered += len(ev.Payload["replies"].([]map[string]interface{}))
+			events++
+		}
+		state = r.Out.State
+	}
+	if delivered != 3 || events < 2 {
+		t.Fatalf("batch delivered %d in %d events, want 3 across >=2 events", delivered, events)
+	}
+
+	// 4. Heavy JSON escaping (< expands 6x to \u003c) steps down cleanly within replyWaitPayloadBytes.
+	escaped := strings.Repeat("<", 5000)
+	resEsc, err := slackWaitPoll("cond-long-4", "rev-4", thread, nil, "U0OWNER01", []slackMsg{
+		msgs[0],
+		{Name: "Teammate", UID: "U0TEAM001", TS: "1796284870.000000", Text: escaped},
+	}, time.Now())
+	if err != nil || resEsc.Delivered != 1 || resEsc.Truncated != 1 {
+		t.Fatalf("escaped poll = %+v err=%v", resEsc, err)
+	}
+	escData, _ := json.Marshal(resEsc.Out.Events[0].Payload)
+	if len(escData) > replyWaitPayloadBytes {
+		t.Fatalf("escaped payload %d bytes > %d", len(escData), replyWaitPayloadBytes)
+	}
+	escReplies := resEsc.Out.Events[0].Payload["replies"].([]map[string]interface{})
+	if escReplies[0]["truncated"] != true {
+		t.Fatalf("escaped reply missing truncated=true: %+v", escReplies[0])
+	}
+}

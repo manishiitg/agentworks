@@ -185,7 +185,7 @@ func (c *conditionService) runGitHubIssueReplyWait(ctx context.Context, job prod
 		log.Printf("[REPLY_WAIT] source=github_issue event=skipped_sent watch=%s project=%s issue=%s sent_by_chat=%d owner_known=%t", job.Schedule.ID, job.ProjectID, w.TargetID, res.SkippedSent, !res.OwnerUnknown)
 	}
 	if res.Delivered > 0 {
-		log.Printf("[REPLY_WAIT] source=github_issue event=reply_delivered watch=%s project=%s session=%s issue=%s replies=%d roles=you:%d,bot:%d,recipient:%d,other:%d", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, res.Delivered, res.Roles["you"], res.Roles["bot"], res.Roles["recipient"], res.Roles["other"])
+		log.Printf("[REPLY_WAIT] source=github_issue event=reply_delivered watch=%s project=%s session=%s issue=%s replies=%d truncated=%d roles=you:%d,bot:%d,recipient:%d,other:%d", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, res.Delivered, res.Truncated, res.Roles["you"], res.Roles["bot"], res.Roles["recipient"], res.Roles["other"])
 	}
 	if res.Expired {
 		log.Printf("[REPLY_WAIT] source=github_issue event=expired watch=%s project=%s session=%s issue=%s", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID)
