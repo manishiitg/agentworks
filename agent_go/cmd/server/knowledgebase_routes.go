@@ -153,7 +153,48 @@ func knowledgebaseSyncIdentities(ctx context.Context, service *knowledgebase.Ser
 	if err := service.SyncPlatformIdentities(ctx, identities); err != nil {
 		return err
 	}
+	knowledgebaseSyncTeams(service)
 	return knowledgebaseEnsureDefaultFolder(ctx, service, directory, identities)
+}
+
+func knowledgebaseSyncTeams(service *knowledgebase.Service) {
+	if service == nil {
+		return
+	}
+	rawTeams, err := readCompanyTeams()
+	if err != nil {
+		return
+	}
+	kbTeams := make([]knowledgebase.Team, 0, len(rawTeams))
+	for _, t := range rawTeams {
+		kbTeams = append(kbTeams, knowledgebase.Team{
+			ID:      t.ID,
+			Name:    t.Name,
+			Members: append([]string(nil), t.Members...),
+		})
+	}
+	service.SetCompanyTeams(kbTeams)
+}
+
+func knowledgebaseUserTeamIDs(userID string) []string {
+	userID = strings.TrimSpace(userID)
+	if userID == "" || strings.HasPrefix(userID, "service_") {
+		return nil
+	}
+	rawTeams, err := readCompanyTeams()
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, t := range rawTeams {
+		for _, m := range t.Members {
+			if m == userID {
+				ids = append(ids, t.ID)
+				break
+			}
+		}
+	}
+	return ids
 }
 
 // Every deployment starts Brain with this top-level folder, and every active person is offered Editor on it (see EnsureDefaultFolder).
@@ -214,7 +255,11 @@ func knowledgebasePrincipal(r *http.Request, claims *UserClaims) knowledgebase.P
 	if claims == nil {
 		return knowledgebase.Principal{}
 	}
-	p := knowledgebase.Principal{IdentityID: claims.UserID, IsAdmin: currentUserIsAdmin(r)}
+	p := knowledgebase.Principal{
+		IdentityID: claims.UserID,
+		IsAdmin:    currentUserIsAdmin(r),
+		TeamIDs:    knowledgebaseUserTeamIDs(claims.UserID),
+	}
 	wasAdmin := p.IsAdmin
 	p.Recheck = func(ctx context.Context) error {
 		if !knowledgebaseProductAllowed(claims) || (wasAdmin && !currentUserIsAdmin(r)) {
@@ -233,6 +278,7 @@ func knowledgebasePrincipal(r *http.Request, claims *UserClaims) knowledgebase.P
 		if token.KnowledgebaseIdentityID != "" {
 			p.IdentityID = token.KnowledgebaseIdentityID
 			p.IsAdmin = false
+			p.TeamIDs = knowledgebaseUserTeamIDs(p.IdentityID)
 			wasAdmin = false
 		}
 		if token.KnowledgebaseFolders != nil {

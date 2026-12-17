@@ -496,7 +496,7 @@
     "family": "brain",
     "name": "access_list",
     "member": "brain_access__list",
-    "description": "List the people and service accounts with Brain access.",
+    "description": "List the organization, team, person, and service-account grants for Brain.",
     "source": "brain_access",
     "source_action": "list"
   },
@@ -504,7 +504,7 @@
     "family": "brain",
     "name": "access_grant",
     "member": "brain_access__grant",
-    "description": "Give a person or service account a role (Reader, Editor, Owner) on a Brain folder.",
+    "description": "Give the organization, a Company Team, a person, or a service account a role (Reader, Editor, Owner) on a Brain folder.",
     "source": "brain_access",
     "source_action": "grant"
   },
@@ -512,7 +512,7 @@
     "family": "brain",
     "name": "access_revoke",
     "member": "brain_access__revoke",
-    "description": "Remove someone's role on a Brain folder.",
+    "description": "Remove an organization, team, person, or service-account role on a Brain folder.",
     "source": "brain_access",
     "source_action": "revoke"
   },

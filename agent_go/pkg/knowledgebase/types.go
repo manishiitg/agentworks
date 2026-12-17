@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type Config struct {
@@ -31,9 +32,29 @@ type Cap struct {
 	Role       string `json:"role"`
 }
 
+const (
+	// OrgGrantSubject is the synthetic grants.identity_id for organization-wide folder access.
+	OrgGrantSubject = "org:all"
+	// TeamGrantPrefix prefixes Company Team IDs in grants.identity_id ("team:<team_id>").
+	TeamGrantPrefix = "team:"
+)
+
+// Team represents an active Company Team synchronized from the server for Brain folder grants.
+type Team struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members,omitempty"`
+}
+
+// TeamGrantSubject returns the grants.identity_id key for a Company Team ID.
+func TeamGrantSubject(teamID string) string {
+	return TeamGrantPrefix + strings.TrimSpace(teamID)
+}
+
 type Principal struct {
 	IdentityID       string                      `json:"identity_id"`
 	IsAdmin          bool                        `json:"is_admin"`
+	TeamIDs          []string                    `json:"team_ids,omitempty"`
 	AccessOnly       bool                        `json:"access_only"`
 	Caps             *[]Cap                      `json:"caps,omitempty"`
 	Recheck          func(context.Context) error `json:"-"`
@@ -109,7 +130,7 @@ func operationDefinitions() []ToolDefinition {
 		{"push_knowledgebase", "Publish an owned prepared receipt after rechecking access and generation.", obj([]string{"receipt_id", "request_id"}, map[string]any{"receipt_id": str("Opaque receipt ID."), "request_id": str("Idempotency key.")}), true},
 		{"list_knowledgebase_changes", "List what changed in Brain since a commit (every save is a commit): the current head and, per commit, who, when and which readable notes were added, updated or removed. Without since, the latest commits.", obj(nil, map[string]any{"since": str("A commit id from an earlier changes call (its head); omit for the latest commits."), "folder_path": str("Optional: only changes under this folder."), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": maxChangeCommits}}), false},
 		{"read_knowledgebase_diff", "Show how one note changed since a commit, as a unified diff.", obj([]string{"path", "since"}, map[string]any{"path": str("The note's path."), "since": str("A commit id, for example the head from an earlier changes call.")}), false},
-		{"manage_knowledgebase_access", "List, grant, or revoke folder access and create/disable service accounts.", obj([]string{"action"}, map[string]any{"action": str("list, grant, revoke, create_service_account, or disable_service_account."), "folder_path": str("Relative folder path."), "identity_id": str("Target identity."), "role": str("Reader, Editor, or Owner."), "name": str("Service account name."), "request_id": str("Idempotency key.")}), true},
+		{"manage_knowledgebase_access", "List, grant, or revoke folder access (by organization, team, or person/service account) and create/disable service accounts.", obj([]string{"action"}, map[string]any{"action": str("list, grant, revoke, create_service_account, or disable_service_account."), "folder_path": str("Relative folder path."), "scope": str("Optional grant/revoke target scope: organization (everyone active), team (Company Team via team_id), or person (default, via identity_id)."), "team_id": str("Company Team ID or name (used with scope=team on grant/revoke)."), "identity_id": str("Target user or service account ID (used with scope=person, or direct org:all / team:<id>)."), "role": str("Reader, Editor, or Owner."), "name": str("Service account name."), "request_id": str("Idempotency key.")}), true},
 	}
 
 	folderLocator := map[string]any{"folder_id": str("Opaque folder ID, exclusive with folder_path."), "folder_path": str("Relative folder path, exclusive with folder_id.")}
@@ -182,6 +203,7 @@ func operationDefinitions() []ToolDefinition {
 			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 100}
 			props["expected_acl_version"] = str("Current opaque folder ACL version, required for grant or revoke.")
 			props["action"] = map[string]any{"type": "string", "enum": []any{"list", "grant", "revoke", "create_service_account", "disable_service_account"}}
+			props["scope"] = map[string]any{"type": "string", "enum": []any{"organization", "team", "person"}, "description": "Optional target scope for grant/revoke: organization (all active users), team (Company Team via team_id), or person (default, via identity_id)."}
 			props["role"] = map[string]any{"type": "string", "enum": []any{"Reader", "Editor", "Owner"}}
 			schema["allOf"] = []any{map[string]any{"if": map[string]any{"properties": map[string]any{"action": map[string]any{"const": "list"}}}, "else": map[string]any{"required": []any{"request_id"}}}, map[string]any{"if": map[string]any{"properties": map[string]any{"action": map[string]any{"enum": []any{"grant", "revoke"}}}}, "then": map[string]any{"required": []any{"expected_acl_version"}}}}
 		}

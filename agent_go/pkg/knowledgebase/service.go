@@ -36,6 +36,10 @@ type Service struct {
 	// EnsureDefaultFolder: what it last did, so a repeat with the same people is free.
 	defaultFolder          sync.Mutex
 	defaultFolderSignature string
+
+	// Live Company Teams synchronized from the server for Team-scoped folder grants.
+	teamsMu sync.RWMutex
+	teams   []Team
 }
 type folderRegistry struct {
 	ID        string     `json:"id"`

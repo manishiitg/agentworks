@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -247,12 +248,166 @@ func (s *Service) effective(p Principal, folder string) int {
 	}
 	return role
 }
+// SetCompanyTeams updates the in-memory snapshot of active Company Teams used for
+// live Team-scoped folder grants and brain_access discovery/resolution.
+func (s *Service) SetCompanyTeams(teams []Team) {
+	cleaned := make([]Team, 0, len(teams))
+	for _, t := range teams {
+		id := strings.TrimSpace(t.ID)
+		if id == "" {
+			continue
+		}
+		members := make([]string, 0, len(t.Members))
+		for _, m := range t.Members {
+			if trimmed := strings.TrimSpace(m); trimmed != "" {
+				members = append(members, trimmed)
+			}
+		}
+		cleaned = append(cleaned, Team{
+			ID:      id,
+			Name:    strings.TrimSpace(t.Name),
+			Members: members,
+		})
+	}
+	sort.Slice(cleaned, func(i, j int) bool {
+		if strings.EqualFold(cleaned[i].Name, cleaned[j].Name) {
+			return cleaned[i].ID < cleaned[j].ID
+		}
+		return strings.ToLower(cleaned[i].Name) < strings.ToLower(cleaned[j].Name)
+	})
+	s.teamsMu.Lock()
+	s.teams = cleaned
+	s.teamsMu.Unlock()
+}
+
+func (s *Service) companyTeamsSnapshot() []Team {
+	s.teamsMu.RLock()
+	defer s.teamsMu.RUnlock()
+	if len(s.teams) == 0 {
+		return nil
+	}
+	out := make([]Team, len(s.teams))
+	copy(out, s.teams)
+	return out
+}
+
+func (s *Service) companyTeamsByID() map[string]Team {
+	teams := s.companyTeamsSnapshot()
+	byID := make(map[string]Team, len(teams))
+	for _, t := range teams {
+		byID[t.ID] = t
+	}
+	return byID
+}
+
+type teamSummary struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (s *Service) companyTeamsSummary() []teamSummary {
+	teams := s.companyTeamsSnapshot()
+	out := make([]teamSummary, 0, len(teams))
+	for _, t := range teams {
+		name := t.Name
+		if name == "" {
+			name = t.ID
+		}
+		out = append(out, teamSummary{ID: t.ID, Name: name})
+	}
+	return out
+}
+
+func (s *Service) teamIDsForUser(userID string) []string {
+	userID = strings.TrimSpace(userID)
+	if userID == "" || strings.HasPrefix(userID, "service_") {
+		return nil
+	}
+	s.teamsMu.RLock()
+	defer s.teamsMu.RUnlock()
+	var ids []string
+	for _, t := range s.teams {
+		for _, m := range t.Members {
+			if m == userID {
+				ids = append(ids, t.ID)
+				break
+			}
+		}
+	}
+	return ids
+}
+
+// TeamFolderCount returns the number of distinct Brain folders directly granted
+// to this Company Team (team:<teamID>) or to the whole organization (org:all).
+func (s *Service) TeamFolderCount(teamID string) int {
+	teamID = strings.TrimSpace(teamID)
+	if teamID == "" {
+		return 0
+	}
+	rows, err := s.db.Query(
+		`SELECT DISTINCT folder_path FROM grants WHERE identity_id IN (?, ?) AND role >= ?`,
+		OrgGrantSubject, TeamGrantSubject(teamID), roleReader,
+	)
+	if err != nil {
+		return 0
+	}
+	defer rows.Close()
+	folders := map[string]struct{}{}
+	for rows.Next() {
+		var f string
+		if rows.Scan(&f) == nil {
+			folders[strings.ToLower(strings.TrimSpace(f))] = struct{}{}
+		}
+	}
+	return len(folders)
+}
+
+func (s *Service) effectiveSubjects(p Principal) []string {
+	seen := map[string]struct{}{}
+	subjects := make([]string, 0, 4)
+	add := func(sub string) {
+		if sub == "" {
+			return
+		}
+		if _, ok := seen[sub]; ok {
+			return
+		}
+		seen[sub] = struct{}{}
+		subjects = append(subjects, sub)
+	}
+	id := strings.TrimSpace(p.IdentityID)
+	isService := strings.HasPrefix(id, "service_")
+	add(id)
+	if id != "" && !isService {
+		add(OrgGrantSubject)
+		for _, tid := range s.teamIDsForUser(id) {
+			add(TeamGrantSubject(tid))
+		}
+	}
+	for _, tid := range p.TeamIDs {
+		if trimmed := strings.TrimSpace(tid); trimmed != "" {
+			add(TeamGrantSubject(trimmed))
+		}
+	}
+	return subjects
+}
+
 func (s *Service) effectiveRaw(p Principal, folder string) int {
 	role := 0
 	if p.IsAdmin {
 		role = roleOwner
 	} else {
-		rows, err := s.db.Query(`SELECT folder_path,role FROM grants WHERE identity_id=?`, p.IdentityID)
+		subjects := s.effectiveSubjects(p)
+		if len(subjects) == 0 {
+			return 0
+		}
+		placeholders := make([]string, len(subjects))
+		queryArgs := make([]any, len(subjects))
+		for i, sub := range subjects {
+			placeholders[i] = "?"
+			queryArgs[i] = sub
+		}
+		rows, err := s.db.Query(`SELECT folder_path,role FROM grants WHERE identity_id IN (`+strings.Join(placeholders, ",")+`)`, queryArgs...)
 		if err != nil {
 			return 0
 		}
@@ -405,6 +560,7 @@ func (s *Service) access(p Principal, args map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	teamsByID := s.companyTeamsByID()
 	rows, err := s.db.Query(`SELECT identity_id,folder_path,role FROM grants`)
 	if err != nil {
 		return nil, err
@@ -416,12 +572,55 @@ func (s *Service) access(p Principal, args map[string]any) (any, error) {
 		if rows.Scan(&id, &folder, &role) != nil {
 			continue
 		}
-		i, ok := ids[id]
-		if !ok {
+		if !within(r.Path, folder) {
 			continue
 		}
-		if within(r.Path, folder) {
-			grants = append(grants, map[string]any{"identity_id": id, "name": i.Name, "identity_type": i.Type, "disabled": i.Disabled, "folder_path": folder, "role": roleName(role), "inherited": !strings.EqualFold(folder, r.Path)})
+		inherited := !strings.EqualFold(folder, r.Path)
+		switch {
+		case id == OrgGrantSubject:
+			grants = append(grants, map[string]any{
+				"scope":         "organization",
+				"identity_id":   id,
+				"name":          "Everyone (Organization)",
+				"identity_type": "organization",
+				"disabled":      false,
+				"folder_path":   folder,
+				"role":          roleName(role),
+				"inherited":     inherited,
+			})
+		case strings.HasPrefix(id, TeamGrantPrefix):
+			tid := strings.TrimPrefix(id, TeamGrantPrefix)
+			team, exists := teamsByID[tid]
+			name := tid
+			if exists && team.Name != "" {
+				name = team.Name
+			}
+			grants = append(grants, map[string]any{
+				"scope":         "team",
+				"team_id":       tid,
+				"identity_id":   id,
+				"name":          name,
+				"identity_type": "team",
+				"disabled":      !exists,
+				"folder_path":   folder,
+				"role":          roleName(role),
+				"inherited":     inherited,
+			})
+		default:
+			i, ok := ids[id]
+			if !ok {
+				continue
+			}
+			grants = append(grants, map[string]any{
+				"scope":         "person",
+				"identity_id":   id,
+				"name":          i.Name,
+				"identity_type": i.Type,
+				"disabled":      i.Disabled,
+				"folder_path":   folder,
+				"role":          roleName(role),
+				"inherited":     inherited,
+			})
 		}
 	}
 	rows.Close()
@@ -432,8 +631,109 @@ func (s *Service) access(p Principal, args map[string]any) (any, error) {
 	}
 	sort.Slice(identities, func(i, j int) bool { return identities[i].Name < identities[j].Name })
 	out["identities"] = identities
+	out["teams"] = s.companyTeamsSummary()
 	return out, nil
 }
+type resolvedGrantTarget struct {
+	Scope     string
+	Subject   string
+	TeamID    string
+	TeamName  string
+}
+
+func (s *Service) resolveGrantTarget(a map[string]any, ids map[string]Identity, isGrant bool) (resolvedGrantTarget, error) {
+	scope := strings.ToLower(strings.TrimSpace(stringArg(a, "scope")))
+	teamRef := strings.TrimSpace(stringArg(a, "team_id"))
+	identityID := strings.TrimSpace(stringArg(a, "identity_id"))
+
+	if scope == "" {
+		switch {
+		case teamRef != "":
+			scope = "team"
+		case identityID == OrgGrantSubject:
+			scope = "organization"
+		case strings.HasPrefix(identityID, TeamGrantPrefix):
+			scope = "team"
+			teamRef = strings.TrimPrefix(identityID, TeamGrantPrefix)
+			identityID = ""
+		default:
+			scope = "person"
+		}
+	}
+
+	switch scope {
+	case "organization":
+		if teamRef != "" || (identityID != "" && identityID != OrgGrantSubject) {
+			return resolvedGrantTarget{}, badArg("organization scope does not take team_id or identity_id.")
+		}
+		return resolvedGrantTarget{Scope: "organization", Subject: OrgGrantSubject}, nil
+
+	case "team":
+		if teamRef == "" && strings.HasPrefix(identityID, TeamGrantPrefix) {
+			teamRef = strings.TrimPrefix(identityID, TeamGrantPrefix)
+		}
+		if teamRef == "" {
+			return resolvedGrantTarget{}, badArg("team_id is required for team scope.")
+		}
+		teams := s.companyTeamsSnapshot()
+		var matched *Team
+		for i := range teams {
+			if teams[i].ID == teamRef {
+				matched = &teams[i]
+				break
+			}
+		}
+		if matched == nil {
+			var byName []Team
+			for _, t := range teams {
+				if strings.EqualFold(t.Name, teamRef) {
+					byName = append(byName, t)
+				}
+			}
+			if len(byName) == 1 {
+				matched = &byName[0]
+			} else if len(byName) > 1 {
+				return resolvedGrantTarget{}, badArg(fmt.Sprintf("team name %q is ambiguous; pass the team ID.", teamRef))
+			}
+		}
+		if matched != nil {
+			return resolvedGrantTarget{
+				Scope:    "team",
+				Subject:  TeamGrantSubject(matched.ID),
+				TeamID:   matched.ID,
+				TeamName: matched.Name,
+			}, nil
+		}
+		if isGrant {
+			return resolvedGrantTarget{}, kbErr("NOT_FOUND", fmt.Sprintf("Company Team %q not found.", teamRef))
+		}
+		// Allow revoking stale grants for removed Teams by ID.
+		return resolvedGrantTarget{
+			Scope:   "team",
+			Subject: TeamGrantSubject(teamRef),
+			TeamID:  teamRef,
+		}, nil
+
+	case "person":
+		if teamRef != "" {
+			return resolvedGrantTarget{}, badArg("person scope uses identity_id, not team_id.")
+		}
+		if identityID == "" {
+			return resolvedGrantTarget{}, badArg("identity_id is required.")
+		}
+		if isGrant {
+			id, ok := ids[identityID]
+			if !ok || id.Disabled {
+				return resolvedGrantTarget{}, kbErr("NOT_FOUND", "Resource not found.")
+			}
+		}
+		return resolvedGrantTarget{Scope: "person", Subject: identityID}, nil
+
+	default:
+		return resolvedGrantTarget{}, badArg("scope must be organization, team, or person.")
+	}
+}
+
 func (s *Service) manage(ctx context.Context, p Principal, a map[string]any) (any, []fileChange, error) {
 	if stringArg(a, "action") == "configure_backup" {
 		return s.configureBackup(ctx, p, a)
@@ -457,9 +757,24 @@ func (s *Service) manage(ctx context.Context, p Principal, a map[string]any) (an
 	security := accessChange{OnlyGeneration: true, SecurityGeneration: s.nextSecurityGeneration()}
 	aclSequence := 1
 	aclMutation := action == "grant" || action == "revoke"
+	var resolvedTarget resolvedGrantTarget
 	if aclMutation {
 		if stringArg(a, "expected_acl_version") == "" {
 			return nil, nil, badArg("expected_acl_version is required for grant changes.")
+		}
+		resolvedTarget, err = s.resolveGrantTarget(a, ids, action == "grant")
+		if err != nil {
+			log.Printf("[BRAIN_ACCESS] event=%s_refused folder=%q actor=%s reason=%v", action, r.Path, p.IdentityID, err)
+			return nil, nil, err
+		}
+		target = resolvedTarget.Subject
+		result["identity_id"] = target
+		result["scope"] = resolvedTarget.Scope
+		if resolvedTarget.TeamID != "" {
+			result["team_id"] = resolvedTarget.TeamID
+		}
+		if resolvedTarget.TeamName != "" {
+			result["team_name"] = resolvedTarget.TeamName
 		}
 		if e := s.db.QueryRowContext(ctx, `SELECT value FROM security WHERE key=?`, "acl:"+r.ID).Scan(&aclSequence); e != nil {
 			aclSequence = 1
@@ -481,17 +796,12 @@ func (s *Service) manage(ctx context.Context, p Principal, a map[string]any) (an
 		if role == 0 {
 			return nil, nil, badArg("role must be Reader, Editor, or Owner.")
 		}
-		id, ok := ids[target]
-		if !ok || id.Disabled {
-			return nil, nil, kbErr("NOT_FOUND", "Resource not found.")
-		}
 		security.Role = role
 		result["role"] = roleName(role)
+		log.Printf("[BRAIN_ACCESS] event=grant scope=%s subject=%s folder=%q role=%s actor=%s", resolvedTarget.Scope, target, r.Path, roleName(role), p.IdentityID)
 	case "revoke":
-		if target == "" {
-			return nil, nil, badArg("identity_id is required.")
-		}
 		security.Revoke = true
+		log.Printf("[BRAIN_ACCESS] event=revoke scope=%s subject=%s folder=%q actor=%s", resolvedTarget.Scope, target, r.Path, p.IdentityID)
 	case "create_service_account":
 		if !p.IsAdmin {
 			return nil, nil, kbErr("FORBIDDEN", "An administrator is required.")
@@ -607,7 +917,7 @@ func (s *Service) accessDiscovery(p Principal, a map[string]any) (any, error) {
 		}
 		out = asMap(v)
 	} else {
-		out = map[string]any{"folder_path": "", "effective_role": "None", "grants": []any{}, "identities": []Identity{}}
+		out = map[string]any{"folder_path": "", "effective_role": "None", "grants": []any{}, "identities": []Identity{}, "teams": []teamSummary{}}
 	}
 	args := map[string]any{"folder_path": stringArg(out, "folder_path"), "depth": 1024}
 	for _, k := range []string{"cursor", "limit"} {
@@ -645,6 +955,7 @@ func (s *Service) accessDiscovery(p Principal, a map[string]any) (any, error) {
 			}
 			sort.Slice(identities, func(i, j int) bool { return identities[i].Name < identities[j].Name })
 			out["identities"] = identities
+			out["teams"] = s.companyTeamsSummary()
 		}
 	}
 	return out, nil
