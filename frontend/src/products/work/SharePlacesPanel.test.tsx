@@ -631,9 +631,12 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
 
     const shareChip = host.querySelector<HTMLButtonElement>('[data-chip="team"]')!
     const pairChip = host.querySelector<HTMLButtonElement>('[data-chip="pairing"]')!
-    // Before first open: displays just "Share" (no fake count), and makes zero /share reads on mount.
+    // Before first open: announces just "Share" (no fake count), and makes zero /share reads on mount.
     expect(shareChip.getAttribute('aria-label')).toBe('Share')
-    expect(shareChip.textContent).toBe('Share')
+    for (const control of [shareChip, pairChip]) {
+      expect(control.textContent).toBe('')
+      expect(control.querySelector('svg')).not.toBeNull()
+    }
     expect(mocks.crewSharePage).not.toHaveBeenCalled()
 
     // Opening Pairing reads /share WITHOUT places_for.

@@ -1,4 +1,5 @@
 import { Cloud, Laptop, Server } from 'lucide-react'
+import { HeaderIconHint } from '../../components/chat/HeaderIconHint'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import type { ChatTab } from '../../stores/useChatStore'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
@@ -7,7 +8,7 @@ import { homeFolder } from './FolderChoice'
 /**
  * Where the person's own agent runs when that isn't this Mac (#4121, #6730), after the same header line every agent
  * has (#6765):
- * - Online: 'Online 24/7', with project and location details in the title.
+ * - Online: 'Online 24/7', with project and location details on hover and focus.
  * - SSH machine: '<machine icon> <machine> · <folder>'.
  * - This Mac, for an online project's agent (#6952): 'This Mac · <folder>'.
  * The right pane follows this chat's remote project directly, so Open ↗ is not needed here.
@@ -56,12 +57,10 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
     </div>
   }
 
-  return <span data-chat-place="online"
-    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2 text-[11px] font-medium text-success max-md:h-8"
-    aria-label={`Online 24/7 · ${online.name} · Runs with your Mac closed`}
-    title={`Online · ${online.name} · Runs with your Mac closed`}
-  >
-    <Cloud aria-hidden="true" className="h-3 w-3 shrink-0" />
-    <span className="max-sm:sr-only">Online 24/7</span>
-  </span>
+  return <HeaderIconHint label={`Online 24/7 · ${online.name} · Runs with your Mac closed`}>
+    <span data-chat-place="online" role="img" tabIndex={0}
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-success/40 bg-success/10 text-success focus-visible:ring-2 focus-visible:ring-ring max-md:size-8">
+      <Cloud aria-hidden="true" className="size-3.5" />
+    </span>
+  </HeaderIconHint>
 }

@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, ArrowRight, Cloud, Laptop, Loader2, X } from 'lucide-react'
+import { AlertCircle, ArrowRight, ClipboardList, Cloud, CloudUpload, History, Laptop, Loader2, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { HeaderIconHint } from './HeaderIconHint'
 import { useContinueOnlineStatus } from './useContinueOnlineStatus'
 
 const labels = {
@@ -25,7 +26,8 @@ export function RunOnlineChip({ tabId, sessionId, started, onContinue }: {
   const here = desktopLabels()
   const label = phase ? labels[phase] : 'Run online'
   const busy = phase === 'preparing' || phase === 'moving'
-  const Icon = busy ? Loader2 : phase === 'failed' ? AlertCircle : Cloud
+  const Icon = busy ? Loader2 : phase === 'failed' ? AlertCircle
+    : phase === 'proposed' ? ClipboardList : phase === 'moved' ? History : CloudUpload
   const eligible = started || hasTurn || !!phase
 
   useEffect(() => {
@@ -57,12 +59,13 @@ export function RunOnlineChip({ tabId, sessionId, started, onContinue }: {
     card.scrollIntoView({ block: 'nearest' })
   }
   return <>
-    <button ref={chip} type="button" data-testid="run-online" onClick={show}
-      aria-label={label} title={label} aria-haspopup={phase ? undefined : 'dialog'} aria-expanded={phase ? undefined : open}
-      className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium leading-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8 ${phase === 'failed' ? 'border-destructive/50 text-destructive' : 'border-primary/40 bg-primary/5 text-primary hover:bg-primary/10'}`}>
-      <Icon aria-hidden className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-      <span className="max-sm:sr-only">{label}</span>
-    </button>
+    <HeaderIconHint label={label}>
+      <button ref={chip} type="button" data-testid="run-online" onClick={show}
+        aria-haspopup={phase ? undefined : 'dialog'} aria-expanded={phase ? undefined : open}
+        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full border focus-visible:ring-2 focus-visible:ring-ring max-md:size-8 ${phase === 'failed' ? 'border-destructive/50 text-destructive' : 'border-primary/40 bg-primary/5 text-primary hover:bg-primary/10'}`}>
+        <Icon aria-hidden className={`size-3.5 ${busy ? 'animate-spin' : ''}`} />
+      </button>
+    </HeaderIconHint>
     {open && !phase && createPortal(
       <dialog ref={dialog} aria-labelledby={heading} onCancel={() => setOpen(false)}
         onClick={event => { if (event.target === event.currentTarget) setOpen(false) }}
