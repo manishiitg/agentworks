@@ -114,7 +114,7 @@ it('shows unresolved setup first and updates the task summary without transferri
   mockTeamRequest.mockReset().mockResolvedValue({
     status: 'proposed', id: 'proposal', project_name: 'Demo', space: 'team', messages: 4, files: [], setup: [], skipped: [],
     notices: ['Check GitHub access'],
-    repos: [{ name: 'service', branch: 'main', files: [], changed: 0, unpushed: 0, fetch: 'ok' }],
+    repos: [{ name: 'service', branch: 'main', head: '0123456789abcdef', files: [{ path: 'ui.ts' }], changed: 1, unpushed: 0, fetch: 'ok' }],
     review: [
       { id: 'one', label: 'Slack', group: 'Apps & MCPs', selected: true, project_wide: true },
       { id: 'two', label: 'Google Apps', group: 'Apps & MCPs', selected: false, agent_skipped: true },
@@ -126,11 +126,14 @@ it('shows unresolved setup first and updates the task summary without transferri
     const summaries = () => [...host.querySelectorAll('summary')].map(node => node.textContent).join(' ')
     expect(host.textContent!.indexOf('Check GitHub access')).toBeGreaterThanOrEqual(0)
     expect(host.textContent!.indexOf('Check GitHub access')).toBeLessThan(host.textContent!.indexOf('Chat & files'))
-    expect(summaries()).toContain('service / main')
+    expect(summaries()).toContain('service / main · 01234567 · push new branch')
+    await act(async () => { host.querySelector<HTMLInputElement>('[aria-label="Send service/ui.ts"]')!.click() })
+    expect(summaries()).toContain('01234567 · no push')
+    expect(summaries()).not.toContain('code change')
     expect(summaries()).toContain('Slack')
     expect(summaries()).not.toContain('Google Apps')
     expect(host.textContent).toContain('People working in this project')
-    const boxes = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    const boxes = host.querySelectorAll<HTMLInputElement>('label input[type=checkbox]')
     expect(boxes[2].checked).toBe(false)
     await act(async () => { boxes[0].click(); boxes[1].click() })
     expect(summaries()).toContain('Google Apps')
