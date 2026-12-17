@@ -120,6 +120,9 @@ type RCReconciledRow struct {
 	TabKey           string     `json:"tab_key"`
 	MatchedBy        string     `json:"matched_by"`
 	ProjectID        string     `json:"project_id,omitempty"`
+	ConnectionID     string     `json:"connection_id,omitempty"`
+	MachineName      string     `json:"machine_name,omitempty"`
+	HostName         string     `json:"host_name,omitempty"`
 	Source           string     `json:"source"`
 }
 

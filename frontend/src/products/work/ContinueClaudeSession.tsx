@@ -25,15 +25,30 @@ function errorText(cause: unknown, fallback: string) {
   return data?.error?.message || fallback
 }
 
-/** "Continue a Claude Code session…" (owner, 15 Dec): pick a session, then the project it continues in. The session's
- * current project, the project open here, or any of your projects; or its own folder as a new project. */
-export function ContinueClaudeSessionSheet({ sessions, project, projects = [], onClose }: { sessions: ClaudeSessionView[]; project?: { id: string; name: string }; projects?: { id: string; name: string }[]; onClose: () => void }) {
+export type ContinueClaudeProject = { id: string; name: string; connectionId?: string; machineName?: string }
+
+function choiceKey(project: { id: string; connectionId?: string }) {
+  return project.connectionId ? `${project.connectionId}::${project.id}` : project.id
+}
+
+/** "Continue a Claude Code session…" (owner, 15 Dec; SSH machine projects added #8767): pick a session, then the
+ * project it continues in (on this Mac or a connected SSH machine); or its own folder as a new project. */
+export function ContinueClaudeSessionSheet({ sessions, project, projects = [], onClose }: { sessions: ClaudeSessionView[]; project?: ContinueClaudeProject; projects?: ContinueClaudeProject[]; onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
   const [into, setInto] = useState('')
-  const choices = [...(project ? [project] : []), ...projects.filter(p => p.id !== project?.id)]
-  const nameOf = (id: string) => choices.find(p => p.id === id)?.name
+  const projectKey = project ? choiceKey(project) : ''
+  const choices = [
+    ...(project ? [project] : []),
+    ...projects.filter(p => choiceKey(p) !== projectKey),
+  ]
+  const hasSSHChoices = choices.some(p => Boolean(p.connectionId))
+  const labelOf = (p: ContinueClaudeProject) => (hasSSHChoices ? `${p.name} (${p.machineName || 'This Mac'})` : p.name)
+  const nameOf = (id: string, connId?: string) => {
+    const match = choices.find(p => p.id === id && (!connId || p.connectionId === connId)) || choices.find(p => p.id === id)
+    return match ? labelOf(match) : undefined
+  }
   const open = (projectId: string, tab?: string) => {
     openAppProduct({ surface: 'work', id: projectId, ...(tab ? { agent: tab } : {}) })
     onClose()
@@ -41,17 +56,39 @@ export function ContinueClaudeSessionSheet({ sessions, project, projects = [], o
   const choose = (session: ClaudeSessionView) => {
     setError(null)
     setChosen(chosen === session.session_id ? null : session.session_id)
-    setInto(session.tab ? session.project_id : project?.id || '')
+    setInto(session.tab ? choiceKey({ id: session.project_id, connectionId: session.connection_id }) : projectKey)
   }
   const continueIn = async (session: ClaudeSessionView, target: 'folder' | string) => {
-    if (target === session.project_id && session.tab) { open(session.project_id, session.tab); return }
+    const currentKey = choiceKey({ id: session.project_id, connectionId: session.connection_id })
+    if (target === currentKey && session.tab) { open(session.project_id, session.tab); return }
     setBusy(true)
     setError(null)
     try {
-      const projectId = target === 'folder' && session.folder
-        ? (await agentApi.createProductProject('work', { name: '', purpose: '', root_path: session.folder }, 'local')).id
-        : target
-      const { data } = await api.post<{ sessions: ClaudeSessionView[] }>(PATH, { session_id: session.session_id, project_id: projectId }, { connection: 'local' })
+      let projectId = target
+      let connectionId: string | undefined
+      if (target === 'folder' && session.folder) {
+        projectId = (await agentApi.createProductProject('work', { name: '', purpose: '', root_path: session.folder }, 'local')).id
+      } else {
+        const picked = choices.find(p => choiceKey(p) === target)
+        if (picked) {
+          projectId = picked.id
+          connectionId = picked.connectionId
+        } else if (target.includes('::')) {
+          const [conn, pid] = target.split('::')
+          connectionId = conn || undefined
+          projectId = pid || target
+        }
+      }
+      const { data } = await api.post<{ sessions: ClaudeSessionView[] }>(
+        PATH,
+        {
+          session_id: session.session_id,
+          project_id: projectId,
+          ...(connectionId ? { connection_id: connectionId } : {}),
+        },
+        { connection: 'local' },
+      )
+      window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId } }))
       open(projectId, data.sessions?.find(s => s.session_id === session.session_id)?.tab)
     } catch (cause) {
       setError(errorText(cause, 'Could not continue this session there. Try again.'))
@@ -64,7 +101,7 @@ export function ContinueClaudeSessionSheet({ sessions, project, projects = [], o
       <div className="flex items-start gap-2 px-4 pb-2.5 pt-4">
         <div className="min-w-0 flex-1">
           <b>Continue a Claude Code session</b>
-          <p className="mt-0.5 text-xs text-muted-foreground">Pick a session, then the project it continues in. It stays in sync with Claude Code and the Claude app.</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Pick a session, then the project it continues in (on this Mac or an SSH machine). It stays in sync with Claude Code and the Claude app.</p>
         </div>
         <button type="button" aria-label="Close" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
       </div>
@@ -73,7 +110,11 @@ export function ContinueClaudeSessionSheet({ sessions, project, projects = [], o
           <div className="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-muted">
             <button type="button" disabled={busy} onClick={() => choose(session)} className="min-w-0 flex-1 text-left text-sm disabled:opacity-60">
               <span className="flex items-center gap-1.5"><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${session.state === 'working' ? 'bg-info' : session.state === 'waiting' ? 'bg-[hsl(var(--warning))]' : 'bg-muted-foreground/40'}`} /><span className="truncate">{session.title}</span></span>
-              <span className="block truncate text-xs text-muted-foreground">{session.tab ? `In ${nameOf(session.project_id) || 'a project'}` : 'Not in a project yet'}</span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {session.tab
+                  ? `In ${nameOf(session.project_id, session.connection_id) || (session.machine_name ? `project (${session.machine_name})` : 'a project')}`
+                  : session.host_name ? `On ${session.host_name} · Not in a project yet` : 'Not in a project yet'}
+              </span>
             </button>
             <a href={session.url} target="_blank" rel="noreferrer" aria-label="Open on claude.ai" title="Open on claude.ai" className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"><ExternalLink className="h-3.5 w-3.5" /></a>
           </div>
@@ -82,8 +123,14 @@ export function ContinueClaudeSessionSheet({ sessions, project, projects = [], o
               <span className="shrink-0">Continue in</span>
               <select value={into} disabled={busy} onChange={event => setInto(event.target.value)} className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-xs text-foreground">
                 <option value="" disabled>Choose a project…</option>
-                {session.tab && !nameOf(session.project_id) && <option value={session.project_id}>Its current project</option>}
-                {choices.map(p => <option key={p.id} value={p.id}>{p.name}{p.id === session.project_id && session.tab ? ' (where it is now)' : ''}</option>)}
+                {session.tab && !nameOf(session.project_id, session.connection_id) && (
+                  <option value={choiceKey({ id: session.project_id, connectionId: session.connection_id })}>Its current project</option>
+                )}
+                {choices.map(p => {
+                  const key = choiceKey(p)
+                  const isCurrent = p.id === session.project_id && (p.connectionId || '') === (session.connection_id || '') && Boolean(session.tab)
+                  return <option key={key} value={key}>{labelOf(p)}{isCurrent ? ' (where it is now)' : ''}</option>
+                })}
                 {session.folder_here && session.folder && <option value="folder">{session.folder.split('/').pop()} as a new project</option>}
               </select>
               <button type="button" disabled={busy || !into} onClick={() => void continueIn(session, into)} className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50">{busy && <Loader2 className="h-3 w-3 animate-spin" />}Open</button>

@@ -225,7 +225,7 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 
 	// Add to project is never undone by later discovery passes.
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	if status, msg := api.placeClaudeSessionManually(req, "owner", "session_unmatched", projectID); status != http.StatusOK {
+	if status, msg := api.placeClaudeSessionManually(req, "owner", "session_unmatched", projectID, ""); status != http.StatusOK {
 		t.Fatalf("manual place: %d %s", status, msg)
 	}
 	mgr.reconcileOnce(ctx)
@@ -246,7 +246,7 @@ func TestRCDiscoveryReconcilesMatchesDeduplicatesAndTracksPresence(t *testing.T)
 
 	// Moving a row from one project to another retires the old row, so the session never shows twice.
 	webOldKey := byID["session_web"].TabKey
-	if status, msg := api.placeClaudeSessionManually(req, "owner", "session_web", otherProjectID); status != http.StatusOK {
+	if status, msg := api.placeClaudeSessionManually(req, "owner", "session_web", otherProjectID, ""); status != http.StatusOK {
 		t.Fatalf("manual move: %d %s", status, msg)
 	}
 	mgr.reconcileOnce(ctx)

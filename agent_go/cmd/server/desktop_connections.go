@@ -1029,8 +1029,8 @@ func isDesktopProjectInventoryMutation(method, path string) bool {
 	if strings.HasPrefix(path, "/api/agent-profiles/") {
 		rest := strings.TrimPrefix(path, "/api/agent-profiles/")
 		parts := strings.Split(strings.Trim(rest, "/"), "/")
-		// POST /api/agent-profiles/{id}/projects
-		if method == http.MethodPost && len(parts) == 2 && parts[1] == "projects" {
+		// POST /api/agent-profiles/{id}/projects or /machine-chats (which may create projects)
+		if method == http.MethodPost && len(parts) == 2 && (parts[1] == "projects" || parts[1] == "machine-chats") {
 			return true
 		}
 		// DELETE /api/agent-profiles/{id}/projects/{project_id}

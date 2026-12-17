@@ -46,7 +46,10 @@ func externalCrewChatDefinitions(add func(string, string, bool, bool, map[string
 		"preview_removal":      map[string]any{"type": "boolean", "description": "For side_close: inspect linked work without deleting. Always preview first."},
 		"removal_confirmation": externalString("Confirmation from the removal preview, after the person confirms the listed effects."),
 		"removal_choices":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Every preview dependency ID mapped to remove or a destination key offered by the server."},
-		"action":               map[string]any{"type": "string", "enum": []any{"list", "read", "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal", "fork", "group", "new", "side_open", "side_close", "side_rename", "set_model", "compact", "summary", "delete", "stop", "goal", "tools", "tool"}},
+		"action":               map[string]any{"type": "string", "enum": []any{"list", "read", "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal", "fork", "group", "new", "side_open", "side_close", "side_rename", "set_model", "compact", "summary", "delete", "stop", "goal", "tools", "tool", "machine_chats_scan", "machine_chats_import", "claude_sessions", "place_claude_session"}},
+		"machine":              externalString("For machine_chats_scan, machine_chats_import, or place_claude_session: connected SSH machine name or connection ID (omit for this Mac)."),
+		"folders":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For machine_chats_import: optional subset of folder paths to import; omit to import all recent unimported folders."},
+		"include_new_projects": map[string]any{"type": "boolean", "description": "For machine_chats_import: create private projects for new folders without an existing project yet (default true)."},
 		"idle_compaction":      map[string]any{"type": "boolean", "description": "For set_model: Auto-compact when idle. " + idleCompactHint() + " On unless turned off. Omit to keep it."},
 		"compact_early":        map[string]any{"type": "boolean", "description": "For set_model: Compact at 400K. " + compactEarlyHint()},
 		"access_mode":          map[string]any{"type": "string", "enum": []string{"auto", "auto_review"}, "description": "For set_model, this chat's mode: auto (the agent works without asking) or auto_review (the coding app's own reviewer approves each action; Claude Code, Cursor and Antigravity on the person's Mac only). What the chat can reach is the project's access (Folders on this Mac), not the mode. A tool can turn Auto-review on but never off: only the person turns it off, from the mode menu in the message box. Applies from the next message."},
@@ -155,7 +158,7 @@ func findCrewChat(chats []externalCrewChat, id string) (externalCrewChat, bool) 
 
 func crewChatActionScope(action, tool string, inputs ...map[string]any) string {
 	scope := "crews:write"
-	if action == "list" || action == "read" || action == "tools" || action == "project_context" || action == "native_list" {
+	if action == "list" || action == "read" || action == "tools" || action == "project_context" || action == "native_list" || action == "machine_chats_scan" || action == "claude_sessions" {
 		scope = "crews:read"
 	}
 	if action == "tool" {
@@ -191,6 +194,10 @@ func (api *StreamingAPI) externalCrewChatsCall(w http.ResponseWriter, r *http.Re
 			externalError(w, 403, "insufficient_scope", "This connection does not allow "+action+" on this project.")
 			return
 		}
+	}
+	if action == "machine_chats_scan" || action == "machine_chats_import" || action == "claude_sessions" || action == "place_claude_session" {
+		machineChatsAction(api, w, r, args)
+		return
 	}
 	if action == "setup_scan" || action == "setup_import" {
 		folderSetupAction(api, w, r, args)

@@ -548,6 +548,15 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 		writeAgentProfileError(w, http.StatusConflict, crewOnMacRefusalFor(input.ConversationKey, productWorkspaceUserID(r.Context())))
 		return
 	}
+	// A Mac-held claude.ai Remote Control tab living inside an SSH machine project has no local Mac Crew folder:
+	// resolve it directly from the Mac's rcManager and dispatch to rcHandleChatQuery (Decision 4A, #8767).
+	if profile.ID == crewProfileID && api.rcManager != nil {
+		if rcConv, ok := api.rcManager.resolveSSHExternalConversation(productWorkspaceUserID(r.Context()), input.ConversationKey); ok {
+			if api.rcHandleChatQuery(w, r, rcConv, input) {
+				return
+			}
+		}
+	}
 	conversation, err := api.resolveAgentProfileConversation(r, profile, input.ConversationKey, "")
 	if err != nil {
 		log.Printf("[PRODUCT_CONVERSATION] stage=query-resolve profile=%s key=%q caller=%q cause=%v", profile.ID, input.ConversationKey, productWorkspaceUserID(r.Context()), err)

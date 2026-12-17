@@ -63,14 +63,37 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		return
 	}
 
-	key := input.ProjectID + codeChatSideMarker + "import-" + selected.ID
-	if input.RecentOnly {
+	result, _, status, errCode, errMsg := api.importLocalNativeSession(r, crew, roots, input.ProjectID, folder, *selected, input.RecentOnly)
+	if status != http.StatusOK {
+		if status >= 500 && errCode == "" {
+			externalFailure(w, fmt.Errorf("%s", errMsg))
+		} else {
+			externalError(w, status, errCode, errMsg)
+		}
+		return
+	}
+	writeAgentProfileJSON(w, 200, result)
+}
+
+// importLocalNativeSession imports a single discovered CLI conversation (Claude Code, Codex, or Cursor) into an owned
+// project on this machine. Shared by single-chat import (resumeLocalProjectSession) and 1-click batch machine import
+// (#8767). Idempotent: when the deterministic import tab already has saved history, it returns alreadyImported=true
+// without overwriting subsequent history or account choices.
+func (api *StreamingAPI) importLocalNativeSession(
+	r *http.Request,
+	crew crewProjectBinding,
+	roots crewroot.Roots,
+	projectID, folder string,
+	selected localProjectNativeSession,
+	recentOnly bool,
+) (map[string]any, bool, int, string, string) {
+	key := projectID + codeChatSideMarker + "import-" + selected.ID
+	if recentOnly {
 		key += "-recent"
 	}
 	profile, err := api.agentProfiles.Resolve("work", 0, roots.Owner)
 	if err != nil {
-		externalFailure(w, err)
-		return
+		return nil, false, http.StatusInternalServerError, "", err.Error()
 	}
 	applyCrewNativeToolPolicy(&profile, crewProjectOwnedByCaller(roots.Owner, crew.Binding.WorkspacePath), crew.Binding.ProjectNativeAgentTools)
 	mode := crewCLIMode(!crewProjectOwnedByCaller(roots.Owner, crew.Binding.WorkspacePath))
@@ -82,15 +105,13 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		}
 	}
 	if engine == "" || model == "" {
-		externalError(w, 422, "provider_unavailable", "This agent is unavailable here. Choose an available account in the model menu in the message box.")
-		return
+		return nil, false, 422, "provider_unavailable", "This agent is unavailable here. Choose an available account in the model menu in the message box."
 	}
 	// Use the current admitted model for that provider; the old model may no
 	// longer exist. The copied conversation keeps its original account.
 	query := QueryRequest{Provider: selected.Provider, ModelID: model, ConnectionID: selected.Source.ConnectionID}
 	if err := constrainProductChatModel(r.Context(), &query); err != nil {
-		externalError(w, 422, "model_unavailable", err.Error())
-		return
+		return nil, false, 422, "model_unavailable", err.Error()
 	}
 	model = query.ModelID
 	request := r.Clone(r.Context())
@@ -102,8 +123,7 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 	// the tab. Only an initial automatic name gets generated-name provenance.
 	identity, err := store.agentIdentity(r.Context(), roots.Owner, "work", key)
 	if err != nil {
-		externalFailure(w, err)
-		return
+		return nil, false, http.StatusInternalServerError, "", err.Error()
 	}
 	name := selected.Title
 	if identity.Name != "" {
@@ -112,31 +132,29 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 	request = request.WithContext(context.WithValue(request.Context(), generatedCallerTabNameKey{}, true))
 	conversation, err := api.resolveAgentProfileConversation(request, profile, key, name)
 	if err != nil {
-		externalError(w, 422, "chat_unavailable", err.Error())
-		return
+		return nil, false, 422, "chat_unavailable", err.Error()
 	}
 	path, _ := workProjectChatHistoryConversationPath(roots.Owner, crew.Binding.WorkspacePath, conversation.SessionID, time.Now())
 	if path == "" {
-		externalError(w, 500, "chat_unavailable", "Could not save this private chat.")
-		return
+		return nil, false, 500, "chat_unavailable", "Could not save this private chat."
 	}
 	// Once adopted, reopening only selects the tab; it never overwrites its
 	// subsequent history, account choice or an agent running in it.
+	alreadyImported := false
 	if _, found, err := FindChatHistoryConversationPathForSession(roots.Owner, conversation.SessionID, crew.Binding.WorkspacePath); err != nil {
-		externalFailure(w, err)
-		return
-	} else if !found {
-		if !input.RecentOnly {
-			if reason := localNativeCopyUnavailable(*selected, roots.Private); reason != "" {
+		return nil, false, http.StatusInternalServerError, "", err.Error()
+	} else if found {
+		alreadyImported = true
+	} else {
+		if !recentOnly {
+			if reason := localNativeCopyUnavailable(selected, roots.Private); reason != "" {
 				log.Printf("[LOCAL_PROJECT] project=%s event=continue_refused provider=%s session=%s reason=%q", roots.ID, selected.Provider, conversation.SessionID, map[bool]string{true: "cursor_cli_not_continued", false: "native_copy_unavailable"}[selected.Provider == "cursor-cli"])
-				externalError(w, http.StatusUnprocessableEntity, "native_copy_unavailable", reason)
-				return
+				return nil, false, http.StatusUnprocessableEntity, "native_copy_unavailable", reason
 			}
 		}
-		messages, readErr := readLocalNativeMessages(*selected)
+		messages, readErr := readLocalNativeMessages(selected)
 		if readErr != nil || len(messages) == 0 {
-			externalError(w, 404, "session_unavailable", "This session is no longer available on this computer. Refresh the session list.")
-			return
+			return nil, false, 404, "session_unavailable", "This session is no longer available on this computer. Refresh the session list."
 		}
 		history := []llmtypes.MessageContent{}
 		for _, message := range filterNativeContinuityMessagesUncapped(messages) {
@@ -155,41 +173,35 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 			}
 		}
 		if len(history) == 0 {
-			externalError(w, 422, "empty_session", "This conversation has no saved messages to resume. Start a new chat instead.")
-			return
+			return nil, false, 422, "empty_session", "This conversation has no saved messages to resume. Start a new chat instead."
 		}
 		if _, err := store.setAgentModel(r.Context(), roots.Owner, "work", key, engine, model, "", selected.Source.ConnectionID, roots.Owner); err != nil {
-			externalFailure(w, err)
-			return
+			return nil, false, http.StatusInternalServerError, "", err.Error()
 		}
 		var runtime *ChatHistoryAgentRuntime
-		if input.RecentOnly {
+		if recentOnly {
 			// A fresh provider chat gets only the selected recent messages.
 			// It must never claim to resume the original native context.
 			runtime = nil
 		} else {
-			runtime, err = api.copyLocalNativeRuntime(r, roots, folder, conversation, *selected, model)
+			runtime, err = api.copyLocalNativeRuntime(r, roots, folder, conversation, selected, model)
 		}
 		if err != nil {
-			externalError(w, 422, "resume_unavailable", err.Error())
-			return
+			return nil, false, 422, "resume_unavailable", err.Error()
 		}
 		if runtime != nil {
 			runtime.WorkshopMode, runtime.AgentToolsMode = mode, normalizeAgentToolsMode(profile.Runtime.AgentTools.Mode)
 		}
 
-		data, _ := json.Marshal(map[string]any{"session_id": conversation.SessionID, "user_id": roots.Owner, "agent_mode": "multi-agent", "workspace_path": crew.Binding.WorkspacePath, "workshop_mode": mode, "title": selected.Title, "conversation_history": history, "runtime": runtime, "local_history_notice": localHistoryNotice(input.RecentOnly), "created_at": conversation.CreatedAt, "updated_at": time.Now().UTC().Format(time.RFC3339)})
+		data, _ := json.Marshal(map[string]any{"session_id": conversation.SessionID, "user_id": roots.Owner, "agent_mode": "multi-agent", "workspace_path": crew.Binding.WorkspacePath, "workshop_mode": mode, "title": selected.Title, "conversation_history": history, "runtime": runtime, "local_history_notice": localHistoryNotice(recentOnly), "created_at": conversation.CreatedAt, "updated_at": time.Now().UTC().Format(time.RFC3339)})
 		if err := writeRawFileToWorkspace(r.Context(), path, string(data)); err != nil {
-			externalFailure(w, err)
-			return
+			return nil, false, http.StatusInternalServerError, "", err.Error()
 		}
 		if err := writeChatHistoryResumeSnapshot(r.Context(), path, data); err != nil {
-			externalFailure(w, err)
-			return
+			return nil, false, http.StatusInternalServerError, "", err.Error()
 		}
 		if err := updatePersistedChatHistoryIndex(roots.Owner, conversation.SessionID, "multi-agent", history, runtime, path, int64(len(data)), time.Now(), nil); err != nil {
-			externalFailure(w, err)
-			return
+			return nil, false, http.StatusInternalServerError, "", err.Error()
 		}
 		// The saved history is the model's context; the chat screen reads the session's journal, so copy the
 		// dialogue there too or the imported tab opens empty (owner, 8 Dec).
@@ -202,10 +214,10 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		if runtime != nil {
 			native = runtime.ExternalSessionID
 		}
-		log.Printf("[LOCAL_PROJECT] project=%s journal=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d other_folder=%t", roots.ID, journal, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, input.RecentOnly, len(history), filepath.Clean(folder) != filepath.Clean(roots.Files))
+		log.Printf("[LOCAL_PROJECT] project=%s journal=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d other_folder=%t", roots.ID, journal, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, recentOnly, len(history), filepath.Clean(folder) != filepath.Clean(roots.Files))
 	}
-	next := localHistoryNotice(input.RecentOnly)
-	writeAgentProfileJSON(w, 200, map[string]any{"conversation_key": key, "conversation_id": conversation.ConversationID, "session_id": conversation.SessionID, "provider": selected.Provider, "connection_id": selected.Source.ConnectionID, "name": selected.Title, "account": selected.Account, "engine": engine, "model_id": model, "next": next, "recent_only": input.RecentOnly})
+	next := localHistoryNotice(recentOnly)
+	return map[string]any{"conversation_key": key, "conversation_id": conversation.ConversationID, "session_id": conversation.SessionID, "provider": selected.Provider, "connection_id": selected.Source.ConnectionID, "name": selected.Title, "account": selected.Account, "engine": engine, "model_id": model, "next": next, "recent_only": recentOnly}, alreadyImported, http.StatusOK, "", ""
 }
 
 // Preview uses the same owner/account/folder admission as importing. The caller

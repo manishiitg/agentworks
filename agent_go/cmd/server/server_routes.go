@@ -231,6 +231,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/chat-context/summary", api.handleChatCompactionSummary).Methods("GET")
 	apiRouter.HandleFunc("/chat-context/part", api.handleChatContextPart).Methods("GET")
 	apiRouter.HandleFunc("/agent-profiles/work/local-project", api.handleLocalProject).Methods("GET", "POST", "OPTIONS")
+	apiRouter.HandleFunc("/agent-profiles/work/machine-chats", api.handleMachineChats).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/work/local-folders", api.handleLocalFolders).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/work/folder-setup", api.handleFolderSetup).Methods("GET", "POST")
 	apiRouter.HandleFunc("/agent-profiles/work/claude-sessions", api.handleClaudeSessions).Methods("GET", "POST")

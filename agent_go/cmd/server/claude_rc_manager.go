@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,13 +22,30 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
-const rcDiscoveryInterval = 15 * time.Second
+const (
+	rcDiscoveryInterval = 15 * time.Second
+	rcSSHCacheTTL       = 30 * time.Second
+)
 
 type rcProjectTarget struct {
 	projectID     string
 	workspacePath string
 	diskFolder    string
 	repo          string
+	connectionID  string // empty for this Mac; SSH connection ID for a connected SSH machine (#8767)
+	machineName   string
+}
+
+type rcSSHHostHint struct {
+	connectionID string
+	machineName  string
+	folder       string
+}
+
+type rcSSHCacheEntry struct {
+	fetchedAt            time.Time
+	projects             []rcProjectTarget
+	claudeSessionFolders map[string]string
 }
 
 type rcLinkEntry struct {
@@ -36,6 +54,8 @@ type rcLinkEntry struct {
 	matchedBy       string // "session_id", "dir_repo_branch", "session_sources", "manual" or "new"
 	isExternal      bool   // true when driven via /browser rather than local claude_sdk_bridge
 	projectID       string
+	connectionID    string // empty for this Mac; SSH connection ID when placed in an SSH machine project (#8767)
+	machineName     string
 	workspacePath   string
 	conversationKey string
 	tab             string
@@ -53,6 +73,8 @@ type rcPersistedLink struct {
 	ClaudeSessionID string `json:"claude_session_id"`
 	MatchedBy       string `json:"matched_by"`
 	ProjectID       string `json:"project_id"`
+	ConnectionID    string `json:"connection_id,omitempty"`
+	MachineName     string `json:"machine_name,omitempty"`
 	ConversationKey string `json:"conversation_key"`
 	Tab             string `json:"tab"`
 }
@@ -70,6 +92,7 @@ type rcDiscoveryManager struct {
 	byConvKey        map[string]*rcLinkEntry // conversationKey -> entry
 	persisted        map[string]rcPersistedLink
 	reconciledByUser map[string][]RCReconciledRow
+	sshCache         map[string]rcSSHCacheEntry // connectionID -> cached SSH project/session discovery (#8767)
 	initialLoad      bool
 }
 
@@ -87,6 +110,7 @@ func newRCDiscoveryManager(api *StreamingAPI) *rcDiscoveryManager {
 		byConvKey:        map[string]*rcLinkEntry{},
 		persisted:        map[string]rcPersistedLink{},
 		reconciledByUser: map[string][]RCReconciledRow{},
+		sshCache:         map[string]rcSSHCacheEntry{},
 	}
 }
 
@@ -263,7 +287,7 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 		return
 	}
 
-	projects := m.discoverLocalProjects(ctx, userID)
+	projects, sessionHostByID, folderHostByPath := m.discoverAllProjects(ctx, userID, false)
 	placeProjects := toClaudePlaceProjects(projects)
 	candidates, part1Keys, existingTabs := m.collectCandidates(ctx, userID, accounts, projects)
 
@@ -306,7 +330,7 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 			byID[match.Session.ID] = match
 			key := accountID + "\x00" + match.Session.ID
 			seenKeys[key] = true
-			changed, needsYou := m.applyMatch(ctx, userID, accountID, match, projects, placeProjects, part1Keys, existingTabs)
+			changed, needsYou := m.applyMatch(ctx, userID, accountID, match, projects, placeProjects, sessionHostByID, part1Keys, existingTabs)
 			if changed {
 				anyStateChanged = true
 			}
@@ -319,7 +343,7 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 				continue
 			}
 			seenReconciled[s.ID] = true
-			reconciled = append(reconciled, m.buildReconciledRow(userID, accountID, s, byID[s.ID], placeProjects))
+			reconciled = append(reconciled, m.buildReconciledRow(userID, accountID, s, byID[s.ID], placeProjects, sessionHostByID, folderHostByPath))
 		}
 	}
 	m.mu.Lock()
@@ -427,6 +451,193 @@ func (m *rcDiscoveryManager) discoverLocalProjects(ctx context.Context, userID s
 	return out
 }
 
+// discoverAllProjects returns owned Crew projects on this Mac plus all reachable connected SSH machines (#8767),
+// along with on-machine Claude session ID hints and unique folder-to-machine hints for host attribution.
+func (m *rcDiscoveryManager) discoverAllProjects(
+	ctx context.Context,
+	userID string,
+	forceSSH bool,
+) ([]rcProjectTarget, map[string]rcSSHHostHint, map[string]string) {
+	localProjects := m.discoverLocalProjects(ctx, userID)
+	sshProjects, sessionHosts, folderHosts := m.discoverSSHProjects(ctx, userID, forceSSH)
+	all := make([]rcProjectTarget, 0, len(localProjects)+len(sshProjects))
+	all = append(all, localProjects...)
+	all = append(all, sshProjects...)
+	return all, sessionHosts, folderHosts
+}
+
+func (m *rcDiscoveryManager) discoverSSHProjects(
+	ctx context.Context,
+	userID string,
+	force bool,
+) ([]rcProjectTarget, map[string]rcSSHHostHint, map[string]string) {
+	sessionHosts := map[string]rcSSHHostHint{}
+	folderHosts := map[string]string{}
+	if m == nil || m.api == nil || !IsLocalMode() || IsMultiUserMode() {
+		return nil, sessionHosts, folderHosts
+	}
+	records, err := readDesktopConnections(userID)
+	if err != nil {
+		return nil, sessionHosts, folderHosts
+	}
+	var sshConns []desktopConnection
+	for _, c := range records {
+		if c.Kind == desktopConnectionKindSSH && strings.TrimSpace(c.ID) != "" {
+			sshConns = append(sshConns, c)
+		}
+	}
+	if len(sshConns) == 0 {
+		return nil, sessionHosts, folderHosts
+	}
+
+	type connResult struct {
+		connID   string
+		name     string
+		projects []rcProjectTarget
+		sessions map[string]string
+	}
+	results := make([]connResult, len(sshConns))
+	var wg sync.WaitGroup
+	for i, c := range sshConns {
+		wg.Add(1)
+		go func(idx int, conn desktopConnection) {
+			defer wg.Done()
+			name := firstNonEmptyTrimmed(conn.Name, conn.ID)
+			if !force {
+				m.mu.Lock()
+				cached, ok := m.sshCache[conn.ID]
+				m.mu.Unlock()
+				if ok && time.Since(cached.fetchedAt) < rcSSHCacheTTL {
+					results[idx] = connResult{connID: conn.ID, name: name, projects: cached.projects, sessions: cached.claudeSessionFolders}
+					return
+				}
+			}
+			projs, sessFolders, ok := m.fetchSSHMachineSummary(ctx, userID, conn)
+			if !ok {
+				// Fall back to the Mac's cached project inventory for this SSH machine (e.g. older SSH binary
+				// without /machine-chats, or temporary blip) so manual placement still sees known SSH projects.
+				projs = cachedSSHInventoryTargets(userID, conn)
+			}
+			m.mu.Lock()
+			if m.sshCache == nil {
+				m.sshCache = map[string]rcSSHCacheEntry{}
+			}
+			m.sshCache[conn.ID] = rcSSHCacheEntry{
+				fetchedAt:            time.Now(),
+				projects:             projs,
+				claudeSessionFolders: sessFolders,
+			}
+			m.mu.Unlock()
+			results[idx] = connResult{connID: conn.ID, name: name, projects: projs, sessions: sessFolders}
+		}(i, c)
+	}
+	wg.Wait()
+
+	var out []rcProjectTarget
+	folderCounts := map[string]int{}
+	for _, res := range results {
+		out = append(out, res.projects...)
+		for _, p := range res.projects {
+			if p.diskFolder != "" {
+				folderCounts[p.diskFolder]++
+				folderHosts[p.diskFolder] = res.name
+			}
+		}
+		for nativeID, folder := range res.sessions {
+			if nativeID == "" {
+				continue
+			}
+			sessionHosts[nativeID] = rcSSHHostHint{
+				connectionID: res.connID,
+				machineName:  res.name,
+				folder:       folder,
+			}
+			if folder != "" {
+				folderCounts[folder]++
+				folderHosts[folder] = res.name
+			}
+		}
+	}
+	// Drop ambiguous folder->host labels when two different SSH machines share the same path.
+	for folder, count := range folderCounts {
+		if count > 1 {
+			delete(folderHosts, folder)
+		}
+	}
+	return out, sessionHosts, folderHosts
+}
+
+func (m *rcDiscoveryManager) fetchSSHMachineSummary(
+	ctx context.Context,
+	userID string,
+	conn desktopConnection,
+) ([]rcProjectTarget, map[string]string, bool) {
+	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(conn.Server, "/")+"/api/agent-profiles/work/machine-chats?summary_only=1", nil)
+	if err != nil {
+		return nil, nil, false
+	}
+	resp, err := desktopServerDo(desktopHTTPClient(), userID, conn, req)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, false
+	}
+	var body machineChatsScanResponse
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, nil, false
+	}
+	machineName := firstNonEmptyTrimmed(conn.Name, conn.ID)
+	out := make([]rcProjectTarget, 0, len(body.ExistingProjects))
+	for _, p := range body.ExistingProjects {
+		if strings.TrimSpace(p.ID) == "" {
+			continue
+		}
+		out = append(out, rcProjectTarget{
+			projectID:     p.ID,
+			workspacePath: "Crew/rc-ssh/" + conn.ID + "/" + p.ID,
+			diskFolder:    strings.TrimSpace(p.Folder),
+			repo:          strings.TrimSpace(p.Repo),
+			connectionID:  conn.ID,
+			machineName:   machineName,
+		})
+	}
+	return out, body.ClaudeSessionFolders, true
+}
+
+func cachedSSHInventoryTargets(userID string, conn desktopConnection) []rcProjectTarget {
+	machineName := firstNonEmptyTrimmed(conn.Name, conn.ID)
+	desktopInventoryCacheMu.Lock()
+	defer desktopInventoryCacheMu.Unlock()
+	for k, entry := range desktopInventoryCache {
+		if !strings.Contains(k, conn.ID) || len(entry.projects) == 0 {
+			continue
+		}
+		var out []rcProjectTarget
+		for _, p := range entry.projects {
+			if p.Kind != "crew" || p.ID == "" {
+				continue
+			}
+			if p.OwnedByCaller != nil && !*p.OwnedByCaller {
+				continue
+			}
+			out = append(out, rcProjectTarget{
+				projectID:     p.ID,
+				workspacePath: "Crew/rc-ssh/" + conn.ID + "/" + p.ID,
+				connectionID:  conn.ID,
+				machineName:   machineName,
+			})
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
+}
+
 func (m *rcDiscoveryManager) collectCandidates(
 	ctx context.Context,
 	userID string,
@@ -496,9 +707,11 @@ func toClaudePlaceProjects(projects []rcProjectTarget) []claudePlaceProject {
 	out := make([]claudePlaceProject, 0, len(projects))
 	for _, p := range projects {
 		out = append(out, claudePlaceProject{
-			ID:     p.projectID,
-			Folder: p.diskFolder,
-			Repo:   p.repo,
+			ID:           p.projectID,
+			Folder:       p.diskFolder,
+			Repo:         p.repo,
+			ConnectionID: p.connectionID,
+			MachineName:  p.machineName,
 		})
 	}
 	return out
@@ -516,20 +729,48 @@ func rcCheckoutRepo(checkout rcCheckout) string {
 	return ""
 }
 
-func placeRCSessionProject(userID string, s rcSession, state apicontract.SidebarMacStateValue, placeProjects []claudePlaceProject) string {
+func rcSessionHostHint(s rcSession, sessionHostByID map[string]rcSSHHostHint) (string, string) {
+	if len(sessionHostByID) == 0 {
+		return "", ""
+	}
+	if h, ok := sessionHostByID[s.ID]; ok {
+		return h.connectionID, h.machineName
+	}
+	if trimmed := strings.TrimPrefix(strings.TrimPrefix(s.ID, "cse_"), "session_"); trimmed != s.ID {
+		if h, ok := sessionHostByID[trimmed]; ok {
+			return h.connectionID, h.machineName
+		}
+	}
+	return "", ""
+}
+
+func placeRCSessionProjectTarget(
+	userID string,
+	s rcSession,
+	state apicontract.SidebarMacStateValue,
+	placeProjects []claudePlaceProject,
+	sessionHostByID map[string]rcSSHHostHint,
+) claudePlaceProject {
 	updatedAt := parseRCSessionTime(s.UpdatedAt)
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
 	}
-	return placeClaudeSession(userID, claudeSessionRow{
-		SessionID: s.ID,
-		Title:     s.Title,
-		Status:    s.Status,
-		Active:    state == apicontract.SidebarMacStateWorking || state == apicontract.SidebarMacStateWaiting,
-		UpdatedAt: updatedAt,
-		Dir:       strings.TrimSpace(s.Checkout.Dir),
-		Repo:      rcCheckoutRepo(s.Checkout),
+	hostConnID, _ := rcSessionHostHint(s, sessionHostByID)
+	target, _ := placeClaudeSessionTarget(userID, claudeSessionRow{
+		SessionID:        s.ID,
+		Title:            s.Title,
+		Status:           s.Status,
+		Active:           state == apicontract.SidebarMacStateWorking || state == apicontract.SidebarMacStateWaiting,
+		UpdatedAt:        updatedAt,
+		Dir:              strings.TrimSpace(s.Checkout.Dir),
+		Repo:             rcCheckoutRepo(s.Checkout),
+		HostConnectionID: hostConnID,
 	}, placeProjects)
+	return target
+}
+
+func placeRCSessionProject(userID string, s rcSession, state apicontract.SidebarMacStateValue, placeProjects []claudePlaceProject) string {
+	return placeRCSessionProjectTarget(userID, s, state, placeProjects, nil).ID
 }
 
 func (m *rcDiscoveryManager) buildReconciledRow(
@@ -537,25 +778,35 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 	s rcSession,
 	match rcMatch,
 	placeProjects []claudePlaceProject,
+	sessionHostByID map[string]rcSSHHostHint,
+	folderHostByPath map[string]string,
 ) RCReconciledRow {
 	linkKey := accountID + "\x00" + s.ID
 	m.mu.Lock()
 	entry := m.links[linkKey]
 	m.mu.Unlock()
 
-	tabKey, matchedBy, projectID := "", "", ""
+	tabKey, matchedBy, projectID, connID, machineName := "", "", "", "", ""
 	if entry != nil {
-		tabKey, matchedBy, projectID = entry.conversationKey, entry.matchedBy, entry.projectID
+		tabKey, matchedBy, projectID, connID, machineName = entry.conversationKey, entry.matchedBy, entry.projectID, entry.connectionID, entry.machineName
 	} else {
 		matchedBy = firstNonEmptyTrimmed(match.MatchedBy, "new")
 		digest := sha256.Sum256([]byte(accountID + "\x00" + s.ID))
 		tab := fmt.Sprintf("rc-%x", digest[:16])
-		projectID = placeRCSessionProject(userID, s, rcPresence(s), placeProjects)
+		placed := placeRCSessionProjectTarget(userID, s, rcPresence(s), placeProjects, sessionHostByID)
+		projectID, connID, machineName = placed.ID, placed.ConnectionID, placed.MachineName
 		if projectID != "" && projectID != claudeSessionsFromClaudeCode {
 			tabKey = projectID + codeChatSideMarker + tab
 		} else {
 			tabKey = tab
 		}
+	}
+	hostName := machineName
+	if hostName == "" {
+		_, hostName = rcSessionHostHint(s, sessionHostByID)
+	}
+	if hostName == "" && strings.TrimSpace(s.Checkout.Dir) != "" {
+		hostName = folderHostByPath[filepath.Clean(strings.TrimSpace(s.Checkout.Dir))]
 	}
 	updatedAt := parseRCSessionTime(s.UpdatedAt)
 	if updatedAt.IsZero() && entry != nil {
@@ -572,6 +823,9 @@ func (m *rcDiscoveryManager) buildReconciledRow(
 		TabKey:           tabKey,
 		MatchedBy:        matchedBy,
 		ProjectID:        projectID,
+		ConnectionID:     connID,
+		MachineName:      machineName,
+		HostName:         hostName,
 		Source:           rcSourceClaudeCode,
 	}
 }
@@ -582,21 +836,28 @@ func (m *rcDiscoveryManager) applyMatch(
 	match rcMatch,
 	projects []rcProjectTarget,
 	placeProjects []claudePlaceProject,
+	sessionHostByID map[string]rcSSHHostHint,
 	part1Keys map[string]bool,
 	existingTabs map[string]ProductConversationRecord,
 ) (stateChanged bool, becameWaiting bool) {
 	s := match.Session
 	linkKey := accountID + "\x00" + s.ID
 
-	var projectID, workspacePath, convKey, tab, effectiveMatchedBy string
+	findTarget := func(id, connID string) (rcProjectTarget, bool) {
+		for _, proj := range projects {
+			if proj.projectID == id && (connID == "" || proj.connectionID == connID) {
+				return proj, true
+			}
+		}
+		return rcProjectTarget{}, false
+	}
+
+	var projectID, connectionID, machineName, workspacePath, convKey, tab, effectiveMatchedBy string
 	if strings.Contains(match.Key, codeChatSideMarker) {
 		p, t, _ := strings.Cut(match.Key, codeChatSideMarker)
 		projectID, tab, convKey = p, t, match.Key
-		for _, proj := range projects {
-			if proj.projectID == projectID {
-				workspacePath = proj.workspacePath
-				break
-			}
+		if proj, ok := findTarget(projectID, ""); ok {
+			workspacePath, connectionID, machineName = proj.workspacePath, proj.connectionID, proj.machineName
 		}
 		effectiveMatchedBy = match.MatchedBy
 	} else if strings.HasPrefix(match.Key, codeChatSideMarker) || strings.Contains(match.Key, ":") {
@@ -622,37 +883,41 @@ func (m *rcDiscoveryManager) applyMatch(
 		persisted, hasPersisted := m.persisted[linkKey]
 		m.mu.Unlock()
 
-		projectWorkspace := func(id string) string {
-			for _, proj := range projects {
-				if proj.projectID == id {
-					return proj.workspacePath
-				}
-			}
-			return ""
-		}
 		manual := hasPersisted && persisted.MatchedBy == rcMatchedByManual && persisted.ProjectID != ""
 		switch {
 		case manual:
 			// The person's Add to project always wins over earlier or automatic placement.
-			projectID, workspacePath, effectiveMatchedBy = persisted.ProjectID, projectWorkspace(persisted.ProjectID), rcMatchedByManual
-			if workspacePath == "" {
+			projectID, connectionID, machineName, effectiveMatchedBy = persisted.ProjectID, persisted.ConnectionID, persisted.MachineName, rcMatchedByManual
+			if proj, ok := findTarget(persisted.ProjectID, persisted.ConnectionID); ok {
+				workspacePath, connectionID, machineName = proj.workspacePath, proj.connectionID, proj.machineName
+			} else if persisted.ConnectionID != "" {
+				// Keep the saved SSH machine project placement even while the SSH machine is briefly offline (#8767).
+				workspacePath = "Crew/rc-ssh/" + persisted.ConnectionID + "/" + persisted.ProjectID
+			} else {
 				// Keep the saved choice; show the row unplaced until that project is on this Mac again.
 				logOnChange("rc_manual_missing|"+linkKey, "[CLAUDE_SYNC] event=manual_place_kept session=%s project=%s reason=project_not_on_mac", s.ID, persisted.ProjectID)
 				projectID, effectiveMatchedBy = "", ""
 			}
 		case prev != nil && prev.projectID != "" && prev.projectID != claudeSessionsFromClaudeCode:
-			projectID, workspacePath, effectiveMatchedBy = prev.projectID, prev.workspacePath, prev.matchedBy
+			projectID, connectionID, machineName, workspacePath, effectiveMatchedBy = prev.projectID, prev.connectionID, prev.machineName, prev.workspacePath, prev.matchedBy
 		case hasPersisted && persisted.ProjectID != "" && persisted.ProjectID != claudeSessionsFromClaudeCode:
-			projectID, workspacePath, effectiveMatchedBy = persisted.ProjectID, projectWorkspace(persisted.ProjectID), persisted.MatchedBy
+			projectID, connectionID, machineName, effectiveMatchedBy = persisted.ProjectID, persisted.ConnectionID, persisted.MachineName, persisted.MatchedBy
+			if proj, ok := findTarget(persisted.ProjectID, persisted.ConnectionID); ok {
+				workspacePath, connectionID, machineName = proj.workspacePath, proj.connectionID, proj.machineName
+			} else if persisted.ConnectionID != "" {
+				workspacePath = "Crew/rc-ssh/" + persisted.ConnectionID + "/" + persisted.ProjectID
+			}
 		}
 		if projectID == "" || (workspacePath == "" && projectID != claudeSessionsFromClaudeCode) {
-			placed := placeRCSessionProject(userID, s, match.State, placeProjects)
-			projectID, workspacePath = placed, ""
-			if placed != claudeSessionsFromClaudeCode {
-				workspacePath = projectWorkspace(placed)
+			placed := placeRCSessionProjectTarget(userID, s, match.State, placeProjects, sessionHostByID)
+			projectID, connectionID, machineName, workspacePath = placed.ID, placed.ConnectionID, placed.MachineName, ""
+			if placed.ID != claudeSessionsFromClaudeCode {
+				if proj, ok := findTarget(placed.ID, placed.ConnectionID); ok {
+					workspacePath, connectionID, machineName = proj.workspacePath, proj.connectionID, proj.machineName
+				}
 			}
 			effectiveMatchedBy = ""
-			if s.RepoFrom != "" && placed != claudeSessionsFromClaudeCode && strings.TrimSpace(s.Checkout.Dir) == "" {
+			if s.RepoFrom != "" && placed.ID != claudeSessionsFromClaudeCode && strings.TrimSpace(s.Checkout.Dir) == "" {
 				effectiveMatchedBy = rcMatchedBySessionSources
 			}
 		}
@@ -711,8 +976,10 @@ func (m *rcDiscoveryManager) applyMatch(
 		}
 		// Default rc-* tabs to claude-code so they show Claude rather than inheriting a non-Claude project default.
 		ensureRCTabClaudeModel(ctx, store, userID, convKey, accountID, &workProfile)
-		// Refresh Mac shared purposes roster so if the owner later enables Team/Share, sharedChatOfThisMac recognizes the tab.
-		go m.api.refreshMacSharedPurposes(context.WithoutCancel(ctx), projectID)
+		// Refresh Mac shared purposes roster for Mac Crew projects (never for SSH machine projects).
+		if connectionID == "" {
+			go m.api.refreshMacSharedPurposes(context.WithoutCancel(ctx), projectID)
+		}
 	} else if exists && !isPart1 && strings.HasPrefix(tab, "rc-") && workspacePath != "" && m.api.agentProfiles != nil {
 		// Backfill earlier rc-* tabs that were created before claude-code was saved on the tab (never overwrites a chosen model).
 		store := defaultProductConversationRegistryStore()
@@ -754,6 +1021,8 @@ func (m *rcDiscoveryManager) applyMatch(
 			matchedBy:       effectiveMatchedBy,
 			isExternal:      !isPart1,
 			projectID:       projectID,
+			connectionID:    connectionID,
+			machineName:     machineName,
 			workspacePath:   firstNonEmptyTrimmed(workspacePath, record.WorkspacePath),
 			conversationKey: convKey,
 			tab:             tab,
@@ -784,6 +1053,8 @@ func (m *rcDiscoveryManager) applyMatch(
 	entry.matchedBy = effectiveMatchedBy
 	entry.isExternal = !isPart1
 	entry.projectID = projectID
+	entry.connectionID = connectionID
+	entry.machineName = machineName
 	if entry.workspacePath == "" || prevProjectID != projectID {
 		entry.workspacePath = firstNonEmptyTrimmed(workspacePath, record.WorkspacePath)
 	}
@@ -812,17 +1083,19 @@ func (m *rcDiscoveryManager) applyMatch(
 
 	// A manual placement is saved only by Add to project; a tick fills in its chat key but never replaces it.
 	if saved := m.persisted[linkKey]; saved.MatchedBy == rcMatchedByManual && saved.ProjectID != "" {
-		if effectiveMatchedBy == rcMatchedByManual && saved.ConversationKey != convKey {
-			saved.ConversationKey, saved.Tab = convKey, tab
+		if effectiveMatchedBy == rcMatchedByManual && (saved.ConversationKey != convKey || saved.ConnectionID != connectionID) {
+			saved.ConversationKey, saved.Tab, saved.ConnectionID, saved.MachineName = convKey, tab, connectionID, machineName
 			m.persisted[linkKey] = saved
 			m.savePersistedLocked()
 		}
-	} else if saved.ConversationKey != convKey {
+	} else if saved.ConversationKey != convKey || saved.ConnectionID != connectionID {
 		m.persisted[linkKey] = rcPersistedLink{
 			AccountID:       accountID,
 			ClaudeSessionID: s.ID,
 			MatchedBy:       effectiveMatchedBy,
 			ProjectID:       projectID,
+			ConnectionID:    connectionID,
+			MachineName:     machineName,
 			ConversationKey: convKey,
 			Tab:             tab,
 		}
@@ -969,6 +1242,87 @@ func (m *rcDiscoveryManager) isExternalTab(convKey string) bool {
 	e := m.byConvKey[convKey]
 	m.mu.Unlock()
 	return e != nil && e.isExternal
+}
+
+// resolveSSHExternalConversation resolves a Mac-held claude.ai Remote Control tab that lives inside a connected SSH
+// machine project (#8767, Decision 4A) so handleAgentProfileQuery can dispatch directly to rcHandleChatQuery without
+// requiring a local Mac Crew project folder.
+func (m *rcDiscoveryManager) resolveSSHExternalConversation(userID, convKey string) (ProductConversationRecord, bool) {
+	if m == nil || strings.TrimSpace(convKey) == "" || !IsLocalMode() || IsMultiUserMode() {
+		return ProductConversationRecord{}, false
+	}
+	if strings.TrimSpace(userID) == "" || userID != GetDefaultUserID() {
+		return ProductConversationRecord{}, false
+	}
+	m.mu.Lock()
+	e := m.byConvKey[convKey]
+	if e == nil || !e.isExternal || e.connectionID == "" || e.awSessionID == "" {
+		m.mu.Unlock()
+		return ProductConversationRecord{}, false
+	}
+	rec := ProductConversationRecord{
+		ProfileID:       crewProfileID,
+		ConversationKey: e.conversationKey,
+		WorkspacePath:   e.workspacePath,
+		ResourceID:      e.projectID,
+		SessionID:       e.awSessionID,
+		Title:           e.title,
+	}
+	m.mu.Unlock()
+	return rec, true
+}
+
+// sshProjectSideChats returns the Mac-held claude.ai Remote Control tabs placed into an SSH machine project so the
+// Mac UI can display them right inside that SSH machine project (Decision 4A, #8767).
+func (m *rcDiscoveryManager) sshProjectSideChats(userID, projectID, connectionID string) []AgentProfileSideChat {
+	if m == nil || strings.TrimSpace(projectID) == "" || !IsLocalMode() || IsMultiUserMode() {
+		return []AgentProfileSideChat{}
+	}
+	if strings.TrimSpace(userID) == "" || userID != GetDefaultUserID() {
+		return []AgentProfileSideChat{}
+	}
+	m.mu.Lock()
+	type snapshot struct {
+		convKey, sessionID, title, projectID, connectionID string
+	}
+	var snaps []snapshot
+	for _, e := range m.links {
+		if e == nil || !e.isExternal || e.connectionID == "" || e.awSessionID == "" {
+			continue
+		}
+		if e.projectID != projectID {
+			continue
+		}
+		if connectionID != "" && e.connectionID != connectionID {
+			continue
+		}
+		snaps = append(snaps, snapshot{
+			convKey:      e.conversationKey,
+			sessionID:    e.awSessionID,
+			title:        firstNonEmptyTrimmed(e.title, "Claude chat"),
+			projectID:    e.projectID,
+			connectionID: e.connectionID,
+		})
+	}
+	m.mu.Unlock()
+
+	inTeam := false
+	out := make([]AgentProfileSideChat, 0, len(snaps))
+	for _, s := range snaps {
+		out = append(out, AgentProfileSideChat{
+			ConversationKey: s.convKey,
+			SessionID:       s.sessionID,
+			Name:            s.title,
+			CanWrite:        true,
+			Pinned:          true,
+			Source:          rcSourceClaudeCode,
+			Provider:        "claude-code",
+			TeamNewInTeam:   &inTeam,
+			WorkContext:     m.workContextFor(s.convKey),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ConversationKey < out[j].ConversationKey })
+	return out
 }
 
 // RCReconciledRows returns a snapshot of userID's reconciled personal claude.ai

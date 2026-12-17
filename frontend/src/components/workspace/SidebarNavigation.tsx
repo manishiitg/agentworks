@@ -211,14 +211,27 @@ export function SidebarNavigation({
         ))}
 
         <SidebarClaudeSessions projects={(() => {
-          const isOwnLocal = (project: Project) => project.connection.id === 'local' && project.kind === 'crew' && project.mode !== 'run'
+          const isOwnLocalOrSSH = (project: Project) =>
+            (project.connection.id === 'local' || project.connection.kind === 'ssh')
+            && project.kind === 'crew'
+            && project.mode !== 'run'
           const seen = new Set<string>()
-          const out: { id: string; name: string; group: 'pinned' | 'recent' | 'all' }[] = []
+          const out: { id: string; name: string; group: 'pinned' | 'recent' | 'all'; connectionId?: string; machineName?: string; isSSH?: boolean }[] = []
           const add = (list: Project[], group: 'pinned' | 'recent' | 'all') => {
             for (const project of list) {
-              if (!isOwnLocal(project) || seen.has(project.id)) continue
-              seen.add(project.id)
-              out.push({ id: project.id, name: project.name, group })
+              if (!isOwnLocalOrSSH(project)) continue
+              const isSSH = project.connection.kind === 'ssh'
+              const key = `${isSSH ? project.connection.id : 'local'}:${project.id}`
+              if (seen.has(key)) continue
+              seen.add(key)
+              out.push({
+                id: project.id,
+                name: project.name,
+                group,
+                connectionId: isSSH ? project.connection.id : undefined,
+                machineName: isSSH ? (project.connection.name || project.connection.id) : 'This Mac',
+                isSSH,
+              })
             }
           }
           add([...(openRow ? [openRow] : []), ...pinnedRows, ...sectionedRows], 'pinned')

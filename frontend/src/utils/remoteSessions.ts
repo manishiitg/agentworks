@@ -4,6 +4,10 @@
  * this Mac's saved sign-in, /api/connections/{id}/…, and the server checks who may read or change them each time.
  * Everything else (the menu, settings, the look) stays on this Mac. */
 const sessions = new Map<string, string>()
+// Sessions and conversation keys held locally on this Mac even while living inside a remote SSH machine project
+// (e.g. Mac-held claude.ai Remote Control sessions placed into an SSH machine project, #8767 Decision 4A).
+const localSessions = new Set<string>()
+const localConversationKeys = new Set<string>()
 const projects = new Map<string, string>()
 // A server project's workspace and files folders (Crew/<name>): file reads name a path, not the project ID. A Mac copy
 // and its online copy can share a folder name, so folders route only while that project is the one open.
@@ -37,6 +41,15 @@ export function setSavedConnections(ids?: readonly string[]) {
 }
 
 export function registerRemoteSession(sessionId: string, connectionId: string) { if (!removed(connectionId)) sessions.set(sessionId, connectionId) }
+
+/** Marks a chat session (and optional conversation key) as answered by this Mac even when its project lives on an SSH machine (#8767). */
+export function registerLocalSession(sessionId?: string | null, conversationKey?: string | null) {
+  if (sessionId) {
+    sessions.delete(sessionId)
+    localSessions.add(sessionId)
+  }
+  if (conversationKey) localConversationKeys.add(conversationKey)
+}
 
 /** An open local page must also override a same-path remote chat. Closing releases the override. */
 export function setRemoteDashboardFolder(folder?: string, connectionId?: string) {
@@ -103,7 +116,7 @@ export function setRemoteOpenProjectLookup(lookup: () => string | null | undefin
 
 /** The connection a session's requests go through, or undefined for this app's own chats. */
 export function remoteSessionConnection(sessionId?: string | null): string | undefined {
-  if (!sessionId) return undefined
+  if (!sessionId || localSessions.has(sessionId)) return undefined
   return sessions.get(sessionId) ?? (projects.size || serverListed.size ? remoteProjectConnection(sessionProject(sessionId)) : undefined)
 }
 
@@ -153,12 +166,14 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   const workspace = read('workspace_id')
   if (session) {
     const named = decoded(session)
+    if (localSessions.has(named)) return undefined
     const sessionConnection = remoteSessionConnection(named)
     if (sessionConnection) return sessionConnection
     // A chat tab this window knows answers for itself: a Mac chat's background updates stay here even while a server
     // or SSH machine chat is open, whose X-Session-ID would otherwise send them there (they answered 404).
     if (sessionProject(named)) return undefined
   }
+  if (conversation && localConversationKeys.has(conversation)) return undefined
   // A request that names its project goes to that project's own server: this window's own project stays here even
   // while a server chat is open, whose X-Session-ID would otherwise send it there (a Mac project then answered 422).
   const namedProject = (project && decoded(project)) || read('project_id') || read('crew_id')
@@ -174,6 +189,7 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   }
   const chat = read('session_id')
   const openChat = typeof headers['X-Session-ID'] === 'string' && CHAT_REQUEST_PATH.test(path) ? headers['X-Session-ID'] : undefined
+  if ((chat && localSessions.has(chat)) || (openChat && localSessions.has(openChat))) return undefined
   const from = chat || (conversation ? undefined : openChat)
   const chatProject = chat ? sessionProject(chat) : conversation ? conversation.split(':')[0] : openChat ? sessionProject(openChat) : undefined
   if (chatProject && placeProjects.has(chatProject) && !conversation?.includes(':team:') && !sessions.has(from || '')) return undefined

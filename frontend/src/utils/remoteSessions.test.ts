@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
-import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setPlaceProjects, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup, setSavedConnections, setServerProjectList } from './remoteSessions'
+import { registerLocalSession, registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setPlaceProjects, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup, setSavedConnections, setServerProjectList } from './remoteSessions'
 
 // A server project opened in place (#3383) sends only its own requests to its server; everything that does not name
 // it, its chats or (while it is open) its folders stays on this Mac. A Mac copy can share the folder name.
@@ -117,4 +117,20 @@ it('sends nothing through a sign-in that was removed', () => {
   registerRemoteSession('crew-chat', 'old-sign-in')
   expect(remoteSessionConnection('crew-chat')).toBe('new-sign-in')
   setSavedConnections()
+})
+
+// #8767 Decision 4A: a Mac-held claude.ai Remote Control tab living inside an SSH machine project keeps its chat
+// queries and polling on this Mac while the project's files and git view still route to the SSH machine.
+it('keeps Mac-held RC sessions inside an SSH machine project on this Mac while files route to the SSH machine', () => {
+  setRemoteOpenProjectLookup(() => 'ssh-api-proj')
+  setRemoteSessionProjectLookup(session => session === 'aw-rc-ssh-1' ? 'ssh-api-proj' : undefined)
+  registerRemoteProject('ssh-api-proj', 'ssh-gpu', 'Crew/api-service', 'Files/api-service')
+  registerLocalSession('aw-rc-ssh-1', 'ssh-api-proj:side:rc-abc')
+  expect(remoteSessionConnection('aw-rc-ssh-1')).toBeUndefined()
+  expect(remoteRequestConnection({ url: '/api/sessions/aw-rc-ssh-1/events' })).toBeUndefined()
+  expect(remoteRequestConnection({ url: '/api/agent-profiles/work/query', headers: { 'X-Session-ID': 'aw-rc-ssh-1' }, data: { conversation_key: 'ssh-api-proj:side:rc-abc' } })).toBeUndefined()
+  expect(remoteRequestConnection({ url: '/api/session/cancel-turn', headers: { 'X-Session-ID': 'aw-rc-ssh-1' } })).toBeUndefined()
+  // Project files and side-chat list still route to the SSH machine.
+  expect(remoteRequestConnection({ url: `/api/documents/${encodeURIComponent('Crew/api-service/README.md')}` })).toBe('ssh-gpu')
+  expect(remoteRequestConnection({ url: '/api/agent-profiles/work/side-chats', params: { project_id: 'ssh-api-proj' } })).toBe('ssh-gpu')
 })

@@ -21,14 +21,17 @@ import (
 // from remote control chats' discovery (RCReconciledRows); onboarding decides the window and the placement.
 
 type claudeSessionView struct {
-	SessionID  string    `json:"session_id"`
-	Title      string    `json:"title"`
-	State      string    `json:"state"` // working, waiting, idle, offline
-	UpdatedAt  time.Time `json:"updated_at"`
-	ProjectID  string    `json:"project_id"` // a project ID, or "from_claude_code"
-	Folder     string    `json:"folder,omitempty"`
-	FolderHere bool      `json:"folder_here"` // the session's folder is on this Mac, so it can become a project
-	URL        string    `json:"url"`
+	SessionID    string    `json:"session_id"`
+	Title        string    `json:"title"`
+	State        string    `json:"state"` // working, waiting, idle, offline
+	UpdatedAt    time.Time `json:"updated_at"`
+	ProjectID    string    `json:"project_id"` // a project ID, or "from_claude_code"
+	ConnectionID string    `json:"connection_id,omitempty"`
+	MachineName  string    `json:"machine_name,omitempty"`
+	HostName     string    `json:"host_name,omitempty"`
+	Folder       string    `json:"folder,omitempty"`
+	FolderHere   bool      `json:"folder_here"` // the session's folder is on this Mac, so it can become a project
+	URL          string    `json:"url"`
 	// Tab is the AgentWorks chat the session is in, when it sits in a project (opened with project_id).
 	Tab string `json:"tab,omitempty"`
 }
@@ -69,6 +72,7 @@ func (api *StreamingAPI) claudeSessionsFor(userID string) claudeSessionsView {
 		r := byID[s.SessionID]
 		v := claudeSessionView{SessionID: r.SessionID, Title: sanitizeRCTitle(r.Title), State: claudeSessionState(r.WorkerStatus, r.ConnectionStatus),
 			UpdatedAt: r.UpdatedAt, ProjectID: firstNonEmptyTrimmed(r.ProjectID, claudeSessionsFromClaudeCode),
+			ConnectionID: r.ConnectionID, MachineName: r.MachineName, HostName: r.HostName,
 			URL: claudeCodeWebURL(r.SessionID)}
 		if _, tab, ok := strings.Cut(r.TabKey, codeChatSideMarker); ok && v.ProjectID != claudeSessionsFromClaudeCode {
 			v.Tab = tab
@@ -84,26 +88,45 @@ func (api *StreamingAPI) claudeSessionsFor(userID string) claudeSessionsView {
 	return out
 }
 
-// placeClaudeSessionManually saves the project the person picked for a session and materializes the
-// project chat tab immediately so the left menu shows it right away without waiting for the next poll.
-func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, sessionID, projectID string) (int, string) {
+// placeClaudeSessionManually saves the project the person picked for a session (on this Mac or a connected SSH
+// machine, #8767) and materializes the project chat tab immediately so the left menu shows it right away without
+// waiting for the next poll.
+func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, sessionID, projectID, connectionID string) (int, string) {
 	m := api.rcManager
 	if m == nil {
 		return http.StatusNotFound, "Your Claude Code sessions are not connected on this Mac."
 	}
-	projects := m.discoverLocalProjects(r.Context(), userID)
+	connectionID = strings.TrimSpace(connectionID)
+	if connectionID == "local" {
+		connectionID = ""
+	}
+	projects, _, _ := m.discoverAllProjects(r.Context(), userID, connectionID != "")
 	var target rcProjectTarget
 	owned := false
 	for _, p := range projects {
-		if p.projectID == projectID {
+		if p.projectID == projectID && p.connectionID == connectionID {
 			target = p
 			owned = true
 			break
 		}
 	}
+	if !owned && connectionID != "" {
+		conn, exists := resolveSSHConnectionByNameOrID(userID, connectionID)
+		if !exists {
+			log.Printf("[CLAUDE_SYNC] event=manual_place_refused user=%s session=%s machine=%s project=%s reason=project_not_found", userID, sessionID, connectionID, projectID)
+			return http.StatusNotFound, "That SSH machine is no longer connected."
+		}
+		// Check whether the SSH machine is unreachable right now.
+		if _, _, reachable := m.fetchSSHMachineSummary(r.Context(), userID, conn); !reachable {
+			log.Printf("[CLAUDE_SYNC] event=manual_place_refused user=%s session=%s machine=%s project=%s reason=machine_offline", userID, sessionID, conn.ID, projectID)
+			return http.StatusServiceUnavailable, fmt.Sprintf("%s is offline — reconnect it to place sessions there.", firstNonEmptyTrimmed(conn.Name, conn.ID))
+		}
+		log.Printf("[CLAUDE_SYNC] event=manual_place_refused user=%s session=%s machine=%s project=%s reason=project_not_found", userID, sessionID, conn.ID, projectID)
+		return http.StatusNotFound, "That project was not found on " + firstNonEmptyTrimmed(conn.Name, conn.ID) + "."
+	}
 	if !owned {
 		log.Printf("[CLAUDE_SYNC] event=manual_place_refused user=%s session=%s project=%s reason=not_own_project", userID, sessionID, projectID)
-		return http.StatusForbidden, "Pick one of your own projects on this Mac."
+		return http.StatusForbidden, "Pick one of your own projects on this Mac or a connected SSH machine."
 	}
 	m.mu.Lock()
 	m.loadPersistedLocked()
@@ -148,7 +171,9 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 					_, _ = store.setAgentIdentity(r.Context(), userID, crewProfileID, newConvKey, &title, nil, "rc discovery")
 				}
 				ensureRCTabClaudeModel(r.Context(), store, userID, newConvKey, accountID, &workProfile)
-				go api.refreshMacSharedPurposes(context.WithoutCancel(r.Context()), projectID)
+				if target.connectionID == "" {
+					go api.refreshMacSharedPurposes(context.WithoutCancel(r.Context()), projectID)
+				}
 			} else {
 				log.Printf("[CLAUDE_SYNC] event=manual_place_create_failed user=%s session=%s project=%s reason=create_failed", userID, sessionID, projectID)
 			}
@@ -178,6 +203,8 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 		live.matchedBy = rcMatchedByManual
 		live.isExternal = true
 		live.projectID = projectID
+		live.connectionID = target.connectionID
+		live.machineName = target.machineName
 		live.workspacePath = target.workspacePath
 		live.conversationKey = newConvKey
 		live.tab = tab
@@ -196,6 +223,8 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 		ClaudeSessionID: sessionID,
 		MatchedBy:       rcMatchedByManual,
 		ProjectID:       projectID,
+		ConnectionID:    target.connectionID,
+		MachineName:     target.machineName,
 		ConversationKey: newConvKey,
 		Tab:             tab,
 	}
@@ -204,6 +233,11 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 		for i := range rows {
 			if rows[i].SessionID == sessionID {
 				rows[i].ProjectID = projectID
+				rows[i].ConnectionID = target.connectionID
+				rows[i].MachineName = target.machineName
+				if target.machineName != "" {
+					rows[i].HostName = target.machineName
+				}
 				rows[i].TabKey = newConvKey
 				rows[i].MatchedBy = rcMatchedByManual
 			}
@@ -222,7 +256,10 @@ func (api *StreamingAPI) placeClaudeSessionManually(r *http.Request, userID, ses
 	livefeed.Default.PublishToUser(livefeed.AgentGroups, userID, projectID)
 	m.notifyLiveFeed(userID, false)
 	m.trigger()
-	log.Printf("[CLAUDE_SYNC] event=manual_place user=%s session=%s from=%s project=%s tab=%s aw_session=%s", userID, sessionID, firstNonEmptyTrimmed(from, "none"), projectID, tab, record.SessionID)
+	if target.connectionID != "" {
+		log.Printf("[CLAUDE_SYNC] event=place_machine session=%s machine=%s project=%s matched_by=manual", sessionID, target.connectionID, projectID)
+	}
+	log.Printf("[CLAUDE_SYNC] event=manual_place user=%s session=%s from=%s project=%s machine=%s tab=%s aw_session=%s", userID, sessionID, firstNonEmptyTrimmed(from, "none"), projectID, firstNonEmptyTrimmed(target.connectionID, "local"), tab, record.SessionID)
 	return http.StatusOK, ""
 }
 
@@ -230,22 +267,37 @@ func (api *StreamingAPI) handleClaudeSessions(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-store")
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || !featureflags.On(claudeAILinkFlag) || !IsLocalMode() || IsMultiUserMode() {
+		if r.URL.Query().Get("side_chats") == "1" {
+			writeAgentProfileJSON(w, 200, map[string]any{"chats": []AgentProfileSideChat{}})
+			return
+		}
 		writeAgentProfileJSON(w, 200, claudeSessionsView{Sessions: []claudeSessionView{}})
 		return
 	}
 	if r.Method == http.MethodGet {
+		if r.URL.Query().Get("side_chats") == "1" {
+			projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+			connectionID := strings.TrimSpace(r.URL.Query().Get("connection_id"))
+			chats := []AgentProfileSideChat{}
+			if api.rcManager != nil && projectID != "" {
+				chats = api.rcManager.sshProjectSideChats(claims.UserID, projectID, connectionID)
+			}
+			writeAgentProfileJSON(w, 200, map[string]any{"chats": chats})
+			return
+		}
 		writeAgentProfileJSON(w, 200, api.claudeSessionsFor(claims.UserID))
 		return
 	}
 	var in struct {
-		SessionID string `json:"session_id"`
-		ProjectID string `json:"project_id"`
+		SessionID    string `json:"session_id"`
+		ProjectID    string `json:"project_id"`
+		ConnectionID string `json:"connection_id,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ProjectID) == "" {
 		externalError(w, 400, "bad_request", "Choose a session and a project.")
 		return
 	}
-	if status, msg := api.placeClaudeSessionManually(r, claims.UserID, strings.TrimSpace(in.SessionID), strings.TrimSpace(in.ProjectID)); status != http.StatusOK {
+	if status, msg := api.placeClaudeSessionManually(r, claims.UserID, strings.TrimSpace(in.SessionID), strings.TrimSpace(in.ProjectID), strings.TrimSpace(in.ConnectionID)); status != http.StatusOK {
 		externalError(w, status, "refused", msg)
 		return
 	}
