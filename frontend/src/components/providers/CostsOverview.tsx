@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronRight, CircleAlert, Download, Loader2, RefreshCw } from 'lucide-react'
-import { agentApi } from '../../services/api'
+import api, { agentApi } from '../../services/api'
 import type { CostAggregate, CostOverview, CostOverviewItem } from '../../services/api-types'
 import { costAgentLabel } from '../workflow/costs/CostsModelSection'
 import type { WorkSession } from '../../products/work/workSessions'
-import CostExplorer from './CostExplorer'
+import CostExplorer, { type CostTeam } from './CostExplorer'
 import CostDailyChart from './CostDailyChart'
 import {
   billedPerUseUSD,
@@ -110,6 +110,7 @@ export default function CostsOverview() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [crews, setCrews] = useState<WorkSession[]>([])
+  const [teams, setTeams] = useState<CostTeam[]>([])
   const [reloadKey, setReloadKey] = useState(0)
   const [showUnpriced, setShowUnpriced] = useState(false)
 
@@ -143,6 +144,15 @@ export default function CostsOverview() {
       .catch(() => { if (!cancelled) setCrews([]) })
     return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .get<{ teams?: CostTeam[] }>('/api/company-teams', { skipSessionContext: true })
+      .then(r => { if (!cancelled) setTeams(r.data?.teams || []) })
+      .catch(() => { if (!cancelled) setTeams([]) })
+    return () => { cancelled = true }
+  }, [reloadKey])
 
   const crewByProject = useMemo(() => {
     const map = new Map<string, WorkSession>()
@@ -196,9 +206,9 @@ export default function CostsOverview() {
     <div data-testid={TID.COSTS_PAGE} className="mx-auto max-w-6xl">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-foreground">Costs & usage</h2>
+          <h2 className="text-2xl font-semibold tracking-tight text-foreground">Organization costs</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Tokens and recorded spend across work you can open{data?.includes_other ? ', plus unattributed activity' : ''}.
+            Organization spend and token usage across projects, teams, and people.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -385,7 +395,7 @@ export default function CostsOverview() {
 
           <CostDailyChart byDate={data.by_date} from={data.from} to={data.to} />
 
-          <CostExplorer data={data} days={days} itemLabel={itemLabel} />
+          <CostExplorer data={data} days={days} itemLabel={itemLabel} teams={teams} />
         </>
       )}
     </div>
