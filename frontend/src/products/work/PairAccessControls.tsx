@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Plus, Smartphone, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import type { AudienceMember } from './AudiencePeoplePicker'
 import {
@@ -69,6 +69,7 @@ export function PairAccessControls({
   canChange,
   busy,
   cardRead,
+  mirroredViewers,
   onSave,
 }: {
   options: CrewShareChatOption[]
@@ -80,6 +81,7 @@ export function PairAccessControls({
   canChange: boolean
   busy: boolean
   cardRead: boolean
+  mirroredViewers?: readonly string[]
   onSave: (payload: PairAccessPayload, addedNames?: string[]) => Promise<unknown>
 }) {
   const [draftChosen, setDraftChosen] = useState(false)
@@ -98,6 +100,18 @@ export function PairAccessControls({
     teammates.find(t => t.user_id === id)
     || chosenPeople.find(p => p.user_id === id)
     || { user_id: id, name: id }
+
+  const mirroredSet = new Set(mirroredViewers || [])
+  const renderMirroredBadge = (id: string) => mirroredSet.has(id) && (
+    <span
+      data-testid={`pair-mirrored-badge-${id}`}
+      title="Showing this chat on their claude.ai"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+    >
+      <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+      On claude.ai
+    </span>
+  )
 
   const chosenIds = draftChosen ? [] : chosenPeople.map(p => p.user_id)
   const chosenLevels = chosenAccessMap(chosenIds, pairAccess)
@@ -221,6 +235,12 @@ export function PairAccessControls({
             <span className="text-xs font-semibold text-foreground">Everyone</span>
             <AccessSegment label="Whole Team" value={normalized.default} disabled={locked} onChange={updateWholeTeamDefault} />
           </div>
+          {mirroredSet.size > 0 && (
+            <div data-testid="pair-mirrored-team-summary" className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+              <Smartphone className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <span>On claude.ai: {Array.from(mirroredSet).map(id => personById(id).name).join(', ')}</span>
+            </div>
+          )}
           {exceptionIds.length > 0 && (
             <>
               <p className="mt-2.5 text-xs text-muted-foreground">Different access</p>
@@ -233,6 +253,7 @@ export function PairAccessControls({
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <Avatar {...face} connection={connection} className="h-6 w-6 shrink-0 text-[10px]" />
                         <span className="min-w-0 break-words text-xs font-medium text-foreground">{face.name}</span>
+                        {renderMirroredBadge(id)}
                       </div>
                       <AccessSegment label={face.name} value={level} disabled={locked} onChange={next => updateWholeTeamPerson(id, next)} />
                     </div>
@@ -297,6 +318,7 @@ export function PairAccessControls({
                     <div className="flex min-w-0 flex-1 items-center gap-2 pr-7 sm:pr-0">
                       <Avatar {...face} connection={connection} className="h-6 w-6 shrink-0 text-[10px]" />
                       <span className="min-w-0 break-words text-xs font-medium text-foreground">{face.name}</span>
+                      {renderMirroredBadge(id)}
                     </div>
                     <div className="flex w-full items-center gap-1.5 sm:w-auto">
                       <AccessSegment label={face.name} value={level} disabled={locked} onChange={next => updateChosenPerson(id, next)} />

@@ -350,6 +350,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileConversation(w http.ResponseWri
 		return
 	}
 	deleteOwnCodeSessionPin(codeSessionPinCaller(r.Context()), sessionID)
+	stopClaudeMirrorsForChat(sessionID, "chat_deleted")
 	removeCrewOfflineSourceJournals(forgotten) // its Team-copy outbox goes with it (#7895)
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "deleted_paths": result.DeletedPaths})
 }

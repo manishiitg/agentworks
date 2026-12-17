@@ -45,6 +45,7 @@ var releaseAnsweredCodingTurn = func(sessionID string) bool {
 func (api *StreamingAPI) wireClaudeBackgroundTasks() {
 	claudecode.SetSDKAnswerListener(recordNativeTurnAnswer)
 	claudecode.SetClaudeAILinkInboundListener(api.handleClaudeAILinkInbound)
+	claudecode.SetClaudeAIMirrorInboundListener(api.handleClaudeAIMirrorInbound)
 	api.startClaudeAILinkStandbys()
 	acpcli.SetTurnAnswerListener(recordACPTurnAnswer)
 	claudecode.SetSDKHelperListener(func(update claudecode.SDKHelperUpdate) {

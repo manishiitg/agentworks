@@ -10,6 +10,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
 import { AgentCardPreview } from './AgentCardPreview'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
+import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
 import { PairAccessControls } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
@@ -197,6 +198,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const chosenIDs = new Set(chosen.map(person => person.user_id))
   // Who is reading this chat now (#4863): live faces come first, then chosen people, then the rest.
   const live = useChatPresence(paired && mine ? target : undefined, agent?.id, sessionId)
+  const mirroredViewers = useClaudeAIMirroredViewers(sessionId, target?.connection, Boolean(mine && open === 'pair'))
   const here = new Set(live.filter(person => person.user_id !== me?.user_id).map(person => person.user_id))
   const faces = [...teammates].sort((a, b) => Number(here.has(b.user_id)) - Number(here.has(a.user_id)) || Number(chosenIDs.has(b.user_id)) - Number(chosenIDs.has(a.user_id)))
   const [picking, setPicking] = useState(false)
@@ -514,7 +516,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     </div>
     {fixedLine ? <p className="text-xs text-muted-foreground">{fixedLine}</p>
       : !cardRead && !card ? <p className="py-2 text-xs text-muted-foreground">Loading pairing settings…</p>
-      : pairAccessEnabled ? <PairAccessControls options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} onSave={savePairAccess} />
+      : pairAccessEnabled ? <PairAccessControls options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} mirroredViewers={mirroredViewers} onSave={savePairAccess} />
       : <>
       <div role="radiogroup" aria-label="Pairing" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
         {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}

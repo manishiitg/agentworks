@@ -258,6 +258,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		refuse(err)
 		return
 	}
+	reconcileClaudeMirrorsForTeamAgent(r.Context(), targetProject, person, stored)
 	reg := t.withProjectRecord(t.Agents[stored])
 	rule := reg.Rule
 	pair := reg.audience()
@@ -279,7 +280,13 @@ func (api *StreamingAPI) setOwnAgentTeam(ctx context.Context, user, chatKey stri
 	project := crewResourceProjectID(chatKey)
 	if !IsLocalMode() {
 		in.Key = chatKey
-		return applyCrewTeamAgentRule(ctx, project, user, in)
+		if err := applyCrewTeamAgentRule(ctx, project, user, in); err != nil {
+			return err
+		}
+		if _, stored, err := crewTeamOwnAgent(ctx, project, user, chatKey); err == nil {
+			reconcileClaudeMirrorsForTeamAgent(ctx, project, user, stored)
+		}
+		return nil
 	}
 	b, err := crewroot.ReadSync(project)
 	if err != nil || b == nil || b.Side != "local" {
