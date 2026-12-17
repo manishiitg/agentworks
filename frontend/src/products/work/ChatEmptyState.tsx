@@ -12,7 +12,7 @@ import { useProjectSetupImport } from './FolderSetup'
 import { AGENT_START_OPTION_EVENT, FOLDER_CHAT_IMPORTED_EVENT, type AgentStartOption, type ImportedFolderChat } from './agentStartOption'
 import { useYourComputerSummary } from './YourComputerPanel'
 import { TID } from '../../testids'
-import { TeamOnboardingPlan } from './TeamOnboardingPlan'
+import { TeamWelcome } from './TeamWelcome'
 import { AgentPlaces } from './AgentPlaces'
 import { ContinueClaudeSessionSheet, useClaudeSessions } from './ContinueClaudeSession'
 
@@ -94,9 +94,9 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   const isSSHPlace = place?.kind === 'ssh' && Boolean(place.connection)
   const claudeSessions = useClaudeSessions(starting && (!place || isSSHPlace))
   const [claudeOpen, setClaudeOpen] = useState(false)
-  // Team onboarding's first day (#8644): a teammate's own empty chat shows the first task and who to ask, even before
-  // they have any other chat. Hidden for the Team's owner and while the feature is off (the server decides).
-  const firstDay = own && projectId && team.target ? <TeamOnboardingPlan compact target={team.target} projectId={projectId} onStart={tabId ? text => startInChat(tabId, text) : undefined} /> : null
+  // People added directly to a Team have no Join click. Use the same welcome in their own empty chat.
+  const firstDay = own && projectId && !place && team.target
+    ? <TeamWelcome team={team} projectId={projectId} name={projectName} workspacePath={tab?.metadata?.agentProfileWorkspace} /> : null
   if (macOff) return <div data-theme-surface="empty" data-testid="mac-chat-offline-empty" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-muted-foreground">
     {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
     <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>

@@ -246,6 +246,11 @@ async function startBensApp() {
     // The invite's Join makes the Team its own new project (the old "New folder" choice).
     await invite.getByRole('button', { name: 'Join', exact: true }).click({ timeout: 90_000 })
     await invite.waitFor({ state: 'detached', timeout: 90_000 })
+    const welcome = bensPage.getByRole('dialog', { name: /^Welcome to / })
+    await welcome.getByRole('heading', { name: 'Your team' }).waitFor({ timeout: 30_000 })
+    await welcome.getByRole('button', { name: /^(Continue setup|Open project)$/ }).waitFor()
+    await welcome.getByRole('button', { name: 'Close welcome' }).click()
+    await welcome.waitFor({ state: 'hidden' })
   } else {
     const joined = await bensApi('POST', `/api/desktop-connections/${bensServer}/crew-teams/${online.team}/join`, { new: true })
     localProjectId = joined?.project_id || ''
