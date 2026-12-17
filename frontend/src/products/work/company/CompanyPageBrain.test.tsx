@@ -36,6 +36,7 @@ vi.mock('../../knowledgebase/KnowledgebaseSurface', () => ({
 }))
 vi.mock('./CompanyTeamsSection', () => ({ CompanyTeamsSection: () => <div data-testid="mock-teams" /> }))
 vi.mock('./CompanySkillsPanel', () => ({ CompanySkillsPanel: () => <div data-testid="mock-skills" /> }))
+vi.mock('./OrganizationBotsPanel', () => ({ OrganizationBotsPanel: () => <div data-testid="mock-bots" /> }))
 vi.mock('./CompanyAppsPanel', () => ({ CompanyAppsPanel: () => <div data-testid="mock-apps" /> }))
 vi.mock('../../mcp-gateway/OrganizationVaultTab', () => ({
   OrganizationVaultTab: () => <div data-testid="mock-vault" />,
@@ -79,7 +80,7 @@ describe('Organization › Brain embedding (#8766)', () => {
       const navButtons = [...host.querySelectorAll('nav[aria-label="Organization"] button')].map(btn => btn.textContent?.trim())
       expect(navButtons[0]).toContain('Vault')
       expect(navButtons.at(-1)).toBe('Brain')
-      expect(navButtons).toContain('Skills')
+      expect(navButtons).toContain('Plugins')
       const surface = host.querySelector('[data-testid="mock-embedded-brain"]')
       expect(surface?.getAttribute('data-connection')).toBe('org-1')
       expect(mocks.capturedBrainProps.at(-1)).toEqual({ embedded: true, connection: 'org-1', hasSwitcher: false })
@@ -102,7 +103,7 @@ describe('Organization › Brain embedding (#8766)', () => {
       await act(async () => root.render(<CompanyPage />))
       const navButtons = [...host.querySelectorAll('nav[aria-label="Organization"] button')].map(btn => btn.textContent?.trim())
       expect(navButtons).not.toContain('Brain')
-      expect(navButtons).not.toContain('Skills')
+      expect(navButtons).not.toContain('Plugins')
       expect(host.querySelector('[data-testid="mock-embedded-brain"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())

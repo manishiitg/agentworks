@@ -31,21 +31,43 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 		return req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: id, Username: id}))
 	}
 
-	// Non-admin publishes text-only skill restricted to priya only.
+	// Seed a company team so we verify resolved team & user names on GET /api/company-skills.
+	if err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		return append(teams, companyTeam{ID: "cteam_eng", Name: "Engineering", Members: []string{"priya"}}), true, nil
+	}); err != nil {
+		t.Fatalf("seed company team: %v", err)
+	}
+
+	// Non-admin is refused when publishing, changing access, or deleting Organization Plugins.
 	body, _ := json.Marshal(map[string]any{
 		"access":        "users",
 		"allowed_users": []string{"priya"},
+		"allowed_teams": []string{"cteam_eng"},
 		"files": []map[string]any{
 			{"path": "SKILL.md", "content": "---\nname: standup-summary\ndescription: Summarize daily standup\n---\nKeep it brief.\n"},
 		},
 	})
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/company-skills", bytes.NewReader(body)), "priya"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("priya text publish status=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin publish, got status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Sam cannot see or fetch the restricted skill.
+	// Admin publishes plugin scoped to priya and Engineering team.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/company-skills", bytes.NewReader(body)), "admin"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin publish status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// GET /api/company-skills resolves actual Team and People display names (not raw IDs or generic counts).
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills", nil), "admin"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Priya Nair"`) || !strings.Contains(rec.Body.String(), `"Engineering"`) {
+		t.Fatalf("expected resolved allowed_user_names and allowed_team_names, status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Sam cannot see or fetch the restricted plugin.
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills", nil), "sam"))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "standup-summary") {
@@ -54,15 +76,27 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills/standup-summary", nil), "sam"))
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for sam GET restricted skill, got %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 403 for sam GET restricted plugin, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Priya updates access to include sam by email via PUT /api/company-skills/{slug}/access (resolved to user ID).
+	// Non-admin refused on PUT access and DELETE.
 	aclBody, _ := json.Marshal(map[string]any{"access": "users", "allowed_users": []string{"sam@example.com"}})
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPut, "/api/company-skills/standup-summary/access", bytes.NewReader(aclBody)), "priya"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin update access, got status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodDelete, "/api/company-skills/standup-summary", nil), "priya"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin delete, got status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Admin updates access to include sam by email via PUT /api/company-skills/{slug}/access (resolved to user ID).
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPut, "/api/company-skills/standup-summary/access", bytes.NewReader(aclBody)), "admin"))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sam"`) {
-		t.Fatalf("priya update access by email status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("admin update access by email status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills/standup-summary", nil), "sam"))
@@ -70,7 +104,7 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 		t.Fatalf("expected 200 for sam after ACL grant, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Non-admin refused when publishing a script skill.
+	// Non-admin refused when publishing a script plugin via HTTP or external tool.
 	scriptBody, _ := json.Marshal(map[string]any{
 		"slug": "deploy-helper",
 		"files": []map[string]any{

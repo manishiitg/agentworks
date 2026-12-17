@@ -136,7 +136,9 @@ type SkillSummary struct {
 	UpdatedByName     string   `json:"updated_by_name,omitempty"`
 	Access            string   `json:"access"`
 	AllowedUsers      []string `json:"allowed_users,omitempty"`
+	AllowedUserNames  []string `json:"allowed_user_names,omitempty"`
 	AllowedTeams      []string `json:"allowed_teams,omitempty"`
+	AllowedTeamNames  []string `json:"allowed_team_names,omitempty"`
 	VisibilitySummary string   `json:"visibility_summary,omitempty"`
 }
 
@@ -302,10 +304,20 @@ func cloneSkillSummary(s SkillSummary) SkillSummary {
 		copy(u, s.AllowedUsers)
 		s.AllowedUsers = u
 	}
+	if len(s.AllowedUserNames) > 0 {
+		u := make([]string, len(s.AllowedUserNames))
+		copy(u, s.AllowedUserNames)
+		s.AllowedUserNames = u
+	}
 	if len(s.AllowedTeams) > 0 {
 		t := make([]string, len(s.AllowedTeams))
 		copy(t, s.AllowedTeams)
 		s.AllowedTeams = t
+	}
+	if len(s.AllowedTeamNames) > 0 {
+		t := make([]string, len(s.AllowedTeamNames))
+		copy(t, s.AllowedTeamNames)
+		s.AllowedTeamNames = t
 	}
 	return s
 }

@@ -600,7 +600,7 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 			companyAppSignIn
 		}
 		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.Name) == "" {
-			return "", errors.New("name the catalog app, for example {\"name\":\"Linear\"}")
+			return "", errors.New(`name the MCP to add or update, for example {"name":"Notion","access":"organization"} or {"name":"Sentry","url":"https://mcp.sentry.dev/mcp","linked_key":"SENTRY_AUTH_TOKEN"}`)
 		}
 		if in.Remove {
 			removed, err := removeCompanyApp(userID, in.Name, "chat")
@@ -608,9 +608,9 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 				return "", err
 			}
 			if !removed {
-				return in.Name + " was not one of the company's apps.", nil
+				return in.Name + " was not in Organization MCPs.", nil
 			}
-			return "Removed " + in.Name + " from the company's apps. Accounts people already connected keep working.", nil
+			return "Removed " + in.Name + " from Organization MCPs. Accounts people already connected keep working.", nil
 		}
 		name, err := api.addCompanyApp(ctx, userID, in.Name, "chat", in.companyAppSignIn)
 		if err != nil {
@@ -619,7 +619,10 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		if in.SignsIn == companySignsInCompany {
 			return "Saved " + name + " as one company account (" + in.VaultKind + " " + in.VaultItem + "). People the Vault item is shared with use it in a project with Use here; others can ask for access.", nil
 		}
-		return "Added " + name + " to the company's apps. It now shows in every project's Connections list with a Connect button; if it needs a company OAuth app, set it up with configure_sign_in_app (company_apps shows app_key).", nil
+		if strings.TrimSpace(in.URL) != "" || strings.TrimSpace(in.Command) != "" {
+			return "Saved custom Organization MCP " + name + ". It now appears in Organization › Vault › MCPs for the selected audience.", nil
+		}
+		return "Saved " + name + " in Organization › Vault › MCPs. Teammates in its audience can now connect it in their projects.", nil
 	}
 	if operation == "configure_sign_in_app" {
 		var in struct {

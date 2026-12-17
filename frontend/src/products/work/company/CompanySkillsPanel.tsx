@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, Copy, FileCode2, FileText, Lock, MessageSquare, Search, Trash2 } from 'lucide-react'
+import { CheckCircle2, Copy, FileCode2, FileText, Lock, MessageSquare, Search, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
-import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer'
 import {
   companySkillsApi,
@@ -20,18 +19,22 @@ const SCRIPT_EXTENSIONS = new Set([
   '.rb', '.pl', '.php', '.ps1', '.bat', '.cmd', '.lua', '.go',
 ])
 
-const AGENT_PROMPTS = [
+const PLUGIN_AGENT_PROMPTS = [
   {
-    label: 'Publish a skill',
-    prompt: 'Publish my release-notes skill from this project to Organization Skills',
+    label: 'Publish a plugin',
+    prompt: 'Publish my release-notes plugin from this project to Organization Plugins for Everyone',
   },
   {
-    label: 'Assign specific users',
-    prompt: 'Restrict release-notes in Organization Skills to teammate@example.com',
+    label: 'Scope to a Team or person',
+    prompt: 'Restrict release-notes in Organization Plugins to the Engineering team and teammate@example.com',
   },
   {
     label: 'Push a new version',
-    prompt: 'Update release-notes in Organization Skills from this project',
+    prompt: 'Update release-notes in Organization Plugins from this project',
+  },
+  {
+    label: 'Remove a plugin',
+    prompt: 'Remove release-notes from Organization Plugins',
   },
 ]
 
@@ -66,13 +69,28 @@ function formatUpdatedAt(iso: string): string {
   return new Date(ts).toLocaleDateString()
 }
 
+function audienceNamesFor(skill: CompanySkillSummary): string {
+  if (skill.access !== 'users') return 'Everyone'
+  const teams = skill.allowed_team_names?.length
+    ? skill.allowed_team_names
+    : (skill.allowed_teams ?? [])
+  const users = skill.allowed_user_names?.length
+    ? skill.allowed_user_names
+    : (skill.allowed_users ?? [])
+  const combined = [...teams, ...users].map(s => s.trim()).filter(Boolean)
+  if (combined.length === 0) return 'Admins only'
+  if (combined.length <= 3) return combined.join(', ')
+  return `${combined.slice(0, 3).join(', ')} +${combined.length - 3}`
+}
+
 /**
- * Company › Skills (#6534, #6596, #6626): standalone company skill directory, separate from Brain.
- * Skills are authored, versioned, and access-controlled from any chat agent (`company_skills`);
- * this tab lets people browse accessible skills, inspect files, see publisher/access, and copy install sources.
+ * Organization › Plugins (#6534, #8818, owner 17 Dec):
+ * Clean view-only directory of organization plugins. Shows real Team & People names (never "1 team" or
+ * "Restricted"), omits the noisy "Instructions" badge, and leaves adding, updating, scoping, and removing
+ * strictly to administrators through chat agents (`company_skills`).
  */
 export function CompanySkillsPanel() {
-  const currentUserId = useAuthStore(state => state.user?.id || '')
+  const authIsAdmin = useAuthStore(state => state.user?.is_admin === true)
   const [data, setData] = useState<CompanySkillsListResponse | null>(null)
   const [loadError, setLoadError] = useState('')
   const [query, setQuery] = useState('')
@@ -83,8 +101,6 @@ export function CompanySkillsPanel() {
   const [packages, setPackages] = useState<Record<string, CompanySkillPackage>>({})
   const [loadingSlug, setLoadingSlug] = useState<string | null>(null)
   const [selectedFileBySlug, setSelectedFileBySlug] = useState<Record<string, string>>({})
-  const [removing, setRemoving] = useState<string | null>(null)
-  const [removingBusy, setRemovingBusy] = useState(false)
 
   const load = useCallback(async () => {
     setLoadError('')
@@ -92,7 +108,7 @@ export function CompanySkillsPanel() {
       const resp = await companySkillsApi.list()
       setData(resp)
     } catch (cause) {
-      setLoadError(errorText(cause, 'Could not load organization skills.'))
+      setLoadError(errorText(cause, 'Could not load organization plugins.'))
     }
   }, [])
 
@@ -100,7 +116,7 @@ export function CompanySkillsPanel() {
     void load()
   }, [load])
 
-  const canPublishScripts = data?.can_publish_scripts === true
+  const isAdmin = data ? (data.is_admin === true || data.can_publish_scripts === true) : authIsAdmin
 
   const inspectSkill = async (slug: string) => {
     if (openSlug === slug) {
@@ -130,250 +146,220 @@ export function CompanySkillsPanel() {
     setNotice(confirmation)
   }
 
-  const confirmRemove = async () => {
-    if (!removing) return
-    setRemovingBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      await companySkillsApi.remove(removing)
-      if (openSlug === removing) setOpenSlug(null)
-      setPackages(prev => {
-        const next = { ...prev }
-        delete next[removing]
-        return next
-      })
-      const removedSlug = removing
-      setRemoving(null)
-      await load()
-      setNotice(`Removed ${removedSlug} from Organization Skills. Projects that already installed a copy keep working.`)
-    } catch (cause) {
-      setError(errorText(cause, `Could not remove ${removing}.`))
-      setRemoving(null)
-    } finally {
-      setRemovingBusy(false)
-    }
-  }
-
   const teamFilter = useCompanyPageStore(state => state.teamFilter)
   const setTeamFilter = useCompanyPageStore(state => state.setTeamFilter)
   const q = query.trim().toLowerCase()
   const skills = data?.skills ?? []
   const filtered = skills.filter(s => {
     if (teamFilter && s.access !== 'company' && !(s.allowed_teams || []).includes(teamFilter.id)) return false
-    return !q || `${s.name} ${s.slug} ${s.description} ${s.published_by_name || ''} ${s.updated_by_name || ''}`.toLowerCase().includes(q)
+    if (!q) return true
+    const haystack = [
+      s.name,
+      s.slug,
+      s.description,
+      s.published_by_name || '',
+      s.updated_by_name || '',
+      ...(s.allowed_team_names || []),
+      ...(s.allowed_user_names || []),
+    ]
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(q)
   })
-  const effectiveUserId = data?.current_user_id || currentUserId
 
   return (
-    <section aria-label="Organization skills" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
-      {teamFilter && (
-        <div className="mb-3 flex items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
-            Filtered: {teamFilter.name}
-            <button type="button" aria-label="Clear team filter" onClick={() => setTeamFilter(null)} className="hover:opacity-75">×</button>
-          </span>
-          <span className="text-muted-foreground">Showing Organization-wide and {teamFilter.name} skills &amp; plugins.</span>
-        </div>
-      )}
-      {notice && (
-        <p
-          role="status"
-          className="mb-4 flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
-        >
-          <CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{notice}</span>
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="flex-1 text-base font-semibold">Skills</h2>
-        <Button size="sm" variant={showGuide ? 'outline' : 'default'} onClick={() => setShowGuide(!showGuide)}>
-          <MessageSquare aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
-          {showGuide ? 'Hide instructions' : 'How to publish via chat'}
-        </Button>
-      </div>
-      <p className="mb-4 mt-1 text-sm text-muted-foreground">
-        Shared skill folders you can install into any project from <strong>Project → Plugins → More install options → Organization</strong> — installed copies auto-update when new versions are published.
-      </p>
-
-      {loadError && (
-        <p role="alert" className="mb-4 text-xs text-destructive">
-          {loadError}{' '}
-          <button type="button" className="underline" onClick={() => void load()}>
-            Retry
-          </button>
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="mb-4 text-xs text-destructive">
-          {error}
-        </p>
-      )}
-
-      {(showGuide || (data && skills.length === 0)) && (
-        <div
-          data-testid="company-skills-agent-guide"
-          className="mb-5 rounded-lg border border-border bg-card p-4"
-        >
-          <p className="text-sm font-medium">Publish, update, and assign skills from any chat</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Organization Skills are managed directly by your agents using the <code className="rounded bg-muted px-1 py-0.5 text-[11px]">company_skills</code> tool. Ask any chat agent in a project where your skill lives:
-          </p>
-          <div className="mt-3 space-y-2">
-            {AGENT_PROMPTS.map(item => (
-              <div
-                key={item.label}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-medium text-muted-foreground">{item.label}</p>
-                  <p className="mt-0.5 font-mono text-xs text-foreground">“{item.prompt}”</p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => copyText(item.prompt, `Copied prompt for "${item.label}". Paste it into any project chat.`)}
-                >
-                  <Copy aria-hidden="true" className="mr-1.5 h-3 w-3" />
-                  Copy
-                </Button>
-              </div>
-            ))}
+    <section aria-label="Organization plugins" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+      <div className="mx-auto max-w-5xl space-y-4">
+        {teamFilter && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
+              Filtered: {teamFilter.name}
+              <button type="button" aria-label="Clear team filter" onClick={() => setTeamFilter(null)} className="hover:opacity-75">
+                ×
+              </button>
+            </span>
+            <span className="text-muted-foreground">Showing organization-wide and {teamFilter.name} plugins.</span>
           </div>
-          <p className="mt-3 text-[11px] text-muted-foreground">
-            Text-only skills can be published by any signed-in teammate (updates and access changes require the original publisher or an admin). Skills containing scripts require an admin.
-          </p>
-        </div>
-      )}
+        )}
 
-      {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+        {notice && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+          >
+            <span className="flex items-center gap-2">
+              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              {notice}
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss status"
+              className="p-0.5 opacity-70 hover:opacity-100"
+              onClick={() => setNotice('')}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
-      {data && skills.length === 0 && (
-        <p className="text-xs text-muted-foreground">No organization skills have been published yet.</p>
-      )}
-
-      {data && skills.length > 0 && (
-        <>
-          <label className="relative mb-3 block">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-            <Input
-              aria-label="Search organization skills"
-              className="pl-8"
-              placeholder="Search organization skills or publishers"
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-            />
-          </label>
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Organization skills · {filtered.length}
-          </p>
-          {filtered.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No organization skills match “{query}”.</p>
-          ) : (
-            filtered.map(skill => {
-              const ownerId = skill.published_by || skill.updated_by
-              const canDelete = canPublishScripts || (!skill.has_scripts && ownerId === effectiveUserId)
-              return (
-                <CompanySkillRow
-                  key={skill.slug}
-                  skill={skill}
-                  open={openSlug === skill.slug}
-                  loading={loadingSlug === skill.slug}
-                  pkg={packages[skill.slug]}
-                  selectedFile={selectedFileBySlug[skill.slug] || 'SKILL.md'}
-                  canDelete={canDelete}
-                  onInspect={() => void inspectSkill(skill.slug)}
-                  onSelectFile={path => setSelectedFileBySlug(prev => ({ ...prev, [skill.slug]: path }))}
-                  onCopyInstall={() =>
-                    copyText(
-                      `Install the company skill company:${skill.slug} into this project`,
-                      `Copied install prompt for ${skill.slug} — paste it into any project chat to install.`,
-                    )
-                  }
-                  onRemove={() => setRemoving(skill.slug)}
-                />
-              )
-            })
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="flex-1 text-base font-semibold">Plugins</h2>
+          {isAdmin && (
+            <Button size="sm" variant={showGuide ? 'outline' : 'default'} onClick={() => setShowGuide(!showGuide)}>
+              <MessageSquare aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+              {showGuide ? 'Hide chat guide' : 'Manage via chat'}
+            </Button>
           )}
-        </>
-      )}
+        </div>
 
-      <ConfirmationDialog
-        isOpen={removing !== null}
-        onClose={() => setRemoving(null)}
-        onConfirm={() => void confirmRemove()}
-        isLoading={removingBusy}
-        loadingText="Removing…"
-        title={`Remove ${removing ?? ''} from Organization Skills?`}
-        confirmText="Remove"
-        message="It stops showing in Organization Skills. Projects that already installed a copy keep working, with auto-updates paused."
-      />
+        <p className="text-sm text-muted-foreground">
+          Organization plugins available to your projects. Installed copies update automatically when new versions are published.
+          {isAdmin ? ' Administrators publish, scope, or remove plugins via chat.' : ''}
+        </p>
+
+        {loadError && (
+          <p role="alert" className="text-xs text-destructive">
+            {loadError}{' '}
+            <button type="button" className="underline" onClick={() => void load()}>
+              Retry
+            </button>
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+
+        {isAdmin && (showGuide || (data && skills.length === 0)) && (
+          <div data-testid="company-skills-agent-guide" className="rounded-lg border border-border bg-card p-4">
+            <p className="text-sm font-medium">Manage Organization Plugins via chat (admins only)</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Ask any chat agent to publish, update, scope to Teams or people, or remove plugins using{' '}
+              <code className="rounded bg-muted px-1 py-0.5 text-[11px]">company_skills</code>.
+            </p>
+            <div className="mt-3 space-y-2">
+              {PLUGIN_AGENT_PROMPTS.map(item => (
+                <div
+                  key={item.label}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-muted-foreground">{item.label}</p>
+                    <p className="mt-0.5 font-mono text-xs text-foreground">“{item.prompt}”</p>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => copyText(item.prompt, `Copied prompt for “${item.label}”. Paste it into any project chat.`)}
+                  >
+                    <Copy aria-hidden="true" className="mr-1 h-3 w-3" />
+                    Copy
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!data && !loadError && <p role="status" className="text-xs text-muted-foreground">Loading organization plugins…</p>}
+
+        {data && skills.length === 0 && (
+          <p className="text-xs text-muted-foreground">No organization plugins have been published yet.</p>
+        )}
+
+        {data && skills.length > 0 && (
+          <>
+            <label className="relative block sm:max-w-xs">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                aria-label="Search organization plugins"
+                className="pl-8"
+                placeholder="Search plugins, teams, or people…"
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+              />
+            </label>
+
+            <div className="divide-y divide-border rounded-lg border border-border bg-card">
+              {filtered.length === 0 ? (
+                <p className="p-6 text-center text-xs text-muted-foreground">No organization plugins match “{query}”.</p>
+              ) : (
+                filtered.map(skill => (
+                  <CompanyPluginRow
+                    key={skill.slug}
+                    skill={skill}
+                    open={openSlug === skill.slug}
+                    loading={loadingSlug === skill.slug}
+                    pkg={packages[skill.slug]}
+                    selectedFile={selectedFileBySlug[skill.slug] || 'SKILL.md'}
+                    onInspect={() => void inspectSkill(skill.slug)}
+                    onSelectFile={path => setSelectedFileBySlug(prev => ({ ...prev, [skill.slug]: path }))}
+                    onCopyInstall={() =>
+                      copyText(
+                        `Install the organization plugin company:${skill.slug} into this project`,
+                        `Copied install prompt for ${skill.slug} — paste it into any project chat to install.`,
+                      )
+                    }
+                  />
+                ))
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </section>
   )
 }
 
-function CompanySkillRow({
+function CompanyPluginRow({
   skill,
   open,
   loading,
   pkg,
   selectedFile,
-  canDelete,
   onInspect,
   onSelectFile,
   onCopyInstall,
-  onRemove,
 }: {
   skill: CompanySkillSummary
   open: boolean
   loading: boolean
   pkg?: CompanySkillPackage
   selectedFile: string
-  canDelete: boolean
   onInspect: () => void
   onSelectFile: (path: string) => void
   onCopyInstall: () => void
-  onRemove: () => void
 }) {
   const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview')
   const activeFile = pkg?.files.find(f => f.path === selectedFile) ?? pkg?.files[0]
   const activeIsMarkdown = Boolean(activeFile?.path && isMarkdownPath(activeFile.path))
   const publisherLabel = skill.published_by_name || skill.updated_by_name || skill.published_by || skill.updated_by
   const isRestricted = skill.access === 'users'
-  const allowedCount = skill.allowed_users?.length || 0
-  const allowedTeamCount = skill.allowed_teams?.length || 0
-  const scopeLabel = [
-    allowedTeamCount > 0 ? `${allowedTeamCount} ${allowedTeamCount === 1 ? 'team' : 'teams'}` : '',
-    allowedCount > 0 ? `${allowedCount} ${allowedCount === 1 ? 'person' : 'people'}` : '',
-  ].filter(Boolean).join(', ') || 'Restricted'
+  const audienceLabel = audienceNamesFor(skill)
+
   return (
-    <div
-      data-testid={`company-skill-${skill.slug}`}
-      className={`mb-2.5 rounded-lg border bg-card ${open ? 'border-primary' : 'border-border'}`}
-    >
-      <div className="flex flex-wrap items-center gap-3 p-3.5">
+    <div data-testid={`company-skill-${skill.slug}`}>
+      <div className="flex flex-wrap items-center gap-3 px-3.5 py-3">
         <span
           aria-hidden="true"
           className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
         >
           {skill.has_scripts ? <FileCode2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
         </span>
+
         <div className="min-w-[180px] flex-1">
-          <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-            <span className="break-words">{skill.name}</span>
-            {skill.has_scripts ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="break-words text-sm font-semibold text-foreground">{skill.name}</span>
+            {skill.has_scripts && (
               <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                 Includes scripts
-              </span>
-            ) : (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                Instructions
               </span>
             )}
             {isRestricted ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                 <Lock aria-hidden="true" className="h-2.5 w-2.5" />
-                {scopeLabel}
+                {audienceLabel}
               </span>
             ) : (
               <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
@@ -383,7 +369,7 @@ function CompanySkillRow({
             <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
               {formatCompanySkillVersion(skill)}
             </span>
-          </p>
+          </div>
           {skill.description && <p className="mt-0.5 break-words text-xs text-muted-foreground">{skill.description}</p>}
           <p className="mt-1 text-[11px] text-muted-foreground">
             <code className="rounded bg-muted px-1 py-0.5 text-[10px]">company:{skill.slug}</code> · {skill.file_count}{' '}
@@ -392,12 +378,13 @@ function CompanySkillRow({
             {skill.updated_at ? ` · Updated ${formatUpdatedAt(skill.updated_at)}` : ''}
           </p>
         </div>
+
         <div className="flex items-center gap-1.5">
-          <Button size="sm" variant="outline" onClick={onInspect}>
+          <Button size="xs" variant="outline" onClick={onInspect}>
             {open ? 'Hide' : 'Inspect'}
           </Button>
-          <Button size="sm" onClick={onCopyInstall}>
-            <Copy aria-hidden="true" className="mr-1.5 h-3 w-3" />
+          <Button size="xs" variant="outline" onClick={onCopyInstall}>
+            <Copy aria-hidden="true" className="mr-1 h-3 w-3" />
             Copy install
           </Button>
         </div>
@@ -406,11 +393,11 @@ function CompanySkillRow({
       {open && (
         <div className="border-t border-border bg-muted/20 p-3.5">
           {loading && !pkg ? (
-            <p role="status" className="text-xs text-muted-foreground">Loading skill files…</p>
+            <p role="status" className="text-xs text-muted-foreground">Loading plugin files…</p>
           ) : pkg ? (
             <div className="space-y-3">
               {pkg.files.length > 1 && (
-                <div role="tablist" aria-label="Skill files" className="flex flex-wrap items-center gap-1.5">
+                <div role="tablist" aria-label="Plugin files" className="flex flex-wrap items-center gap-1.5">
                   {pkg.files.map(file => {
                     const active = file.path === activeFile?.path
                     return (
@@ -495,22 +482,6 @@ function CompanySkillRow({
                   <div className="p-3.5 text-xs text-muted-foreground">
                     Binary file ({activeFile?.content_base64 ? Math.floor((activeFile.content_base64.length * 3) / 4) : 0} bytes)
                   </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <span className="text-[11px] text-muted-foreground">
-                  Ask any chat agent to push a new version or change who has access.
-                </span>
-                {canDelete ? (
-                  <Button size="sm" variant="outline" className="text-destructive hover:bg-destructive/10" onClick={onRemove}>
-                    <Trash2 aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
-                    Remove skill
-                  </Button>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">
-                    {skill.has_scripts ? 'Admin required to remove script skills' : 'Only the author or an admin can remove'}
-                  </span>
                 )}
               </div>
             </div>

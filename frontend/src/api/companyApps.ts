@@ -19,6 +19,12 @@ export type AdminCompanyApp = {
   allowed_users?: CompanyAppAudienceTarget[]
   audience_label?: string
   linked_key?: string
+  custom?: boolean
+  url?: string
+  protocol?: string
+  command?: string
+  args?: string[]
+  description?: string
 }
 /** Built-in apps every project gets without a pick; requests are people's open asks for access (Brain, company accounts). */
 export type AdminBuiltinApp = { name: string; kind: 'sign_in' | 'brain'; ready: boolean }
