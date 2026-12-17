@@ -17,6 +17,7 @@ func TestAgentAttachmentLoggingQuietRefreshesAndPreservesTransitions(t *testing.
 	env.api.agentProfiles = env.svc.registry
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AUTH_SECRET", "attachment-log-test-secret")
+	t.Setenv("PUBLIC_URL", "http://example.test")
 	t.Setenv("API_SLOW_REQUEST_MS", "25")
 	t.Setenv("API_REQUEST_LOG", "true")
 
