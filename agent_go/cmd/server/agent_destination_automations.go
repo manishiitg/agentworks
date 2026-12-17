@@ -51,6 +51,9 @@ func (api *StreamingAPI) destinationChatJobs(ctx context.Context, user, project,
 			continue
 		}
 		if cfg := job.Schedule.Condition; cfg != nil && (cfg.Once || cfg.Native()) {
+			if watcherKnownCompleted(job) {
+				continue
+			}
 			ledger, err := api.projectActions.conditionService().engine.Read(ctx, conditionKey(job))
 			if err != nil {
 				return nil, err

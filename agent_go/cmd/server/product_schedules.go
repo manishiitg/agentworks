@@ -34,6 +34,9 @@ const productScheduleStateFile = "product-schedules.json"
 // productScheduleUserState is one user's bookkeeping for one schedule.
 type productScheduleUserState struct {
 	Watcher *conditionCallerDefinition `json:"watcher,omitempty"`
+	// WatcherCompletedAt says a one-time or native watcher's ledger is complete, which is final. Lists of active
+	// watchers skip it here instead of opening every finished ledger to find that out.
+	WatcherCompletedAt string `json:"watcher_completed_at,omitempty"`
 	// Enabled overrides the product's default when set.
 	Enabled *bool `json:"enabled,omitempty"`
 	// CadenceHours overrides a cadence schedule's interval for this person (for example Organize Brain every 72h
@@ -1176,15 +1179,22 @@ func firstError(errs ...error) error {
 }
 
 func (s *ProjectActionDispatcher) updateStateByKey(ctx context.Context, userID, key string, fn func(*productScheduleUserState)) error {
+	return s.updateStatesByKey(ctx, userID, []string{key}, func(_ string, st *productScheduleUserState) { fn(st) })
+}
+
+// updateStatesByKey changes several of one user's schedules in a single read and write of their state file.
+func (s *ProjectActionDispatcher) updateStatesByKey(ctx context.Context, userID string, keys []string, fn func(string, *productScheduleUserState)) error {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	all, err := s.loadState(ctx, userID)
 	if err != nil {
 		return err
 	}
-	st := all[key]
-	fn(&st)
-	all[key] = st
+	for _, key := range keys {
+		st := all[key]
+		fn(key, &st)
+		all[key] = st
+	}
 	data, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -175,6 +176,49 @@ func conditionCallerJobs(owner string, states map[string]productScheduleUserStat
 	return jobs
 }
 
+// watcherKnownCompleted reports a finished one-time or native watcher from the person's loaded state. A completed
+// ledger never reopens, so lists of active watchers need not read it.
+func watcherKnownCompleted(job productScheduleJob) bool {
+	cfg := job.Schedule.Condition
+	return job.State.WatcherCompletedAt != "" && cfg != nil && (cfg.Once || cfg.Native())
+}
+
+type completedWatcher struct {
+	Job productScheduleJob
+	At  time.Time
+}
+
+// markWatchersCompleted saves that these watchers' ledgers are complete: one state write per person. Failing only
+// means the next list reads those ledgers again. It writes as the watcher's own person: a teammate's list may be what
+// found them.
+func (c *conditionService) markWatchersCompleted(done []completedWatcher) {
+	byUser := map[string]map[string]string{}
+	for _, item := range done {
+		if item.Job.UserID == "" || item.Job.State.WatcherCompletedAt != "" {
+			continue
+		}
+		if byUser[item.Job.UserID] == nil {
+			byUser[item.Job.UserID] = map[string]string{}
+		}
+		byUser[item.Job.UserID][scheduleStateKey(item.Job)] = item.At.UTC().Format(time.RFC3339)
+	}
+	for user, marks := range byUser {
+		keys := make([]string, 0, len(marks))
+		for key := range marks {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		err := c.s.updateStatesByKey(internalBotRequestContext(context.Background(), user), user, keys, func(key string, st *productScheduleUserState) {
+			st.WatcherCompletedAt = marks[key]
+		})
+		if err != nil {
+			scheduleLogf("[CONDITION] event=watchers_marked_complete owner=%s count=%d outcome=failed: %v", user, len(keys), err)
+			continue
+		}
+		scheduleLogf("[CONDITION] event=watchers_marked_complete owner=%s count=%d", user, len(keys))
+	}
+}
+
 // The Crew menu needs only this product's saved watcher state. Avoid
 // enumerating other products, people and private chat choices on a status read.
 // source() already resolved the caller's normal product admission.
@@ -213,6 +257,9 @@ func (c *conditionService) callersForProduct(ctx context.Context, source product
 			cfg := job.Schedule.Condition
 			// Agent and feed Watchers are the person's own; only callers of shared entry points are listed.
 			if cfg == nil || cfg.Target.Kind == "agent" || cfg.Target.Kind == "feed" || !workspacePathsMatchForUser(job.UserID, cfg.Target.Name, source.WatcherSource.Path) {
+				continue
+			}
+			if !includeCompleted && watcherKnownCompleted(job) {
 				continue
 			}
 			entry := apicontract.ConditionTarget{
