@@ -45,14 +45,17 @@ After updating, AgentWorks resolves the executable from the normal process
 an absolute executable path and is updated in place. Muse remains probe-only
 because its launcher already performs its own background updates.
 
-After a successful update AgentWorks keeps one release per CLI. Cursor Agent's
-updater (and Claude Code's native installer) download each release beside the
-previous ones under `~/.local/share/<cli>/versions/` and never delete them
-(Cursor is ~0.5 GB per release). The updater removes every release there except
-the one the verified executable resolves to, and skips any release a running
-process still uses; that one goes on a later check. Only those two exact
-stores are pruned: npm-global installs update in place, and other "versions"
-directories (e.g. nvm's) are never touched.
+After a successful update AgentWorks keeps the active release and one prior
+release per CLI. Cursor Agent's updater (and Claude Code's native installer)
+download each release beside the previous ones under
+`~/.local/share/<cli>/versions/` and never delete them (Cursor is ~0.5 GB per
+release). The updater preserves every symlink hop in the active executable's
+chain, keeps the newest previous release (and its bundle) so in-flight chats
+launched via the symlink survive upgrades, skips any release a running process
+still uses, and only deletes version-named entries so sidecar directories are
+never touched. Only those two exact stores are pruned: npm-global installs
+update in place, and other "versions" directories (e.g. nvm's) are never
+touched.
 
 An uninstalled CLI is recorded as `not_installed`; AgentWorks does not install
 it. A successful check is due again after 24 hours. A failure is retried after
