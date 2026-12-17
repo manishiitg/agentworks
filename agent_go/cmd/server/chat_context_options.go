@@ -40,9 +40,15 @@ type chatContextTab struct {
 // chatContextTabForSession finds the caller's own tab for a chat session. Another owner's tab is not in the
 // caller's registry, so it is never found.
 func chatContextTabForSession(ctx context.Context, owner, sessionID string) (chatContextTab, bool) {
+	tab, found, _ := chatContextTabLookup(ctx, owner, sessionID)
+	return tab, found
+}
+
+// chatContextTabLookup also says when the person's chat list could not be read, which is not the same as "not theirs".
+func chatContextTabLookup(ctx context.Context, owner, sessionID string) (chatContextTab, bool, error) {
 	owner, sessionID = strings.TrimSpace(owner), strings.TrimSpace(sessionID)
 	if owner == "" || sessionID == "" {
-		return chatContextTab{}, false
+		return chatContextTab{}, false, nil
 	}
 	path := productConversationRegistryPath(owner)
 	mutex := productConversationRegistryMutex(path)
@@ -51,14 +57,14 @@ func chatContextTabForSession(ctx context.Context, owner, sessionID string) (cha
 	mutex.RUnlock()
 	if err != nil {
 		log.Printf("[CHAT_CONTEXT] session=%s owner=%s chat settings unreadable: %v", sessionID, owner, err)
-		return chatContextTab{}, false
+		return chatContextTab{}, false, err
 	}
 	for key, record := range doc.Entries {
 		if record.SessionID == sessionID {
-			return chatContextTab{ProfileID: record.ProfileID, Record: copyDirectoryConversation(record), Identity: copyDirectoryIdentity(doc.Agents[key])}, true
+			return chatContextTab{ProfileID: record.ProfileID, Record: copyDirectoryConversation(record), Identity: copyDirectoryIdentity(doc.Agents[key])}, true, nil
 		}
 	}
-	return chatContextTab{}, false
+	return chatContextTab{}, false, nil
 }
 
 // idleCompactEnabledFor is false when the chat's owner turned "Auto-compact when idle" off for their chats.
@@ -1036,6 +1042,44 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 	return status, out
 }
 
+// The reasons a chat-context read is refused. Only chatContextNotOwner is final: the chat belongs to someone else, so
+// the screen stops asking. A chat not yet saved in the person's list can still appear.
+const (
+	chatContextNotOwner   = "not_owner"
+	chatContextNotSaved   = "not_in_chat_list"
+	chatContextUnreadable = "chat_list_unreadable"
+)
+
+func (api *StreamingAPI) chatContextRefusal(reader, sessionID string, lookupErr error) (int, string) {
+	if lookupErr != nil {
+		return http.StatusInternalServerError, chatContextUnreadable
+	}
+	if !IsMultiUserMode() {
+		return http.StatusNotFound, chatContextNotSaved // one person, whose ID can differ between sign-ins
+	}
+	owner := ""
+	if session, ok := api.getActiveSession(sessionID); ok {
+		owner = strings.TrimSpace(session.UserID)
+	}
+	if owner == "" && api.eventStore != nil {
+		owner = strings.TrimSpace(api.eventStore.GetSessionOwner(sessionID))
+	}
+	if owner != "" && reader != "" && owner != reader {
+		return http.StatusNotFound, chatContextNotOwner
+	}
+	return http.StatusNotFound, chatContextNotSaved
+}
+
+func (api *StreamingAPI) refuseChatContextRead(w http.ResponseWriter, reader, sessionID string, lookupErr error) {
+	status, reason := api.chatContextRefusal(reader, sessionID, lookupErr)
+	logOnChange("chat-context-refused|"+reader+"|"+sessionID, "[CHAT_CONTEXT] event=read_refused session=%s reader=%s status=%d reason=%s", sessionID, reader, status, reason)
+	message := "Only this chat's owner can see its context options."
+	if lookupErr != nil {
+		message = "Your chat list could not be read. Try again."
+	}
+	writeAgentProfileJSON(w, status, map[string]string{"error": message, "reason": reason})
+}
+
 // handleChatContext reads (GET ?session_id=) or changes (POST) the context options of the caller's own chat.
 func (api *StreamingAPI) handleChatContext(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
@@ -1048,9 +1092,9 @@ func (api *StreamingAPI) handleChatContext(w http.ResponseWriter, r *http.Reques
 		if strings.HasPrefix(sessionID, pairedMacSessionPrefix) && api.routeCrewMacChatContext(w, r, sessionID, nil) {
 			return
 		}
-		tab, found := chatContextTabForSession(r.Context(), owner, sessionID)
+		tab, found, err := chatContextTabLookup(r.Context(), owner, sessionID)
 		if !found {
-			writeAgentProfileError(w, http.StatusNotFound, "Only this chat's owner can see its context options.")
+			api.refuseChatContextRead(w, owner, sessionID, err)
 			return
 		}
 		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"context": api.chatContextViewFor(r.Context(), owner, tab)})

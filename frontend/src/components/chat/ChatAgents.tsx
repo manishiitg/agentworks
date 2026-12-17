@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Square, X } from 'lucide-react'
 import type { PollingEvent } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
 import { getWorkspaceScopedStorageKey } from '../../stores/useWorkspaceConnectionStore'
-import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import { collectChatHelpers, helperProviderName, linkedChatHelpers, mergeHelperEvents, orderChatHelpers, type ChatHelper, type ChatHelperState, type ChatLinkedHelper } from '../../utils/chatHelpers'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openAppProduct } from '../../utils/appNavigation'
@@ -17,6 +17,16 @@ import type { PairTasksView } from '../../products/work/usePairTasks'
 
 /** Codex helpers whose state the server is asked for, newest first. */
 const CODEX_STATE_LIMIT = 8
+
+/**
+ * Helpers whose conversation the server no longer has, by chat. The state below is per mounted chat, so without this
+ * every switch back to the chat asked for the same gone helpers again. A helper that just started may not be there yet,
+ * so only one older than GONE_AFTER_MS is remembered. Cleared when the signed-in person changes.
+ */
+const GONE_AFTER_MS = 60_000
+const goneHelpers = new Set<string>()
+onChatIdentityInvalidate(() => goneHelpers.clear())
+const goneKey = (sessionId: string | undefined, id: string) => `${sessionId}:${id}`
 
 /**
  * The server's lists for the chat (#3245): its saved helper events (the whole
@@ -78,7 +88,10 @@ export function useChatHelpers(sessionId: string | undefined, events: PollingEve
   const [codexName, setCodexName] = useState<Record<string, string | undefined>>({})
   const askFor = useMemo(() => collected.filter(helper => helper.stateFromServer && helper.toolCallId)
     .slice(-CODEX_STATE_LIMIT).map(helper => helper.toolCallId as string), [collected])
-  const pending = askFor.filter(id => codex[id] === undefined || codex[id] === 'running')
+  const startedAt = useMemo(() => new Map(collected.map(helper => [helper.toolCallId, helper.startedAt])), [collected])
+  const startedAtRef = useRef(startedAt)
+  startedAtRef.current = startedAt
+  const pending = askFor.filter(id => !goneHelpers.has(goneKey(sessionId, id)) && (codex[id] === undefined || codex[id] === 'running'))
   const pendingKey = pending.join('|')
 
   useEffect(() => { setCodex({}); setCodexStop({}); setCodexName({}) }, [sessionId])
@@ -104,7 +117,13 @@ export function useChatHelpers(sessionId: string | undefined, events: PollingEve
             if (rawName && !['Agent', 'Task', 'Helper agent', 'Subagent'].includes(rawName)) names[id] = rawName
           } catch (failure) {
             // Gone (404): its conversation was cleared; keep it listed without a state.
-            if ((failure as { response?: { status?: number } }).response?.status === 404) next[id] = 'unknown'
+            const response = (failure as { response?: { status?: number; data?: unknown } }).response
+            if (response?.status !== 404) return
+            next[id] = 'unknown'
+            // "Session not found" is the chat itself not being loaded on the server, which changes when it is used.
+            const chatNotLoaded = typeof response.data === 'string' && response.data.includes('Session not found')
+            const started = startedAtRef.current.get(id)
+            if (!chatNotLoaded && started !== undefined && Date.now() - started > GONE_AFTER_MS && isChatIdentityCurrent(identity)) goneHelpers.add(goneKey(sessionId, id))
           }
         }))
         if (!disposed && isChatIdentityCurrent(identity)) {
