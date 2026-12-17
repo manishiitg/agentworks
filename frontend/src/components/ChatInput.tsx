@@ -186,6 +186,7 @@ import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
 import { fillOwnTabDraft, ownWritableTabs } from '../utils/agentPurposeDraft'
 import { TeamOnboardingReminder } from '../products/work/TeamOnboardingReminder'
 import { NewCompanySkillBanner } from './chat/NewCompanySkillBanner'
+import { UnifiedTeamOnboardingBanner } from './chat/UnifiedTeamOnboardingBanner'
 import { CompanyAppsChatNotice } from './integrations/CompanyAppsChatNotice'
 import { LongFileChatNotice } from './chat/LongFileChatNotice'
 import { TodoBar } from './chat/TodoBar'
@@ -3881,6 +3882,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             <TeamOnboardingReminder project={agentProfileProjectId}>
               <CompanyAppsChatNotice workspacePath={agentProfileWorkspace}>
               <LongFileChatNotice workspacePath={agentProfileWorkspace} chatId={activeTabId || undefined} busy={isTurnInFlight} onSendPrompt={msg => routeSubmit(msg, 'queue')}>
+              <UnifiedTeamOnboardingBanner
+                key={`unified:${captureChatIdentity()}:${agentProfileWorkspace}`}
+                project={agentProfileProjectId}
+                workspacePath={agentProfileWorkspace}
+                onSendPrompt={msg => routeSubmit(msg, 'queue')}
+                onChanged={msg => addToast(msg, 'info')}
+              >
               <NewCompanySkillBanner
                 key={[captureChatIdentity(), agentProfileWorkspace].join(':')}
                 project={agentProfileProjectId}
@@ -3892,6 +3900,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 workspacePath={agentProfileWorkspace}
                 onChanged={msg => addToast(msg, 'info')}
               />
+              </UnifiedTeamOnboardingBanner>
               </LongFileChatNotice>
               </CompanyAppsChatNotice>
             </TeamOnboardingReminder>

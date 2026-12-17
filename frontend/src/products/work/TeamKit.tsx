@@ -10,6 +10,7 @@ import { TeamSchedules } from './TeamSchedules'
 import { DefaultPluginsPanel } from './DefaultPluginsPanel'
 import { TeamThemes } from './TeamThemes'
 import { TeamSharedPlugins } from './TeamSharedPlugins'
+import { UnifiedTeamOnboardingPanel } from './UnifiedTeamOnboardingPanel'
 import { TeamOnboardingPlan } from './TeamOnboardingPlan'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { TID } from '../../testids'
@@ -107,6 +108,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   const { view, error } = useTeamKit(target, refreshKey)
   const [line, setLine] = useState('')
   const [optionalCount, setOptionalCount] = useState(0)
+  const [unifiedOnboardingEnabled, setUnifiedOnboardingEnabled] = useState(false)
   const names = Object.fromEntries((view?.people ?? []).map(p => [p.person_id, p.you ? 'You' : p.name]))
   const sharePlugin = () => {
     const prompt = `Help me share a plugin as an onboarding step for Team ${target.project}. Ask which plugin and who the step is for. Check that its approved source is accessible to those people. Show me the source, included skills and commands, audience and checklist before sharing. After I confirm, use team_sync setup_share with instructions in the Team folder that reference the plugin, not copied files. Each recipient reviews and installs the plugin themselves. Do not grant access, install anything or share credentials.`
@@ -136,9 +138,17 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
     : null
   return <div data-testid={TID.TEAM_KIT} className="min-w-0 text-sm">
     <TeamOnboardingPlan target={target} projectId={projectId}>
+    <UnifiedTeamOnboardingPanel
+      key={`unified:${captureChatIdentity()}:${target.connection || ''}:${target.project}:${workspacePath || ''}`}
+      target={target}
+      projectId={projectId}
+      workspacePath={workspacePath}
+      refreshKey={refreshKey}
+      onEnabledChange={setUnifiedOnboardingEnabled}
+    />
     <TeamSetups key={`${target.connection || ''}:${target.project}`} target={target} projectId={projectId} list={list} refreshKey={refreshKey} progressDetails={progress} pluginActions={pluginActions}
-      optionalCount={sharedPlugins ? optionalCount : 0}
-      optional={sharedPlugins && <TeamSharedPlugins key={[captureChatIdentity(), projectId, target.connection, target.sshConnection, target.project, workspacePath].join(':')}
+      optionalCount={sharedPlugins && !unifiedOnboardingEnabled ? optionalCount : 0}
+      optional={sharedPlugins && !unifiedOnboardingEnabled && <TeamSharedPlugins key={[captureChatIdentity(), projectId, target.connection, target.sshConnection, target.project, workspacePath].join(':')}
         target={target} projectId={projectId} workspacePath={workspacePath} setup onCount={setOptionalCount} />}>
       {error && !view && <p role="alert" className="text-destructive">{error}</p>}
       {setUp.length > 0 && <section aria-label="Connections" className="space-y-2">
