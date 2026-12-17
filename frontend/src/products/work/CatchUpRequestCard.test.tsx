@@ -3,13 +3,13 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
 import { UserMessageEventDisplay } from '../../components/events/system/UserMessageEvent'
-import { catchUpPrompt } from './catchUpDraft'
+import { joinWelcomeCatchUpPrompt } from './catchUpDraft'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // #8102: a Catch me up request shows in the chat as its short label, with the whole request one click away.
 it('shows a catch-up request as its label, not the whole request', async () => {
-  const content = catchUpPrompt({ kind: 'others', teams: [], allTeams: false, people: ['Teammate'], since: 'today', extra: '', button: { id: 'did', kind: 'others', name: 'What they did', prompt: 'what they finished' } })
+  const content = joinWelcomeCatchUpPrompt('Teammate')
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   try {
     await act(async () => root.render(<UserMessageEventDisplay event={{ content, session_id: 'chat-1' }} />))

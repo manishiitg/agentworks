@@ -270,7 +270,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
         {shell && current === 'home' && <>
           <TeamPanelLines panel={shell} target={target} onOnboarding={() => choose('onboarding')} />
           {(team.on || view.panel_kind === 'online_team') && <>
-            <InlineTeamCatchUp key={activity.key ?? projectId} view={view} target={target} activity={activity} />
+            <InlineTeamCatchUp key={activity.key ?? projectId} projectId={projectId} view={view} target={target} activity={activity} />
             <TeamPanelRow icon={BookOpen} label="Team resources" onClick={() => choose('context')} />
           </>}
           {!team.on && view.panel_kind !== 'online_team' ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />

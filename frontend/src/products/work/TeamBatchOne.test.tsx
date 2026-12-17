@@ -3,8 +3,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { initialSharePlace, type CrewSharePlace } from './sharePlaces'
-import { changedPeople } from './useCatchUpActivity'
-import { InlineTeamCatchUp } from './InlineTeamCatchUp'
+import { changedPeople, DEFAULT_CATCH_UP_STATE } from './useCatchUpActivity'
+import { digestRequest, InlineTeamCatchUp } from './InlineTeamCatchUp'
 import { teamAgentMail } from './TeamAgentAsk'
 import type { TeamTabView } from './teamApi'
 import { TeamRoutes } from './TeamRoutes'
@@ -139,15 +139,72 @@ it('groups only strictly newer readable activity, asks once on click and acknowl
     expect(mail).not.toHaveBeenCalled()
     expect(host.textContent).not.toContain('do not display')
     mail.mockRejectedValueOnce(new Error('offline'))
-    await act(async () => host.querySelector('button')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
     expect(markSeen).not.toHaveBeenCalled()
     mail.mockResolvedValueOnce({message_id:'m',inbox_id:'i'}).mockResolvedValueOnce({messages:[{message_id:'r',message:'Decision: start tomorrow'}]})
-    await act(async () => host.querySelector('button')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
     expect(host.textContent).toContain('Decision: start tomorrow')
+    expect(host.textContent).toContain('Continue in chat')
     expect(JSON.stringify(mail.mock.calls)).not.toContain('do not display')
+    expect(JSON.stringify(mail.mock.calls)).toContain('team_sync action=context')
     expect(markSeen).toHaveBeenCalledWith(people)
     await act(async () => root.render(<InlineTeamCatchUp view={{...view,reachable:[]}} target={{project:'here'}} activity={{...activity, people:[],fresh:false}}/>))
     expect(host.textContent).not.toContain('Decision:')
     expect(host.textContent).toContain('All caught up')
+    expect(host.textContent).toContain('Today')
+    expect(host.textContent).toContain('Last 7 days')
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('supports owner Team vs personal prompt customization, member personal-only editing, and Today recap without rewinding seen (#8829)', async () => {
+  const base = {agent_id:'agent',person_id:'person',person:'Teammate',chat_readable:true,last_message_at:new Date(5000).toISOString()}
+  const view = {
+    people:[{user_id:'self',name:'You',you:true},{user_id:'person',name:'Teammate'}],
+    reachable:[base],
+    agents:[{mine:true,address:'agent:own',audience:'only_me',online:true,in_team:true}],
+  } as unknown as TeamTabView
+  const markSeen = vi.fn()
+  const savePrompt = vi.fn().mockResolvedValue({
+    ok: true,
+    config: { ...DEFAULT_CATCH_UP_STATE, team_prompt: 'Focus on PRs', effective_prompt: 'Focus on PRs', prompt_source: 'team', can_edit_team: true },
+  })
+  const mail = vi.mocked(teamAgentMail)
+  mail.mockClear()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    // Owner sees For me / For this Team tabs inside Customize.
+    const ownerActivity = {
+      key:'here', viewer:'self', people:[], fresh:false, markSeen, savePrompt,
+      config:{ ...DEFAULT_CATCH_UP_STATE, can_edit_team:true },
+    }
+    await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={ownerActivity}/>))
+    const customizeBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Customize')!
+    await act(async () => customizeBtn.click())
+    const teamTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent?.includes('For this Team')) as HTMLButtonElement
+    expect(teamTab).toBeTruthy()
+    await act(async () => teamTab.click())
+    const saveBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Save')!
+    await act(async () => saveBtn.click())
+    expect(savePrompt).toHaveBeenCalledWith('team', DEFAULT_CATCH_UP_STATE.default_prompt)
+
+    // Member does NOT see For this Team tab; Today recap runs without calling markSeen.
+    const memberActivity = {
+      key:'here', viewer:'self', people:[], fresh:false, markSeen, savePrompt,
+      config:{ ...DEFAULT_CATCH_UP_STATE, team_prompt:'Focus on PRs', effective_prompt:'Focus on PRs', prompt_source:'team' as const, can_edit_team:false },
+    }
+    await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={memberActivity}/>))
+    expect(host.textContent).toContain('Team default')
+    const memberCustomize = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Customize')!
+    await act(async () => memberCustomize.click())
+    expect(host.querySelectorAll('button[role="tab"]')).toHaveLength(0)
+
+    mail.mockResolvedValueOnce({message_id:'m2',inbox_id:'i2'}).mockResolvedValueOnce({messages:[{message_id:'r2',message:'Today recap: PR #1 merged'}]})
+    const todayBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Today')!
+    await act(async () => todayBtn.click())
+    expect(host.textContent).toContain('Today recap: PR #1 merged')
+    expect(markSeen).not.toHaveBeenCalled()
+    expect(digestRequest('here', [], 'Focus on PRs', 'today')).toContain('Focus instructions: Focus on PRs')
+    expect(digestRequest('here', [], 'Focus on PRs', 'today')).toContain('team_sync action=context')
   } finally { await act(async () => root.unmount()) }
 })

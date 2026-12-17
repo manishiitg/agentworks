@@ -19,7 +19,7 @@ import (
 
 func crewChecklistAction(action string) bool {
 	switch action {
-	case "context", "context_save", "context_propose", "context_remove", "context_version", "setup_list", "setup_get", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip", "onboarding", "onboarding_save", "onboarding_bundle", "onboarding_bundle_publish":
+	case "context", "context_save", "context_propose", "context_remove", "context_version", "catch_up_get", "catch_up_save_prompt", "catch_up_mark_seen", "setup_list", "setup_get", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip", "onboarding", "onboarding_save", "onboarding_bundle", "onboarding_bundle_publish":
 		return true
 	}
 	return false
@@ -27,7 +27,7 @@ func crewChecklistAction(action string) bool {
 
 // crewChecklistReadAction is a setup action that only reads: anyone in the Team may call it, also through a shared agent.
 func crewChecklistReadAction(action string) bool {
-	return action == "context" || action == "context_version" || action == "setup_list" || action == "setup_get" || action == "setup_targets" || action == "setup_kit" || action == "setup_plugins" || action == "onboarding" || action == "onboarding_bundle"
+	return action == "context" || action == "context_version" || action == "catch_up_get" || action == "setup_list" || action == "setup_get" || action == "setup_targets" || action == "setup_kit" || action == "setup_plugins" || action == "onboarding" || action == "onboarding_bundle"
 }
 
 type crewChecklistInput struct {
@@ -52,6 +52,9 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	}()
 	if len(externalArg(args, "setup_id")) > 128 {
 		return nil, fmt.Errorf("Choose a setup from setup_list")
+	}
+	if isTeamCatchUpAction(action) {
+		return api.teamCatchUpAction(ctx, claims, project, action, args)
 	}
 	write := action == "context_propose" || action == "setup_plugin_dismiss" || action == "setup_hint_dismiss" || action == "context_save" || action == "context_remove" || action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip" || action == "onboarding_save" || action == "onboarding_bundle_publish"
 	team, err := crewChecklistTeam(claims, project, write)
