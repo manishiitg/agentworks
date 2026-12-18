@@ -222,17 +222,30 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 	if stats.Skipped {
 		log.Printf("[BRAIN_REPO] event=sync_skipped repo=%s sha=%s reason=same_sha ms=%d", norm, shortSHA(headSHA), time.Since(start).Milliseconds())
 	} else {
-		log.Printf("[BRAIN_REPO] event=sync repo=%s sha=%s changed=%d ms=%d", norm, shortSHA(headSHA), stats.FilesUpdated+stats.FilesDeleted, time.Since(start).Milliseconds())
+		log.Printf("[BRAIN_REPO] event=sync repo=%s sha=%s changed=%d backfilled=%d embed_failed=%d ms=%d", norm, shortSHA(headSHA), stats.FilesUpdated+stats.FilesDeleted, stats.Backfilled, stats.EmbedFailed, time.Since(start).Milliseconds())
 	}
 
-	return RepoStatus{
-		Repo:          norm,
-		LocalPath:     repoDir,
-		ReadmeSummary: stats.ReadmeSummary,
-		HeadSHA:       headSHA,
-		LastSyncedAt:  now.UTC().Format(time.RFC3339),
-		Synced:        true,
-	}, nil
+	st, err := m.Status(norm)
+	if err != nil {
+		return RepoStatus{
+			Repo:          norm,
+			LocalPath:     repoDir,
+			ReadmeSummary: stats.ReadmeSummary,
+			HeadSHA:       headSHA,
+			LastSyncedAt:  now.UTC().Format(time.RFC3339),
+			Synced:        true,
+		}, nil
+	}
+	if st.HeadSHA == "" {
+		st.HeadSHA = headSHA
+	}
+	if st.LastSyncedAt == "" {
+		st.LastSyncedAt = now.UTC().Format(time.RFC3339)
+	}
+	if st.ReadmeSummary == "" {
+		st.ReadmeSummary = stats.ReadmeSummary
+	}
+	return st, nil
 }
 
 // Search syncs (subject to 60s cooldown) and runs hybrid FTS5 + embedding search across one or more repos,
