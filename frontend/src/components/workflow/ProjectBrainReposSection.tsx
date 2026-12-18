@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, Folder, Lock, RefreshCw, Search, Sparkles, Users, X } from 'lucide-react'
 import { BrainMark } from '../../products/knowledgebase/BrainMark'
 import { TeamBrainActions } from '../../products/work/TeamBrainActions'
@@ -21,10 +21,30 @@ type Props = {
 }
 
 const groups = {
-  personal: { label: 'Personal', icon: Lock, tone: 'bg-violet-500/10 text-violet-600 dark:text-violet-400' },
-  project: { label: 'Project', icon: Folder, tone: 'bg-blue-500/10 text-blue-600 dark:text-blue-400' },
-  team: { label: 'Team', icon: Users, tone: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
-  organization: { label: 'Organization', icon: BookOpen, tone: 'bg-amber-500/10 text-amber-700 dark:text-amber-400' },
+  personal: { label: 'Personal', icon: Lock, tone: 'bg-muted text-foreground' },
+  project: { label: 'Project', icon: Folder, tone: 'bg-primary/10 text-primary' },
+  team: { label: 'Team', icon: Users, tone: 'bg-success/10 text-success' },
+  organization: { label: 'Organization', icon: BookOpen, tone: 'bg-warning/10 text-warning' },
+}
+
+const brainRefreshSubscribers = new Set<() => void>()
+function onBrainWindowRefresh() {
+  for (const notify of brainRefreshSubscribers) notify()
+}
+function subscribeBrainWindowRefresh(notify: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  if (brainRefreshSubscribers.size === 0) {
+    window.addEventListener('focus', onBrainWindowRefresh)
+    window.addEventListener('online', onBrainWindowRefresh)
+  }
+  brainRefreshSubscribers.add(notify)
+  return () => {
+    brainRefreshSubscribers.delete(notify)
+    if (brainRefreshSubscribers.size === 0) {
+      window.removeEventListener('focus', onBrainWindowRefresh)
+      window.removeEventListener('online', onBrainWindowRefresh)
+    }
+  }
 }
 const order = Object.keys(groups) as BrainRepoSource[]
 const action = 'inline-flex items-center gap-1.5 rounded-md py-1 font-medium text-primary hover:underline disabled:opacity-50'
@@ -99,6 +119,8 @@ export function ProjectBrainReposSection({ workspacePath, connection, projectId,
   const [search, setSearch] = useState<{ term: string; result?: BrainSearchResponse }>()
   const [syncing, setSyncing] = useState(false)
   const [notice, setNotice] = useState('')
+  const loadedScopeRef = useRef<string>('')
+  const hasCatalogRef = useRef(false)
   const term = query.trim()
 
   useEffect(() => {
@@ -109,32 +131,34 @@ export function ProjectBrainReposSection({ workspacePath, connection, projectId,
     }
   }, [citation, projectId])
 
-  // Refresh grants after returning from GitHub or reconnecting, without polling.
-  useEffect(() => {
-    const reload = () => {
-      select(previous => previous && { repo: previous.repo, path: previous.path })
-      refresh(n => n + 1)
-    }
-    window.addEventListener('focus', reload)
-    window.addEventListener('online', reload)
-    return () => {
-      window.removeEventListener('focus', reload)
-      window.removeEventListener('online', reload)
-    }
-  }, [])
+  // Refresh grants after returning from GitHub or reconnecting, using one module-level listener pair.
+  useEffect(() => subscribeBrainWindowRefresh(() => {
+    select(previous => previous && { repo: previous.repo, path: previous.path })
+    refresh(n => n + 1)
+  }), [])
 
   // Recheck a citation against this viewer's current catalog, including on repeat clicks.
+  // Preserve the loaded catalog on background reloads so the panel and TeamBrainActions do not flicker or remount.
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    const scopeKey = `${workspacePath}\0${connection || ''}`
+    const scopeChanged = loadedScopeRef.current !== scopeKey
     setFailed(false)
-    setCatalog(undefined)
-    setSearch(undefined)
-    setNotice('')
+    if (scopeChanged) {
+      loadedScopeRef.current = scopeKey
+      hasCatalogRef.current = false
+      setCatalog(undefined)
+      setSearch(undefined)
+      setNotice('')
+    }
     void knowledgebaseApi.brainRepos(workspacePath, signal, connection).then(data => {
-      if (!signal.aborted) setCatalog(data)
+      if (!signal.aborted) {
+        hasCatalogRef.current = true
+        setCatalog(data)
+      }
     }, () => {
-      if (!signal.aborted) setFailed(true)
+      if (!signal.aborted && !hasCatalogRef.current) setFailed(true)
     })
     return () => controller.abort()
   }, [workspacePath, connection, revision, citation])
@@ -191,11 +215,15 @@ export function ProjectBrainReposSection({ workspacePath, connection, projectId,
       setNotice('Could not sync this source. Check your connection and try again.')
     } finally { setSyncing(false) }
   }
-  const teamActions = (repo?: string) => projectId && (
-    <TeamBrainActions projectId={projectId} disabled={disabled} repo={repo} query={repo ? undefined : term} onAsk={onAsk} />
-  )
   const manage = () => ask('Help me manage Brain sources here. Check brain_repos list for the available scopes. Ask what to connect or change before editing. Only handle personal sources in a private chat.')
   const readable = repos.filter(r => r.access.pull)
+  const showTeamActions = Boolean(
+    projectId && catalog && !failed && (
+      !selected || Boolean(current && current.access.pull && origins(current).includes('team'))
+    ),
+  )
+  const teamActionsRepo = selected && current ? current.repo : undefined
+  const teamActionsQuery = selected ? undefined : term
   const manageable = !disabled && (catalog?.can_manage || catalog?.can_manage_personal)
   const manageButton = manageable && (
     <button type="button" className={action} onClick={manage}>
@@ -230,14 +258,13 @@ export function ProjectBrainReposSection({ workspacePath, connection, projectId,
         {personal && <p className="text-muted-foreground">Ask about personal sources in a private chat.</p>}
         <div className="rounded-lg border px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <span className={item.synced ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}>{formatBrainSyncLabel(item)}</span>
+            <span className={item.synced ? 'text-success' : 'text-muted-foreground'}>{formatBrainSyncLabel(item)}</span>
             {!disabled && <button type="button" className={action} disabled={syncing} onClick={() => void sync(item.repo)}>
               <RefreshCw className={syncing ? 'animate-spin' : undefined} size={12} /> {syncing ? 'Syncing…' : 'Sync'}
             </button>}
           </div>
           <BrainRepoMeta item={item} />
         </div>
-        {origins(item).includes('team') && teamActions(item.repo)}
       </>}
     </div>
   }
@@ -256,7 +283,6 @@ export function ProjectBrainReposSection({ workspacePath, connection, projectId,
     {active && !active.result && <p role="alert">Couldn’t search documents. <button type="button" className={action} onClick={retry}>Try again</button></p>}
     {(!repos.length || active?.result) && !matches.length && !hits.length &&
       <p className="text-muted-foreground">No matching repositories or documents.</p>}
-    {teamActions()}
   </>
 
   return <section aria-label="Brain" className="min-w-0 space-y-4" onKeyDown={event => {
@@ -300,15 +326,17 @@ export function ProjectBrainReposSection({ workspacePath, connection, projectId,
                   </div>)}
             </section>
           })}
-          {teamActions()}
         </>}
-        {!!repos.length && <footer className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-          {!!readable.length && <span className="text-muted-foreground">
-            {readable.filter(r => r.synced).length} of {readable.length} synced
-          </span>}
-          {manageButton}
-        </footer>}
       </>}
+    {showTeamActions && projectId && (
+      <TeamBrainActions projectId={projectId} disabled={disabled} repo={teamActionsRepo} query={teamActionsQuery} onAsk={onAsk} />
+    )}
+    {!failed && catalog && !selected && !!repos.length && <footer className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+      {!!readable.length && <span className="text-muted-foreground">
+        {readable.filter(r => r.synced).length} of {readable.length} synced
+      </span>}
+      {manageButton}
+    </footer>}
     {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
   </section>
 }

@@ -2,6 +2,8 @@ package brainrepo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -67,7 +69,8 @@ func (c *AccessChecker) Check(ctx context.Context, userID, token, slug string) A
 		return AccessResult{Repo: norm, Reason: "no_github_token"}
 	}
 
-	key := userID + "|" + strings.ToLower(norm)
+	tokenSum := sha256.Sum256([]byte(token))
+	key := userID + "|" + strings.ToLower(norm) + "|" + hex.EncodeToString(tokenSum[:8])
 	now := time.Now()
 	c.mu.RLock()
 	if entry, ok := c.cache[key]; ok && now.Sub(entry.checkedAt) < c.ttl {

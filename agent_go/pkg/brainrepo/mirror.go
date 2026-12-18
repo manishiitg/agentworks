@@ -89,14 +89,12 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
 		return st, nil
 	}
-	if _, err := os.Stat(dbPath); err == nil {
-		if db, err := openIndexDB(dbPath); err == nil {
-			st.HeadSHA = getMeta(db, "last_indexed_sha")
-			st.LastSyncedAt = getMeta(db, "last_synced_at")
-			st.ReadmeSummary = getMeta(db, "readme_summary")
-			_ = db.QueryRow(`SELECT COUNT(*) FROM docs`).Scan(&st.FTSDocCount)
-			_ = db.Close()
-		}
+	if db, err := openIndexDBReadOnly(dbPath); err == nil {
+		st.HeadSHA = getMeta(db, "last_indexed_sha")
+		st.LastSyncedAt = getMeta(db, "last_synced_at")
+		st.ReadmeSummary = getMeta(db, "readme_summary")
+		_ = db.QueryRow(`SELECT COUNT(*) FROM docs`).Scan(&st.FTSDocCount)
+		_ = db.Close()
 	}
 	// Require a recorded indexed HEAD SHA so an interrupted/partial .git never reports synced=true.
 	st.Synced = st.HeadSHA != ""
@@ -173,9 +171,13 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 			if err != nil {
 				_ = os.RemoveAll(repoDir)
 				timedOut := errors.Is(err, context.DeadlineExceeded)
-				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=clone_error timeout=%t ms=%d", norm, timedOut, time.Since(start).Milliseconds())
+				canceled := errors.Is(err, context.Canceled)
+				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=clone_error timeout=%t canceled=%t ms=%d", norm, timedOut, canceled, time.Since(start).Milliseconds())
 				if timedOut {
-					return RepoStatus{}, fmt.Errorf("clone %s timed out after %s", norm, gitCloneTimeout)
+					return RepoStatus{}, fmt.Errorf("clone %s timed out after %s: %w", norm, gitCloneTimeout, context.DeadlineExceeded)
+				}
+				if canceled {
+					return RepoStatus{}, fmt.Errorf("clone %s canceled: %w", norm, context.Canceled)
 				}
 				return RepoStatus{}, fmt.Errorf("clone %s failed", norm)
 			}
@@ -198,15 +200,27 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 			}
 			if err != nil {
 				timedOut := errors.Is(err, context.DeadlineExceeded)
-				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=fetch_error timeout=%t ms=%d", norm, timedOut, time.Since(start).Milliseconds())
+				canceled := errors.Is(err, context.Canceled)
+				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=fetch_error timeout=%t canceled=%t ms=%d", norm, timedOut, canceled, time.Since(start).Milliseconds())
 				if timedOut {
-					return RepoStatus{}, fmt.Errorf("fetch %s timed out after %s", norm, gitFetchTimeout)
+					return RepoStatus{}, fmt.Errorf("fetch %s timed out after %s: %w", norm, gitFetchTimeout, context.DeadlineExceeded)
+				}
+				if canceled {
+					return RepoStatus{}, fmt.Errorf("fetch %s canceled: %w", norm, context.Canceled)
 				}
 				return RepoStatus{}, fmt.Errorf("fetch %s failed", norm)
 			}
 		}
 		if err := runGit(ctx, gitFetchTimeout, repoDir, "", "reset", "--hard", "FETCH_HEAD"); err != nil {
-			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=reset_error ms=%d", norm, time.Since(start).Milliseconds())
+			timedOut := errors.Is(err, context.DeadlineExceeded)
+			canceled := errors.Is(err, context.Canceled)
+			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=reset_error timeout=%t canceled=%t ms=%d", norm, timedOut, canceled, time.Since(start).Milliseconds())
+			if timedOut {
+				return RepoStatus{}, fmt.Errorf("reset %s timed out after %s: %w", norm, gitFetchTimeout, context.DeadlineExceeded)
+			}
+			if canceled {
+				return RepoStatus{}, fmt.Errorf("reset %s canceled: %w", norm, context.Canceled)
+			}
 			return RepoStatus{}, fmt.Errorf("reset %s failed", norm)
 		}
 	}
@@ -368,6 +382,9 @@ func runGit(ctx context.Context, timeout time.Duration, dir, token string, args 
 		// Never return raw stderr/args that could contain auth headers.
 		if errors.Is(gitCtx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("git %s timed out: %w", args[0], context.DeadlineExceeded)
+		}
+		if errors.Is(gitCtx.Err(), context.Canceled) {
+			return fmt.Errorf("git %s canceled: %w", args[0], context.Canceled)
 		}
 		return fmt.Errorf("git %s failed: %w", args[0], err)
 	}

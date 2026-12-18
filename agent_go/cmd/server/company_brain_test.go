@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
@@ -286,5 +290,90 @@ func TestCompanyBrainInChatProjectionAndExecution(t *testing.T) {
 	remOut, err := brainTool.Execute(adminCtx, map[string]any{"action": "company_brain_remove", "repo": "acme/handbook"})
 	if err != nil || !strings.Contains(remOut, "acme/handbook") {
 		t.Fatalf("company_brain_remove = %q, err=%v", remOut, err)
+	}
+}
+
+func TestCompanyBrainScrubsMirrorMetadataWithoutPull(t *testing.T) {
+	api := managedGlobalTestAPI(t)
+	mirrorsDir := t.TempDir()
+	t.Setenv("AGENTWORKS_BRAIN_REPOS_DIR", mirrorsDir)
+	resetCompanyBrainStoreForTest()
+	t.Cleanup(resetCompanyBrainStoreForTest)
+
+	// Force multi-user mode so local fallback is disabled and callers without a GitHub token get Pull=false.
+	t.Setenv("MULTI_USER_MODE", "true")
+
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"admin","email":"admin@example.com","admin":true,"can_create":true,"products":["work"]},
+		{"id":"sam","username":"sam","email":"sam@example.com","can_create":true,"products":["work"]}
+	]}`)
+
+	// Seed a synced local mirror + index.sqlite on disk for acme/secret-handbook.
+	originDir := filepath.Join(t.TempDir(), "origin")
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = originDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, string(out))
+		}
+	}
+	if err := os.WriteFile(filepath.Join(originDir, "README.md"), []byte("# Secret Handbook\n\nConfidential roadmap details.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "."}, {"commit", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = originDir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, string(out))
+		}
+	}
+	mgr := brainrepo.NewManager(mirrorsDir)
+	mgr.RemoteURLOverride = func(string) string { return originDir }
+	if st, err := mgr.Sync(context.Background(), "acme/secret-handbook", "", true); err != nil || !st.Synced || st.FTSDocCount == 0 {
+		t.Fatalf("seed mirror sync failed: st=%+v err=%v", st, err)
+	}
+
+	if err := mutateCompanyBrainReposState(func(st *companyBrainReposState) error {
+		st.Repos = []orgBrainRepo{{
+			Repo:        "acme/secret-handbook",
+			Description: "Company handbook",
+			Access:      orgBrainAccessEveryone,
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/company-brain-repos", nil)
+	req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{
+		UserID:   "sam",
+		Username: "sam",
+		Email:    "sam@example.com",
+	}))
+	rec := httptest.NewRecorder()
+	api.handleListCompanyBrainRepos(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/company-brain-repos = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp companyBrainReposResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Repos) != 1 {
+		t.Fatalf("repos len = %d, want 1", len(resp.Repos))
+	}
+	item := resp.Repos[0]
+	if item.Access.Pull {
+		t.Fatalf("expected Pull=false for sam without GitHub token, got %+v", item.Access)
+	}
+	if item.LocalPath != "" || item.ReadmeSummary != "" || item.HeadSHA != "" || item.LastSyncedAt != "" || item.Synced || item.FTSDocCount != 0 {
+		t.Fatalf("cached mirror metadata leaked when !Access.Pull: %+v", item)
 	}
 }

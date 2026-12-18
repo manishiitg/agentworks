@@ -561,6 +561,7 @@ func (api *StreamingAPI) evictSessionState(sessionID string) {
 	}
 	workspace.ClearSessionShellConfig(sessionID)
 	virtualtools.DeleteSessionNotificationDestination(sessionID)
+	clearPrivateBrainTurn(sessionID)
 	if api.runtimeCoordinator != nil {
 		api.runtimeCoordinator.Evict(sessionID)
 	}

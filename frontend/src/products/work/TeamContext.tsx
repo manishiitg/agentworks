@@ -318,7 +318,7 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
                   <span
                     title={repo.last_synced_at || undefined}
                     className={repo.synced
-                      ? 'rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300'
+                      ? 'rounded-full bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success'
                       : 'rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground'}
                   >
                     {formatBrainSyncLabel(repo)}
