@@ -31,14 +31,15 @@ type crewTeamTabAgent = apicontract.TeamTabAgent
 type crewTeamTabSync = apicontract.TeamTabSync
 
 type crewTeamTabReply struct {
-	UnifiedShare       bool                 `json:"unified_share,omitempty"`
-	OnlineAgentsV1     bool                 `json:"online_agents_v1,omitempty"`
-	PersonalMCPCatchUp bool                 `json:"personal_mcp_catchup,omitempty"`
-	SharePlacesEnabled bool                 `json:"share_places_enabled,omitempty"`
-	PairTimerEnabled   bool                 `json:"pair_timer_enabled,omitempty"`
-	PanelKind          string               `json:"panel_kind,omitempty"`
-	CoOwnerReadIDs     []string             `json:"co_owner_read_ids,omitempty"`
-	Reachable          []crewTeamPanelReach `json:"reachable"`
+	UnifiedShare       bool                          `json:"unified_share,omitempty"`
+	OnlineAgentsV1     bool                          `json:"online_agents_v1,omitempty"`
+	SharedWithTeam     []apicontract.TeamSharedAgent `json:"shared_with_team,omitempty"`
+	PersonalMCPCatchUp bool                          `json:"personal_mcp_catchup,omitempty"`
+	SharePlacesEnabled bool                          `json:"share_places_enabled,omitempty"`
+	PairTimerEnabled   bool                          `json:"pair_timer_enabled,omitempty"`
+	PanelKind          string                        `json:"panel_kind,omitempty"`
+	CoOwnerReadIDs     []string                      `json:"co_owner_read_ids,omitempty"`
+	Reachable          []crewTeamPanelReach          `json:"reachable"`
 	// OnlineProjects are the server projects with this Team in their Users (#4087), for the panel's Team section; their
 	// agents are the Reachable rows whose person_id is the project's ID.
 	OnlineProjects []crewTeamTabOnlineProject `json:"online_projects,omitempty"`
@@ -323,6 +324,9 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	out.SharePlacesEnabled = crewSharePlacesEnabled()
 	out.UnifiedShare = featureflags.On("unified_share")
 	out.OnlineAgentsV1 = featureflags.On("online_agents_v1")
+	if out.OnlineAgentsV1 && !IsLocalMode() {
+		out.SharedWithTeam = teamSharedAgents(t.ProjectID)
+	}
 	out.PersonalMCPCatchUp = personalMCPCatchUpOn()
 	out.PairTimerEnabled = crewPairTimerEnabled()
 	if out.CanLeave {

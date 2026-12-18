@@ -932,6 +932,7 @@ export interface TeamTabView {
   personal_mcp_catchup?: boolean;
   reachable: TeamPanelReachableAgent[];
   share_places_enabled?: boolean;
+  shared_with_team?: TeamSharedAgent[];
   stop_confirm?: TeamConfirm;
   sync?: TeamTabSync;
   team: Team;
@@ -958,6 +959,15 @@ export interface TeamPendingFork {
   sender_name?: string;
   source_agent_id: string;
   source_name: string;
+}
+export interface TeamSharedAgent {
+  address: string;
+  chat_key: string;
+  id: string;
+  name: string;
+  project_id: string;
+  project_name: string;
+  purpose?: string;
 }
 export interface Team {
   can_manage: boolean;
