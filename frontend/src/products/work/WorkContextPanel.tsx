@@ -1,6 +1,6 @@
 import { hasTeamPanel } from './teamPanelKind'
 import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
+import { Brain, Layers, ListChecks, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -422,6 +422,13 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
       count: artifactsCount,
       testId: TID.CONTEXT_ARTIFACTS,
       onClick: () => open(artifactsItem),
+    }] : []),
+    ...(!macElsewhere && byId.has('mcp:brain') ? [{
+      id: 'brain' as const,
+      icon: Brain,
+      hint: 'Brain · GitHub Knowledge Bases',
+      testId: TID.CONTEXT_BRAIN,
+      onClick: () => openID('mcp:brain'),
     }] : []),
   ]
   const toolStripAttention = theirs && remoteItem && rcOffline ? 'Shared project · Mac offline' : undefined

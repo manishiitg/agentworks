@@ -95,7 +95,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
         {tab === 'access' && <div><YourComputerPanel projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onFullScreen={onFullScreen} onBack={onBack} /></div>}
         {tab === 'computer-use' && canEdit && isLocalDeployment() && <ComputerUsePanel projectId={projectId} />}
         {tab === 'apps' && <ProjectIntegrationPanel github workspacePath={workspacePath} tabId={tabId} placeNoun="Project" section={integrationSection} canEdit={canEdit} onAsk={draft} onAppsSaved={onAppsSaved} onSecretSelectionSaved={onAppsSaved} laptop={<CodeLocalFilesSettings sessionId={sessionId} />} />}
-        {tab === 'brain' && <ProjectKnowledgebasePanel workspacePath={workspacePath} />}
+        {tab === 'brain' && <ProjectKnowledgebasePanel workspacePath={workspacePath} projectId={projectId} onAsk={draft} />}
         {tab === 'folders' && <WorkFoldersSection onOpenComputer={canEdit ? () => setTab('access') : undefined} workspacePath={workspacePath} />}
         {/* Online/server projects use CodeLocalFilesSettings ("Your computer"); local Linux uses WorkFoldersSection
             (Landlock). Local macOS projects omit Folders on this Mac since there is no Mac OS sandbox (#7526). */}
