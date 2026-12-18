@@ -560,7 +560,7 @@
     "family": "brain",
     "name": "search_repos",
     "member": "brain_search",
-    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using SQLite FTS5 full-text search."
+    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using SQLite FTS5 full-text search. Cite matches as [Title](#brain/owner/repo/relative/path) (repo-relative segments URL-encoded); never use personal excerpts in shared replies or proposals."
   },
   {
     "family": "brain",

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -337,6 +338,33 @@ func buildBrainRepoUIItem(st brainrepo.RepoStatus, eff effectiveBrainRepo, acc b
 		item.FTSDocCount = st.FTSDocCount
 	}
 	return item
+}
+
+// brainViewerPanelClaimsAllowed ensures /api/brain-repos and /api/brain-repos/search can only
+// be called by a signed-in person's own browser/app session, never via an agent bridge token,
+// PAT, MCP/CLI OAuth token, bot route, execution principal, or scoped preview token.
+func brainViewerPanelClaimsAllowed(r *http.Request, claims *UserClaims) (bool, string) {
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+		return false, "unauthenticated"
+	}
+	if claims.AccessToken != nil {
+		return false, "access_token_not_allowed"
+	}
+	if !websiteDeviceClaims(claims) || !plainSessionClaims(claims) {
+		return false, "non_viewer_session_claims"
+	}
+	if r != nil {
+		if ctxSess, _ := r.Context().Value(common.ChatSessionIDKey).(string); strings.TrimSpace(ctxSess) != "" {
+			return false, "bridge_session_context"
+		}
+		if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer ") {
+			tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+			if _, ok := common.VerifyBridgeToken(tok); ok {
+				return false, "bridge_token_not_allowed"
+			}
+		}
+	}
+	return true, ""
 }
 
 // brainWorkspaceAccessibleForCaller fails closed when a multi-user caller names a workspace
