@@ -30,7 +30,7 @@ Knowledge Bases attach at three layers and merge automatically into every chat:
 - **Set up / inspect / sync (Project):** ` + "`brain_repos`" + ` with ` + "`action=list`" + ` (shows effective repos across all 3 layers, clone paths, sync time, and FTS5/embedding index status), ` + "`action=add repo=\"owner/repo\"`" + `, ` + "`action=remove repo=\"owner/repo\"`" + `, ` + "`action=sync repo=\"owner/repo\"`" + `.
 - **Set up (Team):** ` + "`team_sync action=context`" + ` (to get ` + "`version`" + ` and ` + "`brain_repos`" + `), then ` + "`team_sync action=context_save context_version=<v> team_brain_repo=\"owner/repo\"`" + ` (pass ` + "`\"\"`" + ` to clear).
 - **Set up (Organization, admins only):** ` + "`company_brain`" + ` with ` + "`action=list|add|set_access|remove`" + `.
-- **Search & read:** Call ` + "`brain_search`" + ` first for ranked hybrid FTS5 + semantic results, then read full files directly or run ` + "`rg`" + ` on the returned ` + "`local_path`" + `. Always cite ` + "`repo`" + `, ` + "`source`" + `, and ` + "`path`" + `.
+- **Read & search (native-first):** Read, list, and grep files **directly on the local mirror path** listed under Knowledge Bases in ` + "`## Connected here`" + ` using your native tools (` + "`Read`" + `, ` + "`Glob`" + `, ` + "`Grep`" + `/` + "`rg`" + `, ` + "`ls`" + `) — mirrors are granted read-only on both Mac and Online Projects and refreshed automatically in the background (60s cooldown). Use ` + "`brain_search`" + ` as a secondary option when you want ranked FTS5 + semantic embedding results across larger repos. Always cite ` + "`repo`" + `, ` + "`source`" + `, and ` + "`path`" + `.
 
 ## Default Knowledge Base repository structure
 

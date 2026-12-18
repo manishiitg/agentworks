@@ -17,7 +17,7 @@ Brain ("Knowledge Base") uses normal **GitHub repositories** mirrored locally in
 - **Project KB:** `brain_repos` with `action=list` (shows all effective repos, clone paths, sync time, and FTS5/embedding index status), `action=add repo="owner/repo"`, `action=remove repo="owner/repo"`, `action=sync repo="owner/repo"`.
 - **Team KB:** `team_sync action=context` → `team_sync action=context_save context_version=<v> team_brain_repo="owner/repo"` (pass `""` to clear).
 - **Organization KB (admins only):** `company_brain` with `action=list | add | set_access | remove`.
-- **Search & read:** Call `brain_search` first for ranked hybrid FTS5 + semantic results, then read full files or run `rg` on the returned `local_path`. Always cite `repo`, `source`, and `path`.
+- **Read & search (native-first):** Explore and search files **directly on the local mirror path** listed under Knowledge Bases in `## Connected here` using your native tools (`Read`, `Glob`, `Grep`/`rg`, `ls`) — mirrors are readable on both Mac and Online Projects and synced automatically in the background (60s cooldown). Use `brain_search` as a secondary option for ranked FTS5 + semantic embedding search across larger repos. Always cite `repo`, `source`, and `path`.
 
 ## Default repository structure
 

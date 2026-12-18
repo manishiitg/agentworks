@@ -744,7 +744,7 @@ func connectedBrainReposPromptLine(ctx context.Context, person, workspacePath st
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("- **Knowledge Bases** (GitHub-backed local mirrors — read files or run `rg` directly on the local path, use `brain_search` for ranked/semantic search, and push edits via `git`/PRs):")
+	b.WriteString("- **Knowledge Bases** (GitHub-backed local mirrors, synced automatically in the background — inspect and search files directly on the local path with your native Read/Glob/Grep/`rg`/`ls` tools first; use `brain_search` as a secondary option for ranked/semantic search, and propose edits via `git`/GitHub PRs):")
 	for _, eff := range repos {
 		st, err := mgr.Status(eff.Repo)
 		if err != nil {
@@ -1365,4 +1365,37 @@ func authorizedBrainMirrorReadPaths(ctx context.Context, personID, workspace str
 		}
 	}
 	return paths, len(skippedList)
+}
+
+// triggerBrainMirrorBackgroundSync kicks off a non-blocking background refresh of each
+// caller-authorized Knowledge Base mirror attached to this workspace. Manager.Sync enforces
+// a per-repo 60s cooldown, so steady turns are a fast no-op while native filesystem reads
+// (ls/rg/Read) stay fresh even when brain_search is never called.
+func triggerBrainMirrorBackgroundSync(personID, workspace string) {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return
+	}
+	effective := effectiveBrainRepos(context.Background(), personID, workspace)
+	if len(effective) == 0 {
+		return
+	}
+	slugs := effectiveBrainRepoSlugs(effective)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		allowed, _, tok := authorizeBrainReposForCaller(ctx, personID, workspace, slugs)
+		if len(allowed) == 0 {
+			return
+		}
+		mgr, err := brainRepoManager()
+		if err != nil {
+			return
+		}
+		for _, slug := range allowed {
+			if _, err := mgr.Sync(ctx, slug, tok, false); err != nil {
+				log.Printf("[BRAIN_REPO] event=bg_sync_failed repo=%s person=%s reason=%v", slug, personID, err)
+			}
+		}
+	}()
 }
