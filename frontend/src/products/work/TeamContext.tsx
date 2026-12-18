@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useEffect, useState } from 'react'
-import { BookOpen, Building2, ChevronRight, ExternalLink, FileText, GitBranch, Hash, Layers, Link2, MoreHorizontal, PanelsTopLeft, Plus, RefreshCw, Trash2, Users, Workflow } from 'lucide-react'
+import { BookOpen, Building2, ChevronRight, ExternalLink, FileText, GitBranch, Hash, Layers, Link2, MoreHorizontal, PanelsTopLeft, Plus, RefreshCw, Users, Workflow } from 'lucide-react'
 import type { BrainRepoItem } from '../../services/knowledgebaseApi'
 import { BrainRepoMeta, formatBrainSyncLabel } from '../../components/workflow/BrainRepoMeta'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
@@ -30,6 +30,10 @@ const askBrainPrompt = (repo?: string) => repo
 const saveDecisionPrompt = (teamRepo?: string) => teamRepo
   ? `Help me save a team decision. Ask which decision if unclear. Draft a short, non-private markdown decision (for example under decisions/) and show the exact draft and target repository (${teamRepo}) with Save / Skip. Never write without explicit approval. On Save, open a GitHub pull request against ${teamRepo} using my existing GitHub access. Never silently write to an inherited Organization repository or publish private content.`
   : 'Help me save a team decision. Ask which decision if unclear. Draft a short, non-private markdown decision (for example under decisions/) and show the exact draft and proposed GitHub repository with Save / Skip. No Team Knowledge Base repository is configured yet; never silently write to an inherited Organization repository — ask which repository to target (or set team_brain_repo via team_sync action=context_save) before opening a GitHub pull request on Save. Never publish private content or write on Skip.'
+
+const setTeamRepoPrompt = (currentRepo?: string) => currentRepo
+  ? `Update or detach this Team's Knowledge Base repository (currently ${currentRepo}) in this chat using team_sync action=context_save with team_brain_repo. Ask me which owner/repo to use (or whether to clear it).`
+  : 'Set up a GitHub Knowledge Base repository for this Team in this chat (no new tab needed). Ask whether to link an existing owner/repo or create a new private repo with the default structure (README.md, decisions/, runbooks/, architecture/), then attach it with team_sync action=context_save team_brain_repo="owner/repo".'
 
 /** Agents fill Team context (owner, 14 Dec 20:18: "No one is going to add this manually"). One prepared request to the
  * open chat, shown there as one "Finding team resources…" card; the agent adds what it finds at once and says why. */
@@ -67,15 +71,12 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
   const [asked, setAsked] = useState(false)
   const [query, search] = useState('')
   const [refresh, reload] = useState(0)
-  const [editingRepo, setEditingRepo] = useState(false)
-  const [repoInput, setRepoInput] = useState('')
   const { project, connection, sshConnection, localProject, folderId } = target
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     setCatalog(undefined)
-    setEditingRepo(false)
     fail('')
     void teamRequest<Catalog>({ project, connection, sshConnection, localProject, folderId }, '/checklists', 'POST', { action: 'context' }, false, signal)
       .then(data => { if (!signal.aborted) setCatalog(data) })
@@ -87,30 +88,6 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
     fail('')
     if (!sendToOpenChat(projectId, prompt)) { fail('Open your own chat in this project first.'); return false }
     return true
-  }
-
-  async function saveTeamBrainRepo(nextRepo: string) {
-    if (!catalog || busy) return
-    setBusy(true)
-    fail('')
-    try {
-      const result = await teamRequest<Catalog>(target, '/checklists', 'POST', {
-        action: 'context_save',
-        context_version: catalog.version,
-        team_brain_repo: nextRepo.trim(),
-      })
-      setCatalog({
-        ...catalog,
-        version: result.version,
-        sources: result.sources,
-        team_brain_repo: result.team_brain_repo,
-        brain_repos: result.brain_repos,
-        can_edit: result.can_edit ?? catalog.can_edit,
-      })
-      setEditingRepo(false)
-      setRepoInput('')
-    } catch (err) { fail(teamFailure(err).message) }
-    finally { setBusy(false) }
   }
 
   async function removeSource(source: Source) {
@@ -165,28 +142,13 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
     {(filteredRepos.length > 0 || (!term && !onboarding && catalog.can_edit)) && <section aria-label="Knowledge repositories" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h4 className="flex items-center gap-1.5 font-medium"><BookOpen className="size-3.5 text-muted-foreground" />Knowledge repositories</h4>
-        {!onboarding && catalog.can_edit && !editingRepo && <button type="button" className={link} onClick={() => { setRepoInput(catalog.team_brain_repo || ''); setEditingRepo(true) }}>
-          {catalog.team_brain_repo ? 'Change Team repo' : 'Add Team repo'}
+        {!onboarding && catalog.can_edit && <button type="button" className={link} onClick={() => void send(setTeamRepoPrompt(catalog.team_brain_repo))}>
+          {catalog.team_brain_repo ? 'Manage with AI' : 'Ask AI to set up'}
         </button>}
       </div>
 
-      {editingRepo && <form className="flex items-center gap-1.5" onSubmit={e => { e.preventDefault(); void saveTeamBrainRepo(repoInput) }}>
-        <input
-          type="text"
-          aria-label="Team Knowledge Base repository"
-          placeholder="owner/repo"
-          value={repoInput}
-          disabled={busy}
-          onChange={e => setRepoInput(e.target.value)}
-          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
-        />
-        <button type="submit" disabled={busy || !repoInput.trim()} className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-50">Save</button>
-        <button type="button" disabled={busy} onClick={() => { setEditingRepo(false); setRepoInput('') }} className="rounded-md border border-border px-2 py-1 text-[11px] hover:bg-muted">Cancel</button>
-      </form>}
-
       {filteredRepos.length > 0 && <ul className="space-y-1.5">
         {filteredRepos.map(repo => {
-          const isTeamRepo = repo.source === 'team' || repo.sources?.includes('team')
           const desc = repo.description || repo.readme_summary
           return <li key={repo.repo} className="space-y-1 rounded-lg border border-border px-2.5 py-2">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -217,13 +179,6 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {!onboarding && <button type="button" className={link} onClick={() => void send(askBrainPrompt(repo.repo))}>Ask in chat</button>}
-                {!onboarding && catalog.can_edit && isTeamRepo && catalog.team_brain_repo?.toLowerCase() === repo.repo.toLowerCase() && (
-                  <button type="button" disabled={busy} aria-label={`Remove ${repo.repo} from Team Brain`} title="Remove Team repository"
-                    onClick={() => void saveTeamBrainRepo('')}
-                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50">
-                    <Trash2 className="size-3" />
-                  </button>
-                )}
               </div>
             </div>
             {desc && <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{desc}</p>}

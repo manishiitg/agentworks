@@ -526,6 +526,45 @@
   },
   {
     "family": "brain",
+    "name": "repos_list",
+    "member": "brain_repos__list",
+    "description": "List effective GitHub Knowledge Base repositories for this project (Organization, Team, and Project) with clone paths, sync time, and FTS5/embedding index status.",
+    "source": "brain_repos",
+    "source_action": "list"
+  },
+  {
+    "family": "brain",
+    "name": "repos_add",
+    "member": "brain_repos__add",
+    "description": "Attach a GitHub repository (owner/repo) as a Knowledge Base for this project and sync it immediately.",
+    "source": "brain_repos",
+    "source_action": "add"
+  },
+  {
+    "family": "brain",
+    "name": "repos_remove",
+    "member": "brain_repos__remove",
+    "description": "Detach a project-level GitHub Knowledge Base repository from this project.",
+    "source": "brain_repos",
+    "source_action": "remove"
+  },
+  {
+    "family": "brain",
+    "name": "repos_sync",
+    "member": "brain_repos__sync",
+    "description": "Force-pull and re-index a GitHub Knowledge Base repository now.",
+    "source": "brain_repos",
+    "source_action": "sync"
+  },
+  {
+    "family": "brain",
+    "name": "search_repos",
+    "member": "brain_search__search",
+    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using hybrid FTS5 + semantic embedding search.",
+    "source": "brain_search"
+  },
+  {
+    "family": "brain",
     "name": "access_inspect",
     "member": "brain_access__inspect",
     "description": "Show who can read or edit a Brain folder.",

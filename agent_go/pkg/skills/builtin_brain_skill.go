@@ -44,7 +44,8 @@ When creating or organizing a Knowledge Base repository, use this clean layout:
 
 ## Writing & hygiene rules
 
-1. **Draft before writing:** When proposing a decision or doc update, show the exact short, non-private markdown draft and target repository with **Save / Skip**. Never write without explicit approval.
+1. **No dedicated Brain agent needed:** Setting up or attaching a Knowledge Base is a shared project/team setup — do it right in the current chat without opening a new tab or creating a separate Brain agent. Every existing agent in the project automatically receives the attached repo summary in ` + "`## Connected here`" + ` and shares the same mirror. Optionally add one short line to ` + "`PROJECT_INSTRUCTIONS.md`" + ` so every agent knows when to contribute.
+2. **Draft before writing:** When proposing a decision or doc update, show the exact short, non-private markdown draft and target repository with **Save / Skip**. Never write without explicit approval.
 2. **Default to a GitHub PR:** On Save, open a GitHub pull request against the target repository using the person's existing GitHub access (` + "`gh`" + ` / git / GitHub integration).
 3. **Never commit secrets:** Never store tokens, passwords, private keys, private DMs, or personal scratch notes in a Knowledge Base repo. Store secrets in Vault by name.
 4. **Keep stores separate:** Personal durable notes stay in ` + "`MEMORY.md`" + `; reusable agent procedures live in ` + "`Organization › Plugins`" + ` / skills (` + "`company_skills`" + `), not Knowledge Base repos.

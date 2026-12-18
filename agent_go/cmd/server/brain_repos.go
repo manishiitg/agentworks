@@ -1049,3 +1049,282 @@ func bindWorkflowStepIdentity(requestCtx context.Context, rootSession string, ex
 		}
 	}
 }
+
+// externalBrainReposDefinition registers brain_repos in the external MCP / CLI bridge catalog
+// so Claude Code, Codex, AGY, and MCP chats can list, attach, remove, and sync project Knowledge Bases.
+func externalBrainReposDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
+	add(toolBrainRepos, "List, attach, detach, or sync GitHub Knowledge Base (Brain) repositories for this project. Works standalone on Mac (using local gh/SSH) and automatically includes inherited Organization and Team repos when connected.", true, false, map[string]any{
+		"crew_id": externalString("Project ID."),
+		"action": map[string]any{
+			"type":        "string",
+			"enum":        []any{"list", "add", "remove", "sync"},
+			"description": "list: show effective repos across Organization/Team/Project with clone paths and FTS5/embedding index status; add: attach owner/repo to this project and sync; remove: detach a project-level repo; sync: force-pull and re-index now.",
+		},
+		"repo": externalString("GitHub repository (owner/repo or https://github.com/owner/repo). Required for add, remove, and sync."),
+	}, "crew_id", "action")
+}
+
+func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || !activeMCPPerson(claims.UserID) {
+		externalError(w, http.StatusForbidden, "forbidden", "An active AgentWorks account is required.")
+		return
+	}
+	crewID := externalArg(args, "crew_id")
+	action := strings.ToLower(strings.TrimSpace(externalArg(args, "action")))
+	if crewID == "" {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "crew_id is required.")
+		return
+	}
+	if action == "add" || action == "remove" {
+		if status, message := externalCrewAuthorGate(claims); status != 0 {
+			externalError(w, status, "forbidden", message)
+			return
+		}
+		if token := claims.AccessToken; token != nil && (!token.Allows("crews:write") || !token.AllowsCrew(crewID)) {
+			externalError(w, http.StatusForbidden, "insufficient_scope", "This connection cannot edit this project.")
+			return
+		}
+	} else if token := claims.AccessToken; token != nil && (!token.Allows("crews:read") || !token.AllowsCrew(crewID)) {
+		externalError(w, http.StatusForbidden, "insufficient_scope", "This connection cannot read this project.")
+		return
+	}
+	crew, _, _, ok := api.externalCrewResolve(r.Context(), claims, crewID)
+	if !ok {
+		externalError(w, http.StatusNotFound, "not_found", "Project not found or not allowed.")
+		return
+	}
+	workspace := strings.TrimSpace(crew.Binding.WorkspacePath)
+	person := claims.UserID
+
+	mgr, err := brainRepoManager()
+	if err != nil {
+		externalError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	tok, localBypass := callerGitHubTokenForBrain(r.Context(), person, workspace)
+	checker := brainRepoAccessChecker()
+	rawRepo := externalArg(args, "repo")
+
+	switch action {
+	case "list":
+		effective := effectiveBrainRepos(r.Context(), person, workspace)
+		items := make([]brainRepoUIItem, 0, len(effective))
+		for _, eff := range effective {
+			st, err := mgr.Status(eff.Repo)
+			if err != nil {
+				continue
+			}
+			var acc brainrepo.AccessResult
+			if localBypass {
+				acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
+			} else {
+				acc = checker.Check(r.Context(), person, tok, eff.Repo)
+			}
+			items = append(items, brainRepoUIItem{
+				Repo:                st.Repo,
+				Description:         eff.Description,
+				LocalPath:           st.LocalPath,
+				ReadmeSummary:       st.ReadmeSummary,
+				HeadSHA:             st.HeadSHA,
+				LastSyncedAt:        st.LastSyncedAt,
+				Synced:              st.Synced,
+				FTSDocCount:         st.FTSDocCount,
+				EmbeddingChunkCount: st.EmbeddingChunkCount,
+				EmbeddingModel:      st.EmbeddingModel,
+				EmbeddingConfigured: st.EmbeddingConfigured,
+				GitHubURL:           "https://github.com/" + st.Repo,
+				Source:              eff.Source,
+				Sources:             eff.Sources,
+				Audience:            eff.Audience,
+				AllowedTeams:        eff.AllowedTeams,
+				AllowedTeamNames:    eff.AllowedTeamNames,
+				Access:              acc,
+			})
+		}
+		externalJSON(w, map[string]any{
+			"repos":            items,
+			"can_manage":       crewProjectOwnedByCallerStrict(person, workspace),
+			"github_connected": localBypass || tok != "",
+		})
+
+	case "add":
+		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return
+		}
+		if !crewProjectOwnedByCallerStrict(person, workspace) {
+			externalError(w, http.StatusForbidden, "forbidden", "Only this project's owner can add Knowledge Base repositories.")
+			return
+		}
+		if !localBypass {
+			acc := checker.Check(r.Context(), person, tok, slug)
+			if !acc.Pull {
+				externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
+				return
+			}
+		}
+		current := projectBrainRepos(r.Context(), workspace)
+		updated, err := setProjectBrainRepos(r.Context(), person, workspace, append(current, slug))
+		if err != nil {
+			externalError(w, http.StatusForbidden, "forbidden", err.Error())
+			return
+		}
+		st, syncErr := mgr.Sync(r.Context(), slug, tok, true)
+		if syncErr != nil {
+			log.Printf("[BRAIN_REPO] event=external_add_initial_sync_failed repo=%s person=%s reason=%v", slug, person, syncErr)
+		}
+		externalJSON(w, map[string]any{
+			"repo":   slug,
+			"repos":  updated,
+			"status": st,
+			"synced": syncErr == nil,
+		})
+
+	case "remove":
+		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return
+		}
+		if !crewProjectOwnedByCallerStrict(person, workspace) {
+			externalError(w, http.StatusForbidden, "forbidden", "Only this project's owner can remove Knowledge Base repositories.")
+			return
+		}
+		current := projectBrainRepos(r.Context(), workspace)
+		next := make([]string, 0, len(current))
+		for _, item := range current {
+			if !strings.EqualFold(item, slug) {
+				next = append(next, item)
+			}
+		}
+		updated, err := setProjectBrainRepos(r.Context(), person, workspace, next)
+		if err != nil {
+			externalError(w, http.StatusForbidden, "forbidden", err.Error())
+			return
+		}
+		externalJSON(w, map[string]any{"removed": slug, "repos": updated})
+
+	case "sync":
+		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return
+		}
+		if !localBypass {
+			acc := checker.Check(r.Context(), person, tok, slug)
+			if !acc.Pull {
+				externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
+				return
+			}
+		}
+		st, err := mgr.Sync(r.Context(), slug, tok, true)
+		if err != nil {
+			externalError(w, http.StatusBadGateway, "sync_failed", err.Error())
+			return
+		}
+		externalJSON(w, map[string]any{"status": st})
+
+	default:
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "action must be list, add, remove, or sync.")
+	}
+}
+
+// externalBrainSearchDefinition registers brain_search in the external MCP / CLI bridge catalog.
+func externalBrainSearchDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
+	add(toolBrainSearch, "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using hybrid full-text (FTS5) and semantic embedding search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets.", false, false, map[string]any{
+		"crew_id": externalString("Project ID."),
+		"query":   externalString("Search query (keywords or natural-language question)."),
+		"repo":    externalString("Optional owner/repo filter to restrict search to one attached Knowledge Base repo."),
+		"limit":   externalInteger(1, 30),
+	}, "crew_id", "query")
+}
+
+func (api *StreamingAPI) externalBrainSearchCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || !activeMCPPerson(claims.UserID) {
+		externalError(w, http.StatusForbidden, "forbidden", "An active AgentWorks account is required.")
+		return
+	}
+	crewID := externalArg(args, "crew_id")
+	if crewID == "" {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "crew_id is required.")
+		return
+	}
+	if token := claims.AccessToken; token != nil && (!token.Allows("crews:read") || !token.AllowsCrew(crewID)) {
+		externalError(w, http.StatusForbidden, "insufficient_scope", "This connection cannot read this project.")
+		return
+	}
+	crew, _, _, ok := api.externalCrewResolve(r.Context(), claims, crewID)
+	if !ok {
+		externalError(w, http.StatusNotFound, "not_found", "Project not found or not allowed.")
+		return
+	}
+	workspace := strings.TrimSpace(crew.Binding.WorkspacePath)
+	person := claims.UserID
+	query := strings.TrimSpace(externalArg(args, "query"))
+	if query == "" {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "query is required.")
+		return
+	}
+	limit := 10
+	if rawLimit, ok := args["limit"].(float64); ok && rawLimit > 0 {
+		limit = int(rawLimit)
+	}
+	effective := effectiveBrainRepos(r.Context(), person, workspace)
+	currentRepos := effectiveBrainRepoSlugs(effective)
+	if len(currentRepos) == 0 {
+		externalJSON(w, map[string]any{
+			"hits":    []brainSearchHitWithSource{},
+			"message": "No GitHub Knowledge Base repositories are attached to this project.",
+		})
+		return
+	}
+	targetRepos := currentRepos
+	if repoFilter := strings.TrimSpace(externalArg(args, "repo")); repoFilter != "" {
+		norm, err := brainrepo.NormalizeRepoSlug(repoFilter)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return
+		}
+		found := false
+		for _, item := range currentRepos {
+			if strings.EqualFold(item, norm) {
+				targetRepos = []string{item}
+				found = true
+				break
+			}
+		}
+		if !found {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", fmt.Sprintf("repository %q is not attached to this project", norm))
+			return
+		}
+	}
+	allowed, skipped, tok := authorizeBrainReposForCaller(r.Context(), person, workspace, targetRepos)
+	if len(allowed) == 0 {
+		externalJSON(w, map[string]any{
+			"hits":          []brainSearchHitWithSource{},
+			"skipped_repos": skipped,
+			"message":       "Connect GitHub or ensure your GitHub account has read access to the attached Knowledge Base repositories.",
+		})
+		return
+	}
+	mgr, err := brainRepoManager()
+	if err != nil {
+		externalError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	hits, err := mgr.Search(r.Context(), allowed, tok, query, limit)
+	if err != nil {
+		externalError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	payload := map[string]any{
+		"hits": enrichBrainSearchHits(hits, effective),
+	}
+	if len(skipped) > 0 {
+		payload["skipped_repos"] = skipped
+	}
+	externalJSON(w, payload)
+}

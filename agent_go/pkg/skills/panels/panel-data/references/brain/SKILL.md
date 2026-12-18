@@ -30,6 +30,7 @@ When initializing or organizing a Knowledge Base repository:
 
 ## Writing & hygiene rules
 
+- **No dedicated Brain agent needed:** Setting up or attaching a Knowledge Base is shared project/team setup — do it right in the current chat without opening a new tab or creating a separate Brain agent. Every existing agent in the project automatically inherits the repo summary in `## Connected here`. Optionally add a short contribution rule in `PROJECT_INSTRUCTIONS.md`.
 - **Draft + Save / Skip first:** Show the exact short, non-private markdown draft and target repo before writing. On **Save**, default to opening a **GitHub PR** against that repo using existing GitHub access.
 - **No secrets:** Never commit tokens, passwords, private keys, or private DMs. Store secrets in Vault by name.
 - **Separate stores:** Personal notes stay in `MEMORY.md`; reusable agent skills live in `Organization › Plugins` (`company_skills`), not Knowledge Base repos.

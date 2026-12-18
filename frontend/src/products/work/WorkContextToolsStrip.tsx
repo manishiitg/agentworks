@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../
 import { TID } from '../../testids'
 
 export type WorkContextToolItem = {
-  id: 'connections' | 'automations' | 'remote' | 'artifacts'
+  id: 'connections' | 'automations' | 'remote' | 'artifacts' | 'brain'
   icon: LucideIcon
   hint: string
   count?: number
