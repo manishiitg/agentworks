@@ -28,6 +28,7 @@ func TestPersonalMCPStrictReadOnlyOAuthModeToggleAndHardRefusals(t *testing.T) {
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("PUBLIC_URL", "https://example.com")
+	t.Setenv("AUTH_SECRET", "test-secret-for-personal-mcp-oauth-mode-tests")
 
 	f := newExternalToolsFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","products":["work"]}]}`)
