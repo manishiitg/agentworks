@@ -91,7 +91,18 @@ func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 	}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeCrewTeamActivityPost(context.Background(), "proj-alpha", "owner", "ag-readable", "decision", "Keep idempotency keys per invoice run", "", ""); err != nil {
+	if err := fsutil.WriteJSONAtomic(filepath.Join(alphaDir, "activity.json"), crewTeamActivityPosts{
+		Decisions: []crewTeamActivityPost{{
+			ID:      "dec-1",
+			Kind:    "decision",
+			OwnerID: "owner",
+			Person:  "owner",
+			AgentID: "ag-readable",
+			Agent:   "Invoice API",
+			Line:    "Keep idempotency keys per invoice run",
+			At:      time.Now().UTC().Add(-15 * time.Minute),
+		}},
+	}, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
