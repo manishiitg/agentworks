@@ -230,6 +230,9 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		}
 	} else if st, sa, _, found := crewServerPairAgent(r.Context(), project, caller, agentID); found {
 		t, a, ok = st, sa, true
+	} else if ca, found := t.Agents[agentID]; err == nil && found && crewPairChosenOutsider(t, t.withProjectRecord(ca), caller) {
+		a, ok = ca, true
+		logOnlineAgent("pair_admitted", "project", project, "agent", ca.ID, "viewer", teamLogID(caller), "scope", "chosen_outside_team")
 	} else {
 		return crewPairAdmitted{}, http.StatusForbidden, "team_forbidden", "This Team is not available to you."
 	}
@@ -251,7 +254,7 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	// Recheck every operation, including a composer opened before a downgrade.
 	shared := t.withProjectRecord(a)
 	if !t.canWrite(a.ID, caller, now) {
-		if shared.canReadAt(caller, now) && crewPairViewerInScope(t, caller) {
+		if shared.canReadAt(caller, now) && crewPairViewerInScopeFor(t, shared, caller) {
 			logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s outcome=refused reason=view_only", project, a.ID, logUsernameForUserID(caller))
 			return crewPairAdmitted{}, http.StatusForbidden, "view_only", "You can view this chat. Ask through your own agent or ask the owner to let you type."
 		}

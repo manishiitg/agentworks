@@ -168,7 +168,7 @@ func projectAgentTypeAccess(t crewTeam, project, agentID, sender string) (bool, 
 		return false, "not_registered"
 	}
 	now := crewPairNow()
-	inProject := slices.Contains(projectAgentAudience(project), sender) || crewPairViewerInScope(t, sender)
+	inProject := slices.Contains(projectAgentAudience(project), sender) || crewPairViewerInScopeFor(t, a, sender)
 	if inProject && a.canPairTypeAt(sender, now) {
 		return true, "can_type"
 	}
@@ -179,6 +179,21 @@ func projectAgentTypeAccess(t crewTeam, project, agentID, sender string) (bool, 
 		return false, "pair_expired"
 	}
 	return false, "not_shared"
+}
+
+// projectAgentChosenOutsider: sender is outside the project but chosen on the Pairing list of the agent on key
+// (Online Agents v1, #9057), so a turn they type into that one chat passes the project gate.
+func projectAgentChosenOutsider(project, key, sender string) bool {
+	t, err := readCrewTeam(project)
+	if err != nil {
+		return false
+	}
+	for _, a := range t.Agents {
+		if a.ID != "" && (a.ChatKey == key || a.ID == key) {
+			return crewPairChosenOutsider(t, t.withProjectRecord(a), sender)
+		}
+	}
+	return false
 }
 
 // projectAgentTypeRefusal is what a person who may not type in the chat is told.
