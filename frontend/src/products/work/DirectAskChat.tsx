@@ -3,14 +3,25 @@ import { ArrowLeft, Loader2, Lock, MessageSquareShare, Pin, Play, WifiOff } from
 import { Avatar } from '../../components/ui/Avatar'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { ownerShortName } from '../../components/chat/chatTabName'
+import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { openAppProduct } from '../../utils/appNavigation'
 import { fillAskFromMyAgentDraft } from '../../utils/agentPurposeDraft'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { AgentAskThread, teamAgentMail, TeamAgentMailError, type MailRefusal } from './TeamAgentAsk'
 import { ModeChip } from './TeammateChatMode'
 import { useTeamTab, type TeamTarget } from './teamApi'
 import type { DirectAskAgent, DirectAskFunction, TerminalConversationSelection } from './terminalConversationSelection'
 import { canAskSeparatelyFromAgent } from './unifiedShareReceiver'
+import {
+  ORG_SHARED_PIN_PROJECT,
+  resolveSharedPinScope,
+  sharedPinScopeKey,
+  useSharedAgentPins,
+  type PinnedAskAgent,
+  type SharedPinScope,
+} from './sharedAgentPins'
 import { randomUUID } from '../../utils/randomUUID'
 
 const ASK_REVOKED_CODES = new Set([
@@ -29,6 +40,7 @@ export interface DirectAskChatProps {
   scope?: string
   onBack?: () => void
   backLabel?: string
+  pinScope?: SharedPinScope
   isPinned?: boolean
   onTogglePin?: () => void
   onAskViaMyAgent?: (question?: string) => void
@@ -90,8 +102,11 @@ function useLiveAskAgent(agent: DirectAskAgent, projectId?: string) {
     reasoning_effort: liveReach?.reasoning_effort || liveAgent?.reasoning_effort,
   }
   const place = liveAgent?.place || liveReach?.place || agent.place
+  const ownerId = liveAgent?.owner_id || liveReach?.person_id || agent.ownerId
+  const teamViewerId = team.view?.people?.find(person => person.you)?.user_id || ''
   return {
     name,
+    ownerId,
     ownerName,
     purpose,
     examples,
@@ -103,7 +118,67 @@ function useLiveAskAgent(agent: DirectAskAgent, projectId?: string) {
     runtime,
     place,
     revokedByTeam,
+    teamViewerId,
     teamError: team.error,
+  }
+}
+
+function useResolvedDirectAskPin(
+  agent: DirectAskAgent,
+  live: ReturnType<typeof useLiveAskAgent>,
+  target: TeamTarget,
+  projectId: string,
+  overridePinned?: boolean,
+  overrideToggle?: () => void,
+  explicitPinScope?: SharedPinScope,
+) {
+  const authUserId = useAuthStore(state => state.user?.id) || ''
+  const connections = useConnectedWorkStore(state => state?.connections)
+  const server = target.connection || agent.connection || getRawActiveWorkspaceId() || 'local'
+  const connUserId = Array.isArray(connections)
+    ? connections.find(conn => conn.id === server)?.user?.id || ''
+    : ''
+  const isOrg = agent.source === 'org'
+  const viewer = isOrg
+    ? connUserId || authUserId
+    : live.teamViewerId || connUserId || authUserId
+  const pinProject = isOrg ? ORG_SHARED_PIN_PROJECT : projectId || target.localProject || target.project || ''
+  const scope = explicitPinScope || resolveSharedPinScope({ viewer, server, project: pinProject })
+  const canUseStorePin = !overrideToggle && Boolean(sharedPinScopeKey(scope)) && Boolean(live.address) && !live.revokedByTeam
+  const storePins = useSharedAgentPins(canUseStorePin ? scope : undefined)
+
+  if (overrideToggle) {
+    return { isPinned: Boolean(overridePinned), onTogglePin: overrideToggle }
+  }
+  if (!canUseStorePin) {
+    return { isPinned: false, onTogglePin: undefined }
+  }
+  const pinned = storePins.isPinned(agent.id) || storePins.isPinned(live.address)
+  const payload: PinnedAskAgent = {
+    id: agent.id,
+    address: live.address,
+    name: live.name,
+    ownerId: live.ownerId,
+    ownerName: live.ownerName || undefined,
+    avatarUrl: live.avatar.avatar_url,
+    avatarColor: live.avatar.avatar_color,
+    avatarIcon: live.avatar.avatar_icon,
+    purpose: live.purpose || undefined,
+    examples: live.examples.length ? live.examples : undefined,
+    questionsOnly: live.questionsOnly,
+    functions: agent.functions,
+    online: live.online,
+    place: live.place,
+    projectId: agent.projectId || target.project || undefined,
+    projectName: agent.projectName,
+    connection: target.connection || agent.connection,
+    source: isOrg ? 'org' : 'team',
+  }
+  return {
+    isPinned: pinned,
+    onTogglePin: () => {
+      storePins.togglePin(payload)
+    },
   }
 }
 
@@ -139,6 +214,7 @@ export function DirectAskHeader({
     connection: selection.target.connection,
   }
   const live = useLiveAskAgent(base, selection.projectId)
+  const pin = useResolvedDirectAskPin(base, live, selection.target, selection.projectId, isPinned, onTogglePin)
   const stateLabel = live.working ? 'Working' : live.online === false ? 'Offline' : 'Online'
   return (
     <div data-agent-header data-testid="direct-ask-header" className="flex min-w-0 flex-1 items-center gap-2 text-sm">
@@ -179,16 +255,16 @@ export function DirectAskHeader({
           </span>
         )}
       </span>
-      {onTogglePin && (
+      {pin.onTogglePin && (
         <button
           type="button"
           data-testid="direct-ask-pin"
-          aria-pressed={Boolean(isPinned)}
-          onClick={onTogglePin}
+          aria-pressed={pin.isPinned}
+          onClick={pin.onTogglePin}
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
         >
           <Pin aria-hidden="true" className="h-3 w-3" />
-          {isPinned ? 'Unpin' : 'Pin'}
+          {pin.isPinned ? 'Unpin' : 'Pin'}
         </button>
       )}
     </div>
@@ -206,6 +282,7 @@ export function DirectAskChat({
   scope,
   onBack,
   backLabel = 'Back',
+  pinScope,
   isPinned,
   onTogglePin,
   onAskViaMyAgent,
@@ -214,6 +291,8 @@ export function DirectAskChat({
 }: DirectAskChatProps) {
   const projectId = agent.projectId || target.project || ''
   const live = useLiveAskAgent(agent, projectId)
+  const pin = useResolvedDirectAskPin(agent, live, target, projectId, isPinned, onTogglePin, pinScope)
+  const showBannerPin = Boolean(pin.onTogglePin) && (!hideHeader || Boolean(onTogglePin))
   const [revokedNotice, setRevokedNotice] = useState('')
   const [activeFn, setActiveFn] = useState<DirectAskFunction | null>(null)
   const [fnInputs, setFnInputs] = useState<Record<string, string>>({})
@@ -343,16 +422,16 @@ export function DirectAskChat({
               {backLabel}
             </button>
           )}
-          {onTogglePin && (
+          {showBannerPin && pin.onTogglePin && (
             <button
               type="button"
               data-testid="direct-ask-pin"
-              aria-pressed={Boolean(isPinned)}
-              onClick={onTogglePin}
+              aria-pressed={pin.isPinned}
+              onClick={pin.onTogglePin}
               className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
             >
               <Pin aria-hidden="true" className="h-3 w-3" />
-              {isPinned ? 'Unpin' : 'Pin'}
+              {pin.isPinned ? 'Unpin' : 'Pin'}
             </button>
           )}
           <button
