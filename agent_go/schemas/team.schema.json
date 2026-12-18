@@ -342,6 +342,12 @@
         "pair_access_enabled": {
           "type": "boolean"
         },
+        "pair_expires_at": {
+          "type": "string"
+        },
+        "pair_timer_enabled": {
+          "type": "boolean"
+        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamAudiencePerson"
@@ -2071,6 +2077,9 @@
         "active": {
           "type": "boolean"
         },
+        "expires_at": {
+          "type": "string"
+        },
         "joined": {
           "type": "boolean"
         },
@@ -2771,6 +2780,9 @@
         "pair": {
           "$ref": "#/$defs/TeamPairState"
         },
+        "pair_expires_at": {
+          "type": "string"
+        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamAudiencePerson"
@@ -3157,6 +3169,9 @@
             "$ref": "#/$defs/TeamOnlineProject"
           },
           "type": "array"
+        },
+        "pair_timer_enabled": {
+          "type": "boolean"
         },
         "panel_kind": {
           "type": "string"

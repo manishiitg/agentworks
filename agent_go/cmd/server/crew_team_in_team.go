@@ -308,8 +308,21 @@ func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audienc
 }
 
 func saveCrewTeamPair(ctx context.Context, project, person, key, audience string, people []string, access *crewPairAccess) error {
+	return saveCrewTeamPairWithTimer(ctx, project, person, key, audience, people, access, "")
+}
+
+func saveCrewTeamPairWithTimer(ctx context.Context, project, person, key, audience string, people []string, access *crewPairAccess, timerAction string) error {
 	if audience != crewTeamAudienceOnlyMe && audience != crewTeamAudienceChosen && audience != crewTeamAudienceWholeTeam {
 		return errCrewShareUnknown
+	}
+	if timerAction != "" {
+		if !validCrewPairTimer(timerAction) {
+			return errCrewPairTimerInvalid
+		}
+		if pairTimerCreatesOrExtends(timerAction) && !crewPairTimerEnabled() {
+			logTeamShareDecision("refused", project, key, person, audience, crewPairAccessLogLabel(access), "", "pair_timer_disabled")
+			return errCrewPairTimerDisabled
+		}
 	}
 	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
 	dir, err := crewTeamDir(project)
@@ -342,18 +355,34 @@ func saveCrewTeamPair(ctx context.Context, project, person, key, audience string
 			audience = crewTeamAudienceOnlyMe
 		}
 	}
+	if audience == crewTeamAudienceOnlyMe && pairTimerCreatesOrExtends(timerAction) {
+		logTeamShareDecision("refused", project, stored, person, audience, "none", "", "pair_not_active")
+		return errCrewPairTimerInvalid
+	}
 	if a, ok := t.Agents[stored]; ok && a.Kind == "terminal" && audience == crewTeamAudienceChosen {
 		return errCrewPairTerminal
 	}
+	now := crewPairNow()
 	before := t.withProjectRecord(t.Agents[stored])
 	policy, err := pairAccessForSave(t, before, audience, chosen, access)
 	if err != nil {
 		return crewTeamAudienceRefusal(project, stored, person, "pair", "invalid_access", err)
 	}
-	was := before.audience()
+	nextExpiresAt, timerEvent, err := resolveCrewPairExpiresAt(before, audience, timerAction, now)
+	if err != nil {
+		reason := "invalid_pair_timer"
+		if errors.Is(err, errCrewPairSessionExpired) {
+			reason = "pair_expired"
+		}
+		logTeamShareDecision("refused", project, stored, person, audience, crewPairAccessLogLabel(policy), before.activePairExpiresAt(now), reason)
+		return err
+	}
+	was := before.audienceAt(now)
+	wasExpires := before.activePairExpiresAt(now)
 	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) {
 		a.setAudience(audience, chosen)
 		a.PairAccess = policy
+		a.PairExpiresAt = nextExpiresAt
 		a.AccessEdited = true
 		switch audience {
 		case crewTeamAudienceWholeTeam:
@@ -376,13 +405,23 @@ func saveCrewTeamPair(ctx context.Context, project, person, key, audience string
 	}); err != nil {
 		return err
 	}
-	if was != audience || !slices.Equal(before.People, chosen) || !reflect.DeepEqual(before.PairAccess, policy) {
+	if audience == crewTeamAudienceOnlyMe {
+		notice := "This agent didn't get your message because it isn't shared with you anymore. Ask its owner to share it again."
+		if timerAction == crewPairTimerEnd {
+			notice = "This shared session ended."
+		}
+		purgeExpiredHeldPairSends(project, stored, notice)
+	}
+	if was != audience || !slices.Equal(before.People, chosen) || !reflect.DeepEqual(before.PairAccess, policy) || wasExpires != nextExpiresAt {
 		defer noteCrewTeamAgentChanged(project, person, stored)
 	}
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
 	mode, exceptions := "type", 0
 	if policy != nil {
 		mode, exceptions = policy.Default, len(policy.People)
+	}
+	if timerEvent != "" {
+		logTeamShareDecision(timerEvent, project, stored, person, audience, mode, nextExpiresAt, "")
 	}
 	log.Printf("[CREW_TEAM] event=agent_audience default_access=%s exceptions=%d project=%s user=%s agent=%s from=%s audience=%s people=%d revision=%d", mode, exceptions, project, logUsernameForUserID(person), stored, was, audience, len(chosen), t.Revision)
 	return nil

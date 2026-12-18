@@ -1388,6 +1388,9 @@
         "active": {
           "type": "boolean"
         },
+        "expires_at": {
+          "type": "string"
+        },
         "joined": {
           "type": "boolean"
         },

@@ -442,8 +442,10 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 		Pair: share, Shared: a.Shared, OrgShared: a.OrgShared, CanOrgShare: canOrgShare, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
 		RulesLabel: "Permissions…"}
 	ask.PairAccessEnabled = crewPairAccessEnabled() && a.Kind != "terminal"
+	ask.PairTimerEnabled = crewPairTimerEnabled()
 	if agent, ok := t.sharedAgent(a.Key); ok {
 		ask.PairAccess = agent.PairAccess
+		ask.PairExpiresAt = agent.activePairExpiresAt(crewPairNow())
 	}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
