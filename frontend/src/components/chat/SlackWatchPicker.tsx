@@ -106,6 +106,22 @@ interface SlackChannelGroup {
 }
 
 /** Group active Slack watches by channel/DM so 5 thread waits in #dev-qa collapse into one card (#6961). */
+// The same agent help offered elsewhere ("Fix with agent"): opens the chat agent on this watcher to change anything
+// the quick settings above don't cover.
+function ChangeWithAgentButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      data-testid="watch-change-with-agent"
+      onClick={onClick}
+      className="ml-auto inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+    >
+      <Sparkles aria-hidden="true" className="h-3 w-3" />
+      Change with agent
+    </button>
+  )
+}
+
 export function groupSlackWatches(waits: ConditionTrigger[]): SlackChannelGroup[] {
   const map = new Map<string, ConditionTrigger[]>()
   for (const w of waits) {
@@ -725,6 +741,7 @@ export function ActiveSlackWatchList({
                           </button>
                         )
                       })}
+                      {canAddWatch && <ChangeWithAgentButton onClick={() => askSource(buildEditWatcherPrompt(primary))} />}
                     </div>
                   </div>
                 )}
@@ -864,6 +881,9 @@ export function ActiveSlackWatchList({
                       })}
                     </div>
                     <p className="text-[10.5px] text-muted-foreground">{githubPRModeDescription(prMode)}</p>
+                    <div className="flex justify-end">
+                      {canAddWatch && <ChangeWithAgentButton onClick={() => askSource(buildEditWatcherPrompt(item))} />}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1064,6 +1084,9 @@ export function ActiveSlackWatchList({
                           </button>
                         )
                       })}
+                    </div>
+                    <div className="flex justify-end">
+                      {canAddWatch && <ChangeWithAgentButton onClick={() => askSource(buildEditWatcherPrompt(item))} />}
                     </div>
                   </div>
                 )}
