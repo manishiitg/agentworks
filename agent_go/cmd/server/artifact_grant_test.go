@@ -152,7 +152,10 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	q.Access = "public"
 	q.Emails = nil
 	public := send()
-	request("", "/p/"+public, nil, 200)
+	// A link clicked in a public page opens (#9000): the page's frame may navigate the tab on a click.
+	if page := request("", "/p/"+public, nil, 200); !strings.Contains(page, `allow-top-navigation-by-user-activation allow-popups`) || !strings.Contains(page, `&lt;base target=&#34;_top&#34;&gt;`) {
+		t.Fatal("public page blocks link clicks")
+	}
 	if strings.Contains(request("reader", "/api/dashboards/by-code/"+public+"/comments", nil, 200), "feedback") {
 		t.Fatal("leaked discussion")
 	}
