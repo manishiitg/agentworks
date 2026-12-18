@@ -350,7 +350,7 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
         aria-modal="true"
         aria-label="Import from Claude"
         data-testid="new-project-import-claude-modal"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-overlay/50 p-4"
         onMouseDown={event => { if (event.target === event.currentTarget) setClaudeImportOpen(false) }}
       >
         <div className="flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl">
