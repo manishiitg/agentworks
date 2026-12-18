@@ -201,6 +201,7 @@ chat:
       - export_dashboard_static
       - delete_dashboard
       - undelete_dashboard
+      - manage_artifact_share
       - share_dashboard_with_team
       - link_dashboard_app
       - publish_dashboard_online
@@ -356,6 +357,7 @@ chat:
       - export_dashboard_static
       - delete_dashboard
       - undelete_dashboard
+      - manage_artifact_share
       - share_dashboard_with_team
       - link_dashboard_app
       - publish_dashboard_online

@@ -118,6 +118,12 @@
   },
   {
     "family": "share",
+    "name": "artifact",
+    "member": "manage_artifact_share",
+    "description": "Manage one saved Artifact snapshot without granting project access."
+  },
+  {
+    "family": "share",
     "name": "get",
     "member": "get_dashboard_share",
     "description": "Inspect who can open the dashboard: team, people, company or public, the people added and the public pages."

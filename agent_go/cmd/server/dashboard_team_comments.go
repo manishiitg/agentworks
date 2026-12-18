@@ -302,6 +302,10 @@ func (api *StreamingAPI) handleDashboardByCodeComments(w http.ResponseWriter, r 
 		externalError(w, 401, "authentication_required", "sign in to see this page's comments")
 		return
 	}
+	if artifactShareCode.MatchString(code) {
+		serveArtifactGrant(w, r, code, false, true)
+		return
+	}
 	source, copied, ok := teamArtifactByCode(claims, code)
 	if !ok {
 		logOnChange("artifact_team_code|"+code+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=refused code=%q user=%s reason=no_team_copy", code, claims.UserID)

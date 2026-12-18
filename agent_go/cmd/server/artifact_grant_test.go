@@ -1,0 +1,159 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"github.com/gorilla/mux"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestArtifactGrantIsolation(t *testing.T) {
+	dir := t.TempDir()
+	q := artifactGrantRequest{Mode: "publish", Access: "people", Page: "one", Project: "source", Revision: "first", HTML: "<p>first</p>"}
+	run := func(owner string, q artifactGrantRequest, ids ...string) artifactGrant {
+		rows, err := artifactGrants(dir, "https://example.com", owner, q, ids)
+		if err != nil || len(rows) != 1 || rows[0].HTML != "" {
+			t.Fatalf("metadata: %v", err)
+		}
+		return rows[0]
+	}
+	a := run("owner", q, "reader")
+	if a.ID != run("owner", q, "reader").ID {
+		t.Fatal("duplicate grant")
+	}
+	q.Page = "two"
+	b := run("owner", q, "other")
+	q.Page = "one"
+	q.Access = "public"
+	p := run("owner", q)
+	if a.ID == p.ID || !strings.Contains(p.URL, "/p/") || !strings.Contains(a.URL, "/d/") {
+		t.Fatal("audiences not separate")
+	}
+	read := func(id string) artifactGrant {
+		g, e := readArtifactGrant(dir, id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return g
+	}
+	if !read(a.ID).visibleTo("reader", false) || read(a.ID).visibleTo("other", false) || read(a.ID).visibleTo("", true) || read(a.ID).visibleTo("", false) || read(b.ID).visibleTo("reader", false) || !read(p.ID).visibleTo("", true) {
+		t.Fatal("wrong audience")
+	}
+	for _, mode := range []string{"inspect", "update", "revoke", "recipients"} {
+		_, err := artifactGrants(dir, "", "reader", artifactGrantRequest{Mode: mode, ID: a.ID}, nil)
+		if err != missingArtifactGrant {
+			t.Fatalf("nonowner %s: %v", mode, err)
+		}
+	}
+	q.Mode = "update"
+	q.ID = a.ID
+	q.Version = 1
+	q.Access = "people"
+	q.Revision = "new"
+	q.HTML = "<p>new</p>"
+	if run("owner", q).URL != a.URL || read(a.ID).HTML != q.HTML || read(p.ID).HTML == q.HTML {
+		t.Fatal("update crossed snapshots")
+	}
+	if _, e := artifactGrants(dir, "", "owner", q, nil); e == nil {
+		t.Fatal("stale update")
+	}
+	q.Mode = "recipients"
+	q.Version = 2
+	run("owner", q, "other")
+	if read(a.ID).visibleTo("reader", false) || !read(a.ID).visibleTo("other", false) {
+		t.Fatal("recipient revocation")
+	}
+	for _, id := range []string{a.ID, p.ID} {
+		if _, e := artifactGrants(dir, "", "owner", artifactGrantRequest{Mode: "revoke", ID: id}, nil); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := readArtifactGrant(dir, id); e != missingArtifactGrant {
+			t.Fatal("revoked copy accessible")
+		}
+	}
+	if !read(b.ID).visibleTo("other", false) {
+		t.Fatal("sibling changed")
+	}
+	q.Mode = "update"
+	q.Version = 3
+	if _, e := artifactGrants(dir, "", "owner", q, nil); e != missingArtifactGrant {
+		t.Fatal("late update recreated grant")
+	}
+}
+
+func TestArtifactGrantHTTP(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AUTH_SECRET", strings.Repeat("x", 32))
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"member","products":["work"]},{"id":"reader","email":"reader@example.com","role":"member","products":["work"]},{"id":"outsider","role":"member","products":["work"]}]}`)
+	t.Setenv("PUBLIC_URL", "https://app.example.com")
+	t.Setenv("MULTI_USER_MODE", "true")
+	router := mux.NewRouter()
+	api := router.PathPrefix("/api").Subrouter()
+	f.api.registerDashboardShortLinkRoutes(api)
+	f.api.registerDashboardPublicRoutes(router)
+	api.HandleFunc("/dashboards", f.api.handleDashboards)
+	request := func(actor, path string, data any, want int) string {
+		t.Helper()
+		method := "GET"
+		if data != nil {
+			method = "POST"
+		}
+		raw, _ := json.Marshal(data)
+		var c *UserClaims
+		if actor != "" {
+			c = &UserClaims{UserID: actor, Username: actor}
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		if c != nil {
+			req = req.WithContext(context.WithValue(req.Context(), UserContextKey, c))
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d want %d: %.160s", actor, method, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	q := artifactGrantRequest{Mode: "publish", Access: "people", Account: "owner", Emails: []string{"reader@example.com"}, Project: "source", Page: "example", Revision: "rev", HTML: "<p>sample-page</p>"}
+	send := func() string {
+		data := request("owner", "/api/dashboards/artifact-share", q, 200)
+		var out struct {
+			Shares []artifactGrant `json:"shares"`
+		}
+		if json.Unmarshal([]byte(data), &out) != nil || len(out.Shares) != 1 {
+			t.Fatal("no share")
+		}
+		return out.Shares[0].ID
+	}
+	id := send()
+	path := "/api/dashboards/by-code/" + id
+	if !strings.Contains(request("reader", path, nil, 200), "sample-page") {
+		t.Fatal("missing copy")
+	}
+	request("outsider", path, nil, 404)
+	request("", path, nil, 404)
+	request("", "/p/"+id, nil, 404)
+	request("reader", path+"/comments", map[string]any{"action": "add", "text": "feedback"}, 200)
+	if !strings.Contains(request("owner", path+"/comments", nil, 200), "feedback") {
+		t.Fatal("no discussion")
+	}
+	request("outsider", path+"/comments", nil, 404)
+	q.Access = "public"
+	q.Emails = nil
+	public := send()
+	request("", "/p/"+public, nil, 200)
+	if strings.Contains(request("reader", "/api/dashboards/by-code/"+public+"/comments", nil, 200), "feedback") {
+		t.Fatal("leaked discussion")
+	}
+	revoke := map[string]any{"action": "artifact_share", "mode": "revoke", "share_id": id}
+	request("outsider", "/api/dashboards", revoke, 404)
+	request("owner", "/api/dashboards", revoke, 200)
+	request("reader", path, nil, 404)
+	request("reader", path+"/comments", nil, 404)
+	revoke["share_id"] = public
+	request("owner", "/api/dashboards", revoke, 200)
+	request("", "/p/"+public, nil, 404)
+}

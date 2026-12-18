@@ -13,7 +13,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-var dashboardActions = map[string]string{"link_dashboard_app": "link_app", "publish_dashboard_online": "publish_online", "upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "list_dashboard_videos": "videos", "list_artifact_comments": "comments", "answer_artifact_comment": "answer_comment", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
+var dashboardActions = map[string]string{"manage_artifact_share": "artifact_share", "link_dashboard_app": "link_app", "publish_dashboard_online": "publish_online", "upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "list_dashboard_videos": "videos", "list_artifact_comments": "comments", "answer_artifact_comment": "answer_comment", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
 
 func isDashboardTool(name string) bool { return dashboardActions[name] != "" }
 func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) {
@@ -192,6 +192,17 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 	shareSet["create_dashboard"] = map[string]any{"type": "boolean", "description": "Project only: create the standard dashboard if none exists. Set true only after the person agrees to creating it for sharing; otherwise a missing dashboard returns dashboard_required without changing access."}
 	shareSet["access"] = map[string]any{"type": "string", "enum": []any{dashboardAccessTeam, dashboardAccessPeople, dashboardAccessCompany, dashboardAccessPublic}, "description": "The one choice. team: only the people who work in the project (clears people added). people: the Team plus the people in emails. company: anyone at the company with the link, signed in. public: anyone with the link opens a frozen copy of this page (dashboard_id) without signing in; choosing it again refreshes the copy. Choosing team, people or company for a public page turns its public copy off."}
 	shareSet["emails"] = map[string]any{"type": "array", "maxItems": 200, "items": externalString("Email of an account to add."), "description": "With access people: the people added. Replaces the whole list; an empty list leaves only the Team. An email with no account is reported back."}
+	item := map[string]any{}
+	for _, key := range []string{"crew_id", "workspace", "workspace_id", "emails"} {
+		item[key] = shareSet[key]
+	}
+	item["dashboard_id"] = externalString("One saved Mac Artifact slug.")
+	item["revision"] = externalString("Current saved Artifact revision for publish/update.")
+	item["share_id"] = externalString("Stable ID returned by list/publish.")
+	item["share_version"] = externalInteger(1, 2147483647)
+	item["mode"] = map[string]any{"type": "string", "enum": []any{"list", "inspect", "publish", "update", "recipients", "revoke"}}
+	item["access"] = map[string]any{"type": "string", "enum": []any{"people", "public"}}
+	add("manage_artifact_share", "Share only a frozen Artifact. Owner only. Use public only on explicit request. people requires emails. Mac: project and dashboard_id. Server account: list/inspect/revoke/recipients by share_id without a project. update keeps access. recipients replaces named readers. Both require current share_version and access.", true, false, item, "mode")
 	add("share_dashboard", "Set who can open a dashboard, using its owner's existing authoring consent. "+runShareAccessDescription+" Nothing is shared until the owner asks: use their choice; never pick the audience for them. emails REPLACES the whole list: inspect sharing first and keep everyone the owner did not ask to remove; the reply shows the previous list. public is the main owner's alone and only when they ask: everything on the page goes public, including the data behind it (its query results, even columns the page doesn't show), so say that first; it is refused while the page holds a secret value. A project without a dashboard needs the person to agree to creating one first; inspect needs_dashboard, ask, and set create_dashboard=true only after agreement.", true, false, shareSet, "access")
 	// Replace the old Run-assistant proxy with a native read operation. Keep its call shape.
 	add("get_report_link", "Return a live dashboard URL directly, without starting a Run conversation. document_path defaults to db/reports/index.html; supports Goals and Flows. Requires dashboards:read consent.", false, true, map[string]any{"document_path": externalString("HTML document under db/reports/.")})
@@ -212,7 +223,7 @@ func (api *StreamingAPI) externalDashboardCall(w http.ResponseWriter, r *http.Re
 				named++
 			}
 		}
-		if named > 1 || (named == 0 && dashboardActions[name] != "list" && dashboardActions[name] != "catalog") {
+		if named > 1 || (named == 0 && !(name == "manage_artifact_share" && !IsLocalMode()) && dashboardActions[name] != "list" && dashboardActions[name] != "catalog") {
 			if name == "share_dashboard" {
 				logDashboardShareRefusal(GetUserFromContext(r.Context()), dashboardTarget{Root: workspace, ID: workflowID + flowID + crewID}, externalArg(args, "access"), "selector", dashboardFailure(400, "pass exactly one project"), nil)
 			}

@@ -14,6 +14,7 @@ import (
 // dashboard you cannot see answer the same way. The page stays at /d/<code> in
 // the address bar (no redirect): that address is the share link.
 func (api *StreamingAPI) registerDashboardShortLinkRoutes(router *mux.Router) {
+	router.HandleFunc("/dashboards/artifact-share", api.receiveArtifactGrant).Methods(http.MethodPost)
 	router.HandleFunc("/dashboards/by-code/{code}", api.handleDashboardByCode).Methods(http.MethodGet)
 	router.HandleFunc("/dashboards/by-code/{code}/team", api.handleDashboardByCodeTeam).Methods(http.MethodGet, http.MethodPost)
 	router.HandleFunc("/dashboards/by-code/{code}/comments", api.handleDashboardByCodeComments).Methods(http.MethodGet, http.MethodPost)
@@ -35,6 +36,10 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Cache-Control", "no-store")
 	claims := GetUserFromContext(r.Context())
 	code := strings.TrimSpace(mux.Vars(r)["code"])
+	if artifactShareCode.MatchString(code) {
+		serveArtifactGrant(w, r, code, false, false)
+		return
+	}
 	if claims == nil || claims.UserID == "" {
 		log.Printf("[DASHBOARD_LINK] event=refused code=%q reason=signed_out", code)
 		externalError(w, 401, "authentication_required", "sign in to open this dashboard")
