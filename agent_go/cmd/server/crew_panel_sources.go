@@ -349,6 +349,29 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				crewPanelGitHubRow: crewPanelGitHubRow{Login: data.Login, Orgs: data.Orgs},
 			}}}, nil
 		}},
+		{id: "brain", title: "Brain", allowed: !projectUser, noCache: true, read: func(ctx context.Context) (crewPanelSection, error) {
+			person := ""
+			if claims != nil {
+				person = claims.UserID
+			}
+			repos := effectiveBrainRepos(ctx, person, workspace)
+			rows := make([]crewPanelRow, 0, len(repos))
+			for _, eff := range repos {
+				rows = append(rows, crewPanelRow{
+					ID:          eff.Repo,
+					Label:       eff.Repo,
+					Detail:      eff.Source,
+					Destination: "mcp:brain",
+				})
+			}
+			detail := "None yet"
+			if len(rows) == 1 {
+				detail = "1 repository"
+			} else if len(rows) > 1 {
+				detail = fmt.Sprintf("%d repositories", len(rows))
+			}
+			return crewPanelSection{Detail: detail, Rows: rows}, nil
+		}},
 		{id: "slack_bot", title: "Slack bot", allowed: connections && !IsLocalMode(), noCache: true, read: func(ctx context.Context) (crewPanelSection, error) {
 			// Connections → Slack bot reads the same choice (crewSlackBotChoiceFor).
 			bot, err := api.crewSlackBotChoiceFor(r.WithContext(ctx), workspace, vars)

@@ -4,6 +4,7 @@ import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import { BrainRepoMeta, formatBrainSyncLabel } from '../../../components/workflow/BrainRepoMeta'
 import { knowledgebaseApi, knowledgebaseError, type CompanyBrainReposResponse } from '../../../services/knowledgebaseApi'
+import { openProjectIntegrations } from '../../../utils/projectIntegrationNavigation'
 import { useCompanyPageStore } from './companyPageStore'
 
 const BRAIN_AGENT_PROMPTS = [
@@ -206,9 +207,21 @@ export function CompanyBrainPanel() {
         )}
 
         {!githubConnected && (
-          <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            Connect your GitHub account in a project to search private Organization Brain repositories.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            <span>Connect your GitHub account to sync and search private Organization Brain repositories.</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 px-2.5 text-xs"
+              onClick={() => {
+                useCompanyPageStore.getState().setOpen(false)
+                openProjectIntegrations('github')
+              }}
+            >
+              Connect GitHub
+            </Button>
+          </div>
         )}
 
         {loadError && (
@@ -254,12 +267,18 @@ export function CompanyBrainPanel() {
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {filteredRepos.map(item => {
               const summary = item.description || item.readme_summary
+              const blocked = Boolean(item.access && !item.access.pull)
+              const reason = (item.access?.reason || '').toLowerCase()
+              const needsConnect = blocked && (!githubConnected || reason === 'no_github_token' || reason.includes('no github'))
               const teamNames = item.allowed_team_names ?? []
               const audienceText = item.audience === 'teams' && teamNames.length > 0
                 ? teamNames.join(', ')
                 : 'Everyone'
               return (
-                <li key={item.repo} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+                <li
+                  key={item.repo}
+                  className={`flex flex-wrap items-start justify-between gap-3 px-4 py-3 ${blocked ? 'bg-amber-500/5' : ''}`}
+                >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <GitBranch aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary" />
@@ -268,18 +287,20 @@ export function CompanyBrainPanel() {
                         <Users aria-hidden="true" className="h-3 w-3" />
                         {audienceText}
                       </span>
-                      <span
-                        title={item.last_synced_at || undefined}
-                        className={item.synced
-                          ? 'rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
-                          : 'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground'}
-                      >
-                        {formatBrainSyncLabel(item)}
-                      </span>
-                      {item.access && !item.access.pull && (
+                      {!blocked && (
                         <span
-                          title={item.access.reason || 'Your GitHub account cannot read this repository.'}
-                          className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300"
+                          title={item.last_synced_at || undefined}
+                          className={item.synced
+                            ? 'rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
+                            : 'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground'}
+                        >
+                          {formatBrainSyncLabel(item)}
+                        </span>
+                      )}
+                      {blocked && (
+                        <span
+                          title={item.access?.reason || 'Your GitHub account cannot read this repository.'}
+                          className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
                         >
                           <Lock aria-hidden="true" className="h-3 w-3" />
                           No GitHub access
@@ -289,17 +310,41 @@ export function CompanyBrainPanel() {
                     {summary && (
                       <p className="text-xs text-muted-foreground line-clamp-2">{summary}</p>
                     )}
-                    <BrainRepoMeta item={item} />
+                    {!blocked ? (
+                      <BrainRepoMeta item={item} />
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">
+                        {needsConnect
+                          ? 'Connect GitHub to sync and search this private Organization Brain repository.'
+                          : 'Visible in org directory for relevance, but omitted from search and CLI mirrors until GitHub grants pull access.'}
+                      </p>
+                    )}
                   </div>
-                  <a
-                    href={item.github_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    Open on GitHub
-                    <ExternalLink aria-hidden="true" className="h-3 w-3" />
-                  </a>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {blocked && needsConnect && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => {
+                          useCompanyPageStore.getState().setOpen(false)
+                          openProjectIntegrations('github')
+                        }}
+                      >
+                        Connect GitHub
+                      </Button>
+                    )}
+                    <a
+                      href={item.github_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      {blocked && !needsConnect ? 'Request access' : 'Open on GitHub'}
+                      <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                    </a>
+                  </div>
                 </li>
               )
             })}

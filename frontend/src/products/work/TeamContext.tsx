@@ -1,9 +1,10 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useEffect, useState } from 'react'
-import { BookOpen, Building2, ChevronRight, ExternalLink, FileText, GitBranch, Hash, Layers, Link2, MoreHorizontal, PanelsTopLeft, Plus, RefreshCw, Users, Workflow } from 'lucide-react'
+import { BookOpen, Building2, ChevronRight, ExternalLink, FileText, GitBranch, Hash, Layers, Link2, Lock, MoreHorizontal, PanelsTopLeft, Plus, RefreshCw, Users, Workflow } from 'lucide-react'
 import type { BrainRepoItem } from '../../services/knowledgebaseApi'
 import { BrainRepoMeta, formatBrainSyncLabel } from '../../components/workflow/BrainRepoMeta'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { openProjectIntegrations } from '../../utils/projectIntegrationNavigation'
 import { CATCH_UP_MARKER } from './catchUpDraft'
 import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
 
@@ -150,39 +151,75 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
       {filteredRepos.length > 0 && <ul className="space-y-1.5">
         {filteredRepos.map(repo => {
           const desc = repo.description || repo.readme_summary
-          return <li key={repo.repo} className="space-y-1 rounded-lg border border-border px-2.5 py-2">
+          const blocked = !repo.access.pull
+          const reason = (repo.access.reason || '').toLowerCase()
+          const needsConnect = blocked && (reason === 'no_github_token' || reason.includes('no github'))
+          return <li
+            key={repo.repo}
+            className={`space-y-1.5 rounded-lg border px-2.5 py-2 ${
+              blocked ? 'border-destructive/30 bg-destructive/5' : 'border-border bg-card'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <a href={repo.github_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-foreground hover:underline [overflow-wrap:anywhere]">
+                <a href={repo.github_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-foreground hover:underline [overflow-wrap:anywhere]">
                   {repo.repo}
                   <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
                 </a>
                 {repo.source === 'team' ? (
-                  <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                     <Users className="size-2.5" aria-hidden />Team
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                     <Building2 className="size-2.5" aria-hidden />
                     {repo.audience === 'teams' && repo.allowed_team_names?.length
                       ? `Org · ${repo.allowed_team_names.join(', ')}`
                       : 'Organization'}
                   </span>
                 )}
-                {!repo.access.pull ? (
-                  <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive">Needs GitHub access</span>
+                {blocked ? (
+                  <span title={repo.access.reason || undefined} className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                    <Lock className="size-2.5" aria-hidden />Needs GitHub access
+                  </span>
                 ) : (
-                  <span title={repo.last_synced_at || undefined} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span
+                    title={repo.last_synced_at || undefined}
+                    className={repo.synced
+                      ? 'rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300'
+                      : 'rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground'}
+                  >
                     {formatBrainSyncLabel(repo)}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {!onboarding && <button type="button" className={link} onClick={() => void send(askBrainPrompt(repo.repo))}>Ask in chat</button>}
+                {blocked ? (
+                  needsConnect ? (
+                    <button type="button" className={link} onClick={() => openProjectIntegrations('github')}>Connect GitHub</button>
+                  ) : (
+                    <a href={repo.github_url} target="_blank" rel="noreferrer" className={`${link} inline-flex items-center gap-0.5`}>
+                      Request access
+                      <ExternalLink className="size-2.5" aria-hidden />
+                    </a>
+                  )
+                ) : (
+                  !onboarding && <button type="button" className={link} onClick={() => void send(askBrainPrompt(repo.repo))}>Ask in chat</button>
+                )}
               </div>
             </div>
-            {desc && <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{desc}</p>}
-            <BrainRepoMeta item={repo} />
+            {blocked ? (
+              <p className="text-[11px] text-muted-foreground">
+                {needsConnect
+                  ? 'Connect GitHub to sync and search this private Knowledge Base repository.'
+                  : 'Omitted from search and CLI mirrors until your GitHub account has pull access.'}
+              </p>
+            ) : (
+              <>
+                {desc && <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{desc}</p>}
+                <BrainRepoMeta item={repo} />
+              </>
+            )}
           </li>
         })}
       </ul>}

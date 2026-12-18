@@ -387,6 +387,12 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
   const artifactsHint = artifactsCount > 0 ? `Artifacts · ${artifactsCount}` : 'Artifacts · None yet'
 
+  const brainRows = section('brain')?.rows || []
+  const brainCount = brainRows.length
+  const brainHint = brainCount > 0
+    ? `Brain · ${brainCount} ${brainCount === 1 ? 'repo' : 'repos'}`
+    : 'Brain · GitHub Knowledge Bases'
+
   const canShowConnections = !restrictedContext && ((!macElsewhere && (byId.has('browser') || byId.has('mcp:connected') || admittedApps.length > 0 || integrations.length > 0 || hiddenSetups.length > 0)) || moreItems.length > 0)
   const canShowAutomations = !restrictedContext && !macElsewhere && (byId.has('workflow') || byId.has('schedules'))
   const toolStripItems: WorkContextToolItem[] = [
@@ -426,7 +432,8 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
     ...(!macElsewhere && byId.has('mcp:brain') ? [{
       id: 'brain' as const,
       icon: Brain,
-      hint: 'Brain · GitHub Knowledge Bases',
+      hint: brainHint,
+      count: brainCount,
       testId: TID.CONTEXT_BRAIN,
       onClick: () => openID('mcp:brain'),
     }] : []),
