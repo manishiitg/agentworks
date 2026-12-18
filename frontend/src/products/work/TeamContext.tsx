@@ -2,6 +2,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useEffect, useState } from 'react'
 import { BookOpen, Building2, ChevronRight, ExternalLink, FileText, GitBranch, Hash, Layers, Link2, MoreHorizontal, PanelsTopLeft, Plus, RefreshCw, Trash2, Users, Workflow } from 'lucide-react'
 import type { BrainRepoItem } from '../../services/knowledgebaseApi'
+import { BrainRepoMeta, formatBrainSyncLabel } from '../../components/workflow/BrainRepoMeta'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { CATCH_UP_MARKER } from './catchUpDraft'
 import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
@@ -208,10 +209,10 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
                 )}
                 {!repo.access.pull ? (
                   <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive">Needs GitHub access</span>
-                ) : repo.synced ? (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Synced</span>
                 ) : (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Pending sync</span>
+                  <span title={repo.last_synced_at || undefined} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {formatBrainSyncLabel(repo)}
+                  </span>
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -226,6 +227,7 @@ export function TeamContext({ target, projectId, onboarding = false }: { target:
               </div>
             </div>
             {desc && <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{desc}</p>}
+            <BrainRepoMeta item={repo} />
           </li>
         })}
       </ul>}
