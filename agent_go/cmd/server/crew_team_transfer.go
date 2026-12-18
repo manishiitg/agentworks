@@ -423,6 +423,7 @@ func (api *StreamingAPI) registerCrewTeamRoutes(r *mux.Router) {
 	r.HandleFunc("/crew-teams/{project}/continue-from-mac/access", api.handleContinuedAccess).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/continue-online/destinations", api.handleContinueDestinations).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/continue-online/card", api.handleContinueOnlineCard).Methods("GET", "POST")
+	r.HandleFunc("/crew-teams/{project}/continue-online/run", api.handleRunOnlineOneClick).Methods("POST")
 	r.HandleFunc("/crew-teams/{project}/hand-offs", api.handleCrewTeamHandOffs).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/project-agents", api.handleProjectAgents).Methods("GET", "POST")
 	r.HandleFunc("/crew-teams/{project}/way", api.handleCrewTeamWay).Methods("GET", "POST")

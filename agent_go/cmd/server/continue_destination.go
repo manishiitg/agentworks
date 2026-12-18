@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 type continuePlace struct {
@@ -202,7 +203,7 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	if !selecting {
 		supported := claims.AccessToken == nil && claims.Scope == "" && supportsContinuedAccess(ctx, user, server, groups[0])
 		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d access_supported=%t", project, user, len(rows), supported)
-		externalJSON(w, map[string]any{"places": rows, "access_supported": supported})
+		externalJSON(w, map[string]any{"places": rows, "access_supported": supported, "one_click": featureflags.On("online_agents_v1")})
 		return
 	}
 	for _, row := range rows {
