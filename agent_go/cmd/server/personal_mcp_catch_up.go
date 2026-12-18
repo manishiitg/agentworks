@@ -555,11 +555,9 @@ func personalMCPCatchUpProject(
 	overview := crewTeamOverviewOf(ctx, t, live, viewer, overviewPeriod, true)
 
 	// Index registered agents by ID for live crewTeamViewerCanReadChat checks.
-	regByID := map[string]crewTeamRegisteredAgent{}
-	for _, list := range peopleAgents {
-		for _, a := range list {
-			regByID[a.ID] = a
-		}
+	regByID := make(map[string]crewTeamRegisteredAgent, len(t.Agents))
+	for _, a := range t.Agents {
+		regByID[a.ID] = a
 	}
 
 	more := 0
