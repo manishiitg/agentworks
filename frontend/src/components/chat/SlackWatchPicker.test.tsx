@@ -148,7 +148,7 @@ it('ActiveSlackWatchList pauses, resumes, deletes on Stop, and hands off adding 
   // Remove deletes permanently
   api.manage.mockClear()
   const stopBtn = host.querySelector('[data-testid="slack-watch-stop"]') as HTMLButtonElement
-  expect(stopBtn.textContent).toBe('Remove')
+  expect(stopBtn.getAttribute('aria-label')).toBe('Remove')
   await act(async () => stopBtn.click())
   expect(api.manage).toHaveBeenCalledWith('project-1', 'delete', 'cond-1', undefined, 'rev-2', 'work')
 

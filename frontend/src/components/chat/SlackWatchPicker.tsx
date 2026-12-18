@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, SlidersHorizontal, Zap } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, Pause, Play, SlidersHorizontal, Trash2, Zap } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { conditionTriggersApi, type ConditionGitHubPRMode, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -118,6 +118,30 @@ function AskAIButton({ label, onClick, testId, disabled }: { label: string; onCl
       className="ml-auto shrink-0 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
     >
       {label}
+    </button>
+  )
+}
+
+// Pause, resume and remove as small icon buttons (name on hover), so the watch's name keeps the room.
+const ICON_ACTIONS = {
+  pause: { Icon: Pause, label: 'Pause', tone: 'text-muted-foreground hover:bg-muted hover:text-foreground' },
+  resume: { Icon: Play, label: 'Resume', tone: 'text-primary hover:bg-primary/10' },
+  remove: { Icon: Trash2, label: 'Remove', tone: 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive' },
+} as const
+
+function IconAction({ kind, onClick, testId, disabled }: { kind: keyof typeof ICON_ACTIONS; onClick: () => void; testId: string; disabled?: boolean }) {
+  const { Icon, label, tone } = ICON_ACTIONS[kind]
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50 ${tone}`}
+    >
+      <Icon aria-hidden="true" className="h-3.5 w-3.5" />
     </button>
   )
 }
@@ -495,49 +519,24 @@ export function ActiveSlackWatchList({
                   ) : (
                     <span className={`min-w-0 flex-1 truncate font-medium ${groupPaused ? 'text-muted-foreground' : 'text-foreground'}`} title={group.label}>{group.label}</span>
                   )}
-                  <span data-testid="slack-watch-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${modeBadgeClass(mode)} ${groupPaused ? 'opacity-70' : ''}`}>
-                    {replyModeLabel(mode)}
-                  </span>
                   <button
                     type="button"
                     data-testid="slack-watch-rules-toggle"
                     disabled={busy}
+                    aria-expanded={isEditing}
+                    title={isEditing ? 'Close settings' : 'Change mode and rules'}
                     onClick={() => setEditingTarget(cur => (cur === group.targetId ? '' : group.targetId))}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 ${isEditing ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-1.5 pr-1 text-[10.5px] font-medium transition-colors disabled:opacity-50 ${modeBadgeClass(mode)} ${groupPaused ? 'opacity-70' : ''} ${isEditing ? 'ring-1 ring-primary/60' : 'hover:brightness-110'}`}
                   >
-                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3" />
-                    {isEditing ? 'Done' : 'Rules'}
+                    <span data-testid="slack-watch-mode-badge">{replyModeLabel(mode)}</span>
+                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3 opacity-70" />
                   </button>
                   {groupPaused ? (
-                    <button
-                      type="button"
-                      data-testid="slack-watch-resume"
-                      disabled={busy}
-                      onClick={() => void setGroupEnabled(group, true)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
-                    >
-                      Resume
-                    </button>
+                    <IconAction testId="slack-watch-resume" kind="resume" disabled={busy} onClick={() => void setGroupEnabled(group, true)} />
                   ) : (
-                    <button
-                      type="button"
-                      data-testid="slack-watch-pause"
-                      disabled={busy}
-                      onClick={() => void setGroupEnabled(group, false)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      Pause
-                    </button>
+                    <IconAction testId="slack-watch-pause" kind="pause" disabled={busy} onClick={() => void setGroupEnabled(group, false)} />
                   )}
-                  <button
-                    type="button"
-                    data-testid="slack-watch-stop"
-                    disabled={busy}
-                    onClick={() => void stopGroup(group)}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
-                  >
-                    Remove
-                  </button>
+                  <IconAction testId="slack-watch-stop" kind="remove" disabled={busy} onClick={() => void stopGroup(group)} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
@@ -599,35 +598,11 @@ export function ActiveSlackWatchList({
                             {itemPaused ? 'Paused' : itemRw.ongoing ? 'Ongoing' : `Up to ${slackWaitRemaining(itemRw.expires_at)}`}
                           </span>
                           {itemPaused ? (
-                            <button
-                              type="button"
-                              data-testid="slack-watch-thread-resume"
-                              disabled={busy}
-                              onClick={() => void setOneEnabled(item, true)}
-                              className="shrink-0 rounded px-1 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
-                            >
-                              Resume
-                            </button>
+                            <IconAction testId="slack-watch-thread-resume" kind="resume" disabled={busy} onClick={() => void setOneEnabled(item, true)} />
                           ) : (
-                            <button
-                              type="button"
-                              data-testid="slack-watch-thread-pause"
-                              disabled={busy}
-                              onClick={() => void setOneEnabled(item, false)}
-                              className="shrink-0 rounded px-1 py-0.5 text-[10.5px] hover:bg-muted hover:text-foreground disabled:opacity-50"
-                            >
-                              Pause
-                            </button>
+                            <IconAction testId="slack-watch-thread-pause" kind="pause" disabled={busy} onClick={() => void setOneEnabled(item, false)} />
                           )}
-                          <button
-                            type="button"
-                            data-testid="slack-watch-thread-stop"
-                            disabled={busy}
-                            onClick={() => void stopOne(item)}
-                            className="shrink-0 rounded px-1 py-0.5 text-[10.5px] hover:bg-muted hover:text-destructive disabled:opacity-50"
-                          >
-                            Remove
-                          </button>
+                          <IconAction testId="slack-watch-thread-stop" kind="remove" disabled={busy} onClick={() => void stopOne(item)} />
                         </div>
                       )
                     })}
@@ -781,49 +756,24 @@ export function ActiveSlackWatchList({
                     <span className="truncate">{prLabel}</span>
                     <ExternalLink aria-hidden="true" className="h-3 w-3 shrink-0 opacity-60" />
                   </a>
-                  <span data-testid="github-pr-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${githubPRModeBadgeClass(prMode)} ${paused ? 'opacity-70' : ''}`}>
-                    {githubPRModeLabel(prMode)}
-                  </span>
                   <button
                     type="button"
                     data-testid="github-pr-mode-toggle"
                     disabled={busy}
+                    aria-expanded={isEditing}
+                    title={isEditing ? 'Close settings' : 'Change mode and rules'}
                     onClick={() => setEditingTarget(cur => (cur === prKey ? '' : prKey))}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 ${isEditing ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-1.5 pr-1 text-[10.5px] font-medium transition-colors disabled:opacity-50 ${githubPRModeBadgeClass(prMode)} ${paused ? 'opacity-70' : ''} ${isEditing ? 'ring-1 ring-primary/60' : 'hover:brightness-110'}`}
                   >
-                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3" />
-                    {isEditing ? 'Done' : 'Mode'}
+                    <span data-testid="github-pr-mode-badge">{githubPRModeLabel(prMode)}</span>
+                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3 opacity-70" />
                   </button>
                   {paused ? (
-                    <button
-                      type="button"
-                      data-testid="github-pr-resume"
-                      disabled={busy}
-                      onClick={() => void setOneEnabled(item, true)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
-                    >
-                      Resume
-                    </button>
+                    <IconAction testId="github-pr-resume" kind="resume" disabled={busy} onClick={() => void setOneEnabled(item, true)} />
                   ) : (
-                    <button
-                      type="button"
-                      data-testid="github-pr-pause"
-                      disabled={busy}
-                      onClick={() => void setOneEnabled(item, false)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      Pause
-                    </button>
+                    <IconAction testId="github-pr-pause" kind="pause" disabled={busy} onClick={() => void setOneEnabled(item, false)} />
                   )}
-                  <button
-                    type="button"
-                    data-testid="github-pr-remove"
-                    disabled={busy}
-                    onClick={() => void stopOne(item)}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
-                  >
-                    Remove
-                  </button>
+                  <IconAction testId="github-pr-remove" kind="remove" disabled={busy} onClick={() => void stopOne(item)} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
@@ -918,49 +868,24 @@ export function ActiveSlackWatchList({
                   ) : (
                     <span className={`min-w-0 flex-1 truncate font-medium ${paused ? 'text-muted-foreground' : 'text-foreground'}`} title={label}>{label}</span>
                   )}
-                  <span data-testid="github-issue-mode-badge" className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${modeBadgeClass(mode)} ${paused ? 'opacity-70' : ''}`}>
-                    {replyModeLabel(mode)}
-                  </span>
                   <button
                     type="button"
                     data-testid="github-issue-rules-toggle"
                     disabled={busy}
+                    aria-expanded={isEditing}
+                    title={isEditing ? 'Close settings' : 'Change mode and rules'}
                     onClick={() => setEditingTarget(cur => (cur === issueKey ? '' : issueKey))}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 ${isEditing ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-1.5 pr-1 text-[10.5px] font-medium transition-colors disabled:opacity-50 ${modeBadgeClass(mode)} ${paused ? 'opacity-70' : ''} ${isEditing ? 'ring-1 ring-primary/60' : 'hover:brightness-110'}`}
                   >
-                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3" />
-                    {isEditing ? 'Done' : 'Rules'}
+                    <span data-testid="github-issue-mode-badge">{replyModeLabel(mode)}</span>
+                    <SlidersHorizontal aria-hidden="true" className="h-3 w-3 opacity-70" />
                   </button>
                   {paused ? (
-                    <button
-                      type="button"
-                      data-testid="github-issue-resume"
-                      disabled={busy}
-                      onClick={() => void setOneEnabled(item, true)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
-                    >
-                      Resume
-                    </button>
+                    <IconAction testId="github-issue-resume" kind="resume" disabled={busy} onClick={() => void setOneEnabled(item, true)} />
                   ) : (
-                    <button
-                      type="button"
-                      data-testid="github-issue-pause"
-                      disabled={busy}
-                      onClick={() => void setOneEnabled(item, false)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      Pause
-                    </button>
+                    <IconAction testId="github-issue-pause" kind="pause" disabled={busy} onClick={() => void setOneEnabled(item, false)} />
                   )}
-                  <button
-                    type="button"
-                    data-testid="github-issue-remove"
-                    disabled={busy}
-                    onClick={() => void stopOne(item)}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
-                  >
-                    Remove
-                  </button>
+                  <IconAction testId="github-issue-remove" kind="remove" disabled={busy} onClick={() => void stopOne(item)} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
@@ -1106,35 +1031,11 @@ export function ActiveSlackWatchList({
                     <AskAIButton testId="app-watch-edit" label="Update with AI" disabled={busy} onClick={() => askSource(buildEditWatcherPrompt(item))} />
                   )}
                   {paused ? (
-                    <button
-                      type="button"
-                      data-testid="app-watch-resume"
-                      disabled={busy}
-                      onClick={() => void setOneEnabled(item, true)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
-                    >
-                      Resume
-                    </button>
+                    <IconAction testId="app-watch-resume" kind="resume" disabled={busy} onClick={() => void setOneEnabled(item, true)} />
                   ) : (
-                    <button
-                      type="button"
-                      data-testid="app-watch-pause"
-                      disabled={busy}
-                      onClick={() => void setOneEnabled(item, false)}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      Pause
-                    </button>
+                    <IconAction testId="app-watch-pause" kind="pause" disabled={busy} onClick={() => void setOneEnabled(item, false)} />
                   )}
-                  <button
-                    type="button"
-                    data-testid="app-watch-remove"
-                    disabled={busy}
-                    onClick={() => void stopOne(item)}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
-                  >
-                    Remove
-                  </button>
+                  <IconAction testId="app-watch-remove" kind="remove" disabled={busy} onClick={() => void stopOne(item)} />
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
                   <span>{paused ? `Paused · ${subtitle}` : hasError ? 'Needs attention' : subtitle}</span>
