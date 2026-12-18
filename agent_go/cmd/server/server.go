@@ -4304,12 +4304,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		attendedTurn = attendedTurn && toolGate.Admit("request_clarification")
 		log.Printf("[QUESTIONS] session=%s attended=%t trigger=%q agent_message=%t provider=%s", sessionID, attendedTurn, req.TriggeredBy, req.AgentMessageInbox != "", finalProvider)
-		// The person's own new message answers for any question card kept from before a restart.
+		// The person's own new message answers for any open question card asked before it (#9013).
 		if trigger := strings.TrimSpace(req.TriggeredBy); (trigger == "" || trigger == "interactive") && !req.IsAutoNotification && req.AgentMessageInbox == "" &&
 			codingAgentTurnAttendedContext(r.Context(), &req, sessionID) {
+			sentAt := time.Now()
 			go func() {
 				api.restoreQuestionsOnce(sessionID)
-				api.supersedeRecoveredQuestions(sessionID)
+				api.supersedeOpenQuestions(sessionID, sentAt)
 			}()
 		}
 		clarificationAvailable := attendedTurn

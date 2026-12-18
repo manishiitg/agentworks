@@ -712,7 +712,7 @@ func TestNativeQuestionRestartRestoresOrdinaryAnswersWithoutRevivingApproval(t *
 			fresh.codingAgentClarificationsMu.Lock()
 			delete(fresh.codingAgentClarifications, sid)
 			fresh.codingAgentClarificationsMu.Unlock()
-			fresh.supersedeRecoveredQuestions(sid)
+			fresh.supersedeOpenQuestions(sid, time.Now())
 			if err := fresh.restoreNativeQuestionsAfterRestart(sid); err != nil || fresh.codingAgentClarificationLocked(sid, later.promptID) != nil {
 				t.Fatalf("a question the person moved past came back: %v", err)
 			}
@@ -894,5 +894,19 @@ func TestCursorQuestionReturnsAtOnceAndAnswerContinuesTheChat(t *testing.T) {
 	}
 	if settled == nil || settled.Outcome != clarificationOutcomeUnanswered || len(settled.Answers) != 0 {
 		t.Fatalf("expired card: %+v", settled)
+	}
+	// #9013: the person typed instead of clicking. Their message closes the cards asked before it, so the chat stops
+	// waiting; a question the new turn asks after the message stays open.
+	_, _ = api.askCodingAgentQuestionWithoutWaiting("session", "cursor-cli", clarificationTestArgs(), 0)
+	sentAt := time.Now()
+	out, _ = api.askCodingAgentQuestionWithoutWaiting("session", "cursor-cli", clarificationTestArgs(), 0)
+	_ = json.Unmarshal([]byte(out), &shown)
+	api.supersedeOpenQuestions("session", sentAt)
+	api.codingAgentClarificationsMu.Lock()
+	left := len(api.codingAgentClarifications)
+	kept := api.codingAgentClarifications[shown.PromptID] != nil
+	api.codingAgentClarificationsMu.Unlock()
+	if left != 1 || !kept {
+		t.Fatalf("after a typed message: %d open, newer kept=%t", left, kept)
 	}
 }
