@@ -125,4 +125,52 @@ describe('OrgAskAudiencePicker (#8903)', () => {
       org_ask_people: [],
     })
   })
+
+  it('preserves unsaved scoped edits across parent rerenders with empty or refreshed arrays', async () => {
+    const calls: OrgAskAudiencePatch[] = []
+    const loadTargets = vi.fn().mockResolvedValue({
+      teams: [{ team_id: 'team-eng', name: 'Engineering', members_count: 4 }],
+      people: [{ user_id: 'alice', name: 'Alice', username: 'alice' }],
+    })
+    const renderPicker = (teams?: { team_id: string; name: string }[], people?: { user_id: string; name: string }[]) => {
+      act(() => {
+        root.render(
+          <OrgAskAudiencePicker
+            online={true}
+            teamOn={true}
+            canChangeTeam={true}
+            canOrgShare={true}
+            teamShared={false}
+            orgShared={false}
+            orgAskTeams={teams}
+            orgAskPeople={people}
+            loadTargets={loadTargets}
+            onSave={patch => {
+              calls.push(patch)
+            }}
+          />,
+        )
+      })
+    }
+
+    renderPicker(undefined, undefined)
+    await act(async () => {
+      clickButton('Org Teams & People')
+      await Promise.resolve()
+    })
+    clickButton('Engineering')
+
+    // Simulate a live poll rerendering the parent with fresh empty array references.
+    renderPicker([], [])
+    renderPicker(undefined, undefined)
+
+    clickButton('Alice')
+    clickButton('Save audience')
+    expect(calls).toEqual([
+      {
+        org_ask_teams: ['team-eng'],
+        org_ask_people: ['alice'],
+      },
+    ])
+  })
 })
