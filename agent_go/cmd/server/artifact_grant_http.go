@@ -54,10 +54,23 @@ func (api *StreamingAPI) receiveArtifactGrant(w http.ResponseWriter, r *http.Req
 		grantResult(w, c, artifactGrantRequest{}, nil, missingArtifactGrant)
 		return
 	}
-	shares, err := manageHostedArtifact(c, q)
+	shares, err := api.manageHostedArtifact(c, q)
 	grantResult(w, c, q, shares, err)
 }
-func manageHostedArtifact(c *UserClaims, q artifactGrantRequest) ([]artifactGrant, error) {
+func (api *StreamingAPI) artifactGrantAllowed(mode string) bool {
+	switch mode {
+	case "list", "inspect", "revoke":
+		return true
+	}
+	return api.artifactGrantsReviewed
+}
+
+var artifactGrantHold = dashboardFailure(403, "New Artifact shares and updates are not enabled. Existing links can still be inspected or revoked.")
+
+func (api *StreamingAPI) manageHostedArtifact(c *UserClaims, q artifactGrantRequest) ([]artifactGrant, error) {
+	if !api.artifactGrantAllowed(q.Mode) {
+		return nil, artifactGrantHold
+	}
 	base := grantBase(publicBaseURL())
 	dir, err := artifactGrantDir()
 	if err != nil || base == "" || !crewTeamAccountActive(c.UserID) {
@@ -101,13 +114,17 @@ func (api *StreamingAPI) artifactShareCall(w http.ResponseWriter, r *http.Reques
 		deny(missingArtifactGrant)
 		return
 	}
+	if !api.artifactGrantAllowed(q.Mode) {
+		deny(artifactGrantHold)
+		return
+	}
 	if !IsLocalMode() {
 		// Account recovery does not confer project access, or allow uploading arbitrary content.
 		if c.AccessToken != nil && (c.AccessToken.ProjectID != "" || c.AccessToken.FileGuard != nil || !c.AccessToken.AllCrews || !c.AccessToken.Allows("crews:write")) || q.Mode == "publish" || q.Mode == "update" {
 			deny(missingArtifactGrant)
 			return
 		}
-		shares, err := manageHostedArtifact(c, q)
+		shares, err := api.manageHostedArtifact(c, q)
 		grantResult(w, c, q, shares, err)
 		return
 	}

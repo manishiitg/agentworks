@@ -63,7 +63,7 @@ For a finished HTML page, proposal, report, comparison, mock-up, deep interactiv
 
 For existing Team readers, use the verified `online_url` from `dashboard action=link` when present. The local URL remains local. If the online copy isn't confirmed, retry after sync; never swap hostnames, publish a copy or change access to answer a link request.
 
-**Share one local Artifact, not its project.** Use `share action=artifact` (native `manage_artifact_share`), never project-wide `share action=set` or live app publication. A link request alone is read-only. For the project's Team use its existing synced copy. The following are independent frozen copies with separate discussions, not invitations or membership changes:
+**Share one local Artifact, not its project.** New standalone grants and updates are currently disabled pending review. Existing signed-in Team links, inspection and revocation remain available. Never fall back to wider access. Use `share action=artifact` (native `manage_artifact_share`), never project-wide `share action=set` or live app publication. A link request alone is read-only. For the project's Team use its existing synced copy. The following are independent frozen copies with separate discussions, not invitations or membership changes:
 
 - Pass the local project selector and `dashboard_id`. Start with `mode=list`; inspect a share with `mode=inspect` and its `share_id`. Hand back the server's URL only for the intended audience.
 - To share the saved revision with named signed-in accounts, use `mode=publish`, `access=people`, `emails` and the current `revision`. Use `access=public` without emails **only on explicit owner request**: anyone can view the saved page without signing in. Comments require sign-in. Other grants stay in effect.
