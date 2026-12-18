@@ -238,9 +238,14 @@ func (api *StreamingAPI) personalMCPBuildCatchUpPromptText(ctx context.Context, 
 				}
 				teamCfg, _ := readTeamCatchUpTeamConfig(dir)
 				userState, _ := readTeamCatchUpUserState(dir, claims.UserID)
-				eff, src := effectiveTeamCatchUpPrompt(userState.Prompt, teamCfg.TeamPrompt)
-				if src != "default" && strings.TrimSpace(eff) != "" {
-					overrides = append(overrides, fmt.Sprintf("- %s (%s): %s", firstNonEmptyTrimmed(item.ProjectName, item.ProjectID), src, strings.TrimSpace(eff)))
+				eff, src := "", "default"
+				if p := strings.TrimSpace(userState.Prompt); p != "" {
+					eff, src = p, "personal"
+				} else if p := strings.TrimSpace(teamCfg.TeamPrompt); p != "" {
+					eff, src = p, "team"
+				}
+				if src != "default" && eff != "" {
+					overrides = append(overrides, fmt.Sprintf("- %s (%s): %s", firstNonEmptyTrimmed(item.ProjectName, item.ProjectID), src, eff))
 				}
 			}
 			if len(overrides) > 0 {
