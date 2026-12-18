@@ -194,6 +194,10 @@ type ActiveSessionInfo struct {
 
 // StreamingAPI represents the streaming API server
 type StreamingAPI struct {
+	// #8901: no runtime enablement until Artifact sharing mockup approval.
+	// Only isolated fixtures opt in. Existing links can always be revoked.
+	artifactGrantsReviewed bool
+
 	rcMacSessions     sync.Map // [owner, project, tab] -> *rcMacRelay; Mac only
 	rcManager         *rcDiscoveryManager
 	pluginReadOnce    sync.Once

@@ -128,6 +128,18 @@ func TestArtifactGrantHTTP(t *testing.T) {
 		}
 		return out.Shares[0].ID
 	}
+	request("owner", "/api/dashboards/artifact-share", q, 403)
+	publicRequest := q
+	publicRequest.Access = "public"
+	publicRequest.Emails = nil
+	request("owner", "/api/dashboards/artifact-share", publicRequest, 403)
+	for _, mode := range []string{"publish", "recipients", "update"} {
+		data := request("owner", "/api/dashboards", map[string]any{"action": "artifact_share", "mode": mode}, 403)
+		if !strings.Contains(data, "not enabled") {
+			t.Fatal("wrong refusal")
+		}
+	}
+	f.api.artifactGrantsReviewed = true
 	id := send()
 	path := "/api/dashboards/by-code/" + id
 	if !strings.Contains(request("reader", path, nil, 200), "sample-page") {
@@ -148,6 +160,8 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	if strings.Contains(request("reader", "/api/dashboards/by-code/"+public+"/comments", nil, 200), "feedback") {
 		t.Fatal("leaked discussion")
 	}
+	f.api.artifactGrantsReviewed = false
+	request("owner", "/api/dashboards", map[string]any{"action": "artifact_share", "mode": "inspect", "share_id": id}, 200)
 	revoke := map[string]any{"action": "artifact_share", "mode": "revoke", "share_id": id}
 	request("outsider", "/api/dashboards", revoke, 404)
 	request("owner", "/api/dashboards", revoke, 200)
