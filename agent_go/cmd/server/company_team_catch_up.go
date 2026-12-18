@@ -108,6 +108,22 @@ func (api *StreamingAPI) companyTeamCatchUp(ctx context.Context, claims *UserCla
 	var picked companyTeam
 	found := false
 	switch {
+	case strings.EqualFold(team, "all") || (team == "" && len(mine) > 1 && personalMCPCatchUpOn()):
+		// Multi-Team catch up (#8986): delegate to the unified pure-read aggregator instead of refusing 400 no_team.
+		since := period
+		if since == "" {
+			since = "unread"
+		}
+		reply, refusal := api.personalMCPCatchUp(ctx, claims, personalMCPCatchUpRequest{
+			Team:   "all",
+			Since:  since,
+			Offset: offset,
+			Format: "json",
+		})
+		if refusal != nil {
+			return nil, refusal
+		}
+		return reply, nil
 	case team == "" && len(mine) == 1:
 		picked, found = mine[0], true
 	case team != "":
@@ -277,7 +293,7 @@ func withCompanyTeamCatchUpProps(props map[string]any) map[string]any {
 	if !companyTeamsOn() {
 		return props
 	}
-	props["team"] = externalString("company_team_catch_up: the company Team's name, as the person says it (or its team_id). Left out, the caller's only Team.")
+	props["team"] = externalString("company_team_catch_up: the company Team's name, as the person says it (or its team_id), or \"all\" for every Team you belong to. Left out, catches up across all your Teams (or your only Team).")
 	if _, ok := props["offset"]; !ok {
 		props["offset"] = map[string]any{"type": "integer", "minimum": 0, "description": "company_team_catch_up: where the page of projects starts (next_offset from the previous reply)."}
 	}

@@ -310,6 +310,7 @@ func externalTools() ([]externalTool, error) {
 		externalBrainReposDefinition(add)
 		externalBrainSearchDefinition(add)
 		externalCrewTeamSyncDefinition(add)
+		personalMCPCatchUpDefinition(add)
 		if err := externalCrewExecutionDefinition(add); err != nil {
 			externalCatalogErr = err
 			return
