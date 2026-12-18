@@ -74,6 +74,7 @@ type orgSharedBotsResponse struct {
 	Bots           []orgSharedBotRow `json:"bots"`
 	CanShareOnline bool              `json:"can_share_online"`
 	UnifiedShare   bool              `json:"unified_share,omitempty"`
+	OnlineAgentsV1 bool              `json:"online_agents_v1,omitempty"` // #9057: Pin saves on the server; filters Can ask / I maintain
 	ConnectionID   string            `json:"connection_id,omitempty"`
 	ServerName     string            `json:"server_name,omitempty"`
 }
@@ -638,7 +639,7 @@ func (api *StreamingAPI) handleListOrgAgents(w http.ResponseWriter, r *http.Requ
 		bots = filtered
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	externalJSON(w, orgSharedBotsResponse{Bots: bots, CanShareOnline: true, UnifiedShare: unifiedShareEnabled()})
+	externalJSON(w, orgSharedBotsResponse{Bots: bots, CanShareOnline: true, UnifiedShare: unifiedShareEnabled(), OnlineAgentsV1: featureflags.On("online_agents_v1")})
 }
 
 // handleOrgAgentTargets returns active organization Teams and People for the Ask audience picker (#8903).

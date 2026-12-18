@@ -1,0 +1,55 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { OrgSharedBot, OrgSharedBotsResponse } from '../../api/orgAgents'
+
+const state = vi.hoisted(() => ({ resp: { bots: [], can_share_online: true } as OrgSharedBotsResponse }))
+
+vi.mock('../../api/orgAgents', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/orgAgents')>(),
+  orgAgentsApi: { list: vi.fn(async () => state.resp) },
+}))
+vi.mock('./SidebarPinnedOrgAgents', () => ({ SidebarPinnedOrgAgents: () => <div data-testid="old-pins" /> }))
+
+import { SidebarOnlineAgents } from './SidebarOnlineAgents'
+
+const bot = (id: string, extra: Partial<OrgSharedBot>): OrgSharedBot => ({
+  id, project_id: 'p', project_name: 'Space', chat_key: `p::${id}`, tab: id, address: `addr-${id}`, name: id, maker_id: 'm', maker_name: 'Maker',
+  mine: false, can_manage: false, online: true, purpose: '', examples: [], questions_only: false, functions: [], ...extra,
+})
+
+async function render() {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<SidebarOnlineAgents activeServer="srv-1" />))
+  await act(async () => { await Promise.resolve() })
+  return { host, root }
+}
+
+afterEach(() => { document.body.innerHTML = '' })
+
+describe('SidebarOnlineAgents', () => {
+  it('Online agents shows maintained then pinned; no space rows', async () => {
+    state.resp = { bots: [bot('pinned', { pinned: true }), bot('other', {}), bot('mine', { can_maintain: true })], can_share_online: true, online_agents_v1: true }
+    const { host, root } = await render()
+    const rows = [...host.querySelectorAll('[data-testid="sidebar-online-agent"]')].map(el => el.textContent || '')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toContain('mine')
+    expect(rows[1]).toContain('pinned')
+    expect(host.textContent).not.toContain('Space')
+    act(() => root.unmount())
+  })
+
+  it('says how to add one when empty, and keeps the old section with the flag off', async () => {
+    state.resp = { bots: [], can_share_online: true, online_agents_v1: true }
+    let r = await render()
+    expect(r.host.textContent).toContain('None yet. Use the cloud icon on a chat.')
+    act(() => r.root.unmount())
+    state.resp = { bots: [], can_share_online: true }
+    r = await render()
+    expect(r.host.querySelector('[data-testid="old-pins"]')).not.toBeNull()
+    act(() => r.root.unmount())
+  })
+})
