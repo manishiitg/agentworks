@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -172,5 +173,42 @@ func TestRunOnlinePreparedRoute(t *testing.T) {
 	required.Connection = "global:coding"
 	if !matchesContinuedModel(req, required) || !matchesContinuedModel(req, nil) {
 		t.Fatal("canonical global/default rejected")
+	}
+}
+
+func TestRunOnlineAnswerKeepsBoundAccount(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AUTH_SECRET", "account-test-only-secret")
+	t.Setenv("LLM_CONFIG_LOCKED", "")
+	api, req, profile, chat := accountSwitchTestSetup(t, "main")
+	const company = "global:muse-cli"
+	input := AgentProfileChatRequest{Message: "first", Engine: "muse-cli", ConnectionID: company}
+	if _, err := prepareProductConversationTurn(req.Context(), "alice", profile, input, chat); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := api.resolveAgentProfileConversation(req, profile, "main", "")
+	if err != nil || chat.ConnectionID != company {
+		t.Fatalf("initial route not recorded: %v", err)
+	}
+	own := storedProviderConnection{ProviderConnection: ProviderConnection{ID: "personal", Provider: "muse-cli", OwnerUserID: "alice", Scope: "user", AuthMethod: "cli_login", UpdatedAt: time.Now()}}
+	if err := saveProviderConnections(req.Context(), []storedProviderConnection{own}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(req.Context(), continuedAnswerKey{}, chat.ConversationKey)
+	if continuedAnswerAccount(req.Context(), chat) != "" || continuedAnswerAccount(context.WithValue(ctx, continuedAnswerKey{}, "other"), chat) != "" {
+		t.Fatal("leaked into another turn")
+	}
+	input.ConnectionID = ""
+	q, err := prepareProductConversationTurn(ctx, "alice", profile, input, chat)
+	if err != nil || q.ConnectionID != company {
+		t.Fatalf("answer changed login: %v", err)
+	}
+	input.ConnectionID = "personal"
+	if _, err := prepareProductConversationTurn(ctx, "alice", profile, input, chat); err == nil {
+		t.Fatal("silently changed login")
+	}
+	after, err := api.resolveAgentProfileConversation(req, profile, "main", "")
+	if err != nil || after.ConnectionID != company {
+		t.Fatal("rebound before refusal")
 	}
 }
