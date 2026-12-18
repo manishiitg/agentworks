@@ -515,7 +515,7 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 			// Anyone who runs a Crew may drop a file in their own shared/<id>/ folder (crews:run); writing anywhere else
 			// in the Crew is the owner's and needs crews:write (checked with the path).
 			return t.Allows("crews:write") || t.Allows("crews:run")
-		case "create_crew", "update_crew", "import_crew":
+		case "create_crew", "update_crew", "import_crew", personalMCPMarkSeenTool:
 			return t.Allows("crews:write")
 		}
 		return t.Allows("crews:read")
