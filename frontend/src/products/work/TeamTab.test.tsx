@@ -50,46 +50,9 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
     expect(host.querySelector('[role="radiogroup"]')).toBeNull()
     expect(host.querySelector('select[aria-label="Send to"]')).toBeNull()
     expect(host.textContent).toContain('Catch up')
-    const { teamRequest } = await import('./teamApi')
-    const request = vi.mocked(teamRequest)
-    request.mockClear()
-    request.mockResolvedValueOnce({ version: 1, sources: [], available: [
-      { kind:'GitHub', title:'Release tools', id:'repo' }, { kind:'App', title:'Dashboard', id:'app' },
-      { kind:'Workflow', title:'Review', id:'workflow' },
-    ] })
-    await act(async () => button('Team Brain')!.click())
-    expect(host.querySelector('h3')?.textContent).toBe('Team Brain')
-    expect(host.textContent).not.toContain('Roster')
-    expect(host.textContent).not.toContain('Always-on agents')
-    expect(host.textContent).not.toContain('Start Team Knowledge')
-    // #8839: Team Brain drops duplicate GitHub repos, Apps, Workflows, and nested Onboarding.
-    expect([...host.querySelectorAll('summary')]).toHaveLength(0)
-    expect(host.textContent).not.toContain('GitHub repositories')
-    expect(host.textContent).not.toContain('Team resources')
-    expect(button('Add shared links')).toBeTruthy()
-    expect(button('Save a decision with my agent')).toBeTruthy()
-    expect(host.textContent).not.toContain('Documents & decisions')
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(request.mock.calls[0][3]).toEqual({action:'context'})
-    await act(async () => button('‹ Back')!.click())
-    expect(host.textContent).toContain('Roster')
-    // #8839 & #8859: saved team-context links and GitHub Brain repos render independently.
-    request.mockResolvedValueOnce({
-      version: 2,
-      team_brain_repo: 'acme/team-docs',
-      brain_repos: [
-        { repo: 'acme/team-docs', local_path: '/tmp/team-docs', synced: true, github_url: 'https://github.com/acme/team-docs', source: 'team', sources: ['team'], access: { repo: 'acme/team-docs', pull: true, push: true } },
-        { repo: 'acme/handbook', local_path: '/tmp/handbook', synced: true, github_url: 'https://github.com/acme/handbook', source: 'organization', sources: ['organization'], audience: 'everyone', access: { repo: 'acme/handbook', pull: true, push: false } },
-      ],
-      sources: [{ id: 's1', kind: 'Link', title: 'Runbook', url: 'https://example.com/runbook' }],
-    })
-    await act(async () => button('Team Brain')!.click())
-    expect(host.textContent).toContain('acme/team-docs')
-    expect(host.textContent).toContain('acme/handbook')
-    expect(host.textContent).toContain('Organization')
-    expect(host.textContent).toContain('Runbook')
-    expect([...host.querySelectorAll('button')].find(el => el.textContent?.startsWith('Onboarding'))).toBeUndefined()
-    await act(async () => button('‹ Back')!.click())
+    // #9031: Team Brain moved into the unified project Brain panel — no duplicate Team Brain row here.
+    expect(button('Team Brain')).toBeUndefined()
+    expect(host.textContent).not.toContain('Team Brain')
     await act(async () => openCrewAccess(project, '', 'team', 'onboarding'))
     expect(host.textContent).not.toContain('Roster')
     await act(async () => button('‹ Back')!.click())
@@ -480,24 +443,23 @@ it('lets each user hide Onboarding and hide/restore sections into ⚙ without di
   const byText = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)
   try {
     await act(async () => root.render(<TeamTab projectId="panel" />))
-    // Compact Catch up row + direct Onboarding + Team Brain + People all start visible.
+    // Compact Catch up row + direct Onboarding + People start visible; duplicate Team Brain is retired (#9031).
     expect(host.textContent).toContain('Catch up')
     expect(host.textContent).toContain('Onboarding')
     expect(byText('Onboarding')).toBeTruthy()
-    expect(host.textContent).toContain('Team Brain')
+    expect(host.textContent).not.toContain('Team Brain')
+    expect(byAria('Hide Team Brain')).toBeNull()
     expect(byAria('People (0)')).toBeTruthy()
 
     expect(byAria('Minimize Onboarding')).toBeNull()
     expect(host.textContent).not.toContain('Finish setting up')
 
-    // Hiding Onboarding, Catch up, Team Brain, and People removes them from the main panel cleanly.
+    // Hiding Onboarding, Catch up, and People removes them from the main panel cleanly.
     await act(async () => byAria('Hide Onboarding')!.click())
     expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
     await act(async () => byAria('Hide Catch up')!.click())
-    await act(async () => byAria('Hide Team Brain')!.click())
     await act(async () => byAria('Hide People')!.click())
     expect(byText('Catch up')).toBeUndefined()
-    expect(host.textContent).not.toContain('Team Brain')
     expect(byAria('People (0)')).toBeNull()
     expect(host.textContent).toContain('All Team sections are tucked into ⚙.')
     expect(byText('Show all')).toBeTruthy()
@@ -511,6 +473,77 @@ it('lets each user hide Onboarding and hide/restore sections into ⚙ without di
     expect(host.textContent).toContain('Catch up')
     expect(byText('Pin to panel')).toBeUndefined()
     expect(host.textContent).not.toContain('All Team sections are tucked into ⚙.')
+  } finally {
+    window.localStorage.clear()
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
+
+// #9031: retiring duplicate Team Brain ignores stale stored hidden=['brain'] prefs, keeps legacy deep links working,
+// and retains the Team Brain row + ⚙ section when the viewer has no access to the unified Brain panel (e.g. projectUser).
+it('hides duplicate Team Brain when Brain panel is available, keeps legacy deep links, and retains fallback when Brain is unavailable (#9031)', async () => {
+  window.localStorage.clear()
+  const { availableTeamPanelSections, teamPanelPrefsScope } = await import('./teamPanelPrefs')
+  const { openTeamPanelSheet } = await import('./TeamPanelShell')
+  const { teamRequest } = await import('./teamApi')
+  const viewFixture = {
+    panel_kind: 'mac_team',
+    team: { on: true, name: 'Acme Team', folder: { folders: [] } },
+    team_panel: { online: 1, onboarding: 1 },
+    agents: [],
+    reachable: [],
+  } as unknown as Parameters<typeof availableTeamPanelSections>[0]
+  expect(availableTeamPanelSections(viewFixture).map(item => item.key)).toEqual(['catch_up', 'onboarding', 'people'])
+  expect(availableTeamPanelSections(viewFixture, undefined, { includeBrain: true }).map(item => item.key)).toEqual([
+    'catch_up',
+    'onboarding',
+    'brain',
+    'people',
+  ])
+
+  const scopeKey = teamPanelPrefsScope('panel', { project: 'panel' })
+  window.localStorage.setItem('team_panel_prefs_v1:' + scopeKey, JSON.stringify({ hidden: ['brain'] }))
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)
+  const byAria = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  try {
+    await act(async () => root.render(<TeamTab projectId="panel" />))
+    // No duplicate row and no phantom "1 hidden" badge on ⚙ from stale 'brain' pref; Onboarding and Catch up stay visible.
+    expect(host.querySelector('[aria-label="1 hidden"]')).toBeNull()
+    expect(host.textContent).toContain('Onboarding')
+    expect(host.textContent).toContain('Catch up')
+    expect(host.textContent).not.toContain('Team Brain')
+
+    // Legacy deep links ('brain' / 'context') still open TeamContext with ‹ Back and without Pin to panel.
+    vi.mocked(teamRequest).mockResolvedValueOnce({
+      version: 1,
+      sources: [{ id: 'l1', kind: 'Link', title: 'Runbook', url: 'https://example.com/runbook' }],
+    })
+    await act(async () => openTeamPanelSheet('panel', 'brain'))
+    expect(host.querySelector('h3')?.textContent).toBe('Team Brain')
+    expect(host.textContent).toContain('Runbook')
+    expect(button('Save a decision with my agent')).toBeTruthy()
+    expect(button('Pin to panel')).toBeUndefined()
+    await act(async () => button('‹ Back')!.click())
+    expect(host.textContent).not.toContain('Team Brain')
+
+    // When the viewer has no access to the Brain panel (brainPanelAvailable=false, e.g. projectUser),
+    // Team Brain remains reachable with its links/decision actions and ⚙ hide toggle.
+    window.localStorage.clear()
+    await act(async () => root.render(<TeamTab key="fallback" projectId="panel" brainPanelAvailable={false} />))
+    expect(button('Team Brain')).toBeTruthy()
+    expect(byAria('Hide Team Brain')).toBeTruthy()
+    vi.mocked(teamRequest).mockResolvedValueOnce({
+      version: 2,
+      sources: [{ id: 'l2', kind: 'Link', title: 'Release calendar', url: 'https://example.com/cal' }],
+    })
+    await act(async () => button('Team Brain')!.click())
+    expect(host.querySelector('h3')?.textContent).toBe('Team Brain')
+    expect(host.textContent).toContain('Release calendar')
+    expect(button('Save a decision with my agent')).toBeTruthy()
   } finally {
     window.localStorage.clear()
     await act(async () => root.unmount())
