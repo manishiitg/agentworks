@@ -91,6 +91,81 @@ func (TeamAudience) JSONSchema() *jsonschema.Schema {
 	}
 }
 
+// TeamShareTargetKind names who a recipient-first Share change applies to (#9008).
+type TeamShareTargetKind string
+
+const (
+	TeamShareTargetTeam      TeamShareTargetKind = "team"
+	TeamShareTargetPerson    TeamShareTargetKind = "person"
+	TeamShareTargetOrg       TeamShareTargetKind = "org"
+	TeamShareTargetOrgTeam   TeamShareTargetKind = "org_team"
+	TeamShareTargetOrgPerson TeamShareTargetKind = "org_person"
+)
+
+// AllTeamShareTargetKinds returns every valid TeamShareTargetKind in deterministic order.
+func AllTeamShareTargetKinds() []TeamShareTargetKind {
+	return []TeamShareTargetKind{
+		TeamShareTargetTeam,
+		TeamShareTargetPerson,
+		TeamShareTargetOrg,
+		TeamShareTargetOrgTeam,
+		TeamShareTargetOrgPerson,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamShareTargetKind) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamShareTargetKinds()))
+	for _, v := range AllTeamShareTargetKinds() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamShareTargetKind",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamShareAccessLevel is one recipient's requested access level in recipient-first Share (#9008).
+type TeamShareAccessLevel string
+
+const (
+	TeamShareAccessNone        TeamShareAccessLevel = "none"
+	TeamShareAccessAsk         TeamShareAccessLevel = "ask"
+	TeamShareAccessView        TeamShareAccessLevel = "view"
+	TeamShareAccessCollaborate TeamShareAccessLevel = "collaborate"
+)
+
+// AllTeamShareAccessLevels returns every valid TeamShareAccessLevel in deterministic order.
+func AllTeamShareAccessLevels() []TeamShareAccessLevel {
+	return []TeamShareAccessLevel{
+		TeamShareAccessNone,
+		TeamShareAccessAsk,
+		TeamShareAccessView,
+		TeamShareAccessCollaborate,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamShareAccessLevel) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamShareAccessLevels()))
+	for _, v := range AllTeamShareAccessLevels() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamShareAccessLevel",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamShareAccessChange is one recipient-level grant, change, or revoke sent atomically to POST /agent-rule (#9008).
+type TeamShareAccessChange struct {
+	Target TeamShareTargetKind  `json:"target"`
+	ID     string               `json:"id,omitempty"`
+	Level  TeamShareAccessLevel `json:"level"`
+}
+
 // TeamActivityStatus is the live activity state reported on Team tab people and agents.
 type TeamActivityStatus string
 
@@ -791,12 +866,16 @@ type TeamTabAgent struct {
 	InTeam bool   `json:"in_team"`
 	// Audience is the agent's Pair (#8197): who works in its chat (only_me, chosen or whole_team); People are the
 	// chosen ones. Shared is "Let the Team ask it": the whole Team and their agents may ask it without seeing the chat.
+	// AskPeople, PairAccess, CanOrgShare, OrgAskTeams, and OrgAskPeople are owner-only (mine=true).
 	Audience     TeamAudience          `json:"audience,omitempty"`
 	People       []TeamAudiencePerson  `json:"people,omitempty"`
+	PairAccess   *TeamPairAccess       `json:"pair_access,omitempty"`
 	Shared       bool                  `json:"shared,omitempty"`
+	AskPeople    []TeamAudiencePerson  `json:"ask_people,omitempty"`
 	OrgShared    bool                  `json:"org_shared,omitempty"`
 	OrgAskTeams  []TeamOrgAudienceTeam `json:"org_ask_teams,omitempty"`
 	OrgAskPeople []TeamAudiencePerson  `json:"org_ask_people,omitempty"`
+	CanOrgShare  bool                  `json:"can_org_share,omitempty"`
 	// CanMessage: the viewer and their agents may message it (Shared, or the viewer is paired with it).
 	CanMessage       bool                   `json:"can_message,omitempty"`
 	CanChange        bool                   `json:"can_change"`
@@ -1078,6 +1157,7 @@ type CrewShareAsk struct {
 	// Pair is who works in its chat (only_me, chosen or whole_team); Shared is "Let the Team ask it" (#8197).
 	Pair         string                     `json:"pair"`
 	Shared       bool                       `json:"shared"`
+	AskPeople    []TeamAudiencePerson       `json:"ask_people,omitempty"`
 	OrgShared    bool                       `json:"org_shared,omitempty"`
 	OrgAskTeams  []TeamOrgAudienceTeam      `json:"org_ask_teams,omitempty"`
 	OrgAskPeople []TeamAudiencePerson       `json:"org_ask_people,omitempty"`
@@ -1182,11 +1262,60 @@ type PairAttachment struct {
 	FileBase64 string `json:"file_base64"`
 }
 
+// TeamAgentRulePatch is the request body for POST /api/crew-teams/{project}/agent-rule (#8197, #8903, #9008).
+type TeamAgentRulePatch struct {
+	AgentKey         string                  `json:"agent_key"`
+	AccessChanges    []TeamShareAccessChange `json:"access_changes,omitempty"`
+	AskPeople        *[]string               `json:"ask_people,omitempty"`
+	People           []string                `json:"people,omitempty"`
+	Features         *string                 `json:"features,omitempty"`
+	Responsibilities *string                 `json:"responsibilities,omitempty"`
+	WhenOthersAsk    *string                 `json:"when_others_ask,omitempty"`
+	PairAccess       *TeamPairAccess         `json:"pair_access,omitempty"`
+	Pair             *string                 `json:"pair,omitempty"`
+	PairTimer        *string                 `json:"pair_timer,omitempty"`
+	Share            *bool                   `json:"share,omitempty"`
+	OrgShared        *bool                   `json:"org_shared,omitempty"`
+	OrgAskTeams      *[]string               `json:"org_ask_teams,omitempty"`
+	OrgAskPeople     *[]string               `json:"org_ask_people,omitempty"`
+	Purpose          *string                 `json:"purpose,omitempty"`
+	WhenAsks         map[string]string       `json:"when_asks,omitempty"`
+	QuestionsOnly    *bool                   `json:"questions_only,omitempty"`
+	FromChat         bool                    `json:"from_chat,omitempty"`
+}
+
+// TeamAgentRuleResponse is the server-confirmed response of POST /api/crew-teams/{project}/agent-rule (#9008).
+type TeamAgentRuleResponse struct {
+	Pair             TeamAudience          `json:"pair"`
+	PairAccess       *TeamPairAccess       `json:"pair_access,omitempty"`
+	PairTimerEnabled bool                  `json:"pair_timer_enabled"`
+	PairExpiresAt    string                `json:"pair_expires_at,omitempty"`
+	People           *TeamPairState        `json:"people,omitempty"`
+	Share            bool                  `json:"share"`
+	AskPeople        []TeamAudiencePerson  `json:"ask_people"`
+	OrgShared        bool                  `json:"org_shared"`
+	OrgAskTeams      []TeamOrgAudienceTeam `json:"org_ask_teams"`
+	OrgAskPeople     []TeamAudiencePerson  `json:"org_ask_people"`
+	WhenOthersAsk    string                `json:"when_others_ask"`
+	HasRule          bool                  `json:"has_rule"`
+	Purpose          string                `json:"purpose"`
+	Tab              string                `json:"tab"`
+	QuestionsOnly    bool                  `json:"questions_only"`
+	WhenAsks         []TeamWhenAsk         `json:"when_asks,omitempty"`
+	DraftCard        bool                  `json:"draft_card,omitempty"`
+}
+
 // TeamSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/team.schema.json -> frontend/src/generated/team.ts.
 type TeamSchema struct {
 	UserAvatarFields         UserAvatarFields         `json:"user_avatar_fields"`
 	AudiencePerson           TeamAudiencePerson       `json:"audience_person"`
+	OrgAudienceTeam          TeamOrgAudienceTeam      `json:"org_audience_team"`
+	ShareTargetKind          TeamShareTargetKind      `json:"share_target_kind"`
+	ShareAccessLevel         TeamShareAccessLevel     `json:"share_access_level"`
+	ShareAccessChange        TeamShareAccessChange    `json:"share_access_change"`
+	AgentRulePatch           TeamAgentRulePatch       `json:"agent_rule_patch"`
+	AgentRuleResponse        TeamAgentRuleResponse    `json:"agent_rule_response"`
 	Overlap                  TeamOverlap              `json:"overlap"`
 	PairState                TeamPairState            `json:"pair_state"`
 	Audience                 TeamAudience             `json:"audience"`

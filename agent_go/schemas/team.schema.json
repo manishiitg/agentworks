@@ -328,6 +328,12 @@
     "CrewShareAsk": {
       "additionalProperties": false,
       "properties": {
+        "ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
         "can_change": {
           "type": "boolean"
         },
@@ -1039,6 +1045,170 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "TeamAgentRulePatch": {
+      "additionalProperties": false,
+      "properties": {
+        "access_changes": {
+          "items": {
+            "$ref": "#/$defs/TeamShareAccessChange"
+          },
+          "type": "array"
+        },
+        "agent_key": {
+          "type": "string"
+        },
+        "ask_people": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "features": {
+          "type": "string"
+        },
+        "from_chat": {
+          "type": "boolean"
+        },
+        "org_ask_people": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "org_ask_teams": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "org_shared": {
+          "type": "boolean"
+        },
+        "pair": {
+          "type": "string"
+        },
+        "pair_access": {
+          "$ref": "#/$defs/TeamPairAccess"
+        },
+        "pair_timer": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "questions_only": {
+          "type": "boolean"
+        },
+        "responsibilities": {
+          "type": "string"
+        },
+        "share": {
+          "type": "boolean"
+        },
+        "when_asks": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "when_others_ask": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_key"
+      ],
+      "type": "object"
+    },
+    "TeamAgentRuleResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "draft_card": {
+          "type": "boolean"
+        },
+        "has_rule": {
+          "type": "boolean"
+        },
+        "org_ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "org_ask_teams": {
+          "items": {
+            "$ref": "#/$defs/TeamOrgAudienceTeam"
+          },
+          "type": "array"
+        },
+        "org_shared": {
+          "type": "boolean"
+        },
+        "pair": {
+          "$ref": "#/$defs/TeamAudience"
+        },
+        "pair_access": {
+          "$ref": "#/$defs/TeamPairAccess"
+        },
+        "pair_expires_at": {
+          "type": "string"
+        },
+        "pair_timer_enabled": {
+          "type": "boolean"
+        },
+        "people": {
+          "$ref": "#/$defs/TeamPairState"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "questions_only": {
+          "type": "boolean"
+        },
+        "share": {
+          "type": "boolean"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "when_asks": {
+          "items": {
+            "$ref": "#/$defs/TeamWhenAsk"
+          },
+          "type": "array"
+        },
+        "when_others_ask": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pair",
+        "pair_timer_enabled",
+        "share",
+        "ask_people",
+        "org_shared",
+        "org_ask_teams",
+        "org_ask_people",
+        "when_others_ask",
+        "has_rule",
+        "purpose",
+        "tab",
+        "questions_only"
       ],
       "type": "object"
     },
@@ -2653,6 +2823,46 @@
       "title": "TeamSetupReach",
       "type": "string"
     },
+    "TeamShareAccessChange": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/TeamShareAccessLevel"
+        },
+        "target": {
+          "$ref": "#/$defs/TeamShareTargetKind"
+        }
+      },
+      "required": [
+        "target",
+        "level"
+      ],
+      "type": "object"
+    },
+    "TeamShareAccessLevel": {
+      "enum": [
+        "none",
+        "ask",
+        "view",
+        "collaborate"
+      ],
+      "title": "TeamShareAccessLevel",
+      "type": "string"
+    },
+    "TeamShareTargetKind": {
+      "enum": [
+        "team",
+        "person",
+        "org",
+        "org_team",
+        "org_person"
+      ],
+      "title": "TeamShareTargetKind",
+      "type": "string"
+    },
     "TeamSharedPath": {
       "additionalProperties": false,
       "properties": {
@@ -2721,6 +2931,12 @@
         "address": {
           "type": "string"
         },
+        "ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
         "audience": {
           "$ref": "#/$defs/TeamAudience"
         },
@@ -2743,6 +2959,9 @@
           "type": "boolean"
         },
         "can_message": {
+          "type": "boolean"
+        },
+        "can_org_share": {
           "type": "boolean"
         },
         "can_pair_write": {
@@ -2876,6 +3095,9 @@
         },
         "pair": {
           "$ref": "#/$defs/TeamPairState"
+        },
+        "pair_access": {
+          "$ref": "#/$defs/TeamPairAccess"
         },
         "pair_expires_at": {
           "type": "string"
@@ -3396,6 +3618,12 @@
     "admin_person": {
       "$ref": "#/$defs/TeamAdminPerson"
     },
+    "agent_rule_patch": {
+      "$ref": "#/$defs/TeamAgentRulePatch"
+    },
+    "agent_rule_response": {
+      "$ref": "#/$defs/TeamAgentRuleResponse"
+    },
     "agent_use": {
       "$ref": "#/$defs/TeamAgentUse"
     },
@@ -3492,6 +3720,9 @@
     "online_project": {
       "$ref": "#/$defs/TeamOnlineProject"
     },
+    "org_audience_team": {
+      "$ref": "#/$defs/TeamOrgAudienceTeam"
+    },
     "overlap": {
       "$ref": "#/$defs/TeamOverlap"
     },
@@ -3543,6 +3774,15 @@
     "server_data": {
       "$ref": "#/$defs/TeamServerData"
     },
+    "share_access_change": {
+      "$ref": "#/$defs/TeamShareAccessChange"
+    },
+    "share_access_level": {
+      "$ref": "#/$defs/TeamShareAccessLevel"
+    },
+    "share_target_kind": {
+      "$ref": "#/$defs/TeamShareTargetKind"
+    },
     "shared_path": {
       "$ref": "#/$defs/TeamSharedPath"
     },
@@ -3580,6 +3820,12 @@
   "required": [
     "user_avatar_fields",
     "audience_person",
+    "org_audience_team",
+    "share_target_kind",
+    "share_access_level",
+    "share_access_change",
+    "agent_rule_patch",
+    "agent_rule_response",
     "overlap",
     "pair_state",
     "audience",

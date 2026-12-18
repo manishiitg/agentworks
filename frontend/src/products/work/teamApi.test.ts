@@ -48,7 +48,7 @@ vi.mock('../../utils/desktopConnection', () => ({
   getRawActiveWorkspaceId: () => 'local',
 }))
 
-import { crewTerminalTarget, forgetOnlineProjects, isSteadyTeamRefusal, linkedAgentProjects, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, teamSideChats, useChatTeam, useTeamTab } from './teamApi'
+import { crewTerminalTarget, forgetOnlineProjects, isSteadyTeamRefusal, linkedAgentProjects, onlineAgentSideChats, saveTeamAgentAccess, saveTeamAgentRule, teamChanged, teamFailure, teamRequest, teamSideChats, useChatTeam, useTeamTab } from './teamApi'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -386,4 +386,58 @@ it('drops refused linked agents even when another project is offline during the 
   const before = await onlineAgentSideChats('work', 'mixed', 'local')
   const after = await onlineAgentSideChats('work', 'mixed', 'local', before)
   expect(after.map(row => row.conversation_key)).toEqual(['b', 'updated'])
+})
+
+it('sends atomic recipient-first access_changes and raw ask_people/pair_timer via saveTeamAgentAccess and saveTeamAgentRule (#9008)', async () => {
+  const response = {
+    pair: 'chosen',
+    pair_access: { default: 'view', people: { rakesh: 'type' } },
+    pair_timer_enabled: false,
+    people: { active: true, scope: 'chosen', people: [{ user_id: 'ayush', name: 'Ayush' }, { user_id: 'rakesh', name: 'Rakesh' }] },
+    share: false,
+    ask_people: [{ user_id: 'maya', name: 'Maya' }],
+    org_shared: false,
+    org_ask_teams: [],
+    org_ask_people: [],
+    when_others_ask: '',
+    has_rule: false,
+    purpose: 'Launch planner',
+    tab: 'launch',
+    questions_only: false,
+  }
+  request.mockResolvedValueOnce({ data: response })
+  const saved = await saveTeamAgentAccess(
+    { project: 'team-proj', localProject: 'local-only', localShareKeys: { a: 'b' } },
+    'agent-1',
+    [
+      { target: 'person', id: 'maya', level: 'ask' },
+      { target: 'person', id: 'ayush', level: 'view' },
+      { target: 'person', id: 'rakesh', level: 'collaborate' },
+    ],
+  )
+  expect(saved).toEqual(response)
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    url: '/api/crew-teams/team-proj/agent-rule',
+    method: 'POST',
+    data: {
+      agent_key: 'agent-1',
+      access_changes: [
+        { target: 'person', id: 'maya', level: 'ask' },
+        { target: 'person', id: 'ayush', level: 'view' },
+        { target: 'person', id: 'rakesh', level: 'collaborate' },
+      ],
+    },
+  }))
+
+  // Remote connection target proxies cleanly and supports legacy pair_timer='end' early stop (#9007).
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(remoteFetchResponse(200, { ...response, pair: 'only_me', people: undefined }))
+  const ended = await saveTeamAgentRule({ project: 'remote-proj', connection: 'conn-1' }, { agent_key: 'agent-1', pair_timer: 'end' })
+  expect(ended.pair).toBe('only_me')
+  expect(fetchMock).toHaveBeenCalledWith(
+    'http://127.0.0.1:8000/api/connections/conn-1/api/crew-teams/remote-proj/agent-rule',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ agent_key: 'agent-1', pair_timer: 'end' }),
+    }),
+  )
 })

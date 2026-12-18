@@ -478,6 +478,11 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Purpose: " + agentLineGuide + "."},
 				"pair":             map[string]interface{}{"type": "string", "enum": []string{crewTeamAudienceOnlyMe, crewTeamAudienceChosen, crewTeamAudienceWholeTeam}, "description": "Who works in this chat with the person: only_me (the default), chosen (with people) or whole_team. They read the whole chat and type in it. Only when the person asks."},
 				"share":            map[string]interface{}{"type": "boolean", "description": "Let the Team ask it: true lets the whole Team and their agents ask this agent questions without seeing the chat; then fill purpose and when_others_ask yourself. Only when the person asks."},
+				"ask_people":       map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "Named Team/project member user IDs who can ask this agent without granting Team-wide Ask or chat history. Only when the person asks."},
+				"access_changes":   crewAccessChangesToolSchema(),
+				"org_shared":       map[string]interface{}{"type": "boolean", "description": "Verified online agents only: true lets everyone in the organization ask this agent without seeing the chat. Only when the person asks."},
+				"org_ask_teams":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "Verified online agents only: company Team IDs allowed to ask this agent without project or chat access. Only when the person asks."},
+				"org_ask_people":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "Verified online agents only: organization user IDs allowed to ask this agent without project or chat access. Only when the person asks."},
 				"people":           map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "With pair=chosen: the complete list of people, user IDs from team_sync directory."},
 				"features":         map[string]interface{}{"type": "string", "maxLength": 200, "description": "Team card: features this agent owns, separated by commas. Only with its person's approval."},
 				"responsibilities": map[string]interface{}{"type": "string", "maxLength": 320, "description": "Team card: what this agent takes care of. Only with its person's approval."},
@@ -508,12 +513,44 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if value, ok := args["share"].(bool); ok {
 					share = &value
 				}
+				var askPeople *[]string
+				if raw, exists := args["ask_people"]; exists {
+					list, ok := stringListArg(raw)
+					if !ok {
+						return "", errCrewTeamAudiencePerson
+					}
+					askPeople = &list
+				}
+				accessChanges, hasAccessChanges, accessErr := accessChangesToolArg(args["access_changes"])
+				if accessErr != nil {
+					return "", accessErr
+				}
+				var orgShared *bool
+				if value, ok := args["org_shared"].(bool); ok {
+					orgShared = &value
+				}
+				var orgAskTeams *[]string
+				if raw, exists := args["org_ask_teams"]; exists {
+					list, ok := stringListArg(raw)
+					if !ok {
+						return "", errOrgAskInvalidAudience
+					}
+					orgAskTeams = &list
+				}
+				var orgAskPeople *[]string
+				if raw, exists := args["org_ask_people"]; exists {
+					list, ok := stringListArg(raw)
+					if !ok {
+						return "", errOrgAskInvalidAudience
+					}
+					orgAskPeople = &list
+				}
 				people, _ := stringListArg(args["people"])
 				pairAccess, parseErr := pairAccessToolArg(args["pair_access"])
 				if parseErr != nil || (pairAccess != nil && pair == nil) {
 					return "", errPairAccess
 				}
-				setTeam := pair != nil || share != nil
+				setTeam := pair != nil || share != nil || askPeople != nil || hasAccessChanges || orgShared != nil || orgAskTeams != nil || orgAskPeople != nil
 				var ruleText *string
 				if value, ok := args["when_others_ask"].(string); ok {
 					ruleText = &value
@@ -591,7 +628,23 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				out := map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples}
 				if setRule || setTeam {
 					// One Team change carries the purpose, the limits and the share, so a share in the same call sees both.
-					change := crewTeamAgentRuleChange{Features: features, Responsibilities: responsibilities, WhenOthersAsk: ruleText, WhenAsks: whenAsks, QuestionsOnly: questionsOnly, Pair: pair, PairAccess: pairAccess, Share: share, People: people, FromChat: true}
+					change := crewTeamAgentRuleChange{
+						AccessChanges:    accessChanges,
+						AskPeople:        askPeople,
+						Features:         features,
+						Responsibilities: responsibilities,
+						WhenOthersAsk:    ruleText,
+						WhenAsks:         whenAsks,
+						QuestionsOnly:    questionsOnly,
+						Pair:             pair,
+						PairAccess:       pairAccess,
+						Share:            share,
+						OrgShared:        orgShared,
+						OrgAskTeams:      orgAskTeams,
+						OrgAskPeople:     orgAskPeople,
+						People:           people,
+						FromChat:         true,
+					}
 					if current := strings.TrimSpace(identity.Purpose); current != "" {
 						change.Purpose = &current
 					}
@@ -615,6 +668,21 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 					if whenAsks != nil {
 						out["when_asks_saved"] = len(whenAsks)
+					}
+					if askPeople != nil {
+						out["ask_people"] = *askPeople
+					}
+					if hasAccessChanges {
+						out["access_changes_saved"] = len(accessChanges)
+					}
+					if orgShared != nil {
+						out["org_shared"] = *orgShared
+					}
+					if orgAskTeams != nil {
+						out["org_ask_teams"] = *orgAskTeams
+					}
+					if orgAskPeople != nil {
+						out["org_ask_people"] = *orgAskPeople
 					}
 					if share != nil {
 						out["share"] = *share

@@ -493,8 +493,12 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.Shared = shared.Shared
 			row.OrgShared = shared.OrgShared
 			if mine {
+				row.AskPeople = crewAskPeopleView(t, shared.OwnerID, shared.AskPeople)
 				row.OrgAskTeams = orgAskTeamsView(shared.OrgAskTeams)
 				row.OrgAskPeople = orgAskPeopleView(shared.OrgAskPeople)
+				targetProj := firstNonEmptyTrimmed(row.OnlineProject, t.ProjectID)
+				makerID := firstNonEmptyTrimmed(crewTeamProjectMaker(shared.OwnerID), shared.OwnerID, row.OwnerID)
+				row.CanOrgShare = !IsLocalMode() && crewLivesOnServer(targetProj) && row.Kind != "terminal" && row.Place != apicontract.SidebarProjectLocationMac && crewServerProjectBuilder(targetProj, makerID)
 			}
 			if hasReg {
 				// in_team on a row means "not Private" (#8197, #8781, #8828, #8903): paired with someone, whole-Team Share, Org Ask, or ask-only allowlist.
@@ -516,6 +520,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 					row.CanPairWrite = row.Pair != nil
 					if row.Pair != nil {
 						row.People = row.Pair.People
+						row.PairAccess = cloneCrewPairAccess(shared.PairAccess)
 						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
 					}
 				}

@@ -5,11 +5,13 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type TeamShareAccessLevel = "none" | "ask" | "view" | "collaborate";
+export type TeamShareTargetKind = "team" | "person" | "org" | "org_team" | "org_person";
 export type TeamAudience = "only_me" | "chosen" | "whole_team";
+export type TeamPairScope = "chosen" | "whole_team";
 export type TeamActivityStatus = "running" | "waiting";
 export type TeamTabPersonNote = "owner" | "you" | "invited" | "co-owner" | "Team";
 export type TeamTabPresenceTone = "on" | "server" | "away";
-export type TeamPairScope = "chosen" | "whole_team";
 export type SidebarProjectLocation = "mac" | "server";
 export type TeamTabPlaceTone = "ok" | "wait" | "server";
 export type TeamSetupReach = "" | "team";
@@ -19,6 +21,8 @@ export type SidebarProjectWhere = "mac" | "web";
 
 export interface TeamSchema {
   admin_person: TeamAdminPerson;
+  agent_rule_patch: TeamAgentRulePatch;
+  agent_rule_response: TeamAgentRuleResponse;
   agent_use: TeamAgentUse;
   agent_when_offline: TeamAgentWhenOffline;
   audience: TeamAudience;
@@ -51,6 +55,7 @@ export interface TeamSchema {
   monitor_response: TeamMonitorResponse;
   monitor_work: TeamMonitorWork;
   online_project: TeamOnlineProject;
+  org_audience_team: TeamOrgAudienceTeam;
   overlap: TeamOverlap;
   overview: TeamOverview;
   overview_agent_tokens: TeamOverviewAgentTokens;
@@ -68,6 +73,9 @@ export interface TeamSchema {
   person: TeamPerson;
   reachable_agent: TeamReachableAgent;
   server_data: TeamServerData;
+  share_access_change: TeamShareAccessChange;
+  share_access_level: TeamShareAccessLevel;
+  share_target_kind: TeamShareTargetKind;
   shared_path: TeamSharedPath;
   sync_progress: TeamSyncProgress;
   tab_agent: TeamTabAgent;
@@ -101,6 +109,80 @@ export interface TeamAdminProject {
   last?: string;
   name: string;
 }
+export interface TeamAgentRulePatch {
+  access_changes?: TeamShareAccessChange[];
+  agent_key: string;
+  ask_people?: string[];
+  features?: string;
+  from_chat?: boolean;
+  org_ask_people?: string[];
+  org_ask_teams?: string[];
+  org_shared?: boolean;
+  pair?: string;
+  pair_access?: TeamPairAccess;
+  pair_timer?: string;
+  people?: string[];
+  purpose?: string;
+  questions_only?: boolean;
+  responsibilities?: string;
+  share?: boolean;
+  when_asks?: {
+    [k: string]: string;
+  };
+  when_others_ask?: string;
+}
+export interface TeamShareAccessChange {
+  id?: string;
+  level: TeamShareAccessLevel;
+  target: TeamShareTargetKind;
+}
+export interface TeamPairAccess {
+  default: string;
+  people?: {
+    [k: string]: string;
+  };
+}
+export interface TeamAgentRuleResponse {
+  ask_people: TeamAudiencePerson[];
+  draft_card?: boolean;
+  has_rule: boolean;
+  org_ask_people: TeamAudiencePerson[];
+  org_ask_teams: TeamOrgAudienceTeam[];
+  org_shared: boolean;
+  pair: TeamAudience;
+  pair_access?: TeamPairAccess;
+  pair_expires_at?: string;
+  pair_timer_enabled: boolean;
+  people?: TeamPairState;
+  purpose: string;
+  questions_only: boolean;
+  share: boolean;
+  tab: string;
+  when_asks?: TeamWhenAsk[];
+  when_others_ask: string;
+}
+export interface TeamAudiencePerson {
+  name: string;
+  user_id: string;
+}
+export interface TeamOrgAudienceTeam {
+  name: string;
+  team_id: string;
+}
+export interface TeamPairState {
+  active: boolean;
+  expires_at?: string;
+  joined?: boolean;
+  last_activity_at?: string;
+  people?: TeamAudiencePerson[];
+  scope: TeamPairScope;
+  started_at?: string;
+}
+export interface TeamWhenAsk {
+  line: string;
+  name: string;
+  user_id: string;
+}
 export interface TeamAgentUse {
   kind: string;
   name: string;
@@ -108,10 +190,6 @@ export interface TeamAgentUse {
 }
 export interface TeamAgentWhenOffline {
   line: string;
-}
-export interface TeamAudiencePerson {
-  name: string;
-  user_id: string;
 }
 export interface TeamBridgeEvent {
   can_open: boolean;
@@ -189,6 +267,7 @@ export interface CrewShareAgent {
   team_name?: string;
 }
 export interface CrewShareAsk {
+  ask_people?: TeamAudiencePerson[];
   can_change: boolean;
   can_edit: boolean;
   can_org_share?: boolean;
@@ -227,16 +306,6 @@ export interface CrewShareChatLevelOption {
   line: string;
   setup_ask?: string;
   value: "whole" | "summaries" | "private";
-}
-export interface TeamOrgAudienceTeam {
-  name: string;
-  team_id: string;
-}
-export interface TeamPairAccess {
-  default: string;
-  people?: {
-    [k: string]: string;
-  };
 }
 export interface CrewSharePlace {
   action: string;
@@ -283,6 +352,7 @@ export interface TeamTabAgent {
   access?: string;
   activity?: TeamActivityStatus;
   address?: string;
+  ask_people?: TeamAudiencePerson[];
   audience?: TeamAudience;
   avatar_color?: string;
   avatar_icon?: string;
@@ -291,6 +361,7 @@ export interface TeamTabAgent {
   can_edit_rule: boolean;
   can_fork?: boolean;
   can_message?: boolean;
+  can_org_share?: boolean;
   can_pair_write?: boolean;
   can_set_purpose: boolean;
   chat_invited?: boolean;
@@ -331,6 +402,7 @@ export interface TeamTabAgent {
   owner_id: string;
   owner_name: string;
   pair?: TeamPairState;
+  pair_access?: TeamPairAccess;
   pair_expires_at?: string;
   people?: TeamAudiencePerson[];
   place: SidebarProjectLocation;
@@ -374,15 +446,6 @@ export interface TeamOverlap {
   peer_watch_key?: string;
   repo: string;
 }
-export interface TeamPairState {
-  active: boolean;
-  expires_at?: string;
-  joined?: boolean;
-  last_activity_at?: string;
-  people?: TeamAudiencePerson[];
-  scope: TeamPairScope;
-  started_at?: string;
-}
 export interface TeamTabSetup {
   automations: TeamTabAutomation[];
   next_automation?: string;
@@ -397,11 +460,6 @@ export interface TeamTabAutomation {
   next_run_at?: string;
   on: boolean;
   tab: string;
-}
-export interface TeamWhenAsk {
-  line: string;
-  name: string;
-  user_id: string;
 }
 export interface SidebarWorkContext {
   branch?: string;

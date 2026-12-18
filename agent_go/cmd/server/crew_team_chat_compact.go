@@ -8,7 +8,7 @@ import (
 
 // crewTeamChatAgentKeep are the Team tab row fields an agent's chat uses; the rest (avatars, watch keys, screen
 // tones, can_* buttons, repeated help lines) serve the screen. The chat reply was ~210 KB for 64 agents (2 Dec).
-var crewTeamChatAgentKeep = []string{"key", "name", "title", "kind", "owner_name", "mine", "audience", "people", "when_others_ask", "online", "online_project", "place", "status_label", "detail", "activity", "purpose", "features", "responsibilities", "examples", "uses", "address", "needs_setup", "last_message", "last_message_at"}
+var crewTeamChatAgentKeep = []string{"key", "name", "title", "kind", "owner_name", "mine", "audience", "people", "pair_access", "pair_expires_at", "shared", "ask_people", "org_shared", "org_ask_teams", "org_ask_people", "can_org_share", "access", "when_others_ask", "online", "online_project", "place", "status_label", "detail", "activity", "purpose", "features", "responsibilities", "examples", "uses", "address", "needs_setup", "last_message", "last_message_at"}
 
 // crewTeamChatAgents trims the Team tab for chat: one row per agent with the fields above, the work context as one
 // line, and the screen's other copies of the same agents (live, reachable, team.agents) dropped.
@@ -27,7 +27,7 @@ func crewTeamChatAgents(data []byte) []byte {
 		slim := make([]map[string]any, 0, len(people))
 		for _, p := range people {
 			if r, ok := p.(map[string]any); ok {
-				slim = append(slim, map[string]any{"name": r["name"], "note": r["note"], "active": r["active_label"], "you": r["you"]})
+				slim = append(slim, map[string]any{"user_id": r["user_id"], "name": r["name"], "note": r["note"], "active": r["active_label"], "you": r["you"]})
 			}
 		}
 		view["people"] = slim

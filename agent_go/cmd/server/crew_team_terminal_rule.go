@@ -15,7 +15,7 @@ import (
 )
 
 // crewTerminalRuleKeys are the agent_rule fields the app's Sharing card and team_sync agent_rule accept.
-var crewTerminalRuleKeys = []string{"pair", "pair_access", "share", "people", "when_others_ask", "purpose", "when_asks", "questions_only"}
+var crewTerminalRuleKeys = []string{"access_changes", "ask_people", "pair", "pair_access", "share", "org_shared", "org_ask_teams", "org_ask_people", "people", "when_others_ask", "purpose", "when_asks", "questions_only"}
 
 // terminalTeamOwnRule lets a joined native chat set its own sharing and card (agent_rule). The Team row is the one bound to this exact session, never a caller-chosen agent: an agent_key
 // naming anything else is refused. The change then goes through the same handler as the app, so the same checks apply.
