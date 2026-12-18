@@ -1183,7 +1183,8 @@ export function ActiveSlackWatchList({
               className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
             >
               <Plus aria-hidden="true" className="h-3 w-3" />
-              Slack
+              {/* With a Slack watch already listed, this adds a watch on another conversation, not the same one again. */}
+              {groups.length > 0 ? 'Another Slack chat' : 'Slack'}
             </button>
             <button
               type="button"
