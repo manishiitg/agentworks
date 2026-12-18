@@ -450,7 +450,7 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 				log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send event=agent_ref sender=%s target=%s routed=%s", project, call.Caller, call.AgentContextRefs[i].Target, ref.Target)
 			}
 			body, _ := json.Marshal(AgentProfileChatRequest{
-				Message:              crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
+				Message:              crewPairPromptWithAttachments(senderName, msg, attachmentPaths, call.SenderLine),
 				DeliveryMode:         apicontract.ChatDeliveryMode(deliveryMode),
 				ConversationKey:      conversation.ConversationKey,
 				RequestedSkillID:     call.RequestedSkillID,

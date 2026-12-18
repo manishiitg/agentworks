@@ -57,6 +57,8 @@ type crewChatCall struct {
 	Args       json.RawMessage `json:"args,omitempty"`
 	Caller     string          `json:"caller,omitempty"`
 	SenderName string          `json:"sender_name,omitempty"`
+	// SenderLine: the pairing person's own When <person> asks line (Online Agents v1, #9057); never the general rule.
+	SenderLine string `json:"sender_line,omitempty"`
 	// Provenance for Operation=="workspace" relayed from the server: isolates
 	// each remote connection's Ask scope on the Mac and preserves whether the
 	// caller used an external/API token (non-attended).

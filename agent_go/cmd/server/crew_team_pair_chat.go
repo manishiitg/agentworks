@@ -131,13 +131,34 @@ func crewPairTypingAllowed(ctx context.Context, maker, key, session, sender stri
 	return projectAgentTypeAccess(t, project, reg.ID, sender)
 }
 
-// crewPairChatPrompt stamps the verified teammate sender onto the model-facing turn without injecting when_others_ask
-// limits (owner decision 29 Nov, #4863: limits stay for unattended side asks, not live pairing).
+// crewPairChatPrompt stamps the verified teammate sender onto the model-facing turn. The general when_others_ask limits
+// stay out of live pairing (owner decision 29 Nov, #4863); only the person's own When <person> asks line is added, when
+// the owner set one (owner, 18 Dec 19:19, #9057).
 func crewPairChatPrompt(senderName, message string) string {
-	return crewPairPromptWithAttachments(senderName, message, nil)
+	return crewPairPromptWithAttachments(senderName, message, nil, "")
 }
 
-func crewPairPromptWithAttachments(senderName, message string, attachmentPaths []string) string {
+// crewPairOwnLine is the sender's own When <person> asks line on this agent, never the general rule.
+func crewPairOwnLine(a crewTeamRegisteredAgent, sender string) string {
+	return strings.TrimSpace(a.Rule.WhenAsks[strings.TrimSpace(sender)])
+}
+
+// crewPairCurrentLine re-reads the sender's own line when a message that waited for the Mac is delivered.
+func crewPairCurrentLine(project, owner, tab, sender string) string {
+	t, err := readCrewTeam(project)
+	if err != nil {
+		return ""
+	}
+	if strings.TrimSpace(tab) == "" {
+		tab = macDefaultTab
+	}
+	if a, ok := t.registeredAgent(owner, tab); ok {
+		return crewPairOwnLine(a, sender)
+	}
+	return ""
+}
+
+func crewPairPromptWithAttachments(senderName, message string, attachmentPaths []string, ownLine string) string {
 	senderName = strings.TrimSpace(senderName)
 	if senderName == "" {
 		senderName = "A teammate"
@@ -149,6 +170,9 @@ func crewPairPromptWithAttachments(senderName, message string, attachmentPaths [
 	}
 	if len(attachmentPaths) > 0 {
 		prompt += filesInContextMarker + " " + strings.Join(attachmentPaths, ", ")
+	}
+	if line := strings.TrimSpace(ownLine); line != "" {
+		prompt += "\n\n[When " + senderName + " asks: " + line + "]"
 	}
 	return prompt
 }
@@ -353,7 +377,8 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	if submissionID == "" {
 		submissionID = "pair-" + uuid.NewString()
 	}
-	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments))
+	ownLine := crewPairOwnLine(admitted.agent, admitted.senderID)
+	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d has_line=%t event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments), ownLine != "")
 
 	if admitted.agent.Place == "mac" {
 		tab := admitted.agent.Tab
@@ -370,6 +395,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 			SubmissionID:        submissionID,
 			Caller:              admitted.senderID,
 			SenderName:          admitted.senderName,
+			SenderLine:          ownLine,
 			RequestedSkillID:    skillID,
 			WorkflowContextRefs: refs,
 			AgentContextRefs:    agentRefs,
@@ -416,7 +442,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		return
 	}
 	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)
-	api.dispatchSharedChat(w, ctx, rec.SessionID, admitted.senderID, admitted.senderName, msg, submissionID, attachmentPaths, AgentProfileChatRequest{
+	api.dispatchSharedChat(w, ctx, rec.SessionID, admitted.senderID, admitted.senderName, msg, ownLine, submissionID, attachmentPaths, AgentProfileChatRequest{
 		DeliveryMode:         apicontract.ChatDeliveryMode(deliveryMode),
 		ConversationKey:      admitted.agent.ChatKey,
 		RequestedSkillID:     skillID,
@@ -428,9 +454,9 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 
 // Both audiences use the same online turn. Admission, storage identity and
 // permitted context are resolved by the caller, never by a client mode flag.
-func (api *StreamingAPI) dispatchSharedChat(w http.ResponseWriter, ctx context.Context, session, sender, name, message, submissionID string, paths []string, turn AgentProfileChatRequest) {
+func (api *StreamingAPI) dispatchSharedChat(w http.ResponseWriter, ctx context.Context, session, sender, name, message, ownLine, submissionID string, paths []string, turn AgentProfileChatRequest) {
 	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, crewPairAttribution(sender, name, message, submissionID))
-	turn.Message = crewPairPromptWithAttachments(name, message, paths)
+	turn.Message = crewPairPromptWithAttachments(name, message, paths, ownLine)
 	payload, _ := json.Marshal(turn)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/agent-profiles/work/query", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")

@@ -784,7 +784,7 @@ func (api *StreamingAPI) handleClaudeAIMirrorInbound(in claudecode.ClaudeAIMirro
 	senderName := firstNonEmptyTrimmed(crewPersonShortName(viewerID), viewerID)
 	dispatchCtx := context.WithValue(ctx, UserContextKey, ownerClaims)
 	capture := &internalResponseCapture{}
-	api.dispatchSharedChat(capture, dispatchCtx, resolved.Record.SessionID, viewerID, senderName, text, submissionID, nil, AgentProfileChatRequest{
+	api.dispatchSharedChat(capture, dispatchCtx, resolved.Record.SessionID, viewerID, senderName, text, "", submissionID, nil, AgentProfileChatRequest{
 		ConversationKey: resolved.Agent.ChatKey,
 	})
 	if capture.status >= 300 {
