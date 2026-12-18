@@ -403,7 +403,18 @@ func externalTools() ([]externalTool, error) {
 			tool := &externalCatalog[i]
 			compiler := jsonschema.NewCompiler()
 			uri := "https://agentworks.invalid/schemas/" + tool.Name
-			if err := compiler.AddResource(uri, tool.InputSchema); err != nil {
+			// The compiler only accepts JSON-decoded values ([]any), but tool
+			// schemas are built with Go types such as []string; normalize first.
+			var schemaDoc any
+			raw, err := json.Marshal(tool.InputSchema)
+			if err == nil {
+				err = json.Unmarshal(raw, &schemaDoc)
+			}
+			if err != nil {
+				externalCatalogErr = err
+				return
+			}
+			if err := compiler.AddResource(uri, schemaDoc); err != nil {
 				externalCatalogErr = err
 				return
 			}
