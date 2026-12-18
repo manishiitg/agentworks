@@ -50,10 +50,10 @@ provider identities.
 
 For account-level actions, `vault` manages only vaults the person owns:
 connect/sign_in, sync/remove_connection, set_secret/remove_secret and membership.
-Administrators use `vault` for company connections and grants;
-`sign_in_apps` and `configure_sign_in_app` manage shared provider app registrations.
-`company_apps` and `configure_company_app` ({name} or {name,remove:true}) manage the company's apps,
-which every project's Connections list offers with one-click Connect; each person connects their own account.
+Administrators use `vault` `access_*` actions for Organization connections and MCPs (`Organization › Connections` holds core built-in sign-in apps — Google, Slack, GitHub — while `Organization › Vault › MCPs` holds the view-only Organization MCP list managed via chat):
+`access_sign_in_apps` and `access_configure_sign_in_app` manage shared core provider app registrations.
+`access_company_apps` and `access_configure_company_app` manage Organization MCPs (catalog providers or custom MCPs with `custom: true`, `url` / `command` / `headers`, optional `linked_key` referencing an Organization Vault key, and `access` scoped to Everyone, Organization Teams, or specific people, or `remove: true`); each person connects their own account where required, and linked Vault keys attach automatically only when the caller is authorized for that key.
+`access_list_mcp_access` and `access_set_mcp_access` inspect or update Teams/People access on connected Vault MCPs.
 Do not change memberships or grant tools merely to finish a connection.
 
 ## Screen help only when requested

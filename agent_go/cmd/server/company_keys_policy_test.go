@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
+	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
 func TestOrganizationVaultScopingNoticesAndTool(t *testing.T) {
@@ -165,5 +167,150 @@ func TestOrganizationVaultScopingNoticesAndTool(t *testing.T) {
 	}
 	if rec := callTool("admin", map[string]any{"action": "delete", "name": "NEW_API_KEY", "confirm": "NEW_API_KEY"}); rec.Code != http.StatusOK {
 		t.Fatalf("admin delete status = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCompanySecretsInChatProjection(t *testing.T) {
+	_ = managedGlobalTestAPI(t)
+	resetCompanyKeysPolicyCacheForTest()
+	t.Cleanup(resetCompanyKeysPolicyCacheForTest)
+	markCompanyKeysMoved("test")
+
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"admin","email":"admin@example.com","admin":true,"can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"priya","username":"priya","email":"priya@example.com","can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"sam","username":"sam","email":"sam@example.com","can_create":true,"products":["work","mcp-gateway"]}
+	]}`)
+
+	if err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		return append(teams, companyTeam{
+			ID:      "cteam_eng",
+			Name:    "Engineering",
+			Members: []string{"priya"},
+		}), true, nil
+	}); err != nil {
+		t.Fatalf("seed company team: %v", err)
+	}
+
+	rawTools, executors, _ := createCustomTools(false, "admin", "sess-company-secrets", "Crew/test")
+	var defs []mcpagent.ToolDefinition
+	for _, tool := range rawTools {
+		if tool.Function == nil {
+			continue
+		}
+		execFn, ok := executors[tool.Function.Name].(func(context.Context, map[string]interface{}) (string, error))
+		if !ok {
+			continue
+		}
+		var schema map[string]any
+		if tool.Function.Parameters != nil {
+			b, err := json.Marshal(tool.Function.Parameters)
+			if err != nil {
+				t.Fatalf("marshal params for %s: %v", tool.Function.Name, err)
+			}
+			if err := json.Unmarshal(b, &schema); err != nil {
+				t.Fatalf("unmarshal params for %s: %v", tool.Function.Name, err)
+			}
+		}
+		defs = append(defs, mcpagent.ToolDefinition{
+			Name:        tool.Function.Name,
+			Description: tool.Function.Description,
+			InputSchema: schema,
+			Execute:     execFn,
+		})
+	}
+
+	projected, err := platformtools.Project(defs)
+	if err != nil {
+		t.Fatalf("platformtools.Project failed: %v", err)
+	}
+	var vaultTool *mcpagent.ToolDefinition
+	for i := range projected {
+		if projected[i].Name == "vault" {
+			vaultTool = &projected[i]
+			break
+		}
+	}
+	if vaultTool == nil {
+		t.Fatal("projected custom tools missing vault family")
+	}
+
+	props, _ := vaultTool.InputSchema["properties"].(map[string]any)
+	actionProp, _ := props["action"].(map[string]any)
+	actionEnum, _ := actionProp["enum"].([]any)
+	offered := map[string]bool{}
+	for _, a := range actionEnum {
+		offered[a.(string)] = true
+	}
+	for _, want := range []string{
+		"company_secrets_list",
+		"company_secrets_targets",
+		"company_secrets_set",
+		"company_secrets_set_access",
+		"company_secrets_delete",
+	} {
+		if !offered[want] {
+			t.Fatalf("projected vault tool missing action %q; offered=%v", want, actionEnum)
+		}
+	}
+
+	adminCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "admin", Username: "admin"})
+	priyaCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "priya", Username: "priya"})
+	samCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "sam", Username: "sam"})
+	delegatedAdminCtx := context.WithValue(adminCtx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "priya"})
+	webhookAdminCtx := context.WithValue(adminCtx, directWebhookExecutionKey{}, true)
+
+	// Non-admin, delegated shared-ask, and webhook turns cannot mutate Organization Vault keys.
+	if _, err := vaultTool.Execute(priyaCtx, map[string]any{"action": "company_secrets_set", "name": "DENIED_KEY", "value": "secret"}); err == nil {
+		t.Fatal("expected non-admin company_secrets_set to fail")
+	}
+	if _, err := vaultTool.Execute(delegatedAdminCtx, map[string]any{"action": "company_secrets_set", "name": "DENIED_KEY", "value": "secret"}); err == nil {
+		t.Fatal("expected delegated shared-ask company_secrets_set to fail")
+	}
+	if _, err := vaultTool.Execute(webhookAdminCtx, map[string]any{"action": "company_secrets_set", "name": "DENIED_KEY", "value": "secret"}); err == nil {
+		t.Fatal("expected webhook company_secrets_set to fail")
+	}
+
+	// Admin lists targets, saves a Team-scoped key, updates access, and deletes via projected `vault`.
+	targetsOut, err := vaultTool.Execute(adminCtx, map[string]any{"action": "company_secrets_targets"})
+	if err != nil || !strings.Contains(targetsOut, "Engineering") {
+		t.Fatalf("company_secrets_targets = %q, err=%v", targetsOut, err)
+	}
+	setOut, err := vaultTool.Execute(adminCtx, map[string]any{
+		"action":        "company_secrets_set",
+		"name":          "IN_CHAT_KEY",
+		"value":         "super-secret-do-not-echo",
+		"access":        "scoped",
+		"allowed_teams": []any{"Engineering"},
+	})
+	if err != nil || !strings.Contains(setOut, "IN_CHAT_KEY") || strings.Contains(setOut, "super-secret-do-not-echo") {
+		t.Fatalf("company_secrets_set = %q, err=%v", setOut, err)
+	}
+	priyaList, err := vaultTool.Execute(priyaCtx, map[string]any{"action": "company_secrets_list"})
+	if err != nil || !strings.Contains(priyaList, "IN_CHAT_KEY") {
+		t.Fatalf("priya company_secrets_list = %q, err=%v", priyaList, err)
+	}
+	samList, err := vaultTool.Execute(samCtx, map[string]any{"action": "company_secrets_list"})
+	if err != nil || strings.Contains(samList, "IN_CHAT_KEY") {
+		t.Fatalf("sam should not see Team-scoped IN_CHAT_KEY: %q, err=%v", samList, err)
+	}
+	if _, err := vaultTool.Execute(adminCtx, map[string]any{
+		"action": "company_secrets_set_access",
+		"name":   "IN_CHAT_KEY",
+		"access": "organization",
+	}); err != nil {
+		t.Fatalf("company_secrets_set_access failed: %v", err)
+	}
+	samList, err = vaultTool.Execute(samCtx, map[string]any{"action": "company_secrets_list"})
+	if err != nil || !strings.Contains(samList, "IN_CHAT_KEY") {
+		t.Fatalf("sam should see IN_CHAT_KEY after organization scope: %q, err=%v", samList, err)
+	}
+	delOut, err := vaultTool.Execute(adminCtx, map[string]any{
+		"action":  "company_secrets_delete",
+		"name":    "IN_CHAT_KEY",
+		"confirm": "IN_CHAT_KEY",
+	})
+	if err != nil || !strings.Contains(delOut, "IN_CHAT_KEY") {
+		t.Fatalf("company_secrets_delete = %q, err=%v", delOut, err)
 	}
 }

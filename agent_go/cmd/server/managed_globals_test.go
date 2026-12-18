@@ -18,8 +18,13 @@ func managedGlobalTestAPI(t *testing.T) *StreamingAPI {
 	withManagedVaultPermissions(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","admin":true,"can_create":true,"products":[]},{"id":"a1","username":"owner","can_create":true,"products":[]},{"id":"c3","username":"reader","can_create":false,"products":[]}]}`)
 	previous := managedGlobals
+	previousStore := activeManagedGlobalsStore(nil)
 	managedGlobals = map[string]string{}
-	t.Cleanup(func() { managedGlobals = previous })
+	setManagedGlobalsStore(api.chatStore)
+	t.Cleanup(func() {
+		managedGlobals = previous
+		setManagedGlobalsStore(previousStore)
+	})
 	return api
 }
 

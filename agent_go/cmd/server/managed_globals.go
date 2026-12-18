@@ -15,12 +15,30 @@ import (
 	"sync/atomic"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/chathistory"
 )
 
 const managedGlobalSecretsUserID = "_system_global_secrets"
 
 var managedGlobalsMu sync.RWMutex
 var managedGlobals = map[string]string{}
+var managedGlobalsStore chathistory.Store
+
+func setManagedGlobalsStore(store chathistory.Store) {
+	managedGlobalsMu.Lock()
+	managedGlobalsStore = store
+	managedGlobalsMu.Unlock()
+}
+
+func activeManagedGlobalsStore(api *StreamingAPI) chathistory.Store {
+	if api != nil && api.chatStore != nil {
+		return api.chatStore
+	}
+	managedGlobalsMu.RLock()
+	store := managedGlobalsStore
+	managedGlobalsMu.RUnlock()
+	return store
+}
 
 // managedGlobalsLoaded is set once the stored keys are read at startup, so "no company keys to move" (company_keys.go)
 // is never concluded from a store that has not been read yet.
@@ -35,7 +53,14 @@ func managedGlobalAAD(name string) []byte { return []byte("agentworks:global-sec
 func (api *StreamingAPI) loadManagedGlobalSecrets(ctx context.Context) error {
 	managedGlobalsMu.Lock()
 	defer managedGlobalsMu.Unlock()
-	stored, err := api.chatStore.ListUserSecrets(ctx, managedGlobalSecretsUserID)
+	if api != nil && api.chatStore != nil {
+		managedGlobalsStore = api.chatStore
+	}
+	store := managedGlobalsStore
+	if store == nil {
+		return fmt.Errorf("load managed global secrets: secret storage unavailable")
+	}
+	stored, err := store.ListUserSecrets(ctx, managedGlobalSecretsUserID)
 	if err != nil {
 		return fmt.Errorf("load managed global secrets: %w", err)
 	}
@@ -109,7 +134,14 @@ func (api *StreamingAPI) storeManagedGlobalSecret(ctx context.Context, name, val
 	if err != nil {
 		return errors.New("Could not encrypt global secret")
 	}
-	if err := api.chatStore.UpsertUserSecret(ctx, managedGlobalSecretsUserID, name, encrypted); err != nil {
+	store := managedGlobalsStore
+	if api != nil && api.chatStore != nil {
+		store = api.chatStore
+	}
+	if store == nil {
+		return errors.New("Global secret storage is unavailable")
+	}
+	if err := store.UpsertUserSecret(ctx, managedGlobalSecretsUserID, name, encrypted); err != nil {
 		return errors.New("Could not persist global secret")
 	}
 	managedGlobals[name] = value
@@ -132,7 +164,14 @@ func (api *StreamingAPI) removeManagedGlobalSecretValue(ctx context.Context, nam
 	if _, exists := managedGlobals[name]; !exists {
 		return errGlobalNotFound
 	}
-	if err := api.chatStore.DeleteUserSecret(ctx, managedGlobalSecretsUserID, name); err != nil {
+	store := managedGlobalsStore
+	if api != nil && api.chatStore != nil {
+		store = api.chatStore
+	}
+	if store == nil {
+		return errors.New("Global secret storage is unavailable")
+	}
+	if err := store.DeleteUserSecret(ctx, managedGlobalSecretsUserID, name); err != nil {
 		return errors.New("Could not delete global secret")
 	}
 	delete(managedGlobals, name)
@@ -153,11 +192,19 @@ func (api *StreamingAPI) deleteManagedGlobalSecret(ctx context.Context, userID, 
 		managedGlobalsMu.Unlock()
 		return errGlobalNotFound
 	}
+	store := managedGlobalsStore
+	if api != nil && api.chatStore != nil {
+		store = api.chatStore
+	}
+	if store == nil {
+		managedGlobalsMu.Unlock()
+		return errors.New("Global secret storage is unavailable")
+	}
 	if err := revokeVaultSecret(ctx, userID, name); err != nil {
 		managedGlobalsMu.Unlock()
 		return err
 	}
-	if err := api.chatStore.DeleteUserSecret(ctx, managedGlobalSecretsUserID, name); err != nil {
+	if err := store.DeleteUserSecret(ctx, managedGlobalSecretsUserID, name); err != nil {
 		managedGlobalsMu.Unlock()
 		return errors.New("Could not delete global secret")
 	}

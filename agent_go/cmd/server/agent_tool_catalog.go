@@ -77,6 +77,10 @@ func agentSourceMutates(source, operation string, original bool) bool {
 		return operation != "list" && operation != "read" && operation != "tools" && operation != "project_context" && operation != "native_list"
 	case externalCompanyBrainTool:
 		return operation != "list" && operation != "list_targets"
+	case externalCompanySecretsTool:
+		return operation != "list" && operation != "list_targets"
+	case externalCompanySkillsTool:
+		return operation != "guides" && operation != "read_guide" && operation != "list" && operation != "get" && operation != "list_targets"
 	case toolBrainRepos:
 		return operation != "list"
 	}

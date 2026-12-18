@@ -11,7 +11,9 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
 func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
@@ -216,5 +218,154 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 	}
 	if slug, ok := companySkillSlug("brain:Skills/standup-summary"); !ok || slug != "standup-summary" {
 		t.Fatalf("legacy brain prefix parse failed: %q %v", slug, ok)
+	}
+}
+
+func TestCompanySkillsInChatProjection(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"Alex Rivera","email":"alex@example.com","admin":true,"can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"priya","username":"Priya Nair","email":"priya@example.com","can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"sam","username":"Sam Chen","email":"sam@example.com","can_create":true,"products":["work","mcp-gateway"]}
+	]}`)
+
+	if err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		return append(teams, companyTeam{ID: "cteam_eng", Name: "Engineering", Members: []string{"priya"}}), true, nil
+	}); err != nil {
+		t.Fatalf("seed company team: %v", err)
+	}
+
+	rawTools, executors, _ := createCustomTools(false, "admin", "sess-company-skills", "Crew/test")
+	var defs []mcpagent.ToolDefinition
+	for _, tool := range rawTools {
+		if tool.Function == nil {
+			continue
+		}
+		execFn, ok := executors[tool.Function.Name].(func(context.Context, map[string]interface{}) (string, error))
+		if !ok {
+			continue
+		}
+		var schema map[string]any
+		if tool.Function.Parameters != nil {
+			b, err := json.Marshal(tool.Function.Parameters)
+			if err != nil {
+				t.Fatalf("marshal params for %s: %v", tool.Function.Name, err)
+			}
+			if err := json.Unmarshal(b, &schema); err != nil {
+				t.Fatalf("unmarshal params for %s: %v", tool.Function.Name, err)
+			}
+		}
+		defs = append(defs, mcpagent.ToolDefinition{
+			Name:        tool.Function.Name,
+			Description: tool.Function.Description,
+			InputSchema: schema,
+			Execute:     execFn,
+		})
+	}
+
+	projected, err := platformtools.Project(defs)
+	if err != nil {
+		t.Fatalf("platformtools.Project failed: %v", err)
+	}
+	var skillsTool *mcpagent.ToolDefinition
+	for i := range projected {
+		if projected[i].Name == "skills" {
+			skillsTool = &projected[i]
+			break
+		}
+	}
+	if skillsTool == nil {
+		t.Fatal("projected custom tools missing skills family")
+	}
+
+	props, _ := skillsTool.InputSchema["properties"].(map[string]any)
+	actionProp, _ := props["action"].(map[string]any)
+	actionEnum, _ := actionProp["enum"].([]any)
+	offered := map[string]bool{}
+	for _, a := range actionEnum {
+		offered[a.(string)] = true
+	}
+	for _, want := range []string{
+		"company_skills_list",
+		"company_skills_get",
+		"company_skills_targets",
+		"company_skills_publish",
+		"company_skills_set_access",
+		"company_skills_delete",
+	} {
+		if !offered[want] {
+			t.Fatalf("projected skills tool missing action %q; offered=%v", want, actionEnum)
+		}
+	}
+
+	adminCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "admin", Username: "Alex Rivera"})
+	priyaCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "priya", Username: "Priya Nair"})
+	samCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "sam", Username: "Sam Chen"})
+	delegatedAdminCtx := context.WithValue(adminCtx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "priya"})
+	webhookAdminCtx := context.WithValue(adminCtx, directWebhookExecutionKey{}, true)
+
+	skillFiles := []any{
+		map[string]any{
+			"path":    "SKILL.md",
+			"content": "---\nname: release-notes\ndescription: Draft concise release notes\n---\nSummarize shipped changes.\n",
+		},
+	}
+
+	// Non-admin, delegated shared-ask, and webhook turns cannot publish Organization Plugins.
+	if _, err := skillsTool.Execute(priyaCtx, map[string]any{"action": "company_skills_publish", "slug": "release-notes", "access": "company", "files": skillFiles}); err == nil {
+		t.Fatal("expected non-admin company_skills_publish to fail")
+	}
+	if _, err := skillsTool.Execute(delegatedAdminCtx, map[string]any{"action": "company_skills_publish", "slug": "release-notes", "access": "company", "files": skillFiles}); err == nil {
+		t.Fatal("expected delegated shared-ask company_skills_publish to fail")
+	}
+	if _, err := skillsTool.Execute(webhookAdminCtx, map[string]any{"action": "company_skills_publish", "slug": "release-notes", "access": "company", "files": skillFiles}); err == nil {
+		t.Fatal("expected webhook company_skills_publish to fail")
+	}
+
+	// Admin lists targets, publishes scoped to priya, reads/updates access, and deletes via projected `skills`.
+	targetsOut, err := skillsTool.Execute(adminCtx, map[string]any{"action": "company_skills_targets"})
+	if err != nil || !strings.Contains(targetsOut, "Priya Nair") {
+		t.Fatalf("company_skills_targets = %q, err=%v", targetsOut, err)
+	}
+	pubOut, err := skillsTool.Execute(adminCtx, map[string]any{
+		"action":        "company_skills_publish",
+		"slug":          "release-notes",
+		"access":        "users",
+		"allowed_users": []any{"priya@example.com"},
+		"files":         skillFiles,
+	})
+	if err != nil || !strings.Contains(pubOut, "release-notes") {
+		t.Fatalf("company_skills_publish = %q, err=%v", pubOut, err)
+	}
+	priyaList, err := skillsTool.Execute(priyaCtx, map[string]any{"action": "company_skills_list"})
+	if err != nil || !strings.Contains(priyaList, "release-notes") {
+		t.Fatalf("priya company_skills_list = %q, err=%v", priyaList, err)
+	}
+	priyaGet, err := skillsTool.Execute(priyaCtx, map[string]any{"action": "company_skills_get", "slug": "release-notes"})
+	if err != nil || !strings.Contains(priyaGet, "Summarize shipped changes.") {
+		t.Fatalf("priya company_skills_get = %q, err=%v", priyaGet, err)
+	}
+	samList, err := skillsTool.Execute(samCtx, map[string]any{"action": "company_skills_list"})
+	if err != nil || strings.Contains(samList, "release-notes") {
+		t.Fatalf("sam should not see priya-scoped release-notes: %q, err=%v", samList, err)
+	}
+	if _, err := skillsTool.Execute(adminCtx, map[string]any{
+		"action": "company_skills_set_access",
+		"slug":   "release-notes",
+		"access": "company",
+	}); err != nil {
+		t.Fatalf("company_skills_set_access failed: %v", err)
+	}
+	samList, err = skillsTool.Execute(samCtx, map[string]any{"action": "company_skills_list"})
+	if err != nil || !strings.Contains(samList, "release-notes") {
+		t.Fatalf("sam should see release-notes after company scope: %q, err=%v", samList, err)
+	}
+	delOut, err := skillsTool.Execute(adminCtx, map[string]any{
+		"action": "company_skills_delete",
+		"slug":   "release-notes",
+	})
+	if err != nil || !strings.Contains(delOut, "release-notes") {
+		t.Fatalf("company_skills_delete = %q, err=%v", delOut, err)
 	}
 }

@@ -116,7 +116,7 @@ var featureCatalog = map[string]featureDefinition{
 		PromptExtension: "Managed browser access is enabled. When browser work is needed, read the attached `agent-browser` skill before acting; live browser status is authoritative.",
 	},
 	"secrets": {
-		Tools:           []string{"list_secrets", "set_workflow_secret", "delete_workflow_secret", "update_project_global_secret_selection"},
+		Tools:           []string{"list_secrets", "set_workflow_secret", "delete_workflow_secret", "update_project_global_secret_selection", "company_secrets"},
 		Skills:          []string{"panel-access"},
 		UIPanels:        []string{"secrets"},
 		Capabilities:    map[string]CapabilityRequirement{"secrets": CapabilityPreferred},
@@ -130,7 +130,7 @@ var featureCatalog = map[string]featureDefinition{
 		PromptExtension: "MCP is enabled. Read the attached `panel-access` skill before managing MCP servers. Distinguish platform connection setup from project selection and use only connected, explicitly selected servers.",
 	},
 	"skills": {
-		Tools:           []string{"list_skills", "search_skills", "install_skill", "import_skill", "uninstall_skill", "set_skill_place", "update_project_skill_selection", "discover_native_skills", "import_native_skill", "list_invocable_skills", "set_plugin_shortcut"},
+		Tools:           []string{"list_skills", "search_skills", "install_skill", "import_skill", "uninstall_skill", "set_skill_place", "update_project_skill_selection", "discover_native_skills", "import_native_skill", "list_invocable_skills", "set_plugin_shortcut", "company_skills"},
 		Skills:          []string{"panel-data"},
 		UIPanels:        []string{"skills"},
 		Capabilities:    map[string]CapabilityRequirement{"skill_selection": CapabilityPreferred},
