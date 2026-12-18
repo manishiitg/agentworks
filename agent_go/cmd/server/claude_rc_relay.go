@@ -139,7 +139,12 @@ func (r *rcMacRelay) deliver(ctx context.Context, c crewChatCall, sender, readID
 		s = &rcSubmission{sender: sender, label: label, id: id, pair: pair, message: c.Message, done: make(chan struct{})}
 		r.submissions[id] = s
 		r.mu.Unlock()
-		err := r.session.Send(ctx, id, "From "+label+": "+c.Message, func(d rcDelivery) {
+		text := "From " + label + ": " + c.Message
+		if line := strings.TrimSpace(c.SenderLine); pair && line != "" {
+			// The pairing person's own When <person> asks line (#9057); never the general rule.
+			text += "\n\n[When " + label + " asks: " + line + "]"
+		}
+		err := r.session.Send(ctx, id, text, func(d rcDelivery) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if s.delivery.Final != "" {
