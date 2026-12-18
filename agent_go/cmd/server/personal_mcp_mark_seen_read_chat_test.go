@@ -192,7 +192,7 @@ func TestPersonalMCPReadChatBoundedScrubbedAndLiveCursorRecheck(t *testing.T) {
 		buf.Write(formatOfflineAppTurnRow(t, at, llmtypes.ChatMessageTypeHuman, askText))
 		buf.Write(formatOfflineAppTurnRow(t, at.Add(10*time.Second), llmtypes.ChatMessageTypeAI, replyText))
 	}
-	writeOfflineAppJournalChunks(t, dir, crewOfflineBinding{Provider: "agentworks", Session: "sess-rc", Attachment: "att-rc"}, [][]byte{buf.Bytes()})
+	writeOfflineAppJournalChunks(t, dir, crewOfflineBinding{Provider: "agentworks", Session: "sess-rc", Attachment: "conversation-att-rc"}, [][]byte{buf.Bytes()})
 
 	member := &UserClaims{
 		UserID:   "member",
