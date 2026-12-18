@@ -806,6 +806,7 @@ func (api *StreamingAPI) handleCallOrgAgentFunction(w http.ResponseWriter, r *ht
 	}
 	if !allowedFn {
 		log.Printf("[ORG_BOT] event=function_call project=%s agent=%s caller=%s function=%q outcome=refused reason=function_not_offered", project, reg.ID, logUsernameForUserID(claims.UserID), in.Function)
+		logOnlineAgent("function_denied", "agent", reg.ID, "caller", teamLogID(claims.UserID), "function", in.Function, "reason", "not_allowed")
 		externalError(w, http.StatusNotFound, "function_not_found", fmt.Sprintf("%s does not offer function %q.", firstNonEmptyTrimmed(reg.Name, "This bot"), in.Function))
 		return
 	}

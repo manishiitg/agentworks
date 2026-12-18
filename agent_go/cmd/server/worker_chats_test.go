@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/mcpagent/toolguard"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -226,5 +227,37 @@ func TestAgentPlaceFollowsLeftMenu(t *testing.T) {
 	}
 	if rel.Workers != 11 || rel.ParentName != "" {
 		t.Fatalf("parent's link counts its 11 active workers, got %+v", rel)
+	}
+}
+
+// Online Agents v1 (#9057): a person's limits are not lost when the agent they asked hands the work to its own worker.
+// A message the agent sends to its own chats during that person's turn carries who is asking and their line; the
+// owner's own turns and messages to other people's agents carry nothing extra.
+func TestWorkerTurnKeepsParentAskerLine(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	owner := agentMessageEndpoint{UserID: "owner", ChatKey: "proj:chat:main"}
+	worker := agentMessageEndpoint{UserID: "owner", ChatKey: "proj:chat:worker"}
+	other := agentMessageEndpoint{UserID: "someone-else", ChatKey: "other:chat:main"}
+	asked := context.WithValue(context.Background(), crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "sam", SenderName: "Sam", WhenOthersAsk: "Only release questions"})
+
+	name, line := agentMessageAskerFor(asked, owner, worker)
+	if name != "Sam" || line != "Only release questions" {
+		t.Fatalf("worker message from Sam's turn: name=%q line=%q", name, line)
+	}
+	c := agentConversation{ID: "c1", Endpoints: [2]agentMessageEndpoint{owner, worker}}
+	text := agentMessageText(c, agentMessage{ID: "m1", From: 0, Text: "Check the release notes", AskerName: name, AskerLine: line})
+	if !strings.Contains(text, "Sam") || !strings.Contains(text, "Only release questions") {
+		t.Fatalf("worker turn text must carry the asker and line: %q", text)
+	}
+	if name, line := agentMessageAskerFor(context.Background(), owner, worker); name != "" || line != "" {
+		t.Fatalf("owner's own turn: name=%q line=%q", name, line)
+	}
+	if name, _ := agentMessageAskerFor(asked, owner, other); name != "" {
+		t.Fatalf("a message to another person's agent must not carry the asker, got %q", name)
+	}
+	ownerAsk := context.WithValue(context.Background(), crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "owner"})
+	if name, _ := agentMessageAskerFor(ownerAsk, owner, worker); name != "" {
+		t.Fatalf("the owner asking is not someone else, got %q", name)
 	}
 }
