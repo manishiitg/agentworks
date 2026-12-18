@@ -135,7 +135,16 @@ function makeSharePage(agentKey: string, askOverrides: Record<string, unknown> =
           pair_timer_enabled: false,
           people: [],
           places: [
-            { id: 'slack', title: 'Slack', enabled: false, summary: 'Reply in Slack', suggestion: 'Reply in Slack', example: 'Ask in #ops' },
+            {
+              id: 'slack',
+              title: 'Slack',
+              enabled: false,
+              suggestion: 'Reply in Slack',
+              why: 'Share status updates in #ops.',
+              example: 'Ask in #ops',
+              reply: 'All checks passed.',
+              action: 'Watch #ops for mentions.',
+            },
           ],
           purpose: 'Tracks launch milestones',
           rules_label: '',
