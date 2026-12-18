@@ -129,7 +129,8 @@ func TestPersonalMCPStrictReadOnlyOAuthModeToggleAndHardRefusals(t *testing.T) {
 	}))
 	defer roMCP.Close()
 	ctx := context.Background()
-	roCli := connectExternalMCP(t, ctx, roMCP.URL+externalMCPPath)
+	roCli := dialExternalMCP(t, ctx, roMCP.URL+externalMCPPath)
+	initializeExternalMCP(t, ctx, roCli)
 	roTools := listExternalMCPTools(t, ctx, roCli)
 	for _, want := range []string{"catch_up", "workspace_map", "search_work", "read_chat", "read_artifact"} {
 		if _, ok := roTools[want]; !ok {
@@ -255,7 +256,7 @@ func TestPersonalMCPWorkspaceMapSearchPromptsAndResources(t *testing.T) {
 		t.Fatalf("mkdir catch_up_users: %v", err)
 	}
 	if err := fsutil.WriteJSONAtomic(userStatePath, teamCatchUpUserState{
-		PersonalPrompt: "Focus on release blockers and owner decisions first.",
+		Prompt: "Focus on release blockers and owner decisions first.",
 	}, 0o600); err != nil {
 		t.Fatalf("write user catch-up prompt: %v", err)
 	}
@@ -304,7 +305,8 @@ func TestPersonalMCPWorkspaceMapSearchPromptsAndResources(t *testing.T) {
 		f.api.handleExternalMCP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, memberClaims)))
 	}))
 	defer srv.Close()
-	cli := connectExternalMCP(t, ctx, srv.URL+externalMCPPath)
+	cli := dialExternalMCP(t, ctx, srv.URL+externalMCPPath)
+	initializeExternalMCP(t, ctx, cli)
 
 	promptsRes, err := cli.ListPrompts(ctx, mcp.ListPromptsRequest{})
 	if err != nil {
