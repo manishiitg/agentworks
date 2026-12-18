@@ -106,7 +106,7 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 // pairing in, by the Team's own rows: the project's list shows a person working there through the Team only their own chats.
 func crewTeamOnlineTeammateTabs(ctx context.Context, t crewTeam, person string) []AgentProfileSideChat {
 	var out []AgentProfileSideChat
-	now := time.Now().UTC()
+	now := crewPairNow()
 	for _, a := range t.Agents {
 		maker := crewTeamProjectMaker(a.OwnerID)
 		if maker == "" || !crewTeamMemberCurrent(t, a.OwnerID) || !t.chatInvite(a.ID, person, now) {

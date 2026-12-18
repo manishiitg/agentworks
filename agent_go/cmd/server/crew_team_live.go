@@ -122,7 +122,7 @@ func crewTeamLiveDetailedFrom(ctx context.Context, t crewTeam, people []crewTeam
 	activity := crewTeamActivityForWithPosts(ctx, t, viewer, &posts)
 	out.Recent = activity.CollapsedItem
 	out.Needs = activity.Needs
-	pairNow := time.Now().UTC()
+	pairNow := crewPairNow()
 	out.ForkOffers = crewTeamForkOffersFor(t, viewer, pairNow)
 	doing := posts.Doing
 	preview := crewTeamAgentMessagePreviews(ctx, t, posts, viewer)

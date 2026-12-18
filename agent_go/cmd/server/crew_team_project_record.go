@@ -52,19 +52,24 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 		return a, false
 	}
 	a.PairAccess = nil
+	a.PairExpiresAt = ""
 	space := t.onlineSpaceOf(project)
 	canon, ok := crewTeamProjectRecordAgent(project, maker, a.ChatKey)
 	if !ok {
 		a.InTeam, a.People, a.Shared, a.OrgShared, a.OrgAskTeams, a.OrgAskPeople, a.AskPeople = onlineAgentInTeamIn(space, project, maker, a.ChatKey, false, false), nil, false, false, nil, nil, nil
 		return a, true
 	}
-	a.InTeam, a.Rule, a.Shared, a.OrgShared = onlineAgentInTeamIn(space, project, maker, a.ChatKey, canon.InTeam, true), canon.Rule, canon.Shared && space == onlineSpaceTeam, canon.OrgShared
+	expired := canon.pairExpiredNow()
+	a.InTeam, a.Rule, a.Shared, a.OrgShared = onlineAgentInTeamIn(space, project, maker, a.ChatKey, canon.pairedWithWholeTeam(), true), canon.Rule, canon.Shared && space == onlineSpaceTeam, canon.OrgShared
 	a.OrgAskTeams, a.OrgAskPeople = slices.Clone(canon.OrgAskTeams), slices.Clone(canon.OrgAskPeople)
 	a.People, a.AskPeople = nil, nil
 	if space == onlineSpaceTeam {
-		a.PairAccess = canon.PairAccess
+		a.PairExpiresAt = canon.PairExpiresAt
+		if !expired {
+			a.PairAccess = canon.PairAccess
+		}
 	}
-	if space == onlineSpaceTeam && !a.InTeam && len(canon.People) > 0 {
+	if space == onlineSpaceTeam && !a.InTeam && !expired && len(canon.People) > 0 {
 		a.People = slices.Clone(canon.People)
 	}
 	if space == onlineSpaceTeam && !a.Shared && len(canon.AskPeople) > 0 {
@@ -91,15 +96,16 @@ func (t crewTeam) withProjectRecords() crewTeam {
 	var agents map[string]crewTeamRegisteredAgent
 	for id, a := range t.Agents {
 		row, ok := t.projectRecordRow(a)
-		if !ok || row.InTeam == a.InTeam && slices.Equal(row.People, a.People) && row.Shared == a.Shared && row.OrgShared == a.OrgShared && slices.Equal(row.OrgAskTeams, a.OrgAskTeams) && slices.Equal(row.OrgAskPeople, a.OrgAskPeople) && slices.Equal(row.AskPeople, a.AskPeople) && reflect.DeepEqual(row.PairAccess, a.PairAccess) && row.Purpose == a.Purpose && reflect.DeepEqual(row.Rule, a.Rule) {
+		if !ok || row.InTeam == a.InTeam && slices.Equal(row.People, a.People) && row.Shared == a.Shared && row.OrgShared == a.OrgShared && slices.Equal(row.OrgAskTeams, a.OrgAskTeams) && slices.Equal(row.OrgAskPeople, a.OrgAskPeople) && slices.Equal(row.AskPeople, a.AskPeople) && reflect.DeepEqual(row.PairAccess, a.PairAccess) && row.PairExpiresAt == a.PairExpiresAt && row.Purpose == a.Purpose && reflect.DeepEqual(row.Rule, a.Rule) {
 			continue
 		}
 		if agents == nil {
 			agents = maps.Clone(t.Agents)
 		}
-		if (row.InTeam != a.InTeam || !slices.Equal(row.People, a.People) || row.Shared != a.Shared || row.OrgShared != a.OrgShared || !slices.Equal(row.OrgAskTeams, a.OrgAskTeams) || !slices.Equal(row.OrgAskPeople, a.OrgAskPeople) || !slices.Equal(row.AskPeople, a.AskPeople) || !reflect.DeepEqual(row.PairAccess, a.PairAccess)) && row.savedInTeam == nil {
+		if (row.InTeam != a.InTeam || !slices.Equal(row.People, a.People) || row.Shared != a.Shared || row.OrgShared != a.OrgShared || !slices.Equal(row.OrgAskTeams, a.OrgAskTeams) || !slices.Equal(row.OrgAskPeople, a.OrgAskPeople) || !slices.Equal(row.AskPeople, a.AskPeople) || !reflect.DeepEqual(row.PairAccess, a.PairAccess) || row.PairExpiresAt != a.PairExpiresAt) && row.savedInTeam == nil {
 			saved := a.InTeam
 			row.savedPairAccess = a.PairAccess
+			row.savedPairExpiresAt = a.PairExpiresAt
 			row.savedInTeam, row.savedPeople, row.savedShared, row.savedOrgShared, row.savedOrgAskTeams, row.savedOrgAskPeople, row.savedAskPeople = &saved, a.People, a.Shared, a.OrgShared, a.OrgAskTeams, a.OrgAskPeople, a.AskPeople
 		}
 		agents[id] = row
@@ -140,6 +146,7 @@ func crewTeamProjectRecordTarget(ctx context.Context, project, person, key strin
 			// The agent's one current value (the project's start rule while it has no row there), not the Team copy.
 			cur := t.withProjectRecord(reg)
 			a.PairAccess = cur.PairAccess
+			a.PairExpiresAt = cur.activePairExpiresAt(crewPairNow())
 			a.InTeam, a.People, a.Shared, a.OrgShared, a.OrgAskTeams, a.OrgAskPeople, a.AskPeople, a.Rule = cur.InTeam, cur.People, cur.Shared, cur.OrgShared, slices.Clone(cur.OrgAskTeams), slices.Clone(cur.OrgAskPeople), slices.Clone(cur.AskPeople), reg.Rule
 		})
 		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s audience=%s", project, reg.ID, online, id, logUsernameForUserID(maker), t.withProjectRecord(reg).audience())
@@ -172,6 +179,7 @@ func (t crewTeam) forRegistryWrite() crewTeam {
 			rows = maps.Clone(t.Agents)
 		}
 		row.PairAccess = row.savedPairAccess
+		row.PairExpiresAt = row.savedPairExpiresAt
 		row.InTeam, row.People, row.Shared, row.OrgShared, row.OrgAskTeams, row.OrgAskPeople, row.AskPeople = *row.savedInTeam, row.savedPeople, row.savedShared, row.savedOrgShared, row.savedOrgAskTeams, row.savedOrgAskPeople, row.savedAskPeople
 		rows[id] = row
 	}

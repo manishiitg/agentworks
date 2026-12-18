@@ -202,7 +202,7 @@ func macSharedAgentFor(project, tab, caller, owner string) (macSharedAgent, stri
 	agents := readMacSharedAgents(project)
 	// The relay advertises native bindings, never Team permission. Only the
 	// server's Team record decides whether a teammate may use this agent.
-	if t, err := liveCrewTeamReadOnly(project); err == nil && t.OwnerID == owner && caller != owner && crewTeamMemberCurrent(t, caller) && (t.agentAskable(owner, tab) || t.pairAllowsByOwnerTab(owner, tab, caller, time.Now().UTC())) {
+	if t, err := liveCrewTeamReadOnly(project); err == nil && t.OwnerID == owner && caller != owner && crewTeamMemberCurrent(t, caller) && (t.agentAskable(owner, tab) || t.pairAllowsByOwnerTab(owner, tab, caller, crewPairNow())) {
 		for _, a := range agents {
 			if a.Tab == tab {
 				return a, ""

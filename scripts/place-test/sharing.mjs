@@ -26,7 +26,7 @@ async function refused(what, request, reason) {
 
 // Share lets someone ask; only Pairing gives access to the conversation (#8197).
 const agent = async (person, place) => (await team(person, place)).agents.find(row => row.id === place.agentId)
-const chip = (page, panel) => page.getByTestId(panel === 'Pairing' ? 'team-box' : 'team-chip').filter({ visible: true }).first()
+const chip = (page, panel) => page.getByTestId(panel === 'Pairing' ? 'team-box' : 'team-chip').or(page.locator('[data-chip="share"]')).filter({ visible: true }).first()
 async function dismissProfileNudge(menu) {
   const keep = menu.getByRole('button', { name: 'Keep initials' })
   if (await keep.isVisible().catch(() => false)) {
@@ -39,8 +39,11 @@ async function dismissProfileNudge(menu) {
 
 async function openMenu(context, place, panel) {
   await openChat(context, place)
-  await chip(context.page, panel).click()
-  const dialogName = panel === 'Pairing' ? /^Pairing$/ : /^(Share|Team)$/
+  const button = chip(context.page, panel)
+  await button.waitFor()
+  const unified = await button.getAttribute('data-chip') === 'share'
+  await button.click()
+  const dialogName = !unified && panel === 'Pairing' ? /^Pairing$/ : /^(Share|Team)$/
   const menu = context.page.getByRole('dialog', { name: dialogName })
   await menu.waitFor()
   if (await dismissProfileNudge(menu) && !await menu.isVisible()) {
@@ -48,6 +51,7 @@ async function openMenu(context, place, panel) {
     await chip(context.page, panel).click()
     await menu.waitFor()
   }
+  if (unified) await menu.getByRole('button', { name: 'People', exact: true }).click()
   return menu
 }
 
@@ -57,6 +61,7 @@ async function teamShareSwitch(menu) {
     await teamDest.click()
   }
   const sw = menu.getByRole('switch', { name: 'Share with Team' })
+    .or(menu.getByRole('button', { name: 'This Team', exact: true }))
   await sw.waitFor()
   await until('Share with Team switch stayed disabled', async () => !await sw.isDisabled())
   return sw
@@ -66,7 +71,7 @@ async function assertTeamShareSwitch(context, place, expected) {
   const menu = await openMenu(context, place, 'Share')
   try {
     const sw = await teamShareSwitch(menu)
-    assert.equal(await sw.getAttribute('aria-checked'), String(expected), `Share with Team switch expected aria-checked=${expected}`)
+    assert.equal((await sw.getAttribute('aria-checked')) ?? await sw.getAttribute('aria-pressed'), String(expected), `Share with Team switch expected aria-checked=${expected}`)
   } finally {
     if (await menu.isVisible()) await context.page.keyboard.press('Escape')
     await menu.waitFor({ state: 'hidden' })
@@ -317,7 +322,7 @@ export const sharing = [
       const mine = await until('Missing owner row', async () => (await team(context.anna, place)).agents.find(row => row.mine && row.name.startsWith(place.chat)), 60_000)
       place.agentId = mine.id
       assert.ok(!mine.shared && mine.audience === 'only_me', 'A new chat was shared or paired')
-      await chip(context.page, 'Pairing').and(context.page.locator('[aria-label="Pairing · Off"]')).waitFor()
+      await chip(context.page, 'Pairing').and(context.page.locator('[aria-label="Pairing · Off"], [data-chip="share"][data-full-chat="only_me"]')).waitFor()
       await assertTeamShareSwitch(context, place, false)
     },
   },
@@ -607,7 +612,7 @@ export const sharing = [
       needsAddress(place)
       await context.page.reload()
       await openChat(context, place)
-      await chip(context.page, 'Pairing').and(context.page.locator('[aria-label="Pairing · Off"]')).waitFor()
+      await chip(context.page, 'Pairing').and(context.page.locator('[aria-label="Pairing · Off"], [data-chip="share"][data-full-chat="only_me"]')).waitFor()
       await assertTeamShareSwitch(context, place, false)
       await allRefused(context, place)
     },

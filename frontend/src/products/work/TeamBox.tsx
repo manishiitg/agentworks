@@ -12,6 +12,8 @@ import { AgentCardPreview } from './AgentCardPreview'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
+import { OrgAskAudiencePicker, type OrgAskAudiencePatch } from './OrgAskAudiencePicker'
+import { UnifiedShare, ShareTimer, FullChatSummary, placeSummary, useShareTime, type Duration, type TimerAction } from './UnifiedShare'
 import { PairAccessControls, PairingAvailability } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
@@ -126,12 +128,12 @@ function QuestionRules({ lines, busy, questionsOnly, rules, generate }: {
         </span>
         <span>Only these questions</span>
       </button>
-      <SettingHelp label="only these questions">Unpaired teammates and their agents can send only the listed questions. If they ask something else, they get the list. You and anyone paired with you can still type freely.</SettingHelp>
+      <SettingHelp label="only these questions">People with Ask access only and their agents can send only the listed questions. If they ask something else, they get the list. You and anyone with Read & reply can still type freely.</SettingHelp>
     </div>
     {!questions.length && <button type="button" className="mt-1 font-medium text-primary" disabled={busy}
       onClick={generate}>Generate questions</button>}
     {questions.length > 0 && <p className="mt-1 text-[11px] text-muted-foreground">
-      {questionsOnly ? 'Unpaired teammates and their agents must choose a listed question.' : 'Unpaired teammates and their agents can also ask their own questions.'}
+      {questionsOnly ? 'People with Ask access only and their agents must choose a listed question.' : 'People with Ask access only and their agents can also ask their own questions.'}
     </p>}
   </div>
 }
@@ -194,12 +196,15 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   // Two separate choices (owner, 15 Dec 10:03, #8197): Pair (who works in this chat: Only me / Chosen people / Whole
   // Team) and Share (Share with Team: one switch, the whole Team and their agents).
   const audience = agent?.audience || 'only_me'
+  const unified = Boolean(mine && view?.unified_share)
+  const [duration, setDuration] = useState<Duration>('none')
+  useEffect(() => { setDuration('none') }, [open, agent?.key])
   const paired = audience !== 'only_me'
   const chosen = (mine ? agent?.people : agent?.pair?.people) || []
   const chosenIDs = new Set(chosen.map(person => person.user_id))
   // Who is reading this chat now (#4863): live faces come first, then chosen people, then the rest.
   const live = useChatPresence(paired && mine ? target : undefined, agent?.id, sessionId)
-  const mirroredViewers = useClaudeAIMirroredViewers(sessionId, target?.connection, Boolean(mine && open === 'pair'))
+  const mirroredViewers = useClaudeAIMirroredViewers(sessionId, target?.connection, Boolean(mine && (open === 'pair' || (unified && open === 'team'))))
   const here = new Set(live.filter(person => person.user_id !== me?.user_id).map(person => person.user_id))
   const faces = [...teammates].sort((a, b) => Number(here.has(b.user_id)) - Number(here.has(a.user_id)) || Number(chosenIDs.has(b.user_id)) - Number(chosenIDs.has(a.user_id)))
   const [picking, setPicking] = useState(false)
@@ -209,23 +214,24 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   // Sharing your agent with the Team for the first time without a profile picture offers one (as the old Team pill did).
   const meId = me?.user_id
   const hasPicture = Boolean(me?.avatar_url || me?.avatar_icon)
-  const scope = JSON.stringify([target?.connection, meId, agent?.id])
+  const scope = JSON.stringify([target?.connection, target?.sshConnection, projectId, meId, agent?.id])
   const agentShared = Boolean(agent?.shared)
   const previous = useRef({ scope, shared: agentShared })
   useEffect(() => {
     const before = previous.current
     previous.current = { scope, shared: agentShared }
-    if (!mine || !meId || hasPicture || !agentShared || before.scope !== scope || before.shared !== false) return
+    if (unified || !mine || !meId || hasPicture || !agentShared || before.scope !== scope || before.shared !== false) return
     let active = true
     void import('./ProfileNudge').then(async ({ needsPicture }) => {
       if (active && await needsPicture(target?.connection, meId)) { setPage('nudge'); setOpenPanel('team') }
     }).catch(() => {})
     return () => { active = false }
-  }, [mine, agentShared, scope, hasPicture, meId, target?.connection])
+  }, [unified, mine, agentShared, scope, hasPicture, meId, target?.connection])
 
   // The Share card for this agent says where its sharing is saved and whether Team needs its card set up first.
   const agentKey = agent?.key
   const sharePlacesEnabled = Boolean(mine && view?.share_places_enabled)
+  const [placeNames, setPlaceNames] = useState<string[]>()
   useEffect(() => { setCard(undefined); setPendingPlaces({}) }, [agentKey, projectId, tabId])
   useEffect(() => { setSavedRules(undefined); setSavedPair(undefined) }, [agentKey, open])
   useEffect(() => {
@@ -257,18 +263,19 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         setError('')
       }
       const latestPlaces = matched?.ask?.places
+      if (unified && placesFor) setPlaceNames(placeSummary(latestPlaces))
       if (latestPlaces) {
         setPendingPlaces(old => reconcilePendingPlaces(old, latestPlaces, prompt => isPlacePromptInFlight(tabId, prompt)))
       }
     }).catch(cause => {
-      if (active && placesFor) {
+      if (active && (unified || placesFor)) {
         shareFetchFailed.current = true
         setCard(undefined)
         setError(teamFailure(cause).message)
       }
     }).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
-  }, [open, target, mine, agentKey, tabId, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
+  }, [open, target, mine, agentKey, tabId, unified, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
 
   useEffect(() => { if (!open) { setPage('menu'); setError(''); shareFetchFailed.current = false; setPicking(false) } }, [open])
 
@@ -282,11 +289,30 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     }).catch(() => { /* The listed identity remains available. */ })
     return () => { current = false }
   }, [sessionId, mine, open, page, agentKey])
+  // A Places-only share needs a closed-state label before opening the menu.
+  // Resolve once per active chat/connection, never on the Team polling cycle.
+  const preload = unified && sharePlacesEnabled && !open && !placeNames
+  const connection = target?.connection
+  const project = target?.project
+  const sshConnection = target?.sshConnection
+  useEffect(() => {
+    if (!preload || !project || !agentKey) return
+    let active = true
+    void crewSharePage({ project, connection, sshConnection, localProject: target?.localProject }, agentKey)
+      .then(page => {
+        if (!active) return
+        const rows = page.agents.filter(a => a.key === agentKey)
+        const match = rows.find(a => !a.team || a.team === project) || rows[0]
+        setPlaceNames(placeSummary(match?.ask?.places))
+      }).catch(() => { /* the interactive read reports errors */ })
+    return () => { active = false }
+  }, [preload, project, agentKey, connection, sshConnection, target?.localProject, meId])
+  useEffect(() => { setPlaceNames(undefined) }, [scope, project, agentKey])
   const sharePlaces = card?.key === agentKey ? card?.ask?.places : undefined
   const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
-  const showShareChip = sharePlacesEnabled || hasPlaces
+  const showShareChip = unified || sharePlacesEnabled || hasPlaces
   const compact = mine && open === 'team'
-  const teamPanelMaxWidth = hasPlaces ? 760 : 400
+  const teamPanelMaxWidth = unified ? 840 : hasPlaces ? 760 : 400
   // Anchor the Share/Team menu to its chip, keeping it within the chat.
   useLayoutEffect(() => {
     const chip = anchor.current
@@ -345,8 +371,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
 
   // Pair (POST /agent-rule pair, people, pair_access) and Share (POST /agent-rule share), the same calls as its Share card.
   const pairAccessEnabled = isPairAccessEnabled(card?.ask)
-  const current = savedPair?.pair || card?.ask?.pair || audience
-  const currentPeople = savedPair?.people || card?.ask?.people || chosen
+  const current = unified && !open ? audience : savedPair?.pair || card?.ask?.pair || audience
+  const currentPeople = unified && !open ? chosen : savedPair?.people || card?.ask?.people || chosen
   const currentPairAccess = savedPair ? savedPair.pair_access : card?.ask?.pair_access
   const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
   const orgSharedNow = card?.ask ? Boolean(card.ask.org_shared) : Boolean(agent?.org_shared)
@@ -361,17 +387,42 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     try {
       const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
       const saved = await teamRequest<Pick<TeamTabAgent, 'when_asks'>>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
+      if (unified && saved) {
+        // Only display server-confirmed changes, including explicit clears. Omitted
+        // timestamps on an audience/timer response mean the timer is no longer set.
+        const result = saved as typeof saved & Pick<TeamTabAgent, 'org_shared' | 'org_ask_people' | 'org_ask_teams' | 'pair_expires_at'> & { share?: boolean; pair?: string }
+        setCard(old => old?.ask && old.key === agentKey ? { ...old, ask: {
+          ...old.ask, shared: result.share ?? old.ask.shared, org_shared: result.org_shared ?? old.ask.org_shared,
+          org_ask_people: 'org_ask_people' in result ? result.org_ask_people || [] : old.ask.org_ask_people,
+          org_ask_teams: 'org_ask_teams' in result ? result.org_ask_teams || [] : old.ask.org_ask_teams,
+          ...(result.pair ? { pair: result.pair, pair_expires_at: result.pair_expires_at } : {}),
+        } } : old)
+        if (body.pair || body.pair_timer) setDuration('none')
+        if (body.pair_timer === 'end') setSavedPair(undefined)
+      }
       if (body.when_asks && saved) setSavedRules(saved.when_asks || [])
       setPicking(false)
       teamChanged()
       return saved || {}
     } catch (cause) { setError(teamFailure(cause).message); return undefined } finally { setBusy(false) }
   }
+  const timerEnabled = unified && Boolean(card?.ask?.pair_timer_enabled ?? view?.pair_timer_enabled)
+  const time = useShareTime(unified && current !== 'only_me' ? (open && card?.ask ? card.ask.pair_expires_at : agent?.pair_expires_at) : undefined)
+  const startTimer = (next: string) => timerEnabled && current === 'only_me' && next !== 'only_me' && duration !== 'none'
+    ? { pair_timer: duration } : {}
+  const timerChange = async (action: TimerAction) => {
+    if (busy || !timerEnabled) return
+    if (current === 'only_me') {
+      if (action !== 'end' && action !== 'extend_30m') setDuration(action)
+      return
+    }
+    await save({ pair_timer: action })
+  }
   const pair = async (value: string, people?: string[]) => {
     if (busy) return
     if (value === 'chosen' && !people) { setPicking(true); return }
     if (value === current && value !== 'chosen') return
-    const saved = await save({ pair: value, ...(people ? { people } : {}) })
+    const saved = await save({ pair: value, ...startTimer(value), ...(people ? { people } : {}) })
     if (saved && value !== 'only_me') {
       const names = value === 'chosen' ? (people || []).map(id => teammates.find(person => person.user_id === id)?.name || '').filter(Boolean) : []
       void cardCall({ notice: 'paired', names })
@@ -379,7 +430,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   }
   const savePairAccess = async (payload: PairAccessPayload, addedNames?: string[]) => {
     if (busy) return undefined
-    const saved = await save(payload)
+    const saved = await save({ ...payload, ...startTimer(payload.pair) })
     if (!saved) return undefined
     const response = saved as {
       pair?: string
@@ -429,6 +480,14 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     if (!saved) return
     setCard(prev => prev?.ask && prev.key === agentKey ? { ...prev, ask: { ...prev.ask, org_shared: on } } : prev)
     if ((saved as { draft_card?: boolean }).draft_card && sessionId) {
+      const drafted = await cardCall({ draft: true })
+      if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
+    }
+  }
+  const saveAsk = async (patch: OrgAskAudiencePatch) => {
+    if (busy || !cardRead || !card?.ask) return
+    const saved = await save({ ...patch })
+    if (sessionId && (saved as { draft_card?: boolean } | undefined)?.draft_card) {
       const drafted = await cardCall({ draft: true })
       if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
     }
@@ -505,7 +564,24 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const shareEnabledCount = hasPlaces ? countEnabledSharePlaces(sharedNow, sharePlaces!, orgSharedNow) : 0
   const shareChipLabel = shareEnabledCount > 0 ? String(shareEnabledCount) : 'Off'
   const shareChipAria = hasPlaces ? `Share · ${shareChipLabel}` : 'Share'
-  const chipSize = mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
+  const peopleSource = open && cardRead && card?.ask ? card.ask : agent
+  const orgTeams = peopleSource?.org_ask_teams
+  const orgPeople = peopleSource?.org_ask_people
+  const scoped = !!(orgTeams?.length || orgPeople?.length)
+  const askGroups = [peopleSource?.shared && 'Team', peopleSource?.org_shared ? 'Org' : scoped && 'Selected people & Teams'].filter(Boolean)
+  const activeAsk = askGroups.length > 0
+  const inherited = view?.co_owner_read_ids || []
+  const fullLabel = current === 'whole_team' ? 'Whole Team in chat'
+    : current === 'chosen' ? (currentPeople.length === 1 ? currentPeople[0].name : currentPeople.length + '') + ' in chat' : ''
+  const status = [
+    activeAsk && askGroups.join(' + ') + ' can ask',
+    fullLabel && [fullLabel, time].filter(Boolean).join(' · '),
+    inherited.length > 0 && 'Inherited project access',
+    ...(placeNames || []),
+  ].filter(Boolean)
+  const summaryLabel = status.length ? status.join(' · ') : sharePlacesEnabled && !placeNames ? 'Check access' : 'Private'
+  const preferenceKey = meId ? JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined
+  const chipSize = unified && status.length ? 'h-6 min-w-6 max-w-48 gap-1 px-1.5 text-[11px] max-md:h-8' : mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex ${chipSize} items-center rounded-full border leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
@@ -519,22 +595,27 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     : <p className="flex items-start gap-2 px-2.5 py-1.5 text-xs text-muted-foreground"><GitFork aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />Forked from {agent.forked_from_owner_name || 'a teammate'}'s {agent.forked_from_name || 'chat'}</p>)
   const invite = <button type="button" className={item} onClick={() => { setOpenPanel(null); openCrewAccess(projectId, '', 'team', 'people') }}>
     <Plus aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-    <span>Invite someone<span className={sub}>Pairing, Hand off and # names work once a teammate joins</span></span>
+    <span>Invite someone<span className={sub}>{unified ? 'Share this chat or hand off a copy once a teammate joins' : 'Pairing, Hand off and # names work once a teammate joins'}</span></span>
   </button>
 
   // Pairing: work together in this chat.
-  const pairPanel = <section aria-label="Pairing: work together in this chat">
+  const pairPanel = <section aria-label={unified ? 'Share this full chat' : 'Pairing: work together in this chat'}>
+    {unified ? <>
+      <h3 className="text-sm font-semibold">Share this full chat</h3>
+      <p className="mb-3 mt-1 text-xs text-muted-foreground">They will see all past and future messages in this chat.</p>
+    </> :
     <div className="mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold">Pairing: work together in this chat
       <SettingHelp label="pairing">{pairAccessEnabled
         ? 'Choose who can read this chat and who can reply, even when Team sharing is off.'
         : 'People you pair with can read the conversation and reply here, even when Team sharing is off.'}</SettingHelp>
-    </div>
+    </div>}
     <PairingAvailability agent={agent} target={target} />
+    {timerEnabled && canChange && <ShareTimer busy={busy || !cardRead} duration={duration} time={time} change={action => void timerChange(action)} />}
     {fixedLine ? <p className="text-xs text-muted-foreground">{fixedLine}</p>
-      : !cardRead && !card ? <p className="py-2 text-xs text-muted-foreground">Loading pairing settings…</p>
-      : pairAccessEnabled ? <PairAccessControls options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} mirroredViewers={mirroredViewers} onSave={savePairAccess} />
+      : !cardRead && !card ? <p className="py-2 text-xs text-muted-foreground">Loading chat access…</p>
+      : pairAccessEnabled ? <PairAccessControls unified={unified} options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} mirroredViewers={mirroredViewers} onSave={savePairAccess} />
       : <>
-      <div role="radiogroup" aria-label="Pairing" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
+      <div role="radiogroup" aria-label={unified ? 'Full chat' : 'Pairing'} className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
         {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
           disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead) || (choice.value !== 'only_me' && teammates.length === 0)} onClick={() => void pair(choice.value)}
           className={option(current === choice.value)}>
@@ -566,6 +647,13 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   // Team: whether the Team can ask it, and everything about being asked.
   const questionsOnly = Boolean(agent?.questions_only)
   const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">
+    {unified ? <>
+      <h3 className="text-sm font-semibold">Ask this agent</h3>
+      <p className="mb-3 mt-1 text-muted-foreground">People and their agents can ask questions and get replies. This does not grant access to your chat history.</p>
+      <OrgAskAudiencePicker online={canOrgShare} teamOn={Boolean(view?.team.on || view?.panel_kind === 'online_team')}
+        canChangeTeam={canChange} canOrgShare={canOrgShare} teamShared={sharedNow} orgShared={orgSharedNow}
+        orgAskTeams={orgTeams} orgAskPeople={orgPeople} connectionId={target?.connection} busy={busy || !cardRead} onSave={saveAsk} />
+    </> : <>
     <h3 className="font-semibold">Team</h3>
     <p className="mt-3 font-medium text-primary">Suggestion</p>
     <p className="my-1">Let teammates ask {agent?.name || 'this agent'} questions without showing them your chat.</p>
@@ -596,12 +684,13 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         <button type="button" disabled={busy} onClick={() => setEditPurpose(undefined)}>Cancel</button>
       </>}
     </div>
+    </>}
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
-    {sharedNow && <details key={agentKey} open className="mt-3 border-t border-border pt-3">
+    {(unified ? activeAsk : sharedNow) && <details key={agentKey} open className="mt-3 border-t border-border pt-3">
       <summary className="mb-2 cursor-pointer font-medium">Advanced</summary>
       <AgentCardPreview teammate profileActions={<>
         <SettingHelp label="agent card">This shows teammates what the agent does, what they can ask and any limits. Update in chat asks the agent to refresh its purpose and examples.</SettingHelp>
-        {sharedNow && <button type="button" disabled={busy} onClick={() => prepareCard()}
+        {(unified || sharedNow) && <button type="button" disabled={busy} onClick={() => prepareCard()}
           className="ml-auto shrink-0 font-medium text-primary hover:underline disabled:opacity-60">
           {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
         </button>}
@@ -610,7 +699,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         limits: shownLines.when_others_ask, features: agent?.features,
         responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
       }} />
-      {sharedNow && <>
+      {(unified || sharedNow) && <>
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
           generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
           rules={body => void save(body)} />
@@ -715,13 +804,36 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     </>}
   </section>
 
+  const people = unified && open === 'team' && cardRead && card?.ask && <UnifiedShare key={scope} close={close}
+    preference={preferenceKey && 'unified-share:' + preferenceKey} ask={teamPanel} fullChat={pairPanel}
+    summary={<>
+      {activeAsk && <div>Can ask · {askGroups.join(' + ')}{scoped && ': ' + [...(orgTeams || []), ...(orgPeople || [])].map(p => p.name).join(', ')}</div>}
+      <FullChatSummary audience={current} chosen={currentPeople} members={teammates} access={currentPairAccess} time={time} />
+      {inherited.length > 0 && <div>Inherited · {inherited.map(id => {
+        const role = id === view?.team.owner_id ? 'Owner' : 'Co-owner'
+        const name = view?.people?.find(person => person.user_id === id)?.name
+        return name ? name + ' (' + role + ')' : role
+      }).join(', ')} can still read when full chat sharing is off.</div>}
+      {!activeAsk && current === 'only_me' && !inherited.length && <div>Only you can open this chat.</div>}
+    </>}
+    places={hasPlaces && <SharePlacesPanel externalOnly preferenceKey={preferenceKey && 'team-share-place:' + preferenceKey}
+      agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} places={sharePlaces!} pending={visiblePendingPlaces}
+      busy={busy || !cardRead} teamPanel={null} onRunPrompt={runPlacePrompt} />} />
+
   return <>
     {!mine
       ? <button ref={pairChip} type="button" data-testid="team-box" aria-haspopup="dialog" aria-expanded={open === 'pair'} aria-label="Shared with you" title="Shared with you"
         onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(false, 'pair', 'pair')}>
         <Users aria-hidden="true" className="h-3 w-3" /><span className="max-sm:hidden">Shared with you</span><ChevronDown aria-hidden="true" className="h-3 w-3 max-sm:hidden" />
       </button>
-      : <>
+      : unified ? <HeaderIconHint label={'Share · ' + summaryLabel} description="Choose who can ask, who can read and reply here, and where this agent can respond.">
+        <button ref={teamChip} type="button" data-testid="team-chip" data-chip="share" data-full-chat={current} aria-haspopup="dialog" aria-expanded={open === 'team'}
+          onClick={() => setOpen(open === 'team' ? null : 'team')} className={chip(status.length > 0, 'team', 'team')}>
+          <Share2 aria-hidden="true" className="size-3.5 shrink-0" />
+          {status.length > 0 && <><span className="truncate max-sm:hidden">Share · {status[0]}</span>
+            {status.length > 1 && <span className="shrink-0 max-sm:hidden">+{status.length - 1}</span>}</>}
+        </button>
+      </HeaderIconHint> : <>
         <HeaderIconHint label={`Pairing · ${pairLabel}`}
           description="Choose who can read this chat and who can reply in it.">
           <button ref={pairChip} type="button" data-testid="team-box" data-chip="pairing" aria-haspopup="dialog" aria-expanded={open === 'pair'}
@@ -742,9 +854,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       </>}
     {open && createPortal(
       <div ref={panel} role="dialog" tabIndex={-1} aria-label={!mine ? 'Shared with you' : open === 'pair' ? 'Pairing' : showShareChip ? 'Share' : 'Team'} data-workspace-collapse-ignore="true"
-        className={`fixed z-[110] overflow-y-auto overscroll-contain border border-border bg-popover text-popover-foreground shadow-xl outline-none ${compact ? 'rounded-xl p-3' : 'rounded-b-2xl p-4'}`}>
+        className={`fixed z-[110] ${unified ? 'flex flex-col' : ''} overflow-y-auto overscroll-contain border border-border bg-popover text-popover-foreground shadow-xl outline-none ${compact ? 'rounded-xl p-3' : 'rounded-b-2xl p-4'}`}>
         {page === 'nudge' && me ? <Suspense fallback={null}><ProfileNudge key={scope} connection={target?.connection} user={me.user_id} close={close} /></Suspense>
-          : !mine ? sharedWithYou : open === 'pair' ? pairPanel : sharePlacesEnabled && !hasPlaces && !cardRead ? <p className="py-2 text-xs text-muted-foreground">Loading share options…</p> : hasPlaces ? <SharePlacesPanel key={scope} preferenceKey={meId ? 'team-share-place:' + JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined} agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} orgShared={orgSharedNow} orgPanel={orgPanel} places={sharePlaces!} pending={visiblePendingPlaces} busy={busy || !cardRead} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : <>{teamPanel}{canOrgShare && <div className="mt-4 border-t border-border pt-3">{orgPanel}</div>}</>}
+          : !mine ? sharedWithYou : unified ? people || <p className="p-2 text-xs text-muted-foreground">{cardRead ? 'Sharing settings are unavailable. Reopen Share to try again.' : 'Loading sharing settings…'}</p>
+          : open === 'pair' ? pairPanel : sharePlacesEnabled && !hasPlaces && !cardRead ? <p className="py-2 text-xs text-muted-foreground">Loading share options…</p> : hasPlaces ? <SharePlacesPanel key={scope} preferenceKey={meId ? 'team-share-place:' + JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined} agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} orgShared={orgSharedNow} orgPanel={orgPanel} places={sharePlaces!} pending={visiblePendingPlaces} busy={busy || !cardRead} teamPanel={teamPanel} onRunPrompt={runPlacePrompt} /> : <>{teamPanel}{canOrgShare && <div className="mt-4 border-t border-border pt-3">{orgPanel}</div>}</>}
         {error && <p role="alert" className="pt-2 text-xs text-destructive">{error}</p>}
       </div>, document.body)}
     {sheet === 'fork' && agent?.id && <ForkToTeammate state={state} agentId={agent.id} tab={agent.tab} name={agent.name} close={() => setSheet(null)} />}

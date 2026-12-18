@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
@@ -20,8 +21,12 @@ func crewPairAccessEnabled() bool { return featureflags.On("pair_access") }
 // A missing policy is the existing Can type invitation. Always enforce a saved
 // policy, including on a server that isn't offering the editor.
 func (a crewTeamRegisteredAgent) canPairType(viewer string) bool {
+	return a.canPairTypeAt(viewer, crewPairNow())
+}
+
+func (a crewTeamRegisteredAgent) canPairTypeAt(viewer string, now time.Time) bool {
 	viewer = strings.TrimSpace(viewer)
-	if !a.canRead(viewer) || a.Kind == "terminal" {
+	if !a.canReadAt(viewer, now) || a.Kind == "terminal" {
 		return false
 	}
 	if a.PairAccess == nil {

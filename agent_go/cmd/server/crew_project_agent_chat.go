@@ -68,6 +68,16 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	key := project + codeChatSideMarker + tab
 	a, ok := projectAgentForViewer(ctx, project, claims.UserID, key)
 	if !ok {
+		if t, hasTeam := readCrewServerTeamCached(project); hasTeam {
+			now := crewPairNow()
+			for _, reg := range t.Agents {
+				if reg.ChatKey == key && reg.hadTimedPairExpiredAt(now) {
+					logTeamShareDecision("refused", project, reg.ID, claims.UserID, crewTeamAudienceOnlyMe, "none", reg.PairExpiresAt, "pair_expired")
+					externalError(w, 403, "pair_expired", "This shared session ended.")
+					return
+				}
+			}
+		}
 		log.Printf("[PROJECT_AGENT] event=refused project=%q user=%q chat=%q reason=not_team_agent", project, claims.UserID, key)
 		externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents.")
 		return
@@ -93,6 +103,16 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 				case <-time.After(wait):
 				}
 				if current, valid := projectAgentForViewer(ctx, project, claims.UserID, key); !valid || current != a || !crewTeamClaims(claims, project, false) {
+					if t, hasTeam := readCrewServerTeamCached(project); hasTeam {
+						now := crewPairNow()
+						for _, reg := range t.Agents {
+							if reg.ChatKey == key && reg.hadTimedPairExpiredAt(now) {
+								logTeamShareDecision("refused", project, reg.ID, claims.UserID, crewTeamAudienceOnlyMe, "none", reg.PairExpiresAt, "pair_expired")
+								externalError(w, 403, "pair_expired", "This shared session ended.")
+								return
+							}
+						}
+					}
 					log.Printf("[PROJECT_AGENT] event=refused project=%q reason=access_changed", project)
 					externalError(w, 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents.")
 					return
@@ -165,6 +185,13 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 		rev := appDigest(lines)
 		out := map[string]any{"model_id": model, "cli": runtime.CLI, "engine": runtime.Engine, "reasoning_effort": runtime.ReasoningEffort,
 			"purpose": redaction.Text(identity.Purpose), "queue": queue, "working": working, "partial": partial, "revision": rev, "cursor": cursor, "can_pair_write": canType}
+		if t, hasTeam := readCrewServerTeamCached(project); hasTeam {
+			if reg, found := t.registeredAgent(a.StorageUser, key); found {
+				if exp := reg.activePairExpiresAt(crewPairNow()); exp != "" {
+					out["pair_expires_at"] = exp
+				}
+			}
+		}
 		if r.URL.Query().Get("revision") != rev {
 			out["lines"] = lines
 		}
