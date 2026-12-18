@@ -1935,7 +1935,7 @@ const WebSearchCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
 }
 
 // A message this chat sent to another agent, shown like the cards for messages it receives (#8971): a send icon,
-// "To <agent>", whether it went, and a two-line preview; the full text behind a click. No "You →" and no photo: the
+// "To <agent>", whether it went, and a one-line preview; the full text behind a click. No "You →" and no photo: the
 // photo beside "You" read as "You <person> → <agent>".
 const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
   const [open, toggleOpen] = useDisclosure(`sent:${pair.key}`)
@@ -1957,7 +1957,7 @@ const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
           <span data-testid="message-sent-state" className={`shrink-0 whitespace-nowrap ${view.failed ? 'text-red-500 dark:text-red-400' : ''}`}>· {view.state}</span>
           <ChevronDown className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
         </span>
-        {!open && preview && <span className="mt-1 line-clamp-2 pl-7 text-[length:calc(12.5px*var(--chat-scale,1))] leading-[1.45] text-muted-foreground">{preview}</span>}
+        {!open && preview && <span className="mt-1 line-clamp-1 pl-7 text-[length:calc(12.5px*var(--chat-scale,1))] leading-[1.45] text-muted-foreground">{preview}</span>}
       </button>
       {open && (
         <div className="max-h-56 overflow-auto border-t border-border/50 px-3.5 py-2.5 [&_li]:!text-[12px] [&_p]:!text-[12px]">
