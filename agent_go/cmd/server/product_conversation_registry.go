@@ -500,6 +500,11 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	if change.Worker != nil {
 		on := *change.Worker
 		identity.Worker = &on
+		if !on && change.ForkedFrom == nil && identity.ForkedFrom != "" {
+			// Nested is a worker (#8963): Worker off takes the chat out from under its parent.
+			log.Printf("[WORKER] event=worker_off_moved_out chat=%s from=%s", conversationKey, identity.ForkedFrom)
+			identity.ForkedFrom = ""
+		}
 	}
 	if change.OnQuestion != nil {
 		identity.WorkerOnQuestion = strings.TrimSpace(*change.OnQuestion)

@@ -417,7 +417,7 @@ func (api *StreamingAPI) setProjectChatWorkerTool(ctx context.Context, userID, s
 	parentKey := strings.TrimSpace(tab.Identity.ForkedFrom)
 	if parentKey == "" {
 		log.Printf("[SESSIONS_MENU] event=worker_refused person=%s project=%s tab=%s reason=not_nested", userID, project.ProjectID, chat.Key)
-		return "", fmt.Errorf("%s is not nested under another agent; nest it first with sessions action=move_out under=<parent> (with make_worker=true) or sessions action=group op=move_under", chat.Name)
+		return "", fmt.Errorf("%s is not nested under another agent; nest it first with sessions action=move_out under=<parent> or sessions action=group op=move_under (a nested chat is always a worker)", chat.Name)
 	}
 	parentTab, parentFound, err := crewTabForKey(ctx, userID, project.ProfileID, parentKey, project.Workspace)
 	if err != nil {
@@ -451,7 +451,7 @@ func (api *StreamingAPI) setProjectChatWorkerTool(ctx context.Context, userID, s
 	log.Printf("[SESSIONS_MENU] event=worker person=%s project=%s tab=%s parent=%s worker_before=%t worker_after=%t on_question=%q", userID, project.ProjectID, chat.Key, parentKey, wasWorker, workerAfter, identity.WorkerOnQuestion)
 	next := fmt.Sprintf("%s is now a worker for %s; both chats have been notified.", chat.Name, parentName)
 	if !workerAfter {
-		next = fmt.Sprintf("%s is no longer a worker for %s (still nested under it); both chats have been notified.", chat.Name, parentName)
+		next = fmt.Sprintf("%s is no longer a worker for %s and now sits at the top of the left menu; both chats have been notified.", chat.Name, parentName)
 	} else if wasWorker == workerAfter {
 		next = fmt.Sprintf("%s is already a worker for %s (on_question=%s).", chat.Name, parentName, onQuestionOut)
 	}

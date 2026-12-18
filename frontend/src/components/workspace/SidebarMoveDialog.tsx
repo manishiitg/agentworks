@@ -5,15 +5,13 @@ import { type CrewAgentRow } from '../chat/AgentCard'
 
 type MoveControls = {
   targetName: string
-  makeWorker: boolean
-  onMakeWorkerChange: (checked: boolean) => void
   busy: boolean
   error?: string
   onCancel: () => void
   onConfirm: () => void
 }
 
-function MoveDialog({ subject, targetName, makeWorker, onMakeWorkerChange, busy, error, onCancel, onConfirm,
+function MoveDialog({ subject, targetName, busy, error, onCancel, onConfirm,
   preview, workerHelp, children, confirmLabel, empty }: MoveControls & {
   subject: string
   preview?: ReactNode
@@ -40,15 +38,10 @@ function MoveDialog({ subject, targetName, makeWorker, onMakeWorkerChange, busy,
 
         <div className="mt-3 space-y-2.5">
           {preview}
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-2.5">
-            <input type="checkbox" checked={makeWorker} disabled={busy} onChange={event => onMakeWorkerChange(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary" />
-            <span className="min-w-0 space-y-0.5">
-              <span className="block font-medium text-foreground">Make worker</span>
-              <span className="block text-[11px] leading-snug text-muted-foreground">
-                {workerHelp}
-              </span>
-            </span>
-          </label>
+          {/* Nested is a worker (owner, 18 Dec): no choice to make, so it is said, not asked. */}
+          <p className="rounded-lg border border-border bg-background/60 p-2.5 text-[11px] leading-snug text-muted-foreground">
+            {workerHelp}
+          </p>
           {children}
           {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
         </div>
@@ -69,14 +62,13 @@ export function MoveAgentUnderDialog({ agentName, alreadyWorker, ...controls }: 
   agentName: string
   alreadyWorker: boolean
 }) {
-  const { targetName, makeWorker } = controls
+  const { targetName } = controls
   return <MoveDialog {...controls} subject={agentName} confirmLabel={`Move under ${targetName}`}
-    workerHelp={<>{targetName} answers its questions on turns {targetName} starts and can change its CLI, model, and effort.</>}>
+    workerHelp={<>{agentName} becomes {targetName}’s worker: {targetName} answers its questions on turns {targetName} starts and can change its CLI, model, and effort.</>}>
       {alreadyWorker && <p className="text-[11px] text-warning">{agentName} is already a worker — it will report to {targetName} instead.</p>}
 
       <div className="space-y-1 rounded-lg border border-border bg-muted/35 p-2.5 text-[11px] text-muted-foreground">
         <p>{targetName} will be able to delete {agentName} while it is nested under it.</p>
-        {!makeWorker && !alreadyWorker && <p>Unchecked: {agentName} stays independent for sidebar organization only.</p>}
       </div>
   </MoveDialog>
 }
@@ -86,11 +78,11 @@ export function MoveGroupUnderDialog({ group, willMove, willSkip, ...controls }:
   willMove: CrewAgentRow[]
   willSkip: { name: string; reason: string }[]
 }) {
-  const { targetName, makeWorker } = controls
+  const { targetName } = controls
   const hasWorkers = willMove.some(agent => agent.worker)
   return <MoveDialog {...controls} subject={group} empty={willMove.length === 0}
     confirmLabel={`Move ${willMove.length} chat${willMove.length === 1 ? '' : 's'}`}
-    workerHelp={<>{targetName} answers their questions on turns {targetName} starts and can change their CLI, model, and effort.</>}
+    workerHelp={<>They become {targetName}’s workers: {targetName} answers their questions on turns {targetName} starts and can change their CLI, model, and effort.</>}
     preview={
       <div>
         <p className="mb-1 text-[11px] font-medium text-muted-foreground">Will move under {targetName} ({willMove.length})</p>
@@ -114,7 +106,7 @@ export function MoveGroupUnderDialog({ group, willMove, willSkip, ...controls }:
       </div>}
 
       <div className="space-y-1 rounded-lg border border-border bg-muted/35 p-2.5 text-[11px] text-muted-foreground">
-        <p>{targetName} will be able to delete chats nested under it. {makeWorker ? `Moved chats will become workers under ${targetName}.` : 'Unchecked: existing worker settings won’t change.'}</p>
+        <p>{targetName} will be able to delete chats nested under it.</p>
         <p>{willSkip.length > 0 ? `Skipped chats stay together in ${group}.` : `${group} will be removed once its chats move.`}</p>
       </div>
   </MoveDialog>

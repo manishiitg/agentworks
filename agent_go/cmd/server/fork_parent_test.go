@@ -152,7 +152,7 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Happy path (makeWorker=false): all own chats move under CFO, non-workers stay non-workers, and group dissolves.
+	// Happy path: all own chats move under CFO and become its workers (nested is a worker), and the group dissolves.
 	resp, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "workflows", cfo, false)
 	if status != 0 || reason != "" {
 		t.Fatalf("moveAgentGroupUnder failed: status=%d reason=%q", status, reason)
@@ -162,7 +162,7 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 	}
 	for _, key := range []string{mf, cc} {
 		identity, err := store.agentIdentity(ctx, owner.UserID, "work", key)
-		if err != nil || identity.ForkedFrom != cfo || identity.workerOn() {
+		if err != nil || identity.ForkedFrom != cfo || !identity.workerOn() {
 			t.Fatalf("moved chat %s identity = %+v, err=%v", key, identity, err)
 		}
 	}
@@ -204,9 +204,10 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 	}
 }
 
-// #5816: setForkParent with makeWorker=true makes a moved non-worker chat a worker under the new parent;
-// makeWorker=false preserves existing worker state; Move out (parent == "") always clears worker=false.
-func TestMoveAgentUnderMakeWorker(t *testing.T) {
+// Nested is a worker (owner, 18 Dec): an agent opened as its own sat nested under its opener without being its
+// worker. Any chat moved under another becomes its worker (make_worker is gone), turning Worker off moves it out,
+// and moving out clears it.
+func TestNestedChatIsAlwaysAWorker(t *testing.T) {
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	env := newTriggerLinkEnv(t)
 	env.api.agentProfiles = env.svc.registry
@@ -226,38 +227,36 @@ func TestMoveAgentUnderMakeWorker(t *testing.T) {
 	}
 	leadA, leadB, helper := open("Lead A"), open("Lead B"), open("Helper")
 	store := defaultProductConversationRegistryStore()
-
-	// 1. Move non-worker under Lead A with makeWorker=false -> stays non-worker.
+	at := func(step, parent string, worker bool) {
+		t.Helper()
+		if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != parent || id.workerOn() != worker {
+			t.Fatalf("%s: got forked_from=%q worker=%t err=%v, want %q %t", step, id.ForkedFrom, id.workerOn(), err, parent, worker)
+		}
+	}
+	// Moving under a parent always makes a worker, whatever the caller passes.
 	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadA, false); status != 0 {
-		t.Fatalf("move makeWorker=false failed: %d %s", status, reason)
+		t.Fatalf("move under Lead A failed: %d %s", status, reason)
 	}
-	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != leadA || id.workerOn() {
-		t.Fatalf("expected helper under Lead A as non-worker, got %+v err=%v", id, err)
+	at("moved under Lead A", leadA, true)
+	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadB, false); status != 0 {
+		t.Fatalf("move under Lead B failed: %d %s", status, reason)
 	}
-
-	// 2. Move under Lead B with makeWorker=true -> becomes worker under Lead B.
-	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadB, true); status != 0 {
-		t.Fatalf("move makeWorker=true failed: %d %s", status, reason)
+	at("moved under Lead B", leadB, true)
+	// Worker off moves it out to the top of the menu instead of leaving a nested non-worker.
+	off := false
+	if _, err := store.setChatContextOptions(ctx, owner.UserID, "work", helper, chatContextChange{Worker: &off}, owner.UserID); err != nil {
+		t.Fatal(err)
 	}
-	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != leadB || !id.workerOn() {
-		t.Fatalf("expected helper under Lead B as worker, got %+v err=%v", id, err)
-	}
-
-	// 3. Move existing worker back under Lead A with makeWorker=false -> preserves worker=true.
+	at("worker off", "", false)
+	// A saved Worker=false from before the rule does not make a nested chat a non-worker.
 	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadA, false); status != 0 {
-		t.Fatalf("reparent worker makeWorker=false failed: %d %s", status, reason)
+		t.Fatalf("move back failed: %d %s", status, reason)
 	}
-	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != leadA || !id.workerOn() {
-		t.Fatalf("expected helper under Lead A to keep worker=true, got %+v err=%v", id, err)
-	}
-
-	// 4. Move out (parent == "") always clears worker=false even if makeWorker=true is passed.
+	at("moved back under Lead A", leadA, true)
 	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, "", true); status != 0 {
 		t.Fatalf("move out failed: %d %s", status, reason)
 	}
-	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != "" || id.workerOn() {
-		t.Fatalf("expected move out to clear worker=false, got %+v err=%v", id, err)
-	}
+	at("moved out", "", false)
 }
 
 // #5784 fix-forward: group_project_chats move_under changes fork parentage (giving the parent delete rights, #3500),
