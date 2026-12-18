@@ -251,7 +251,7 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 			}
 			if out, handled, err := api.externalAgentTeamSend(r, claims, args); handled {
 				if err != nil {
-					log.Printf("[AGENT_APP] team send refused caller=%s agent=%s", claims.UserID, externalArg(args, "agent_name"))
+					log.Printf("[AGENT_APP] team send refused caller=%s agent=%s reason=%s", claims.UserID, externalArg(args, "agent_name"), agentAppTeamSendRefusalReason(args, err))
 					externalCommunicationError(w, 400, "message_refused", err)
 					return
 				}
@@ -481,3 +481,62 @@ func appAgentPublished(ctx context.Context, agentID string) bool {
 }
 
 type appNonOwnerMessageKey struct{}
+
+// agentAppTeamSendRefusalReason maps an externalAgentTeamSend failure to a safe,
+// bounded static reason code for server logs without exposing raw error text.
+func agentAppTeamSendRefusalReason(args map[string]any, err error) string {
+	if strings.TrimSpace(externalArg(args, "inbox_id")) != "" {
+		if strings.EqualFold(strings.TrimSpace(externalArg(args, "status")), "done") {
+			return "withdraw_refused"
+		}
+		return "thread_reply_refused"
+	}
+	if restricted, _ := args["public_only"].(bool); restricted {
+		return "visitor_turn"
+	}
+	if err == nil {
+		return "request_refused"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline"
+	}
+	msg := err.Error()
+	var refusal agentAdmissionRefusal
+	if errors.As(err, &refusal) {
+		switch {
+		case strings.Contains(msg, "isn't shared with the Team"):
+			return "private_agent"
+		case strings.Contains(msg, "isn't in a Team"):
+			return "not_in_team"
+		case strings.Contains(msg, "Another person's request"):
+			return "non_owner_turn"
+		case strings.Contains(msg, "Ask them in this chat instead"):
+			return "ask_in_chat"
+		default:
+			return "admission_refused"
+		}
+	}
+	switch {
+	case strings.Contains(msg, "registered AgentBridge identity"):
+		return "missing_agent_identity"
+	case strings.Contains(msg, "Say which person you need"):
+		return "missing_target"
+	case strings.Contains(msg, "is in this Team"):
+		return "target_not_found"
+	case strings.Contains(msg, "More than one person matches"):
+		return "ambiguous_target"
+	case strings.Contains(msg, "capacity reached"):
+		return "capacity_reached"
+	case strings.Contains(msg, "leave status out"),
+		strings.Contains(msg, "message must contain"),
+		strings.Contains(msg, "button"),
+		strings.Contains(msg, "expires_in"),
+		strings.Contains(msg, "submission_id"):
+		return "invalid_request"
+	default:
+		return "request_refused"
+	}
+}
