@@ -161,6 +161,11 @@ func (api *StreamingAPI) crewPairRefsFromRequest(w http.ResponseWriter, r *http.
 		return nil, nil, true
 	}
 	teammateLog := logUsernameForUserID(admitted.senderID)
+	if admitted.outsider && (len(refs) > 0 || len(agents) > 0) {
+		log.Printf("[CREW_PAIR] event=pair_send_refs project=%s agent=%s teammate=%s refs=%d refused=%d reason=not_in_scope", project, admitted.agent.ID, teammateLog, len(refs)+len(agents), len(refs)+len(agents))
+		externalError(w, http.StatusForbidden, "not_in_scope", "You can tag skills here, but not other projects or agents. Ask "+admitted.ownerName+" to add you to the Team.")
+		return nil, nil, false
+	}
 	skills := 0
 	if skillID != "" {
 		skills = 1
@@ -235,7 +240,8 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 	// already the turn's home, so it is not offered.
 	ownerReq := context.WithValue(r.Context(), UserContextKey, owner)
 	projects := []crewPairRefProject{}
-	if ownerRows, err := listAccessibleWorkspaceProjects(ownerReq, owner, ""); err == nil {
+	// Someone chosen from outside the Team sees only this agent: no other projects or agents of the owner.
+	if ownerRows, err := listAccessibleWorkspaceProjects(ownerReq, owner, ""); err == nil && !admitted.outsider {
 		seen := map[string]bool{}
 		for _, row := range ownerRows {
 			id, path := stringField(row["id"]), stringField(row["workspace_path"])
@@ -256,7 +262,7 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 	if here != "" {
 		ownerCtx = withDirectoryThisCrew(ownerCtx, here)
 	}
-	if ownerDir, err := listAgentDirectory(ownerCtx, owner, api); err == nil {
+	if ownerDir, err := listAgentDirectory(ownerCtx, owner, api); err == nil && !admitted.outsider {
 		rows, _ := ownerDir["agents"].([]map[string]interface{})
 		for _, row := range rows {
 			if agentDirectoryProjectKind(stringField(row["kind"])) || stringField(row["chat_id"]) == admitted.agent.ChatKey {
@@ -268,7 +274,7 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 
 	// Skills: this chat's own skills, the ones its turn can actually use (the owner's project and program).
 	skills := api.crewPairSkillCatalog(r, project, admitted)
-	log.Printf("[CREW_PAIR] event=pair_refs project=%s agent=%s teammate=%s place=%s projects=%d agents=%d skills=%d", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), admitted.agent.Place, len(projects), len(agents), len(skills.Skills))
+	log.Printf("[CREW_PAIR] event=pair_refs project=%s agent=%s teammate=%s place=%s outsider=%t projects=%d agents=%d skills=%d", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), admitted.agent.Place, admitted.outsider, len(projects), len(agents), len(skills.Skills))
 	w.Header().Set("Cache-Control", "no-store")
 	externalJSON(w, map[string]any{"projects": projects, "agents": agents, "skills": skills, "this_project_id": hereID})
 }
