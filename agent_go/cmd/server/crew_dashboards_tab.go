@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // The Access page's Dashboards tab, next to Share (owner, 6 Nov mockup; its own tab again 9 Nov): everything the Crew
@@ -43,7 +44,10 @@ type crewDashboardsTabItem struct {
 	CanShareTeam bool `json:"can_share_team,omitempty"`
 	TeamShared   bool `json:"team_shared,omitempty"`
 	FromTeam     bool `json:"from_team,omitempty"`
-	updated      time.Time
+	// Description and IconURL are the page's own, set by whoever saved it (#8954).
+	Description string `json:"description,omitempty"`
+	IconURL     string `json:"icon_url,omitempty"`
+	updated     time.Time
 }
 
 type crewDashboardsTabFilter = apicontract.CrewDashboardsTabFilter
@@ -232,7 +236,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 			when = roughAgo(time.Since(updated))
 			line += " · updated " + when
 		}
-		item := crewDashboardsTabItem{ID: row.ID, Title: row.Title, Path: row.Path, Kind: key, Line: line, Who: who, When: when, Group: crewDashboardsGroup(updated, time.Now()), CanDelete: tab.CanChange, updated: updated}
+		item := crewDashboardsTabItem{ID: row.ID, Title: row.Title, Description: row.Description, IconURL: dashboards.IconURL(row.Icon), Path: row.Path, Kind: key, Line: line, Who: who, When: when, Group: crewDashboardsGroup(updated, time.Now()), CanDelete: tab.CanChange, updated: updated}
 		tab.Items = append(tab.Items, item)
 	}
 	sort.SliceStable(tab.Items, func(i, j int) bool { return tab.Items[i].updated.After(tab.Items[j].updated) })

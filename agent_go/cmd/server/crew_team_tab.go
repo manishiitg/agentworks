@@ -33,7 +33,6 @@ type crewTeamTabSync = apicontract.TeamTabSync
 type crewTeamTabReply struct {
 	UnifiedShare       bool                 `json:"unified_share,omitempty"`
 	SharePlacesEnabled bool                 `json:"share_places_enabled,omitempty"`
-	PairTimerEnabled   bool                 `json:"pair_timer_enabled,omitempty"`
 	PanelKind          string               `json:"panel_kind,omitempty"`
 	CoOwnerReadIDs     []string             `json:"co_owner_read_ids,omitempty"`
 	Reachable          []crewTeamPanelReach `json:"reachable"`
@@ -320,7 +319,6 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	out.CoOwnerReadIDs = crewCoOwnerReadPeerIDs(t.ProjectID, viewer)
 	out.SharePlacesEnabled = crewSharePlacesEnabled()
 	out.UnifiedShare = featureflags.On("unified_share")
-	out.PairTimerEnabled = crewPairTimerEnabled()
 	if out.CanLeave {
 		out.LeaveConfirm = crewTeamLeaveConfirm(t)
 	}
@@ -442,7 +440,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	for _, r := range out.Reachable {
 		reachIDs[r.ID] = true
 	}
-	rowsNow := crewPairNow()
+	rowsNow := time.Now().UTC()
 	for _, p := range byPerson {
 		mine := p.UserID == viewer || crewTeamProjectOwnedBy(t, p.UserID, viewer)
 		onMac := crewTeamAgentOnMac(t, p.UserID)
@@ -502,11 +500,8 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.Uses = crewTeamRowUses(uses, p.UserID, t.OwnerID, viewer)
 			row.UsesNote = usesNote
 			applyTeamCardRule(&row, t, rule, p.Name)
-			pairNow := crewPairNow()
+			pairNow := time.Now().UTC()
 			if mine {
-				if hasReg {
-					row.PairExpiresAt = shared.activePairExpiresAt(pairNow)
-				}
 				if hasReg && registered.Kind != "terminal" {
 					row.Pair = t.pairViewFor(a.ID, pairNow)
 					row.CanPairWrite = row.Pair != nil
@@ -518,9 +513,6 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			} else {
 				paired := t.canWrite(a.ID, viewer, pairNow)
 				row.ChatInvited = t.chatInvite(a.ID, viewer, pairNow)
-				if row.ChatInvited && hasReg {
-					row.PairExpiresAt = shared.activePairExpiresAt(pairNow)
-				}
 				if !row.ChatInvited && !paired {
 					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
 				}

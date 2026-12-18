@@ -23,10 +23,9 @@ const crewTeamAgentIDPrefix = "team-agent-"
 type crewTeamRegisteredAgent struct {
 	// A projected linked row is for reads only. Save its original sharing on unrelated writes.
 	savedInTeam     *bool
-	savedPeople        []string
-	savedPairAccess    *crewPairAccess
-	savedPairExpiresAt string
-	savedShared        bool
+	savedPeople     []string
+	savedPairAccess *crewPairAccess
+	savedShared     bool
 	savedOrgShared  bool
 	savedAskPeople  []string
 
@@ -47,7 +46,6 @@ type crewTeamRegisteredAgent struct {
 	InTeam            bool              `json:"in_team"`
 	People            []string          `json:"people,omitempty"`
 	PairAccess        *crewPairAccess   `json:"pair_access,omitempty"`
-	PairExpiresAt     string            `json:"pair_expires_at,omitempty"`
 	Shared            bool              `json:"shared,omitempty"`
 	OrgShared         bool              `json:"org_shared,omitempty"`
 	AskPeople         []string          `json:"ask_people,omitempty"`

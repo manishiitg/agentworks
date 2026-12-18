@@ -17,6 +17,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -107,7 +108,14 @@ func (api *StreamingAPI) dashboardStaticFiles(ctx context.Context, claims *UserC
 		files[name] = string(data)
 	}
 	files["index.html"], err = dashboardStaticBrowserCapture(api, ctx, claims, target, options, page)
-	return options, files, err
+	if err != nil {
+		return options, files, err
+	}
+	// The page's title, description and icon head the exported copy, as they head the page itself (#8954).
+	if got, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: options.Dashboard, Guard: dashboardFileGuard(claims)}); e == nil && got.Snapshot != nil {
+		files["index.html"] = dashboards.WithHead(files["index.html"], *got.Snapshot)
+	}
+	return options, files, nil
 }
 
 func (api *StreamingAPI) captureDashboardStatic(parent context.Context, claims *UserClaims, target dashboardTarget, options dashboardExportOptions, page dashboardStaticPage) (string, error) {

@@ -44,6 +44,8 @@ type Request struct {
 	Action           string            `json:"action"`
 	ID               string            `json:"id,omitempty"`
 	Title            string            `json:"title,omitempty"`
+	Description      string            `json:"description,omitempty"`
+	Icon             string            `json:"icon,omitempty"`
 	Artifact         *bool             `json:"artifact,omitempty"`
 	Files            map[string]string `json:"files,omitempty"`
 	Edits            []Edit            `json:"edits,omitempty"`
@@ -58,14 +60,18 @@ type Request struct {
 	SkipArtifacts bool `json:"skip_artifacts,omitempty"`
 }
 type Snapshot struct {
-	Title    string            `json:"title"`
-	Motion   bool              `json:"motion,omitempty"`
-	Artifact bool              `json:"artifact,omitempty"`
-	Files    map[string]string `json:"files"`
+	Title       string            `json:"title"`
+	Description string            `json:"description,omitempty"`
+	Icon        string            `json:"icon,omitempty"`
+	Motion      bool              `json:"motion,omitempty"`
+	Artifact    bool              `json:"artifact,omitempty"`
+	Files       map[string]string `json:"files"`
 }
 type Dashboard struct {
 	ID           string   `json:"id"`
 	Title        string   `json:"title"`
+	Description  string   `json:"description,omitempty"`
+	Icon         string   `json:"icon,omitempty"`
 	Motion       bool     `json:"motion"`
 	Artifact     bool     `json:"artifact"`
 	Revision     string   `json:"revision"`
@@ -84,9 +90,11 @@ type Result struct {
 	ResolvedPath string      `json:"resolved_path,omitempty"`
 }
 type snapshotMeta struct {
-	Title    string `json:"title"`
-	Motion   bool   `json:"motion,omitempty"`
-	Artifact bool   `json:"artifact,omitempty"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Motion      bool   `json:"motion,omitempty"`
+	Artifact    bool   `json:"artifact,omitempty"`
 }
 
 // state is one dashboard's record. There are no drafts (owner, 9 Dec 2026): every save is the dashboard people
@@ -254,10 +262,13 @@ func atomicWrite(root *projectRoot, p string, data []byte) error {
 	return root.Rename(tmp, p)
 }
 func summary(s state, snap Snapshot) Dashboard {
-	return summaryMeta(s, snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact})
+	return summaryMeta(s, metaOf(snap))
+}
+func metaOf(snap Snapshot) snapshotMeta {
+	return snapshotMeta{Title: snap.Title, Description: snap.Description, Icon: snap.Icon, Motion: snap.Motion, Artifact: snap.Artifact}
 }
 func summaryMeta(s state, meta snapshotMeta) Dashboard {
-	return Dashboard{ID: s.ID, Title: meta.Title, Motion: meta.Motion, Artifact: meta.Artifact, Revision: s.Revision, History: s.History, DocumentPath: Document(s.ID, ""), Managed: true}
+	return Dashboard{ID: s.ID, Title: meta.Title, Description: meta.Description, Icon: meta.Icon, Motion: meta.Motion, Artifact: meta.Artifact, Revision: s.Revision, History: s.History, DocumentPath: Document(s.ID, ""), Managed: true}
 }
 func loadState(root *projectRoot, id string) (state, error) {
 	var s state
@@ -595,7 +606,8 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 			}
 		}
 		s.Revision = rev
-		s.Meta = &snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}
+		meta := metaOf(snap)
+		s.Meta = &meta
 		data, e := json.Marshal(s)
 		if e != nil {
 			return out, e
@@ -624,6 +636,11 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	}
 	if req.Artifact != nil {
 		snap.Artifact = *req.Artifact
+	}
+	if req.Description != "" {
+		if snap.Description, err = cleanDescription(req.Description); err != nil {
+			return out, err
+		}
 	}
 	if len(snap.Title) > 200 || strings.TrimSpace(snap.Title) == "" {
 		return out, fail(400, "dashboard title required (at most 200 characters)")
@@ -656,6 +673,12 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 			return out, fail(400, "invalid removed file")
 		}
 		delete(snap.Files, p)
+	}
+	if req.Icon != "" {
+		// Resolved against this save's files, so an icon file sent in the same call counts.
+		if snap.Icon, err = resolveIcon(req.Icon, snap.Files); err != nil {
+			return out, err
+		}
 	}
 	snap.Motion = !snap.Artifact && usesMotion(snap.Files)
 	// Bound authored input before compilation as well as the resulting bundle.
@@ -698,6 +721,9 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	for p, content := range snap.Files {
 		content = strings.ReplaceAll(content, "{{dashboard_assets}}", Prefix+req.ID+"/"+rev)
 		content = strings.ReplaceAll(content, "{{dashboard_scripts}}", ScriptsPrefix+req.ID+"/"+rev)
+		if p == "index.html" {
+			content = WithHead(content, snap)
+		}
 		bytes, decodeErr := assetBytes(p, content)
 		if decodeErr != nil {
 			return out, decodeErr
@@ -711,7 +737,8 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	}
 	// Every save is what people open: there is no draft and no separate publish step (owner, 9 Dec 2026).
 	s.Revision = rev
-	s.Meta = &snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}
+	meta := metaOf(snap)
+	s.Meta = &meta
 	if !contains(s.History, rev) {
 		s.History = append(s.History, rev)
 	}

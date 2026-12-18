@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -165,7 +166,7 @@ func crewServerExplicitAskOrChosen(project, maker, chatKey, viewer string) bool 
 		return false
 	}
 	viewer = strings.TrimSpace(viewer)
-	return a.Shared || slices.Contains(a.AskPeople, viewer) || (!a.pairExpiredNow() && slices.Contains(a.People, viewer))
+	return a.Shared || slices.Contains(a.AskPeople, viewer) || slices.Contains(a.People, viewer)
 }
 
 // crewServerProjectAgent is maker's saved agent chatKey on the server project's own record.
@@ -427,10 +428,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		if !row.InTeam {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}
-		pairNow := crewPairNow()
-		if registered && space == onlineSpaceTeam {
-			row.PairExpiresAt = reg.activePairExpiresAt(pairNow)
-		}
+		pairNow := time.Now().UTC()
 		if reg.Kind != "terminal" && row.Audience != apicontract.TeamAudienceOnlyMe {
 			row.Pair = t.pairViewFor(id, pairNow)
 			row.CanPairWrite = row.Pair != nil
@@ -451,7 +449,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	if err != nil {
 		return
 	}
-	pairNow := crewPairNow()
+	pairNow := time.Now().UTC()
 	for _, tab := range tabs {
 		if tab.OwnerID == viewer || hiddenFromTabStrip(tab.Record.ConversationKey) || crewFunctionTabKey(tab.Record.ConversationKey) {
 			continue
@@ -500,7 +498,6 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Examples:         tab.Identity.Examples,
 			ChatInvited:      true,
 			CanPairWrite:     reg.canPairType(viewer),
-			PairExpiresAt:    reg.activePairExpiresAt(pairNow),
 			Activity:         apicontract.TeamActivityStatus(activity),
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}

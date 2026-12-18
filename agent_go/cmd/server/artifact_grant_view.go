@@ -85,8 +85,21 @@ func serveArtifactGrant(w http.ResponseWriter, r *http.Request, id string, publi
 	if public {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-top-navigation-by-user-activation; frame-src "+publicVersionFrameSrc(id)+"; frame-ancestors 'none'; "+policy)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>` + html.EscapeString(g.Title) + `</title><iframe style="position:fixed;inset:0;width:100%;height:100%;border:none" sandbox="allow-scripts" title="Artifact" srcdoc="` + html.EscapeString(g.HTML) + `"></iframe><a style="position:fixed;bottom:12px;right:12px;background:white;color:black;padding:8px" href="/d/` + id + `">Sign in to comment</a>` + publicUpdateWatch(id, g.Revision)))
+		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>` + html.EscapeString(g.Title) + `</title>` + grantHead(g) + `<iframe style="position:fixed;inset:0;width:100%;height:100%;border:none" sandbox="allow-scripts" title="Artifact" srcdoc="` + html.EscapeString(g.HTML) + `"></iframe><a style="position:fixed;bottom:12px;right:12px;background:white;color:black;padding:8px" href="/d/` + id + `">Sign in to comment</a>` + publicUpdateWatch(id, g.Revision)))
 		return
 	}
 	externalJSON(w, map[string]any{"team_copy": true, "snapshot": true, "title": g.Title, "version": g.Revision, "html": `<meta http-equiv="Content-Security-Policy" content="` + policy + `">` + g.HTML})
+}
+
+// grantHead is the public page's description, link preview and tab icon (#8954).
+func grantHead(g artifactGrant) string {
+	out := `<meta property="og:title" content="` + html.EscapeString(g.Title) + `">`
+	if g.Desc != "" {
+		d := html.EscapeString(g.Desc)
+		out += `<meta name="description" content="` + d + `"><meta property="og:description" content="` + d + `">`
+	}
+	if g.Icon != "" {
+		out += `<link rel="icon" href="` + html.EscapeString(g.Icon) + `">`
+	}
+	return out
 }

@@ -291,6 +291,7 @@ func writeDashboardTeamCopy(ctx context.Context, target dashboardTarget, project
 	if err != nil {
 		return "", 0, err
 	}
+	page = dashboards.WithHead(page, *got.Snapshot)
 	rel := path.Join(place.Dirs[0], id+".html")
 	if earlier, ok := place.own(project, id); ok {
 		rel = earlier.Path

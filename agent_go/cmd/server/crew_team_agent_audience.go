@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
@@ -29,17 +28,9 @@ var errCrewTeamAudiencePerson = errors.New("choose people who are in this Team")
 type crewTeamAudiencePerson = apicontract.TeamAudiencePerson
 
 // audience is the agent's Pair choice: only_me, chosen or whole_team.
-// Expired timed pairs fail closed to only_me even before the background sweep clears disk state.
 func (a crewTeamRegisteredAgent) audience() string {
-	return a.audienceAt(crewPairNow())
-}
-
-func (a crewTeamRegisteredAgent) audienceAt(now time.Time) string {
-	if a.pairExpiredAt(now) {
-		return crewTeamAudienceOnlyMe
-	}
 	switch {
-	case a.InTeam:
+	case a.pairedWithWholeTeam():
 		return crewTeamAudienceWholeTeam
 	case len(a.People) > 0:
 		return crewTeamAudienceChosen
@@ -54,7 +45,7 @@ func (a crewTeamRegisteredAgent) private() bool {
 
 // pairedWithWholeTeam: Pair is the Whole Team, so every Team member reads and types in its chat.
 func (a crewTeamRegisteredAgent) pairedWithWholeTeam() bool {
-	return a.InTeam && !a.pairExpiredNow()
+	return a.InTeam
 }
 
 // pairedWithAnyone: someone besides its person reads its chat (Pair is chosen people or the Whole Team). For chat
@@ -66,15 +57,11 @@ func (a crewTeamRegisteredAgent) pairedWithAnyone() bool {
 // canRead: viewer reads this chat (Pair: the Whole Team, or viewer is one of its chosen people). Its own
 // person is not "shared with"; callers check ownership and Team membership (crewPairViewerInScope) themselves.
 func (a crewTeamRegisteredAgent) canRead(viewer string) bool {
-	return a.canReadAt(viewer, crewPairNow())
-}
-
-func (a crewTeamRegisteredAgent) canReadAt(viewer string, now time.Time) bool {
 	viewer = strings.TrimSpace(viewer)
-	if viewer == "" || viewer == a.OwnerID || a.pairExpiredAt(now) {
+	if viewer == "" || viewer == a.OwnerID {
 		return false
 	}
-	return a.InTeam || slices.Contains(a.People, viewer)
+	return a.pairedWithWholeTeam() || slices.Contains(a.People, viewer)
 }
 
 // canBeAsked: viewer (or their agent) may message this agent: it is Shared with the Team, viewer is in its explicit
@@ -179,11 +166,11 @@ func (t crewTeam) withoutChosenAudience() crewTeam {
 // The same four answers on a Team list row (crewTeamAgent), which carries its saved Pair and Share
 // (crewTeamAgent.withSharing). owner is the person whose agent it is.
 func (a crewTeamAgent) asRegistered(owner string) crewTeamRegisteredAgent {
-	return crewTeamRegisteredAgent{OwnerID: owner, InTeam: a.InTeam, People: a.people, PairExpiresAt: a.pairExpiresAt, Shared: a.shared, AskPeople: a.askPeople}
+	return crewTeamRegisteredAgent{OwnerID: owner, InTeam: a.InTeam, People: a.people, Shared: a.shared, AskPeople: a.askPeople}
 }
 
 func (a crewTeamAgent) private() bool             { return a.asRegistered("").private() }
-func (a crewTeamAgent) pairedWithWholeTeam() bool { return a.asRegistered("").pairedWithWholeTeam() }
+func (a crewTeamAgent) pairedWithWholeTeam() bool { return a.InTeam }
 func (a crewTeamAgent) canRead(owner, viewer string) bool {
 	return a.asRegistered(owner).canRead(viewer)
 }
@@ -193,11 +180,5 @@ func (a crewTeamAgent) canBeAsked(owner, viewer string) bool {
 
 // withSharing copies a saved agent's Pair, Share and AskPeople onto its list row.
 func (a *crewTeamAgent) withSharing(saved crewTeamRegisteredAgent) {
-	now := crewPairNow()
-	if saved.pairExpiredAt(now) {
-		a.InTeam, a.people, a.pairExpiresAt = false, nil, ""
-	} else {
-		a.InTeam, a.people, a.pairExpiresAt = saved.InTeam, slices.Clone(saved.People), saved.PairExpiresAt
-	}
-	a.shared, a.askPeople = saved.Shared, slices.Clone(saved.AskPeople)
+	a.InTeam, a.people, a.shared, a.askPeople = saved.InTeam, slices.Clone(saved.People), saved.Shared, slices.Clone(saved.AskPeople)
 }

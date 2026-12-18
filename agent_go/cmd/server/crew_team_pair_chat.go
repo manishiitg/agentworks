@@ -247,26 +247,22 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	if a.Kind == "terminal" {
 		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "You can't type in a terminal agent's chat. Message it instead."
 	}
-	now := crewPairNow()
+	now := time.Now().UTC()
 	// Recheck every operation, including a composer opened before a downgrade.
 	shared := t.withProjectRecord(a)
 	if !t.canWrite(a.ID, caller, now) {
-		if shared.canReadAt(caller, now) && crewPairViewerInScope(t, caller) {
+		if shared.canRead(caller) && crewPairViewerInScope(t, caller) {
 			logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s outcome=refused reason=view_only", project, a.ID, logUsernameForUserID(caller))
 			return crewPairAdmitted{}, http.StatusForbidden, "view_only", "You can view this chat. Ask through your own agent or ask the owner to let you type."
 		}
-		if shared.hadTimedPairExpiredAt(now) {
-			logTeamShareDecision("refused", project, a.ID, caller, crewTeamAudienceOnlyMe, "none", shared.PairExpiresAt, "pair_expired")
-			return crewPairAdmitted{}, http.StatusForbidden, "pair_expired", "This shared session ended."
-		}
 		reason := "only_me"
-		if shared.audienceAt(now) == crewTeamAudienceChosen {
+		if shared.audience() == crewTeamAudienceChosen {
 			reason = "not_chosen"
 		} else if shared.Shared || len(shared.AskPeople) > 0 {
 			// Let the Team ask it / ask-only allowlist: askers never type, Stop or approve in its chat (#8241, D4, #8781).
 			reason = "share_only"
 		}
-		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=refused reason=%s", project, a.ID, logUsernameForUserID(caller), shared.audienceAt(now), reason)
+		logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=refused reason=%s", project, a.ID, logUsernameForUserID(caller), shared.audience(), reason)
 		return crewPairAdmitted{}, http.StatusForbidden, "not_shared", a.Name + " isn't shared with you. Ask " + ownerName + " to add you."
 	}
 	logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=allowed", project, a.ID, logUsernameForUserID(caller), shared.audience())

@@ -386,3 +386,42 @@ func TestDashboardCanvasFollowsBundledCSS(t *testing.T) {
 		}
 	}
 }
+
+// The agent names the page (#8954): its title, description and icon head the page people open and show in the list,
+// replacing the page's own head tags but not an inline SVG's <title>.
+func TestPageTitleDescriptionAndIcon(t *testing.T) {
+	docs := t.TempDir()
+	root := "Crew/example"
+	if err := os.MkdirAll(filepath.Join(docs, root), 0755); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	page := `<!doctype html><html><head><title>Old</title><link rel="icon" href="old.png"></head><body><svg><title>Bar</title></svg></body></html>`
+	for _, bad := range []string{"chart", "missing.svg", "<b>"} {
+		if _, err := Execute(context.Background(), docs, Request{Root: root, Action: "create", ID: "page", Title: "Plan", Icon: bad, Edit: true, Artifact: &yes, Files: map[string]string{"index.html": page}}); err == nil {
+			t.Fatalf("icon %q must be refused", bad)
+		}
+	}
+	out, err := Execute(context.Background(), docs, Request{Root: root, Action: "create", ID: "page", Title: "Q4 plan", Description: "Launch  dates\nand owners.", Icon: "📊", Edit: true, Artifact: &yes, Files: map[string]string{"index.html": page}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := os.ReadFile(filepath.Join(docs, root, out.ResolvedPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(rendered)
+	if !strings.Contains(html, "<title>Q4 plan</title>") || strings.Contains(html, "<title>Old</title>") || strings.Contains(html, "old.png") ||
+		!strings.Contains(html, "<svg><title>Bar</title>") || !strings.Contains(html, `content="Launch dates and owners."`) || !strings.Contains(html, `rel="icon" href="data:image/svg+xml;base64,`) {
+		t.Fatalf("page head: %s", html)
+	}
+	// An update without them keeps them; an icon file sent in the same save counts.
+	out, err = Execute(context.Background(), docs, Request{Root: root, Action: "update", ID: "page", ExpectedRevision: out.Dashboard.Revision, Icon: "logo.svg", Edit: true, Files: map[string]string{"logo.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := Execute(context.Background(), docs, Request{Root: root, Action: "list", Edit: true})
+	if err != nil || len(list.Dashboards) != 1 || list.Dashboards[0].Description != "Launch dates and owners." || !strings.HasPrefix(list.Dashboards[0].Icon, "data:image/svg+xml;base64,") {
+		t.Fatalf("list: %v %+v", err, list.Dashboards)
+	}
+}

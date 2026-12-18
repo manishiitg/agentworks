@@ -110,7 +110,7 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
 
   const items = tab?.items || []
   const filters = tab?.filters || []
-  const shown = items.filter(item => (kind === 'all' || item.kind === kind) && item.title.toLowerCase().includes(query.trim().toLowerCase()))
+  const shown = items.filter(item => (kind === 'all' || item.kind === kind) && `${item.title} ${item.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()))
   const chosen = filters.find(filter => filter.key === kind)
   let group = ''
   if (viewing) return <section aria-label={viewing.title} className={`${teamCard} relative flex h-full min-h-[70vh] flex-col`}>
@@ -151,8 +151,13 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
             {heading && <p className="mb-1 mt-3 text-[11px] uppercase tracking-wide text-muted-foreground">{heading}</p>}
             <div className="group relative flex items-center gap-2 rounded-md px-1 hover:bg-muted">
               <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void open(item)}>
-                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+                {item.icon_url
+                  ? <img src={item.icon_url} alt="" aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  : <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">{item.title}</span>
+                  {item.description && <span className="block truncate text-xs text-muted-foreground">{item.description}</span>}
+                </span>
                 {item.team_shared && !item.from_team && <Users aria-label="Shared with the Team" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                 {item.when && <span className="shrink-0 text-[11px] text-muted-foreground">{item.when}</span>}
               </button>
