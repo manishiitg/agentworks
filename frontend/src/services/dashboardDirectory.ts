@@ -7,6 +7,11 @@ export type DashboardDirectoryEntry = {
   project_id?: string
   product: 'crew' | 'workflow'
   title?: string
+  /** The page's own description and icon (emoji or data:image URL), and whether it has a cover image (#8954, #8960). */
+  description?: string
+  icon?: string
+  has_image?: boolean
+  resource_id?: string
   workspace: string
   project_title?: string
   document_path: string

@@ -2,6 +2,7 @@ import api from '../services/api'
 import { followAppLink } from '../utils/appNavigation'
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowUpRight, Globe2, LayoutDashboard, RefreshCw, Search, Users, X } from 'lucide-react'
+import { PageIcon, usePageCoverImage } from './workflow/PageIcon'
 import { dashboardDisplayName as dashboardTitle, dashboardDirectoryLink, loadDashboardDirectory, type DashboardDirectoryEntry as Dashboard } from '../services/dashboardDirectory'
 import { useAuthStore } from '../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionStore'
@@ -61,7 +62,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
   const listed = embedded ? rows?.filter(row => !row.artifact) ?? null : rows
   const noun = embedded ? 'app' : 'artifact'
   const search = query.trim().toLocaleLowerCase()
-  const visible = listed?.filter(row => [dashboardTitle(row), row.project_title]
+  const visible = listed?.filter(row => [dashboardTitle(row), row.project_title, row.description]
     .some(value => value?.toLocaleLowerCase().includes(search))) ?? []
 
   return <main className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -135,11 +136,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
                   {items.map(row => {
                     const title = dashboardTitle(row)
                     return <li key={`${row.workspace}/${row.dashboard_id}`} className="flex min-w-0 flex-col">
-                      <a href={dashboardDirectoryLink(row)} onClick={followAppLink} className="group flex min-h-20 flex-1 items-center gap-3 rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/40 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        <Globe2 aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 break-words text-sm font-medium leading-snug">{title}</span>
-                        <ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
-                      </a>
+                      <AppCard row={row} title={title} />
                       {row.managed && row.can_edit && <div className="mt-1 px-1 text-xs">
                         {confirmDelete === `${row.workspace}/${row.dashboard_id}` ? <div role="group" aria-label={`Delete ${title}`}>
                           <p className="py-2 text-muted-foreground">Delete this {noun} and disable its links? Files and history stay.</p>
@@ -158,4 +155,20 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
       </WorkspacePageContent>
     </div>
   </main>
+}
+
+/** One app on the Company page: its cover picture, icon, title and description, as the agent that made it set them (#8960). */
+function AppCard({ row, title }: { row: Dashboard; title: string }) {
+  const cover = usePageCoverImage(row.resource_id, row.has_image)
+  return <a href={dashboardDirectoryLink(row)} onClick={followAppLink} className="group flex flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-primary/40 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    {row.has_image && <div className="aspect-[1200/630] w-full bg-muted">{cover && <img src={cover} alt="" className="h-full w-full object-cover" />}</div>}
+    <span className="flex min-h-20 flex-1 items-center gap-3 p-4">
+      <PageIcon icon={row.icon} fallback={Globe2} className="h-5 w-5" />
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-sm font-medium leading-snug">{title}</span>
+        {row.description && <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{row.description}</span>}
+      </span>
+      <ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
+    </span>
+  </a>
 }

@@ -144,7 +144,7 @@ func (api *StreamingAPI) artifactShareCall(w http.ResponseWriter, r *http.Reques
 			deny(dashboardFailure(409, "Read the current Artifact revision before sharing."))
 			return
 		}
-		q.Title, q.Description, q.Icon = res.Snapshot.Title, res.Snapshot.Description, dashboards.IconURL(res.Snapshot.Icon)
+		q.Title, q.Description, q.Icon, q.Image = res.Snapshot.Title, res.Snapshot.Description, dashboards.IconURL(res.Snapshot.Icon), imageDataURL(res.Snapshot)
 		q.HTML, err = dashboards.SelfContained(res.Snapshot.Files)
 		q.HTML = dashboards.WithHead(q.HTML, *res.Snapshot)
 		if err != nil || len(q.HTML) > artifactGrantLimit {

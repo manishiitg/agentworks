@@ -46,6 +46,7 @@ type Request struct {
 	Title            string            `json:"title,omitempty"`
 	Description      string            `json:"description,omitempty"`
 	Icon             string            `json:"icon,omitempty"`
+	Image            string            `json:"image,omitempty"`
 	Artifact         *bool             `json:"artifact,omitempty"`
 	Files            map[string]string `json:"files,omitempty"`
 	Edits            []Edit            `json:"edits,omitempty"`
@@ -60,18 +61,21 @@ type Request struct {
 	SkipArtifacts bool `json:"skip_artifacts,omitempty"`
 }
 type Snapshot struct {
-	Title       string            `json:"title"`
-	Description string            `json:"description,omitempty"`
-	Icon        string            `json:"icon,omitempty"`
-	Motion      bool              `json:"motion,omitempty"`
-	Artifact    bool              `json:"artifact,omitempty"`
-	Files       map[string]string `json:"files"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	// Image is the page's cover picture (#8960): the path of one of its image files.
+	Image    string            `json:"image,omitempty"`
+	Motion   bool              `json:"motion,omitempty"`
+	Artifact bool              `json:"artifact,omitempty"`
+	Files    map[string]string `json:"files"`
 }
 type Dashboard struct {
 	ID           string   `json:"id"`
 	Title        string   `json:"title"`
 	Description  string   `json:"description,omitempty"`
 	Icon         string   `json:"icon,omitempty"`
+	Image        string   `json:"image,omitempty"`
 	Motion       bool     `json:"motion"`
 	Artifact     bool     `json:"artifact"`
 	Revision     string   `json:"revision"`
@@ -93,6 +97,7 @@ type snapshotMeta struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 	Icon        string `json:"icon,omitempty"`
+	Image       string `json:"image,omitempty"`
 	Motion      bool   `json:"motion,omitempty"`
 	Artifact    bool   `json:"artifact,omitempty"`
 }
@@ -265,10 +270,10 @@ func summary(s state, snap Snapshot) Dashboard {
 	return summaryMeta(s, metaOf(snap))
 }
 func metaOf(snap Snapshot) snapshotMeta {
-	return snapshotMeta{Title: snap.Title, Description: snap.Description, Icon: snap.Icon, Motion: snap.Motion, Artifact: snap.Artifact}
+	return snapshotMeta{Title: snap.Title, Description: snap.Description, Icon: snap.Icon, Image: snap.Image, Motion: snap.Motion, Artifact: snap.Artifact}
 }
 func summaryMeta(s state, meta snapshotMeta) Dashboard {
-	return Dashboard{ID: s.ID, Title: meta.Title, Description: meta.Description, Icon: meta.Icon, Motion: meta.Motion, Artifact: meta.Artifact, Revision: s.Revision, History: s.History, DocumentPath: Document(s.ID, ""), Managed: true}
+	return Dashboard{ID: s.ID, Title: meta.Title, Description: meta.Description, Icon: meta.Icon, Image: meta.Image, Motion: meta.Motion, Artifact: meta.Artifact, Revision: s.Revision, History: s.History, DocumentPath: Document(s.ID, ""), Managed: true}
 }
 func loadState(root *projectRoot, id string) (state, error) {
 	var s state
@@ -677,6 +682,15 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	if req.Icon != "" {
 		// Resolved against this save's files, so an icon file sent in the same call counts.
 		if snap.Icon, err = resolveIcon(req.Icon, snap.Files); err != nil {
+			return out, err
+		}
+	}
+	if req.Image != "" {
+		snap.Image = strings.TrimPrefix(strings.TrimSpace(req.Image), "./")
+	}
+	if snap.Image != "" {
+		// Checked on every save: a later save that removes the file must also clear or replace the image.
+		if _, _, err := ImageOf(snap); err != nil {
 			return out, err
 		}
 	}

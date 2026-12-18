@@ -458,6 +458,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		Title                 string            `json:"title"`
 		Description           string            `json:"description"`
 		Icon                  string            `json:"icon"`
+		Image                 string            `json:"image"`
 		Artifact              *bool             `json:"artifact"`
 		Files                 map[string]string `json:"files"`
 		Edits                 []dashboards.Edit `json:"edits"`
@@ -612,7 +613,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		api.appPublishCall(w, r, claims, target, args.ID, args.Mode, args.Revision, args.Expected, args.appPublishOptions, false)
 		return
 	}
-	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Description: args.Description, Icon: args.Icon, Artifact: args.Artifact, Files: args.Files, Edits: args.Edits, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit, SkipArtifacts: args.SkipArtifacts}
+	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Description: args.Description, Icon: args.Icon, Image: args.Image, Artifact: args.Artifact, Files: args.Files, Edits: args.Edits, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit, SkipArtifacts: args.SkipArtifacts}
 	if claims.AccessToken != nil {
 		req.Guard = claims.AccessToken.FileGuard
 	}

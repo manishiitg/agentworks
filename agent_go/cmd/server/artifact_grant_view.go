@@ -4,6 +4,8 @@ import (
 	"html"
 	"log"
 	"net/http"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // Only this isolated copy is reachable. The signed-in route also provides a
@@ -100,6 +102,9 @@ func grantHead(g artifactGrant) string {
 	}
 	if g.Icon != "" {
 		out += `<link rel="icon" href="` + html.EscapeString(g.Icon) + `">`
+	}
+	if g.Image != "" {
+		out += dashboards.PreviewImageTag(publicImageURL(g.ID))
 	}
 	return out
 }

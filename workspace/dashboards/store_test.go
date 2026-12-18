@@ -424,4 +424,18 @@ func TestPageTitleDescriptionAndIcon(t *testing.T) {
 	if err != nil || len(list.Dashboards) != 1 || list.Dashboards[0].Description != "Launch dates and owners." || !strings.HasPrefix(list.Dashboards[0].Icon, "data:image/svg+xml;base64,") {
 		t.Fatalf("list: %v %+v", err, list.Dashboards)
 	}
+	// A cover image is one of the page's image files (#8960); a missing or non-image file is refused.
+	for _, bad := range []string{"none.png", "index.html"} {
+		if _, err := Execute(context.Background(), docs, Request{Root: root, Action: "update", ID: "page", ExpectedRevision: out.Dashboard.Revision, Image: bad, Edit: true}); err == nil {
+			t.Fatalf("image %q must be refused", bad)
+		}
+	}
+	png := "data:image/png;base64,iVBORw0KGgo="
+	out, err = Execute(context.Background(), docs, Request{Root: root, Action: "update", ID: "page", ExpectedRevision: out.Dashboard.Revision, Image: "cover.png", Edit: true, Files: map[string]string{"cover.png": png}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, kind, err := ImageOf(*out.Snapshot); err != nil || kind != "image/png" || len(data) != 8 || out.Dashboard.Image != "cover.png" {
+		t.Fatalf("cover image: %v %s %d %+v", err, kind, len(data), out.Dashboard)
+	}
 }

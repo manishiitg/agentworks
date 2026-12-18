@@ -3,6 +3,7 @@ package dashboards
 import (
 	"encoding/base64"
 	"html"
+	"mime"
 	"path"
 	"regexp"
 	"strings"
@@ -114,4 +115,46 @@ func WithHead(page string, snap Snapshot) string {
 	}
 	at := len(headOpening.FindString(head))
 	return head[:at] + b.String() + head[at:] + rest
+}
+
+const maxImageBytes = 2 << 20
+
+var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}
+
+const imageRule = "image must be the path of a PNG, JPEG, WebP, GIF or SVG file in this page, at most 2 MB"
+
+// ImageOf is the snapshot's cover image (#8960): its bytes and type, from the file it names.
+func ImageOf(snap Snapshot) ([]byte, string, error) {
+	content, ok := snap.Files[snap.Image]
+	kind := imageTypes[strings.ToLower(path.Ext(snap.Image))]
+	if snap.Image == "" || !ok || kind == "" {
+		return nil, "", fail(400, imageRule)
+	}
+	data := []byte(content)
+	if rest, found := strings.CutPrefix(content, "data:"); found {
+		meta, encoded, _ := strings.Cut(rest, ",")
+		if media, _, err := mime.ParseMediaType(strings.TrimSuffix(meta, ";base64")); err != nil || !strings.HasPrefix(media, "image/") || !strings.HasSuffix(meta, ";base64") {
+			return nil, "", fail(400, imageRule)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, "", fail(400, imageRule)
+		}
+		data = decoded
+	} else if kind != "image/svg+xml" {
+		return nil, "", fail(400, imageRule)
+	}
+	if len(data) == 0 || len(data) > maxImageBytes {
+		return nil, "", fail(400, imageRule)
+	}
+	return data, kind, nil
+}
+
+// PreviewImageTag is the link-preview image of a public page, at its absolute address.
+func PreviewImageTag(url string) string {
+	if url == "" {
+		return ""
+	}
+	u := html.EscapeString(url)
+	return `<meta property="og:image" content="` + u + `"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="` + u + `">`
 }
