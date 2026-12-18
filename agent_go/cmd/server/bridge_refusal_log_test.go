@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
@@ -18,6 +20,7 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 	env.api.agentProfiles = env.svc.registry
 	const testOrigin = "http://127.0.0.1:18080"
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AUTH_SECRET", "bridge-refusal-log-test-secret")
 	t.Setenv("PUBLIC_URL", testOrigin)
 
@@ -34,7 +37,7 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 	if err := store.DecideCLIDevice(context.Background(), verification, &UserClaims{UserID: "owner", Username: "owner"}, true); err != nil {
 		t.Fatal(err)
 	}
-	grant, token, _, err := store.PollCLIDevice(context.Background(), device, testOrigin+"/api/external/v1")
+	grant, _, _, err := store.PollCLIDevice(context.Background(), device, testOrigin+"/api/external/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +93,14 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(origOut) })
 
-	claims := &UserClaims{UserID: "owner", Username: "owner"}
+	claims := &UserClaims{
+		UserID:   "owner",
+		Username: "owner",
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        "login-refusal-1",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
 	caller := triggerLinkCaller{
 		Stamp:        triggerCaller{Type: triggerCallerUser, ID: "owner"},
 		NamedAgentID: "agent-refusal-test",
@@ -122,22 +132,30 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 		}
 	}
 
-	// 2. [AGENT_APP] team send refused bounded reason codes via handleAgentAttachment.
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/external/v1/agents/attachment", env.api.handleAgentAttachment)
-	handler := AuthMiddleware(mux)
-
-	post := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/external/v1/agents/attachment", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+token)
+	// 2. [AGENT_APP] team send refused bounded reason codes via handleAppAgentRegistration.
+	postApp := func(body map[string]any) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/external/v1/agents/app", bytes.NewReader(raw))
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, claims))
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
+		env.api.handleAppAgentRegistration(rec, req)
 		return rec
 	}
 
-	rec := post(`{"action":"attach","agent_name":"refusal-test","provider":"codex","native_session_id":"sess-refusal"}`)
+	rec := postApp(map[string]any{
+		"action":          "register",
+		"agent_name":      "refusal-app-test",
+		"device_id":       "device-refusal-1",
+		"conversation_id": "chat-refusal-1",
+		"label":           "Refusal Test",
+		"purpose":         "Test refusal logs",
+		"chat_open":       true,
+	})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("attach status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("register status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var attachResp struct {
 		AttachmentID string `json:"attachment_id"`
@@ -148,11 +166,18 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 
 	// 2a. public_only=true -> visitor_turn
 	logBuf.Reset()
-	rec = post(`{"action":"send","agent_name":"refusal-test","attachment_id":"` + attachResp.AttachmentID + `","target":"person:teammate","message":"please review","public_only":true}`)
+	rec = postApp(map[string]any{
+		"action":        "send",
+		"agent_name":    "refusal-app-test",
+		"attachment_id": attachResp.AttachmentID,
+		"target":        "person:teammate",
+		"message":       "please review",
+		"public_only":   true,
+	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on visitor_turn team send, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	if got := logBuf.String(); !strings.Contains(got, "[AGENT_APP] team send refused caller=owner agent=refusal-test reason=visitor_turn") {
+	if got := logBuf.String(); !strings.Contains(got, "[AGENT_APP] team send refused caller=owner agent=refusal-app-test reason=visitor_turn") {
 		t.Fatalf("expected visitor_turn reason in [AGENT_APP] log, got:\n%s", got)
 	} else if strings.Contains(got, "Another person's request") {
 		t.Fatalf("raw error text leaked into [AGENT_APP] log:\n%s", got)
@@ -160,11 +185,17 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 
 	// 2b. Solo project targeting non-owner teammate -> not_in_team
 	logBuf.Reset()
-	rec = post(`{"action":"send","agent_name":"refusal-test","attachment_id":"` + attachResp.AttachmentID + `","target":"person:teammate","message":"please review"}`)
+	rec = postApp(map[string]any{
+		"action":        "send",
+		"agent_name":    "refusal-app-test",
+		"attachment_id": attachResp.AttachmentID,
+		"target":        "person:teammate",
+		"message":       "please review",
+	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on solo non-owner team send, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	if got := logBuf.String(); !strings.Contains(got, "[AGENT_APP] team send refused caller=owner agent=refusal-test reason=not_in_team") {
+	if got := logBuf.String(); !strings.Contains(got, "[AGENT_APP] team send refused caller=owner agent=refusal-app-test reason=not_in_team") {
 		t.Fatalf("expected not_in_team reason in [AGENT_APP] log, got:\n%s", got)
 	} else if strings.Contains(got, "isn't in a Team") {
 		t.Fatalf("raw error text leaked into [AGENT_APP] log:\n%s", got)
