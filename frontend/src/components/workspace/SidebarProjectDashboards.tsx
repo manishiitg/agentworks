@@ -16,8 +16,9 @@ import { openSidebarWorkflow, type SidebarWorkflowRow, type WorkflowRowStatus } 
 import { openAppAgent, startAppMoveOnline } from './appActions'
 import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { SidebarAppMenu } from './SidebarAppMenu'
+import { PageIcon } from '../workflow/PageIcon'
 
-type Row = ProjectDashboardPage & { motion?: boolean; space?: string; icon?: string }
+type Row = ProjectDashboardPage & { motion?: boolean; space?: string; icon?: string; description?: string }
 
 const INLINE_DASHBOARD_LIMIT = 5
 
@@ -52,7 +53,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     const out: Row[] = []
     for (const list of lists) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
       const workspace = item.workspace || list.workspace
-      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion', appId: workspace === list.workspace ? item.id : undefined, icon: item.icon_url })
+      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion', appId: workspace === list.workspace ? item.id : undefined, icon: item.icon_url, description: item.description })
     }
     return out
   })
@@ -65,7 +66,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     if (!bindLinkedTarget(team, bind)) return []
     const lists = await loadSidebarDashboardsTab(team)
     const out: Row[] = []
-    for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space, icon: item.icon_url })
+    for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space, icon: item.icon_url, description: item.description })
     return out
   })
   const lists = connection ? [own] : [own, workflows, online]
@@ -185,6 +186,11 @@ export function dotClass(state: WorkflowRowStatus['state'] | undefined) {
   return state === 'running' ? 'bg-amber-500 animate-pulse' : state === 'failed' ? 'bg-destructive' : state === 'done' ? 'bg-emerald-500' : 'bg-muted-foreground/35'
 }
 
+/** An app row's hover text: its name, its one-line description and, for a workflow, what it is doing now. */
+function hoverText(title: string, description?: string, status?: string) {
+  return [title, description, status].filter(Boolean).join(' — ')
+}
+
 /** A workflow that feeds no page, shown as its own app (owner, 16 Dec: "an app can be just a workflow"). Its name
  *  opens the workflow; its ⋯ moves it online 24/7 with the project's main agent, like any app. */
 function WorkflowAppRow({ row, status, projectId, canMove }: { row: SidebarWorkflowRow; status?: WorkflowRowStatus; projectId: string; canMove: boolean }) {
@@ -202,10 +208,10 @@ function WorkflowAppRow({ row, status, projectId, canMove }: { row: SidebarWorkf
   return <div role="listitem">
     <div ref={menuRef} className={`group relative flex min-w-0 items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
       <span className="w-1 shrink-0" />
-      <button type="button" title={status?.subtitle ? `${row.title} — ${status.subtitle}` : row.title} aria-current={selected ? 'page' : undefined}
+      <button type="button" title={hoverText(row.title, row.description, status?.subtitle)} aria-current={selected ? 'page' : undefined}
         onClick={() => { sidebarEvent('workflow_app=open', projectId, undefined, sidebarCode(row.id)); openSidebarWorkflow(row, projectId, status?.runFolder) }}
         className={`${sidebarNestedAgentRowClass} !pl-1 gap-1.5 pr-2 hover:bg-muted hover:text-foreground`}>
-        <Workflow aria-label="Workflow" className="h-3 w-3 shrink-0" />
+        <PageIcon icon={row.icon} fallback={Workflow} className="h-3 w-3" />
         <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
         {mark && <span role="img" aria-label={mark === 'failed' ? 'Last run failed' : 'Running'} title={mark === 'failed' ? 'Last run failed' : 'Running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
       </button>
@@ -229,7 +235,7 @@ function WorkflowAppRow({ row, status, projectId, canMove }: { row: SidebarWorkf
 function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, onOpenMacCopy, onRemoveMacCopy, projectId, connection, workflowRows }: {
   row: Row; group?: AppGroup; statuses: Record<string, WorkflowRowStatus>; selected: boolean; open: boolean
   onToggle: () => void; onOpen: () => void; onOpenMacCopy?: () => void; onRemoveMacCopy?: () => void; projectId: string; connection?: string
-  workflowRows: { id: string; title: string; workspacePath: string; connection?: string }[]
+  workflowRows: SidebarWorkflowRow[]
 }) {
   const workflows = (group?.workflows ?? []).flatMap(id => {
     const wf = workflowRows.find(item => item.id === id)
@@ -256,7 +262,7 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
         className="grid h-[26px] w-5 shrink-0 place-items-center rounded-md hover:bg-muted hover:text-foreground max-md:min-h-10">
         <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} />
       </button> : <span className="w-1 shrink-0" />}
-      <button type="button" title={row.title} onClick={onOpen} aria-current={selected ? 'page' : undefined}
+      <button type="button" title={hoverText(row.title, row.description)} onClick={onOpen} aria-current={selected ? 'page' : undefined}
         className={`${sidebarNestedAgentRowClass} !pl-1 gap-1.5 pr-2 hover:bg-muted hover:text-foreground`}>
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
         {/* An app's own icon (#8954), when its agent set one. */}
@@ -287,8 +293,8 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
       </button>}
       {workflows.map(wf => {
         const info = statuses[wf.id]
-        return <button key={wf.id} type="button" role="listitem" title={info?.subtitle ? `${wf.title} — ${info.subtitle}` : wf.title} onClick={() => openSidebarWorkflow(wf, projectId, info?.runFolder)} className={`${rowClass} text-muted-foreground`}>
-          <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
+        return <button key={wf.id} type="button" role="listitem" title={hoverText(wf.title, wf.description, info?.subtitle)} onClick={() => openSidebarWorkflow(wf, projectId, info?.runFolder)} className={`${rowClass} text-muted-foreground`}>
+          <PageIcon icon={wf.icon} fallback={Workflow} className="h-3 w-3" />
           <span className="min-w-0 flex-1 truncate text-left text-foreground">{wf.title}</span>
           <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(info?.state)}`} />
           {info?.state === 'failed' ? <span className="shrink-0 text-[10.5px] text-destructive">failed</span>

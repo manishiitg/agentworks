@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // Crew executable identities live outside editable workspace files. The shared
@@ -430,6 +431,7 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 		Name        string `json:"name"`
 		Kind        string `json:"kind"`
 		Description string `json:"description"`
+		Icon        string `json:"icon"`
 		LinkedAgent string `json:"linked_agent"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
@@ -447,6 +449,11 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 	}
 	if len(input.Description) > maxCrewWorkflowDescription {
 		http.Error(w, "Keep the description short (up to 500 characters).", http.StatusBadRequest)
+		return
+	}
+	icon, iconErr := dashboards.ResolveIcon(input.Icon)
+	if iconErr != nil {
+		http.Error(w, "The workflow's icon must be one emoji (like 📊) or a small data:image URL.", http.StatusBadRequest)
 		return
 	}
 	if input.Kind != "" && input.Kind != "script" {
@@ -480,7 +487,7 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 	}
 	log.Printf("[CREW_EXECUTABLE] event=created id=%s crew=%s linked_agent=%s", binding.ID, binding.CrewID, binding.LinkedAgent)
 	registerWorkflowOwner(binding.Root, project.OwnerID)
-	if err := initializeCrewScriptSource(r.Context(), binding, input.Name, input.Description); err != nil {
+	if err := initializeCrewScriptSource(r.Context(), binding, input.Name, input.Description, icon); err != nil {
 		crewWorkflowNamesMu.Unlock()
 		http.Error(w, err.Error(), 500)
 		return

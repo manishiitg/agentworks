@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -33,7 +34,8 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 			"content":        map[string]interface{}{"type": "string"},
 			"entry_mappings": scriptEntryInputEditsSchema(),
 			"name":           map[string]interface{}{"type": "string"},
-			"description":    map[string]interface{}{"type": "string", "description": "create only: one or two plain sentences saying what this workflow is for. Always provide it."},
+			"description":    map[string]interface{}{"type": "string", "description": "create only: one or two plain sentences saying what this workflow is for. Required."},
+			"icon":           map[string]interface{}{"type": "string", "description": "create only: one fitting emoji (like 📊) shown beside the workflow's name in the left menu and on its page. Required."},
 			"kind":           map[string]interface{}{"type": "string", "enum": []string{"script"}, "description": "create only: always script."},
 			"copy_from":      map[string]interface{}{"type": "string", "description": "create only: copy another workflow's code (script.json, Python files, requirements.txt) into the new one. The workflow ID from workspace action=references_list or this list; you must be able to open it. name defaults to the source's name. Runs, schedules, webhooks and functions are not copied."},
 			"confirm":        map[string]interface{}{"type": "boolean", "description": "delete only: must be true. Deleting removes the workflow's code, runs, saved settings and history and cannot be undone, so ask the person and wait for their yes first."},
@@ -72,6 +74,7 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 			var copySource *crewExecutableBinding
 			name, _ := args["name"].(string)
 			description, _ := args["description"].(string)
+			icon, _ := args["icon"].(string)
 			if action == "create" {
 				method = http.MethodPost
 				if from, _ := args["copy_from"].(string); strings.TrimSpace(from) != "" {
@@ -84,8 +87,13 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 						name = label
 					}
 				}
+				if copySource == nil {
+					if err := workflowHeadComplete(description, icon); err != nil {
+						return "", err
+					}
+				}
 				kind, _ := args["kind"].(string)
-				payload := map[string]string{"name": name, "kind": kind, "description": description}
+				payload := map[string]string{"name": name, "kind": kind, "description": description, "icon": icon}
 				if linked, err := validCrewLinkedAgent(record.ProjectID, defaultLinkedAgent); err == nil && linked != "" {
 					payload["linked_agent"] = linked
 				}
@@ -120,7 +128,7 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 				if err := json.Unmarshal(response.body.Bytes(), &created); err != nil || created.ID == "" {
 					return "", fmt.Errorf("the new workflow was not returned; list this project's workflows and try again")
 				}
-				copied, err := copyCrewWorkflowSource(ctx, copySource, &created, strings.TrimSpace(name), strings.TrimSpace(description))
+				copied, err := copyCrewWorkflowSource(ctx, copySource, &created, strings.TrimSpace(name), strings.TrimSpace(description), strings.TrimSpace(icon))
 				if err != nil {
 					return "", fmt.Errorf("created workflow %q (%s) but the copy stopped: %v. Fix it with write, or delete it and try again", strings.TrimSpace(name), created.Root, err)
 				}
@@ -196,6 +204,14 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 			if !ok {
 				return "", fmt.Errorf("provide the file content")
 			}
+			if clean == "script.json" {
+				var head struct{ Description, Icon string }
+				if json.Unmarshal([]byte(content), &head) == nil {
+					if err := workflowHeadComplete(head.Description, head.Icon); err != nil {
+						return "", err
+					}
+				}
+			}
 			entries, decodeErr := decodeScriptEntryInputEdits(args["entry_mappings"])
 			if decodeErr != nil {
 				return "", decodeErr
@@ -265,4 +281,21 @@ func (api *StreamingAPI) crewWorkflowRenameOrDelete(ctx context.Context, crewRoo
 		return "", fmt.Errorf("%s", strings.TrimSpace(response.body.String()))
 	}
 	return response.body.String(), nil
+}
+
+// workflowHeadComplete refuses an agent's workflow save without what names it in the left menu and on its page (#8041),
+// like a page's head (#8967): a one-line description and one emoji icon. People's own saves on the website are not checked.
+func workflowHeadComplete(description, icon string) error {
+	var missing []string
+	if strings.TrimSpace(description) == "" {
+		missing = append(missing, "description (one sentence on what the workflow is for)")
+	}
+	if strings.TrimSpace(icon) == "" {
+		missing = append(missing, "icon (one emoji)")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	log.Printf("[CREW_EXECUTABLE] event=save_refused reason=head_incomplete missing=%d", len(missing))
+	return fmt.Errorf("Nothing was saved. Every workflow needs a description and an icon (in script.json for write). Add: %s.", strings.Join(missing, "; "))
 }

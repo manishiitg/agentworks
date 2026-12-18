@@ -31,6 +31,9 @@ export type SidebarWorkflowRow = {
   connection?: string
   /** A linked online project's space from the server (#7878): team or mine. */
   space?: string
+  /** script.json's icon and one-line description (#8041): the workflow's face in the Apps list, like a page's. */
+  icon?: string
+  description?: string
 }
 
 function rowKey(row: SidebarWorkflowRow) {
@@ -49,6 +52,8 @@ function sameWorkflowRows(a: SidebarWorkflowRow[], b: SidebarWorkflowRow[]): boo
       || x.projectId !== y.projectId
       || x.connection !== y.connection
       || x.space !== y.space
+      || x.icon !== y.icon
+      || x.description !== y.description
     ) {
       return false
     }
@@ -270,6 +275,8 @@ function ProjectWorkflows({ projectId, connection, preferences, hidden }: Sideba
       connection,
       title: item.manifest?.label?.trim() || item.id,
       workspacePath: item.workspace_path,
+      icon: item.manifest?.icon || undefined,
+      description: item.manifest?.description?.trim() || undefined,
     }))
   }, sameWorkflowRows)
   const ownRows = own.rows

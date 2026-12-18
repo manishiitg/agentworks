@@ -23,7 +23,7 @@ export type CrewExecutable = {
   kind: 'script'
   workspace_path: string
   linked_agent?: string
-  manifest: { label: string; /** One short line about what the workflow is for; may be empty. */ description?: string }
+  manifest: { label: string; /** One short line about what the workflow is for; may be empty. */ description?: string; /** One emoji or a data:image URL (#8041). */ icon?: string }
   /** What a person can change before a run, and the saved settings that fill it in. */
   inputs?: Array<{ name: string; value: string; description?: string; type?: string; required?: boolean; schema?: { enum?: unknown[]; descriptions?: Record<string, unknown> } }>
   input_presets?: Array<{ name: string; values: Record<string, string> }>

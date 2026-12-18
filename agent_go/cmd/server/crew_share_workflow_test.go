@@ -25,7 +25,7 @@ func (x *shareWorkflowFixture) seed(t *testing.T, id string, records []projectFu
 	t.Helper()
 	binding := crewExecutableBinding{ID: id, CrewID: "team", CrewRoot: externalCommandCrewRoot, Root: "Workflow/" + id, Kind: "script", RuntimeRoot: "workflows/" + id}
 	seedSavedCrewExecutableForTest(t, binding)
-	if err := initializeCrewScriptSource(x.ctx, binding, "Example Python workflow", ""); err != nil {
+	if err := initializeCrewScriptSource(x.ctx, binding, "Example Python workflow", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeProjectFunctionDefinitions(x.ctx, binding.Root, records); err != nil {

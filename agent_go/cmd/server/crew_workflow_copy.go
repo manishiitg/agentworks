@@ -36,7 +36,7 @@ func crewWorkflowCopySource(ctx context.Context, claims *UserClaims, id string) 
 
 // copyCrewWorkflowSource writes the source's code into the freshly created target. Python and requirements go
 // first and script.json last, so the saved definition is checked against the copied code.
-func copyCrewWorkflowSource(ctx context.Context, source, target *crewExecutableBinding, name, description string) ([]string, error) {
+func copyCrewWorkflowSource(ctx context.Context, source, target *crewExecutableBinding, name, description, icon string) ([]string, error) {
 	sourceCode := path.Join(source.Root, "code")
 	listed, err := listWorkspaceFilesRecursive(ctx, sourceCode)
 	if err != nil {
@@ -64,6 +64,9 @@ func copyCrewWorkflowSource(ctx context.Context, source, target *crewExecutableB
 	definition.ID, definition.Name = target.ID, name
 	if description != "" {
 		definition.Description = description
+	}
+	if icon != "" {
+		definition.Icon = icon
 	}
 	if err := saveCrewScriptDefinition(ctx, target, definition, nil); err != nil {
 		return copied, fmt.Errorf("copy script.json: %w", err)
