@@ -29,6 +29,8 @@ import (
 const (
 	personalMCPCatchUpFlag     = "personal_mcp_catchup"
 	personalMCPCatchUpTool     = "catch_up"
+	personalMCPMarkSeenTool    = "catch_up_mark_seen"
+	personalMCPReadChatTool    = "read_chat"
 	personalMCPCatchUpPageSize = 10
 	personalMCPCatchUpMaxItems = 5
 	personalMCPCatchUpMaxChats = 12
@@ -39,7 +41,7 @@ func personalMCPCatchUpOn() bool {
 }
 
 func isPersonalMCPTool(name string) bool {
-	return name == personalMCPCatchUpTool
+	return name == personalMCPCatchUpTool || name == personalMCPMarkSeenTool || name == personalMCPReadChatTool
 }
 
 func personalMCPBoolPtr(v bool) *bool { return &v }
@@ -85,6 +87,20 @@ func personalMCPTopLevelTools(claims *UserClaims, allowed []externalTool) []pers
 			Tool:        tool,
 			Annotations: personalMCPToolAnnotations(true, false, true, false),
 		})
+	}
+	if tool, ok := byName[personalMCPReadChatTool]; ok {
+		out = append(out, personalMCPTopTool{
+			Tool:        tool,
+			Annotations: personalMCPToolAnnotations(true, false, true, false),
+		})
+	}
+	if personalMCPConnectionMode(claims) != "read_only" {
+		if tool, ok := byName[personalMCPMarkSeenTool]; ok {
+			out = append(out, personalMCPTopTool{
+				Tool:        tool,
+				Annotations: personalMCPToolAnnotations(false, false, true, false),
+			})
+		}
 	}
 	return out
 }
@@ -161,9 +177,10 @@ type personalMCPCatchUpReply struct {
 	TotalTeams      int                        `json:"total_teams"`
 	ActiveCount     int                        `json:"active_count"`
 	QuietCount      int                        `json:"quiet_count"`
-	NextOffset      int                        `json:"next_offset,omitempty"`
+	NextOffset      int                         `json:"next_offset,omitempty"`
+	SeenToken       string                      `json:"seen_token,omitempty"`
 	SeenTargets     map[string]map[string]int64 `json:"seen_targets,omitempty"`
-	Markdown        string                     `json:"markdown,omitempty"`
+	Markdown        string                      `json:"markdown,omitempty"`
 	Hint            string                     `json:"hint"`
 }
 
@@ -312,6 +329,10 @@ func (api *StreamingAPI) personalMCPCatchUp(ctx context.Context, claims *UserCla
 			returnedSeen[row.ProjectID] = m
 		}
 	}
+	seenToken := ""
+	if len(returnedSeen) > 0 {
+		seenToken = personalMCPStoreSeenReceipt(viewer, capturedUntilMS, returnedSeen)
+	}
 
 	displayTeam := "all"
 	if teamFilter != "" {
@@ -342,6 +363,7 @@ func (api *StreamingAPI) personalMCPCatchUp(ctx context.Context, claims *UserCla
 		ActiveCount:     len(activeAll),
 		QuietCount:      len(quietNames),
 		NextOffset:      nextOffset,
+		SeenToken:       seenToken,
 		SeenTargets:     returnedSeen,
 		Hint:            hint,
 	}

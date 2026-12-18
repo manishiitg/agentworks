@@ -31,6 +31,8 @@ var externalCrewTools = map[string]bool{
 	"crew_diagnostics":       true,
 	externalCrewTeamSyncTool: true,
 	personalMCPCatchUpTool:   true,
+	personalMCPMarkSeenTool:  true,
+	personalMCPReadChatTool:  true,
 	"crew_execution":         true,
 	"crew_integrations":      true,
 	externalCrewCommandsTool: true,
@@ -196,6 +198,14 @@ func (api *StreamingAPI) externalCrewCall(w http.ResponseWriter, r *http.Request
 	}
 	if name == personalMCPCatchUpTool {
 		api.externalPersonalMCPCatchUpCall(w, r, args)
+		return
+	}
+	if name == personalMCPMarkSeenTool {
+		api.externalPersonalMCPMarkSeenCall(w, r, args)
+		return
+	}
+	if name == personalMCPReadChatTool {
+		api.externalPersonalMCPReadChatCall(w, r, args)
 		return
 	}
 	if externalCrewCapabilities[name] != nil {
