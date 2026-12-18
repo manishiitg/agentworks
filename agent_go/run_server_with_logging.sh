@@ -1588,14 +1588,10 @@ mkdir -p "$LOG_DIR"
 # Truncate the log files to start fresh
 dev_phase ports_and_env
 dev_detail "📝 Truncating log files for clean start..."
-# Keep the last three server logs (server_debug.log.1 is the previous start) so evidence from
-# before a restart is not lost.
-if [ -s "$LOG_PATH" ]; then
-    rm -f "$LOG_PATH.3"
-    [ -f "$LOG_PATH.2" ] && mv "$LOG_PATH.2" "$LOG_PATH.3"
-    [ -f "$LOG_PATH.1" ] && mv "$LOG_PATH.1" "$LOG_PATH.2"
-    mv "$LOG_PATH" "$LOG_PATH.1"
-fi
+# Keep earlier starts' server logs (server_debug.log.1 is the previous start) up to 150 MB / 48 h in total, so
+# evidence from before a restart is not lost however often the app restarts.
+. "$SCRIPT_DIR/scripts/server_log_rotation.sh"
+LOG_ROTATION_SUMMARY="$(rotate_server_log "$LOG_PATH" 150 48)"
 > "$LOG_PATH"
 dev_detail "✅ Server log file started fresh (previous one kept as $LOG_PATH.1): $LOG_PATH"
 > "${LOG_DIR}/llm_debug.log"
@@ -1682,6 +1678,7 @@ if [ "$WITH_WORKSPACE" = true ]; then
     echo "- Native Workspace: Enabled (${WORKSPACE_API_URL}, docs=${WORKSPACE_DOCS_PATH})" >> "$LOG_PATH"
 fi
 echo "=========================================" >> "$LOG_PATH"
+[ -n "$LOG_ROTATION_SUMMARY" ] && echo "$(date '+%Y/%m/%d %H:%M:%S') $LOG_ROTATION_SUMMARY" >> "$LOG_PATH"
 echo "" >> "$LOG_PATH"
 
 # Start background log rotation: keep only last 500000 lines every 30 seconds
