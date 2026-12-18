@@ -77,7 +77,7 @@ export function useTeamCrews(
  period:'day'|'week'='day',
  includeCompany=false,
  options?:{minIntervalMs?:number;open?:boolean;board?:boolean}
-):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean;personalMcpCatchup:boolean;loading:boolean} {
+):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean;personalMcpCatchup?:boolean;loading:boolean} {
  const user=useAuthStore(state=>state.user?.id||'')
  const active=getRawActiveWorkspaceId()
  const allowed=(useAuthStore(state=>state.user?.allowed_products)||['work']).includes('work')
