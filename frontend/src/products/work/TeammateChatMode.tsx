@@ -19,12 +19,20 @@ export function teammateChatMode(row: { canPairWrite?: boolean; privateLine?: bo
 }
 
 export const MODE_WORD: Record<TeammateChatMode, string> = { pairing: 'Pairing', ask: 'Ask', private: 'Private', view: 'View only' }
+export const UNIFIED_MODE_WORD: Record<TeammateChatMode, string> = { pairing: 'Read & reply', ask: 'Ask', private: 'Private', view: 'View only' }
 
 export const MODE_LINE: Record<TeammateChatMode, string> = {
  pairing: 'You work in the chat together. What you send goes to the agent.',
  ask: "You can read it and ask questions. The agent isn't interrupted.",
  private: 'You see its card only. Your agent can ask it for you.',
  view: 'You can read this chat. Typing needs Pairing from its owner.',
+}
+
+export const UNIFIED_MODE_LINE: Record<TeammateChatMode, string> = {
+ pairing: 'You work in the chat together. What you send goes to the agent.',
+ ask: 'Chat history stays private. Your Q&A stays in your own Ask thread.',
+ private: 'Chat history stays private. Ask without seeing past messages.',
+ view: 'You can read this chat. Replying needs Read & reply access from its owner.',
 }
 
 const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string }> = {
@@ -64,10 +72,12 @@ function ModeIcon({ mode, className }: { mode: TeammateChatMode; className?: str
 }
 
 /** Header chip: the mode's word in its colour. */
-export function ModeChip({ mode, className }: { mode: TeammateChatMode; className?: string }) {
- return <span data-mode={mode} title={MODE_LINE[mode]} className={cn('inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none', TONE[mode].chip, className)}>
+export function ModeChip({ mode, className, unifiedShare = false }: { mode: TeammateChatMode; className?: string; unifiedShare?: boolean }) {
+ const words = unifiedShare ? UNIFIED_MODE_WORD : MODE_WORD
+ const lines = unifiedShare ? UNIFIED_MODE_LINE : MODE_LINE
+ return <span data-mode={mode} title={lines[mode]} className={cn('inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none', TONE[mode].chip, className)}>
   {mode === 'pairing' ? <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', TONE[mode].dot)} /> : <ModeIcon mode={mode} className="h-2.5 w-2.5" />}
-  {MODE_WORD[mode]}
+  {words[mode]}
  </span>
 }
 
@@ -86,18 +96,20 @@ export function ModeStrip({ mode, title, children, actions }: { mode: TeammateCh
 const INTRO_KEY = 'agentworks.teammateChatModes.seen'
 
 /** First visit to a teammate's chat explains the three modes once; afterwards the ⓘ next to the chip opens it again. */
-export function ModeIntro() {
+export function ModeIntro({ unifiedShare = false }: { unifiedShare?: boolean }) {
  const [seen, setSeen] = useState(() => { try { return localStorage.getItem(INTRO_KEY) === '1' } catch { return true } })
  const [open, setOpen] = useState(false)
  const close = () => { setOpen(false); if (!seen) { setSeen(true); try { localStorage.setItem(INTRO_KEY, '1') } catch { /* private mode */ } } }
  const shown = open || !seen
+ const lines = unifiedShare ? UNIFIED_MODE_LINE : MODE_LINE
+ const modes: TeammateChatMode[] = unifiedShare ? ['pairing', 'view', 'ask'] : ['pairing', 'ask', 'private']
  return <span className="relative shrink-0">
   <button type="button" aria-label="How a teammate's chat works" title="How a teammate's chat works" onClick={() => shown ? close() : setOpen(true)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"><Info className="h-3 w-3" aria-hidden="true" /></button>
   {shown && <div role="dialog" aria-label="How a teammate's chat works" className="absolute left-0 top-6 z-30 w-80 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
    <p className="mb-2 font-semibold">How a teammate's chat works</p>
-   {(['pairing', 'ask', 'private'] as TeammateChatMode[]).map(mode => <div key={mode} className="mb-1.5 flex items-start gap-2">
-    <ModeChip mode={mode} className="mt-0.5 w-[70px] justify-center" />
-    <span className="min-w-0 text-muted-foreground">{MODE_LINE[mode]}</span>
+   {modes.map(mode => <div key={mode} className="mb-1.5 flex items-start gap-2">
+    <ModeChip mode={mode} unifiedShare={unifiedShare} className="mt-0.5 min-w-[74px] justify-center" />
+    <span className="min-w-0 text-muted-foreground">{lines[mode]}</span>
    </div>)}
    <div className="mt-2 text-right"><button type="button" onClick={close} className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">Got it</button></div>
   </div>}

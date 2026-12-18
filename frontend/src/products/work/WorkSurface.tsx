@@ -12,6 +12,7 @@ import { doneQueuedTeammateAgent, queuedTeammateAgent, queueTeammateAgent } from
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import { TerminalConversation, TerminalConversationHeader, type ProjectChatStatus } from './TerminalConversation'
+import { DirectAskChat } from './DirectAskChat'
 import { closeTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SidebarToolTabCanvas, SidebarToolTabHeader } from './SidebarToolTabCanvas'
 import { closeSidebarToolTab, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from './sidebarToolTabs'
@@ -112,7 +113,7 @@ import { keepOnlinePlaceChat } from './onlinePlaces'
 import { sshConnectionUnavailableReason } from './sshChatPlaces'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { reportClientEvent } from '../../services/clientEvents'
-import { useTeammateChatIdentity } from './TeammateChatIdentity'
+import { TeammateFullChatBanner, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { TeamAgentAsk } from './TeamAgentAsk'
 import { TeammateChatBackup } from './TeammateChatBackup'
 import { ownerShortName } from '../../components/chat/chatTabName'
@@ -2832,7 +2833,15 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly && !projectUser ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
-                {terminalConversation?.kind === 'project' ? <ProjectAgentChat
+                {terminalConversation?.kind === 'ask' && terminalConversation.askAgent ? (
+                  <DirectAskChat
+                    key={JSON.stringify(['ask', terminalConversation.identity, terminalConversation.target.connection, terminalConversation.target.project, terminalConversation.askAgent.id])}
+                    target={terminalConversation.target}
+                    agent={terminalConversation.askAgent}
+                    onBack={closeTerminalConversation}
+                    hideHeader
+                  />
+                ) : terminalConversation?.kind === 'project' ? <ProjectAgentChat
                   key={JSON.stringify([terminalConversation.identity,terminalConversation.target,terminalConversation.agent.id])}
                   selection={{tab:terminalConversation.agent.id,title:terminalConversation.agent.name}}
                   target={terminalConversation.target} onStatus={updateProjectHeader}/>
@@ -2892,6 +2901,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         </span>
                       </div>
                     ) : null}
+                    <TeammateFullChatBanner tabId={tabId} />
                     <ChatFilePaths.Provider value={chatFileScope}>
                     <ConversationImageRoot.Provider value={paneProject?.filesPath || paneProject?.workspacePath || selected.filesPath || selected.workspacePath}>
                     {!chatPrivateLine && <div data-work-chat-column data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">

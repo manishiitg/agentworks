@@ -36,6 +36,8 @@ import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAns
 import { TID } from '../../testids'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { ModeStrip, modeBoxClass, type TeammateChatMode } from './TeammateChatMode'
+import { openAskAgent } from './terminalConversationSelection'
+import { isPairDowngradedToViewCode, isPairExpiredCode, isPairRevokedCode, PAIR_SESSION_ENDED_CODES, usePairCountdown } from './unifiedShareReceiver'
 
 type Reply = { reply_status?:string; message_id:string; message:string; sender?:string; files?:string[] }
 /** What the teammate's agent runs, as its Team row says; shown, never changeable (it is their agent). */
@@ -43,7 +45,7 @@ export type AskAgentRuntime = { cli?:string; engine?:string; model_id?:string; r
 type StopResult = { stopped?:boolean; line?:string }
 type Mail = { message_id?:string; inbox_id?:string; delivery?:string; messages?:Reply[]; next_cursor?:number } & StopResult
 /** The server's refusal as it sent it: code offline_choice carries line and readable for the Ask box (#3194). */
-type MailRefusal = { code?:string; message?:string; line?:string; readable?:boolean }
+export type MailRefusal = { code?:string; message?:string; line?:string; readable?:boolean }
 export class TeamAgentMailError extends Error {
   readonly refusal:MailRefusal
   constructor(refusal:MailRefusal) { super(refusal.message||'Could not reach this agent.'); this.refusal=refusal }
@@ -69,12 +71,14 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const reade
 // thread: which conversation the box is in (who is asked); changing it starts a new one but keeps what you typed.
 // wrap: the words actually sent (Quick answer sends your question inside an instruction to your own agent).
 // onSent: every send starts its own conversation and its answer is shown by the caller (Quick answer's panel, in above).
-export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,top,chip,beforeSend,placeholder,wrap,note,onSent,above,mode,sendLabel,questions,questionsOnly}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;top?:ReactNode;chip?:ReactNode;beforeSend?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;note?:string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;mode?:TeammateChatMode;sendLabel?:string;questions?:string[];questionsOnly?:boolean}) {
+export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,top,chip,beforeSend,placeholder,wrap,note,onSent,above,mode,sendLabel,questions,questionsOnly,lockFreeText=false,initialDraft='',functionChips,onRefusal}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;top?:ReactNode;chip?:ReactNode;beforeSend?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;note?:string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;mode?:TeammateChatMode;sendLabel?:string;questions?:string[];questionsOnly?:boolean;lockFreeText?:boolean;initialDraft?:string;functionChips?:ReactNode;onRefusal?:(refusal:MailRefusal)=>void}) {
  const [threadScope,setThreadScope]=useState(scope)
- const [draft,setDraft]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
+ const [draft,setDraft]=useState(()=>lockFreeText?'':initialDraft),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
  const [replies,setReplies]=useState<Reply[]>([]),[inbox,setInbox]=useState('')
  // The server's offline choice for this draft (#3194): nothing was sent; Wait sends it again for the real agent.
- const [offline,setOffline]=useState<MailRefusal|null>(null)
+ const [offline,setOffline]=useState<(MailRefusal & {pendingText?:string})|null>(null)
+ // When free text is locked (questions_only), only a preset with a fill-in blank unlocks an inline edit for that preset.
+ const [blankPreset,setBlankPreset]=useState<string|null>(null)
  // Files in the box, sent with the ask; the ask still running (its Stop), cleared when the agent answers or it stops.
  const [files,setFiles]=useState<File[]>([]),[dragging,setDragging]=useState(false),[running,setRunning]=useState<{inbox:string;message:string}|null>(null),[stopping,setStopping]=useState(false)
  const picker=useRef<HTMLInputElement>(null)
@@ -82,9 +86,9 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  const [waiting,setWaiting]=useState(false)
  const cursor=useRef(0)
  const currentScope=useRef(scope);currentScope.current=scope
- useEffect(()=>{setThreadScope(scope);setDraft('');setInbox('');setReplies([]);setError('');setStatus('');setBusy(false);setOffline(null);setFiles([]);setRunning(null);setWaiting(false);cursor.current=0},[scope])
+ useEffect(()=>{setThreadScope(scope);setDraft(lockFreeText?'':initialDraft);setBlankPreset(null);setInbox('');setReplies([]);setError('');setStatus('');setBusy(false);setOffline(null);setFiles([]);setRunning(null);setWaiting(false);cursor.current=0},[scope,lockFreeText,initialDraft])
  const firstThread=useRef(true)
- useEffect(()=>{if(firstThread.current){firstThread.current=false;return}setInbox('');setReplies([]);setError('');setStatus('');setOffline(null);setRunning(null);setWaiting(false);cursor.current=0},[thread])
+ useEffect(()=>{if(firstThread.current){firstThread.current=false;return}setInbox('');setReplies([]);setError('');setStatus('');setOffline(null);setBlankPreset(null);setRunning(null);setWaiting(false);cursor.current=0},[thread])
  useEffect(()=>{
   if(!enabled||!inbox||!address||!target||!waiting) return
   const identity=captureChatIdentity()
@@ -128,13 +132,16 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
    const data=await teamAgentMail(target,{action:'ask',...(inbox?{inbox_id:inbox}:{target:address}),message:wrap?wrap(text):text,submission_id:randomUUID(),...(attachments.length?{attachments}:{}),...(wait?{offline:'wait'}:{})})
    if(!isChatIdentityCurrent(identity)||currentScope.current!==sendScope)return
    if(!data.inbox_id)throw new Error('No conversation receipt was returned. Check delivery before sending again.')
-   if(onSent){onSent(data.inbox_id,text,data.message_id);setDraft('');setFiles([]);setStatus('');return}
+   if(onSent){onSent(data.inbox_id,text,data.message_id);setDraft('');setBlankPreset(null);setFiles([]);setStatus('');return}
    const id=data.message_id||randomUUID()
-   setInbox(data.inbox_id);setWaiting(true);setReplies(old=>[...old,{message_id:id,sender:'You',message:text,files:sending.map(file=>file.name)}]);setDraft('');setFiles([]);if(data.message_id)setRunning({inbox:data.inbox_id,message:data.message_id})
+   setInbox(data.inbox_id);setWaiting(true);setReplies(old=>[...old,{message_id:id,sender:'You',message:text,files:sending.map(file=>file.name)}]);setDraft('');setBlankPreset(null);setFiles([]);if(data.message_id)setRunning({inbox:data.inbox_id,message:data.message_id})
    setStatus(wait?'Sent. It answers here when it is back online.':data.delivery==='delivered'?'Delivered.':'Sent; waiting for delivery. Replies appear here.')
   }catch(cause){if(isChatIdentityCurrent(identity)&&currentScope.current===sendScope){
-   if(cause instanceof TeamAgentMailError&&cause.refusal.code==='offline_choice')setOffline(cause.refusal)
-   else setError(cause instanceof Error?cause.message:'Could not send this message.')
+   if(cause instanceof TeamAgentMailError&&cause.refusal.code==='offline_choice')setOffline({...cause.refusal,pendingText:text})
+   else {
+    if(cause instanceof TeamAgentMailError)onRefusal?.(cause.refusal)
+    setError(cause instanceof Error?cause.message:'Could not send this message.')
+   }
   }}
   finally{if(isChatIdentityCurrent(identity)&&currentScope.current===sendScope){setBusy(false);box.current?.focus()}}
  }
@@ -193,40 +200,52 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
    <ChatComposerArea product className="px-3">
     {error&&<p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
     {status&&!error&&!offline&&<p role="status" className="mb-1 px-1 text-xs text-muted-foreground">{status}</p>}
-    {offline&&<div role="alert" className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground">
+    {offline&&<div role="alert" data-testid="ask-offline-choice" className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground">
      <span className="min-w-0">{offline.line}{offline.readable?' Its earlier conversation may already have the answer.':''}</span>
-     <Button type="button" variant="outline" size="xs" disabled={busy||(!draft.trim()&&!files.length)} onClick={()=>void send(true)}>Send when it's back</Button>
+     <Button type="button" variant="outline" size="xs" disabled={busy||(!(offline.pendingText||draft).trim()&&!files.length)} onClick={()=>void send(true,offline.pendingText||undefined)}>Send when back online</Button>
+     <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={()=>setOffline(null)}>Cancel</Button>
     </div>}
     {top}
     {!!questions?.length&&<div role="group" aria-label="Questions you can ask" className="mb-1 flex flex-wrap items-center gap-1 px-0.5">
      {questionsOnly&&<span className="text-[11px] text-muted-foreground">{sender||'It'} answers only these:</span>}
      {questions.map(question=><button key={question} type="button" disabled={!admitted||busy||Boolean(running)} onClick={()=>{
       // A question with a blank (___) goes into the box for its value; any other is sent as it is.
-      if(/_{3,}|…/.test(question)){setDraft(question);window.setTimeout(()=>{const at=question.search(/_{3,}|…/);box.current?.focus();box.current?.setSelectionRange(at,at+(question.match(/_{3,}|…/)?.[0].length||0))},0)}
+      if(/_{3,}|…/.test(question)){setBlankPreset(question);setDraft(question);window.setTimeout(()=>{const at=question.search(/_{3,}|…/);box.current?.focus();box.current?.setSelectionRange(at,at+(question.match(/_{3,}|…/)?.[0].length||0))},0)}
       else void send(false,question)
      }} className="max-w-full truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-muted disabled:opacity-50">{question}</button>)}
     </div>}
-    <div ref={setMicBannerHost} className="relative" />
-    <ChatComposerForm product className={mode?modeBoxClass(mode):undefined} onSubmit={event=>{event.preventDefault();if(running)void stop();else void send()}}>
-     {files.length>0&&<ChatComposerAttachmentTiles files={files} onRemove={index=>setFiles(old=>old.filter((_,at)=>at!==index))}/>}
-     <ChatComposerTextarea product data-testid={TID.TEAM_ASK_INPUT} name="team-ask-input" className="!min-h-[52px]" ref={box} aria-label={label} placeholder={placeholder||`${label}…`} value={value} disabled={!admitted||busy}
-      onChange={event=>{setDraft(event.target.value);if(offline)setOffline(null)}}
-      onPaste={event=>{const images=getClipboardImageFiles(event.clipboardData);if(images.length&&admitted){event.preventDefault();addFiles(images)}}}
-      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(micState==='recording'){micRef.current?.stopDictation();return}if(!running)void send()}}}/>
-     <ChatComposerControls>
-      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-       <ComposerAttachButton uploading={busy&&files.length>0} onAttach={()=>{if(admitted&&!running)picker.current?.click()}}/>
-       {chip??(runtime&&<span title="This is their agent, so its AI is their choice" className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={agent?.cli||agent?.engine} className="inline-flex h-3 w-3 shrink-0 items-center"/><span className="truncate">{runtime}</span></span>)}
-      </span>
-      <span className="flex shrink-0 items-center gap-1">
-      {beforeSend}
-      {micMounted&&<MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} bannerHost={micBannerHost} shortcutEnabled={admitted&&!running} takesShortcuts disabled={!admitted||busy||Boolean(running)} canHoldSpace={canHoldSpaceForVoice}/>}
-      {running
-       ?<Button type="submit" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label="Stop your ask" title="Stop your ask" disabled={stopping} className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true"/>}</Button>
-       :<Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend?'true':undefined} aria-label={busy?'Sending':sendLabel||'Send'} title={`${sendLabel||'Send'} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<ArrowUp className="h-3.5 w-3.5" aria-hidden="true"/>}</Button>}
-      </span>
-     </ChatComposerControls>
-    </ChatComposerForm>
+    {functionChips}
+    {lockFreeText&&!blankPreset?(
+     <div data-testid="ask-presets-only" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+      <span>{questions?.length||functionChips?`${sender||'This agent'} answers listed questions only — pick one above to ask.`:`${sender||'This agent'} has no preset questions listed yet.`}</span>
+      {running&&<Button type="button" variant="ghost" size="xs" data-testid={TID.COMPOSER_STOP} aria-label="Stop your ask" disabled={stopping} onClick={()=>void stop()} className="shrink-0 text-diff-del hover:bg-diff-del/15">{stopping?'Stopping…':'Stop'}</Button>}
+     </div>
+    ):(
+     <>
+      {lockFreeText&&blankPreset&&<div className="mb-1 flex items-center justify-between px-1 text-[11px] text-muted-foreground"><span>Fill in the blank to ask:</span><button type="button" onClick={()=>{setBlankPreset(null);setDraft('')}} className="text-foreground hover:underline">Cancel</button></div>}
+      <div ref={setMicBannerHost} className="relative" />
+      <ChatComposerForm product className={mode?modeBoxClass(mode):undefined} onSubmit={event=>{event.preventDefault();if(running)void stop();else void send()}}>
+       {files.length>0&&<ChatComposerAttachmentTiles files={files} onRemove={index=>setFiles(old=>old.filter((_,at)=>at!==index))}/>}
+       <ChatComposerTextarea product data-testid={TID.TEAM_ASK_INPUT} name="team-ask-input" className="!min-h-[52px]" ref={box} aria-label={label} placeholder={placeholder||`${label}…`} value={value} disabled={!admitted||busy}
+        onChange={event=>{setDraft(event.target.value);if(offline)setOffline(null)}}
+        onPaste={event=>{const images=getClipboardImageFiles(event.clipboardData);if(images.length&&admitted){event.preventDefault();addFiles(images)}}}
+        onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(micState==='recording'){micRef.current?.stopDictation();return}if(!running)void send()}}}/>
+       <ChatComposerControls>
+        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+         {!lockFreeText&&<ComposerAttachButton uploading={busy&&files.length>0} onAttach={()=>{if(admitted&&!running)picker.current?.click()}}/>}
+         {chip??(runtime&&<span title="This is their agent, so its AI is their choice" className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={agent?.cli||agent?.engine} className="inline-flex h-3 w-3 shrink-0 items-center"/><span className="truncate">{runtime}</span></span>)}
+        </span>
+        <span className="flex shrink-0 items-center gap-1">
+        {beforeSend}
+        {micMounted&&!lockFreeText&&<MicButton ref={micRef} profileId="" onText={handleVoiceText} onStateChange={setMicState} bannerHost={micBannerHost} shortcutEnabled={admitted&&!running} takesShortcuts disabled={!admitted||busy||Boolean(running)} canHoldSpace={canHoldSpaceForVoice}/>}
+        {running
+         ?<Button type="submit" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label="Stop your ask" title="Stop your ask" disabled={stopping} className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true"/>}</Button>
+         :<Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend?'true':undefined} aria-label={busy?'Sending':sendLabel||'Send'} title={`${sendLabel||'Send'} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<ArrowUp className="h-3.5 w-3.5" aria-hidden="true"/>}</Button>}
+        </span>
+       </ChatComposerControls>
+      </ChatComposerForm>
+     </>
+    )}
     <input ref={picker} type="file" multiple className="hidden" onChange={event=>{addFiles(Array.from(event.target.files||[]));event.target.value=''}}/>
     {children&&<p className="mt-0.5 truncate px-1.5 text-[11px] text-muted-foreground">{children}</p>}
    </ChatComposerArea>
@@ -239,7 +258,7 @@ const CrewReferencePicker = lazy(() => import('../../components/CrewReferencePic
 const NativeSkillPicker = lazy(() => import('../../components/skills/NativeSkillPicker'))
 const EMPTY_PAIR_SKILLS: NativeSkillCatalog = { skills: [], provider: '', prepared: false, supported: false, message: '' }
 const noActiveOption = () => {}
-const PAIR_ENDED_CODES = new Set(['not_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found', 'view_only', 'pair_view_only'])
+const PAIR_ENDED_CODES = PAIR_SESSION_ENDED_CODES
 
 /** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
  * the durable team_pair event so useChatStore.reconcileDurableUserEchoes swaps it cleanly with zero duplicates. */
@@ -657,14 +676,28 @@ function buildAskAboutPrompt(person: string, name: string, address: string, ques
  *   Ask to pair sits beside Send. There is no box that messages the teammate's agent directly. */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
- const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; isPrivate?: boolean; viewOnly?: boolean } | null>(null)
+ const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; expired?: boolean; isPrivate?: boolean; viewOnly?: boolean } | null>(null)
  const wasPairScopeRef = useRef<string>('')
  const wasViewOnlyScopeRef = useRef<string>('')
  const sawNonWritableAfterRevokeRef = useRef(false)
+ const expiredDispatchedRef = useRef('')
  const pairScope = tabId
- const canPairWriteNow = Boolean(identity?.canPairWrite)
- const pairViewOnlyNow = Boolean(identity?.pairViewOnly)
- const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked)
+ const unifiedShare = Boolean(identity?.unifiedShare)
+ const countdown = usePairCountdown(unifiedShare ? identity?.pairExpiresAt : undefined)
+ const sessionExpired = Boolean(countdown?.expired)
+ const canPairWriteNow = Boolean(identity?.canPairWrite) && !sessionExpired
+ const pairViewOnlyNow = Boolean(identity?.pairViewOnly) && !sessionExpired
+ const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) || sessionExpired
+
+ useEffect(() => {
+  if (!sessionExpired || !identity?.ask.target) return
+  const key = `${pairScope}:${identity.pairExpiresAt || ''}`
+  if (expiredDispatchedRef.current === key) return
+  expiredDispatchedRef.current = key
+  if (typeof window !== 'undefined') {
+   window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: identity.ask.target.localProject || identity.ask.target.project } }))
+  }
+ }, [sessionExpired, pairScope, identity?.pairExpiresAt, identity?.ask.target])
 
  useEffect(() => {
   if (pairViewOnlyNow) wasViewOnlyScopeRef.current = pairScope
@@ -685,18 +718,28 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    wasPairScopeRef.current = ''
    const owner = identity.person || 'The owner'
    const isPrivate = !identity.inTeam && !identity.readable
-   const message = isPrivate
-    ? `${owner} stopped pairing. This chat is private again.`
-    : identity.pairViewOnly
-     ? `${owner} changed your access to View only.`
-     : identity.projectBuilderRead && !identity.ask.address
-      ? `${owner} stopped pairing — you can still read this chat.`
-      : identity.readable
-       ? `${owner} stopped pairing — teammates can still ask and read this chat.`
-       : `${owner} stopped pairing.`
+   const message = sessionExpired
+    ? 'This shared session ended.'
+    : unifiedShare
+     ? isPrivate
+      ? `${owner} ended this shared session. This chat is private again.`
+      : identity.pairViewOnly
+       ? `${owner} changed your access to View only.`
+       : identity.projectBuilderRead && !identity.ask.address
+        ? `${owner} ended this shared session — you can still read this chat.`
+        : `${owner} ended this shared session.`
+     : isPrivate
+      ? `${owner} stopped pairing. This chat is private again.`
+      : identity.pairViewOnly
+       ? `${owner} changed your access to View only.`
+       : identity.projectBuilderRead && !identity.ask.address
+        ? `${owner} stopped pairing — you can still read this chat.`
+        : identity.readable
+         ? `${owner} stopped pairing — teammates can still ask and read this chat.`
+         : `${owner} stopped pairing.`
    setPairEnded(old => (old && old.scope === pairScope
-    ? { scope: pairScope, message: old.message, isPrivate: old.isPrivate ?? isPrivate, viewOnly: old.viewOnly ?? identity.pairViewOnly }
-    : { scope: pairScope, message, isPrivate, viewOnly: identity.pairViewOnly }))
+    ? { scope: pairScope, message: old.message, expired: old.expired ?? sessionExpired, isPrivate: old.isPrivate ?? isPrivate, viewOnly: old.viewOnly ?? identity.pairViewOnly }
+    : { scope: pairScope, message, expired: sessionExpired, isPrivate, viewOnly: identity.pairViewOnly }))
   } else if (pairEnded && pairEnded.scope === pairScope) {
    const isPrivate = identity ? (!identity.inTeam && !identity.readable) : pairEnded.isPrivate
    if (isPrivate && pairEnded.viewOnly) {
@@ -710,12 +753,21 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   } else if (pairEnded && pairEnded.scope !== pairScope) {
    setPairEnded(null)
   }
- }, [canPairWriteNow, pairViewOnlyNow, pairScope, identity?.person, identity?.readable, identity?.inTeam]) // eslint-disable-line react-hooks/exhaustive-deps
+ }, [canPairWriteNow, pairViewOnlyNow, pairScope, sessionExpired, unifiedShare, identity?.person, identity?.readable, identity?.inTeam]) // eslint-disable-line react-hooks/exhaustive-deps
 
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,sessionId}=identity
  const composerActions = undefined
  const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
+ const openSwitchToAsk = () => {
+  if (ask.target && identity.directAskAgent) {
+   openAskAgent(identity.project || '', ask.target, identity.directAskAgent)
+  }
+ }
+ const canSwitchToAsk = Boolean(unifiedShare && identity.canAskSeparately && ask.target && identity.directAskAgent)
+ const switchToAskButton = canSwitchToAsk ? (
+  <button type="button" data-testid="switch-to-ask-button" onClick={openSwitchToAsk} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Switch to Ask</button>
+ ) : null
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
   return <>
@@ -723,19 +775,29 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      sawNonWritableAfterRevokeRef.current = false
-     const downgradedToView = code === 'chat_not_writable' || code === 'view_only' || code === 'pair_view_only'
-     const revokedCode = code === 'not_shared' || code === 'chat_private' || code === 'chat_not_shared' || code === 'agent_not_found'
+     const expired = isPairExpiredCode(code)
+     const downgradedToView = isPairDowngradedToViewCode(code)
+     const revokedCode = isPairRevokedCode(code)
      const isPrivate = !downgradedToView && (revokedCode || (!identity.readable && !identity.inTeam))
      setPairEnded({
       scope: pairScope,
-      message: message || (isPrivate
-       ? `${person || 'The owner'} stopped pairing. This chat is private again.`
-       : downgradedToView
-        ? `${person || 'The owner'} changed your access to View only.`
-        : identity.projectBuilderRead && !identity.ask.address
-         ? `${person || 'The owner'} stopped pairing — you can still read this chat.`
-         : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`),
+      message: expired
+       ? 'This shared session ended.'
+       : message || (unifiedShare
+        ? isPrivate
+         ? `${person || 'The owner'} ended this shared session. This chat is private again.`
+         : downgradedToView
+          ? `${person || 'The owner'} changed your access to View only.`
+          : `${person || 'The owner'} ended this shared session.`
+        : isPrivate
+         ? `${person || 'The owner'} stopped pairing. This chat is private again.`
+         : downgradedToView
+          ? `${person || 'The owner'} changed your access to View only.`
+          : identity.projectBuilderRead && !identity.ask.address
+           ? `${person || 'The owner'} stopped pairing — you can still read this chat.`
+           : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`),
       revoked: true,
+      expired,
       isPrivate,
       viewOnly: downgradedToView,
      })
@@ -744,14 +806,30 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  }
  const activePairEnded = pairEnded && pairEnded.scope === pairScope ? pairEnded : null
  const endedViewOnly = wasViewOnlyScopeRef.current === pairScope
+ if (sessionExpired || activePairEnded?.expired) {
+  return <div role="status" data-testid="shared-session-ended" className="mx-3 my-3">
+   <ModeStrip mode="private" title={activePairEnded?.message || 'This shared session ended.'} actions={<span className="flex flex-wrap items-center gap-1.5">
+    {switchToAskButton}
+    {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
+   </span>}>
+    {canSwitchToAsk ? 'You can still ask this agent separately without reading its chat history.' : 'Your access to this live chat has ended.'}
+   </ModeStrip>
+  </div>
+ }
  if (activePairEnded?.isPrivate || (!identity.inTeam && !canPairWrite && !readable)) {
-  return <div role="status" className="mx-3 my-3"><ModeStrip mode="private" title={activePairEnded?.message || (endedViewOnly ? `Access ended. Ask ${person || 'the owner'} to pair with you again.` : `${person || 'The owner'} keeps this chat private.`)} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>You see its card only.</ModeStrip></div>
+  const defaultPrivateTitle = endedViewOnly
+   ? (unifiedShare ? `Access ended. Ask ${person || 'the owner'} to share this chat again.` : `Access ended. Ask ${person || 'the owner'} to pair with you again.`)
+   : `${person || 'The owner'} keeps this chat private.`
+  return <div role="status" className="mx-3 my-3"><ModeStrip mode="private" title={activePairEnded?.message || defaultPrivateTitle} actions={<span className="flex flex-wrap items-center gap-1.5">
+   {switchToAskButton}
+   {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
+  </span>}>{canSwitchToAsk ? 'You can still ask this agent separately.' : 'You see its card only.'}</ModeStrip></div>
  }
  const canQuick = Boolean(readable && ask.address && own.length)
- if (canPairWrite && !pairRevokedNow && online === false && !canQuick) {
-  return <div role="status" className="mx-3 my-3 flex items-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-foreground">
+ if (canPairWrite && !pairRevokedNow && online === false && (unifiedShare || !canQuick)) {
+  return <div role="status" data-testid="full-chat-offline-notice" className="mx-3 my-3 flex items-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-foreground">
    <WifiOff aria-hidden="true" className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-   <span className="min-w-0 flex-1 font-medium">{person ? `${person}'s` : 'The owner’s'} Mac is offline. Messaging here resumes automatically when it’s back online.</span>
+   <span className="min-w-0 flex-1 font-medium">{unifiedShare ? `${person ? `${person}'s` : 'The owner’s'} Mac is offline — can't reply right now.` : `${person ? `${person}'s` : 'The owner’s'} Mac is offline. Messaging here resumes automatically when it’s back online.`}</span>
    {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
   </div>
  }
@@ -761,7 +839,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} beforeSend={composerActions} share="private" scope={`${tabId}:${ask.address||''}`} questions={identity.questions} questionsOnly={identity.questionsOnly}/>
  }
  // View-only flow (#8491 co-owner read & #8510 invited View only): no direct composer.
- // Only explicitly invited View-only teammates with server can_message=true get "Ask through my agent"; co-owners without an invitation stay read-only.
+ // Only explicitly invited View-only teammates with server can_message=true get Ask; co-owners without an invitation stay read-only.
  const viewOnlyFlow = Boolean(
   identity.pairViewOnly ||
   (identity.projectBuilderRead && !canPairWrite && !ask.address) ||
@@ -779,25 +857,36 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
     if (project) openAppProduct({ surface: 'work', id: project })
    }
   }
+  const openSeparateAsk = (question = '') => {
+   if (unifiedShare && ask.target && identity.directAskAgent) {
+    openAskAgent(identity.project || '', ask.target, question ? { ...identity.directAskAgent, initialQuestion: question } : identity.directAskAgent)
+    return
+   }
+   askThroughOwnAgent(question)
+  }
   return <>
    {activePairEnded && <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
     <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
     <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
     <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
    </div>}
-   {canAskViaOwnAgent && !!identity.questions?.length && <div role="group" aria-label="Questions you can ask" className="mx-3 mt-2 flex flex-wrap items-center gap-1">
+   {canAskViaOwnAgent && !unifiedShare && !!identity.questions?.length && <div role="group" aria-label="Questions you can ask" className="mx-3 mt-2 flex flex-wrap items-center gap-1">
     {identity.questionsOnly && <span className="text-[11px] text-muted-foreground">{name} answers only these:</span>}
     {identity.questions.map(question => <button key={question} type="button" onClick={() => askThroughOwnAgent(question)}
      className="max-w-full truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-muted">{question}</button>)}
    </div>}
    <div role="status" className="mx-3 my-3">
     <ModeStrip mode="view" title={`View only · ${person || 'Teammate'}’s chat`} actions={<span className="flex flex-wrap items-center gap-1.5">
-     {sessionId && <ClaudeAIMirrorControl sessionId={sessionId} projectId={identity.project} connection={ask.target?.connection} compact />}
+     {!unifiedShare && sessionId && <ClaudeAIMirrorControl sessionId={sessionId} projectId={identity.project} connection={ask.target?.connection} compact />}
      {canAskViaOwnAgent
-      ? <button type="button" onClick={() => askThroughOwnAgent()} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Ask through my agent</button>
+      ? unifiedShare
+       ? <button type="button" data-testid="ask-separately-button" onClick={() => openSeparateAsk()} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Ask separately</button>
+       : <button type="button" onClick={() => askThroughOwnAgent()} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Ask through my agent</button>
       : identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
     </span>}>
-     {canAskViaOwnAgent ? 'No typing in this chat. Ask through your own agent.' : `You can read this chat. Typing needs Pairing from ${person || 'its owner'}.`}
+     {canAskViaOwnAgent
+      ? (unifiedShare ? `Keeps your Q&A outside ${person || 'the owner'}'s chat.` : 'No typing in this chat. Ask through your own agent.')
+      : (unifiedShare ? `You can read this chat. Replying needs Read & reply access from ${person || 'its owner'}.` : `You can read this chat. Typing needs Pairing from ${person || 'its owner'}.`)}
     </ModeStrip>
    </div>
   </>
@@ -809,6 +898,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   {activePairEnded && <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
    <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
    <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
+   {switchToAskButton}
    <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
   </div>}
   <TeammateChatAskAbout target={ask.target} address={ask.address} name={name} person={person} online={online} enabled={ask.enabled} canAsk={canQuick && !identity.hidden} own={own} project={identity.project} scope={`${tabId}:${ask.address||''}`} note={offlinePairNote || note} pairAction={composerActions} todoBar={todoBar}/>

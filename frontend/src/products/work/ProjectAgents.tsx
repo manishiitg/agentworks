@@ -1,7 +1,8 @@
 import { ModeStrip } from './TeammateChatMode'
 import { teamRoster } from './teamRoster'
-import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
+import { openAskAgent, openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SharedChatComposer, type AskAgentRuntime } from './TeamAgentAsk'
+import { canAskSeparatelyFromAgent, directAskAgentFromTeamRow, isPairExpiredCode, isPairRevokedCode, isUnifiedShareEnabled, usePairCountdown } from './unifiedShareReceiver'
 import { followTranscriptLatest } from '../../components/useTranscriptScroll'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import ChatArea from '../../components/ChatArea'
@@ -21,7 +22,7 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 type Activity = {type: string; timestamp?: string; data: Record<string, unknown>}
 type Line = { activity?: Activity[]; role: string; text: string; sender?: string; mine?: boolean; at?: string; client_id?: string; delivery?: string }
 type PendingLine = Line & { client_id: string; after: number }
-type Transcript = AskAgentRuntime & { can_pair_write?: boolean; lines?: Line[]; purpose?: string; queue?: PairQueuedMessage[]; working: boolean; partial?: string; revision: string; cursor: number }
+type Transcript = AskAgentRuntime & { can_pair_write?: boolean; pair_expires_at?: string; lines?: Line[]; purpose?: string; queue?: PairQueuedMessage[]; working: boolean; partial?: string; revision: string; cursor: number }
 
 // Feed only the project's display projection into the normal chat renderer.
 // Do not borrow the personal tab's session, controls, tools or event store.
@@ -151,20 +152,43 @@ export function ProjectAgents({ project, connection, label, pairedKeys, reportRo
 export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status:ProjectChatStatus)=>void; target: TeamTarget; selection: Selection}) {
   const {project,connection} = target
   const scrollKey = JSON.stringify(['project-chat', captureChatIdentity(), connection, project, selection.tab])
+  const team = useTeamTab(target.localProject || project)
+  const unifiedShare = isUnifiedShareEnabled(team.view)
+  const matchedKey = workConversationKey(project, selection.tab)
+  const matchedAgent = team.view?.agents?.find(row => row.watch_key === matchedKey || row.key === matchedKey || row.tab === selection.tab)
+  const matchedReach = team.view?.reachable?.find(row => row.project_tab === selection.tab || (matchedAgent?.id && row.agent_id === matchedAgent.id))
+  const ownerLabel = matchedAgent?.owner_name || matchedReach?.person || team.view?.team?.name || 'the project'
+  const canSwitchToAsk = Boolean(unifiedShare && canAskSeparatelyFromAgent(matchedAgent, matchedReach))
+  const directAskAgent = canSwitchToAsk ? directAskAgentFromTeamRow(target.localProject || project, team.view?.team?.name, connection, matchedAgent, matchedReach, ownerLabel) : null
   const [canPairWrite,setCanPairWrite] = useState(false)
+  const [pairExpiresAt,setPairExpiresAt] = useState<string | undefined>(undefined)
+  const [sessionEnded,setSessionEnded] = useState('')
   const [lines,setLines] = useState<Line[]>()
   const [outgoing,setOutgoing] = useState<PendingLine[]>([])
   const [runtime,setRuntime] = useState<AskAgentRuntime>()
   const [purpose,setPurpose] = useState<string>()
   const [queue,setQueue] = useState<PairQueuedMessage[]>([])
   const events = useMemo(() => lines && sharedEvents([...lines, ...outgoing.filter(row=>row.delivery!=='Queued')]), [lines, outgoing])
-  const clearChat = () => { setCanPairWrite(false); setLines(undefined); setOutgoing([]); setRuntime(undefined); setQueue([]); setPurpose(undefined) }
+  const clearChat = () => { setCanPairWrite(false); setPairExpiresAt(undefined); setLines(undefined); setOutgoing([]); setRuntime(undefined); setQueue([]); setPurpose(undefined) }
   const [working,setWorking] = useState(false)
   const [partial,setPartial] = useState('')
   const [error,setError] = useState('')
   const [retry,setRetry] = useState(0)
-  const online = !!lines && !error
-  useEffect(() => { onStatus?.({working,online,purpose,canPairWrite}) }, [onStatus,working,online,purpose,canPairWrite])
+  const countdown = usePairCountdown(unifiedShare ? pairExpiresAt : undefined)
+  const expired = Boolean(countdown?.expired) || Boolean(sessionEnded)
+  const expiredDispatched = useRef('')
+  useEffect(() => {
+    if (!countdown?.expired) return
+    const key = `${project}:${selection.tab}:${pairExpiresAt || ''}`
+    if (expiredDispatched.current === key) return
+    expiredDispatched.current = key
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || project } }))
+    }
+  }, [countdown?.expired, pairExpiresAt, project, selection.tab, target.localProject])
+  const effectiveCanPairWrite = canPairWrite && !expired
+  const online = !!lines && !error && !expired
+  useEffect(() => { onStatus?.({working,online,purpose,canPairWrite:effectiveCanPairWrite,pairExpiresAt,unifiedShare,ownerName:ownerLabel}) }, [onStatus,working,online,purpose,effectiveCanPairWrite,pairExpiresAt,unifiedShare,ownerLabel])
   const tab = encodeURIComponent(selection.tab)
   const path = '/project-agents?tab=' + tab
   useEffect(() => {
@@ -172,6 +196,7 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
     let controller: AbortController | undefined
     let timer: number | undefined
     let since = ''
+    setSessionEnded('')
     const load = async () => {
       controller = new AbortController()
       const {signal} = controller
@@ -181,6 +206,8 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
         if (!live) return
         // Permission may change even when the transcript revision has not.
         setCanPairWrite(data.can_pair_write === true)
+        setPairExpiresAt(data.pair_expires_at || undefined)
+        setSessionEnded('')
         const queued = data.queue ?? []
         setQueue(queued)
         if (data.lines) {
@@ -213,7 +240,14 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
         setPartial('')
         if (!transient) {
           clearChat()
-          setError(errorText(e))
+          if (isPairExpiredCode(code) || (unifiedShare && isPairRevokedCode(code))) {
+            setSessionEnded(isPairExpiredCode(code) ? 'This shared session ended.' : errorText(e))
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || project } }))
+            }
+          } else {
+            setError(errorText(e))
+          }
           return
         }
         setError(code === 'history_pending' ? 'Waiting for the conversation…' : 'Reconnecting…')
@@ -253,8 +287,15 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
       console.info('[PROJECT_AGENT] event=acknowledged', {project, tab, submission, mode, delivery})
     } catch (cause) {
       setOutgoing(old => old.filter(row => row.client_id !== submission))
-      console.warn('[PROJECT_AGENT] event=send_failed', {project, tab, submission, reason:teamFailure(cause).code || 'send_failed'})
-      if ([401,403,404].includes(teamFailure(cause).status || 0)) {
+      const failure = teamFailure(cause)
+      console.warn('[PROJECT_AGENT] event=send_failed', {project, tab, submission, reason:failure.code || 'send_failed'})
+      if (isPairExpiredCode(failure.code) || (unifiedShare && isPairRevokedCode(failure.code))) {
+        clearChat(); setPartial(''); setWorking(false)
+        setSessionEnded(isPairExpiredCode(failure.code) ? 'This shared session ended.' : errorText(cause))
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || project } }))
+        }
+      } else if ([401,403,404].includes(failure.status || 0)) {
         clearChat(); setPartial(''); setWorking(false); setError(errorText(cause))
         setRetry(n => n + 1)
       }
@@ -264,21 +305,57 @@ export function ProjectAgentChat({target,selection,onStatus}: {onStatus?:(status
     setRetry(n => n + 1)
   }
   const title = selection.title
+  const openAskSeparately = () => {
+    if (directAskAgent) {
+      openAskAgent(target.localProject || project, target, directAskAgent)
+    }
+  }
   return <div className="relative flex min-h-0 flex-1 flex-col">
+    {unifiedShare && (events || expired) && (
+      <div role="status" data-testid="full-chat-banner" data-mode={expired ? 'expired' : effectiveCanPairWrite ? 'read_reply' : 'view_only'}
+        className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-xs ${expired ? 'border-amber-500/35 bg-amber-500/10' : effectiveCanPairWrite ? 'border-emerald-500/25 bg-emerald-500/10' : 'border-border bg-muted/40'}`}>
+        <span className="min-w-0 truncate">
+          {expired
+            ? 'This shared session ended'
+            : <>In <strong className="font-semibold">{ownerLabel}&apos;s</strong> live chat · <strong className="font-semibold">{effectiveCanPairWrite ? 'Read & reply' : 'View only'}</strong>{countdown?.label && <> · <span data-testid="full-chat-countdown" className="font-medium">⏱ {countdown.label}</span></>}</>}
+        </span>
+      </div>
+    )}
     <div data-teammate-transcript className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ProjectMediaConnection.Provider value={connection ?? null}>
         <ChatArea compact tabId={null} sharedTranscript={{
           events, scrollKey, runtimeActivity:chatRuntimeActivity({isStreaming:working}),
-          loading:!events && !error, streamingText:partial,
+          loading:!events && !error && !expired, streamingText:partial,
         }} />
       </ProjectMediaConnection.Provider>
     </div>
     {error && <div role="alert" className="text-destructive">{error} <button className="underline" onClick={() => {setError('');setRetry(n=>n+1)}}>Refresh</button></div>}
-    {events && !canPairWrite && <ModeStrip mode="view" title="View only">The owner can let you type under Pairing.</ModeStrip>}
-    {events && canPairWrite && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
+    {expired && (
+      <div role="status" data-testid="shared-session-ended" className="mx-3 my-3">
+        <ModeStrip mode="private" title={sessionEnded || 'This shared session ended.'} actions={directAskAgent && (
+          <button type="button" data-testid="switch-to-ask-button" onClick={openAskSeparately} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Switch to Ask</button>
+        )}>
+          {directAskAgent ? 'You can still ask this agent separately without reading its chat history.' : 'Your access to this live chat has ended.'}
+        </ModeStrip>
+      </div>
+    )}
+    {!expired && events && !effectiveCanPairWrite && (
+      unifiedShare
+        ? <div role="status" className="mx-3 my-3"><ModeStrip mode="view" title="View only" actions={directAskAgent && (
+            <button type="button" data-testid="ask-separately-button" onClick={openAskSeparately} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Ask separately</button>
+          )}>{directAskAgent ? `Keeps your Q&A outside ${ownerLabel}'s chat.` : 'The owner can grant Read & reply access under Share.'}</ModeStrip></div>
+        : <ModeStrip mode="view" title="View only">The owner can let you type under Pairing.</ModeStrip>
+    )}
+    {!expired && events && effectiveCanPairWrite && <SharedChatComposer tabId={selection.tab} target={target} agentId={selection.tab} name={title}
       person="Project owners" place="online" runtime={runtime} working={working} joined sendProject={sendProject} projectEvents={events}
       projectQueue={[...queue,...outgoing.filter(row=>row.delivery==='Queued').map(row=>({
         id:row.client_id,message:row.text,sender_label:'You',can_cancel:false,started:false,
-      }))]} onPairEnded={setError} />}
+      }))]} onPairEnded={(message, code) => {
+        if (isPairExpiredCode(code) || (unifiedShare && isPairRevokedCode(code))) {
+          setSessionEnded(isPairExpiredCode(code) ? 'This shared session ended.' : message)
+        } else {
+          setError(message)
+        }
+      }} />}
   </div>
 }

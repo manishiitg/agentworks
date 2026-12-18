@@ -9,8 +9,9 @@ const render=async()=>act(async()=>root.render(<TeamAgentAsk tabId="watch"/>))
 const textbox=()=>host.querySelector('textarea')!
 const type=async(value:string)=>act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(textbox(),value);textbox().dispatchEvent(new Event('input',{bubbles:true}))})
 import { openTeammateAgent } from './openTeammateAgent'
-import { TeammateChatIdentity } from './TeammateChatIdentity'
+import { TeammateChatIdentity, TeammateFullChatBanner } from './TeammateChatIdentity'
 import { SharedChatComposer, TeamAgentAsk, TeammateAsk } from './TeamAgentAsk'
+import { closeTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
 import { useChatShareLines } from './ChatEmptyState'
 import { useCrewWorksElsewhere } from './CrewWorksElsewhere'
 const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,events:{} as Record<string,any[]>,runtimes:{} as Record<string,any>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),pairSend:vi.fn().mockResolvedValue({}),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
@@ -24,7 +25,7 @@ vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>f.identity,isCh
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>true,useConnectedWorkStore:{getState:()=>({refresh:f.refresh})}}))
 vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairAction:vi.fn().mockResolvedValue({ok:true}),crewPairManage:vi.fn().mockResolvedValue({ok:true}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:(...args:unknown[])=>f.pairSend(...args),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>({code:(e as {code?:string})?.code||'',message:e instanceof Error?e.message:'failed'})}))
-afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.events={};f.runtimes={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
+afterEach(async()=>{await act(async()=>root.render(null));closeTerminalConversation();vi.clearAllMocks();f.tabs={};f.events={};f.runtimes={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
 it('opens the exact observed teammate tab rather than Main or a different Crew with the same key',()=>{
  f.tabs={wrong:{tabId:'wrong',metadata:{agentProfileProjectId:'other',agentProfileConversationKey:'native',agentProfileTabCanWrite:false}},main:{tabId:'main',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'native',agentProfileTabCanWrite:true}},peer:{tabId:'peer-tab',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'crew:team:native',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague'}}}
  openTeammateAgent('crew','native','colleague');expect(f.open).toHaveBeenCalledWith('peer-tab')
@@ -489,4 +490,127 @@ it('grants Ask to a co-owner only while invited View only and drops Ask when the
  expect(host.textContent).not.toContain('Ask through my agent')
  expect(host.textContent).toContain('Back to my chat')
  expect(host.querySelector('textarea')).toBeNull()
+})
+
+// #8903 §4: under view.unified_share, full-chat receiver shows honest Read & reply / View only banners
+// without "Pairing" jargon, locks immediately on timer expiry or pair_expired, and offers Switch to Ask / Ask separately
+// only when Ask is independently enabled.
+it('renders Unified Share full-chat banners, countdown, expiry lock with Switch to Ask, View only Ask separately, and Mac offline (#8903)', async () => {
+ f.tabs.watch = {
+  name: 'Release Agent',
+  sessionId: 'sess-unified',
+  metadata: {
+   agentProfileId: 'work',
+   agentProfileProjectId: 'crew',
+   agentProfileTabCanWrite: false,
+   agentProfileTabOwnerID: 'sam',
+   agentProfileTabOwnerName: 'Sam',
+   agentProfileConversationKey: 'crew:chat:release',
+  },
+ }
+ const futureExpiry = new Date(Date.now() + 28 * 60_000).toISOString()
+ function Probe() {
+  return <><TeammateChatIdentity tabId="watch" /><TeammateFullChatBanner tabId="watch" /><TeamAgentAsk tabId="watch" /></>
+ }
+
+ // 1. Full chat · Read & reply with active timer: shows "Read & reply", countdown, live composer, no "Pairing".
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   unified_share: true,
+   team: { on: true, name: 'Ops' },
+   agents: [{
+    id: 'peer', name: 'Release Agent', owner_name: 'Sam', place: 'server', online: true,
+    in_team: true, shared: true, chat_invited: true, can_pair_write: true, can_message: true,
+    address: 'agent:sam/release', pair_expires_at: futureExpiry,
+   }],
+   reachable: [{ agent_id: 'peer', online: true, address: 'agent:sam/release', chat_readable: true }],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ const banner = host.querySelector('[data-testid="full-chat-banner"]')!
+ expect(banner.textContent).toContain("In Sam's live chat")
+ expect(banner.textContent).toContain('Read & reply')
+ expect(banner.querySelector('[data-testid="full-chat-countdown"]')?.textContent).toMatch(/⏱ \d+m left/)
+ expect(host.querySelector('[data-agent-header] [data-mode="pairing"]')?.textContent).toContain('Read & reply')
+ expect(host.textContent).not.toContain('Pairing')
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeTruthy()
+
+ // 2. Temporary timer expires (pair_expired refusal on send): locks composer immediately and offers Switch to Ask.
+ const expiredErr = Object.assign(new Error('This shared session ended.'), { code: 'pair_expired' })
+ f.pairSend.mockRejectedValueOnce(expiredErr)
+ await type('Late message')
+ await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeNull()
+ expect(host.querySelector('[data-testid="shared-session-ended"]')?.textContent).toContain('This shared session ended.')
+ const switchBtn = host.querySelector<HTMLButtonElement>('[data-testid="switch-to-ask-button"]')!
+ expect(switchBtn).toBeTruthy()
+ await act(async () => { switchBtn.click() })
+ expect(useTerminalConversationSelection.getState().selection?.kind).toBe('ask')
+ expect(useTerminalConversationSelection.getState().selection?.askAgent?.address).toBe('agent:sam/release')
+ closeTerminalConversation()
+
+ // 3. Client-side timer expiry while open locks immediately and omits Switch to Ask when Ask is disabled.
+ const pastExpiry = new Date(Date.now() - 5_000).toISOString()
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   unified_share: true,
+   team: { on: true, name: 'Ops' },
+   agents: [{
+    id: 'peer', name: 'Release Agent', owner_name: 'Sam', place: 'server', online: true,
+    in_team: true, shared: false, chat_invited: true, can_pair_write: true, can_message: false,
+    pair_expires_at: pastExpiry,
+   }],
+   reachable: [],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeNull()
+ expect(host.querySelector('[data-testid="full-chat-banner"]')?.getAttribute('data-mode')).toBe('expired')
+ expect(host.querySelector('[data-testid="shared-session-ended"]')?.textContent).toContain('This shared session ended.')
+ expect(host.querySelector('[data-testid="switch-to-ask-button"]')).toBeNull()
+
+ // 4. Full chat · View only under unified_share: no composer, "View only" banner, quiet "Ask separately" opens Direct Ask.
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   unified_share: true,
+   team: { on: true, name: 'Ops' },
+   agents: [{
+    id: 'peer', name: 'Release Agent', owner_name: 'Sam', place: 'server', online: true,
+    in_team: false, shared: true, chat_invited: true, can_pair_write: false, can_message: true,
+    address: 'agent:sam/release',
+   }],
+   reachable: [],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('textarea')).toBeNull()
+ expect(host.querySelector('[data-testid="full-chat-banner"]')?.textContent).toContain("In Sam's live chat")
+ expect(host.querySelector('[data-testid="full-chat-banner"]')?.textContent).toContain('View only')
+ const askSep = host.querySelector<HTMLButtonElement>('[data-testid="ask-separately-button"]')!
+ expect(askSep).toBeTruthy()
+ await act(async () => { askSep.click() })
+ expect(useTerminalConversationSelection.getState().selection?.kind).toBe('ask')
+ closeTerminalConversation()
+
+ // 5. Mac offline while Read & reply: shows honest Mac-offline note without "Pairing".
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   unified_share: true,
+   team: { on: true, name: 'Ops' },
+   agents: [{
+    id: 'peer', name: 'Release Agent', owner_name: 'Sam', place: 'mac', online: false,
+    in_team: true, shared: false, chat_invited: true, can_pair_write: true, can_message: true,
+    address: 'agent:sam/release',
+   }],
+   reachable: [{ agent_id: 'peer', online: false, address: 'agent:sam/release', chat_readable: true }],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="full-chat-banner"]')?.textContent).toContain("Sam's Mac is offline — can't reply right now")
+ expect(host.querySelector('[data-testid="full-chat-offline-notice"]')?.textContent).toContain("Sam's Mac is offline — can't reply right now.")
+ expect(host.textContent).not.toContain('Pairing')
 })

@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { teamAgentPerson } from '../../components/chat/chatTabName'
 import { TeammateAsk } from './TeamAgentAsk'
+import { DirectAskHeader } from './DirectAskChat'
 import { rankOwnAskAgents, SharedChatHeader } from './TeammateChatIdentity'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { openTeammateAgent } from './openTeammateAgent'
@@ -163,10 +164,11 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
 /** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
  * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
  * (#6242); a teammate's agent keeps the back arrow its app chats have. Fork uses the same server eligibility as the app header. */
-export type ProjectChatStatus = { canPairWrite: boolean; working: boolean; online: boolean; purpose?: string }
+export type ProjectChatStatus = { canPairWrite: boolean; working: boolean; online: boolean; purpose?: string; pairExpiresAt?: string; unifiedShare?: boolean; ownerName?: string }
 export function TerminalConversationHeader({ selection, close, projectName, status }: { selection: TerminalConversationSelection; close: () => void; projectName?: string; status?: ProjectChatStatus }) {
-  if (selection.kind === 'project') return <SharedChatHeader onBack={close} mode={status?.canPairWrite ? 'pairing' : 'view'} identity={{
-    name: selection.agent.name, person: projectName || 'Project', place: 'Shared with the project',
+  if (selection.kind === 'ask') return <DirectAskHeader selection={selection} close={close} />
+  if (selection.kind === 'project') return <SharedChatHeader onBack={close} unifiedShare={status?.unifiedShare} mode={status?.canPairWrite ? 'pairing' : 'view'} identity={{
+    name: selection.agent.name, person: status?.ownerName || projectName || 'Project', place: 'Shared with the project',
     working: status?.working, online: status?.online, purpose: status?.purpose || 'Shared with project',
   }}/>
   return <NativeConversationHeader selection={selection} close={close} projectName={projectName} />
