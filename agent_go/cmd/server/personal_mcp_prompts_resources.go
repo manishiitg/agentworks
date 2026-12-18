@@ -90,7 +90,7 @@ func (api *StreamingAPI) registerPersonalMCPPromptsAndResources(mcpServer *serve
 
 	// --- Template Resource: agentworks://team/{team}/knowledge ---
 	knowledgeTmpl := mcp.NewResourceTemplate(
-		"agentworks://team/{team}/knowledge",
+		"agentworks://team/{+team}/knowledge",
 		"Team Knowledge Index",
 		mcp.WithTemplateMIMEType("application/json"),
 		mcp.WithTemplateDescription("Live-admitted Team knowledge context and recent findings for one Team/project."),
@@ -149,7 +149,7 @@ func (api *StreamingAPI) registerPersonalMCPPromptsAndResources(mcpServer *serve
 
 	// --- Template Resource: agentworks://chat/{chat_id} ---
 	chatTmpl := mcp.NewResourceTemplate(
-		"agentworks://chat/{chat_id}",
+		"agentworks://chat/{+chat_id}",
 		"Bounded Team Chat Transcript",
 		mcp.WithTemplateMIMEType("application/json"),
 		mcp.WithTemplateDescription("At most 30 secret-scrubbed turns from ONE currently readable non-private Team chat (live admission rechecked on every read)."),
@@ -174,7 +174,7 @@ func (api *StreamingAPI) registerPersonalMCPPromptsAndResources(mcpServer *serve
 
 	// --- Template Resource: agentworks://artifact/{id} ---
 	artifactTmpl := mcp.NewResourceTemplate(
-		"agentworks://artifact/{id}",
+		"agentworks://artifact/{+id}",
 		"Shared Artifact Text",
 		mcp.WithTemplateMIMEType("application/json"),
 		mcp.WithTemplateDescription("Structured scrubbed text of ONE shared Artifact (<project_id>:<dashboard_id>) within your live access."),
