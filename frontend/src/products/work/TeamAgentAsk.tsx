@@ -744,6 +744,9 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    const isPrivate = identity ? (!identity.inTeam && !identity.readable) : pairEnded.isPrivate
    if (isPrivate && pairEnded.viewOnly) {
     setPairEnded(null)
+   } else if (pairEnded.expired && !sessionExpired && pairViewOnlyNow) {
+    // Owner granted a fresh, unexpired View-only share after an earlier timed session expired.
+    setPairEnded(null)
    } else if (pairEnded.revoked) {
     const viewOnly = identity?.pairViewOnly ? true : isPrivate ? false : pairEnded.viewOnly
     if (isPrivate !== pairEnded.isPrivate || viewOnly !== pairEnded.viewOnly) {
