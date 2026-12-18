@@ -58,10 +58,14 @@ type companyBrainRepoUIItem struct {
 	Description      string                 `json:"description,omitempty"`
 	LocalPath        string                 `json:"local_path"`
 	ReadmeSummary    string                 `json:"readme_summary,omitempty"`
-	HeadSHA          string                 `json:"head_sha,omitempty"`
-	LastSyncedAt     string                 `json:"last_synced_at,omitempty"`
-	Synced           bool                   `json:"synced"`
-	GitHubURL        string                 `json:"github_url"`
+	HeadSHA             string                 `json:"head_sha,omitempty"`
+	LastSyncedAt        string                 `json:"last_synced_at,omitempty"`
+	Synced              bool                   `json:"synced"`
+	FTSDocCount         int                    `json:"fts_doc_count,omitempty"`
+	EmbeddingChunkCount int                    `json:"embedding_chunk_count,omitempty"`
+	EmbeddingModel      string                 `json:"embedding_model,omitempty"`
+	EmbeddingConfigured bool                   `json:"embedding_configured"`
+	GitHubURL           string                 `json:"github_url"`
 	Source           string                 `json:"source"`
 	Sources          []string               `json:"sources"`
 	Audience         string                 `json:"audience"`
@@ -378,6 +382,10 @@ func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *br
 			ui.HeadSHA = st.HeadSHA
 			ui.LastSyncedAt = st.LastSyncedAt
 			ui.Synced = st.Synced
+			ui.FTSDocCount = st.FTSDocCount
+			ui.EmbeddingChunkCount = st.EmbeddingChunkCount
+			ui.EmbeddingModel = st.EmbeddingModel
+			ui.EmbeddingConfigured = st.EmbeddingConfigured
 		}
 	}
 	if localBypass {

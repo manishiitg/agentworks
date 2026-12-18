@@ -255,10 +255,14 @@ func teamBrainUIItems(ctx context.Context, person, teamBrainRepo string) []brain
 			Description:      eff.Description,
 			LocalPath:        st.LocalPath,
 			ReadmeSummary:    st.ReadmeSummary,
-			HeadSHA:          st.HeadSHA,
-			LastSyncedAt:     st.LastSyncedAt,
-			Synced:           st.Synced,
-			GitHubURL:        "https://github.com/" + st.Repo,
+			HeadSHA:             st.HeadSHA,
+			LastSyncedAt:        st.LastSyncedAt,
+			Synced:              st.Synced,
+			FTSDocCount:         st.FTSDocCount,
+			EmbeddingChunkCount: st.EmbeddingChunkCount,
+			EmbeddingModel:      st.EmbeddingModel,
+			EmbeddingConfigured: st.EmbeddingConfigured,
+			GitHubURL:           "https://github.com/" + st.Repo,
 			Source:           eff.Source,
 			Sources:          eff.Sources,
 			Audience:         eff.Audience,
@@ -599,10 +603,14 @@ type brainRepoUIItem struct {
 	Description      string                 `json:"description,omitempty"`
 	LocalPath        string                 `json:"local_path"`
 	ReadmeSummary    string                 `json:"readme_summary,omitempty"`
-	HeadSHA          string                 `json:"head_sha,omitempty"`
-	LastSyncedAt     string                 `json:"last_synced_at,omitempty"`
-	Synced           bool                   `json:"synced"`
-	GitHubURL        string                 `json:"github_url"`
+	HeadSHA             string                 `json:"head_sha,omitempty"`
+	LastSyncedAt        string                 `json:"last_synced_at,omitempty"`
+	Synced              bool                   `json:"synced"`
+	FTSDocCount         int                    `json:"fts_doc_count,omitempty"`
+	EmbeddingChunkCount int                    `json:"embedding_chunk_count,omitempty"`
+	EmbeddingModel      string                 `json:"embedding_model,omitempty"`
+	EmbeddingConfigured bool                   `json:"embedding_configured"`
+	GitHubURL           string                 `json:"github_url"`
 	Source           string                 `json:"source,omitempty"`
 	Sources          []string               `json:"sources,omitempty"`
 	Audience         string                 `json:"audience,omitempty"`
@@ -657,10 +665,14 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				Description:      eff.Description,
 				LocalPath:        st.LocalPath,
 				ReadmeSummary:    st.ReadmeSummary,
-				HeadSHA:          st.HeadSHA,
-				LastSyncedAt:     st.LastSyncedAt,
-				Synced:           st.Synced,
-				GitHubURL:        "https://github.com/" + st.Repo,
+				HeadSHA:             st.HeadSHA,
+				LastSyncedAt:        st.LastSyncedAt,
+				Synced:              st.Synced,
+				FTSDocCount:         st.FTSDocCount,
+				EmbeddingChunkCount: st.EmbeddingChunkCount,
+				EmbeddingModel:      st.EmbeddingModel,
+				EmbeddingConfigured: st.EmbeddingConfigured,
+				GitHubURL:           "https://github.com/" + st.Repo,
 				Source:           eff.Source,
 				Sources:          eff.Sources,
 				Audience:         eff.Audience,

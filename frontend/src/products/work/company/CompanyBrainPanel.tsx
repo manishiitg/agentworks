@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Copy, ExternalLink, GitBranch, Lock, MessageSquare, RefreshCw, Search, Users, X } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
+import { BrainRepoMeta, formatBrainSyncLabel } from '../../../components/workflow/BrainRepoMeta'
 import { knowledgebaseApi, knowledgebaseError, type CompanyBrainReposResponse } from '../../../services/knowledgebaseApi'
 import { useCompanyPageStore } from './companyPageStore'
 
@@ -267,11 +268,14 @@ export function CompanyBrainPanel() {
                         <Users aria-hidden="true" className="h-3 w-3" />
                         {audienceText}
                       </span>
-                      {item.synced && (
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                          Synced
-                        </span>
-                      )}
+                      <span
+                        title={item.last_synced_at || undefined}
+                        className={item.synced
+                          ? 'rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
+                          : 'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground'}
+                      >
+                        {formatBrainSyncLabel(item)}
+                      </span>
                       {item.access && !item.access.pull && (
                         <span
                           title={item.access.reason || 'Your GitHub account cannot read this repository.'}
@@ -285,6 +289,7 @@ export function CompanyBrainPanel() {
                     {summary && (
                       <p className="text-xs text-muted-foreground line-clamp-2">{summary}</p>
                     )}
+                    <BrainRepoMeta item={item} />
                   </div>
                   <a
                     href={item.github_url}

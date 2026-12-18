@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Building2, ExternalLink, GitBranch, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
 import { Button } from '../ui/Button'
+import { BrainRepoMeta, formatBrainSyncLabel } from './BrainRepoMeta'
 import { knowledgebaseApi, knowledgebaseError, type BrainRepoItem } from '../../services/knowledgebaseApi'
 
 type Props = {
@@ -129,13 +130,12 @@ export function ProjectBrainReposSection({ workspacePath, disabled = false }: Pr
               <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] text-destructive">
                 Needs GitHub access
               </span>
-            ) : item.synced ? (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                Synced
-              </span>
             ) : (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                Pending sync
+              <span
+                title={item.last_synced_at || undefined}
+                className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              >
+                {formatBrainSyncLabel(item)}
               </span>
             )}
           </div>
@@ -171,6 +171,7 @@ export function ProjectBrainReposSection({ workspacePath, disabled = false }: Pr
         {summary && (
           <p className="text-muted-foreground">{summary}</p>
         )}
+        <BrainRepoMeta item={item} />
       </li>
     )
   }

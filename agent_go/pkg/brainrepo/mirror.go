@@ -22,12 +22,16 @@ const (
 
 // RepoStatus describes the local mirror state for one GitHub Knowledge Base repo.
 type RepoStatus struct {
-	Repo          string `json:"repo"`
-	LocalPath     string `json:"local_path"`
-	ReadmeSummary string `json:"readme_summary,omitempty"`
-	HeadSHA       string `json:"head_sha,omitempty"`
-	LastSyncedAt  string `json:"last_synced_at,omitempty"`
-	Synced        bool   `json:"synced"`
+	Repo                string `json:"repo"`
+	LocalPath           string `json:"local_path"`
+	ReadmeSummary       string `json:"readme_summary,omitempty"`
+	HeadSHA             string `json:"head_sha,omitempty"`
+	LastSyncedAt        string `json:"last_synced_at,omitempty"`
+	Synced              bool   `json:"synced"`
+	FTSDocCount         int    `json:"fts_doc_count,omitempty"`
+	EmbeddingChunkCount int    `json:"embedding_chunk_count,omitempty"`
+	EmbeddingModel      string `json:"embedding_model,omitempty"`
+	EmbeddingConfigured bool   `json:"embedding_configured"`
 }
 
 // Manager coordinates local git mirrors, 60s cooldown syncs, and incremental index.sqlite updates.
@@ -82,8 +86,12 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 		return RepoStatus{}, err
 	}
 	st := RepoStatus{
-		Repo:      norm,
-		LocalPath: repoDir,
+		Repo:                norm,
+		LocalPath:           repoDir,
+		EmbeddingConfigured: m.embedder != nil,
+	}
+	if m.embedder != nil {
+		st.EmbeddingModel = strings.TrimSpace(m.embedder.Model())
 	}
 	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
 		return st, nil
@@ -94,6 +102,11 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 			st.HeadSHA = getMeta(db, "last_indexed_sha")
 			st.LastSyncedAt = getMeta(db, "last_synced_at")
 			st.ReadmeSummary = getMeta(db, "readme_summary")
+			if indexedModel := strings.TrimSpace(getMeta(db, "embedding_model")); indexedModel != "" {
+				st.EmbeddingModel = indexedModel
+			}
+			_ = db.QueryRow(`SELECT COUNT(*) FROM docs`).Scan(&st.FTSDocCount)
+			_ = db.QueryRow(`SELECT COUNT(*) FROM doc_chunks`).Scan(&st.EmbeddingChunkCount)
 			_ = db.Close()
 		}
 	}
