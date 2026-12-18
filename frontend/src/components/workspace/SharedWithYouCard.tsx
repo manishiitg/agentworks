@@ -44,11 +44,11 @@ export function SharedWithYouCard({ viewer, shares, waiting }: {
     writeSeen(viewer, updated)
     setSeen(updated)
   }
-  // Opening the link checks access again: the page opens only while it is still shared with you.
+  // Opening the link checks access again: the page opens only while it is still shared with you. Always a new tab
+  // (the Mac app sends it to the browser): loading it in place replaced the app window with no way back.
   const open = () => {
     dismiss()
-    if (/^https?:\/\//.test(next.url)) window.open(next.url, '_blank', 'noopener')
-    else window.location.assign(next.url)
+    window.open(new URL(next.url, window.location.origin).toString(), '_blank', 'noopener')
   }
   const where = next.kind === 'team' && next.team ? ` · ${next.team}` : next.kind === 'team' ? '' : ' · shared with you directly'
   return createPortal(<div role="status" aria-label="Shared with you" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-primary/40 bg-popover p-3 shadow-xl">

@@ -138,6 +138,10 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	if len(first) != 1 || first[0].Kind != "people" || first[0].URL != "/d/"+id || first[0].By != "owner" || len(notices("owner")) != 0 || len(notices("outsider")) != 0 {
 		t.Fatalf("shared-with-you notices: %+v", first)
 	}
+	// A Mac carries a server's notices as full links there: a bare /d/ link replaced the Mac app window (#8983 follow-up).
+	if on := artifactShareNoticesOn("https://team.example.com/", first); on[0].URL != "https://team.example.com/d/"+id || first[0].URL != "/d/"+id {
+		t.Fatalf("carried notice link: %q", on[0].URL)
+	}
 	if !strings.Contains(request("reader", path, nil, 200), "sample-page") {
 		t.Fatal("missing copy")
 	}

@@ -196,7 +196,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 					}
 				}
 				if hasGood {
-					result.Teams, result.Shares = good.teams, good.shares
+					result.Teams, result.Shares = good.teams, artifactShareNoticesOn(c.Server, good.shares)
 					if includeCompany {
 						result.Company = good.company
 					}
