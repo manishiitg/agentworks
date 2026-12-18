@@ -3486,6 +3486,9 @@
         "new_team": {
           "type": "boolean"
         },
+        "online_agents_v1": {
+          "type": "boolean"
+        },
         "online_projects": {
           "items": {
             "$ref": "#/$defs/TeamOnlineProject"

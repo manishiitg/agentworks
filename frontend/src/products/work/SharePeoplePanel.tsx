@@ -56,6 +56,8 @@ export interface SharePeoplePanelProps {
   onEndLegacySession?: () => Promise<unknown>
   onInvite?: () => void
   loadOrgTargets?: () => Promise<OrgAgentTargetsResponse>
+  /** Online Agents v1 (#9057), from the server's Team tab view. */
+  outsidersCanPair?: boolean
 }
 
 // View-only grants are made in chat. Existing grants still need an honest status.
@@ -151,6 +153,7 @@ export function SharePeoplePanel({
   onEndLegacySession,
   onInvite,
   loadOrgTargets,
+  outsidersCanPair = false,
 }: SharePeoplePanelProps) {
   const [query, setQuery] = useState('')
   const [pickedKeys, setPickedKeys] = useState<string[]>([])
@@ -207,8 +210,9 @@ export function SharePeoplePanel({
         orgPeople: orgTargets?.people,
         existingKeys: directKeys,
         meId,
+        outsidersCanPair,
       }).filter(item => item.target !== 'person' || teamLevel !== 'collaborate'),
-    [teamOn, teamName, teammates, canOrgShare, orgTargets, directKeys, meId, teamLevel],
+    [teamOn, teamName, teammates, canOrgShare, orgTargets, directKeys, meId, teamLevel, outsidersCanPair],
   )
 
   const candidateByKey = useMemo(() => {

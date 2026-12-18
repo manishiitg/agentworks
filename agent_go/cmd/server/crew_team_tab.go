@@ -32,6 +32,7 @@ type crewTeamTabSync = apicontract.TeamTabSync
 
 type crewTeamTabReply struct {
 	UnifiedShare       bool                 `json:"unified_share,omitempty"`
+	OnlineAgentsV1     bool                 `json:"online_agents_v1,omitempty"`
 	PersonalMCPCatchUp bool                 `json:"personal_mcp_catchup,omitempty"`
 	SharePlacesEnabled bool                 `json:"share_places_enabled,omitempty"`
 	PairTimerEnabled   bool                 `json:"pair_timer_enabled,omitempty"`
@@ -321,6 +322,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	out.CoOwnerReadIDs = crewCoOwnerReadPeerIDs(t.ProjectID, viewer)
 	out.SharePlacesEnabled = crewSharePlacesEnabled()
 	out.UnifiedShare = featureflags.On("unified_share")
+	out.OnlineAgentsV1 = featureflags.On("online_agents_v1")
 	out.PersonalMCPCatchUp = personalMCPCatchUpOn()
 	out.PairTimerEnabled = crewPairTimerEnabled()
 	if out.CanLeave {

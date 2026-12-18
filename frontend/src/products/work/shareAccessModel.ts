@@ -261,6 +261,7 @@ export function buildShareCandidates({
   orgPeople,
   existingKeys,
   meId,
+  outsidersCanPair = false,
 }: {
   teamOn: boolean
   teamName: string
@@ -270,6 +271,8 @@ export function buildShareCandidates({
   orgPeople?: ShareOrgPersonLike[]
   existingKeys: Set<string>
   meId?: string
+  /** Online Agents v1 (#9057): people outside the Team may also pair, not only ask. */
+  outsidersCanPair?: boolean
 }): ShareRecipient[] {
   const out: ShareRecipient[] = []
   const teammateIds = new Set<string>()
@@ -333,8 +336,10 @@ export function buildShareCandidates({
         target: 'org_person',
         id: person.user_id,
         name: person.name,
-        subtitle: person.username ? `@${person.username} · Ask only` : 'Organization · Ask only',
-        supportsFullChat: false,
+        subtitle: outsidersCanPair
+          ? (person.username ? `@${person.username} · Organization` : 'Organization')
+          : (person.username ? `@${person.username} · Ask only` : 'Organization · Ask only'),
+        supportsFullChat: outsidersCanPair,
       })
     }
   }
@@ -346,11 +351,16 @@ export function buildShareChangesForRecipients(
   recipients: readonly ShareRecipient[],
   level: SharePermissionLevel,
 ): ShareAccessChange[] {
-  return recipients.map(recipient => ({
-    target: recipient.target,
-    ...(recipient.id ? { id: recipient.id } : {}),
-    level: recipient.supportsFullChat ? level : 'ask',
-  }))
+  return recipients.map(recipient => {
+    const effective = recipient.supportsFullChat ? level : 'ask'
+    // A person outside the Team who pairs is saved on the agent's own Pairing list (target person, #9057).
+    const target = recipient.target === 'org_person' && effective !== 'ask' ? 'person' : recipient.target
+    return {
+      target,
+      ...(recipient.id ? { id: recipient.id } : {}),
+      level: effective,
+    }
+  })
 }
 
 export function buildShareStatusItems({
