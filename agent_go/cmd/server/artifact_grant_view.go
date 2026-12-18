@@ -75,12 +75,17 @@ func serveArtifactGrant(w http.ResponseWriter, r *http.Request, id string, publi
 		return
 	}
 	artifactGrantMu.RUnlock()
+	if r.URL.Query().Get("check") == "1" {
+		// The open page's "This page was updated" check (#8935): polled, so quiet.
+		externalJSON(w, map[string]any{"version": g.Revision})
+		return
+	}
 	const policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 	if public {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-top-navigation-by-user-activation; frame-src 'self'; frame-ancestors 'none'; "+policy)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>` + html.EscapeString(g.Title) + `</title><iframe style="position:fixed;inset:0;width:100%;height:100%;border:none" sandbox="allow-scripts" title="Artifact" srcdoc="` + html.EscapeString(g.HTML) + `"></iframe><a style="position:fixed;bottom:12px;right:12px;background:white;color:black;padding:8px" href="/d/` + id + `">Sign in to comment</a>`))
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-top-navigation-by-user-activation; frame-src "+publicVersionFrameSrc(id)+"; frame-ancestors 'none'; "+policy)
+		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>` + html.EscapeString(g.Title) + `</title><iframe style="position:fixed;inset:0;width:100%;height:100%;border:none" sandbox="allow-scripts" title="Artifact" srcdoc="` + html.EscapeString(g.HTML) + `"></iframe><a style="position:fixed;bottom:12px;right:12px;background:white;color:black;padding:8px" href="/d/` + id + `">Sign in to comment</a>` + publicUpdateWatch(id, g.Revision)))
 		return
 	}
-	externalJSON(w, map[string]any{"team_copy": true, "snapshot": true, "title": g.Title, "html": `<meta http-equiv="Content-Security-Policy" content="` + policy + `">` + g.HTML})
+	externalJSON(w, map[string]any{"team_copy": true, "snapshot": true, "title": g.Title, "version": g.Revision, "html": `<meta http-equiv="Content-Security-Policy" content="` + policy + `">` + g.HTML})
 }

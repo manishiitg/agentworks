@@ -23,6 +23,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { loadReportDocumentCatalog, selectReportDocument, useSelectedReportDocument, type ReportDocumentCatalog } from './reportDocuments'
 import { reportDocumentLabel } from './reportDocumentLabels'
 import { WorkspaceViewHeader } from './WorkspaceViewHeader'
+import { PAGE_UPDATE_CHECK_MS, PageUpdatedBar } from './PageUpdatedBar'
 import { ShareDashboardButton } from './ShareDashboardButton'
 
 function debugReportView(event: string, detail?: Record<string, unknown>) {
@@ -38,6 +39,8 @@ type ReportDocument = {
   source?: string
   /** The refresh this came from: the same page read again only refreshes its data. */
   refresh?: number
+  /** The server's current automatic page: it follows the project, so a new version swaps in without asking. */
+  live?: boolean
   /** A published dashboard's server identity, for its function buttons. */
   published?: { resourceId: string; capability: DashboardPageCapability; product: string; artifact: boolean }
 }
@@ -240,7 +243,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   const html = liveHTML ?? await readWorkspaceText(normalizeSource(workspacePath), allowedDocumentPath)
   if (html == null) return null
   const title = html.match(/<title[^>]*>\s*([^<]+?)\s*<\/title>/i)?.[1]?.trim()
-  return { path, html, label: title || 'App', published }
+  return { path, html, label: title || 'App', published, live: liveHTML != null }
 }
 
 function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, shareAction, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
@@ -248,6 +251,11 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  // A newer version of the open page waits here behind "This page was updated" until Reload (#8935).
+  const [pending, setPending] = useState<ReportDocument | null>(null)
+  const shown = useRef<ReportDocument | null>(null)
+  shown.current = report
+  const dismissedHtml = useRef('')
   // What is on screen; empty while nothing is.
   const loadedFor = useRef('')
   const [catalog, setCatalog] = useState<(ReportDocumentCatalog & { workspacePath: string; activePath: string }) | null>(null)
@@ -262,11 +270,11 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
 
   const refresh = useCallback(() => setRefreshNonce(value => value + 1), [])
   // The Refresh button starts the page again; everything else updates the open page in place (#7153).
-  const reload = useCallback(() => { loadedFor.current = ''; refresh() }, [refresh])
-  // Re-run the dashboard when its HTML or its workflow DB is written through
-  // the tools, or a run in this workflow finishes (at most every 2s during a
-  // burst). No polling: without the live feed, manual refresh remains.
-  useLiveRefetch(refresh, { kinds: ['report'], workflow: workspacePath, fallbackMs: 0, safetyMs: 0, minIntervalMs: 2_000 })
+  const reload = useCallback(() => { loadedFor.current = ''; setPending(null); refresh() }, [refresh])
+  // Re-read the page when its HTML or its workflow DB is written through the tools, or a run in this workflow
+  // finishes (at most every 2s during a burst); also on return to the tab and, while the live feed is down, every
+  // 30s. New data updates the open page in place; a new version of the page itself waits behind the bar.
+  useLiveRefetch(refresh, { kinds: ['report'], workflow: workspacePath, fallbackMs: PAGE_UPDATE_CHECK_MS, safetyMs: 0, minIntervalMs: 2_000, refreshOnFocus: true })
   useEffect(() => {
     window.addEventListener(WORKFLOW_REPORT_REFRESH_EVENT, refresh)
     return () => window.removeEventListener(WORKFLOW_REPORT_REFRESH_EVENT, refresh)
@@ -278,6 +286,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     const open = loadedFor.current === page
     if (!open) {
       loadedFor.current = ''
+      setPending(null)
       setLoading(true)
       setReport(null)
       setError(null)
@@ -302,6 +311,14 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     void load().then(next => {
       // A page already open stays when a later read finds nothing to show.
       if (cancelled || (open && !next)) return
+      const current = shown.current
+      if (open && next?.html && !next.live && current?.html && current.source === next.source && current.html !== next.html) {
+        // Keep the open page (its data still refreshes) and offer the new version, unless this one was dismissed.
+        setReport({ ...current, refresh: next.refresh })
+        if (next.html !== dismissedHtml.current) setPending(next)
+        return
+      }
+      setPending(null)
       loadedFor.current = next ? page : ''
       setError(null)
       setReport(next)
@@ -350,6 +367,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     <ReportEmbedProvider value={runtime}>
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {!hideToolbar && !publishedView && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={actions} />}
+        {pending && <PageUpdatedBar detail="A newer version was saved." onReload={() => { setReport(pending); setPending(null) }} onDismiss={() => { dismissedHtml.current = pending.html ?? ''; setPending(null) }} />}
         <div ref={comments.container} className="relative flex min-h-0 flex-1">
         {!hideToolbar && publishedView && <div role="group" aria-label="Page actions" className={`absolute top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-xl border border-border bg-popover p-1 shadow-lg ${comments.sidebar ? 'right-[312px]' : 'right-3'}`}>
           {typeof title === 'string' ? <span className="sr-only">{title}</span> : title}
