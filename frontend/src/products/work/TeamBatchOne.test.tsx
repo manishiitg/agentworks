@@ -144,11 +144,12 @@ it('groups only strictly newer readable activity, asks once on click and acknowl
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={activity}/>))
     expect(mail).not.toHaveBeenCalled()
     expect(host.textContent).not.toContain('do not display')
+    expect(host.textContent).toBe('Catch up')
     mail.mockRejectedValueOnce(new Error('offline'))
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Catch up on everyone"]')!.click())
     expect(markSeen).not.toHaveBeenCalled()
     mail.mockResolvedValueOnce({message_id:'m',inbox_id:'i'}).mockResolvedValueOnce({messages:[{message_id:'r',message:'Decision: start tomorrow'}]})
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Catch up on everyone"]')!.click())
     expect(host.textContent).toContain('Decision: start tomorrow')
     expect(host.textContent).toContain('Continue in chat')
     expect(JSON.stringify(mail.mock.calls)).not.toContain('do not display')
@@ -156,9 +157,8 @@ it('groups only strictly newer readable activity, asks once on click and acknowl
     expect(markSeen).toHaveBeenCalledWith(people)
     await act(async () => root.render(<InlineTeamCatchUp view={{...view,reachable:[]}} target={{project:'here'}} activity={{...activity, people:[],fresh:false}}/>))
     expect(host.textContent).not.toContain('Decision:')
-    expect(host.textContent).toContain('All caught up')
-    expect(host.textContent).toContain('Today')
-    expect(host.textContent).toContain('Last 7 days')
+    expect(host.textContent).toBe('Catch up')
+    expect(host.querySelector('button[title="Recap today"]')).toBeTruthy()
   } finally { await act(async () => root.unmount()) }
 })
 
@@ -187,6 +187,7 @@ it('supports owner Team vs personal prompt customization, member personal-only e
       config:ownerConfig, recheck:vi.fn().mockResolvedValue(ownerConfig),
     }
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={ownerActivity}/>))
+    expect(host.textContent).not.toMatch(/Built-in default|Chats \+ Knowledge|Today|Last 7 days/)
     const customizeBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Customize')!
     await act(async () => customizeBtn.click())
     const teamTab = Array.from(host.querySelectorAll('button[role="tab"]')).find(b => b.textContent?.includes('For this Team')) as HTMLButtonElement
@@ -203,7 +204,7 @@ it('supports owner Team vs personal prompt customization, member personal-only e
       config:memberConfig, recheck:vi.fn().mockResolvedValue(memberConfig),
     }
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} activity={memberActivity}/>))
-    expect(host.textContent).toContain('Team default')
+    expect(host.textContent).not.toContain('Team default')
     const memberCustomize = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Customize')!
     await act(async () => memberCustomize.click())
     expect(host.querySelectorAll('button[role="tab"]')).toHaveLength(0)
@@ -243,7 +244,7 @@ it('refuses co-owned project chats even with only_me, rechecks access mid-flight
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} projectId="here" activity={{
       key:'here', viewer:'self', people, fresh:true, markSeen, config:coOwnedConfig, recheck:vi.fn().mockResolvedValue(coOwnedConfig),
     }}/>))
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Catch up on everyone"]')!.click())
     expect(mail).not.toHaveBeenCalled()
     expect(markSeen).not.toHaveBeenCalled()
     expect(host.textContent).toContain('No private agent in this co-owned project')
@@ -261,7 +262,7 @@ it('refuses co-owned project chats even with only_me, rechecks access mid-flight
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} projectId="here" activity={{
       key:'here', viewer:'self', people, fresh:true, markSeen, config:verifiedConfig, recheck:recheckMidFlight,
     }}/>))
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Catch up on everyone"]')!.click())
     expect(host.textContent).not.toContain('Secret digest')
     expect(markSeen).not.toHaveBeenCalled()
     expect(host.textContent).toContain('No private agent in this co-owned project')
@@ -275,7 +276,7 @@ it('refuses co-owned project chats even with only_me, rechecks access mid-flight
     await act(async () => root.render(<InlineTeamCatchUp view={view} target={{project:'here'}} projectId="here" activity={{
       key:'here', viewer:'self', people, fresh:true, markSeen, config:verifiedConfig, recheck:recheckContinue,
     }}/>))
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Catch up on Teammate"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="Catch up on everyone"]')!.click())
     expect(host.textContent).toContain('Safe digest')
     const continueBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Continue in chat'))!
     await act(async () => continueBtn.click())

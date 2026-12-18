@@ -4,26 +4,17 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { TeamOnboardingPlan, type OnboardingPlanView } from './TeamOnboardingPlan'
 import { START_PROJECT_CHAT_EVENT } from './startProjectChat'
-import { teamRequest, useTeamTab } from './teamApi'
+import { teamRequest } from './teamApi'
 
 vi.mock('./teamApi', () => ({
   teamRequest: vi.fn(),
   teamFailure: (e: unknown) => ({ message: e instanceof Error ? e.message : String(e) }),
-  useTeamTab: vi.fn(),
 }))
-vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
-vi.mock('../../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ addToast: vi.fn() }) } }))
-vi.mock('../../utils/agentPurposeDraft', () => ({ sendToOpenChat: vi.fn() }))
-
 const target = { project: 'proj-1' }
 
 async function renderPlan(view: OnboardingPlanView, setupChild = <div data-testid="setup-kit">Team Kit</div>) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-  vi.mocked(teamRequest).mockResolvedValue(view)
-  vi.mocked(useTeamTab).mockReturnValue({
-    view: { agents: [{ id: 'a1', key: 'k1', owner_id: 'owner', owner_name: 'Owner', name: 'Guide', access: 'ask', mine: false }] },
-    retry: vi.fn(),
-  } as unknown as ReturnType<typeof useTeamTab>)
+  vi.mocked(teamRequest).mockReset().mockResolvedValue(view)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   await act(async () => {
@@ -38,40 +29,21 @@ async function renderPlan(view: OnboardingPlanView, setupChild = <div data-testi
 }
 
 describe('TeamOnboardingPlan', () => {
-  it('reads current resources only on demand, shows GitHub Knowledge Base repos and never offers setup to a User', async () => {
+  it('keeps one task, no duplicate Brain or directory, and preserves existing featured IDs when editing', async () => {
     const { host, cleanup } = await renderPlan({
-      first_task: 'Find the test guide', agents: [], featured: [], saved: true, can_edit: false, setup: false,
-    })
-    const request = vi.mocked(teamRequest)
-    const click = (text: string) => act(async () => {
-      const button = Array.from(host.querySelectorAll('button')).find(el => el.textContent?.startsWith(text))
-      expect(button).toBeDefined()
-      button!.click()
+      first_task: 'Find the guide', agents: [], featured: ['a1'], saved: true, can_edit: true,
     })
     try {
-      expect(request.mock.calls.some(call => (call[3] as { action: string }).action === 'context')).toBe(false)
-      request.mockClear()
-      request.mockResolvedValueOnce({
-        version: 2,
-        team_brain_repo: 'acme/team-docs',
-        brain_repos: [
-          { repo: 'acme/team-docs', local_path: '/tmp/team-docs', synced: true, github_url: 'https://github.com/acme/team-docs', source: 'team', sources: ['team'], access: { repo: 'acme/team-docs', pull: true, push: true } },
-        ],
-        sources: [
-          { id: 'guide', title: 'Test guide', kind: 'Link', url: 'https://example.com/guide' },
-        ],
+      expect(teamRequest).toHaveBeenCalledTimes(1)
+      expect(host.textContent).not.toMatch(/Team Brain|Agents to meet|First day|Draft with|Saved by/)
+      expect(host.textContent).toContain('Team Kit')
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Edit first task"]')!.click())
+      expect(host.textContent).not.toContain('Agents to introduce')
+      const save = [...host.querySelectorAll('button')].find(b => b.textContent === 'Save')!
+      await act(async () => save.click())
+      expect(teamRequest).toHaveBeenLastCalledWith(target, '/checklists', 'POST', {
+        action: 'onboarding_save', first_task: 'Find the guide', featured: ['a1'],
       })
-      await click('Team Brain')
-      expect(host.textContent).toContain('acme/team-docs')
-      expect(host.textContent).toContain('Test guide')
-      expect(host.textContent).not.toContain('Add shared links')
-      expect(host.textContent).not.toContain('Proposed updates')
-      await click('Team Brain')
-      request.mockResolvedValueOnce({ version: 3, sources: [], brain_repos: [] })
-      await click('Team Brain')
-      expect(host.textContent).not.toContain('Test guide')
-      expect(host.textContent).not.toContain('acme/team-docs')
-      expect(request.mock.calls.map(x => x[3])).toEqual([{ action: 'context' }, { action: 'context' }])
     } finally { await cleanup() }
   })
 
@@ -87,15 +59,15 @@ describe('TeamOnboardingPlan', () => {
     })
     try {
       expect(host.textContent).toContain('Review the dashboard metrics')
-      expect(host.textContent).toContain('Ask through your agent')
+      expect(host.textContent).not.toMatch(/Agents to meet|Ask through your agent/)
       expect(host.querySelector('[data-testid="setup-kit"]')).toBeNull()
-      expect(host.textContent).not.toContain('Edit plan')
+      expect(host.textContent).not.toContain('Edit')
 
       let started: { projectId?: string; text?: string } | undefined
       const onStart = (event: Event) => { started = (event as CustomEvent).detail }
       window.addEventListener(START_PROJECT_CHAT_EVENT, onStart)
       try {
-        const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Start with my agent'))
+        const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Start task'))
         expect(button).toBeDefined()
         await act(async () => { button!.click() })
         expect(started).toEqual({ projectId: 'proj-1', text: 'Review the dashboard metrics' })
@@ -118,7 +90,7 @@ describe('TeamOnboardingPlan', () => {
     })
     try {
       expect(host.querySelector('[data-testid="setup-kit"]')).not.toBeNull()
-      expect(host.textContent).not.toContain('First day')
+      expect(host.textContent).not.toContain('First task')
     } finally {
       await cleanup()
     }

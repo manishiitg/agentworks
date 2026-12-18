@@ -3,7 +3,6 @@ import { MessageSquare, Sparkles } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillOwnTabDraft, ownWritableTabs } from '../../utils/agentPurposeDraft'
 import { randomUUID } from '../../utils/randomUUID'
-import { formatRelativeIso } from '../../utils/relativeTime'
 import { BUILT_IN_CATCH_UP_PROMPT } from './catchUpDraft'
 import { teamAgentMail } from './TeamAgentAsk'
 import type { TeamTabView, TeamTarget } from './teamApi'
@@ -12,7 +11,6 @@ import {
   recapPeople,
   type Change,
   type TeamCatchUpHelper,
-  type TeamCatchUpState,
   type useCatchUpActivity,
 } from './useCatchUpActivity'
 
@@ -41,12 +39,6 @@ export function digestRequest(
     JSON.stringify({ project, mode, inputs })
 }
 
-function promptSourceLabel(source: TeamCatchUpState['prompt_source']) {
-  if (source === 'personal') return 'Your custom prompt'
-  if (source === 'team') return 'Team default'
-  return 'Built-in default'
-}
-
 /** Matches an online own agent against the server-verified viewer-only helper list.
  * Pairing off / only_me alone is not sufficient because co-owners read ordinary online project chats (#8491). */
 function findVerifiedHelper(agents: TeamTabView['agents'] | undefined, verified: TeamCatchUpHelper[] | undefined) {
@@ -69,7 +61,6 @@ function findVerifiedHelper(agents: TeamTabView['agents'] | undefined, verified:
 
 type Result = {
   title: string
-  promptSource: string
   people: Change[]
   body: string
   helper: string
@@ -256,7 +247,7 @@ export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }:
             throw new Error('Access changed')
           }
           const title = opts?.title || (people.length === 1 ? `Caught up on ${people[0].name}` : `Caught up on ${people.length} teammates`)
-          show({ title, promptSource: promptSourceLabel(pre.prompt_source), people, body: reply.message, helper: address, isRecap })
+          show({ title, people, body: reply.message, helper: address, isRecap })
           if (!/^\s*INCOMPLETE:/i.test(reply.message)) {
             if (!isRecap && people.length) activity.markSeen(people)
             log('completed')
@@ -297,43 +288,21 @@ export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }:
       ? 'Overrides the Team default for you only (synced across Mac & Web).'
       : (config.team_prompt ? 'Inheriting Team default. Saving creates your own override.' : 'Using built-in default. Saving creates your own prompt.'))
 
-  const compactIdle = !activity.fresh && !busy && !customizeOpen && !noPrivateReason && !failure && !(canShow && result)
-
-  if (compactIdle) {
-    return <section aria-label="Catch up" className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border px-2.5 py-2 text-xs">
-      <h3 className="flex items-center gap-1.5 font-medium"><Sparkles className="size-3.5 text-primary" />All caught up</h3>
-      <span aria-hidden="true" className="text-border">·</span>
-      <button type="button" onClick={() => runRecap('today')}
-        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary">Today</button>
-      <button type="button" onClick={() => runRecap('7d')}
-        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary">Last 7 days</button>
-      <span className="ml-auto flex items-center gap-0.5">
-        {activity.savePrompt && <button type="button" aria-expanded={false} onClick={openCustomize}
-          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">Customize</button>}
-        {onHide && <button type="button" aria-label="Hide Catch up" title="Hide Catch up into ⚙" onClick={onHide}
-          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>}
-      </span>
-    </section>
-  }
-
-  return <section aria-label="Catch up" className="space-y-2 rounded-xl border border-border p-3 text-xs">
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="flex items-center gap-2 font-medium"><Sparkles className="size-4 text-primary" />{activity.fresh ? 'Catch up' : 'All caught up'}</h3>
-      <span className="flex items-center gap-0.5">
-        {activity.savePrompt && <button type="button" aria-expanded={customizeOpen} onClick={openCustomize}
-          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-          {customizeOpen ? 'Close' : 'Customize'}
-        </button>}
-        {onHide && <button type="button" aria-label="Hide Catch up" title="Hide Catch up into ⚙" onClick={onHide}
-          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
-          Hide
-        </button>}
-      </span>
-    </div>
-
-    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-      <span>Prompt: <span className="font-medium text-foreground">{promptSourceLabel(config.prompt_source)}</span></span>
-      <span>Chats + Knowledge</span>
+  return <section aria-label="Catch up" className="min-w-0 space-y-2 rounded-lg border border-border px-2 py-1 text-xs">
+    <div className="flex min-h-6 items-center gap-1 whitespace-nowrap">
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 py-1 font-medium hover:text-primary disabled:opacity-50"
+        title={activity.fresh ? 'Catch up on everyone' : 'Recap today'}
+        disabled={busy || savingPrompt}
+        onClick={() => activity.fresh ? void run(activity.people) : runRecap('today')}>
+        <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" />
+        Catch up
+      </button>
+      {activity.savePrompt && <button type="button" aria-expanded={customizeOpen} onClick={openCustomize}
+        className="rounded px-1 py-1 text-muted-foreground hover:text-foreground">
+        {customizeOpen ? 'Close' : 'Customize'}
+      </button>}
+      {onHide && <button type="button" aria-label="Hide Catch up" onClick={onHide}
+        className="rounded px-1 py-1 text-muted-foreground hover:text-foreground">Hide</button>}
     </div>
 
     {customizeOpen && <div className="space-y-2 border-t border-border pt-2" aria-label="Customize Catch up prompt">
@@ -377,24 +346,10 @@ export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }:
       </div>
     </div>}
 
-    {activity.people.map(person => <div className="flex items-center gap-2" key={person.id}>
-      <span className="min-w-0 flex-1 truncate">{person.name} · {formatRelativeIso(new Date(person.at).toISOString(), { style: 'long' })}</span>
-      <button type="button" className="font-medium text-primary disabled:opacity-50" disabled={busy}
-        aria-label={'Catch up on ' + person.name} onClick={() => void run([person])}>Catch up</button>
-    </div>)}
-
-    {activity.fresh && <button type="button" className="w-full rounded-md bg-muted py-1.5 font-medium hover:text-primary disabled:opacity-50"
-      onClick={() => void run(activity.people)} disabled={busy}>Catch up on everyone</button>}
-
-    {!activity.fresh && !busy && <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-      <span>No newer shared updates</span>
-      <div className="flex items-center gap-1">
-        <span>Recap:</span>
-        <button type="button" disabled={busy} onClick={() => runRecap('today')}
-          className="rounded border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:border-primary hover:text-primary disabled:opacity-50">Today</button>
-        <button type="button" disabled={busy} onClick={() => runRecap('7d')}
-          className="rounded border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:border-primary hover:text-primary disabled:opacity-50">Last 7 days</button>
-      </div>
+    {customizeOpen && <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      Recap
+      <button type="button" disabled={busy} onClick={() => runRecap('today')} className="text-primary hover:underline">Today</button>
+      <button type="button" disabled={busy} onClick={() => runRecap('7d')} className="text-primary hover:underline">Last 7 days</button>
     </div>}
 
     {busy && <p role="status" className="text-muted-foreground">{busyText || 'Your agent is catching up…'}</p>}
@@ -417,7 +372,6 @@ export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }:
     {canShow && result && <div role="status" className="space-y-2 border-t border-border pt-2">
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span className="font-medium text-foreground">{result.title}</span>
-        <span>{result.promptSource}</span>
       </div>
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{result.body}</p>
       <div className="flex items-center justify-between gap-2 pt-1">

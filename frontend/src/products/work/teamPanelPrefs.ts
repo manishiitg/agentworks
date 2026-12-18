@@ -40,10 +40,9 @@ const CHANGE_EVENT = 'agentworks:team-panel-prefs'
 
 export type TeamPanelPrefs = {
   hidden: TeamPanelSectionKey[]
-  onboardingMinimized: boolean
 }
 
-const DEFAULT_PREFS: TeamPanelPrefs = { hidden: [], onboardingMinimized: false }
+const DEFAULT_PREFS: TeamPanelPrefs = { hidden: [] }
 
 /** Scope key strictly isolated by (account, server, ssh, project) so preferences never leak across accounts or Teams (#8839). */
 export function teamPanelPrefsScope(projectId: string, target?: Pick<TeamTarget, 'project' | 'connection' | 'sshConnection'> | null): string {
@@ -65,7 +64,6 @@ function readPrefs(scopeKey: string): TeamPanelPrefs {
       : []
     return {
       hidden,
-      onboardingMinimized: parsed.onboardingMinimized === true,
     }
   } catch {
     return DEFAULT_PREFS
@@ -127,23 +125,12 @@ export function useTeamPanelPrefs(projectId: string, target?: Pick<TeamTarget, '
     console.info('[TEAM_PANEL] event=section_visibility', { project: logProject, user, section: 'all', hidden: false })
   }
 
-  const setOnboardingMinimized = (minimized: boolean) => {
-    const current = readPrefs(scopeKey)
-    if (current.onboardingMinimized === minimized) return
-    const next: TeamPanelPrefs = { ...current, onboardingMinimized: minimized }
-    writePrefs(scopeKey, next)
-    setPrefs(next)
-    console.info('[TEAM_PANEL] event=onboarding_minimized', { project: logProject, user, minimized })
-  }
-
   return {
     scopeKey,
     hidden: hiddenSet,
-    onboardingMinimized: prefs.onboardingMinimized,
     hideSection: (section: TeamPanelSectionKey) => setHidden(section, true),
     showSection: (section: TeamPanelSectionKey) => setHidden(section, false),
     toggleSection,
     showAll,
-    setOnboardingMinimized,
   }
 }
