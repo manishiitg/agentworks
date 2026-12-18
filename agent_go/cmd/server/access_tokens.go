@@ -112,9 +112,14 @@ func accessTokenClaimsWithDirectory(t accesstokens.Token, dir *userDirectory) (*
 	// MCP acts with the person's current role (owner, 2026-10-20: "mcp = role
 	// of user"); what was picked when the token was made no longer narrows it.
 	// Service accounts, device links, agent-bound and project connections keep
-	// their own grant.
+	// their own grant. Explicit Strict Read-only grants (mcp:read_only, #8986)
+	// stay strictly read-only instead of auto-expanding to write/run/vault scopes.
 	if t.KnowledgebaseIdentityID == "" && t.BoundAgentID == "" && t.ProjectKind == "" && t.ProjectIdentity == "" && !t.Allows("devices:connect") {
-		t.Scopes = mcpOAuthPersonScopes(c)
+		if isMCPReadOnlyScopes(t.Scopes) {
+			t.Scopes = mcpOAuthReadOnlyScopes()
+		} else {
+			t.Scopes = mcpOAuthPersonScopes(c)
+		}
 		t.AllWorkflows, t.AllCrews = true, true
 		t.WorkflowIDs, t.CrewIDs = nil, nil
 		t.FileGuard, t.KnowledgebaseFolders = nil, nil
@@ -517,6 +522,10 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 			return t.Allows("crews:write") || t.Allows("crews:run")
 		case "create_crew", "update_crew", "import_crew", personalMCPMarkSeenTool:
 			return t.Allows("crews:write")
+		case personalMCPAskAgentTool:
+			return !isMCPReadOnlyScopes(t.Scopes) && (t.Allows("crews:run") || t.Allows("messages:send"))
+		case personalMCPReadArtifactTool:
+			return t.Allows("dashboards:read") || t.Allows("crews:read")
 		}
 		return t.Allows("crews:read")
 	}

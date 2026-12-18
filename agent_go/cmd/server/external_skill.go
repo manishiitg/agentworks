@@ -43,7 +43,15 @@ var hostedSkillDescription = func() string {
 // differs: the remote surface exposes only get_api_spec and call_tool, so
 // every tool below runs through call_tool.
 func buildHostedSkillMarkdown(origin string) string {
-	return agentworksclient.EntrySkill() + "\nServer: " + strings.TrimRight(origin, "/") + "\nMCP endpoint: " + strings.TrimRight(origin, "/") + externalMCPPath + "\n"
+	base := agentworksclient.EntrySkill() + "\nServer: " + strings.TrimRight(origin, "/") + "\nMCP endpoint: " + strings.TrimRight(origin, "/") + externalMCPPath + "\n"
+	if personalMCPCatchUpOn() {
+		base += "\n## Multi-Team Catch Up\n" +
+			"- Start with `catch_up(team=\"all\", since=\"unread\")` for one pure-read briefing across all your Teams.\n" +
+			"- Drill into one thread only when needed via `read_chat(chat_id)` (max 30 scrubbed turns), `search_work(query)`, or `read_artifact(artifact_id)`.\n" +
+			"- Use `workspace_map` to see your Teams, teammates, and shared agents; escalate with `ask_agent` (Read & Act mode only).\n" +
+			"- Only after synthesis succeeds in Read & Act mode, call `catch_up_mark_seen(seen_token)` to sync seen markers.\n"
+	}
+	return base
 }
 
 func (api *StreamingAPI) handleExternalSkillMD(w http.ResponseWriter, r *http.Request) {

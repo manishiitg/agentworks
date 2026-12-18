@@ -33,8 +33,20 @@ const mcpOAuthConnectionsPath = "/api/oauth/mcp/connections"
 // every call, and consent never offers them to anyone else.
 var mcpOAuthDefaultScopes = []string{"workflows:read", "files:read", "runs:execute", "crews:read", "crews:run", "crews:write", "crews:review", "vault:read", "vault:manage", "users:manage"}
 
-// Builder is supported only when explicitly requested, never by default.
-var mcpOAuthScopes = append(slices.Clone(mcpOAuthDefaultScopes), "builder:chat", "knowledgebase:read", "knowledgebase:write", "dashboards:read", "messages:read", "messages:send")
+// mcpReadOnlyScope marks an explicit opt-in Strict Read-only MCP connection (#8986).
+// Existing OAuth defaults/grants remain Read & Act (mcpOAuthDefaultScopes is unchanged).
+const mcpReadOnlyScope = "mcp:read_only"
+
+func mcpOAuthReadOnlyScopes() []string {
+	return []string{"workflows:read", "files:read", "crews:read", "dashboards:read", "knowledgebase:read", mcpReadOnlyScope}
+}
+
+func isMCPReadOnlyScopes(scopes []string) bool {
+	return slices.Contains(scopes, mcpReadOnlyScope)
+}
+
+// Builder and Strict Read-only are supported only when explicitly requested, never by default.
+var mcpOAuthScopes = append(slices.Clone(mcpOAuthDefaultScopes), "builder:chat", "knowledgebase:read", "knowledgebase:write", "dashboards:read", "messages:read", "messages:send", mcpReadOnlyScope)
 
 // The resource identifier is fixed by server configuration, never Host or
 // X-Forwarded-Host from an unauthenticated request.
@@ -404,7 +416,15 @@ func (api *StreamingAPI) handleMCPOAuthConsent(w http.ResponseWriter, r *http.Re
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"client_name": client.Name, "redirect_uri": request.RedirectURI, "scopes": consentScopes, "editable_workflows": []map[string]string{}, "project": project})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"client_name":          client.Name,
+			"redirect_uri":         request.RedirectURI,
+			"scopes":               consentScopes,
+			"editable_workflows":   []map[string]string{},
+			"project":              project,
+			"personal_mcp_catchup": personalMCPCatchUpOn(),
+			"default_mode":         "read_act",
+		})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -415,12 +435,18 @@ func (api *StreamingAPI) handleMCPOAuthConsent(w http.ResponseWriter, r *http.Re
 	var input struct {
 		Decision    string   `json:"decision"`
 		WorkflowIDs []string `json:"workflow_ids"`
+		Mode        string   `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Decision != "approve" && input.Decision != "deny" {
 		mcpOAuthError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	request, code, err := store.decide(r.Context(), id, claims, input.Decision == "approve", projectIdentity, input.WorkflowIDs)
+	mode := strings.TrimSpace(strings.ToLower(input.Mode))
+	if mode != "" && mode != "read_act" && mode != "read_only" {
+		mcpOAuthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	request, code, err := store.decideWithMode(r.Context(), id, claims, input.Decision == "approve", projectIdentity, mode == "read_only", input.WorkflowIDs)
 	if err != nil {
 		var refused *mcpOAuthRefusal
 		if errors.As(err, &refused) {
@@ -579,6 +605,39 @@ func (api *StreamingAPI) handleMCPOAuthConnections(w http.ResponseWriter, r *htt
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if r.Method == http.MethodPatch {
+		id := strings.TrimPrefix(r.URL.Path, mcpOAuthConnectionsPath+"/")
+		if id == "" || strings.Contains(id, "/") {
+			mcpOAuthError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var input struct {
+			Mode string `json:"mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			mcpOAuthError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		mode := strings.TrimSpace(strings.ToLower(input.Mode))
+		if mode != "read_only" && mode != "read_act" {
+			mcpOAuthError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		updatedMode, updatedScopes, err := store.SetFamilyMode(r.Context(), id, claims.UserID, mode == "read_only", claims)
+		if err != nil {
+			if errors.Is(err, errMCPOAuthModeImmutable) {
+				mcpOAuthError(w, http.StatusBadRequest, "mode_not_supported")
+				return
+			}
+			mcpOAuthError(w, http.StatusNotFound, "not_found")
+			return
+		}
+		log.Printf("[EXTERNAL_MCP_CATCHUP] event=connection_mode_updated viewer=%s family=%s mode=%s", logUsernameForUserID(claims.UserID), id, updatedMode)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "mode": updatedMode, "scopes": updatedScopes})
+		return
+	}
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -589,7 +648,11 @@ func (api *StreamingAPI) handleMCPOAuthConnections(w http.ResponseWriter, r *htt
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"connections": connections})
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"connections":          connections,
+		"personal_mcp_catchup": personalMCPCatchUpOn(),
+		"default_mode":         "read_act",
+	})
 }
 
 // Keep the generic read-and-run scope check identical for PAT and OAuth grants.
@@ -607,8 +670,12 @@ func mcpOAuthTokenForGrant(grant mcpOAuthGrant) accesstokens.Token {
 	// they signed in, so a connection made earlier gets full access without reconnecting and loses it the moment a role is
 	// removed. Bound-agent connections (messaging only) and grants that name workflows keep the scopes they were given.
 	scopes := grant.Scopes
-	if grant.BoundAgentID == "" && len(grant.WorkflowIDs) == 0 && personSignInScopes(grant.Scopes) {
-		scopes = mcpOAuthPersonScopes(&UserClaims{UserID: grant.UserID, Username: grant.Username, Email: grant.Email, Provider: grant.Provider})
+	if grant.BoundAgentID == "" && len(grant.WorkflowIDs) == 0 {
+		if isMCPReadOnlyScopes(grant.Scopes) {
+			scopes = mcpOAuthReadOnlyScopes()
+		} else if personSignInScopes(grant.Scopes) {
+			scopes = mcpOAuthPersonScopes(&UserClaims{UserID: grant.UserID, Username: grant.Username, Email: grant.Email, Provider: grant.Provider})
+		}
 	}
 	allCrews := slices.Contains(scopes, "dashboards:read") || slices.Contains(scopes, "crews:read") || slices.Contains(scopes, "crews:run") || slices.Contains(scopes, "crews:write")
 	return accesstokens.Token{OAuthClientID: grant.ClientID, ID: "oauth-" + grant.FamilyID, Name: name, UserID: grant.UserID, Username: grant.Username, Email: grant.Email, Provider: grant.Provider, Scopes: scopes, WorkflowIDs: slices.Clone(grant.WorkflowIDs), AllWorkflows: len(grant.WorkflowIDs) == 0 && grant.BoundAgentID == "", AllCrews: allCrews, ExpiresAt: grant.Expires, BoundAgentName: grant.BoundAgentName, BoundAgentID: grant.BoundAgentID}

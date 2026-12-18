@@ -41,7 +41,13 @@ func personalMCPCatchUpOn() bool {
 }
 
 func isPersonalMCPTool(name string) bool {
-	return name == personalMCPCatchUpTool || name == personalMCPMarkSeenTool || name == personalMCPReadChatTool
+	switch name {
+	case personalMCPCatchUpTool, personalMCPMarkSeenTool, personalMCPReadChatTool,
+		personalMCPWorkspaceMapTool, personalMCPSearchWorkTool, personalMCPReadArtifactTool, personalMCPAskAgentTool:
+		return true
+	default:
+		return false
+	}
 }
 
 func personalMCPBoolPtr(v bool) *bool { return &v }
@@ -64,6 +70,9 @@ type personalMCPTopTool struct {
 // session fingerprinting ("read_only" when strictly read-only, "read_act" otherwise).
 func personalMCPConnectionMode(claims *UserClaims) string {
 	if claims != nil && claims.AccessToken != nil {
+		if claims.AccessToken.Allows(mcpReadOnlyScope) {
+			return "read_only"
+		}
 		if !claims.AccessToken.Allows("crews:write") && !claims.AccessToken.Allows("runs:execute") && !claims.AccessToken.Allows("messages:send") && !claims.AccessToken.Allows("vault:manage") {
 			return "read_only"
 		}
@@ -82,23 +91,30 @@ func personalMCPTopLevelTools(claims *UserClaims, allowed []externalTool) []pers
 		byName[tool.Name] = tool
 	}
 	var out []personalMCPTopTool
-	if tool, ok := byName[personalMCPCatchUpTool]; ok {
-		out = append(out, personalMCPTopTool{
-			Tool:        tool,
-			Annotations: personalMCPToolAnnotations(true, false, true, false),
-		})
+	addReadOnly := func(name string) {
+		if tool, ok := byName[name]; ok {
+			out = append(out, personalMCPTopTool{
+				Tool:        tool,
+				Annotations: personalMCPToolAnnotations(true, false, true, false),
+			})
+		}
 	}
-	if tool, ok := byName[personalMCPReadChatTool]; ok {
-		out = append(out, personalMCPTopTool{
-			Tool:        tool,
-			Annotations: personalMCPToolAnnotations(true, false, true, false),
-		})
-	}
+	addReadOnly(personalMCPCatchUpTool)
+	addReadOnly(personalMCPWorkspaceMapTool)
+	addReadOnly(personalMCPSearchWorkTool)
+	addReadOnly(personalMCPReadChatTool)
+	addReadOnly(personalMCPReadArtifactTool)
 	if personalMCPConnectionMode(claims) != "read_only" {
 		if tool, ok := byName[personalMCPMarkSeenTool]; ok {
 			out = append(out, personalMCPTopTool{
 				Tool:        tool,
 				Annotations: personalMCPToolAnnotations(false, false, true, false),
+			})
+		}
+		if tool, ok := byName[personalMCPAskAgentTool]; ok {
+			out = append(out, personalMCPTopTool{
+				Tool:        tool,
+				Annotations: personalMCPToolAnnotations(false, false, false, true),
 			})
 		}
 	}

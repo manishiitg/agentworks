@@ -159,11 +159,12 @@ func (api *StreamingAPI) handleExternalMCP(w http.ResponseWriter, r *http.Reques
 	instructions = (productpolicy.Selection{}).Text(instructions)
 	index, fingerprint := externalMCPToolIndex(externalListedTools(claims, allowed))
 	topTools := personalMCPTopLevelTools(claims, allowed)
-	if len(topTools) > 0 {
+	catchUpOn := personalMCPCatchUpOn()
+	if len(topTools) > 0 || catchUpOn {
 		fingerprint = personalMCPFingerprint(fingerprint, topTools, personalMCPConnectionMode(claims))
 	}
 	serviceName := "AgentWorks"
-	mcpServer := server.NewMCPServer(serviceName, "1.0.0",
+	serverOpts := []server.ServerOption{
 		server.WithToolCapabilities(false),
 		server.WithResourceCapabilities(false, false),
 		server.WithElicitation(),
@@ -178,7 +179,11 @@ func (api *StreamingAPI) handleExternalMCP(w http.ResponseWriter, r *http.Reques
 		server.WithMethodCacheHints(mcp.MethodResourcesList, 60_000, mcp.CacheScopePrivate),
 		server.WithMethodCacheHints(mcp.MethodServerDiscover, 60_000, mcp.CacheScopePrivate),
 		server.WithInstructions(instructions),
-	)
+	}
+	if catchUpOn {
+		serverOpts = append(serverOpts, server.WithPromptCapabilities(false))
+	}
+	mcpServer := server.NewMCPServer(serviceName, "1.0.0", serverOpts...)
 	for _, name := range externalMCPToolNames {
 		schema, err := json.Marshal(externalMCPToolSchemas[name])
 		if err != nil {
@@ -211,6 +216,9 @@ func (api *StreamingAPI) handleExternalMCP(w http.ResponseWriter, r *http.Reques
 			wrapped.Params.Arguments = map[string]any{"name": top.Tool.Name, "arguments": args}
 			return api.externalMCPCall(ctx, r, externalMCPToolCall, allowed, wrapped), nil
 		})
+	}
+	if catchUpOn {
+		api.registerPersonalMCPPromptsAndResources(mcpServer, claims)
 	}
 	httpServer := server.NewStreamableHTTPServer(mcpServer,
 		// No session state is kept: the session ID is this connection's tool

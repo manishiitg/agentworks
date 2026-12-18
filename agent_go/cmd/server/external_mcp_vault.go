@@ -31,6 +31,9 @@ func externalAllowsVaultMCP(claims *UserClaims) bool {
 		return false
 	}
 	if claims.AccessToken != nil {
+		if personalMCPConnectionMode(claims) == "read_only" {
+			return false
+		}
 		if claims.AccessToken.FileGuard != nil || claims.AccessToken.BoundAgentID != "" || claims.AccessToken.ProjectKind != "" {
 			return false
 		}
@@ -169,6 +172,10 @@ func (api *StreamingAPI) externalMCPVaultCall(ctx context.Context, claims *UserC
 		person := ""
 		if claims != nil {
 			person = claims.UserID
+		}
+		if personalMCPConnectionMode(claims) == "read_only" {
+			log.Printf("[EXTERNAL_MCP_CATCHUP] event=scope_refused viewer=%s tool=%s mode=read_only reason=read_only_connection", logUsernameForUserID(person), target)
+			return mcp.NewToolResultError("read_only_connection: Strict Read-only connections allow zero writes or Vault MCP tool calls. Switch to Read & Act mode in Organization › MCP endpoint to use Vault tools.")
 		}
 		log.Printf("[EXTERNAL_MCP_VAULT] event=tool_call person=%s alias=%s tool=%s outcome=refused reason=not_allowed ms=%d", person, alias, toolName, time.Since(started).Milliseconds())
 		return mcp.NewToolResultError("insufficient_scope: this connection may not call Vault MCP tools")

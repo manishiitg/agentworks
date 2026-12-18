@@ -301,6 +301,10 @@ func (s *mcpOAuthStore) Decide(ctx context.Context, raw string, user *UserClaims
 }
 
 func (s *mcpOAuthStore) decide(ctx context.Context, raw string, user *UserClaims, approve bool, projectIdentity string, selected ...[]string) (mcpOAuthRequest, string, error) {
+	return s.decideWithMode(ctx, raw, user, approve, projectIdentity, false, selected...)
+}
+
+func (s *mcpOAuthStore) decideWithMode(ctx context.Context, raw string, user *UserClaims, approve bool, projectIdentity string, readOnly bool, selected ...[]string) (mcpOAuthRequest, string, error) {
 	req, err := s.Request(ctx, raw)
 	if err != nil {
 		return req, "", err
@@ -315,6 +319,8 @@ func (s *mcpOAuthStore) decide(ctx context.Context, raw string, user *UserClaims
 		if approve && projectIdentity == "" {
 			return req, "", &mcpOAuthRefusal{errors.New("This project cannot connect yet. Ask its administrator to repair the project, then try connecting again.")}
 		}
+	} else if readOnly || isMCPReadOnlyScopes(req.Scopes) {
+		granted = mcpOAuthReadOnlyScopes()
 	}
 	if approve {
 		// Validate what will really be granted: the scopes this server and account allow, not everything requested.
@@ -785,10 +791,23 @@ type mcpOAuthConnection struct {
 	Resource     string    `json:"resource"`
 	ID           string    `json:"id"`
 	ClientName   string    `json:"client_name"`
+	Mode         string    `json:"mode"`
 	Scopes       []string  `json:"scopes"`
 	WorkflowIDs  []string  `json:"workflow_ids"`
 	AllWorkflows bool      `json:"all_workflows"`
 	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+var errMCPOAuthModeImmutable = errors.New("connection mode cannot be toggled for project-bound or agent-bound connections")
+
+func mcpOAuthConnectionModeForScopes(scopes []string) string {
+	if isMCPReadOnlyScopes(scopes) {
+		return "read_only"
+	}
+	if !slices.Contains(scopes, "crews:write") && !slices.Contains(scopes, "runs:execute") && !slices.Contains(scopes, "messages:send") && !slices.Contains(scopes, "vault:manage") {
+		return "read_only"
+	}
+	return "read_act"
 }
 
 func (s *mcpOAuthStore) Connections(ctx context.Context, userID string) ([]mcpOAuthConnection, error) {
@@ -809,6 +828,7 @@ func (s *mcpOAuthStore) Connections(ctx context.Context, userID string) ([]mcpOA
 			return nil, err
 		}
 		c.Scopes = accesstokens.CurrentScopes(c.Scopes)
+		c.Mode = mcpOAuthConnectionModeForScopes(c.Scopes)
 		if err := json.Unmarshal([]byte(bounds), &c.WorkflowIDs); err != nil {
 			return nil, err
 		}
@@ -818,6 +838,46 @@ func (s *mcpOAuthStore) Connections(ctx context.Context, userID string) ([]mcpOA
 		connections = append(connections, c)
 	}
 	return connections, rows.Err()
+}
+
+func (s *mcpOAuthStore) SetFamilyMode(ctx context.Context, family, userID string, readOnly bool, claims *UserClaims) (string, []string, error) {
+	var clientID, resource, bounds string
+	if err := s.db.QueryRowContext(ctx, `SELECT client_id, resource, workflow_ids FROM tokens WHERE family_id=? AND user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY expires_at DESC LIMIT 1`, family, userID, time.Now().Unix()).Scan(&clientID, &resource, &bounds); err != nil {
+		return "", nil, err
+	}
+	if _, projectBound := projectMCPAudienceForResource(resource); projectBound {
+		return "", nil, errMCPOAuthModeImmutable
+	}
+	var agentID string
+	if err := s.db.QueryRowContext(ctx, `SELECT agent_id FROM agent_connections WHERE family_id=?`, family).Scan(&agentID); err == nil && agentID != "" {
+		return "", nil, errMCPOAuthModeImmutable
+	}
+	var workflowIDs []string
+	if json.Unmarshal([]byte(bounds), &workflowIDs) == nil && len(workflowIDs) > 0 {
+		return "", nil, errMCPOAuthModeImmutable
+	}
+	var nextScopes []string
+	nextMode := "read_act"
+	if readOnly {
+		nextScopes = mcpOAuthReadOnlyScopes()
+		nextMode = "read_only"
+	} else {
+		nextScopes = mcpOAuthPersonScopes(claims)
+	}
+	encoded, err := json.Marshal(nextScopes)
+	if err != nil {
+		return "", nil, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE tokens SET scopes=? WHERE family_id=? AND user_id=? AND revoked_at IS NULL`, string(encoded), family, userID)
+	if err != nil {
+		return "", nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return "", nil, sql.ErrNoRows
+	}
+	mcpOAuthAudit(mcpOAuthGrant{FamilyID: family, ClientID: clientID}, "family_mode_updated", nextMode)
+	return nextMode, nextScopes, nil
 }
 
 func (s *mcpOAuthStore) RevokeFamily(ctx context.Context, family, userID string) error {
