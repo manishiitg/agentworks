@@ -23,7 +23,8 @@ import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openSidebarProject } from './SidebarServerGroup'
 import { openCrewAccess } from '../../products/work/MacSharedAgents'
 import type { TeamLiveView, TeamMonitorWork } from './TeamLiveAgents'
-import type { TeamAdminPerson, TeamForkOffer, TeamMonitorResponse } from '../../generated/team'
+import type { ArtifactShareNotice, TeamAdminPerson, TeamForkOffer, TeamMonitorResponse } from '../../generated/team'
+import { SharedWithYouCard } from './SharedWithYouCard'
 import { actOnAgentFork } from '../chat/agentForkApi'
 import { nowLine, type TeamOverview, type TeamOverviewPerson } from '../../products/work/TeamOverview'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
@@ -48,7 +49,7 @@ const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||
 /** Every Crew in the person's menu, on this network and each connected one, with its Team as the server words it. */
 // Admin only: someone working on that server outside your Teams, as the server words it (activity, never chat text).
 export type AdminPerson = TeamAdminPerson
-export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];company:AdminPerson[];hasCompany?:boolean;error?:string}
+export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];company:AdminPerson[];hasCompany?:boolean;error?:string;shares?:ArtifactShareNotice[]}
 // In-flight promise deduplication shared across concurrent useTeamCrews callers
 // (e.g. TeamMonitor + TeamsOverviewPage + MobileCompanion) for the same request
 // key. Holds only the active pending promise and deletes it immediately on
@@ -108,7 +109,7 @@ export function useTeamCrews(
   lastFetchAtRef.current=Date.now()
   void fetchTeamMonitorInFlight(requestKey,url).then(data=>{
    if(disposed||!isChatIdentityCurrent(identity))return
-   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',overview:data.overview===true,sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error}))})
+   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',overview:data.overview===true,sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error,shares:source.shares||[]}))})
   }).catch(cause=>{if(!disposed&&isChatIdentityCurrent(identity)){const failure=teamFailure(cause);setLoaded({identity,period,sources:[],people:[],summary:'',overview:false,notice:failure.code==='overview_admins_only'?failure.message:'Teams temporarily unavailable. Try again.'})}})
   return()=>{disposed=true}
  },[active,user,allowed,refresh,period,includeCompany,board])
@@ -460,9 +461,11 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
- if(!notice&&!teams.length&&!hasCompany)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
+ // A page shared with you (#8983) waits behind a Pair or chat-copy card; Specific-people shares need no Team, so it shows here too.
+ const sharedCard=<SharedWithYouCard viewer={viewerId} shares={sources.flatMap(source=>source.shares||[])} waiting={!!pairToast||!!forkToast}/>
+ if(!notice&&!teams.length&&!hasCompany)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}{sharedCard}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{forkOfferToast}
+  {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{forkOfferToast}{sharedCard}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. Users can also hide this pill and use Company › Teams (owner, 6 Dec). */}
   {showBoard&&<button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>}
   {showBoard&&open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">

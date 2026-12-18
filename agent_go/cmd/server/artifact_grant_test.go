@@ -130,6 +130,14 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	}
 	id := send()
 	path := "/api/dashboards/by-code/" + id
+	// The person named gets a "shared with you" notice; the sharer and anyone else get none (#8983).
+	notices := func(who string) []artifactShareNotice {
+		return artifactShareNotices(&UserClaims{UserID: who, Username: who})
+	}
+	first := notices("reader")
+	if len(first) != 1 || first[0].Kind != "people" || first[0].URL != "/d/"+id || first[0].By != "owner" || len(notices("owner")) != 0 || len(notices("outsider")) != 0 {
+		t.Fatalf("shared-with-you notices: %+v", first)
+	}
 	if !strings.Contains(request("reader", path, nil, 200), "sample-page") {
 		t.Fatal("missing copy")
 	}
@@ -154,6 +162,9 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	request("outsider", "/api/dashboards/artifact-share", q, 404)
 	if send() != id || !strings.Contains(request("reader", path, nil, 200), "reviewed-second") {
 		t.Fatal("update changed the address or failed to replace the named snapshot")
+	}
+	if again := notices("reader"); len(again) != 1 || again[0].At != first[0].At {
+		t.Fatalf("an update is not a new share: %+v", again)
 	}
 	// An open page learns of the new version: signed-in by ?check=1, public through its hidden version frame (#8935).
 	if !strings.Contains(request("reader", path+"?check=1", nil, 200), `"version":"second"`) {

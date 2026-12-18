@@ -555,7 +555,24 @@ type TeamMonitorConnection struct {
 	Teams      []TeamLiveView    `json:"teams"`
 	Company    []TeamAdminPerson `json:"company,omitempty"`     // everyone on that server and their work
 	HasCompany bool              `json:"has_company,omitempty"` // server exposes Company view even when company=0 omits rows
-	Error      string            `json:"error,omitempty"`
+	// Shares are pages shared with this person on that server (#8983), on the connection because someone named under
+	// Specific people may be in no Team there.
+	Shares []ArtifactShareNotice `json:"shares,omitempty"`
+	Error  string                `json:"error,omitempty"`
+}
+
+// ArtifactShareNotice is one page shared with the viewer: its "shared with you" card (#8983).
+type ArtifactShareNotice struct {
+	Key         string `json:"key"`  // the page (sharer, project, page), the same for a Team copy and a named share
+	Kind        string `json:"kind"` // team or people
+	By          string `json:"by"`
+	ByName      string `json:"by_name"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Team        string `json:"team,omitempty"` // only for a Team share, which the viewer is in
+	URL         string `json:"url"`
+	At          int64  `json:"at"` // when it was shared with the viewer, unix ms
 }
 
 // TeamMonitorResponse is the response of GET /api/crew-team-monitor.

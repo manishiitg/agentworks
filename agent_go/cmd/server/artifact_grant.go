@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -33,6 +35,9 @@ type artifactGrant struct {
 	Version  int              `json:"share_version"`
 	HTML     string           `json:"html,omitempty"`
 	URL      string           `json:"url,omitempty"`
+
+	// Added is when each account was first given the page, unix ms: its "shared with you" card (#8983).
+	Added map[string]int64 `json:"added_at,omitempty"`
 }
 type artifactGrantRequest struct {
 	Mode     string   `json:"mode"`
@@ -196,8 +201,33 @@ func artifactGrants(dir, base, owner string, q artifactGrantRequest, ids []strin
 		return nil, dashboardFailure(400, "Choose specific accounts or explicit public access.")
 	}
 	g.Version++
+	added := g.noteAdded(time.Now())
 	if err := saveArtifactGrant(dir, g); err != nil {
 		return nil, err
 	}
+	for _, person := range added {
+		publishCrewPanelForPerson(person)
+	}
+	if len(added) > 0 {
+		log.Printf("[ARTIFACT_SHARE] event=people_added item=%.12s owner=%s added=%d", g.key(), g.Owner, len(added))
+	}
 	return []artifactGrant{g.info(base)}, nil
+}
+
+// noteAdded records when each reader was first given the page and forgets those taken off it; it returns the new ones.
+func (g *artifactGrant) noteAdded(now time.Time) []string {
+	kept, added := map[string]int64{}, []string{}
+	for _, reader := range g.Readers {
+		if at, ok := g.Added[reader]; ok {
+			kept[reader] = at
+			continue
+		}
+		kept[reader] = now.UnixMilli()
+		added = append(added, reader)
+	}
+	g.Added = kept
+	if len(kept) == 0 {
+		g.Added = nil
+	}
+	return added
 }
