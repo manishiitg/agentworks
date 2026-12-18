@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -125,17 +126,34 @@ func crewTeamQuestionsOnlyAdmits(userID string, target triggerTarget, message st
 	return admissionRefused(crewTeamQuestionsOnlyLine(firstNonEmptyTrimmed(a.Name, a.Tab, "This agent"), a.Examples))
 }
 
-// errWhenAsksPerson refuses a per-person line for someone who is not in the Team.
-var errWhenAsksPerson = errors.New("choose people who are in this Team for When <person> asks")
+// errWhenAsksPerson refuses a per-person line for someone the agent does not reach.
+var errWhenAsksPerson = errors.New("choose people in this Team, or people this agent is shared with, for When <person> asks")
 
-// resolveWhenAsks turns names or user IDs into this Team's people. "" text removes that person's line.
-func resolveWhenAsks(t crewTeam, in map[string]string) (map[string]string, error) {
+// crewAgentReachesPerson: a Team member, or (Online Agents v1, #9057) an active company member on the agent's ask or
+// pairing lists. Per-person lines and pairing for people outside the Team build on this one check.
+func crewAgentReachesPerson(t crewTeam, a crewTeamRegisteredAgent, person string) bool {
+	person = strings.TrimSpace(person)
+	if person == "" {
+		return false
+	}
+	if t.member(person) {
+		return true
+	}
+	if !featureflags.On("online_agents_v1") {
+		return false
+	}
+	listed := slices.Contains(a.AskPeople, person) || slices.Contains(a.OrgAskPeople, person) || slices.Contains(a.People, person)
+	return listed && crewTeamAccountActive(person)
+}
+
+// resolveWhenAsks turns names or user IDs into people the agent reaches. "" text removes that person's line.
+func resolveWhenAsks(t crewTeam, a crewTeamRegisteredAgent, in map[string]string) (map[string]string, error) {
 	labels := crewTeamPersonLabels(t)
 	out := map[string]string{}
 	for who, line := range in {
 		who = strings.TrimSpace(who)
 		id := ""
-		if t.member(who) {
+		if crewAgentReachesPerson(t, a, who) {
 			id = who
 		} else {
 			for person, label := range labels {
@@ -172,7 +190,7 @@ func saveCrewAgentAskRules(ctx context.Context, project, person, key string, whe
 	if err != nil {
 		return err
 	}
-	lines, err := resolveWhenAsks(t, whenAsks)
+	lines, err := resolveWhenAsks(t, t.Agents[stored], whenAsks)
 	if err != nil {
 		return err
 	}

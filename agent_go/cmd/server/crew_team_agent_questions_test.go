@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"context"
 	"strings"
 	"testing"
@@ -206,5 +207,43 @@ func TestQuestionsOnlyEnforcedOnFollowUpInboxSends(t *testing.T) {
 	}
 	if _, err := f.api.sendAgentMessage(priyaCtx, "u-priya", priyaCaller, triggerTarget{}, "Status of ticket ABC-4?", pInbox, ""); err == nil {
 		t.Fatal("revoked teammate should be refused even for a listed question")
+	}
+}
+
+// Online Agents v1 (#9057): a "When <person> asks" line may be saved for anyone the agent reaches (its ask or pairing
+// lists), not only Team members; people the agent does not reach and deactivated accounts are still refused.
+func TestWhenAsksAcceptsChosenCompanyPersonOutsideTeam(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"u-priya","username":"priya","role":"member","products":["work"]},
+		{"id":"u-sam","username":"sam","role":"member","products":["work"]},
+		{"id":"u-gone","username":"gone","role":"member","products":["work"],"disabled":true},
+		{"id":"u-nobody","username":"nobody","role":"member","products":["work"]}
+	]}`)
+	team := crewTeam{On: true, ProjectID: "team", OwnerID: "owner", People: []crewTeamPerson{{UserID: "u-priya"}}}
+	agent := crewTeamRegisteredAgent{ID: "a1", OwnerID: "owner", OrgAskPeople: []string{"u-sam", "u-gone"}}
+
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	lines, err := resolveWhenAsks(team, agent, map[string]string{"u-sam": "Only release questions"})
+	if err != nil {
+		t.Fatalf("outsider on the agent's ask list: %v", err)
+	}
+	if got := (crewTeamAgentRule{WhenAsks: lines}).forAsker("u-sam"); !strings.Contains(got, "Only release questions") {
+		t.Fatalf("forAsker(outsider) = %q", got)
+	}
+	if _, err := resolveWhenAsks(team, agent, map[string]string{"u-priya": "Team member"}); err != nil {
+		t.Fatalf("Team member still accepted: %v", err)
+	}
+	for _, who := range []string{"u-nobody", "u-gone"} {
+		if _, err := resolveWhenAsks(team, agent, map[string]string{who: "x"}); !errors.Is(err, errWhenAsksPerson) {
+			t.Fatalf("%s: err = %v, want errWhenAsksPerson", who, err)
+		}
+	}
+
+	t.Setenv("AGENTWORKS_INSTALL_RING", "")
+	if _, err := resolveWhenAsks(team, agent, map[string]string{"u-sam": "x"}); !errors.Is(err, errWhenAsksPerson) {
+		t.Fatalf("flag off: err = %v, want errWhenAsksPerson", err)
 	}
 }
