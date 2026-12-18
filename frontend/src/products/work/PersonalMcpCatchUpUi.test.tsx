@@ -102,8 +102,8 @@ describe('Personal MCP Catch Up UI touch points (#8986 Slice 4)', () => {
           />,
         )
       })
-      // 1-line compactIdle bar must NOT show extra discovery text while idle.
-      expect(host.textContent).toContain('All caught up')
+      // 1-line idle Catch up bar must NOT show extra discovery text while idle.
+      expect(host.textContent).toContain('Catch up')
       expect(host.textContent).not.toContain('Also in Claude · Codex · Duet')
 
       // Opening Customize reveals the quiet discovery link.
