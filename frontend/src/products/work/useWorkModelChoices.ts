@@ -216,11 +216,21 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
       void llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection, ...(force ? { refresh: true } : {}) }).then(records => {
         if (!cancelled) setAccounts(records)
       }).catch(() => { if (!cancelled) setAccounts([]) })
+      if (event) {
+        clearAccountModelClientCache()
+        if (connection) {
+          void llmConfigService.getProviderManifest(connection).then(manifest => {
+            if (!cancelled) setRemoteManifest(manifest.providers || [])
+          }).catch(() => undefined)
+        } else {
+          void loadProviderManifest()
+        }
+      }
     }
     refreshAccounts()
     window.addEventListener('provider-connections-changed', refreshAccounts)
     return () => { cancelled = true; window.removeEventListener('provider-connections-changed', refreshAccounts) }
-  }, [effectiveWorkspacePath, accountProduct, connection, fetchLocally])
+  }, [effectiveWorkspacePath, accountProduct, connection, fetchLocally, loadProviderManifest])
 
   const refresh = useCallback(async (opts?: { force?: boolean }) => {
     if (macProject) return

@@ -10,6 +10,7 @@ import {
 } from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { useLLMStore } from '../../stores/useLLMStore'
 import { accountRelation } from './ProviderAccounts'
 import { ServersOverview } from './ProvidersOverview'
 import AiPlacesTable from './AiPlacesTable'
@@ -91,9 +92,11 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         llmConfigService.getProviderManifest(),
         llmConfigService.getProviderConnections(forceRemote ? { refresh: true } : undefined),
       ])
+      const allProviders = Array.isArray(manifest.providers) ? manifest.providers : []
+      useLLMStore.setState({ providerManifest: allProviders, providerManifestLoaded: true })
       const order = new Map(manifest.provider_order.map((id, index) => [id, index]))
       setProviders(
-        manifest.providers
+        allProviders
           .filter(provider => provider.integration_kind === 'coding_agent')
           .sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999)),
       )
@@ -453,8 +456,16 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
           </div>
           <GuidedProviderTerminal
             session={updateSession.session}
-            onFinished={next => { setUpdateSession(current => current ? { ...current, session: next } : null); void refresh() }}
-            onClose={() => { setUpdateSession(null); void refresh() }}
+            onFinished={next => {
+              setUpdateSession(current => current ? { ...current, session: next } : null)
+              void refresh()
+              window.dispatchEvent(new CustomEvent('provider-connections-changed', { detail: { refresh: true } }))
+            }}
+            onClose={() => {
+              setUpdateSession(null)
+              void refresh()
+              window.dispatchEvent(new CustomEvent('provider-connections-changed', { detail: { refresh: true } }))
+            }}
           />
         </div>
       )}

@@ -95,35 +95,51 @@ func agyLoginFor(opts *llmtypes.CallOptions) agyLogin {
 		return agyLogin{home: home, keyMode: strings.TrimSpace(llmtypes.ProviderAccountCredentialValue(opts, "GEMINI_API_KEY")) != ""}
 	}
 	base, _ := os.UserHomeDir()
-	return agyLogin{keyMode: UsesAPIKey(base, os.Getenv("GEMINI_API_KEY"))}
+	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	if apiKey == "" {
+		apiKey = strings.TrimSpace(os.Getenv("GOOGLE_API_KEY"))
+	}
+	return agyLogin{keyMode: UsesAPIKey(base, apiKey)}
 }
 
 // agyAccountEnv makes an account's agy keep its Google sign-in in a file in that account's home. agy 1.5 otherwise
 // keeps every Google sign-in in one system keychain entry, so two accounts would share one login; it writes the file
 // only when it believes it runs over SSH (the same settings T3 Code uses).
 //
+// When the run uses Google OAuth (not API-key mode), ambient GEMINI_API_KEY and GOOGLE_API_KEY are stripped so
+// acpcli does not select authenticate(methodId="gemini-api-key") and force agy acp into Gemini API mode (#8881).
+//
 // Every launch also turns agy's self-update off: an agy that updates itself in place mid-session swaps the binary a
 // running chat uses. agy's docs name the value "true"; the interactive CLI keeps updating with "1" (T3 Code #42545).
 func agyAccountEnv(env []string, opts *llmtypes.CallOptions) []string {
-	if agyLoginFor(opts).home == "" {
-		return agyNoAutoUpdate(env)
-	}
+	login := agyLoginFor(opts)
 	out := make([]string, 0, len(env)+3)
 	ssh := ""
 	for _, entry := range env {
-		if strings.HasPrefix(entry, "AGY_ACP_FORCE_FILE_STORAGE=") || strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") {
+		if strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") {
 			continue
 		}
-		if value, ok := strings.CutPrefix(entry, "SSH_CONNECTION="); ok {
-			ssh = value
+		if !login.keyMode && (strings.HasPrefix(entry, "GEMINI_API_KEY=") || strings.HasPrefix(entry, "GOOGLE_API_KEY=")) {
 			continue
+		}
+		if login.home != "" {
+			if strings.HasPrefix(entry, "AGY_ACP_FORCE_FILE_STORAGE=") {
+				continue
+			}
+			if value, ok := strings.CutPrefix(entry, "SSH_CONNECTION="); ok {
+				ssh = value
+				continue
+			}
 		}
 		out = append(out, entry)
 	}
-	if ssh == "" {
-		ssh = AgyFileLoginSSHConnection
+	if login.home != "" {
+		if ssh == "" {
+			ssh = AgyFileLoginSSHConnection
+		}
+		out = append(out, "SSH_CONNECTION="+ssh, "AGY_ACP_FORCE_FILE_STORAGE=1")
 	}
-	return append(out, "SSH_CONNECTION="+ssh, "AGY_ACP_FORCE_FILE_STORAGE=1", agyDisableAutoUpdateEnv+"=true")
+	return append(out, agyDisableAutoUpdateEnv+"=true")
 }
 
 const agyDisableAutoUpdateEnv = "AGY_CLI_DISABLE_AUTO_UPDATE"
