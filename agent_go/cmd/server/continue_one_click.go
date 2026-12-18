@@ -114,8 +114,9 @@ func (api *StreamingAPI) handleRunOnlineOneClick(w http.ResponseWriter, r *http.
 	continueOnlineCards.Lock()
 	plan := continueOnlineCards.plans[key]
 	start := plan != nil && plan.Status == "proposed"
+	jobs := 0
 	if start {
-		plan.chooseReview(nil)
+		jobs = plan.moveRunningJobs()
 		plan.Status, plan.Steps, plan.Done = "moving", nil, nil
 	}
 	space, online, reason := "", "", ""
@@ -130,7 +131,7 @@ func (api *StreamingAPI) handleRunOnlineOneClick(w http.ResponseWriter, r *http.
 	if space == onlineSpaceTeam {
 		kind = "team"
 	}
-	logOnlineAgent("placed", "project", project, "agent", record.ConversationKey, "space", firstNonEmptyTrimmed(online, "new"), "kind", kind, "reason", reason, "outcome", "started")
+	logOnlineAgent("placed", "project", project, "agent", record.ConversationKey, "space", firstNonEmptyTrimmed(online, "new"), "kind", kind, "reason", reason, "schedules", jobs, "outcome", "started")
 	log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s auto=one_click", project, online)
 	externalJSON(w, map[string]any{"status": "moving", "session": record.SessionID})
 }

@@ -28,6 +28,7 @@ type transferChoice struct {
 	AgentSkipped bool   `json:"agent_skipped,omitempty"`
 	ProjectWide  bool   `json:"project_wide,omitempty"`
 	reuseOnly    bool   // existing personal connector on this same account; never import
+	running      bool   // a schedule or Watcher that is switched on at the source; one click moves only these
 	kind, ref    string
 	signature    [32]byte
 	pin          *portablePluginPin
@@ -45,6 +46,23 @@ func (p *continueOnlinePlan) option(group, kind, ref, label, detail string) *tra
 	row := &transferChoice{ID: uuid.NewString(), Group: group, Label: label, Detail: detail, kind: kind, ref: ref, Selected: kind != "timer" && kind != slackWatchKind}
 	p.Review = append(p.Review, row)
 	return row
+}
+
+// moveRunningJobs is the one-click choice (owner, 18 Dec 19:25): every schedule and Slack Watcher that is switched on
+// moves with no question; paused ones stay on the Mac, so a second move never adds a second online job. Other rows
+// keep their defaults. It returns how many jobs will move.
+func (p *continueOnlinePlan) moveRunningJobs() int {
+	n := 0
+	for _, row := range p.Review {
+		if row.kind != "timer" && row.kind != slackWatchKind {
+			continue
+		}
+		row.Selected = row.running && !row.Unavailable
+		if row.Selected {
+			n++
+		}
+	}
+	return n
 }
 
 func (p *continueOnlinePlan) chooseReview(choices map[string]bool) bool {
@@ -184,6 +202,7 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 				}
 				row := p.option("Slack Watchers", slackWatchKind, s.ID, firstNonEmptyTrimmed(s.Name, "Slack Watcher"), detail)
 				row.signature = slackWatchSignature(s)
+				row.running = s.Enabled
 			}
 			continue
 		}
@@ -199,6 +218,7 @@ func (api *StreamingAPI) reviewContinuation(ctx context.Context, user string, p 
 		}
 		row := p.option(transferSchedules, "timer", s.ID, label, detail)
 		row.signature = timerSignature(req, s.Enabled)
+		row.running = s.Enabled
 	}
 	log.Printf("[CONTINUE_ONLINE] event=review project=%s machine=%t team=%t items=%d notices=%d", p.macProject, p.Machine, p.CheckTeam, len(p.Review), len(p.Notices))
 }
