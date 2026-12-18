@@ -77,6 +77,31 @@ browser shows what the server says and sends what the person typed. Do not add
 browser-side queues, holds or policy copies; remove existing ones when you
 touch that code.
 
+## Frontend and backend code
+
+Keep code clean and easy to follow: extract a focused helper when 2–3+ callers
+repeat the same guard, lookup or normalization, and fix structural waste
+(repeated reads, renders or polling) before adding a cache.
+
+1. **Frontend (`frontend/`):** consume generated wire types from
+   `frontend/src/generated/` (`agent_go/pkg/apicontract` via `schema-gen`)
+   instead of hand-declaring server payloads or casting through `any`. Follow
+   `frontend/THEMING.md` and `docs/ui-design-guidelines.md`: use semantic theme
+   classes (never hard-coded Tailwind palette colours) and shared headers/tabs
+   (`WorkspacePanelHeader`, `WorkspaceViewHeader`, `WorkspaceViewTabs`). Keep
+   Zustand selectors narrow, avoid synchronous `useLayoutEffect` state updates
+   on tab switch, per-hook `window` listeners and needless `key={tabId}`
+   remounts, cap inactive session buffers, and stop polling on terminal errors
+   (`not_owner`, `403`, gone resources).
+2. **Backend (`agent_go/`):** keep `agent_go/cmd/server/` handlers thin (auth,
+   parse, one domain helper, encode) and share repeated access, path or store
+   lookups. Put shared HTTP/SSE DTOs in `agent_go/pkg/apicontract/` and
+   regenerate schemas/TS types when they change. Check and wrap returned errors
+   (`%w`) with stable `reason=` codes on refusals, never hold DB transactions
+   or locks across network/LLM/disk I/O, bound goroutine lifetimes with
+   `context.Context`, and avoid N+1 directory scans or repeated file decodes
+   inside per-item loops.
+
 ## Real work and speed over extra safety layers
 
 Make the product easy to use first. When ease of use and an extra protection
