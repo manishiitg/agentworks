@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -74,7 +75,27 @@ func failClosedToBridgeOnly(llmAgent *agent.LLMAgentWrapper, sessionID, why stri
 // finalized. A read-only guard path stays read-only for the CLI; blocked paths
 // inside a granted folder are not carved out (Landlock only adds access), and
 // the bridge tools still enforce them.
-func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, provider, workingDir string, base *llmtypes.CLISecurityPolicy, runtimeDir ...string) {
+func appendUniqueReadPaths(existing, extra []string) []string {
+	if len(extra) == 0 {
+		return existing
+	}
+	seen := make(map[string]bool, len(existing))
+	for _, p := range existing {
+		seen[filepath.Clean(p)] = true
+	}
+	out := append([]string(nil), existing...)
+	for _, p := range extra {
+		c := filepath.Clean(strings.TrimSpace(p))
+		if c == "" || c == "." || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, provider, workingDir, workspace string, base *llmtypes.CLISecurityPolicy, runtimeDir ...string) {
 	if llmAgent == nil {
 		return
 	}
@@ -94,13 +115,22 @@ func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, prov
 		log.Printf("[CLI_SANDBOX] session=%s provider=%s person=%s os=%s personal_host=true sandbox=none tools=%s", sessionID, provider, personID, cliHostOS, llmAgent.CodingAgentToolsMode())
 		return
 	case cliRunSeatbelt:
-		applyCLISeatbelt(llmAgent, sessionID, provider, resolved)
+		policy := *resolved
+		if brainPaths, brainSkipped := authorizedBrainMirrorReadPaths(context.Background(), personID, workspace); len(brainPaths) > 0 || brainSkipped > 0 {
+			policy.WorkspaceReadPaths = appendUniqueReadPaths(policy.WorkspaceReadPaths, brainPaths)
+			log.Printf("[CLI_LANDLOCK] event=brain_mirrors session=%s person=%s granted=%d skipped=%d", sessionID, personID, len(brainPaths), brainSkipped)
+		}
+		applyCLISeatbelt(llmAgent, sessionID, provider, &policy)
 		return
 	case cliRunBridgeOnly:
 		failClosedToBridgeOnly(llmAgent, sessionID, why)
 		return
 	}
 	policy := *resolved
+	if brainPaths, brainSkipped := authorizedBrainMirrorReadPaths(context.Background(), personID, workspace); len(brainPaths) > 0 || brainSkipped > 0 {
+		policy.WorkspaceReadPaths = appendUniqueReadPaths(policy.WorkspaceReadPaths, brainPaths)
+		log.Printf("[CLI_LANDLOCK] event=brain_mirrors session=%s person=%s granted=%d skipped=%d", sessionID, personID, len(brainPaths), brainSkipped)
+	}
 	if err := llmAgent.SetCLISecurityPolicy(&policy); err != nil {
 		failClosedToBridgeOnly(llmAgent, sessionID, fmt.Sprintf("the Landlock policy could not be attached (%v)", err))
 		return

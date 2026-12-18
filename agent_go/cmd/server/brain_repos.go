@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
@@ -1327,4 +1328,41 @@ func (api *StreamingAPI) externalBrainSearchCall(w http.ResponseWriter, r *http.
 		payload["skipped_repos"] = skipped
 	}
 	externalJSON(w, payload)
+}
+
+// authorizedBrainMirrorReadPaths returns the existing local `<owner>__<repo>/repo` directories
+// for Knowledge Base repositories attached to this workspace that the caller has GitHub read
+// access to. Used by CLI sandbox policies (Landlock / Seatbelt) so native tools (ls, rg, Read)
+// can read authorized Knowledge Base mirrors read-only without exposing index.sqlite or other
+// users' repositories.
+func authorizedBrainMirrorReadPaths(ctx context.Context, personID, workspace string) (paths []string, skipped int) {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return nil, 0
+	}
+	effective := effectiveBrainRepos(ctx, personID, workspace)
+	if len(effective) == 0 {
+		return nil, 0
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	allowed, skippedList, _ := authorizeBrainReposForCaller(checkCtx, personID, workspace, effectiveBrainRepoSlugs(effective))
+	if len(allowed) == 0 {
+		return nil, len(skippedList)
+	}
+	mgr, err := brainRepoManager()
+	if err != nil {
+		return nil, len(skippedList)
+	}
+	for _, slug := range allowed {
+		st, err := mgr.Status(slug)
+		if err != nil || !st.Synced || strings.TrimSpace(st.LocalPath) == "" {
+			continue
+		}
+		clean := filepath.Clean(st.LocalPath)
+		if info, err := os.Stat(clean); err == nil && info.IsDir() {
+			paths = append(paths, clean)
+		}
+	}
+	return paths, len(skippedList)
 }
