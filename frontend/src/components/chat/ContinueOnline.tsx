@@ -114,10 +114,14 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
       startedHere.current = plan.id || ''
       setPreparing(false)
     }
-    if (!preparing && plan?.status !== 'moving') return
-    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 1500)
-    return () => window.clearInterval(timer)
-  }, [plan?.id, plan?.status, preparing, load])
+    // A different view can start or cancel an App move while this one still shows the proposal.
+    const waiting = plan?.app && (plan.status === 'proposed' || plan.status === 'failed')
+    if (!preparing && plan?.status !== 'moving' && !waiting) return
+    const refresh = () => { if (!document.hidden) void load() }
+    document.addEventListener('visibilitychange', refresh)
+    const timer = window.setInterval(refresh, waiting ? 5000 : 1500)
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
+  }, [plan?.id, plan?.status, plan?.app, preparing, load])
   useEffect(() => {
     if (!preparing || streaming) return
     const timer = window.setTimeout(() => setPreparing(false), 10000)
@@ -177,9 +181,11 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   </label>
   const act = async (action: 'move' | 'stop' | 'cancel' | 'add_key') => {
     setBusy(action); setError('')
+    ++loadSeqRef.current
     try {
       if (action === 'move') startedHere.current = plan.id || ''
       const result = await teamRequest<ContinueOnlinePlan>({ project }, '/continue-online/card', 'POST', { key: chatKey, id: plan.id, action, send, choices: Object.fromEntries(review.map(row => [row.id, chosen(row)])) })
+      ++loadSeqRef.current
       if (result?.status === 'moving' && result.id) startedHere.current = result.id
       setPlan(result?.status ? result : null)
     } catch (cause) { setError(failure(cause)) } finally { setBusy('') }

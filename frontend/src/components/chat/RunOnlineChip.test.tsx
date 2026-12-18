@@ -272,3 +272,11 @@ it('shows a linked machine failure rather than sending the user to start a Team'
   expect(dialogText()).not.toContain('Missing binding')
   expect(send).not.toHaveBeenCalled()
 })
+
+it('uses a fixed cloud title and shows the App name separately', async () => {
+  request.mockResolvedValueOnce({ places: [mine, team] })
+  await act(async () => root.render(<ContinueDestinationDialog {...source} app={{ id: 'items', title: 'Move inventory' }} close={vi.fn()} />))
+  expect(document.querySelector('#continue-title')?.textContent).toBe('Move to cloud')
+  expect(dialogText()).toContain('Move inventory')
+  expect(send).not.toHaveBeenCalled()
+})

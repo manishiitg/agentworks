@@ -345,7 +345,11 @@ func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerN
 		log.Printf("[NEXT_CARD] event=resolved session=%s reason=forwarded saved=true event_id=%s", sessionID, card.EventID)
 	}
 	setActiveNextCard(sessionID, nil, "forwarded")
-	workerForwardsOut.Store(sessionID, workerForwardOut{PromptID: workerNextCardPromptID, Parent: card.Parent, ParentKey: card.ParentKey, Owner: card.Owner})
+	if !rememberForwardedCard(sessionID, card) {
+		api.observeRuntimeSnapshot(sessionID)
+		api.publishSessionChanged(sessionID)
+		return false
+	}
 	log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d kind=next_card", sessionID, workerNextCardPromptID, card.ParentKey, via, card.Minutes)
 	api.observeRuntimeSnapshot(sessionID)
 	api.publishSessionChanged(sessionID)

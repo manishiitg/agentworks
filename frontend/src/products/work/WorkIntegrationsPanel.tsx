@@ -88,14 +88,14 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
   if (accessLoading) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading project access…</p>
   return <div className="flex h-full min-h-0 flex-col bg-background">
     {/* The Access page opens straight on its tabs, without a title row (owner, 4 Nov). */}
-    {tab !== 'access' && <WorkspaceViewHeader icon={Server} title={labels[tab]} />}
+    {tab !== 'access' && tab !== 'brain' && <WorkspaceViewHeader icon={Server} title={labels[tab]} />}
     <div data-ui-view-section={tab === 'apps' ? integrationSection : tab} className={`min-h-0 flex-1 overflow-y-auto ${tab === 'access' ? '' : 'p-4'}`}>
       <>
         {/* One Access page in the Mac app and on the website (owner, 5 Nov); the server's reply decides its rows. */}
         {tab === 'access' && <div><YourComputerPanel projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onFullScreen={onFullScreen} onBack={onBack} /></div>}
         {tab === 'computer-use' && canEdit && isLocalDeployment() && <ComputerUsePanel projectId={projectId} />}
         {tab === 'apps' && <ProjectIntegrationPanel github workspacePath={workspacePath} tabId={tabId} placeNoun="Project" section={integrationSection} canEdit={canEdit} onAsk={draft} onAppsSaved={onAppsSaved} onSecretSelectionSaved={onAppsSaved} laptop={<CodeLocalFilesSettings sessionId={sessionId} />} />}
-        {tab === 'brain' && <ProjectKnowledgebasePanel workspacePath={workspacePath} projectId={projectId} onAsk={draft} />}
+        {tab === 'brain' && <ProjectKnowledgebasePanel connection={remoteConnId} workspacePath={workspacePath} projectId={projectId} onAsk={draft} />}
         {tab === 'folders' && <WorkFoldersSection onOpenComputer={canEdit ? () => setTab('access') : undefined} workspacePath={workspacePath} />}
         {/* Online/server projects use CodeLocalFilesSettings ("Your computer"); local Linux uses WorkFoldersSection
             (Landlock). Local macOS projects omit Folders on this Mac since there is no Mac OS sandbox (#7526). */}

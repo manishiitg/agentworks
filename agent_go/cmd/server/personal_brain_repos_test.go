@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/mcpagent/oauth"
@@ -610,5 +611,138 @@ func TestIsDirectPrivateBrainTurnBlocksSharedAndAutomatedOrigins(t *testing.T) {
 		if isDirectPrivateBrainTurn(ctx, tc.req, tc.session, "alice", tc.readOnly, tc.askOnly) {
 			t.Fatalf("isDirectPrivateBrainTurn(%s) = true, want false", tc.name)
 		}
+	}
+}
+
+func TestBrainViewerPanelEndpointsBlockBridgeAndNonViewerTokens(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+
+	f, _ := newExternalCrewCommandFixture(t)
+
+	// CLI OAuth allowlist must never admit /api/brain-repos or /api/brain-repos/search.
+	for _, check := range []struct{ method, path string }{
+		{http.MethodGet, "/api/brain-repos"},
+		{http.MethodPost, "/api/brain-repos"},
+		{http.MethodPost, "/api/brain-repos/search"},
+	} {
+		if cliOAuthAllowedPath(check.method, check.path) {
+			t.Fatalf("cliOAuthAllowedPath(%s %s) = true, want false", check.method, check.path)
+		}
+	}
+
+	common.SetBridgeTokenSecret(common.NewBridgeTokenSecret())
+	t.Cleanup(func() { common.SetBridgeTokenSecret("") })
+	bridgeToken := common.BridgeTokenForSession("sess-bridge-1")
+	cases := []struct {
+		name  string
+		build func(method, target string, body []byte) *http.Request
+	}{
+		{
+			name: "access_token_pat_or_oauth",
+			build: func(method, target string, body []byte) *http.Request {
+				req := httptest.NewRequest(method, target, bytes.NewReader(body))
+				claims := &UserClaims{UserID: "owner", Username: "owner", AccessToken: &accesstokens.Token{UserID: "owner"}}
+				return req.WithContext(context.WithValue(req.Context(), UserContextKey, claims))
+			},
+		},
+		{
+			name: "bridge_session_context",
+			build: func(method, target string, body []byte) *http.Request {
+				req := httptest.NewRequest(method, target, bytes.NewReader(body))
+				ctx := context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
+				ctx = context.WithValue(ctx, common.ChatSessionIDKey, "sess-bridge-1")
+				return req.WithContext(ctx)
+			},
+		},
+		{
+			name: "bridge_bearer_token",
+			build: func(method, target string, body []byte) *http.Request {
+				req := httptest.NewRequest(method, target, bytes.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+bridgeToken)
+				return req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"}))
+			},
+		},
+		{
+			name: "bot_route_claims",
+			build: func(method, target string, body []byte) *http.Request {
+				req := httptest.NewRequest(method, target, bytes.NewReader(body))
+				claims := &UserClaims{UserID: "owner", Username: "owner", Provider: "bot_route", BotRouteGrant: "grant-1"}
+				return req.WithContext(context.WithValue(req.Context(), UserContextKey, claims))
+			},
+		},
+		{
+			name: "scoped_preview_claims",
+			build: func(method, target string, body []byte) *http.Request {
+				req := httptest.NewRequest(method, target, bytes.NewReader(body))
+				claims := &UserClaims{UserID: "owner", Username: "owner", Scope: "report-preview"}
+				return req.WithContext(context.WithValue(req.Context(), UserContextKey, claims))
+			},
+		},
+	}
+
+	postBody, _ := json.Marshal(map[string]any{
+		"workspace_path": externalCommandCrewRoot,
+		"action":         "add",
+		"scope":          "personal",
+		"repo":           "alice-org/private-notes",
+	})
+	searchBody, _ := json.Marshal(map[string]any{
+		"workspace_path": externalCommandCrewRoot,
+		"query":          "secret",
+	})
+
+	for _, tc := range cases {
+		getRec := httptest.NewRecorder()
+		f.api.handleBrainRepos(getRec, tc.build(http.MethodGet, "/api/brain-repos?workspace_path="+externalCommandCrewRoot, nil))
+		if getRec.Code != http.StatusForbidden {
+			t.Fatalf("%s GET /api/brain-repos = %d, want 403 (%s)", tc.name, getRec.Code, getRec.Body.String())
+		}
+
+		postRec := httptest.NewRecorder()
+		f.api.handleBrainRepos(postRec, tc.build(http.MethodPost, "/api/brain-repos", postBody))
+		if postRec.Code != http.StatusForbidden {
+			t.Fatalf("%s POST /api/brain-repos = %d, want 403 (%s)", tc.name, postRec.Code, postRec.Body.String())
+		}
+
+		searchRec := httptest.NewRecorder()
+		f.api.handleBrainReposSearch(searchRec, tc.build(http.MethodPost, "/api/brain-repos/search", searchBody))
+		if searchRec.Code != http.StatusForbidden {
+			t.Fatalf("%s POST /api/brain-repos/search = %d, want 403 (%s)", tc.name, searchRec.Code, searchRec.Body.String())
+		}
+	}
+}
+
+func TestBrainSearchToolDescriptionIncludesCitationAndPrivacyGuidance(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	markPrivateBrainTurn("sess-desc", "default", "/tmp/local-proj", "", true)
+	t.Cleanup(func() { privateBrainTurns.Delete("sess-desc") })
+
+	tools, _, _ := createBrainRepoTools("default", "sess-desc", "/tmp/local-proj", false)
+	var searchDesc string
+	for _, tool := range tools {
+		if tool.Function != nil && tool.Function.Name == toolBrainSearch {
+			searchDesc = tool.Function.Description
+			break
+		}
+	}
+	if !strings.Contains(searchDesc, "[Title](#brain/owner/repo/relative/path)") {
+		t.Fatalf("brain_search description missing citation format: %q", searchDesc)
+	}
+	if !strings.Contains(strings.ToLower(searchDesc), "never use personal excerpts in shared replies") {
+		t.Fatalf("brain_search description missing personal privacy guidance: %q", searchDesc)
+	}
+
+	var extDesc string
+	externalBrainSearchDefinition(func(name, desc string, _, _ bool, _ map[string]any, _ ...string) {
+		if name == toolBrainSearch {
+			extDesc = desc
+		}
+	})
+	if !strings.Contains(extDesc, "[Title](#brain/owner/repo/relative/path)") {
+		t.Fatalf("external brain_search description missing citation format: %q", extDesc)
 	}
 }

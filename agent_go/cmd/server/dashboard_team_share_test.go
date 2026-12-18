@@ -278,6 +278,14 @@ func TestAppPublishChecksTeamAndOnlineOwner(t *testing.T) {
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
 	}
+	// A Team member alone is not a project editor. Use an actual builder
+	// for the remaining audience, stale review and removal assertions.
+	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "editing access") {
+		t.Fatalf("non-editor: %d %s", w.Code, w.Body)
+	}
+	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
 	if w := save("other"); w.Code != 409 || !strings.Contains(w.Body.String(), "beyond its Team") {
 		t.Fatalf("member: %d %s", w.Code, w.Body)
 	}

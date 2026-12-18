@@ -245,6 +245,10 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
 	if pick != nil {
 		plan.App = pick.app
+		if len(plan.history) == 0 && pick.app != "" && api.eventStore != nil && record.SessionID != "" {
+			plan.history = appFirstRequest(api.eventStore.LastEventsRaw(record.SessionID, 120), pick)
+			log.Printf("[CONTINUE_ONLINE] event=app_first_request project=%s session=%s matched=%t", macProject, record.SessionID, len(plan.history) > 0)
+		}
 		plan.access = pick.access
 	}
 	if pick != nil && pick.place.Kind == "ssh" {
