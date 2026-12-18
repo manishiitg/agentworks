@@ -16,7 +16,7 @@ import {
   type BrainCitationTarget,
   type OpenBrainCitationDetail,
 } from './brainCitation'
-import { ConversationMarkdownRenderer } from '../components/ui/MarkdownRenderer'
+import { ConversationMarkdownRenderer, MarkdownRenderer } from '../components/ui/MarkdownRenderer'
 
 vi.mock('../services/api', () => ({
   getApiBaseUrl: () => 'http://localhost:18743',
@@ -209,7 +209,7 @@ describe('brainCitation (#9031)', () => {
       await act(async () => {
         root.render(
           <BrainCitationProjectContext.Provider value="proj-1">
-            <ConversationMarkdownRenderer content={markdown} untrustedContent />
+            <MarkdownRenderer content={markdown} untrustedContent />
           </BrainCitationProjectContext.Provider>,
         )
       })
