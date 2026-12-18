@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,13 +51,30 @@ func saveTestConversationRecord(t *testing.T, owner string, rec ProductConversat
 	}
 }
 
-func withFixedPairClock(t *testing.T, start time.Time) *time.Time {
+type fixedPairClock struct {
+	mu  sync.RWMutex
+	now time.Time
+}
+
+func (c *fixedPairClock) Get() time.Time {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.now
+}
+
+func (c *fixedPairClock) Set(ts time.Time) {
+	c.mu.Lock()
+	c.now = ts.UTC()
+	c.mu.Unlock()
+}
+
+func withFixedPairClock(t *testing.T, start time.Time) *fixedPairClock {
 	t.Helper()
-	now := start.UTC()
+	clock := &fixedPairClock{now: start.UTC()}
 	prev := crewPairNow
-	crewPairNow = func() time.Time { return now }
+	crewPairNow = clock.Get
 	t.Cleanup(func() { crewPairNow = prev })
-	return &now
+	return clock
 }
 
 func TestCrewTeamPairExpiryLifecycleAndCapabilityGate(t *testing.T) {
@@ -74,7 +92,7 @@ func TestCrewTeamPairExpiryLifecycleAndCapabilityGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	now := withFixedPairClock(t, base)
+	clock := withFixedPairClock(t, base)
 
 	agentID := "team-agent-11111111-1111-1111-1111-111111111111"
 	team := crewTeam{
@@ -276,7 +294,7 @@ func TestCrewTeamPairExpiryLifecycleAndCapabilityGate(t *testing.T) {
 
 	// 8. Malformed pair_expires_at fails closed.
 	badAgent := crewTeamRegisteredAgent{OwnerID: "owner", InTeam: true, PairExpiresAt: "not-a-timestamp"}
-	if !badAgent.pairExpiredAt(*now) || badAgent.audienceAt(*now) != crewTeamAudienceOnlyMe || badAgent.canReadAt("priya", *now) {
+	if !badAgent.pairExpiredAt(clock.Get()) || badAgent.audienceAt(clock.Get()) != crewTeamAudienceOnlyMe || badAgent.canReadAt("priya", clock.Get()) {
 		t.Fatal("malformed pair_expires_at must fail closed")
 	}
 }
@@ -286,6 +304,8 @@ func TestCrewTeamPairExpiryLiveReadsStreamsQueuedWritesAndCoOwnerPreserved(t *te
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"owner","username":"alex","role":"member","products":["work"]},
 		{"id":"coowner","username":"casey","role":"member","products":["work"]},
@@ -294,7 +314,7 @@ func TestCrewTeamPairExpiryLiveReadsStreamsQueuedWritesAndCoOwnerPreserved(t *te
 	]}`)
 
 	base := time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC)
-	now := withFixedPairClock(t, base)
+	clock := withFixedPairClock(t, base)
 
 	projectID := "online-timer-proj"
 	wsPath := "Crew/" + projectID
@@ -373,7 +393,7 @@ func TestCrewTeamPairExpiryLiveReadsStreamsQueuedWritesAndCoOwnerPreserved(t *te
 	}
 
 	// Advance clock past pair_expires_at WITHOUT running cleanup sweep yet!
-	*now = base.Add(31 * time.Minute)
+	clock.Set(base.Add(31 * time.Minute))
 
 	// 1. Live & retained reads fail closed immediately for priya and sam.
 	if limit := api.crewSessionChatLimit(reqAs("priya", "/api/sessions/"+sessionID+"/events"), sessionID); limit == nil {
@@ -446,7 +466,7 @@ func TestCrewTeamPairExpiryLiveReadsStreamsQueuedWritesAndCoOwnerPreserved(t *te
 	}
 
 	// 6. Live server SSE stream closes immediately on next event after expiry without leaking the event.
-	*now = base.Add(10 * time.Minute) // active again for stream connect
+	clock.Set(base.Add(10 * time.Minute)) // active again for stream connect
 	sseCtx, cancelSSE := context.WithCancel(context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "priya", Username: "priya", Provider: "web"}))
 	defer cancelSSE()
 	sseReq := mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/api/sessions/"+sessionID+"/events/stream", nil).WithContext(sseCtx), map[string]string{"session_id": sessionID})
@@ -464,12 +484,12 @@ func TestCrewTeamPairExpiryLiveReadsStreamsQueuedWritesAndCoOwnerPreserved(t *te
 		cancelSSE()
 		t.Fatal("SSE stream never flushed initial status")
 	}
-	*now = base.Add(35 * time.Minute)
+	clock.Set(base.Add(35 * time.Minute))
 	store.AddEvent(sessionID, events.Event{
 		ID:        "ev-after-expiry",
 		Type:      "user_message",
 		SessionID: sessionID,
-		Timestamp: *now,
+		Timestamp: clock.Get(),
 		Data: unifiedevents.NewAgentEvent(&unifiedevents.GenericEventData{
 			Data: map[string]interface{}{"content": "POST_EXPIRY_SECRET_LINE"},
 		}),
@@ -493,7 +513,7 @@ func TestCrewTeamPairExpiryLiveReadsStreamsQueuedWritesAndCoOwnerPreserved(t *te
 		t.Fatalf("re-pair after expiry = %d %s", rePairRec.Code, rePairRec.Body.String())
 	}
 	reloaded, _ := readCrewTeam(projectID)
-	if reloaded.Agents[agentID].PairExpiresAt != "" || !reloaded.pairAllows(agentID, "priya", *now) {
+	if reloaded.Agents[agentID].PairExpiresAt != "" || !reloaded.pairAllows(agentID, "priya", clock.Get()) {
 		t.Fatalf("re-pair after expiry should be active with No timer: %+v", reloaded.Agents[agentID])
 	}
 }
@@ -503,6 +523,8 @@ func TestCrewTeamPairExpiryOfflineOwnerSweepHeldWritesAndMirrors(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
 	prevMirrorPref := claudeAIMirrorPrefOverride
 	claudeAIMirrorPrefOverride = filepath.Join(t.TempDir(), "claude-ai-mirror-prefs.json")
 	t.Cleanup(func() { claudeAIMirrorPrefOverride = prevMirrorPref })
@@ -513,7 +535,7 @@ func TestCrewTeamPairExpiryOfflineOwnerSweepHeldWritesAndMirrors(t *testing.T) {
 	]}`)
 
 	base := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	now := withFixedPairClock(t, base)
+	clock := withFixedPairClock(t, base)
 
 	projectID := "offline-mac-proj"
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
@@ -644,7 +666,7 @@ func TestCrewTeamPairExpiryOfflineOwnerSweepHeldWritesAndMirrors(t *testing.T) {
 	}
 
 	// Advance clock past expiry with owner Mac completely offline (no relay socket!).
-	*now = base.Add(31 * time.Minute)
+	clock.Set(base.Add(31 * time.Minute))
 
 	// Before sweep: open Mac watch stream closes, retained Mac read refuses, held pair send permanently refused, mirror shows pair_expired.
 	if crewMacTeamWatchAllowed(watchCtxReq, projectID) {
@@ -660,8 +682,27 @@ func TestCrewTeamPairExpiryOfflineOwnerSweepHeldWritesAndMirrors(t *testing.T) {
 		t.Fatalf("expected mirror resolution pair_expired, got %+v", resolved)
 	}
 
+	// Linked-Team projection of the online project row reflects expiry immediately (no Pair audience, Ask preserved).
+	linkedTeam := crewTeam{
+		ProjectID: "linked-team-proj",
+		OwnerID:   "owner",
+		On:        true,
+		Projects:  []crewTeamProject{{ProjectID: mirrorProj}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"linked-agent-1": {
+				ID:      "linked-agent-1",
+				OwnerID: crewTeamProjectMakerID(mirrorProj, "owner"),
+				ChatKey: mirrorChatKey,
+			},
+		},
+	}
+	projected := linkedTeam.withProjectRecord(linkedTeam.Agents["linked-agent-1"])
+	if projected.InTeam || len(projected.People) != 0 || projected.PairAccess != nil || !projected.Shared || projected.PairExpiresAt != expiresAt {
+		t.Fatalf("linked-Team projection did not fail closed on expired pair: %+v", projected)
+	}
+
 	// Periodic cleanup sweep reverts BOTH expired teams to Off, preserves Shared (Ask), purges held pair sends, and revokes mirrors.
-	if n := sweepExpiredCrewTeamPairs(context.Background(), *now); n != 2 {
+	if n := sweepExpiredCrewTeamPairs(context.Background(), clock.Get()); n != 2 {
 		t.Fatalf("sweepExpiredCrewTeamPairs = %d, want 2", n)
 	}
 	after, err := readCrewTeam(projectID)
@@ -691,7 +732,7 @@ func TestCrewTeamPairExpiryOfflineOwnerSweepHeldWritesAndMirrors(t *testing.T) {
 
 	// Second sweep is a clean no-op with no revision churn.
 	revBefore := after.Revision
-	if n := sweepExpiredCrewTeamPairs(context.Background(), *now); n != 0 {
+	if n := sweepExpiredCrewTeamPairs(context.Background(), clock.Get()); n != 0 {
 		t.Fatalf("second sweep = %d, want 0", n)
 	}
 	afterSecond, _ := readCrewTeam(projectID)
