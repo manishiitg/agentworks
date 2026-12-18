@@ -128,18 +128,6 @@ func TestArtifactGrantHTTP(t *testing.T) {
 		}
 		return out.Shares[0].ID
 	}
-	request("owner", "/api/dashboards/artifact-share", q, 403)
-	publicRequest := q
-	publicRequest.Access = "public"
-	publicRequest.Emails = nil
-	request("owner", "/api/dashboards/artifact-share", publicRequest, 403)
-	for _, mode := range []string{"publish", "recipients", "update"} {
-		data := request("owner", "/api/dashboards", map[string]any{"action": "artifact_share", "mode": mode}, 403)
-		if !strings.Contains(data, "not enabled") {
-			t.Fatal("wrong refusal")
-		}
-	}
-	f.api.artifactGrantsReviewed = true
 	id := send()
 	path := "/api/dashboards/by-code/" + id
 	if !strings.Contains(request("reader", path, nil, 200), "sample-page") {
@@ -160,13 +148,23 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	if strings.Contains(request("reader", "/api/dashboards/by-code/"+public+"/comments", nil, 200), "feedback") {
 		t.Fatal("leaked discussion")
 	}
-	f.api.artifactGrantsReviewed = false
-	request("owner", "/api/dashboards", map[string]any{"action": "artifact_share", "mode": "inspect", "share_id": id}, 200)
+	// An explicit update replaces just the named copy, not the public one.
+	q.Mode, q.Access, q.ID, q.Version = "update", "people", id, 1
+	q.HTML, q.Revision = "<p>reviewed-second</p>", "second"
+	request("outsider", "/api/dashboards/artifact-share", q, 404)
+	if send() != id || !strings.Contains(request("reader", path, nil, 200), "reviewed-second") {
+		t.Fatal("update changed the address or failed to replace the named snapshot")
+	}
+	request("outsider", path, nil, 404)
+	request("owner", "/api/dashboards/artifact-share", q, 409)
 	revoke := map[string]any{"action": "artifact_share", "mode": "revoke", "share_id": id}
 	request("outsider", "/api/dashboards", revoke, 404)
 	request("owner", "/api/dashboards", revoke, 200)
 	request("reader", path, nil, 404)
 	request("reader", path+"/comments", nil, 404)
+	if page := request("", "/p/"+public, nil, 200); !strings.Contains(page, "sample-page") || strings.Contains(page, "reviewed-second") {
+		t.Fatal("named update or revocation affected public copy")
+	}
 	revoke["share_id"] = public
 	request("owner", "/api/dashboards", revoke, 200)
 	request("", "/p/"+public, nil, 404)
