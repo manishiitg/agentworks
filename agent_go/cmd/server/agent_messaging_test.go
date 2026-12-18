@@ -338,6 +338,7 @@ func TestOnlySamePersonAgentMessagesSteerIntoOwnerTurn(t *testing.T) {
 	runAsker.Mode = "run"
 	guestAsker := asker
 	guestAsker.Guest = "colleague"
+	watcher := agentMessageEndpoint{UserID: "owner", Kind: triggerCallerCrew, ID: "crew", ConditionJob: "watch-1", Mode: "builder"}
 	for _, tc := range []struct {
 		name string
 		c    agentConversation
@@ -355,6 +356,8 @@ func TestOnlySamePersonAgentMessagesSteerIntoOwnerTurn(t *testing.T) {
 		{"Run chat asker", conv(runAsker, replier), agentMessage{From: 1}, false},
 		{"guest asker", conv(guestAsker, replier), agentMessage{From: 1}, false},
 		{"person ping", conv(asker, replier), agentMessage{From: 1, Kind: "ping"}, false},
+		// #9050: the person's own Watcher steers instead of waiting hours for a long turn to end.
+		{"own watcher", conv(watcher, localReplier), agentMessage{From: 0, OwnerOriginated: true}, true},
 	} {
 		if got := agentMessageMaySteer(tc.c, tc.m); got != tc.want {
 			t.Errorf("%s: steerable=%v, want %v", tc.name, got, tc.want)
