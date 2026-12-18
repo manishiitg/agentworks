@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Building2, Check, Globe, Lock, Search, Users, X } from 'lucide-react'
 import { orgAgentsApi, type OrgAgentTargetsResponse } from '../../api/orgAgents'
 import type { TeamAudiencePerson, TeamOrgAudienceTeam } from '../../generated/team'
@@ -45,6 +45,9 @@ export interface OrgAskAudiencePickerProps {
   onSave: (patch: OrgAskAudiencePatch) => Promise<void> | void
 }
 
+const EMPTY_ORG_TEAMS: TeamOrgAudienceTeam[] = []
+const EMPTY_ORG_PEOPLE: TeamAudiencePerson[] = []
+
 /**
  * Isolated Ask audience picker for Unified Share (#8903 · Block A — Ask this agent).
  * Preserves distinct `Shared`, `org_shared`, `org_ask_teams`, and `org_ask_people` states
@@ -57,8 +60,8 @@ export function OrgAskAudiencePicker({
   canOrgShare,
   teamShared,
   orgShared,
-  orgAskTeams = [],
-  orgAskPeople = [],
+  orgAskTeams = EMPTY_ORG_TEAMS,
+  orgAskPeople = EMPTY_ORG_PEOPLE,
   connectionId,
   busy = false,
   error,
@@ -81,11 +84,6 @@ export function OrgAskAudiencePicker({
     setDraftTeamIds(orgAskTeams.map(t => t.team_id))
     setDraftPeopleIds(orgAskPeople.map(p => p.user_id))
   }, [orgAskTeams, orgAskPeople])
-
-  useEffect(() => {
-    if (!scopedOpen) return
-    syncDraftFromProps()
-  }, [scopedOpen, syncDraftFromProps])
 
   const fetchTargets = useCallback(async () => {
     if (!orgEligible) return
