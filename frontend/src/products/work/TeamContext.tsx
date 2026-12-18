@@ -74,10 +74,17 @@ export const askTeamLinkPrompt = (source: TeamContextSource) =>
 export const saveDecisionPrompt = (teamRepo?: string, teamName?: string) => {
   const teamLabel = teamName?.trim() ? `Team "${teamName.trim()}"` : 'this Team'
   const repo = teamRepo?.trim()
-  if (repo) {
-    return `Help me save a Team decision for ${teamLabel}. Ask which decision if unclear, and ask which Team if more than one could own it. Draft a short, non-private markdown decision (for example under decisions/) and show the exact draft and target destination (${teamLabel} · ${repo}) with Save / Skip. Only this approved text goes to ${repo} for review; never include private chats, personal notes, or secret values. Never write without explicit approval or commit straight to main — on Save, open a GitHub pull request for review against ${repo} using my existing GitHub access. Never silently fall back to an inherited Organization or personal repository, and never write on Skip.`
-  }
-  return `Help me save a Team decision for ${teamLabel}. Ask which decision if unclear, and ask which Team if more than one could own it. Draft a short, non-private markdown decision (for example under decisions/) and show the exact draft and proposed GitHub destination with Save / Skip. No Team Knowledge Base repository is configured yet for ${teamLabel}; never silently fall back to an inherited Organization or personal repository — ask which repository to target (or set team_brain_repo via team_sync action=context_save) before opening a GitHub pull request for review on Save. Never include private chats, personal notes, or secret values, and never write on Skip.`
+  const destination = repo
+    ? `Expected destination: ${teamLabel} · ${repo}.`
+    : 'No Team Knowledge Base repository is configured yet in this view.'
+  return [
+    `Help me save a decision for ${teamLabel}. Ask which Team or decision only if unclear. ${destination}`,
+    'Read team_sync action=context for that Team. Use only its configured team_brain_repo. If unset, keep a draft and stop. Do not change Team settings.',
+    'Never include private chats, personal notes, or secret values. Never silently fall back to an inherited Organization or personal repository.',
+    'Show the exact draft, Team and repository with Save / Skip. On Skip, do nothing.',
+    'On Save, recheck team_brain_repo. If it changed, do not write. Show the new destination and draft for approval again.',
+    'Only when unchanged and approved, open a GitHub pull request for review against the confirmed Team repository. Never commit directly to main.',
+  ].join(' ')
 }
 
 export const setTeamRepoPrompt = (currentRepo?: string, teamName?: string) => {
