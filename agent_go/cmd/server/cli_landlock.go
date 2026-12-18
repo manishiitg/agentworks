@@ -99,6 +99,9 @@ func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, prov
 	if llmAgent == nil {
 		return
 	}
+	// Keep attached Knowledge Base mirrors fresh in the background (60s cooldown, non-blocking)
+	// so native filesystem reads (ls/rg/Read) see recent commits even without calling brain_search.
+	triggerBrainMirrorBackgroundSync(personID, workspace)
 	resolved, decision, why := cliConfinementHost().Policy(sessionID, provider, workingDir, base, runtimeDir...)
 	switch decision {
 	case cliRunPersonalHost:

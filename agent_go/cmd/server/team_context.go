@@ -74,7 +74,7 @@ func teamBrainGuide(teamRepo string, orgRepos []orgBrainRepo) string {
 	} else {
 		parts = append(parts, "Team Brain: this Team inherits Organization Knowledge Base repositories.")
 	}
-	parts = append(parts, "For Team or company questions, call brain_search first (it searches the Team repo, inherited Organization repos, and Project repos using your GitHub access) and cite repo, source (organization/team/project), and path.")
+	parts = append(parts, "For Team or company questions, check the local mirror folders listed under Knowledge Bases in ## Connected here directly with your native file/search tools (ls, rg, Read, Glob) first; use brain_search as a secondary option for ranked/semantic search. Cite repo, source (organization/team/project), and path.")
 	if teamRepo != "" {
 		parts = append(parts, "When an important reusable decision is made, proactively offer a short, non-private markdown draft (for example under decisions/). Show the exact draft and target repository ("+teamRepo+") in chat with Save / Skip. Never write without explicit approval. On Save, default to opening a GitHub pull request against "+teamRepo+" using the person's existing GitHub access. Never silently write to an inherited Organization repository.")
 	} else {
