@@ -53,7 +53,7 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
     const { teamRequest } = await import('./teamApi')
     const request = vi.mocked(teamRequest)
     request.mockClear()
-    request.mockResolvedValueOnce({ version: 1, team_brain_on: true, sources: [], available: [
+    request.mockResolvedValueOnce({ version: 1, sources: [], available: [
       { kind:'GitHub', title:'Release tools', id:'repo' }, { kind:'App', title:'Dashboard', id:'app' },
       { kind:'Workflow', title:'Review', id:'workflow' },
     ] })
@@ -73,9 +73,20 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
     expect(request.mock.calls[0][3]).toEqual({action:'context'})
     await act(async () => button('‹ Back')!.click())
     expect(host.textContent).toContain('Roster')
-    // #8839: saved team-context links stay readable read-only even when team_brain_on is false.
-    request.mockResolvedValueOnce({ version: 1, team_brain_on: false, sources: [{ id: 's1', kind: 'Link', title: 'Runbook', url: 'https://example.com/runbook' }] })
+    // #8839 & #8859: saved team-context links and GitHub Brain repos render independently.
+    request.mockResolvedValueOnce({
+      version: 2,
+      team_brain_repo: 'acme/team-docs',
+      brain_repos: [
+        { repo: 'acme/team-docs', local_path: '/tmp/team-docs', synced: true, github_url: 'https://github.com/acme/team-docs', source: 'team', sources: ['team'], access: { repo: 'acme/team-docs', pull: true, push: true } },
+        { repo: 'acme/handbook', local_path: '/tmp/handbook', synced: true, github_url: 'https://github.com/acme/handbook', source: 'organization', sources: ['organization'], audience: 'everyone', access: { repo: 'acme/handbook', pull: true, push: false } },
+      ],
+      sources: [{ id: 's1', kind: 'Link', title: 'Runbook', url: 'https://example.com/runbook' }],
+    })
     await act(async () => button('Team Brain')!.click())
+    expect(host.textContent).toContain('acme/team-docs')
+    expect(host.textContent).toContain('acme/handbook')
+    expect(host.textContent).toContain('Organization')
     expect(host.textContent).toContain('Runbook')
     expect([...host.querySelectorAll('button')].find(el => el.textContent?.startsWith('Onboarding'))).toBeUndefined()
     await act(async () => button('‹ Back')!.click())

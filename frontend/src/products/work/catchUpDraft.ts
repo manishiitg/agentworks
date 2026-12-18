@@ -19,5 +19,5 @@ export function catchUpRequest(content: string): { label: string; detail: string
 export function joinWelcomeCatchUpPrompt(teamName: string): string {
   return `${CATCH_UP_MARKER} Catch me up on ${teamName}\n` +
     `Catch me up on what I should know about the ${teamName} Team: how it works, recent decisions, current progress, blockers and who knows what.\n` +
-    `Use team_sync action=search and team_sync action=context (including Team Brain when team_brain_guide is returned). Give each point its source and date, say what you couldn't check, and keep private results out of shared chats.`
+    `Use team_sync action=search, brain_search (for Team and Organization Knowledge Bases), and team_sync action=context. Give each point its source and date, say what you couldn't check, and keep private results out of shared chats.`
 }
