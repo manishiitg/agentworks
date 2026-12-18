@@ -208,6 +208,9 @@ async function main() {
   let terminals; // follows this chat's background shells once start names its folder (#3131)
   const liveShells = new Set(); // shell calls whose live output is open (shell_delta)
   let agent, run, start, store, requestedModel, followups = [], early = [], busy = false;
+  // SDK 1.6.1 send({signal}): Stop pressed while send() is still starting has no run to cancel yet; aborting
+  // this makes send reject at once and the SDK cancels the run it was starting, so none is left behind.
+  let sendAbort;
   // /plan: the mode this bridge last sent. Cursor keeps a send's mode for later sends (and a resumed agent its
   // saved mode), so the first send of a bridge states it too.
   let sentMode;
@@ -334,6 +337,9 @@ async function main() {
   // closing stdin cancels the in-flight run first, so the next resume of this agent can send again.
   const cancelRun = () => {
     let timer;
+    const starting = !run && sendAbort && !sendAbort.signal.aborted;
+    sendAbort?.abort();
+    if (starting) emit({ type: 'send_aborted', action: 'bridge_stopped' });
     return Promise.race([run?.cancel().catch(() => {}), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]).finally(() => clearTimeout(timer));
   };
   // agentworks#3128: the SDK can reject a promise nothing awaits (its stall detector aborts a request
@@ -483,7 +489,13 @@ async function main() {
         .then(outcome => settle(entry, outcome), () => settle(entry, 'error'));
       return true;
     }
-    if (request.type === 'cancel') { drop(); run?.cancel().catch(() => {}); return true; }
+    if (request.type === 'cancel') {
+      drop();
+      if (!run && sendAbort && !sendAbort.signal.aborted) emit({ type: 'send_aborted', action: 'cancel_while_starting' });
+      sendAbort?.abort();
+      run?.cancel().catch(() => {});
+      return true;
+    }
     return false;
   };
   lines.on('line', line => {
@@ -567,6 +579,7 @@ async function main() {
     }
     if (request.type !== 'prompt') continue;
     busy = true;
+    sendAbort = new AbortController();
     followups = early;
     early = [];
     let text = {text:request.text,image_id:request.image_id}, last;
@@ -636,6 +649,7 @@ async function main() {
         const sendOptions = {
           // Reassert the selected variant on every turn, including resumed/follow-up runs.
           model: start.model,
+          signal: sendAbort.signal,
           ...(turnMode ? { mode: turnMode } : {}),
           ...(request.approvals ? { local: { onToolApproval } } : {}),
           onDelta: ({ update }) => {
@@ -697,6 +711,7 @@ async function main() {
         };
         try { run = await agent.send(await imageFrames.message(text), sendOptions); if (turnMode) sentMode = turnMode; }
         catch (error) {
+          if (sendAbort.signal.aborted) throw error;
           // Same stale run as at start, if it appeared after: cancel it and retry once. A run the store still marks
           // active that cannot be found or cancelled (its process crashed) is expired by the SDK's own recovery,
           // send({ local: { force: true } }), instead of failing every later message of the chat.
@@ -772,7 +787,8 @@ async function main() {
       }
       emit({ type: 'result', status: last.status, result: last.result || '', error: last.error ? short(last.error) : undefined, ...errorInfo(last.error), usage: last.usage });
     } catch (error) {
-      emit({ type: 'result', status: 'error', error: short(error), ...errorInfo(error) });
+      if (sendAbort?.signal.aborted) emit({ type: 'result', status: 'cancelled', result: '' });
+      else emit({ type: 'result', status: 'error', error: short(error), ...errorInfo(error) });
     } finally {
       // A turn that ended (or was cancelled) with a shell still streaming: that output is over.
       for (const callId of liveShells) emit({ type: 'shell_delta', call_id: callId, done: true });

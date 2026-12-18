@@ -7,7 +7,7 @@ class SetupError extends Error {}
 
 const sdks = [
   { provider: 'claude-code', label: 'Claude', package: '@anthropic-ai/claude-agent-sdk', version: '0.3.352', entry: 'sdk.mjs', exported: 'query', variable: 'CLAUDE_AGENT_SDK_PATH' },
-  { provider: 'cursor-cli', label: 'Cursor', package: '@cursor/sdk', version: '1.6.0', entry: 'dist/cjs/index.js', exported: 'Agent', variable: 'CURSOR_SDK_PATH' },
+  { provider: 'cursor-cli', label: 'Cursor', package: '@cursor/sdk', version: '1.6.1', entry: 'dist/cjs/index.js', exported: 'Agent', variable: 'CURSOR_SDK_PATH' },
 ];
 // Bun runs the claude.ai link helper beside Claude chats on a Mac or Linux server (#8241). Optional: without it a chat
 // simply is not linked (reason=no_bun), so a failed Bun install never fails setup.

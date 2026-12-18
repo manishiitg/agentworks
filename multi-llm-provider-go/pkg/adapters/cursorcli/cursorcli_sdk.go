@@ -293,7 +293,7 @@ func (p *cursorSDKProcess) read(stdout io.Reader) {
 			p.fetchImages(event)
 			continue
 		}
-		if event.Type == "background_meta" || event.Type == "helper" || event.Type == "shell_output" || event.Type == "shell_delta" || event.Type == "helper_progress" {
+		if event.Type == "background_meta" || event.Type == "helper" || event.Type == "shell_output" || event.Type == "shell_delta" || event.Type == "helper_progress" || event.Type == "send_aborted" {
 			// Metadata never enters the foreground event queue: the bridge
 			// can report a late signal when no prompt is consuming it.
 			if p.observe != nil {
@@ -498,6 +498,13 @@ func (c *CursorCLIAdapter) launchSDK(ctx context.Context, opts *llmtypes.CallOpt
 		}
 		if event.Type == "helper_progress" {
 			recordCursorHelperProgress(owner, event.AgentID, event)
+			return
+		}
+		if event.Type == "send_aborted" {
+			// Stop while the turn was still starting: the SDK cancels the run it was starting (1.6.1 send signal).
+			if c.logger != nil {
+				c.logger.Infof("[CURSOR_SDK] event=send_aborted owner=%s reason=%s", owner, event.Action)
+			}
 			return
 		}
 		if event.Type == "helper_runtime_closed" {
