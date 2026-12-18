@@ -2,6 +2,7 @@ import { markSidebarTabsRestored, sidebarTabScope } from '../../components/works
 import { ProjectAgentChat } from './ProjectAgents'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
+import { addExistingProjectRoutes } from './existingProjectRoutes'
 import type { FolderProject } from './FolderChoice'
 import { randomUUID } from '../../utils/randomUUID'
 import { PerfProfiler } from '../../utils/frontendPerf'
@@ -1672,22 +1673,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     if (!createOpen) return []
     const local: FolderProject[] = sessions.filter(item => item.product === 'work' && !item.shared && !item.connectionId)
       .map(item => ({ id: item.id, name: item.title, folder: item.folder, place: startPlace }))
-    const localIds = new Set(local.map(project => project.id))
-    // A local project's linked copies (online or on a machine) are the places it can run besides this Mac.
-    for (const server of inventoryCurrent ? startServers : []) {
-      const list = inventory[server.id]
-      if (!server.online || list?.status !== 'connected') continue
-      for (const item of list.projects) {
-        const home = item.kind === 'crew' && item.listed_in ? local.find(project => project.id === item.listed_in) : undefined
-        if (home) home.copies = [...(home.copies || []), { connection: server.id, id: item.id }]
-      }
-    }
     const remote = (inventoryCurrent ? startServers : []).flatMap(server => {
       const list = inventory[server.id]
       if (!server.online || list?.status !== 'connected') return []
-      return list.projects.filter(item => item.kind === 'crew' && !localIds.has(item.id) && !localIds.has(item.listed_in || '')
-        && item.owned_by_caller !== false && !item.shared_line && (!item.role || item.role === 'owner'))
-        .map(item => ({ id: item.id, name: item.name, connection: server.id, place: server.name }))
+      return addExistingProjectRoutes(local, server, list.projects)
     })
     // Match inventory by destination, never by display name. A linked copy already
     // listed under a local project is not a separate thread destination.
