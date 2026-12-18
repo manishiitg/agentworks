@@ -598,9 +598,9 @@ func (g *GoogleGenAIAdapter) generateContentInner(ctx context.Context, opts *llm
 	}
 
 	baseModelID := normalizeToBaseModel(modelID)
-	isGemini4 := strings.HasPrefix(baseModelID, "gemini-4-")
+	isGemini4 := strings.HasPrefix(baseModelID, "gemini-4-") || baseModelID == ModelGeminiHelium
 	// Google deprecated temperature, top_p and top_k from Gemini 3.6 Flash on,
-	// for all later models; Gemini 4 follows the same rules.
+	// for all later models; Gemini 4 and Helium follow the same rules.
 	usesLatestSamplingRules := isGemini4 || baseModelID == ModelGemini37Flash || baseModelID == ModelGemini38Flash || baseModelID == ModelGemini35FlashLite
 
 	// Gemini 3.7 Flash, Gemini 3.8 Flash, and 3.5 Flash-Lite deprecate
@@ -702,7 +702,9 @@ func (g *GoogleGenAIAdapter) generateContentInner(ctx context.Context, opts *llm
 			}
 		} else if isGemini4 {
 			levels := []string{"low", "medium", "high"}
-			if baseModelID == ModelGemini4Hydrogen || baseModelID == ModelGemini4Neon {
+			if baseModelID == ModelGeminiHelium {
+				levels = []string{"minimal", "low", "medium", "high", "xhigh"}
+			} else if baseModelID == ModelGemini4Hydrogen || baseModelID == ModelGemini4Neon {
 				levels = append(levels, "xhigh")
 			}
 			if slices.Contains(levels, opts.ThinkingLevel) {

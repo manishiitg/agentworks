@@ -20,7 +20,7 @@ func TestAgyAttachCostPricesDefaultModel(t *testing.T) {
 // Regression: an Antigravity chat on Gemini 4 Neon or a Claude model through agy
 // showed "Cost so far $0.00": only a fixed list of slugs had rates.
 func TestAgyPricesSlugsFromTheAccountList(t *testing.T) {
-	for _, slug := range []string{"gemini-4-neon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-max", "gemini-pro-orchestrator-argon", "claude-opus-5-5-high"} {
+	for _, slug := range []string{"gemini-4-neon-high", "gemini-helium-high", "gemini-helium-xhigh", "gemini-4-hydrogen-xhigh", "gemini-4-neon-max", "gemini-pro-orchestrator-argon", "claude-opus-5-5-high"} {
 		meta, err := GetAgyModelMetadata(slug)
 		if err != nil || meta.InputCostPer1MTokens <= 0 || meta.OutputCostPer1MTokens <= 0 || meta.ContextWindow <= 0 {
 			t.Fatalf("%s: missing pricing or context window (%+v, %v)", slug, meta, err)
@@ -38,6 +38,7 @@ func TestGetAllAgyCLIModelsIncludesClaudeAndOrchestrator(t *testing.T) {
 	}
 	for _, id := range []string{
 		"gemini-4-neon-high",
+		"gemini-helium-high",
 		"gemini-pro-orchestrator-neon",
 		"claude-opus-5-5-high",
 		"claude-sonnet-5-5-high",

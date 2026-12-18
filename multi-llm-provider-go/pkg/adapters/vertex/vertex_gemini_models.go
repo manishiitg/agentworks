@@ -27,12 +27,14 @@ const (
 	ModelGemini38Flash = "gemini-3.8-flash"
 
 	// Gemini 4 Series: Argon (2026-10-13), Carbon (2026-11-10), Hydrogen
-	// (2026-11-12, the fast daily driver for agentic work), and Neon
-	// (2026-11-18, Carbon-tier reasoning at higher throughput).
+	// (2026-11-12, the fast daily driver for agentic work), Neon
+	// (2026-11-18, Carbon-tier reasoning at higher throughput), and Helium
+	// (2026-12-18, fast token-efficient successor to Hydrogen).
 	ModelGemini4Carbon   = "gemini-4-carbon"
 	ModelGemini4Argon    = "gemini-4-argon"
 	ModelGemini4Hydrogen = "gemini-4-hydrogen"
 	ModelGemini4Neon     = "gemini-4-neon"
+	ModelGeminiHelium    = "gemini-helium"
 )
 
 // gemini4FrontierPriceRise is when Carbon and Argon leave their launch price
@@ -102,6 +104,21 @@ func getVertexGeminiModelsAt(now time.Time) map[string]llmtypes.ModelMetadata {
 			SupportsJSONMode:           true,
 			SupportsThinkingLevel:      true,
 			ThinkingLevels:             []string{"low", "medium", "high", "xhigh"},
+		},
+		// Gemini Helium: fast token-efficient successor to Hydrogen at the
+		// same flat rate across 1M context; thinking minimal..xhigh (default high).
+		ModelGeminiHelium: {
+			ModelID:                    ModelGeminiHelium,
+			ModelName:                  "Gemini Helium",
+			ContextWindow:              1048576,
+			InputCostPer1MTokens:       1.50,
+			OutputCostPer1MTokens:      7.50,
+			CachedInputCostPer1MTokens: 0.075,
+			Provider:                   "vertex",
+			SupportsToolCalls:          true,
+			SupportsJSONMode:           true,
+			SupportsThinkingLevel:      true,
+			ThinkingLevels:             []string{"minimal", "low", "medium", "high", "xhigh"},
 		},
 		// Gemini 4 Hydrogen: one flat rate across the 1M context; adds the
 		// xhigh thinking level (default high).
