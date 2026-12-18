@@ -2866,6 +2866,41 @@
       "title": "TeamShareTargetKind",
       "type": "string"
     },
+    "TeamSharedAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "chat_key": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "project_name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "project_id",
+        "project_name",
+        "chat_key",
+        "name"
+      ],
+      "type": "object"
+    },
     "TeamSharedPath": {
       "additionalProperties": false,
       "properties": {
@@ -3524,6 +3559,12 @@
         },
         "share_places_enabled": {
           "type": "boolean"
+        },
+        "shared_with_team": {
+          "items": {
+            "$ref": "#/$defs/TeamSharedAgent"
+          },
+          "type": "array"
         },
         "stop_confirm": {
           "$ref": "#/$defs/TeamConfirm"

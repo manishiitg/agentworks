@@ -981,9 +981,23 @@ type TeamHelpLine struct {
 	Text  string `json:"text"`
 }
 
+// TeamSharedAgent is an agent from another online project whose Ask list holds one of this project's company Teams
+// (#9057), shown as a chip in the Team panel's "Agents shared with this Team" row.
+type TeamSharedAgent struct {
+	ID          string `json:"id"`
+	Address     string `json:"address"`
+	ProjectID   string `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	ChatKey     string `json:"chat_key"`
+	Name        string `json:"name"`
+	Purpose     string `json:"purpose,omitempty"`
+}
+
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
 	UnifiedShare bool `json:"unified_share,omitempty"`
+	// SharedWithTeam: Online Agents v1 — agents from other projects shared with this project's Teams.
+	SharedWithTeam []TeamSharedAgent `json:"shared_with_team,omitempty"`
 	// OnlineAgentsV1: people outside the Team can be chosen to pair with an agent (#9057).
 	OnlineAgentsV1     bool   `json:"online_agents_v1,omitempty"`
 	PersonalMCPCatchUp bool   `json:"personal_mcp_catchup,omitempty"`
