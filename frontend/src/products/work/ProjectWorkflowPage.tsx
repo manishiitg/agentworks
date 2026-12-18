@@ -22,6 +22,7 @@ import { CrewExecutableEditor, type CrewExecutable, workflowTaskNames } from './
 import { CrewLiveRunView } from './CrewLiveRunView'
 import { CrewWorkflowRuns, noRunsView, type RunsView } from './CrewWorkflowRuns'
 import { ProjectFilePreviewPane } from './ProjectFileModal'
+import { PageIcon } from '../../components/workflow/PageIcon'
 import { failureLine, howStarted, runState, stoppedLabel } from './runDescriptions'
 import { useProjectWorkflowPage, type ProjectWorkflowPage as OpenWorkflowPage } from './projectWorkflowOpen'
 import { useRunWatch } from './useRunWatch'
@@ -407,8 +408,8 @@ function WorkflowPageBody({ page }: { page: OpenWorkflowPage }) {
       {/* Compact full-width header */}
       <header className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-4 py-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Workflow aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <h1 className="truncate text-[15px] font-semibold text-foreground" title={title}>{title}</h1>
+          <PageIcon icon={executable?.manifest?.icon} fallback={Workflow} className="h-4 w-4" />
+          <h1 className="truncate text-[15px] font-semibold text-foreground" title={executable?.manifest?.description ? `${title} — ${executable.manifest.description}` : title}>{title}</h1>
           <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums ${statusPillTone}`}>
             <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${runStatusDot(runStatus)}`} />
             {statusLabel}

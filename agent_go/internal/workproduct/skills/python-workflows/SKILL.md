@@ -37,7 +37,7 @@ import gate
 gate.run_gate()
 ```
 
-First list this project's workflows with `crew_workflow_files action=list`. Change the matching workflow for a new task of the same job; create another one for a different purpose. A name already used by another workflow of the project is refused (HTTP409), so pick a different name. To copy one from this or another accessible project (no # tag needed), find its workflow ID with `workspace action=references_list` and pass `copy_from` to `create`; only the code comes across. This is not Share: configure destination data, connections, secrets, linked agent, schedules and webhooks separately. To make one, use `crew_workflow_files action=create kind=script` with a `name` and a `description` (one or two plain sentences saying what the workflow is for; always give it), then write `script.json`, `main.py` and helper files with its `write` action. Run from project chat with the admitted bound `runs action=start`, or `functions action=run_trigger` using the returned workflow address, and inspect the saved result. The workflow page shows steps, files and runs; ask for changes in chat.
+First list this project's workflows with `crew_workflow_files action=list`. Change the matching workflow for a new task of the same job; create another one for a different purpose. A name already used by another workflow of the project is refused (HTTP409), so pick a different name. To copy one from this or another accessible project (no # tag needed), find its workflow ID with `workspace action=references_list` and pass `copy_from` to `create`; only the code comes across. This is not Share: configure destination data, connections, secrets, linked agent, schedules and webhooks separately. To make one, use `crew_workflow_files action=create kind=script` with a `name`, a `description` (one or two plain sentences saying what the workflow is for) and an `icon` (one fitting emoji); without both nothing is saved. Then write `script.json`, `main.py` and helper files with its `write` action. Run from project chat with the admitted bound `runs action=start`, or `functions action=run_trigger` using the returned workflow address, and inspect the saved result. The workflow page shows steps, files and runs; ask for changes in chat.
 
 ## External MCP and CLI
 
@@ -81,6 +81,7 @@ source-editing, account and file grants.
   "id": "weekly-leads",
   "name": "Weekly leads",
   "description": "Finds new leads and saves them.",
+  "icon": "🧲",
   "inputs": [
     {"name": "REGION", "type": "string", "value": "India", "description": "Market to search."},
     {"name": "LIMIT", "type": "integer", "value": "20", "description": "Most leads per run."}
@@ -90,6 +91,7 @@ source-editing, account and file grants.
 }
 ```
 
+- `description` and `icon` (one emoji) name the workflow in the left menu's Apps list and on its page; a `write` of `script.json` without them is refused, so add them when you edit an older workflow that lacks them.
 - `inputs` are typed (`string`, `integer`, `number`, `boolean`) with an optional default in `value`; add `"required": true` when there is no sensible default.
 - `input_presets` are optional named sets of values, for example one per market. A run picks one preset or passes its own values.
 - `outputs` names the files the run must leave in its run folder.

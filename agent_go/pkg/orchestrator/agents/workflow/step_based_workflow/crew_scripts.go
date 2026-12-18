@@ -15,6 +15,8 @@ type CrewScriptDefinition struct {
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
 	Description      string            `json:"description,omitempty"`
+	// Icon is one emoji (or a small data:image URL) shown beside the name in the left menu and on its page, like a page's icon.
+	Icon             string            `json:"icon,omitempty"`
 	Inputs           []Variable        `json:"inputs,omitempty"`
 	InputPresets     []VariableGroup   `json:"input_presets,omitempty"`
 	Outputs          []string          `json:"outputs,omitempty"`
