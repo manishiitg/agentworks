@@ -1,6 +1,8 @@
 import axios from 'axios'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import { captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
+import { isProjectRefusal } from '../hooks/useProjectRefusalStop'
+import { liveFeed } from '../services/liveFeed'
 import type {
   ConditionCheckMode,
   ConditionEmailSource,
@@ -61,9 +63,43 @@ function config() {
 }
 const TRIGGER_LIST_TTL_MS = 15_000
 const triggerListCache = new Map<string, { promise: Promise<ConditionTriggerListResponse>; expiresAt: number }>()
-onChatIdentityInvalidate(() => { triggerListCache.clear() })
+
+/**
+ * Projects whose Watcher list the server refused (403 project_unavailable): the person can no longer open them. Every
+ * caller (left menu, PR watch controls, Autopilot, the Watchers view) gets the same refusal from here without asking
+ * the server again, until that project's access changes (a crew_panel notice or team-updated for it), the signed-in
+ * person changes, or the list is invalidated. Team health 18 Dec: one teammate's app asked 2,479 times in two hours,
+ * up to 3 a second, because a failed read was dropped from the shared cache and each caller asked again.
+ */
+const refusedLists = new Map<string, { error: unknown; stopFeed: () => void }>()
+const refusalKey = (identity: number, projectId: string, profileId: string) => `${identity}\x00${projectId}\x00${profileId}`
+
+function clearRefusals(projectId?: string, reason = 'invalidated') {
+  for (const [key, refusal] of Array.from(refusedLists.entries())) {
+    if (projectId && !key.includes(`\x00${projectId}\x00`)) continue
+    refusal.stopFeed()
+    refusedLists.delete(key)
+    console.info('[PROJECT_POLL] event=resumed', { project: key.split('\x00')[1], poller: 'condition_triggers', reason })
+  }
+}
+
+function noteListRefusal(key: string, projectId: string, error: unknown) {
+  if (refusedLists.has(key)) return
+  const feed = liveFeed.forProject?.(projectId) ?? liveFeed
+  const stopFeed = feed.subscribe(['crew_panel'], null, () => clearRefusals(projectId, 'crew_panel'), projectId)
+  refusedLists.set(key, { error, stopFeed })
+  console.info('[PROJECT_POLL] event=stopped_on_refusal', { project: projectId, poller: 'condition_triggers', status: 403 })
+}
+
+onChatIdentityInvalidate(() => { triggerListCache.clear(); clearRefusals(undefined, 'identity_changed') })
+if (typeof window !== 'undefined') {
+  window.addEventListener('agentworks:team-updated', (event: Event) => {
+    clearRefusals((event as CustomEvent<{ project?: string } | undefined>).detail?.project, 'team_updated')
+  })
+}
 
 export function invalidateConditionTriggersCache(projectId?: string) {
+  clearRefusals(projectId)
   if (!projectId) {
     triggerListCache.clear()
   } else {
@@ -79,7 +115,10 @@ export function invalidateConditionTriggersCache(projectId?: string) {
 
 export const conditionTriggersApi = {
   list: (projectId: string, profileId = 'work', includeCompleted = false): Promise<ConditionTriggerListResponse> => {
-    const key = `${captureChatIdentity()}\x00${projectId}\x00${profileId}\x00${includeCompleted ? '1' : '0'}`
+    const identity = captureChatIdentity()
+    const refused = refusedLists.get(refusalKey(identity, projectId, profileId))
+    if (refused) return Promise.reject(refused.error)
+    const key = `${identity}\x00${projectId}\x00${profileId}\x00${includeCompleted ? '1' : '0'}`
     const now = Date.now()
     const cached = triggerListCache.get(key)
     if (cached && (cached.expiresAt === 0 || cached.expiresAt > now)) return cached.promise
@@ -92,6 +131,7 @@ export const conditionTriggersApi = {
       .catch(err => {
         const current = triggerListCache.get(key)
         if (current?.promise === promise) triggerListCache.delete(key)
+        if (isProjectRefusal(err)) noteListRefusal(refusalKey(identity, projectId, profileId), projectId, err)
         throw err
       })
     triggerListCache.set(key, { promise, expiresAt: 0 })
