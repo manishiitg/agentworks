@@ -1,3 +1,4 @@
+import type { DesktopProject } from '../../services/desktopConnections'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Folder, FolderPlus, Loader2 } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
@@ -17,9 +18,10 @@ export const homeFolder = (path: string) => path.replace(/^\/(?:(?:home|Users)\/
  * wherever a project is made (New project, accepting a Team invite): "Choose a folder…" for work already on this Mac, or
  * "New folder" with where AgentWorks will make it. This Mac's recent chat folders are one-click picks.
  */
-export type FolderProject = { id: string; name: string; place: string; connection?: string; folder?: string; detail?: string
+type ProjectLocation = Pick<DesktopProject, 'location' | 'mac'>
+export type FolderProject = ProjectLocation & { id: string; name: string; place: string; connection?: string; folder?: string; detail?: string
   /** A project on this Mac: its linked copies on online servers or machines, the only other places it runs. */
-  copies?: { connection: string; id: string }[]
+  copies?: (ProjectLocation & { connection: string; id: string })[]
   /** A linked copy picked in Runs on: the project on this Mac it belongs to. */
   home?: FolderProject }
 

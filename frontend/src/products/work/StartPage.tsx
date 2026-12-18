@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, Cloud, Download, Folder, FolderPlus, Laptop, Loader2, MessageSquarePlus, Plus, Server, Sparkles, Trash2, X } from 'lucide-react'
+import { hasProjectRoute, isMacRelay, linkedProjectAt } from './existingProjectRoutes'
 import { FolderChoice, folderName, type FolderProject, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import { ContinueClaudeSessionSheet, useClaudeSessions } from './ContinueClaudeSession'
@@ -172,10 +173,12 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
   const newMacSchedules = useMacSchedules(sheet && isSSH && folder ? folder : undefined, isSSH ? liveServer?.name : undefined)
   const newChats = useFolderChats(sheet && folder ? { root_path: folder, ...(claude.claudeDir ? { claude_dir: claude.claudeDir } : {}) } : null, isSSH ? liveServer?.id : undefined)
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
-  const targetAvailable = !target || projects?.some(p => (p.id === target.id && p.connection === target.connection) || (target.home && p.id === target.home.id && !p.connection))
+  const targetAvailable = !target || hasProjectRoute(target, projects ?? [])
+  const relayTarget = target && !isSSH && isMacRelay(target)
   // A chosen project runs only where it lives: this Mac and its linked copies (owner, 15 Dec).
   const targetHome = target?.home || target
-  const targetPlaces = targetHome ? new Set(targetHome.connection ? [targetHome.connection] : ['mac', ...(targetHome.copies || []).map(copy => copy.connection)]) : undefined
+  const currentHome = targetHome && !targetHome.connection ? projects?.find(p => !p.connection && p.id === targetHome.id) : undefined
+  const targetPlaces = targetHome ? new Set(targetHome.connection ? [targetHome.connection] : ['mac', ...(currentHome?.copies || []).map(copy => copy.connection)]) : undefined
   const placeOffline = Boolean(liveServer && !liveServer.online)
   // A new project made online (on this server, or on a server this Mac is connected to) can start with people. One made
   // on this Mac can too (#8127 Phase 4): it is shared through the first server this Mac is connected to, which lists the
@@ -185,7 +188,10 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
   const send = () => {
     if (text.trim() && !submitting && !placeOffline) {
       if (target) {
-        if (targetAvailable) onThread?.(text.trim(), target, localTarget ? runsOn : undefined)
+        if (!targetAvailable) return
+        const route = isSSH ? 'ssh' : relayTarget ? 'mac_relay' : target.connection ? 'cloud' : 'current_workspace'
+        console.info('[CREW_PLACE]', { event: 'existing_project_target', trigger: 'new_target', route, project: target.id, connection: target.connection || 'current' })
+        onThread?.(text.trim(), target, localTarget ? runsOn : undefined)
         return
       }
       const makeNewFolder = supportsFolderAndImport && choice === 'new'
@@ -230,15 +236,16 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
   const pickPlace = (next?: StartServer) => {
     // With a project chosen, switching place switches to that project's copy there, not to a new project.
     if (targetHome && !targetHome.connection && next?.id !== server?.id) {
-      const copy = next ? targetHome.copies?.find(entry => entry.connection === next.id) : undefined
-      if (!next || copy) {
-        setTarget(copy && next ? { ...targetHome, id: copy.id, connection: next.id, place: next.name, copies: undefined, home: targetHome } : targetHome)
+      if (!currentHome) return
+      const destination = next ? linkedProjectAt(currentHome, next) : currentHome
+      if (destination) {
+        setTarget(destination)
         setRunsOn(undefined)
         setServer(next)
         setMenu(false)
         input.current?.focus()
-        return
       }
+      return
     }
     if (next?.id !== server?.id) {
       setTarget(undefined)
@@ -257,7 +264,7 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
   const sub = 'block text-xs text-muted-foreground'
   const machine = desktopLabels()
   const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
-  const activePlaceName = isExisting && target ? (liveServer?.name || target.place || displayPlace) : (liveServer?.name || displayPlace)
+  const activePlaceName = isExisting && target ? (relayTarget ? target.place : liveServer?.name || target.place || displayPlace) : (liveServer?.name || displayPlace)
   // The project sets the place. Changing it switches back to creating a project.
   const choosesPlace = mode === 'new' && (servers.length > 0 || canChooseFolder)
   // A machine connected a moment ago may not be in the list yet.
@@ -538,8 +545,8 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
           <button type="button" aria-label={`Runs on ${activePlaceName}`} disabled={!existingCanSwitchPlace || submitting} aria-expanded={menu === 'place'}
             onClick={() => setMenu(menu === 'place' ? false : 'place')} data-testid={TID.NEW_PROJECT_LOCATION}
             className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-            {liveServer ? (isSSH ? <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />)
-              : (place === 'This Mac' ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />)}
+            {liveServer && !relayTarget ? (isSSH ? <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />)
+              : (relayTarget || place === 'This Mac' ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />)}
             <span className="min-w-0 max-w-xs truncate font-medium text-foreground" title={activePlaceName}>{activePlaceName}</span>
             {existingCanSwitchPlace && <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0" />}
           </button>
