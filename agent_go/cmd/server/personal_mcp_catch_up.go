@@ -143,6 +143,7 @@ type personalMCPCatchUpTeam struct {
 	Blockers       []companyTeamCatchUpTask `json:"blockers,omitempty"`
 	Waiting        []companyTeamCatchUpTask `json:"waiting,omitempty"`
 	Decisions      []string                 `json:"decisions,omitempty"`
+	Findings       []string                 `json:"findings,omitempty"`
 	ActiveChats    []personalMCPCatchUpChat `json:"active_chats,omitempty"`
 	More           string                   `json:"more,omitempty"`
 	Quiet          bool                     `json:"quiet,omitempty"`
@@ -612,6 +613,24 @@ func personalMCPCatchUpProject(
 		windowCutoffMS = now.Add(-24 * time.Hour).UnixMilli()
 	}
 
+	posts := crewTeamActivityPostsForCtx(ctx, t, viewer)
+	findings := make([]crewTeamActivityPost, 0, len(posts.Findings))
+	for _, f := range posts.Findings {
+		if f.Private || strings.TrimSpace(f.Line) == "" || f.At.UTC().UnixMilli() <= windowCutoffMS || f.At.UTC().UnixMilli() > capturedUntilMS {
+			continue
+		}
+		findings = append(findings, f)
+	}
+	slices.SortFunc(findings, func(a, b crewTeamActivityPost) int { return b.At.Compare(a.At) })
+	for _, f := range findings[:clip(len(findings))] {
+		prefix := firstNonEmptyTrimmed(f.Schedule, f.Person)
+		if prefix != "" {
+			row.Findings = append(row.Findings, prefix+": "+firstLineClip(f.Line, 140))
+		} else {
+			row.Findings = append(row.Findings, firstLineClip(f.Line, 140))
+		}
+	}
+
 	seenTargets := map[string]int64{}
 	activeChats := make([]personalMCPCatchUpChat, 0)
 	allLiveAgents := append(slices.Clone(live.Agents), live.Idle...)
@@ -676,7 +695,7 @@ func personalMCPCatchUpProject(
 	if more > 0 {
 		row.More = fmt.Sprintf("%d more %s in this project's Team panel.", more, plural(more, "item", "items"))
 	}
-	row.Quiet = len(row.NeedsYou)+len(row.Blockers)+len(row.Waiting)+len(row.Decisions)+len(row.ActiveChats) == 0
+	row.Quiet = len(row.NeedsYou)+len(row.Blockers)+len(row.Waiting)+len(row.Decisions)+len(row.Findings)+len(row.ActiveChats) == 0
 	return row, seenTargets
 }
 
@@ -731,6 +750,12 @@ func renderPersonalMCPCatchUpMarkdown(reply personalMCPCatchUpReply) string {
 			b.WriteString("- **Decisions:**\n")
 			for _, d := range team.Decisions {
 				fmt.Fprintf(&b, "  - %s\n", d)
+			}
+		}
+		if len(team.Findings) > 0 {
+			b.WriteString("- **Findings:**\n")
+			for _, fn := range team.Findings {
+				fmt.Fprintf(&b, "  - %s\n", fn)
 			}
 		}
 		if len(team.ActiveChats) > 0 {
