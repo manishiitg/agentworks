@@ -325,6 +325,9 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 				}
 				v := conditionJobView(j)
 				v.Enabled = j.Effective().Enabled
+				if v.ReplyWait != nil && v.ReplyWait.Source == apicontract.ReplyWaitSource(conditiontrigger.ReplySourceSlack) && c.s != nil {
+					v.ReplyWait.Label = c.s.api.slackWatchDisplayLabel(j.UserID, j.Schedule.Condition.EffectiveReplyWait())
+				}
 				if j.Schedule.Condition.Once || j.Schedule.Condition.Native() {
 					ledgerReads++
 					l, err := c.engine.Read(ctx, conditionKey(j))
