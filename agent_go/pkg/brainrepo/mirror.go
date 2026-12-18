@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -17,7 +18,8 @@ import (
 
 const (
 	defaultSyncCooldown = 60 * time.Second
-	gitCommandTimeout   = 45 * time.Second
+	gitCloneTimeout     = 3 * time.Minute
+	gitFetchTimeout     = 60 * time.Second
 )
 
 // RepoStatus describes the local mirror state for one GitHub Knowledge Base repo.
@@ -87,7 +89,6 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
 		return st, nil
 	}
-	st.Synced = true
 	if _, err := os.Stat(dbPath); err == nil {
 		if db, err := openIndexDB(dbPath); err == nil {
 			st.HeadSHA = getMeta(db, "last_indexed_sha")
@@ -97,7 +98,9 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 			_ = db.Close()
 		}
 	}
-	if st.ReadmeSummary == "" {
+	// Require a recorded indexed HEAD SHA so an interrupted/partial .git never reports synced=true.
+	st.Synced = st.HeadSHA != ""
+	if st.Synced && st.ReadmeSummary == "" {
 		st.ReadmeSummary = extractReadmeSummary(repoDir)
 	}
 	return st, nil
@@ -126,7 +129,11 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 	key := strings.ToLower(norm)
 	hasClone := false
 	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err == nil {
-		hasClone = true
+		if sha, headErr := gitHeadSHA(ctx, repoDir); headErr == nil && sha != "" {
+			hasClone = true
+		} else {
+			log.Printf("[BRAIN_REPO] event=partial_clone_cleanup repo=%s reason=missing_head", norm)
+		}
 	}
 
 	m.mu.Lock()
@@ -152,22 +159,29 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 
 	if !hasClone {
 		_ = os.RemoveAll(repoDir)
-		if err := runGit(ctx, "", token, "clone", "--depth", "1", "--single-branch", remoteURL, repoDir); err != nil {
+		if err := runGit(ctx, gitCloneTimeout, "", token, "clone", "--depth", "1", "--single-branch", remoteURL, repoDir); err != nil {
 			// On tokenless local hosts (SSH-key setups), automatically retry over SSH.
 			if token == "" && m.RemoteURLOverride == nil {
 				_ = os.RemoveAll(repoDir)
 				sshURL := "git@github.com:" + norm + ".git"
-				if sshErr := runGit(ctx, "", "", "clone", "--depth", "1", "--single-branch", sshURL, repoDir); sshErr == nil {
+				if sshErr := runGit(ctx, gitCloneTimeout, "", "", "clone", "--depth", "1", "--single-branch", sshURL, repoDir); sshErr == nil {
 					err = nil
+				} else {
+					err = sshErr
 				}
 			}
 			if err != nil {
-				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=clone_error", norm)
+				_ = os.RemoveAll(repoDir)
+				timedOut := errors.Is(err, context.DeadlineExceeded)
+				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=clone_error timeout=%t ms=%d", norm, timedOut, time.Since(start).Milliseconds())
+				if timedOut {
+					return RepoStatus{}, fmt.Errorf("clone %s timed out after %s", norm, gitCloneTimeout)
+				}
 				return RepoStatus{}, fmt.Errorf("clone %s failed", norm)
 			}
 		}
 	} else {
-		if err := runGit(ctx, repoDir, token, "fetch", "--depth", "1", "origin"); err != nil {
+		if err := runGit(ctx, gitFetchTimeout, repoDir, token, "fetch", "--depth", "1", "origin"); err != nil {
 			// If a mirror was cloned with one transport (HTTPS vs SSH) and now authenticates
 			// with the other, switch origin URL and retry once.
 			if m.RemoteURLOverride == nil {
@@ -175,18 +189,24 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 				if token == "" {
 					altURL = "git@github.com:" + norm + ".git"
 				}
-				_ = runGit(ctx, repoDir, "", "remote", "set-url", "origin", altURL)
-				if retryErr := runGit(ctx, repoDir, token, "fetch", "--depth", "1", "origin"); retryErr == nil {
+				_ = runGit(ctx, gitFetchTimeout, repoDir, "", "remote", "set-url", "origin", altURL)
+				if retryErr := runGit(ctx, gitFetchTimeout, repoDir, token, "fetch", "--depth", "1", "origin"); retryErr == nil {
 					err = nil
+				} else {
+					err = retryErr
 				}
 			}
 			if err != nil {
-				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=fetch_error", norm)
+				timedOut := errors.Is(err, context.DeadlineExceeded)
+				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=fetch_error timeout=%t ms=%d", norm, timedOut, time.Since(start).Milliseconds())
+				if timedOut {
+					return RepoStatus{}, fmt.Errorf("fetch %s timed out after %s", norm, gitFetchTimeout)
+				}
 				return RepoStatus{}, fmt.Errorf("fetch %s failed", norm)
 			}
 		}
-		if err := runGit(ctx, repoDir, "", "reset", "--hard", "FETCH_HEAD"); err != nil {
-			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=reset_error", norm)
+		if err := runGit(ctx, gitFetchTimeout, repoDir, "", "reset", "--hard", "FETCH_HEAD"); err != nil {
+			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=reset_error ms=%d", norm, time.Since(start).Milliseconds())
 			return RepoStatus{}, fmt.Errorf("reset %s failed", norm)
 		}
 	}
@@ -313,8 +333,11 @@ func (m *Manager) SearchWithTokens(ctx context.Context, slugs []string, tokenFor
 	return allHits, nil
 }
 
-func runGit(ctx context.Context, dir, token string, args ...string) error {
-	gitCtx, cancel := context.WithTimeout(ctx, gitCommandTimeout)
+func runGit(ctx context.Context, timeout time.Duration, dir, token string, args ...string) error {
+	if timeout <= 0 {
+		timeout = gitFetchTimeout
+	}
+	gitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	token = strings.TrimSpace(token)
@@ -343,6 +366,9 @@ func runGit(ctx context.Context, dir, token string, args ...string) error {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		// Never return raw stderr/args that could contain auth headers.
+		if errors.Is(gitCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("git %s timed out: %w", args[0], context.DeadlineExceeded)
+		}
 		return fmt.Errorf("git %s failed: %w", args[0], err)
 	}
 	return nil
