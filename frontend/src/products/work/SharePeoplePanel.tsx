@@ -58,7 +58,9 @@ export interface SharePeoplePanelProps {
   loadOrgTargets?: () => Promise<OrgAgentTargetsResponse>
 }
 
-const LEVELS: readonly SharePermissionLevel[] = ['ask', 'view', 'collaborate']
+// View-only grants are made in chat. Existing grants still need an honest status.
+type GrantLevel = Exclude<SharePermissionLevel, 'view'>
+const LEVELS: readonly GrantLevel[] = ['ask', 'collaborate']
 
 function LevelIcon({ level, className = 'size-4 shrink-0' }: { level: ShareAccessLevel; className?: string }) {
   switch (level) {
@@ -118,7 +120,7 @@ type OpenMenuState =
   | { kind: 'row'; row: ShareAccessRow; anchor: HTMLButtonElement }
 
 interface MenuOption {
-  level: ShareAccessLevel
+  level: GrantLevel | 'none'
   label: string
   subtitle?: string
   selected: boolean
@@ -152,7 +154,7 @@ export function SharePeoplePanel({
 }: SharePeoplePanelProps) {
   const [query, setQuery] = useState('')
   const [pickedKeys, setPickedKeys] = useState<string[]>([])
-  const [draftLevel, setDraftLevel] = useState<SharePermissionLevel>('ask')
+  const [draftLevel, setDraftLevel] = useState<GrantLevel>('ask')
   const [notice, setNotice] = useState('')
   const [orgTargets, setOrgTargets] = useState<OrgAgentTargetsResponse | null>(null)
   const [orgLoading, setOrgLoading] = useState(false)
@@ -205,8 +207,8 @@ export function SharePeoplePanel({
         orgPeople: orgTargets?.people,
         existingKeys: directKeys,
         meId,
-      }),
-    [teamOn, teamName, teammates, canOrgShare, orgTargets, directKeys, meId],
+      }).filter(item => item.target !== 'person' || teamLevel !== 'collaborate'),
+    [teamOn, teamName, teammates, canOrgShare, orgTargets, directKeys, meId, teamLevel],
   )
 
   const candidateByKey = useMemo(() => {
@@ -231,14 +233,9 @@ export function SharePeoplePanel({
   const teamHasFullChat = teamLevel === 'view' || teamLevel === 'collaborate'
   const pickedSupportsFullChat = pickedRecipients.every(item => item.supportsFullChat)
   const pickedHasPerson = pickedRecipients.some(item => item.target === 'person')
-  const draftAskBlocked = pickedSupportsFullChat && pickedHasPerson && teamHasFullChat
-  const effectiveDraftLevel: SharePermissionLevel = !pickedSupportsFullChat
-    ? 'ask'
-    : draftAskBlocked && draftLevel === 'ask'
-      ? teamLevel === 'collaborate'
-        ? 'view'
-        : 'collaborate'
-      : draftLevel
+  const draftAskBlocked = pickedHasPerson && teamHasFullChat
+  const effectiveDraftLevel = pickedSupportsFullChat ? draftLevel : 'ask'
+  const needsChoice = draftAskBlocked && effectiveDraftLevel === 'ask'
 
   const trimmedQuery = query.trim().toLowerCase()
   const visibleCandidates = useMemo(() => {
@@ -324,11 +321,11 @@ export function SharePeoplePanel({
   }, [menu, closeMenu])
 
   const handleShare = async () => {
-    if (locked || pickedRecipients.length === 0) return
+    if (locked || needsChoice || pickedRecipients.length === 0) return
     const changes = buildShareChangesForRecipients(pickedRecipients, effectiveDraftLevel)
     const names = pickedRecipients.map(item => item.name)
     const addedCollaboratorNames =
-      effectiveDraftLevel === 'view' || effectiveDraftLevel === 'collaborate'
+      effectiveDraftLevel === 'collaborate'
         ? pickedRecipients.filter(item => item.target === 'person').map(item => item.name)
         : undefined
     const ok = await onApplyChanges(changes, addedCollaboratorNames)
@@ -339,7 +336,7 @@ export function SharePeoplePanel({
     setNotice(`Shared with ${names.join(', ')} · ${SHARE_LEVEL_META[effectiveDraftLevel].label}`)
   }
 
-  const handleRowLevelChange = async (row: ShareAccessRow, nextLevel: ShareAccessLevel) => {
+  const handleRowLevelChange = async (row: ShareAccessRow, nextLevel: MenuOption['level']) => {
     closeMenu(true)
     if (locked || nextLevel === row.level) return
     const change: ShareAccessChange = {
@@ -348,7 +345,7 @@ export function SharePeoplePanel({
       level: nextLevel,
     }
     const addedNames =
-      row.target === 'person' && (nextLevel === 'view' || nextLevel === 'collaborate') && row.level === 'ask'
+      row.target === 'person' && nextLevel === 'collaborate' && row.level === 'ask'
         ? [row.name]
         : undefined
     const ok = await onApplyChanges([change], addedNames)
@@ -384,7 +381,7 @@ export function SharePeoplePanel({
             : blockedByTeam
               ? 'Lower Team access first to limit this person to Ask.'
               : SHARE_LEVEL_META[level].help,
-          selected: effectiveDraftLevel === level,
+          selected: !blockedByTeam && effectiveDraftLevel === level,
           disabled: blockedByOrg || blockedByTeam,
         }
       })
@@ -601,13 +598,13 @@ export function SharePeoplePanel({
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
             >
-              <LevelIcon level={effectiveDraftLevel} className="size-3.5 shrink-0" />
-              <span>{SHARE_LEVEL_META[effectiveDraftLevel].label}</span>
+              {!needsChoice && <LevelIcon level={effectiveDraftLevel} className="size-3.5 shrink-0" />}
+              <span>{needsChoice ? 'Choose permission' : SHARE_LEVEL_META[effectiveDraftLevel].label}</span>
               <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
             <button
               type="button"
-              disabled={locked || pickedRecipients.length === 0}
+              disabled={locked || needsChoice || pickedRecipients.length === 0}
               onClick={() => void handleShare()}
               className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -615,8 +612,12 @@ export function SharePeoplePanel({
             </button>
           </div>
           <p data-testid="share-permission-help" className="mt-2 text-xs text-muted-foreground">
-            {SHARE_LEVEL_META[effectiveDraftLevel].help}
-            {!pickedSupportsFullChat && pickedRecipients.length > 0 && ' External organization recipients can only ask this agent.'}
+            {needsChoice
+              ? pickedSupportsFullChat
+                ? 'They already have Team access. Choose Can collaborate to let them reply.'
+                : 'Share separately with people outside this Team. They can only ask.'
+              : SHARE_LEVEL_META[effectiveDraftLevel].help}
+            {!needsChoice && !pickedSupportsFullChat && pickedRecipients.length > 0 && ' External organization recipients can only ask this agent.'}
           </p>
         </>
       )}

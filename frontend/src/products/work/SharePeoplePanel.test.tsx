@@ -350,7 +350,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
         shared: true,
         pair: 'chosen',
         people: [{ user_id: 'rakesh', name: 'Rakesh' }],
-        pair_access: { default: 'type', people: { rakesh: 'type' } },
+        pair_access: { default: 'type', people: { rakesh: 'view' } },
       }),
     )
 
@@ -358,30 +358,32 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     const dialog = document.querySelector('[role="dialog"]')!
 
     const rakeshBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Change access for Rakesh"]')!
-    expect(rakeshBtn.textContent).toContain('Can collaborate')
+    expect(rakeshBtn.textContent).toContain('Can view')
+    expect(mocks.saveTeamAgentAccess).not.toHaveBeenCalled()
     await act(async () => { rakeshBtn.click() })
 
     const menu = document.querySelector('[data-share-menu="true"]')!
-    expect(menu.textContent).toContain('They can read past and future messages, but can’t reply.')
+    expect(menu.textContent).not.toContain('Can view')
+    expect(menu.textContent).toContain('They can read past and future messages and reply.')
     expect(menu.textContent).toContain('Remove direct access')
     expect(menu.textContent).toContain('Team access still applies.')
 
-    // Change Rakesh from Can collaborate -> Can view (matching TeamAgentRuleResponse TeamPairState shape).
+    // An agent-set read-only grant stays intact until explicitly changed.
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({
       share: true,
       pair: 'chosen',
       people: { active: true, scope: 'chosen', people: [{ user_id: 'rakesh', name: 'Rakesh' }] },
-      pair_access: { default: 'type', people: { rakesh: 'view' } },
+      pair_access: { default: 'type', people: { rakesh: 'type' } },
     })
-    const viewItem = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b => b.textContent?.includes('Can view'))!
-    await act(async () => { viewItem.click() })
+    const collabItem = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b => b.textContent?.includes('Can collaborate'))!
+    await act(async () => { collabItem.click() })
 
     expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
       { project: 'proj-online', connection: undefined },
       'proj:chat:lead',
-      [{ target: 'person', id: 'rakesh', level: 'view' }],
+      [{ target: 'person', id: 'rakesh', level: 'collaborate' }],
     )
-    expect(dialog.querySelector('[data-testid="share-access-row-person:rakesh"]')?.textContent).toContain('Can view')
+    expect(dialog.querySelector('[data-testid="share-access-row-person:rakesh"]')?.textContent).toContain('Can collaborate')
 
     // Remove direct access for Rakesh -> Team access still applies.
     await act(async () => {
@@ -489,15 +491,14 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     )!
     await act(async () => { samRow.click() })
 
-    // Permission menu disables Can view and Can collaborate for external Org targets.
+    // External recipients can only ask.
     const permBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Permission for selected recipients"]')!
     await act(async () => { permBtn.click() })
     const menu = document.querySelector('[data-share-menu="true"]')!
-    const viewOpt = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b => b.textContent?.includes('Can view'))!
     const collabOpt = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b =>
       b.textContent?.includes('Can collaborate'),
     )!
-    expect(viewOpt.disabled).toBe(true)
+    expect(menu.textContent).not.toContain('Can view')
     expect(collabOpt.disabled).toBe(true)
 
     // Save error keeps Sam selected and shows alert.
@@ -534,7 +535,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     expect(dialog.querySelector('[data-testid="share-access-row-person:rakesh"]')?.textContent).toContain('Can collaborate')
   })
 
-  it('switches footer permission to Can collaborate with history disclosure and disables Can ask below whole-Team full chat (#9008)', async () => {
+  it('preserves read-only limits without offering new ones under Team collaboration (#9026)', async () => {
     const state = makeTeamState()
     mocks.crewSharePage.mockResolvedValue(
       makeSharePage('proj:chat:lead', {
@@ -553,17 +554,30 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     })
     const rowMenu = document.querySelector('[data-share-menu="true"]')!
     const askOpt = [...rowMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b => b.textContent?.includes('Can ask'))!
-    const viewOpt = [...rowMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b => b.textContent?.includes('Can view'))!
     const removeOpt = [...rowMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b => b.textContent?.includes('Remove direct access'))!
     expect(askOpt.disabled).toBe(true)
-    expect(viewOpt.disabled).toBe(false)
+    expect(rowMenu.textContent).not.toContain('Can view')
     expect(removeOpt.disabled).toBe(true)
+
+    expect(dialog.querySelector('[data-testid="share-candidate-list"]')?.textContent ?? '').not.toContain('Ayush')
+    expect(mocks.saveTeamAgentAccess).not.toHaveBeenCalled()
+  })
+
+  it('requires an explicit choice to grant replies when the Team can already view (#9026)', async () => {
+    const state = makeTeamState()
+    mocks.crewSharePage.mockResolvedValue(
+      makeSharePage('proj:chat:lead', { pair: 'whole_team', pair_access: { default: 'view' } }),
+    )
+    await openSharePopover(state)
+    const dialog = document.querySelector('[role="dialog"]')!
 
     // Pick Ayush and switch footer permission to Can collaborate (Can ask is disabled under whole-Team full chat).
     const ayushCandidate = [...dialog.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button')].find(b =>
       b.textContent?.includes('Ayush'),
     )!
     await act(async () => { ayushCandidate.click() })
+    expect([...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')?.disabled).toBe(true)
+    expect(mocks.saveTeamAgentAccess).not.toHaveBeenCalled()
     await act(async () => {
       dialog.querySelector<HTMLButtonElement>('button[aria-label="Permission for selected recipients"]')!.click()
     })
@@ -574,6 +588,8 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     const collabOpt = [...draftMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b =>
       b.textContent?.includes('Can collaborate'),
     )!
+    expect(draftMenu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2)
+    expect(draftMenu.textContent).not.toContain('Can view')
     expect(draftAskOpt.disabled).toBe(true)
     await act(async () => { collabOpt.click() })
     expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain(
@@ -582,7 +598,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
 
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({
       pair: 'whole_team',
-      pair_access: { default: 'type', people: { rakesh: 'view' } },
+      pair_access: { default: 'view', people: { ayush: 'type' } },
     })
     const shareBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')!
     await act(async () => { shareBtn.click() })

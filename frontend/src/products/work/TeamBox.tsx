@@ -647,7 +647,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const pairPanel = <section aria-label="Pairing: work together in this chat">
     <div className="mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold">Pairing: work together in this chat
       <SettingHelp label="pairing">{pairAccessEnabled
-        ? 'Choose who can read this chat and who can reply, even when Team sharing is off.'
+        ? 'Invite people to read and reply in this chat, even when Team sharing is off.'
         : 'People you pair with can read the conversation and reply here, even when Team sharing is off.'}</SettingHelp>
     </div>
     <PairingAvailability agent={agent} target={target} />
@@ -901,7 +901,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         </button>
       </HeaderIconHint> : <>
         <HeaderIconHint label={`Pairing · ${pairLabel}`}
-          description="Choose who can read this chat and who can reply in it.">
+          description="Invite people to read and reply in this chat.">
           <button ref={pairChip} type="button" data-testid="team-box" data-chip="pairing" aria-haspopup="dialog" aria-expanded={open === 'pair'}
             onClick={() => setOpen(open === 'pair' ? null : 'pair')} className={chip(chipPaired, 'pair', 'pair')}>
             <ArrowLeftRight aria-hidden="true" className="size-3.5" />
