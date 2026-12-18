@@ -113,6 +113,7 @@ type continueOnlinePlan struct {
 	// FilesVia is how work files move with Online Agents v1: "github" (pushed branches) or "none".
 	FilesVia string   `json:"files_via,omitempty"`
 	loose    []string // v1: files the chat wrote outside any Git folder; they go into one new private repository
+	apps     []string // v1: the agent's own apps (appsUsedByAgent); they move with it after the handoff
 	Problem  string   `json:"problem,omitempty"`
 	Ready    bool     `json:"ready"`
 	// The online project's GITHUB_TOKEN: whether the person may add it (owner or co-owner), else who to ask.
@@ -299,6 +300,11 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 			}
 		}
 		plan.settleFiles(gh)
+	}
+	if plan.Problem == "" && !plan.Machine && featureflags.On("online_agents_v1") {
+		if ids, err := listProjectApps(ctx, plan.macProject, plan.macRoot); err == nil {
+			plan.apps = appsUsedByAgent(plan.macProject, plan.sourceKey, ids, crewWorkflowsOf(plan.macRoot))
+		}
 	}
 	if !plan.Machine {
 		continueOnlineFindAlso(plan, roots)
@@ -1275,8 +1281,8 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	if len(problems) > 0 {
 		b.WriteString("\nCould not be copied:\n- " + strings.Join(problems, "\n- ") + "\n")
 	}
-	if plan.App != "" {
-		fmt.Fprintf(&b, "\nYou look after the app %q. Right after this handoff the agent on the Mac moves it into this project (its page, tables, workflows and schedules) and tells you. When it arrives, open the app, run each of its workflows once and check the page shows real data. Ask the agent on the Mac for anything missing, by name, never values. Then tell the person in one line that the app is live online, or what it still needs.\n", plan.App)
+	for _, app := range plan.movingApps() {
+		fmt.Fprintf(&b, "\nYou look after the app %q. Right after this handoff the agent on the Mac moves it into this project (its page, tables, workflows and schedules) and tells you. When it arrives, open the app, run each of its workflows once and check the page shows real data. Ask the agent on the Mac for anything missing, by name, never values. Then tell the person in one line that the app is live online, or what it still needs.\n", app)
 	}
 	b.WriteString("\n" + continueModelAdvice + "\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, ask for the file or setup by name in your reply. Never request or send credential values. Use the destination’s own accounts and Vault. If a login or grant is missing, tell the person what to connect. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
 	return b.String()
