@@ -21,12 +21,6 @@ import { errorText } from './signInApps'
 
 type BotFilter = 'all' | 'free' | 'fixed' | 'mine' | 'ask' | 'maintain'
 
-/** Dispatched when clicking Ask on an Organization › Agents card under unified_share (#8903). */
-export const ORG_AGENT_DIRECT_ASK_EVENT = 'agentworks:open-direct-ask'
-
-/** Dispatched after loading /api/org-agents so left-menu org pins reconcile against live admitted IDs (#8903). */
-export const ORG_AGENTS_LIVE_IDS_EVENT = 'agentworks:org-agents-live'
-
 export interface OrgAgentDirectAskDetail {
   id: string
   name: string
@@ -168,14 +162,6 @@ export function OrganizationAgentsPanel({
         if (bot.address) updates.set(bot.address, mapped)
       }
       useSharedAgentPinsStore.getState().reconcile(liveScope, liveIds, { source: 'org', updates })
-      window.dispatchEvent(
-        new CustomEvent(ORG_AGENTS_LIVE_IDS_EVENT, {
-          detail: {
-            ids: resp.bots.map(b => b.id),
-            connectionId: resp.connection_id,
-          },
-        }),
-      )
     } catch (cause) {
       setLoadError(errorText(cause, unifiedShare ? 'Could not load organization agents.' : 'Could not load organization bots.'))
     } finally {
@@ -238,15 +224,6 @@ export function OrganizationAgentsPanel({
           return
         }
       } else {
-        const evt = new CustomEvent<OrgAgentDirectAskDetail>(ORG_AGENT_DIRECT_ASK_EVENT, {
-          detail,
-          cancelable: true,
-        })
-        window.dispatchEvent(evt)
-        if (evt.defaultPrevented) {
-          closeOrg(false)
-          return
-        }
         launchDirectAskAgent(
           selectedProjectId || bot.project_id,
           { project: bot.project_id, ...(bot.connection_id ? { connection: bot.connection_id } : {}) },
@@ -549,6 +526,3 @@ export function OrganizationAgentsPanel({
     </div>
   )
 }
-
-/** Backwards-compatible alias while callers migrate from Bots to Agents (#8903). */
-export const OrganizationBotsPanel = OrganizationAgentsPanel
