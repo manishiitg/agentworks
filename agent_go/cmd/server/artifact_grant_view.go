@@ -86,8 +86,11 @@ func serveArtifactGrant(w http.ResponseWriter, r *http.Request, id string, publi
 	const policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 	if public {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-top-navigation-by-user-activation; frame-src "+publicVersionFrameSrc(id)+"; frame-ancestors 'none'; "+policy)
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>` + html.EscapeString(g.Title) + `</title>` + grantHead(g) + `<iframe style="position:fixed;inset:0;width:100%;height:100%;border:none" sandbox="allow-scripts" title="Artifact" srcdoc="` + html.EscapeString(g.HTML) + `"></iframe><a style="position:fixed;bottom:12px;right:12px;background:white;color:black;padding:8px" href="/d/` + id + `">Sign in to comment</a>` + publicUpdateWatch(id, g.Revision)))
+		// Links in the page work (#9000): a click opens its target in this tab, or a new one for target=_blank. The page can
+		// itself be framed by nobody (frame-ancestors), so a link opening inside the frame would only show an error.
+		const sandbox = "allow-scripts allow-top-navigation-by-user-activation allow-popups allow-popups-to-escape-sandbox"
+		w.Header().Set("Content-Security-Policy", "sandbox "+sandbox+"; frame-src "+publicVersionFrameSrc(id)+"; frame-ancestors 'none'; "+policy)
+		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>` + html.EscapeString(g.Title) + `</title>` + grantHead(g) + `<iframe style="position:fixed;inset:0;width:100%;height:100%;border:none" sandbox="` + sandbox + `" title="Artifact" srcdoc="` + html.EscapeString(`<base target="_top">`+g.HTML) + `"></iframe><a style="position:fixed;bottom:12px;right:12px;background:white;color:black;padding:8px" href="/d/` + id + `">Sign in to comment</a>` + publicUpdateWatch(id, g.Revision)))
 		return
 	}
 	externalJSON(w, map[string]any{"team_copy": true, "snapshot": true, "title": g.Title, "version": g.Revision, "html": `<meta http-equiv="Content-Security-Policy" content="` + policy + `">` + g.HTML})
