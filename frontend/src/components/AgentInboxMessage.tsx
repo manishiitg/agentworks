@@ -46,7 +46,7 @@ function automationInboxMessage(metadata: Record<string, unknown>) {
 type AgentInboxContent = NonNullable<ReturnType<typeof agentInboxMessage>>
 const BODY_ARTIFACT_KEYS = ['metadata.display_content'] as const
 
-// A short preview (two lines on the card): agent-to-agent updates arrive often and most need nothing from the person,
+// A short preview (one line on the card, #8971): agent-to-agent updates arrive often and most need nothing from the person,
 // so the full body stays closed until clicked (PLAT-746).
 export function agentInboxPreview(body: string) {
   const text = body.split('\n').map(part => part.replace(/[#>*_`]/g, '').trim()).filter(Boolean).join(' ')
@@ -117,7 +117,7 @@ export function AgentInboxMessage({ message, timestamp, artifact = null, queueSt
           </button>
         </div>
         {!open && preview && <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(true)}
-          className="mt-1 line-clamp-2 w-full pl-7 text-left text-[length:calc(12.5px*var(--chat-scale,1))] leading-[1.45] text-muted-foreground">{preview}</button>}
+          className="mt-1 line-clamp-1 w-full pl-7 text-left text-[length:calc(12.5px*var(--chat-scale,1))] leading-[1.45] text-muted-foreground">{preview}</button>}
       </header>
       {open && <>
         <div data-testid="agent-inbox-body" className="agent-inbox-prose min-w-0 max-w-full break-words [overflow-wrap:anywhere] border-t border-border/50 px-3.5 py-2.5 text-left text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground">
