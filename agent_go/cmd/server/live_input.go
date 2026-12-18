@@ -101,8 +101,9 @@ func (api *StreamingAPI) agentProfileAllowsRetainedLiveInput(userID, sessionID, 
 	}
 
 	runtime, ok, err := ReadChatHistoryRuntimeForSession(userID, sessionID, workspacePath)
-	if err != nil || !ok || runtime == nil {
-		log.Printf("[CHAT_HISTORY] Retained live input disabled for product session %s: current runtime fingerprint is unavailable (launched_key_known=false saved_runtime_found=%t read_error=%v)", sessionID, ok, err)
+	if reason := retainedLiveInputRuntimeMissingReason(runtime, ok, err); reason != "" {
+		// A bounded reason, never the raw read error (it can carry file paths): PLAT-746-2041.
+		log.Printf("[CHAT_HISTORY] event=retained_live_input_disabled session=%s reason=%s launched_key_known=false", sessionID, reason)
 		return false
 	}
 	if strings.TrimSpace(runtime.AgentProfileKey) != currentProfileKey {
@@ -110,6 +111,21 @@ func (api *StreamingAPI) agentProfileAllowsRetainedLiveInput(userID, sessionID, 
 		return false
 	}
 	return true
+}
+
+// retainedLiveInputRuntimeMissingReason says why no saved runtime fingerprint can be compared, or "" when one can:
+// read_failed (the history record could not be read), no_saved_runtime (the record has no runtime yet, for example a
+// session that never finished a launch), or empty_runtime.
+func retainedLiveInputRuntimeMissingReason(runtime *ChatHistoryAgentRuntime, found bool, err error) string {
+	switch {
+	case err != nil:
+		return "read_failed"
+	case !found:
+		return "no_saved_runtime"
+	case runtime == nil:
+		return "empty_runtime"
+	}
+	return ""
 }
 
 // agentSupportsLiveInputDelivery reports whether the retained agent is a coding
