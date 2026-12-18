@@ -966,13 +966,13 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		} else {
 			done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
 		}
-		if plan.App != "" {
+		for _, app := range plan.movingApps() {
 			route := plan.ProjectID
 			if plan.Machine {
 				route += " with placement=machine"
 			}
-			done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the same selections, review_key, revision and target_revision as expected_revision (empty for a new app). If target_revision exists, omit tables; never re-import data. If the same move is already confirmed, do not publish again. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
-			log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, plan.App, plan.ProjectID, reply.ChatID)
+			done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the same selections, review_key, revision and target_revision as expected_revision (empty for a new app). If target_revision exists, omit tables; never re-import data. If the same move is already confirmed, do not publish again. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", app, app, route, reply.ChatID)
+			log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, app, plan.ProjectID, reply.ChatID)
 		}
 		if len(plan.agentChecks) > 0 {
 			done.FollowUp += " Specifically confirm " + strings.Join(plan.agentChecks, ", ") + " in that same reply. Report missing if any required item remains unverified. Use read-only checks; never print key values."
