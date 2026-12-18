@@ -1925,7 +1925,11 @@ func (s *ProjectActionDispatcher) executeAutomationRun(runCtx context.Context, c
 			deliveryCtx = context.WithValue(runCtx, scheduledCrewChatDeliveryKey{}, true)
 			route = "chat"
 		}
-		scheduleLogf("[PRODUCT-SCHEDULE] handoff job=%s user=%s profile=%s project=%s session=%s turn=%d route=%s", job.ID(), job.UserID, job.Profile.ID, job.ProjectID, sessionID, i+1, route)
+		originKind, originDetail, stamped := scheduleTurnOrigin(firstNonEmptyTrimmed(triggerSource, "cron"), job.Schedule.Name)
+		if stamped {
+			deliveryCtx = withAutomationOrigin(deliveryCtx, originKind, job.Schedule.Name, message, originDetail)
+		}
+		scheduleLogf("[PRODUCT-SCHEDULE] handoff job=%s user=%s profile=%s project=%s session=%s turn=%d route=%s origin=%s", job.ID(), job.UserID, job.Profile.ID, job.ProjectID, sessionID, i+1, route, firstNonEmptyTrimmed(originKind, "none"))
 		turnResult, err := runScheduledTurnWithNetworkRetry(runCtx, job.ID(), func() (internalSessionTurnResult, error) {
 			return s.executeAutomationTurn(deliveryCtx, reqMap, sessionID, job.UserID)
 		})

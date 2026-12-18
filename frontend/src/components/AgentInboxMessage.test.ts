@@ -19,3 +19,10 @@ it('#8880 takes the sender origin only from the server stamp', () => {
   expect(agentInboxMessage(base)).toMatchObject({ origin: 'agent', watcherApp: '' })
   expect(agentInboxMessage({ ...base, sender_origin: 'watcher', watcher_app: 'example' })?.watcherApp).toBe('')
 })
+
+it('#8880 shows schedule, webhook and worker turns as their own cards only when the server stamped them', () => {
+  const worker = { source: 'automation', automation_kind: 'worker', automation_detail: 'Needs a choice', sender_label: 'Deploy monitor', display_content: 'Promote build 419?' }
+  expect(agentInboxMessage(worker)).toMatchObject({ origin: 'worker', sender: 'Deploy monitor', detail: 'Needs a choice', inboxID: '' })
+  expect(agentInboxMessage({ ...worker, automation_kind: 'example' })).toBeNull()
+  expect(agentInboxMessage({ ...worker, display_content: '' })).toBeNull()
+})
