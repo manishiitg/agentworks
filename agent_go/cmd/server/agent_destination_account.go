@@ -116,6 +116,7 @@ func (api *StreamingAPI) applyDestinationModel(ctx context.Context, user, projec
 }
 
 func (api *StreamingAPI) resolveDestinationAI(ctx context.Context, user string, conn desktopConnection, report *agentDestinationReport) {
+	report.AccountScope = "source_account_portability_only"
 	needs := report.Source
 	report.AccountReason = "no_source_provider"
 	if needs.Provider == "" {

@@ -24,6 +24,7 @@ func requirementsFromChat(r ProductConversationRecord) agentRequirements {
 // A place can offer a provider without having the source subscription, model
 // or project access. Never treat the place's suggested account as a match.
 type agentDestinationReport struct {
+	AccountScope        string `json:"account_scope,omitempty"`
 	AccountReason       string `json:"account_reason"`
 	model               *destinationModel
 	Source              agentRequirements         `json:"source"`
