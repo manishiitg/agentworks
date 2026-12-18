@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Bot, Globe, Lock, MessageSquare, RefreshCw, Search, Users } from 'lucide-react'
+import { Bot, Globe, Lock, MessageSquare, Pin, PinOff, RefreshCw, Search, Users } from 'lucide-react'
 import { orgAgentsApi, type OrgBotFunctionSummary, type OrgSharedBot } from '../../../api/orgAgents'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../../components/chat/ReplyQuote'
+import { useAuthStore } from '../../../stores/useAuthStore'
 import { useChatStore } from '../../../stores/useChatStore'
+import { useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
+import { useProductSurfaceStore } from '../../../stores/useProductSurfaceStore'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../../utils/workspacePaneChat'
+import {
+  launchDirectAskAgent,
+  ORG_SHARED_PIN_PROJECT,
+  resolveSharedPinScope,
+  useSharedAgentPins,
+  useSharedAgentPinsStore,
+  type PinnedAskAgent,
+} from '../sharedAgentPins'
 import { teamChanged } from '../teamApi'
 import { useCompanyPageStore } from './companyPageStore'
 import { errorText } from './signInApps'
@@ -77,7 +88,11 @@ export function OrganizationAgentsPanel({
   onOpenAsk,
 }: OrganizationAgentsPanelProps = {}) {
   const closeOrg = useCompanyPageStore(state => state.setOpen)
+  const authUserId = useAuthStore(state => state?.user?.id) || ''
+  const connections = useConnectedWorkStore(state => state?.connections)
+  const selectedProjectId = useProductSurfaceStore(state => state?.selectedWorkProjectId) || ''
   const [bots, setBots] = useState<OrgSharedBot[]>([])
+  const [serverConnectionId, setServerConnectionId] = useState<string | undefined>(undefined)
   const [unifiedShare, setUnifiedShare] = useState(Boolean(initialUnifiedShare))
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -86,6 +101,37 @@ export function OrganizationAgentsPanel({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<BotFilter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
+
+  const pinScope = useMemo(() => {
+    const conn = serverConnectionId
+      ? (Array.isArray(connections) ? connections.find(c => c.id === serverConnectionId) : undefined)
+      : undefined
+    const viewer = conn?.user?.id || authUserId
+    const server = serverConnectionId || 'local'
+    return resolveSharedPinScope({ viewer, server, project: ORG_SHARED_PIN_PROJECT })
+  }, [authUserId, connections, serverConnectionId])
+
+  const { isPinned, togglePin } = useSharedAgentPins(pinScope)
+
+  const toPinnedOrgAgent = useCallback(
+    (bot: OrgSharedBot): PinnedAskAgent => ({
+      id: bot.id,
+      address: bot.address,
+      name: bot.name,
+      ownerId: bot.maker_id,
+      ownerName: bot.maker_name,
+      purpose: bot.purpose || undefined,
+      examples: bot.examples,
+      questionsOnly: bot.questions_only,
+      functions: bot.functions,
+      online: bot.online,
+      projectId: bot.project_id,
+      projectName: bot.project_name,
+      connection: bot.connection_id,
+      source: 'org',
+    }),
+    [],
+  )
 
   useEffect(() => {
     if (typeof initialUnifiedShare === 'boolean') setUnifiedShare(initialUnifiedShare)
@@ -97,9 +143,28 @@ export function OrganizationAgentsPanel({
     try {
       const resp = await orgAgentsApi.list()
       setBots(resp.bots)
+      setServerConnectionId(resp.connection_id)
       const flagOn = resp.unified_share === true
       setUnifiedShare(flagOn)
       onUnifiedShareChange?.(flagOn)
+      const conn = resp.connection_id
+        ? (Array.isArray(connections) ? connections.find(c => c.id === resp.connection_id) : undefined)
+        : undefined
+      const liveScope = resolveSharedPinScope({
+        viewer: conn?.user?.id || authUserId,
+        server: resp.connection_id || 'local',
+        project: ORG_SHARED_PIN_PROJECT,
+      })
+      const liveIds = new Set<string>()
+      const updates = new Map<string, Partial<PinnedAskAgent>>()
+      for (const bot of resp.bots) {
+        liveIds.add(bot.id)
+        if (bot.address) liveIds.add(bot.address)
+        const mapped = toPinnedOrgAgent(bot)
+        updates.set(bot.id, mapped)
+        if (bot.address) updates.set(bot.address, mapped)
+      }
+      useSharedAgentPinsStore.getState().reconcile(liveScope, liveIds, { source: 'org', updates })
       window.dispatchEvent(
         new CustomEvent(ORG_AGENTS_LIVE_IDS_EVENT, {
           detail: {
@@ -113,7 +178,7 @@ export function OrganizationAgentsPanel({
     } finally {
       setLoading(false)
     }
-  }, [onUnifiedShareChange, unifiedShare])
+  }, [authUserId, connections, onUnifiedShareChange, toPinnedOrgAgent, unifiedShare])
 
   useEffect(() => {
     void load()
@@ -177,6 +242,16 @@ export function OrganizationAgentsPanel({
           closeOrg(false)
           return
         }
+        launchDirectAskAgent(
+          selectedProjectId || bot.project_id,
+          { project: bot.project_id, ...(bot.connection_id ? { connection: bot.connection_id } : {}) },
+          {
+            ...toPinnedOrgAgent(bot),
+            initialQuestion: question,
+          },
+        )
+        closeOrg(false)
+        return
       }
     }
     if (draftAskInActiveChat(bot, question)) {
@@ -401,14 +476,36 @@ export function OrganizationAgentsPanel({
                   )}
 
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleAsk(bot)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:brightness-105"
-                    >
-                      <MessageSquare aria-hidden="true" className="h-3 w-3" />
-                      Ask
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAsk(bot)}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:brightness-105"
+                      >
+                        <MessageSquare aria-hidden="true" className="h-3 w-3" />
+                        Ask
+                      </button>
+                      {unifiedShare && !bot.mine && (() => {
+                        const pinned = isPinned(bot.id) || isPinned(bot.address)
+                        return (
+                          <button
+                            type="button"
+                            aria-pressed={pinned}
+                            aria-label={pinned ? `Unpin ${bot.name}` : `Pin ${bot.name}`}
+                            title={pinned ? 'Remove from Shared with you' : 'Pin to Shared with you'}
+                            onClick={() => togglePin(toPinnedOrgAgent(bot))}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors ${
+                              pinned
+                                ? 'border-primary/40 bg-primary/10 text-primary'
+                                : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                            }`}
+                          >
+                            {pinned ? <PinOff aria-hidden="true" className="h-3 w-3" /> : <Pin aria-hidden="true" className="h-3 w-3" />}
+                            {pinned ? 'Pinned' : 'Pin'}
+                          </button>
+                        )
+                      })()}
+                    </div>
                     {bot.can_manage ? (
                       <button
                         type="button"
