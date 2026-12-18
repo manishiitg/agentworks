@@ -88,7 +88,7 @@ func newOpenAICompatEmbedder(provider, apiKey, baseURL, model string) Embedder {
 		baseURL:  baseURL,
 		model:    model,
 		dims:     defaultEmbeddingDims,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
@@ -169,7 +169,7 @@ func NewGeminiEmbedder(apiKey, model string) Embedder {
 		apiKey: apiKey,
 		model:  model,
 		dims:   defaultEmbeddingDims,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{Timeout: 60 * time.Second},
 	}
 }
 

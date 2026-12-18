@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"log"
 	"math"
@@ -25,10 +26,12 @@ const (
 	maxIndexedFileBytes = 512 * 1024
 	chunkTargetChars    = 1200
 	chunkOverlapChars   = 200
-	maxChunksPerDoc     = 48
-	vectorMinSimilarity = 0.25
-	embedTimeout        = 8 * time.Second
-	readmeSummaryLimit  = 180
+	maxChunksPerDoc        = 48
+	embedBatchSize         = 4
+	vectorMinSimilarity    = 0.25
+	queryEmbedTimeout      = 8 * time.Second
+	indexEmbedBatchTimeout = 45 * time.Second
+	readmeSummaryLimit     = 180
 )
 
 // SearchHit is one ranked match returned by hybrid FTS5 + embedding search.
@@ -47,7 +50,9 @@ type IndexStats struct {
 	SHA           string
 	FilesUpdated  int
 	FilesDeleted  int
+	Backfilled    int
 	ChunksEmbed   int
+	EmbedFailed   int
 	Skipped       bool
 	ReadmeSummary string
 	Duration      time.Duration
@@ -108,6 +113,69 @@ func setMeta(tx *sql.Tx, key, value string) error {
 	return err
 }
 
+func countDocsMissingEmbeddings(db *sql.DB) int {
+	var n int
+	_ = db.QueryRow(`
+		SELECT COUNT(*)
+		FROM docs d
+		WHERE trim(d.body, char(9, 10, 13, 32)) != ''
+		  AND NOT EXISTS (
+			  SELECT 1 FROM doc_chunks c WHERE c.path = d.path AND c.sha256 = d.sha256
+		  )`).Scan(&n)
+	return n
+}
+
+func embedDocChunks(ctx context.Context, embedder Embedder, slug, docPath string, chunks []string) ([][]float32, error) {
+	if len(chunks) == 0 {
+		return nil, nil
+	}
+	vecs := make([][]float32, 0, len(chunks))
+	totalBatches := (len(chunks) + embedBatchSize - 1) / embedBatchSize
+	for start := 0; start < len(chunks); start += embedBatchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		end := start + embedBatchSize
+		if end > len(chunks) {
+			end = len(chunks)
+		}
+		batch := chunks[start:end]
+		batchNum := (start / embedBatchSize) + 1
+		embedCtx, cancel := context.WithTimeout(ctx, indexEmbedBatchTimeout)
+		batchVecs, err := embedder.Embed(embedCtx, batch)
+		cancel()
+		if err != nil || len(batchVecs) != len(batch) {
+			if err == nil {
+				err = fmt.Errorf("embedding count mismatch: got %d want %d", len(batchVecs), len(batch))
+			}
+			log.Printf("[BRAIN_REPO] event=embed_failed repo=%s path=%q batch=%d/%d chunks=%d reason=%v",
+				slug, docPath, batchNum, totalBatches, len(batch), err)
+			return nil, err
+		}
+		vecs = append(vecs, batchVecs...)
+	}
+	return vecs, nil
+}
+
+func saveDocChunks(ctx context.Context, db *sql.DB, docPath, docHash string, chunks []string, vecs [][]float32) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM doc_chunks WHERE path = ?`, docPath); err != nil {
+		return err
+	}
+	for i, vec := range vecs {
+		blob := encodeFloat32s(vec)
+		if _, err := tx.Exec(`INSERT INTO doc_chunks(path, chunk_index, content, sha256, embedding) VALUES(?, ?, ?, ?, ?)`,
+			docPath, i, chunks[i], docHash, blob); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embedder Embedder) (IndexStats, error) {
 	start := time.Now()
 	db, err := openIndexDB(dbPath)
@@ -126,7 +194,12 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 	lastModel := getMeta(db, "embedding_model")
 	cachedReadme := getMeta(db, "readme_summary")
 
-	if headSHA != "" && lastSHA == headSHA && lastSchema == schemaVersion && lastModel == embedModel {
+	missingEmbeddings := 0
+	if embedder != nil {
+		missingEmbeddings = countDocsMissingEmbeddings(db)
+	}
+
+	if headSHA != "" && lastSHA == headSHA && lastSchema == schemaVersion && lastModel == embedModel && missingEmbeddings == 0 {
 		return IndexStats{
 			SHA:           headSHA,
 			Skipped:       true,
@@ -150,14 +223,31 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 
 	modelChanged := lastModel != embedModel
 
+	// Track which docs already have up-to-date embeddings so prior failures backfill automatically.
+	embeddedHashes := make(map[string]string)
+	if embedder != nil && !modelChanged {
+		embRows, embErr := db.Query(`SELECT DISTINCT path, sha256 FROM doc_chunks`)
+		if embErr == nil {
+			for embRows.Next() {
+				var p, h string
+				if embRows.Scan(&p, &h) == nil {
+					embeddedHashes[p] = h
+				}
+			}
+			_ = embRows.Close()
+		}
+	}
+
 	type docEntry struct {
-		relPath string
-		title   string
-		hash    string
-		body    string
+		relPath  string
+		title    string
+		hash     string
+		body     string
+		backfill bool
 	}
 	seen := make(map[string]bool)
 	var toUpsert []docEntry
+	var toEmbed []docEntry
 
 	err = filepath.WalkDir(repoDir, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -190,16 +280,25 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 
 		sum := sha256.Sum256(raw)
 		hash := hex.EncodeToString(sum[:])
-		if existing[rel] == hash && !modelChanged {
+		docChanged := existing[rel] != hash
+		needsEmbed := embedder != nil && (docChanged || modelChanged || embeddedHashes[rel] != hash)
+		if !docChanged && !needsEmbed {
 			return nil
 		}
 		body := string(raw)
-		toUpsert = append(toUpsert, docEntry{
-			relPath: rel,
-			title:   extractDocTitle(rel, body),
-			hash:    hash,
-			body:    body,
-		})
+		entry := docEntry{
+			relPath:  rel,
+			title:    extractDocTitle(rel, body),
+			hash:     hash,
+			body:     body,
+			backfill: !docChanged,
+		}
+		if docChanged {
+			toUpsert = append(toUpsert, entry)
+		}
+		if needsEmbed && strings.TrimSpace(body) != "" {
+			toEmbed = append(toEmbed, entry)
+		}
 		return nil
 	})
 	if err != nil {
@@ -215,6 +314,8 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 
 	readmeSummary := extractReadmeSummary(repoDir)
 
+	// Commit FTS5, deletions, and metadata first so searches are immediately up to date
+	// and SQLite never holds a write lock across slow embedding HTTP calls.
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return IndexStats{}, err
@@ -242,32 +343,8 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 		if _, err := tx.Exec(`INSERT INTO docs_fts(path, title, body) VALUES(?, ?, ?)`, doc.relPath, doc.title, doc.body); err != nil {
 			return IndexStats{}, err
 		}
-	}
-
-	chunksEmbedded := 0
-	if embedder != nil && len(toUpsert) > 0 {
-		for _, doc := range toUpsert {
-			chunks := splitDocChunks(doc.body)
-			if len(chunks) == 0 {
-				continue
-			}
-			embedCtx, cancel := context.WithTimeout(ctx, embedTimeout)
-			vecs, embErr := embedder.Embed(embedCtx, chunks)
-			cancel()
-			if embErr != nil || len(vecs) != len(chunks) {
-				log.Printf("[BRAIN_REPO] event=embed_failed repo=%s path=%q reason=%v", slug, doc.relPath, embErr)
-				continue
-			}
-			_, _ = tx.Exec(`DELETE FROM doc_chunks WHERE path = ?`, doc.relPath)
-			for i, vec := range vecs {
-				blob := encodeFloat32s(vec)
-				if _, err := tx.Exec(`INSERT INTO doc_chunks(path, chunk_index, content, sha256, embedding) VALUES(?, ?, ?, ?, ?)`,
-					doc.relPath, i, chunks[i], doc.hash, blob); err != nil {
-					return IndexStats{}, err
-				}
-				chunksEmbedded++
-			}
-		}
+		// Clear stale chunks for updated docs so failed re-embeds are detected for backfill.
+		_, _ = tx.Exec(`DELETE FROM doc_chunks WHERE path = ?`, doc.relPath)
 	}
 
 	_ = setMeta(tx, "schema_version", schemaVersion)
@@ -280,15 +357,47 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string, embed
 		return IndexStats{}, err
 	}
 
+	chunksEmbedded := 0
+	backfilledDocs := 0
+	embedFailed := 0
+	if embedder != nil && len(toEmbed) > 0 {
+		for idx, doc := range toEmbed {
+			if ctx.Err() != nil {
+				remaining := len(toEmbed) - idx
+				embedFailed += remaining
+				log.Printf("[BRAIN_REPO] event=embed_interrupted repo=%s remaining=%d reason=%v", slug, remaining, ctx.Err())
+				break
+			}
+			chunks := splitDocChunks(doc.body)
+			if len(chunks) == 0 {
+				continue
+			}
+			vecs, embErr := embedDocChunks(ctx, embedder, slug, doc.relPath, chunks)
+			if embErr != nil {
+				embedFailed++
+				continue
+			}
+			if err := saveDocChunks(ctx, db, doc.relPath, doc.hash, chunks, vecs); err != nil {
+				return IndexStats{}, err
+			}
+			chunksEmbedded += len(vecs)
+			if doc.backfill {
+				backfilledDocs++
+			}
+		}
+	}
+
 	dur := time.Since(start)
-	log.Printf("[BRAIN_REPO] event=index repo=%s sha=%s files_updated=%d files_deleted=%d embedded=%d ms=%d",
-		slug, shortSHA(headSHA), len(toUpsert), len(toDelete), chunksEmbedded, dur.Milliseconds())
+	log.Printf("[BRAIN_REPO] event=index repo=%s sha=%s files_updated=%d files_deleted=%d backfilled=%d embedded=%d embed_failed=%d ms=%d",
+		slug, shortSHA(headSHA), len(toUpsert), len(toDelete), backfilledDocs, chunksEmbedded, embedFailed, dur.Milliseconds())
 
 	return IndexStats{
 		SHA:           headSHA,
 		FilesUpdated:  len(toUpsert),
 		FilesDeleted:  len(toDelete),
+		Backfilled:    backfilledDocs,
 		ChunksEmbed:   chunksEmbedded,
+		EmbedFailed:   embedFailed,
 		ReadmeSummary: readmeSummary,
 		Duration:      dur,
 	}, nil
@@ -349,7 +458,7 @@ func searchRepoDB(ctx context.Context, slug, repoDir, dbPath, query string, limi
 
 	// 2. Optional vector cosine search
 	if embedder != nil {
-		qCtx, cancel := context.WithTimeout(ctx, embedTimeout)
+		qCtx, cancel := context.WithTimeout(ctx, queryEmbedTimeout)
 		qVecs, embErr := embedder.Embed(qCtx, []string{query})
 		cancel()
 		if embErr == nil && len(qVecs) == 1 && len(qVecs[0]) > 0 {
