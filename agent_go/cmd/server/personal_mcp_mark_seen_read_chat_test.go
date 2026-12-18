@@ -140,8 +140,8 @@ func TestPersonalMCPReadChatBoundedScrubbedAndLiveCursorRecheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	readableID := "agent-11111111-1111-4111-8111-111111111111"
-	privateID := "agent-22222222-2222-4222-8222-222222222222"
+	readableID := crewTeamAgentIDPrefix + "11111111-1111-4111-8111-111111111111"
+	privateID := crewTeamAgentIDPrefix + "22222222-2222-4222-8222-222222222222"
 	seedTeam := func(readableInTeam bool) {
 		t.Helper()
 		if err := writeCrewTeamAgentFixture(crewTeam{
