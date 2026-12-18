@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -618,5 +619,97 @@ func TestCrewPairMacAgentRefsMatchMacDirectory(t *testing.T) {
 	}
 	if refs[1].Target != "network:conn-2:agent:bo@example.com/x" {
 		t.Fatalf("an already-routed target must pass through unchanged, got %q", refs[1].Target)
+	}
+}
+
+// Online Agents v1 (#9057): a company member outside the Team whom the owner chose on one agent's Pairing list is
+// admitted to that chat only, at their own level; never to the Team's other agents (Review Focus 1); refused again as
+// soon as they are taken off the list, including a message that waited (Review Focus 2); unchanged with the flag off.
+func TestPairingAdmitsChosenCompanyMemberOutsideTeam(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"member","products":["work"]},
+		{"id":"stranger","username":"stranger","role":"member","products":["work"]},
+		{"id":"gone","username":"gone","role":"member","products":["work"],"disabled":true}
+	]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-out", OwnerID: "owner", ProjectID: "pair-out", Users: []string{"priya"}}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		ProjectID: "pair-out", OwnerID: "owner", Name: "Example", On: true,
+		People: []crewTeamPerson{{UserID: "priya"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"agent-a": {ID: "agent-a", OwnerID: "owner", Tab: "a", ChatKey: "pair-out:chat:a", Name: "Release helper", Place: "server",
+				People: []string{"priya", "outsider", "gone"}, PairAccess: &crewPairAccess{Default: "type", People: map[string]string{"outsider": "view"}}},
+			"agent-b": {ID: "agent-b", OwnerID: "owner", Tab: "b", ChatKey: "pair-out:chat:b", Name: "Team only", Place: "server", InTeam: true},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	reqAs := func(uid string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/crew-teams/pair-out/pair-send", nil)
+		return r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: uid, Username: uid, Provider: "web"}))
+	}
+	admit := func(uid, agent string) (int, string) {
+		_, status, code, _ := admitCrewPairChat(reqAs(uid), "pair-out", agent)
+		return status, code
+	}
+	now := crewPairNow()
+
+	if status, code := admit("outsider", "agent-a"); status != 403 || code != "view_only" {
+		t.Fatalf("chosen outsider at View only: got %d %s, want 403 view_only", status, code)
+	}
+	if !team.pairAllows("agent-a", "outsider", now) || team.canWrite("agent-a", "outsider", now) {
+		t.Fatal("chosen outsider at View only must read, not type")
+	}
+	if status, code := admit("outsider", "agent-b"); status != 403 || code != "team_forbidden" {
+		t.Fatalf("outsider on a Team-only agent: got %d %s, want 403 team_forbidden", status, code)
+	}
+	if team.pairAllows("agent-b", "outsider", now) {
+		t.Fatal("outsider must never read a Whole Team agent they were not chosen for")
+	}
+	if status, code := admit("stranger", "agent-a"); status != 403 || code != "team_forbidden" {
+		t.Fatalf("not chosen: got %d %s, want 403 team_forbidden", status, code)
+	}
+	if status, code := admit("gone", "agent-a"); status != 403 || code != "account_inactive" {
+		t.Fatalf("deactivated: got %d %s, want 403 account_inactive", status, code)
+	}
+
+	a := team.Agents["agent-a"]
+	a.PairAccess.People["outsider"] = "type"
+	team.Agents["agent-a"] = a
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := admit("outsider", "agent-a"); status != 0 {
+		t.Fatalf("chosen outsider with Read and reply: got %d %s, want admitted", status, code)
+	}
+	if ok, why := projectAgentTypeAccess(team, "pair-out", "agent-a", "outsider"); !ok {
+		t.Fatalf("type access for chosen outsider: %s", why)
+	}
+
+	// Taken off the list while a message waited: the start-time check refuses it.
+	a.People = []string{"priya"}
+	delete(a.PairAccess.People, "outsider")
+	team.Agents["agent-a"] = a
+	if ok, why := projectAgentTypeAccess(team, "pair-out", "agent-a", "outsider"); ok || why != "not_shared" {
+		t.Fatalf("removed outsider: ok=%t reason=%s, want not_shared", ok, why)
+	}
+
+	t.Setenv(featureflags.RingEnv, featureflags.RingCustomer)
+	a.People = []string{"priya", "outsider"}
+	a.PairAccess.People["outsider"] = "type"
+	team.Agents["agent-a"] = a
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := admit("outsider", "agent-a"); status != 403 || code != "team_forbidden" {
+		t.Fatalf("flag off: got %d %s, want 403 team_forbidden", status, code)
 	}
 }
