@@ -92,6 +92,13 @@ import { WorkWorkspacePane, WorkWorkspaceToolbar, type WorkWorkspaceView } from 
 import { fileSearchShortcut, isTerminalShortcut } from './CodePaneTabs'
 import { requestFileSearch } from '../../utils/fileSearchRequest'
 import { OPEN_PROJECT_FILE_EVENT, findProjectFile, registerProjectFileOpener, requestOpenProjectFile, type OpenProjectFileRequest } from '../../utils/projectFileLinks'
+import {
+  BrainCitationProjectContext,
+  OPEN_BRAIN_CITATION_EVENT,
+  registerBrainCitationOpener,
+  validateBrainCitationTarget,
+  type OpenBrainCitationDetail,
+} from '../../utils/brainCitation'
 import { openWorkspaceFile } from '../../utils/openWorkspaceFile'
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
 import { useCrewChatOnly, useCrewChatOnlyLine, useCrewProjectUser } from './YourComputerPanel'
@@ -2195,6 +2202,24 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setPanelOpen(true)
     selectWorkspaceView('mcp')
   }), [projectUser, selectWorkspaceView])
+  // Opt-in `#brain/<owner>/<repo>[/<path>]` chat citations open this project's right Brain panel (#9031).
+  const brainCitationProjectId = panelProject?.id || selected?.id
+  const canOpenBrainCitations = Boolean(brainCitationProjectId && !isShared && !projectUser && isWorkWorkspaceViewEnabled('mcp', workspacePanels))
+  useEffect(() => {
+    if (!canOpenBrainCitations || !brainCitationProjectId) return
+    const unregister = registerBrainCitationOpener(brainCitationProjectId)
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<OpenBrainCitationDetail>).detail
+      if (!detail || detail.projectId !== brainCitationProjectId) return
+      if (!validateBrainCitationTarget({ repo: detail.repo, path: detail.path })) return
+      openWorkPresentationView('mcp', 'brain')
+    }
+    window.addEventListener(OPEN_BRAIN_CITATION_EVENT, open)
+    return () => {
+      window.removeEventListener(OPEN_BRAIN_CITATION_EVENT, open)
+      unregister()
+    }
+  }, [canOpenBrainCitations, brainCitationProjectId, openWorkPresentationView])
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
@@ -2896,6 +2921,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                       </div>
                     ) : null}
                     <TeammateFullChatBanner tabId={tabId} />
+                    <BrainCitationProjectContext.Provider value={canOpenBrainCitations ? brainCitationProjectId : undefined}>
                     <ChatFilePaths.Provider value={chatFileScope}>
                     <ConversationImageRoot.Provider value={paneProject?.filesPath || paneProject?.workspacePath || selected.filesPath || selected.workspacePath}>
                     {!chatPrivateLine && <div data-work-chat-column data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -2911,6 +2937,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     </div>}
                     </ConversationImageRoot.Provider>
                     </ChatFilePaths.Provider>
+                    </BrainCitationProjectContext.Provider>
                     <TeamAgentAsk key={tabId} tabId={tabId} note={chatPrivateLine || undefined} />
                   </div>
                 ) : (

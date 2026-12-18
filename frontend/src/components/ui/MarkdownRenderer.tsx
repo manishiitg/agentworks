@@ -4,7 +4,7 @@ import { PlanLine } from '../chat/PlanModeControls'
 import { ChatImage, ChatVideo } from './ChatImage'
 import { ConversationImageRoot } from './ConversationImageRoot'
 import { sharedLink, repairLocalAppLink, isSharedAppRoute } from '../../utils/sharedLinks'
-import { PanelsTopLeft } from 'lucide-react'
+import { BookOpen, PanelsTopLeft } from 'lucide-react'
 import { dashboardWorkspaceLink, macRelayedDashboardLink, teammateArtifactLink } from '../../services/dashboardDirectory'
 import { ArtifactTeamShare } from './ArtifactTeamShare'
 import { useChatStore } from '../../stores/useChatStore'
@@ -21,6 +21,13 @@ import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { useGlobalPresetStore } from '../../stores/useGlobalPresetStore'
 import { workspaceApi, agentApi } from '../../services/api'
 import { parseCodeRef, projectFileLinksEnabled, requestOpenProjectFile } from '../../utils/projectFileLinks'
+import {
+  BrainCitationProjectContext,
+  formatBrainCitationHref,
+  parseBrainCitationHref,
+  requestOpenBrainCitation,
+  useHasBrainCitationOpener,
+} from '../../utils/brainCitation'
 import { CodeCopyButton, codeBlockText } from './CodeCopyButton'
 import { MarkdownTable } from './MarkdownTable'
 import { ChatElementBlock, type ChatElementStream } from './ChatElement'
@@ -716,6 +723,8 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
 }) => {
   const conversationImageRoot = React.useContext(ConversationImageRoot)
   const chatFileScope = React.useContext(ChatFilePaths)
+  const brainProjectId = React.useContext(BrainCitationProjectContext)
+  const brainCitationsEnabled = useHasBrainCitationOpener(!untrustedContent ? brainProjectId : undefined)
   const scopedChatFiles = !!chatFileScope && chatElements && !disablePathLinking && !untrustedContent
   const containerClasses = `prose prose-sm max-w-none dark:prose-invert ${className}`
   const scrollClasses = showScrollbar ? 'overflow-y-auto overflow-x-auto min-w-0' : ""
@@ -1191,6 +1200,33 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
       )
     },
     a: ({ href, children }: { href?: string; children?: React.ReactNode }) => {
+      const brainCitation = !untrustedContent && brainProjectId && brainCitationsEnabled
+        ? parseBrainCitationHref(href)
+        : null
+      if (brainCitation && brainProjectId) {
+        const citationHref = formatBrainCitationHref(brainCitation) || '#'
+        const citationTitle = brainCitation.path
+          ? `Open ${brainCitation.repo} · ${brainCitation.path} in Brain`
+          : `Open ${brainCitation.repo} in Brain`
+        return (
+          <a
+            href={citationHref}
+            data-testid="brain-citation-link"
+            data-brain-repo={brainCitation.repo}
+            data-brain-path={brainCitation.path || undefined}
+            title={citationTitle}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              requestOpenBrainCitation(brainProjectId, brainCitation)
+            }}
+            className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-muted/40 px-1.5 py-0.5 align-baseline text-[0.9em] font-medium text-foreground no-underline hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <BookOpen aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <span className="truncate">{children}</span>
+          </a>
+        )
+      }
       const workspaceTarget = untrustedContent ? null : resolveWorkspaceTargetForView(href)
       const externalHref = resolveSafeExternalHref(href)
 
@@ -1281,7 +1317,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
         ? 'my-3 max-h-80 max-w-full rounded-lg object-contain'
         : 'my-3 max-h-[75vh] max-w-full rounded-lg object-contain'} />
     },
-  }), [renderPre, scopedChatFiles, untrustedContent, renderEmbeddedWidget, disablePathLinking, resolveWorkspaceTargetForView, workspaceLinkHref, openResolvedWorkspaceTarget, resolveWorkspaceHref, conversationImageRoot, compactImages, activeMacProjectId, teammateName])
+  }), [renderPre, scopedChatFiles, untrustedContent, renderEmbeddedWidget, disablePathLinking, resolveWorkspaceTargetForView, workspaceLinkHref, openResolvedWorkspaceTarget, resolveWorkspaceHref, conversationImageRoot, compactImages, activeMacProjectId, teammateName, brainProjectId, brainCitationsEnabled])
 
   return (
     <div
