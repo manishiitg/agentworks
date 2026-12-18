@@ -626,7 +626,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			}
 			// Legacy documents remain available through the same validation/preview/link service.
 			if !strings.HasPrefix(p, dashboards.Prefix) {
-				api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, "")
+				api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, "", "")
 				return
 			}
 		}
@@ -698,7 +698,11 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 				shortURL, _ = row["short_url"].(string)
 			}
 		}
-		api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, shortURL)
+		artifactID := ""
+		if args.Action == "link" && result.Dashboard.Artifact && !target.PageOnly {
+			artifactID = result.Dashboard.ID
+		}
+		api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, shortURL, artifactID)
 		return
 	}
 	if args.Action == "list" {
@@ -731,7 +735,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 	}
 	externalJSON(w, result)
 }
-func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.Request, target dashboardTarget, action, p, theme, width, shortURL string) {
+func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.Request, target dashboardTarget, action, p, theme, width, shortURL, artifactID string) {
 	claims := GetUserFromContext(r.Context())
 	switch action {
 	case "get":
@@ -784,6 +788,7 @@ func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.
 			out["long_url"], out["url"] = parsed, shortURL
 		}
 		addShareabilityMetadata(out, base)
+		api.addTeamPageURL(r.Context(), claims, target, artifactID, shortURL, out)
 		externalJSON(w, out)
 	}
 }

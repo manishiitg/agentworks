@@ -538,7 +538,7 @@ func (api *StreamingAPI) answerTeamArtifactByCode(w http.ResponseWriter, r *http
 				continue
 			}
 			log.Printf("[DASHBOARD_LINK] event=opened_team_copy code=%s user=%s project=%s artifact=%s bytes=%d", code, claims.UserID, source.project, a.ID, len(page))
-			externalJSON(w, map[string]any{"team_copy": true, "title": a.Title, "shared_by": a.By, "updated_at": a.Updated.UTC().Format(time.RFC3339), "html": string(page)})
+			externalJSON(w, map[string]any{"team_copy": true, "team_project_id": source.project, "title": a.Title, "shared_by": a.By, "updated_at": a.Updated.UTC().Format(time.RFC3339), "html": string(page)})
 			return true
 		}
 	}
