@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -460,6 +461,11 @@ func askerIsNotAgentOwner(ctx context.Context, req *QueryRequest, userID, ownerI
 		}
 	case req.BotPlatform != "" && strings.TrimSpace(req.BotUserID) != "" && GetUserFromContext(ctx) != nil && GetUserFromContext(ctx).Provider == "bot_route":
 		askerID, askerName = req.BotPlatform+":"+req.BotUserID, req.BotUserName
+		if featureflags.On("online_agents_v1") {
+			if who, _ := resolvePlaceSender(ctx, req.BotPlatform, req.BotUserID, ""); who != "" {
+				askerID = who // v1 §9: the same matching as Watchers
+			}
+		}
 	default:
 		askerID = userID
 	}

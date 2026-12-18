@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -33,7 +34,7 @@ func (api *StreamingAPI) smartSlackPolicy(ctx context.Context, job productSchedu
 		if e != nil || u == nil {
 			return ""
 		}
-		who, _ := slackDMUserForEmail(u.Profile.Email)
+		who, _ := resolvePlaceSender(ctx, "slack", uid, u.Profile.Email)
 		return who
 	})
 	for reason, count := range blocked {
@@ -58,8 +59,11 @@ func applyWatchRules(a crewTeamRegisteredAgent, msgs []slackMsg, resolve func(st
 				who = resolve(m.UID)
 				senders[m.UID] = who
 			}
-			if who == "" {
+			if who == "" && !featureflags.On("online_agents_v1") {
 				m.smartSkip = "sender_unresolved"
+			} else if who == "" {
+				// v1 §9: an unmatched sender gets the general rule instead of being skipped.
+				logOnChange("watch_sender_unresolved:"+m.UID, "[SMART_WATCHER] event=sender_unresolved uid=%s outcome=general_rule", m.UID)
 			}
 		}
 		if m.smartSkip != "" {
