@@ -82,6 +82,7 @@ export function SharePlacesPanel({
   pending,
   busy,
   teamPanel,
+  externalOnly = false,
   preferenceKey,
   onRunPrompt,
 }: {
@@ -92,19 +93,22 @@ export function SharePlacesPanel({
   places: CrewSharePlace[]
   pending: Record<string, PendingPlaceAction>
   busy: boolean
+  externalOnly?: boolean
   teamPanel: ReactNode
   preferenceKey?: string
   onRunPrompt: (placeId: string, kind: SharePlaceAction, prompt: string) => boolean
 }) {
   const hasOrg = Boolean(orgPanel)
-  const destinations = buildShareDestinations(places, hasOrg)
+  const destinations = buildShareDestinations(places, hasOrg).filter(d => !externalOnly || d.kind === 'google' || d.kind === 'place')
+  const fallback = externalOnly ? places.find(p => p.id !== 'team' && p.id !== 'organization')?.id || '' : 'team'
   const googleDest = destinations.find(dest => dest.kind === 'google')
   const firstGoogleId = googleDest?.kind === 'google' ? googleDest.services[0]?.id : undefined
 
   const [selected, setSelected] = useState(() => {
     let previous: string | null = null
     try { if (preferenceKey) previous = localStorage.getItem(preferenceKey) } catch { /* Optional preference */ }
-    return initialSharePlace(places, previous)
+    const id = initialSharePlace(places, previous)
+    return externalOnly && (id === 'team' || id === 'organization') ? fallback : id
   })
   const remember = (id: string) => {
     setSelected(id)
@@ -121,15 +125,15 @@ export function SharePlacesPanel({
     if (selected === 'team' || (selected === 'organization' && hasOrg)) return
     if (isGooglePlaceId(selected)) {
       if (googleDest?.kind === 'google' && googleDest.services.some(s => s.id === selected)) return
-      setSelected(firstGoogleId || 'team')
+      setSelected(firstGoogleId || fallback)
       setEditing(false)
       return
     }
     if (!places.some(p => p.id === selected)) {
-      setSelected('team')
+      setSelected(fallback)
       setEditing(false)
     }
-  }, [selected, places, googleDest, firstGoogleId, hasOrg])
+  }, [selected, places, googleDest, firstGoogleId, hasOrg, fallback])
 
   useEffect(() => {
     if (firstGoogleId && googleDest?.kind === 'google' && !googleDest.services.some(s => s.id === selectedGoogle)) {
@@ -213,7 +217,7 @@ export function SharePlacesPanel({
       <div className="grid grid-cols-1 [@container(min-width:560px)]:grid-cols-[minmax(184px,0.7fr)_minmax(0,1.6fr)]">
         {/* Left destination list (scrollable on narrow screens, stacked list on desktop) */}
         <div className="min-w-0 border-b border-border pb-2 [@container(min-width:560px)]:border-b-0 [@container(min-width:560px)]:border-r [@container(min-width:560px)]:pr-2">
-          <div className="px-1.5 pb-2">
+          <div hidden={externalOnly} className="px-1.5 pb-2">
             <p className="text-sm font-semibold text-foreground">Share your agent</p>
             <p className="text-[11px] text-muted-foreground">Chat access stays the same.</p>
           </div>

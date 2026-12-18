@@ -68,6 +68,7 @@ function AccessSegment({ label, value, disabled, onChange }: {
  * - Whole Team: new invitation starts at Read and reply; Everyone toggle sets the Team default; individual exceptions differ in either direction and return to default when set to the Team setting.
  */
 export function PairAccessControls({
+  unified,
   options,
   audience,
   chosenPeople,
@@ -80,6 +81,7 @@ export function PairAccessControls({
   mirroredViewers,
   onSave,
 }: {
+  unified?: boolean
   options: CrewShareChatOption[]
   audience: string
   chosenPeople: AudienceMember[]
@@ -219,7 +221,7 @@ export function PairAccessControls({
 
   return (
     <>
-      <div role="radiogroup" aria-label="Pairing" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
+      <div role="radiogroup" aria-label={unified ? 'Full chat' : 'Pairing'} className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
         {options.map(choice => (
           <button
             key={choice.value}
@@ -414,7 +416,7 @@ export function PairAccessControls({
       ) : teammates.length > 0 ? (
         <p className="mt-2.5 text-xs text-muted-foreground">Choose people to give each one their own access.</p>
       ) : (
-        <p className="mt-2.5 text-xs text-muted-foreground">Add a person or Team in the Team panel to start pairing.</p>
+        <p className="mt-2.5 text-xs text-muted-foreground">Add a person or Team in the Team panel to share this chat.</p>
       )}
     </>
   )

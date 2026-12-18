@@ -22,14 +22,15 @@ const crewTeamAgentIDPrefix = "team-agent-"
 // Native keys remain transport details, never the public Team message address.
 type crewTeamRegisteredAgent struct {
 	// A projected linked row is for reads only. Save its original sharing on unrelated writes.
-	savedInTeam       *bool
-	savedPeople       []string
-	savedPairAccess   *crewPairAccess
-	savedShared       bool
-	savedOrgShared    bool
-	savedOrgAskTeams  []string
-	savedOrgAskPeople []string
-	savedAskPeople    []string
+	savedInTeam        *bool
+	savedPeople        []string
+	savedPairAccess    *crewPairAccess
+	savedPairExpiresAt string
+	savedShared        bool
+	savedOrgShared     bool
+	savedOrgAskTeams   []string
+	savedOrgAskPeople  []string
+	savedAskPeople     []string
 
 	Kind     string            `json:"kind,omitempty"`
 	Terminal *crewTeamTerminal `json:"terminal,omitempty"`
@@ -48,6 +49,7 @@ type crewTeamRegisteredAgent struct {
 	InTeam            bool              `json:"in_team"`
 	People            []string          `json:"people,omitempty"`
 	PairAccess        *crewPairAccess   `json:"pair_access,omitempty"`
+	PairExpiresAt     string            `json:"pair_expires_at,omitempty"`
 	Shared            bool              `json:"shared,omitempty"`
 	OrgShared         bool              `json:"org_shared,omitempty"`
 	OrgAskTeams       []string          `json:"org_ask_teams,omitempty"`

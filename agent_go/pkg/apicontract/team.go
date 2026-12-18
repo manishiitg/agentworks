@@ -315,6 +315,7 @@ type TeamPairState struct {
 	Joined         bool                 `json:"joined,omitempty"`
 	StartedAt      string               `json:"started_at,omitempty"`
 	LastActivityAt string               `json:"last_activity_at,omitempty"`
+	ExpiresAt      string               `json:"expires_at,omitempty"`
 }
 
 // TeamForkOffer is a copy of a chat ready for the viewer to open (#8148): the Team monitor pops it up wherever they are.
@@ -818,6 +819,7 @@ type TeamTabAgent struct {
 	// for agents they can't reach.
 	Access        string         `json:"access,omitempty"`
 	Pair          *TeamPairState `json:"pair,omitempty"`
+	PairExpiresAt string         `json:"pair_expires_at,omitempty"`
 	PresenceCount int            `json:"presence_count,omitempty"`
 	WatchKey      string         `json:"watch_key,omitempty"`
 	// Watching is what its active ongoing Slack watches cover, as card lines ("Watching #releases · Draft & ask"):
@@ -886,6 +888,7 @@ type TeamHelpLine struct {
 type TeamTabView struct {
 	UnifiedShare       bool   `json:"unified_share,omitempty"`
 	SharePlacesEnabled bool   `json:"share_places_enabled,omitempty"`
+	PairTimerEnabled   bool   `json:"pair_timer_enabled,omitempty"`
 	PanelKind          string `json:"panel_kind,omitempty"`
 	// CoOwnerReadIDs lists other active builders (owner/co-owners) whose direct online project chats this builder reads view-only without Pair (#8491), for both team.on true and false.
 	CoOwnerReadIDs  []string                  `json:"co_owner_read_ids,omitempty"`
@@ -1044,6 +1047,8 @@ type CrewShareAsk struct {
 	Places            []CrewSharePlace `json:"places,omitempty"`
 	PairAccessEnabled bool             `json:"pair_access_enabled,omitempty"`
 	PairAccess        *TeamPairAccess  `json:"pair_access,omitempty"`
+	PairTimerEnabled  bool             `json:"pair_timer_enabled,omitempty"`
+	PairExpiresAt     string           `json:"pair_expires_at,omitempty"`
 	On                bool             `json:"on"`
 	CanChange         bool             `json:"can_change"`
 	Title             string           `json:"title"`

@@ -298,6 +298,69 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     vi.clearAllMocks()
   })
 
+  async function openUnified(active = false) {
+    const agent = makeAgent({ shared: false, audience: active ? 'chosen' : 'only_me' })
+    const state = makeTeamState(agent, true)
+    state.view!.unified_share = true
+    state.view!.co_owner_read_ids = ['peer-1']
+    const page = makeSharePage(SAMPLE_PLACES.map(p => ({ ...p, enabled: p.id === 'slack' })), false)
+    Object.assign(page.agents[0].ask!, {
+      pair_access_enabled: true, pair_timer_enabled: true,
+      ...(active ? {
+        pair: 'chosen', people: [{ user_id: 'peer-1', name: 'Maya' }],
+        pair_expires_at: new Date(Date.now() + 20 * 60000).toISOString(),
+        pair_access: { default: 'type', people: { 'peer-1': 'view' } },
+      } : {}),
+    })
+    mocks.crewSharePage.mockResolvedValue(page)
+    await act(async () => {
+      root.render(<div data-chat-header><TeamBox state={state} agent={agent} projectId="proj" tabId="tab-rel" sessionId="sess-rel" /></div>)
+    })
+    const chip = host.querySelector<HTMLButtonElement>('[data-chip="share"]')!
+    expect(host.querySelector('[data-chip="pairing"]')).toBeNull()
+    expect(chip.getAttribute('aria-label')).toContain('Slack')
+    await act(async () => chip.click())
+    return (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+      .find(button => button.textContent?.trim() === name)!
+  }
+
+  it('keeps Ask, full chat and external Places independent under one Share control', async () => {
+    const button = await openUnified()
+    expect(button('People').getAttribute('aria-pressed')).toBe('true')
+    expect(document.body.textContent).toContain('all past and future messages')
+    expect(document.body.textContent).toContain('Maya (Co-owner)')
+    await act(async () => button('Places').click())
+    expect(document.querySelector('[data-share-dest="team"]')).toBeNull()
+    expect(document.querySelector('[data-share-dest="slack"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Google Apps')
+    await act(async () => button('People').click())
+    expect(mocks.teamRequest).not.toHaveBeenCalled()
+    await act(async () => button('This Team').click())
+    expect(mocks.teamRequest.mock.calls.at(-1)?.[3]).toEqual({ agent_key: 'agent-rel', share: true })
+  })
+
+  it('does not start a timer until granting chat access and sends no Ask change', async () => {
+    const button = await openUnified()
+    expect(button('No timer').getAttribute('aria-pressed')).toBe('true')
+    await act(async () => button('30 min').click())
+    expect(mocks.teamRequest).not.toHaveBeenCalled()
+    const whole = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+      .find(row => row.textContent?.includes('Whole Team'))!
+    await act(async () => whole.click())
+    expect(mocks.teamRequest.mock.calls.at(-1)?.[3]).toEqual({
+      agent_key: 'agent-rel', pair: 'whole_team', people: [], pair_timer: '30m', pair_access: { default: 'type' },
+    })
+  })
+
+  it('shows a timed view-only grant and ends only that chat session', async () => {
+    const button = await openUnified(true)
+    const footer = document.querySelector('[aria-label="Effective access & why"]')!
+    expect(footer.textContent).toContain('View only: Maya')
+    expect(footer.textContent).toContain('m left')
+    await act(async () => button('End session').click())
+    expect(mocks.teamRequest.mock.calls.at(-1)?.[3]).toEqual({ agent_key: 'agent-rel', pair_timer: 'end' })
+  })
+
   it('keeps the existing Team panel unchanged when card.ask.places is absent', async () => {
     const agent = makeAgent()
     mocks.crewSharePage.mockResolvedValue(makeSharePage(undefined, true))
