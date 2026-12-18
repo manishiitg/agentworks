@@ -16,15 +16,19 @@ const onboardingApiMock = vi.hoisted(() => ({
   publish: vi.fn(),
 }))
 
-vi.mock('../../services/api', () => ({
-  default: apiMock,
-  externalSkillApi: {
-    downloadSkillZIP: vi.fn(),
-    downloadCoworkPlugin: vi.fn(),
-    fetchSkillMD: vi.fn(),
-  },
-  getApiBaseUrl: () => 'https://example.com',
-}))
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return {
+    ...actual,
+    default: apiMock,
+    externalSkillApi: {
+      downloadSkillZIP: vi.fn(),
+      downloadCoworkPlugin: vi.fn(),
+      fetchSkillMD: vi.fn(),
+    },
+    getApiBaseUrl: () => 'https://example.com',
+  }
+})
 
 vi.mock('../../api/teamOnboarding', () => ({
   teamOnboardingApi: onboardingApiMock,
