@@ -631,6 +631,12 @@ export function SharePeoplePanel({
         {directRows.length === 0 && inheritedRows.length === 0 ? (
           <p className="text-xs text-muted-foreground">Only you can open this chat.</p>
         ) : (
+          <>
+          {/* Owner, 18 Dec: an agent answers people from everything it can read, including its Brain through the
+              owner's GitHub access. Expected, not limited per asker; say it plainly. */}
+          <p data-testid="share-answers-from-note" className="mb-1 text-xs text-muted-foreground">
+            People here get answers from this agent's files and Brain, including repositories only you can open on GitHub.
+          </p>
           <div className="flex flex-col gap-1">
             {directRows.map(row => (
               <div
@@ -709,6 +715,7 @@ export function SharePeoplePanel({
               </div>
             ))}
           </div>
+          </>
         )}
       </div>
 
