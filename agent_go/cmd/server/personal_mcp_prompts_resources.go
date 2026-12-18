@@ -238,7 +238,7 @@ func (api *StreamingAPI) personalMCPBuildCatchUpPromptText(ctx context.Context, 
 				}
 				teamCfg, _ := readTeamCatchUpTeamConfig(dir)
 				userState, _ := readTeamCatchUpUserState(dir, claims.UserID)
-				eff, src := effectiveTeamCatchUpPrompt(userState.PersonalPrompt, teamCfg.TeamPrompt)
+				eff, src := effectiveTeamCatchUpPrompt(userState.Prompt, teamCfg.TeamPrompt)
 				if src != "default" && strings.TrimSpace(eff) != "" {
 					overrides = append(overrides, fmt.Sprintf("- %s (%s): %s", firstNonEmptyTrimmed(item.ProjectName, item.ProjectID), src, strings.TrimSpace(eff)))
 				}
