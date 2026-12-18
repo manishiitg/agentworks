@@ -145,6 +145,8 @@ The first start can take several minutes on a small machine while Go downloads i
 
 If a port is busy, the runner picks the next free one and prints it. Logs go to `agent_go/logs/`. Run `./run_agentworks --help` for options such as `--only-frontend` and `--build`.
 
+**Reporting a source-build problem?** Right after it happens, run `node scripts/qa.mjs` from the repo root (or ask your coding agent to run it). Review the short summary and paste it with the step that failed and what you expected. No upload happens. It shows the current checkout, recent launcher progress and selected events from the last 10 minutes across local projects, including Run online, sharing and screen errors. The checkout can differ from a running build. No matches doesn't mean nothing went wrong. Don't attach raw logs.
+
 Checks before a pull request:
 
 ```bash
