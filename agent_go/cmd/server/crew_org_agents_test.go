@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // #8828: Organization › Bots save gates: verified online agents (solo or Team) allow owner/builder
@@ -306,4 +307,410 @@ func TestOrgSharedBotAskBoundaryQuestionsOnlyAndRevocation(t *testing.T) {
 	if len(listResp2.Bots) != 0 {
 		t.Fatalf("expected 0 org bots after turn-off, got %+v", listResp2.Bots)
 	}
+}
+
+// #8903: Scoped Organization Ask audiences (OrgAskTeams / OrgAskPeople) are gated behind unified_share,
+// validate the full patch atomically before applying any change, validate exact online ownership and
+// scoped Org IDs, and preserve distinct Shared / OrgShared / Pair combinations.
+func TestOrgAskScopedAudiencesFlagAndValidation(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"admin","products":["work"]},
+		{"id":"coowner","username":"coowner","role":"member","products":["work"]},
+		{"id":"member","username":"member","role":"member","products":["work"]},
+		{"id":"alice","username":"alice","role":"member","products":["work"]},
+		{"id":"bob","username":"bob","role":"member","products":["work"]},
+		{"id":"disabled","username":"disabled","role":"member","disabled":true,"products":["work"]}
+	]}`)
+	activateTestAccounts(t, "owner", "coowner", "member", "alice", "bob")
+
+	if _, err := defaultProjectOwners().AddCoOwner(crewProfileID, "test-team", "coowner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser(crewProfileID, "test-team", "member"); err != nil {
+		t.Fatal(err)
+	}
+	// Mac relay-twin project must be refused for scoped Org Ask too.
+	const macProj = "mac-scoped-proj"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: crewProfileID, Folder: "mac-scoped-folder", OwnerID: "owner", Shared: true, ProjectID: macProj,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	macCrewOnlineCopy(t, macProj)
+	macDir, err := crewTeamDir(macProj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeamFileAtomic(macDir, crewTeam{
+		RegistryVersion: 1, SharingModel: crewTeamSharingModel, ProjectID: macProj, OwnerID: "owner", On: true,
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-mac-scoped": {ID: "team-agent-mac-scoped", OwnerID: "owner", Tab: "m1", ChatKey: macProj + codeChatSideMarker + "m1", Name: "Mac Helper", Place: "mac"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+
+	ownerClaims := &UserClaims{UserID: "owner", Username: "owner", Role: "admin"}
+	createdTeam, refusal := f.api.companyTeamsDo(ownerClaims, "create", "", "Engineering", "")
+	if refusal != nil || createdTeam.Team == nil {
+		t.Fatalf("create company team failed: %+v", refusal)
+	}
+	engTeamID := createdTeam.Team.ID
+
+	ownerCtx := internalBotRequestContext(t.Context(), "owner")
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatKey := "team" + codeChatSideMarker + "scoped1"
+	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, chatKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, binding, ""); err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ownerCtx, "team", "owner", chatKey, "Release Helper")
+	if err := setCrewTeamAgentPurpose(ownerCtx, "team", "owner", chatKey, "Original purpose"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setCrewTeamAgentShare(ownerCtx, "team", "owner", chatKey, true); err != nil {
+		t.Fatal(err)
+	}
+
+	postRule := func(actor, proj string, payload map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/"+proj+"/agent-rule", bytes.NewReader(raw))
+		req = mux.SetURLVars(req, map[string]string{"project": proj, "op": "agent-rule"})
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: actor, Username: actor}))
+		w := httptest.NewRecorder()
+		f.api.handleCrewTeamMemberAction(w, req)
+		return w
+	}
+
+	// 1. Flag OFF (customer ring): scoped org_ask_teams/org_ask_people & /targets are refused (403 feature_off),
+	//    while preexisting org_shared=true continues working untouched.
+	t.Setenv(featureflags.RingEnv, featureflags.RingCustomer)
+	if w := postRule("owner", "team", map[string]any{
+		"agent_key":     chatKey,
+		"purpose":       "Should not apply when flag off",
+		"org_ask_teams": []string{engTeamID},
+	}); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "feature_off") {
+		t.Fatalf("flag off org_ask_teams got %d: %s", w.Code, w.Body.String())
+	}
+	if reg, _ := crewServerProjectAgent("team", "owner", chatKey); reg.Purpose != "Original purpose" {
+		t.Fatalf("purpose mutated despite rejected patch: %q", reg.Purpose)
+	}
+	targetsReq := httptest.NewRequest(http.MethodGet, "/api/org-agents/targets", nil)
+	targetsReq = targetsReq.WithContext(context.WithValue(targetsReq.Context(), UserContextKey, ownerClaims))
+	targetsW := httptest.NewRecorder()
+	f.api.handleOrgAgentTargets(targetsW, targetsReq)
+	if targetsW.Code != http.StatusForbidden {
+		t.Fatalf("flag off /api/org-agents/targets got %d: %s", targetsW.Code, targetsW.Body.String())
+	}
+	if w := postRule("owner", "team", map[string]any{"agent_key": chatKey, "org_shared": true}); w.Code != http.StatusOK {
+		t.Fatalf("flag off org_shared=true regressed: %d %s", w.Code, w.Body.String())
+	}
+	if reg, _ := crewServerProjectAgent("team", "owner", chatKey); !reg.Shared || !reg.OrgShared {
+		t.Fatalf("expected Shared=true AND OrgShared=true preserved, got %+v", reg)
+	}
+
+	// 2. Flag ON (test ring): full-patch atomic pre-validation refuses bad IDs without mutating purpose/share.
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	badPatches := []map[string]any{
+		{"agent_key": chatKey, "purpose": "Mutated1", "share": false, "org_ask_teams": []string{"nonexistent-team"}},
+		{"agent_key": chatKey, "purpose": "Mutated2", "share": false, "org_ask_people": []string{"unknown-user"}},
+		{"agent_key": chatKey, "purpose": "Mutated3", "share": false, "org_ask_people": []string{"disabled"}},
+		{"agent_key": chatKey, "purpose": "Mutated4", "share": false, "org_ask_people": []string{"owner"}},
+	}
+	for i, patch := range badPatches {
+		if w := postRule("owner", "team", patch); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_org_ask_audience") {
+			t.Fatalf("badPatch[%d] got %d: %s", i, w.Code, w.Body.String())
+		}
+		if reg, _ := crewServerProjectAgent("team", "owner", chatKey); reg.Purpose != "Original purpose" || !reg.Shared || !reg.OrgShared {
+			t.Fatalf("badPatch[%d] partially mutated state: %+v", i, reg)
+		}
+	}
+
+	// 3. Exact online ownership: Mac relay-twin and non-builders are refused.
+	if w := postRule("owner", macProj, map[string]any{"agent_key": "team-agent-mac-scoped", "org_ask_teams": []string{engTeamID}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "online_only_org_share") {
+		t.Fatalf("Mac relay-twin scoped org ask got %d: %s", w.Code, w.Body.String())
+	}
+	if w := postRule("member", "team", map[string]any{"agent_key": chatKey, "org_ask_people": []string{"alice"}}); w.Code != http.StatusForbidden {
+		t.Fatalf("non-builder scoped org ask got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 4. Valid scoped update preserves preexisting Shared=true and Pair, while toggling org_shared independently.
+	if w := postRule("owner", "team", map[string]any{
+		"agent_key":      chatKey,
+		"org_shared":     false,
+		"org_ask_teams":  []string{engTeamID},
+		"org_ask_people": []string{"alice"},
+	}); w.Code != http.StatusOK {
+		t.Fatalf("valid scoped update got %d: %s", w.Code, w.Body.String())
+	}
+	reg, _ := crewServerProjectAgent("team", "owner", chatKey)
+	if !reg.Shared || reg.OrgShared || len(reg.OrgAskTeams) != 1 || reg.OrgAskTeams[0] != engTeamID || len(reg.OrgAskPeople) != 1 || reg.OrgAskPeople[0] != "alice" {
+		t.Fatalf("unexpected state after scoped save: %+v", reg)
+	}
+	// Updating org_ask_people alone leaves org_ask_teams and Shared intact.
+	if w := postRule("owner", "team", map[string]any{"agent_key": chatKey, "org_ask_people": []string{"alice", "bob"}}); w.Code != http.StatusOK {
+		t.Fatalf("org_ask_people update got %d: %s", w.Code, w.Body.String())
+	}
+	reg, _ = crewServerProjectAgent("team", "owner", chatKey)
+	if !reg.Shared || len(reg.OrgAskTeams) != 1 || len(reg.OrgAskPeople) != 2 {
+		t.Fatalf("org_ask_teams or Shared clobbered by org_ask_people update: %+v", reg)
+	}
+
+	// 5. /api/org-agents/targets returns active company teams + active non-self org people.
+	targetsW2 := httptest.NewRecorder()
+	f.api.handleOrgAgentTargets(targetsW2, targetsReq)
+	if targetsW2.Code != http.StatusOK {
+		t.Fatalf("flag on /api/org-agents/targets got %d: %s", targetsW2.Code, targetsW2.Body.String())
+	}
+	var targetsResp orgAgentTargetsResponse
+	if err := json.Unmarshal(targetsW2.Body.Bytes(), &targetsResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(targetsResp.Teams) != 1 || targetsResp.Teams[0].TeamID != engTeamID {
+		t.Fatalf("unexpected org targets teams: %+v", targetsResp.Teams)
+	}
+	for _, p := range targetsResp.People {
+		if p.UserID == "owner" || p.UserID == "disabled" {
+			t.Fatalf("targets leaked self or disabled user: %+v", p)
+		}
+	}
+
+	// 6. Turn off clears org_shared, org_ask_teams, and org_ask_people while preserving Shared=true.
+	turnOffReq := httptest.NewRequest(http.MethodPost, "/api/org-agents/team/"+reg.ID+"/turn-off", nil)
+	turnOffReq = mux.SetURLVars(turnOffReq, map[string]string{"project": "team", "agent": reg.ID})
+	turnOffReq = turnOffReq.WithContext(context.WithValue(turnOffReq.Context(), UserContextKey, ownerClaims))
+	turnOffW := httptest.NewRecorder()
+	f.api.handleTurnOffOrgAgent(turnOffW, turnOffReq)
+	if turnOffW.Code != http.StatusOK {
+		t.Fatalf("turn-off got %d: %s", turnOffW.Code, turnOffW.Body.String())
+	}
+	reg, _ = crewServerProjectAgent("team", "owner", chatKey)
+	if !reg.Shared || reg.OrgShared || len(reg.OrgAskTeams) != 0 || len(reg.OrgAskPeople) != 0 {
+		t.Fatalf("turn-off did not clear all org ask fields or touched Shared: %+v", reg)
+	}
+}
+
+// #8903: Live enforcement for scoped Org Teams & People across /api/org-agents (non-manager privacy),
+// listAgentDirectory (Personal MCP), mention_picker (#agent), resolveBridgeMessageAgent, queued turns,
+// and immediate live revocation on Team removal or person removal, with zero project/chat grants.
+func TestOrgAskScopedAudiencesLiveEnforcementDiscoveryAndNonManagerPrivacy(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"admin","products":["work"]},
+		{"id":"engmember","username":"engmember","role":"member","products":["work"]},
+		{"id":"directuser","username":"directuser","role":"member","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"member","products":["work"]}
+	]}`)
+	activateTestAccounts(t, "owner", "engmember", "directuser", "outsider")
+
+	const proj = "org-scoped-desk"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: crewProfileID, Folder: proj, OwnerID: "owner", ProjectID: proj, Shared: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, filepath.Join("Crew", proj, ".agentworks", "settings", "product.json"), `{"schema_version":1,"product":"work","id":"`+proj+`","title":"Scoped Desk","session_id":"sess-scoped-desk"}`)
+	f.write(t, filepath.Join("Crew", proj, ".agentworks", "settings", "workflow.json"), `{"id":"`+proj+`","label":"Scoped Desk","created_by":"owner"}`)
+	resetCrewOwnerCache()
+
+	ownerClaims := &UserClaims{UserID: "owner", Username: "owner", Role: "admin"}
+	createdTeam, refusal := f.api.companyTeamsDo(ownerClaims, "create", "", "Engineering", "")
+	if refusal != nil || createdTeam.Team == nil {
+		t.Fatalf("create company team failed: %+v", refusal)
+	}
+	engTeamID := createdTeam.Team.ID
+	if _, refusal := f.api.companyTeamsDo(ownerClaims, "add_person", engTeamID, "", "engmember"); refusal != nil {
+		t.Fatalf("add_person failed: %+v", refusal)
+	}
+
+	ownerCtx := internalBotRequestContext(t.Context(), "owner")
+	engCtx := internalBotRequestContext(t.Context(), "engmember")
+	directCtx := internalBotRequestContext(t.Context(), "directuser")
+	outsiderCtx := internalBotRequestContext(t.Context(), "outsider")
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatKey := proj + codeChatSideMarker + "ask1"
+	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, chatKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ownerCtx, proj, "owner", chatKey, "Security Reviewer")
+	if err := setCrewTeamAgentPurpose(ownerCtx, proj, "owner", chatKey, "Security policy Q&A"); err != nil {
+		t.Fatal(err)
+	}
+
+	teamsGrant := []string{engTeamID}
+	peopleGrant := []string{"directuser"}
+	if err := applyCrewTeamAgentRule(ownerCtx, proj, "owner", crewTeamAgentRuleChange{
+		Key:          chatKey,
+		OrgAskTeams:  &teamsGrant,
+		OrgAskPeople: &peopleGrant,
+	}); err != nil {
+		t.Fatalf("apply scoped org ask failed: %v", err)
+	}
+
+	listFor := func(user string) orgSharedBotsResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/org-agents", nil)
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		w := httptest.NewRecorder()
+		f.api.handleListOrgAgents(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /api/org-agents for %s got %d: %s", user, w.Code, w.Body.String())
+		}
+		var out orgSharedBotsResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// 1. Non-manager privacy on GET /api/org-agents.
+	ownerList := listFor("owner")
+	if !ownerList.UnifiedShare || len(ownerList.Bots) != 1 || ownerList.Bots[0].Audience != "scoped" ||
+		len(ownerList.Bots[0].OrgAskTeams) != 1 || len(ownerList.Bots[0].OrgAskPeople) != 1 {
+		t.Fatalf("owner did not see scoped manager view: %+v", ownerList)
+	}
+	botAddr := ownerList.Bots[0].Address
+
+	for _, user := range []string{"engmember", "directuser"} {
+		resp := listFor(user)
+		if len(resp.Bots) != 1 || resp.Bots[0].Audience != "scoped" || resp.Bots[0].CanManage {
+			t.Fatalf("%s unexpected org agents view: %+v", user, resp)
+		}
+		if len(resp.Bots[0].OrgAskTeams) != 0 || len(resp.Bots[0].OrgAskPeople) != 0 {
+			t.Fatalf("%s non-manager received scoped team/person list: %+v", user, resp.Bots[0])
+		}
+	}
+	if outsiderList := listFor("outsider"); len(outsiderList.Bots) != 0 {
+		t.Fatalf("outsider saw scoped org agent: %+v", outsiderList)
+	}
+
+	// 2. Personal MCP directory (listAgentDirectory) + #agent mention_picker include admitted org agents only.
+	checkDiscovery := func(ctx context.Context, user string, want bool) {
+		t.Helper()
+		claims := &UserClaims{UserID: user, Username: user}
+		dirOut, err := listAgentDirectory(ctx, claims)
+		if err != nil {
+			t.Fatalf("listAgentDirectory(%s): %v", user, err)
+		}
+		foundDir := false
+		for _, row := range dirOut["agents"].([]map[string]interface{}) {
+			if row["target"] == botAddr && row["scope"] == "organization" && row["online"] == true {
+				foundDir = true
+			}
+		}
+		if foundDir != want {
+			t.Fatalf("listAgentDirectory(%s) found=%v want=%v", user, foundDir, want)
+		}
+		mp := buildMentionPickerPayload(ctx, claims, f.api, "other-unrelated-proj", "", "", "", dirOut)
+		foundMention := false
+		for _, item := range mp.OrgAgents {
+			if item.Target == botAddr && item.Kind == "org_agent" {
+				foundMention = true
+			}
+		}
+		if foundMention != want {
+			t.Fatalf("mention_picker(%s) org_agents found=%v want=%v", user, foundMention, want)
+		}
+	}
+	checkDiscovery(engCtx, "engmember", true)
+	checkDiscovery(directCtx, "directuser", true)
+	checkDiscovery(outsiderCtx, "outsider", false)
+
+	// 3. Live Ask + Queued Ask + Zero project/chat grants.
+	makeQueued := func(sender string) queuedConversationTurn {
+		return queuedConversationTurn{
+			ID: "q-" + sender, UserID: "owner", SessionID: rec.SessionID,
+			Request: QueryRequest{AgentProfileConversationKey: chatKey, AgentMessageFromOtherPerson: true, AskedBy: sender},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessage:        map[string]interface{}{"source": "agent_message", "sender_user_id": sender},
+				DeliveredMessageUser:    "owner",
+				DeliveredMessageSession: rec.SessionID,
+			},
+		}
+	}
+	for _, tc := range []struct {
+		user string
+		ctx  context.Context
+	}{{"engmember", engCtx}, {"directuser", directCtx}} {
+		if !crewServerOrgAskAdmits(proj, "owner", chatKey, tc.user) {
+			t.Fatalf("%s refused by crewServerOrgAskAdmits", tc.user)
+		}
+		if _, err := f.api.resolveBridgeMessageAgent(tc.ctx, &UserClaims{UserID: tc.user, Username: tc.user}, botAddr, ""); err != nil {
+			t.Fatalf("%s refused by resolveBridgeMessageAgent: %v", tc.user, err)
+		}
+		if err := f.api.crewAgentMessageQueuedTurnRecheck(tc.ctx, makeQueued(tc.user)); err != nil {
+			t.Fatalf("%s refused on queued ask: %v", tc.user, err)
+		}
+		// Zero project or chat grants.
+		if crewServerProjectHasPerson(proj, tc.user) {
+			t.Fatalf("%s leaked into crewServerProjectHasPerson", tc.user)
+		}
+		if _, ok := projectAgentForViewer(tc.ctx, proj, tc.user, chatKey); ok {
+			t.Fatalf("%s leaked into projectAgentForViewer", tc.user)
+		}
+		if ok, _ := projectAgentCanType(tc.ctx, proj, chatKey, rec.SessionID, "owner", tc.user); ok {
+			t.Fatalf("%s leaked into projectAgentCanType", tc.user)
+		}
+		if crewCoOwnerReadsChat(proj, "owner", tc.user, rec) {
+			t.Fatalf("%s leaked into crewCoOwnerReadsChat", tc.user)
+		}
+	}
+	if crewServerOrgAskAdmits(proj, "owner", chatKey, "outsider") {
+		t.Fatal("outsider admitted to scoped org agent")
+	}
+	if _, err := f.api.resolveBridgeMessageAgent(outsiderCtx, &UserClaims{UserID: "outsider", Username: "outsider"}, botAddr, ""); err == nil {
+		t.Fatal("outsider resolved scoped org agent")
+	}
+
+	// 4. Live revocation: removing engmember from Engineering immediately revokes live, queued, and discovery access.
+	if _, refusal := f.api.companyTeamsDo(ownerClaims, "remove_person", engTeamID, "", "engmember"); refusal != nil {
+		t.Fatalf("remove_person failed: %+v", refusal)
+	}
+	if crewServerOrgAskAdmits(proj, "owner", chatKey, "engmember") {
+		t.Fatal("engmember still admitted after removal from Engineering")
+	}
+	if err := f.api.crewAgentMessageQueuedTurnRecheck(engCtx, makeQueued("engmember")); err == nil {
+		t.Fatal("engmember queued ask still ran after removal from Engineering")
+	}
+	checkDiscovery(engCtx, "engmember", false)
+	// directuser remains admitted.
+	if !crewServerOrgAskAdmits(proj, "owner", chatKey, "directuser") {
+		t.Fatal("directuser lost access when engmember was removed from Engineering")
+	}
+
+	// 5. Removing directuser from org_ask_people immediately revokes live, queued, and discovery access.
+	emptyPeople := []string{}
+	if err := applyCrewTeamAgentRule(ownerCtx, proj, "owner", crewTeamAgentRuleChange{
+		Key:          chatKey,
+		OrgAskPeople: &emptyPeople,
+	}); err != nil {
+		t.Fatalf("clear org_ask_people failed: %v", err)
+	}
+	if crewServerOrgAskAdmits(proj, "owner", chatKey, "directuser") {
+		t.Fatal("directuser still admitted after clearing org_ask_people")
+	}
+	if err := f.api.crewAgentMessageQueuedTurnRecheck(directCtx, makeQueued("directuser")); err == nil {
+		t.Fatal("directuser queued ask still ran after clearing org_ask_people")
+	}
+	checkDiscovery(directCtx, "directuser", false)
 }

@@ -204,6 +204,8 @@ export interface CrewShareAsk {
   needs_setup: boolean;
   note?: string;
   on: boolean;
+  org_ask_people?: TeamAudiencePerson[];
+  org_ask_teams?: TeamOrgAudienceTeam[];
   org_shared?: boolean;
   pair: string;
   pair_access?: TeamPairAccess;
@@ -223,6 +225,10 @@ export interface CrewShareChatLevelOption {
   line: string;
   setup_ask?: string;
   value: "whole" | "summaries" | "private";
+}
+export interface TeamOrgAudienceTeam {
+  name: string;
+  team_id: string;
 }
 export interface TeamPairAccess {
   default: string;
@@ -316,6 +322,8 @@ export interface TeamTabAgent {
   not_shared_line?: string;
   online: boolean;
   online_project?: string;
+  org_ask_people?: TeamAudiencePerson[];
+  org_ask_teams?: TeamOrgAudienceTeam[];
   org_shared?: boolean;
   overlaps?: TeamOverlap[];
   owner_id: string;

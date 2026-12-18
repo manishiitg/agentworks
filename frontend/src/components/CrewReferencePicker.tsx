@@ -65,7 +65,7 @@ export interface CrewReference {
 export interface MentionPickerItem {
   id: string
   target: string
-  kind: 'own_agent' | 'team_member' | 'team_agent' | 'linked_agent'
+  kind: 'own_agent' | 'team_member' | 'team_agent' | 'linked_agent' | 'org_agent'
   name: string
   purpose?: string
   owner?: string
@@ -108,6 +108,7 @@ export interface MentionPickerPayload {
   own_agents: MentionPickerItem[]
   team_members: MentionPickerItem[]
   team_agents: MentionPickerItem[]
+  org_agents?: MentionPickerItem[]
   linked_projects: MentionPickerLinkedGroup[]
   search_hint?: MentionPickerSearchHint
 }
@@ -136,6 +137,8 @@ export function buildGroupsFromMentionPicker(
       ? 'Teammate'
       : item.kind === 'team_agent'
         ? (item.owner || 'Team')
+        : item.kind === 'org_agent'
+        ? (item.project_name || item.owner || 'Organization')
         : item.kind === 'linked_agent'
           ? (item.is_main ? 'Main' : item.online ? 'Online' : undefined)
           : (item.online ? 'Online' : undefined)
@@ -187,6 +190,13 @@ export function buildGroupsFromMentionPicker(
     .map(item => toRef(item, 'team'))
   if (teamAgentItems.length > 0) {
     groups.push({ key: 'team_agents', title: 'Shared agents', items: teamAgentItems })
+  }
+
+  const orgAgentItems = (payload.org_agents || [])
+    .filter(item => matches(item, 'Organization'))
+    .map(item => toRef(item, 'team', { groupTitle: 'Organization' }))
+  if (orgAgentItems.length > 0) {
+    groups.push({ key: 'org_agents', title: 'Organization', items: orgAgentItems })
   }
 
   for (const lg of payload.linked_projects || []) {

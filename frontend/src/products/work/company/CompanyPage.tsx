@@ -8,11 +8,12 @@ import { useHasConnectedNetwork } from './ConnectedBrains'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
 import { OrganizationMcpEndpointTab, OrganizationVaultTab } from '../../mcp-gateway/OrganizationVaultTab'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
+import { orgAgentsApi } from '../../../api/orgAgents'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
 import { CompanyBrainPanel } from './CompanyBrainPanel'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
 import { CompanyTeamsSection } from './CompanyTeamsSection'
-import { OrganizationBotsPanel } from './OrganizationBotsPanel'
+import { OrganizationAgentsPanel } from './OrganizationBotsPanel'
 
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
@@ -42,10 +43,17 @@ export default function CompanyPage() {
   const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
   // MCP endpoint belongs to the organization server (never local Mac) and is available to all org members.
   const hasEndpoint = local ? hasConnectedNetwork : hasVault
+  const [unifiedShare, setUnifiedShare] = useState(false)
+  useEffect(() => {
+    if (!hasSkills) return
+    let active = true
+    orgAgentsApi.list().then(r => { if (active) setUnifiedShare(r.unified_share === true) }).catch(() => undefined)
+    return () => { active = false }
+  }, [hasSkills])
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     ...(hasSkills ? [{ id: 'skills' as const, label: 'Plugins', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
-    ...(hasSkills ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(hasSkills ? [{ id: 'bots' as const, label: unifiedShare ? 'Agents' : 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Apps', icon: <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
@@ -79,7 +87,7 @@ export default function CompanyPage() {
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
       {current === 'skills' && <CompanySkillsPanel />}
-      {current === 'bots' && <OrganizationBotsPanel />}
+      {current === 'bots' && <OrganizationAgentsPanel unifiedShare={unifiedShare} onUnifiedShareChange={setUnifiedShare} />}
       {current === 'vault' && <OrganizationVaultTab />}
       {current === 'endpoint' && <OrganizationMcpEndpointTab />}
       {current === 'brain' && <CompanyBrainPanel />}

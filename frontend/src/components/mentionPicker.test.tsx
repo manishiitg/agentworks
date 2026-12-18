@@ -49,6 +49,34 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
     expect(groups.map(g => g.title)).toEqual(['Backend API'])
     expect(groups[0].items.map(i => i.label)).toEqual(['Backend API (Main)', 'API Worker'])
   })
+
+  it('includes admitted cross-project Organization agents under Organization (#8903)', () => {
+    const withOrg: MentionPickerPayload = {
+      ...payload,
+      org_agents: [
+        {
+          id: 'agent:sec/reviewer',
+          target: 'agent:sec/reviewer',
+          kind: 'org_agent',
+          name: 'Security Reviewer',
+          purpose: 'Security policy Q&A',
+          owner: 'Sam',
+          project_id: 'sec-proj',
+          project_name: 'Security Desk',
+          online: true,
+        },
+      ],
+    }
+    const { groups } = buildGroupsFromMentionPicker(withOrg, '')
+    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Shared agents', 'Organization', 'Backend API'])
+    const orgGroup = groups.find(g => g.key === 'org_agents')
+    expect(orgGroup?.items).toHaveLength(1)
+    expect(orgGroup?.items[0].badge).toBe('Security Desk')
+    expect(orgGroup?.items[0].online).toBe(true)
+
+    const filtered = buildGroupsFromMentionPicker(withOrg, 'security')
+    expect(filtered.groups.map(g => g.title)).toEqual(['Organization'])
+  })
 })
 
 describe('TeamLinkedProjectsSection (#7862)', () => {

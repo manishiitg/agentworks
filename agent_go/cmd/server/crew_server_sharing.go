@@ -419,12 +419,14 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		hasAskPeople := false
 		if registered {
 			row.OrgShared = reg.OrgShared
+			row.OrgAskTeams = orgAskTeamsView(reg.OrgAskTeams)
+			row.OrgAskPeople = orgAskPeopleView(reg.OrgAskPeople)
 			if space == onlineSpaceTeam {
 				row.Audience, row.Shared, hasAskPeople = apicontract.TeamAudience(reg.audience()), reg.Shared, len(reg.AskPeople) > 0
 			}
 		}
 		// Like the Team tab, this is display state, not permission to open a conversation.
-		row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || row.Shared || row.OrgShared || hasAskPeople
+		row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || row.Shared || reg.hasOrgAsk() || hasAskPeople
 		if !row.InTeam {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}

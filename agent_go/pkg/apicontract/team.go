@@ -750,6 +750,12 @@ type TeamTabSetup struct {
 	Automations    []TeamTabAutomation   `json:"automations"`
 }
 
+// TeamOrgAudienceTeam is one organization Team admitted to ask a verified online agent (#8903).
+type TeamOrgAudienceTeam struct {
+	TeamID string `json:"team_id"`
+	Name   string `json:"name"`
+}
+
 // TeamTabAgent is one agent row in TeamTabView.
 type TeamTabAgent struct {
 	// ChatInvited: this teammate's agent is shared with the viewer, so they read it, type in it and their agents may
@@ -767,10 +773,12 @@ type TeamTabAgent struct {
 	InTeam bool   `json:"in_team"`
 	// Audience is the agent's Pair (#8197): who works in its chat (only_me, chosen or whole_team); People are the
 	// chosen ones. Shared is "Let the Team ask it": the whole Team and their agents may ask it without seeing the chat.
-	Audience  TeamAudience         `json:"audience,omitempty"`
-	People    []TeamAudiencePerson `json:"people,omitempty"`
-	Shared    bool                 `json:"shared,omitempty"`
-	OrgShared bool                 `json:"org_shared,omitempty"`
+	Audience     TeamAudience          `json:"audience,omitempty"`
+	People       []TeamAudiencePerson  `json:"people,omitempty"`
+	Shared       bool                  `json:"shared,omitempty"`
+	OrgShared    bool                  `json:"org_shared,omitempty"`
+	OrgAskTeams  []TeamOrgAudienceTeam `json:"org_ask_teams,omitempty"`
+	OrgAskPeople []TeamAudiencePerson  `json:"org_ask_people,omitempty"`
 	// CanMessage: the viewer and their agents may message it (Shared, or the viewer is paired with it).
 	CanMessage       bool                   `json:"can_message,omitempty"`
 	CanChange        bool                   `json:"can_change"`
@@ -1049,6 +1057,8 @@ type CrewShareAsk struct {
 	Pair         string                     `json:"pair"`
 	Shared       bool                       `json:"shared"`
 	OrgShared    bool                       `json:"org_shared,omitempty"`
+	OrgAskTeams  []TeamOrgAudienceTeam      `json:"org_ask_teams,omitempty"`
+	OrgAskPeople []TeamAudiencePerson       `json:"org_ask_people,omitempty"`
 	CanOrgShare  bool                       `json:"can_org_share,omitempty"`
 	ShareOptions []CrewShareChatOption      `json:"share_options"`
 	ChatLevel    string                     `json:"chat_level" jsonschema:"enum=whole,enum=summaries,enum=private"`

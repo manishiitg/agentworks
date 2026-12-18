@@ -356,7 +356,8 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 // One plain description of the existing server choices; never an admission rule.
 func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	paired := a.Audience == apicontract.TeamAudienceWholeTeam || a.Audience == apicontract.TeamAudienceChosen
-	if !a.OrgShared && (!teamOn || !paired && !a.Shared && !a.InTeam) {
+	hasScopedOrg := len(a.OrgAskTeams) > 0 || len(a.OrgAskPeople) > 0
+	if !a.OrgShared && !hasScopedOrg && (!teamOn || !paired && !a.Shared && !a.InTeam) {
 		return "Only you and your agents can reach " + a.Name + "."
 	}
 	line := ""
@@ -369,6 +370,10 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	}
 	if a.OrgShared {
 		line += "Everyone in this organization and their agents can ask it questions without seeing the chat. "
+	} else if hasScopedOrg && teamOn && a.Shared {
+		line += "Everyone in your team and chosen organization Teams or people can ask it questions without seeing the chat. "
+	} else if hasScopedOrg {
+		line += "Chosen organization Teams or people and their agents can ask it questions without seeing the chat. "
 	} else if teamOn && a.Shared {
 		line += "Everyone in your team and their agents can ask it questions without seeing the chat. "
 	} else if teamOn && !paired && a.InTeam {
@@ -436,10 +441,11 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	canOrgShare := serverSharing && a.Kind != "terminal" && a.Place != apicontract.SidebarProjectLocationMac && crewServerProjectBuilder(t.ProjectID, a.OwnerID)
-	// Two parts (#8197) + org-wide Bot sharing on verified online agents (#8828).
-	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe || a.Shared || a.OrgShared, CanChange: a.CanChange, CanEdit: a.CanEditRule,
+	// Two parts (#8197) + org Ask audiences on verified online agents (#8828, #8903).
+	hasScopedOrg := len(a.OrgAskTeams) > 0 || len(a.OrgAskPeople) > 0
+	ask := &crewShareAsk{On: share != crewTeamAudienceOnlyMe || a.Shared || a.OrgShared || hasScopedOrg, CanChange: a.CanChange, CanEdit: a.CanEditRule,
 		Title: "Work together in this chat", Line: "Only you work in " + a.Name + ".",
-		Pair: share, Shared: a.Shared, OrgShared: a.OrgShared, CanOrgShare: canOrgShare, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
+		Pair: share, Shared: a.Shared, OrgShared: a.OrgShared, OrgAskTeams: a.OrgAskTeams, OrgAskPeople: a.OrgAskPeople, CanOrgShare: canOrgShare, ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"), People: a.People,
 		RulesLabel: "Permissions…"}
 	ask.PairAccessEnabled = crewPairAccessEnabled() && a.Kind != "terminal"
 	if agent, ok := t.sharedAgent(a.Key); ok {

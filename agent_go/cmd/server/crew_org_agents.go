@@ -4,21 +4,37 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
-// Organization › Bots (#8828): verified Online 24/7 agents that anyone in the organization can ask
-// (free-form, fixed Questions you can ask / Only these questions, or callable functions) without
-// gaining project membership, Pair, original chat history, or project files.
+const unifiedShareFlag = "unified_share"
+
+func unifiedShareEnabled() bool { return featureflags.On(unifiedShareFlag) }
+
+var (
+	errOrgAskFeatureOff      = errors.New("organization Team and person sharing is not enabled on this server")
+	errOrgAskInvalidAudience = errors.New("choose active organization Teams or people")
+)
+
+// Organization › Agents (#8828, #8903): verified Online 24/7 agents that either everyone in the
+// organization (OrgShared) or chosen Organization Teams & People (OrgAskTeams / OrgAskPeople under
+// unified_share) can ask (free-form, fixed Questions you can ask / Only these questions, or callable
+// functions) without gaining project membership, Pair, original chat history, or project files.
 
 type orgBotFunctionSummary struct {
 	Name        string   `json:"name"`
@@ -27,32 +43,355 @@ type orgBotFunctionSummary struct {
 }
 
 type orgSharedBotRow struct {
-	ID            string                  `json:"id"`
-	ProjectID     string                  `json:"project_id"`
-	ProjectName   string                  `json:"project_name"`
-	ChatKey       string                  `json:"chat_key"`
-	Tab           string                  `json:"tab"`
-	Address       string                  `json:"address"`
-	Name          string                  `json:"name"`
-	MakerID       string                  `json:"maker_id"`
-	MakerName     string                  `json:"maker_name"`
-	Mine          bool                    `json:"mine"`
-	CanManage     bool                    `json:"can_manage"`
-	Online        bool                    `json:"online"`
-	Purpose       string                  `json:"purpose"`
-	Examples      []string                `json:"examples"`
-	QuestionsOnly bool                    `json:"questions_only"`
-	WhenOthersAsk string                  `json:"when_others_ask,omitempty"`
-	Functions     []orgBotFunctionSummary `json:"functions"`
-	ConnectionID  string                  `json:"connection_id,omitempty"`
-	ServerName    string                  `json:"server_name,omitempty"`
+	ID            string                            `json:"id"`
+	ProjectID     string                            `json:"project_id"`
+	ProjectName   string                            `json:"project_name"`
+	ChatKey       string                            `json:"chat_key"`
+	Tab           string                            `json:"tab"`
+	Address       string                            `json:"address"`
+	Name          string                            `json:"name"`
+	MakerID       string                            `json:"maker_id"`
+	MakerName     string                            `json:"maker_name"`
+	Mine          bool                              `json:"mine"`
+	CanManage     bool                              `json:"can_manage"`
+	Online        bool                              `json:"online"`
+	Audience      string                            `json:"audience,omitempty"` // "organization" | "scoped"
+	OrgAskTeams   []apicontract.TeamOrgAudienceTeam `json:"org_ask_teams,omitempty"`
+	OrgAskPeople  []apicontract.TeamAudiencePerson  `json:"org_ask_people,omitempty"`
+	Purpose       string                            `json:"purpose"`
+	Examples      []string                          `json:"examples"`
+	QuestionsOnly bool                              `json:"questions_only"`
+	WhenOthersAsk string                            `json:"when_others_ask,omitempty"`
+	Functions     []orgBotFunctionSummary           `json:"functions"`
+	ConnectionID  string                            `json:"connection_id,omitempty"`
+	ServerName    string                            `json:"server_name,omitempty"`
 }
 
 type orgSharedBotsResponse struct {
 	Bots           []orgSharedBotRow `json:"bots"`
 	CanShareOnline bool              `json:"can_share_online"`
+	UnifiedShare   bool              `json:"unified_share,omitempty"`
 	ConnectionID   string            `json:"connection_id,omitempty"`
 	ServerName     string            `json:"server_name,omitempty"`
+}
+
+type orgAgentTargetTeam struct {
+	TeamID       string `json:"team_id"`
+	Name         string `json:"name"`
+	MembersCount int    `json:"members_count"`
+}
+
+type orgAgentTargetPerson struct {
+	apicontract.UserAvatarFields
+	UserID   string `json:"user_id"`
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+}
+
+type orgAgentTargetsResponse struct {
+	Teams        []orgAgentTargetTeam   `json:"teams"`
+	People       []orgAgentTargetPerson `json:"people"`
+	ConnectionID string                 `json:"connection_id,omitempty"`
+	ServerName   string                 `json:"server_name,omitempty"`
+}
+
+func orgAskTeamsView(ids []string) []apicontract.TeamOrgAudienceTeam {
+	if !unifiedShareEnabled() || len(ids) == 0 {
+		return nil
+	}
+	teams, err := readCompanyTeams()
+	if err != nil || len(teams) == 0 {
+		return nil
+	}
+	byID := make(map[string]string, len(teams))
+	for _, team := range teams {
+		if id := strings.TrimSpace(team.ID); id != "" {
+			byID[id] = firstNonEmptyTrimmed(strings.TrimSpace(team.Name), id)
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]apicontract.TeamOrgAudienceTeam, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		name, ok := byID[id]
+		if !ok {
+			continue
+		}
+		seen[id] = true
+		out = append(out, apicontract.TeamOrgAudienceTeam{TeamID: id, Name: name})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !strings.EqualFold(out[i].Name, out[j].Name) {
+			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		}
+		return out[i].TeamID < out[j].TeamID
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func orgAskPeopleView(ids []string) []apicontract.TeamAudiencePerson {
+	if !unifiedShareEnabled() || len(ids) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]apicontract.TeamAudiencePerson, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] || !crewTeamAccountActive(id) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, apicontract.TeamAudiencePerson{UserID: id, Name: crewPersonShortName(id)})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !strings.EqualFold(out[i].Name, out[j].Name) {
+			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		}
+		return out[i].UserID < out[j].UserID
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+type validatedOrgAskPatch struct {
+	hasAny       bool
+	project      string
+	stored       string
+	targetOwner  string
+	before       crewTeamRegisteredAgent
+	hasOrgShared bool
+	orgShared    bool
+	hasTeams     bool
+	teams        []string
+	hasPeople    bool
+	people       []string
+}
+
+func resolveOrgAskTargetAgent(ctx context.Context, project, person, key string) (crewTeam, string, string, error) {
+	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
+	targetOwner := person
+	if err != nil && person == ownerOfCrewProjectID(project) {
+		// The online project's main owner may also manage (e.g. turn off or update) another builder's registered org agent.
+		if loaded, readErr := readCrewTeam(project); readErr == nil {
+			for id, a := range loaded.Agents {
+				if id != "" && (id == key || a.ChatKey == key || a.Tab == key) {
+					t, stored, targetOwner, err = loaded, id, a.OwnerID, nil
+					break
+				}
+			}
+		}
+	}
+	return t, stored, targetOwner, err
+}
+
+func sanitizeOrgAskTeams(raw []string) ([]string, error) {
+	if len(raw) > crewTeamAudienceMaxPeople {
+		return nil, errOrgAskInvalidAudience
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	teams, err := readCompanyTeams()
+	if err != nil {
+		return nil, errOrgAskInvalidAudience
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if id == "" {
+			return nil, errOrgAskInvalidAudience
+		}
+		if seen[id] {
+			continue
+		}
+		if _, ok := findCompanyTeam(teams, id); !ok {
+			return nil, errOrgAskInvalidAudience
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func sanitizeOrgAskPeople(raw []string, targetOwner string) ([]string, error) {
+	if len(raw) > crewTeamAudienceMaxPeople {
+		return nil, errOrgAskInvalidAudience
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	dir, err := loadUserDirectory()
+	if err != nil || dir == nil {
+		return nil, errOrgAskInvalidAudience
+	}
+	active := make(map[string]bool, len(dir.Users))
+	for _, u := range dir.Users {
+		if !u.Disabled && strings.TrimSpace(u.ID) != "" {
+			active[strings.TrimSpace(u.ID)] = true
+		}
+	}
+	ownerClean := sanitizeUserIDForPath(targetOwner)
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if id == "" || sanitizeUserIDForPath(id) == ownerClean {
+			return nil, errOrgAskInvalidAudience
+		}
+		if seen[id] {
+			continue
+		}
+		if !active[id] || !crewTeamAccountActive(id) {
+			return nil, errOrgAskInvalidAudience
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// validateCrewTeamOrgAskPatch verifies the entire Org Ask patch (online ownership, feature flag,
+// agent eligibility, and scoped Org Team/Person IDs) without mutating any state (#8903).
+func validateCrewTeamOrgAskPatch(ctx context.Context, project, person, key string, orgShared *bool, orgAskTeams *[]string, orgAskPeople *[]string) (validatedOrgAskPatch, error) {
+	if orgShared == nil && orgAskTeams == nil && orgAskPeople == nil {
+		return validatedOrgAskPatch{}, nil
+	}
+	if orgAskTeams != nil || orgAskPeople != nil {
+		if !unifiedShareEnabled() {
+			featureFlagRefused(unifiedShareFlag, "org_ask_audience")
+			return validatedOrgAskPatch{}, errOrgAskFeatureOff
+		}
+	}
+	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
+	if IsLocalMode() || !crewLivesOnServer(project) {
+		log.Printf("[TEAM_SHARE] event=refused project=%s agent=%q actor=%s reason=not_online_agent", project, key, logUsernameForUserID(person))
+		return validatedOrgAskPatch{}, errOrgShareOnlineOnly
+	}
+	if !crewTeamAccountActive(person) || !crewServerProjectBuilder(project, person) {
+		log.Printf("[TEAM_SHARE] event=refused project=%s agent=%q actor=%s reason=not_builder", project, key, logUsernameForUserID(person))
+		return validatedOrgAskPatch{}, errCrewTeamAgentNotYours
+	}
+	t, stored, targetOwner, err := resolveOrgAskTargetAgent(ctx, project, person, key)
+	if err != nil {
+		log.Printf("[TEAM_SHARE] event=refused project=%s agent=%q actor=%s reason=agent_not_found", project, key, logUsernameForUserID(person))
+		return validatedOrgAskPatch{}, err
+	}
+	before := t.withProjectRecord(t.Agents[stored])
+	if before.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(before.Place), "mac") || hiddenFromTabStrip(before.ChatKey) || crewFunctionTabKey(before.ChatKey) {
+		log.Printf("[TEAM_SHARE] event=refused project=%s agent=%s actor=%s reason=unsupported_agent", project, stored, logUsernameForUserID(person))
+		return validatedOrgAskPatch{}, errOrgShareOnlineOnly
+	}
+	if !crewTeamAccountActive(targetOwner) || !crewServerProjectBuilder(project, targetOwner) {
+		log.Printf("[TEAM_SHARE] event=refused project=%s agent=%s actor=%s reason=maker_not_builder", project, stored, logUsernameForUserID(person))
+		return validatedOrgAskPatch{}, errCrewTeamAgentNotYours
+	}
+	out := validatedOrgAskPatch{
+		hasAny:      true,
+		project:     project,
+		stored:      stored,
+		targetOwner: targetOwner,
+		before:      before,
+	}
+	if orgShared != nil {
+		out.hasOrgShared = true
+		out.orgShared = *orgShared
+	}
+	if orgAskTeams != nil {
+		teams, err := sanitizeOrgAskTeams(*orgAskTeams)
+		if err != nil {
+			log.Printf("[TEAM_SHARE] event=refused project=%s agent=%s actor=%s reason=invalid_org_teams", project, stored, logUsernameForUserID(person))
+			return validatedOrgAskPatch{}, err
+		}
+		out.hasTeams = true
+		out.teams = teams
+	}
+	if orgAskPeople != nil {
+		people, err := sanitizeOrgAskPeople(*orgAskPeople, targetOwner)
+		if err != nil {
+			log.Printf("[TEAM_SHARE] event=refused project=%s agent=%s actor=%s reason=invalid_org_people", project, stored, logUsernameForUserID(person))
+			return validatedOrgAskPatch{}, err
+		}
+		out.hasPeople = true
+		out.people = people
+	}
+	return out, nil
+}
+
+// setCrewTeamAgentOrgAsk atomically updates any combination of OrgShared, OrgAskTeams, and
+// OrgAskPeople on a verified online agent while preserving Shared, Pair, and untouched fields (#8828, #8903).
+func setCrewTeamAgentOrgAsk(ctx context.Context, project, person, key string, orgShared *bool, orgAskTeams *[]string, orgAskPeople *[]string) error {
+	if orgShared == nil && orgAskTeams == nil && orgAskPeople == nil {
+		return nil
+	}
+	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
+	if IsLocalMode() || !crewLivesOnServer(project) {
+		log.Printf("[TEAM_SHARE] event=refused project=%s agent=%q actor=%s reason=not_online_agent", project, key, logUsernameForUserID(person))
+		return errOrgShareOnlineOnly
+	}
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return err
+	}
+	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
+		return err
+	}
+	unlock, err := wf.LockWorkspace(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	v, err := validateCrewTeamOrgAskPatch(ctx, project, person, key, orgShared, orgAskTeams, orgAskPeople)
+	if err != nil {
+		return err
+	}
+	changed := (v.hasOrgShared && v.before.OrgShared != v.orgShared) ||
+		(v.hasTeams && !slices.Equal(v.before.OrgAskTeams, v.teams)) ||
+		(v.hasPeople && !slices.Equal(v.before.OrgAskPeople, v.people))
+	var afterOrgShared bool
+	var afterTeams, afterPeople int
+	if err = updateCrewTeamRegisteredAgent(v.project, v.targetOwner, v.stored, func(a *crewTeamRegisteredAgent) {
+		if v.hasOrgShared {
+			a.OrgShared = v.orgShared
+		}
+		if v.hasTeams {
+			a.OrgAskTeams = slices.Clone(v.teams)
+		}
+		if v.hasPeople {
+			a.OrgAskPeople = slices.Clone(v.people)
+		}
+		a.AccessEdited = true
+		afterOrgShared = a.OrgShared
+		afterTeams = len(a.OrgAskTeams)
+		afterPeople = len(a.OrgAskPeople)
+	}); err != nil {
+		return err
+	}
+	if changed {
+		defer noteCrewTeamAgentChanged(v.project, v.targetOwner, v.stored)
+	}
+	crewMacTeamTabsCache.Delete(v.project + "\x00" + v.targetOwner)
+	audience := "off"
+	if afterOrgShared {
+		audience = "organization"
+	} else if afterTeams > 0 || afterPeople > 0 {
+		audience = "scoped"
+	}
+	log.Printf("[TEAM_SHARE] event=set_ask project=%s agent=%s actor=%s maker=%s audience=%s org_shared=%t org_teams=%d org_people=%d outcome=saved",
+		v.project, v.stored, logUsernameForUserID(person), logUsernameForUserID(v.targetOwner), audience, afterOrgShared, afterTeams, afterPeople)
+	log.Printf("[CREW_TEAM] event=org_share_saved project=%s agent=%s actor=%s maker=%s from=%t org_shared=%t org_teams=%d org_people=%d outcome=saved",
+		v.project, v.stored, logUsernameForUserID(person), logUsernameForUserID(v.targetOwner), v.before.OrgShared, afterOrgShared, afterTeams, afterPeople)
+	return nil
 }
 
 func orgBotSlug(name string) string {
@@ -148,8 +487,10 @@ func orgBotFunctionsForAgent(ctx context.Context, project, owner, root string, r
 	return out
 }
 
-// listOrgSharedBots lists every verified online agent with OrgShared=true across server projects (#8828).
-// Never leaks chat transcripts, private agents, Mac-local agents, or project files.
+// listOrgSharedBots lists every verified online agent admitted to viewer via Organization Ask
+// audiences (#8828 OrgShared + #8903 OrgAskTeams / OrgAskPeople under unified_share).
+// Never leaks chat transcripts, private agents, Mac-local agents, project files, or scoped
+// team/person lists to non-managers.
 func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 	if IsLocalMode() || strings.TrimSpace(viewer) == "" || !crewTeamAccountActive(viewer) {
 		return []orgSharedBotRow{}
@@ -161,6 +502,10 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 	records, err := reg.All()
 	if err != nil {
 		return []orgSharedBotRow{}
+	}
+	var viewerTeams map[string]bool
+	if unifiedShareEnabled() {
+		viewerTeams = personCompanyTeamIDs(viewer)
 	}
 	out := []orgSharedBotRow{}
 	seen := map[string]bool{}
@@ -179,11 +524,16 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 		projectName := firstNonEmptyTrimmed(strings.TrimSpace(t.Name), rec.Folder, rec.ProjectID)
 		defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, rec.ProjectID)
 		for _, a := range t.Agents {
-			if a.ID == "" || !a.OrgShared || a.ChatKey == "" || a.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(a.Place), "mac") || hiddenFromTabStrip(a.ChatKey) || crewFunctionTabKey(a.ChatKey) {
+			if a.ID == "" || !a.hasOrgAsk() || a.ChatKey == "" || a.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(a.Place), "mac") || hiddenFromTabStrip(a.ChatKey) || crewFunctionTabKey(a.ChatKey) {
 				continue
 			}
 			maker := strings.TrimSpace(a.OwnerID)
 			if maker == "" || !crewTeamAccountActive(maker) || !crewServerProjectBuilder(rec.ProjectID, maker) {
+				continue
+			}
+			mine := sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker)
+			canManage := mine || sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(rec.OwnerID)
+			if !canManage && !a.canBeAskedByOrgWithTeams(viewer, viewerTeams) {
 				continue
 			}
 			conv, found, err := defaultProductConversationRegistryStore().lookupEntry(ctx, maker, crewProfileID, a.ChatKey)
@@ -202,9 +552,11 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 					examples = append(examples, trimmed)
 				}
 			}
-			mine := sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker)
-			canManage := mine || sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(rec.OwnerID)
-			out = append(out, orgSharedBotRow{
+			audience := "scoped"
+			if a.OrgShared {
+				audience = "organization"
+			}
+			row := orgSharedBotRow{
 				ID:            a.ID,
 				ProjectID:     rec.ProjectID,
 				ProjectName:   projectName,
@@ -217,12 +569,19 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				Mine:          mine,
 				CanManage:     canManage,
 				Online:        true,
+				Audience:      audience,
 				Purpose:       strings.TrimSpace(a.Purpose),
 				Examples:      examples,
 				QuestionsOnly: a.Rule.QuestionsOnly,
 				WhenOthersAsk: strings.TrimSpace(a.Rule.WhenOthersAsk),
 				Functions:     orgBotFunctionsForAgent(ctx, rec.ProjectID, rec.OwnerID, root, a, isDefault),
-			})
+			}
+			// Never leak scoped org allowlists to non-managers (#8903).
+			if canManage {
+				row.OrgAskTeams = orgAskTeamsView(a.OrgAskTeams)
+				row.OrgAskPeople = orgAskPeopleView(a.OrgAskPeople)
+			}
+			out = append(out, row)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -266,13 +625,81 @@ func (api *StreamingAPI) handleListOrgAgents(w http.ResponseWriter, r *http.Requ
 		bots = filtered
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	externalJSON(w, orgSharedBotsResponse{Bots: bots, CanShareOnline: true})
+	externalJSON(w, orgSharedBotsResponse{Bots: bots, CanShareOnline: true, UnifiedShare: unifiedShareEnabled()})
+}
+
+// handleOrgAgentTargets returns active organization Teams and People for the Ask audience picker (#8903).
+func (api *StreamingAPI) handleOrgAgentTargets(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+		externalError(w, http.StatusUnauthorized, "unauthorized", "Sign in to load organization audiences.")
+		return
+	}
+	if IsLocalMode() {
+		api.handleOrgAgentTargetsRemote(w, r, claims.UserID)
+		return
+	}
+	if !unifiedShareEnabled() {
+		featureFlagRefused(unifiedShareFlag, "org_agent_targets")
+		externalError(w, http.StatusForbidden, "feature_off", errOrgAskFeatureOff.Error())
+		return
+	}
+	if !crewTeamAccountActive(claims.UserID) {
+		externalError(w, http.StatusForbidden, "inactive_account", "Your account is not active in this organization.")
+		return
+	}
+	out := orgAgentTargetsResponse{
+		Teams:  []orgAgentTargetTeam{},
+		People: []orgAgentTargetPerson{},
+	}
+	if teams, err := readCompanyTeams(); err == nil {
+		for _, team := range teams {
+			id := strings.TrimSpace(team.ID)
+			if id == "" {
+				continue
+			}
+			out.Teams = append(out.Teams, orgAgentTargetTeam{
+				TeamID:       id,
+				Name:         firstNonEmptyTrimmed(strings.TrimSpace(team.Name), id),
+				MembersCount: companyTeamActivePeople(team),
+			})
+		}
+		sort.Slice(out.Teams, func(i, j int) bool {
+			if !strings.EqualFold(out.Teams[i].Name, out.Teams[j].Name) {
+				return strings.ToLower(out.Teams[i].Name) < strings.ToLower(out.Teams[j].Name)
+			}
+			return out.Teams[i].TeamID < out.Teams[j].TeamID
+		})
+	}
+	callerClean := sanitizeUserIDForPath(claims.UserID)
+	if dir, err := loadUserDirectory(); err == nil && dir != nil {
+		for _, u := range dir.Users {
+			id := strings.TrimSpace(u.ID)
+			if id == "" || u.Disabled || sanitizeUserIDForPath(id) == callerClean || !crewTeamAccountActive(id) {
+				continue
+			}
+			out.People = append(out.People, orgAgentTargetPerson{
+				UserAvatarFields: avatarFieldsFor(id, ""),
+				UserID:           id,
+				Name:             crewPersonShortName(id),
+				Username:         strings.TrimSpace(u.Username),
+			})
+		}
+		sort.Slice(out.People, func(i, j int) bool {
+			if !strings.EqualFold(out.People[i].Name, out.People[j].Name) {
+				return strings.ToLower(out.People[i].Name) < strings.ToLower(out.People[j].Name)
+			}
+			return out.People[i].UserID < out.People[j].UserID
+		})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	externalJSON(w, out)
 }
 
 func (api *StreamingAPI) handleTurnOffOrgAgent(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
-		externalError(w, http.StatusUnauthorized, "unauthorized", "Sign in to change organization bot sharing.")
+		externalError(w, http.StatusUnauthorized, "unauthorized", "Sign in to change organization sharing.")
 		return
 	}
 	vars := mux.Vars(r)
@@ -286,15 +713,22 @@ func (api *StreamingAPI) handleTurnOffOrgAgent(w http.ResponseWriter, r *http.Re
 		api.proxyOrgAgentPostRemote(w, r, claims.UserID, "/api/org-agents/"+url.PathEscape(project)+"/"+url.PathEscape(agentKey)+"/turn-off", nil)
 		return
 	}
-	if err := setCrewTeamAgentOrgShare(r.Context(), project, claims.UserID, agentKey, false); err != nil {
+	off := false
+	var clearTeams, clearPeople *[]string
+	if unifiedShareEnabled() {
+		emptyTeams := []string{}
+		emptyPeople := []string{}
+		clearTeams, clearPeople = &emptyTeams, &emptyPeople
+	}
+	if err := setCrewTeamAgentOrgAsk(r.Context(), project, claims.UserID, agentKey, &off, clearTeams, clearPeople); err != nil {
 		status := http.StatusForbidden
-		if err == errOrgShareOnlineOnly {
+		if errors.Is(err, errOrgShareOnlineOnly) {
 			status = http.StatusBadRequest
 		}
 		externalError(w, status, "org_share_refused", err.Error())
 		return
 	}
-	externalJSON(w, map[string]any{"ok": true, "org_shared": false})
+	externalJSON(w, map[string]any{"ok": true, "org_shared": false, "org_ask_teams": []apicontract.TeamOrgAudienceTeam{}, "org_ask_people": []apicontract.TeamAudiencePerson{}})
 }
 
 // handleCallOrgAgentFunction lets any active org member invoke a declared non-implicit function
@@ -343,7 +777,7 @@ func (api *StreamingAPI) handleCallOrgAgentFunction(w http.ResponseWriter, r *ht
 			break
 		}
 	}
-	if reg.ID == "" || !reg.OrgShared {
+	if reg.ID == "" || !reg.hasOrgAsk() {
 		log.Printf("[ORG_BOT] event=function_call project=%s agent=%q caller=%s function=%q outcome=refused reason=not_org_shared", project, agentKey, logUsernameForUserID(claims.UserID), in.Function)
 		externalError(w, http.StatusForbidden, "not_org_shared", "This agent is not shared with the organization.")
 		return
@@ -405,15 +839,71 @@ func (api *StreamingAPI) handleCallOrgAgentFunction(w http.ResponseWriter, r *ht
 	externalJSON(w, out)
 }
 
+func orgAgentsRemoteServerFor(person, connID string) (desktopConnection, bool, string) {
+	connID = strings.TrimSpace(connID)
+	if connID != "" {
+		if conns, err := teamServerConnections(person); err == nil {
+			for _, c := range conns {
+				if c.ID == connID {
+					return c, true, "explicit_connection"
+				}
+			}
+		}
+		return desktopConnection{}, false, "connection_not_found"
+	}
+	return companySkillsRemoteServerFor(person, "")
+}
+
+func (api *StreamingAPI) handleOrgAgentTargetsRemote(w http.ResponseWriter, r *http.Request, person string) {
+	conn, ok, _ := orgAgentsRemoteServerFor(person, r.URL.Query().Get("connection_id"))
+	if !ok {
+		externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Sign in to your organization server to load organization audiences.")
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(conn.Server, "/")+"/api/org-agents/targets", nil)
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not contact the organization server.")
+		return
+	}
+	resp, err := desktopServerDo(crewTeamHTTPClient(reqCtx), person, conn, req)
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not reach the organization server.")
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not read organization audiences.")
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(body)
+		return
+	}
+	var parsed orgAgentTargetsResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Organization server returned an invalid audience response.")
+		return
+	}
+	parsed.ConnectionID = conn.ID
+	parsed.ServerName = conn.Name
+	w.Header().Set("Cache-Control", "no-store")
+	externalJSON(w, parsed)
+}
+
 func (api *StreamingAPI) handleListOrgAgentsRemote(w http.ResponseWriter, r *http.Request, person string) {
-	conn, ok, reason := companySkillsRemoteServerFor(person, "")
+	conn, ok, reason := orgAgentsRemoteServerFor(person, r.URL.Query().Get("connection_id"))
 	if !ok {
 		w.Header().Set("Cache-Control", "no-store")
 		if reason == "no_server" || reason == "no_owner" {
-			externalJSON(w, orgSharedBotsResponse{Bots: []orgSharedBotRow{}, CanShareOnline: false})
+			externalJSON(w, orgSharedBotsResponse{Bots: []orgSharedBotRow{}, CanShareOnline: false, UnifiedShare: unifiedShareEnabled()})
 			return
 		}
-		externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Sign in to your organization server to view organization bots.")
+		externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Sign in to your organization server to view organization agents.")
 		return
 	}
 	route := "/api/org-agents"
@@ -460,7 +950,7 @@ func (api *StreamingAPI) handleListOrgAgentsRemote(w http.ResponseWriter, r *htt
 }
 
 func (api *StreamingAPI) proxyOrgAgentPostRemote(w http.ResponseWriter, r *http.Request, person, route string, payload any) {
-	conn, ok, _ := companySkillsRemoteServerFor(person, "")
+	conn, ok, _ := orgAgentsRemoteServerFor(person, r.URL.Query().Get("connection_id"))
 	if !ok {
 		externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Sign in to your organization server first.")
 		return

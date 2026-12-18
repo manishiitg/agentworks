@@ -336,6 +336,18 @@
         "on": {
           "type": "boolean"
         },
+        "org_ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "org_ask_teams": {
+          "items": {
+            "$ref": "#/$defs/TeamOrgAudienceTeam"
+          },
+          "type": "array"
+        },
         "org_shared": {
           "type": "boolean"
         },
@@ -1683,6 +1695,22 @@
       ],
       "type": "object"
     },
+    "TeamOrgAudienceTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "team_id",
+        "name"
+      ],
+      "type": "object"
+    },
     "TeamOverlap": {
       "additionalProperties": false,
       "properties": {
@@ -2758,6 +2786,18 @@
         },
         "online_project": {
           "type": "string"
+        },
+        "org_ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "org_ask_teams": {
+          "items": {
+            "$ref": "#/$defs/TeamOrgAudienceTeam"
+          },
+          "type": "array"
         },
         "org_shared": {
           "type": "boolean"

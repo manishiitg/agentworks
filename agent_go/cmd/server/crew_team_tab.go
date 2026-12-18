@@ -478,7 +478,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			if hasReg {
 				row.Audience = apicontract.TeamAudience(crewTeamRowAudience(t, shared))
 			}
-			if mine && row.Audience != apicontract.TeamAudienceWholeTeam && row.Audience != apicontract.TeamAudienceChosen && !shared.Shared && !shared.OrgShared && len(shared.AskPeople) == 0 {
+			if mine && row.Audience != apicontract.TeamAudienceWholeTeam && row.Audience != apicontract.TeamAudienceChosen && !shared.Shared && !shared.hasOrgAsk() && len(shared.AskPeople) == 0 {
 				row.NotSharedLine = crewTeamNotSharedLineFor(a.Place == "mac", a.MachineKind, a.MachineName)
 			}
 			if space := t.onlineSpaceOf(row.OnlineProject); mine && space == onlineSpaceMine {
@@ -490,9 +490,13 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.CanMessage = !mine && shared.canBeAsked(viewer)
 			row.Shared = shared.Shared
 			row.OrgShared = shared.OrgShared
+			if mine {
+				row.OrgAskTeams = orgAskTeamsView(shared.OrgAskTeams)
+				row.OrgAskPeople = orgAskPeopleView(shared.OrgAskPeople)
+			}
 			if hasReg {
-				// in_team on a row means "not Private" (#8197, #8781, #8828): paired with someone, whole-Team Share, Org Bot, or ask-only allowlist.
-				row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || shared.Shared || shared.OrgShared || len(shared.AskPeople) > 0
+				// in_team on a row means "not Private" (#8197, #8781, #8828, #8903): paired with someone, whole-Team Share, Org Ask, or ask-only allowlist.
+				row.InTeam = row.Audience != apicontract.TeamAudienceOnlyMe || shared.Shared || shared.hasOrgAsk() || len(shared.AskPeople) > 0
 			}
 			// Every row carries its address, yours too: Quick answer sends your question to one of your own agents.
 			row.Address = a.Address
