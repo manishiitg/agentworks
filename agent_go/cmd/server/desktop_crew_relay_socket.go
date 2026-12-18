@@ -21,6 +21,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -550,6 +551,7 @@ func (f *desktopRelayFollowers) watch(ctx context.Context, project, local, pair,
 			}
 		}
 		ensureSubscribed()
+		lastStatusKey := ""
 		for ctx.Err() == nil {
 			f.Lock()
 			expired := time.Now().After(follower.until)
@@ -563,16 +565,50 @@ func (f *desktopRelayFollowers) watch(ctx context.Context, project, local, pair,
 			}
 			if result.Status == 200 {
 				var envelope struct {
-					LastProcessedIndex int               `json:"last_processed_index"`
-					Events             []json.RawMessage `json:"events"`
+					LastProcessedIndex         int                                   `json:"last_processed_index"`
+					Events                     []json.RawMessage                     `json:"events"`
+					SessionStatus              string                                `json:"session_status,omitempty"`
+					DisplayStatus              apicontract.SessionDisplayStatusValue `json:"display_status,omitempty"`
+					HasRunningBackgroundAgents bool                                  `json:"has_running_background_agents,omitempty"`
+					IsSyntheticTurn            bool                                  `json:"is_synthetic_turn,omitempty"`
+					CanSteer                   bool                                  `json:"can_steer,omitempty"`
+					RuntimeState               *apicontract.RuntimeSnapshot          `json:"runtime_state,omitempty"`
 				}
-				if json.Unmarshal(result.Body, &envelope) == nil && envelope.LastProcessedIndex > since && len(envelope.Events) > 0 {
-					if f.send(crewRelayMessage{Type: "event", Project: project, Conversation: conversation, Seq: envelope.LastProcessedIndex, Event: result.Body}) != nil {
-						return
+				if json.Unmarshal(result.Body, &envelope) == nil {
+					phase := ""
+					fgBusy := false
+					waitingForUser := false
+					if envelope.RuntimeState != nil {
+						phase = string(envelope.RuntimeState.Phase)
+						fgBusy = envelope.RuntimeState.ForegroundTurn.Busy
+						waitingForUser = envelope.RuntimeState.WaitingForUser
 					}
-				}
-				if envelope.LastProcessedIndex > since {
-					since = envelope.LastProcessedIndex
+					statusKey := envelope.SessionStatus + "|" + string(envelope.DisplayStatus) + "|" + phase + "|" + strconv.FormatBool(fgBusy) + "|" + strconv.FormatBool(waitingForUser) + "|" + strconv.FormatBool(envelope.HasRunningBackgroundAgents) + "|" + strconv.FormatBool(envelope.CanSteer)
+					if envelope.LastProcessedIndex > since && len(envelope.Events) > 0 {
+						if f.send(crewRelayMessage{Type: "event", Project: project, Conversation: conversation, Seq: envelope.LastProcessedIndex, Event: result.Body}) != nil {
+							return
+						}
+						if envelope.SessionStatus != "" {
+							lastStatusKey = statusKey
+						}
+					} else if envelope.SessionStatus != "" && statusKey != lastStatusKey {
+						// Forward terminal or lifecycle status transitions even when 0 new events arrived (#8958).
+						statusBody, _ := json.Marshal(apicontract.SSEStatusMessage{
+							SessionStatus:              envelope.SessionStatus,
+							DisplayStatus:              envelope.DisplayStatus,
+							HasRunningBackgroundAgents: envelope.HasRunningBackgroundAgents,
+							IsSyntheticTurn:            envelope.IsSyntheticTurn,
+							CanSteer:                   envelope.CanSteer,
+							RuntimeState:               envelope.RuntimeState,
+						})
+						if f.send(crewRelayMessage{Type: "status", Project: project, Conversation: conversation, Seq: since, Event: statusBody}) != nil {
+							return
+						}
+						lastStatusKey = statusKey
+					}
+					if envelope.LastProcessedIndex > since {
+						since = envelope.LastProcessedIndex
+					}
 				}
 			}
 			ensureSubscribed()

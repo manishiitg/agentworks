@@ -11,25 +11,68 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// onlineProjectTabs are the chats in the online projects a Mac project's Team uses, listed with that project's chats on
-// the website and phone as the Mac app lists them: teammates' chats shared with the person, to read (#6793), and with
-// own the person's own (owner, 9 Dec, #6758).
+// onlineProjectTabs are the chats in the online projects a Mac project's Team uses (plus the caller's own
+// private "Just me" online space bound to this project), listed with that project's chats on the website and
+// phone as the Mac app lists them: teammates' chats shared with the person, to read (#6793), and with own
+// the person's own (owner, 9 Dec, #6758; #8958).
 func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person string, own bool) []AgentProfileSideChat {
+	var out []AgentProfileSideChat
 	t, err := readCrewTeam(project)
-	if err != nil || !t.On || !t.member(person) {
-		return nil
+	teamActive := err == nil && t.On && t.member(person)
+	if teamActive {
+		out = crewTeamOnlineTeammateTabs(r.Context(), t, person)
 	}
-	out := crewTeamOnlineTeammateTabs(r.Context(), t, person)
 	if !own {
 		return out
 	}
-	for _, p := range t.Projects {
-		online := p.ProjectID
-		if online == project || !crewTeamProjectMakerAllowed(t, online, person) {
-			continue
+	if !teamActive && ownerOfCrewProjectID(project) != person {
+		return out
+	}
+	type onlineTarget struct {
+		projectID string
+		space     string
+	}
+	targets := []onlineTarget{}
+	seenOnline := map[string]bool{}
+	addTarget := func(online, space string) {
+		if online == "" || online == project || seenOnline[online] {
+			return
 		}
+		seenOnline[online] = true
+		targets = append(targets, onlineTarget{projectID: online, space: space})
+	}
+	mineKeys := map[string]bool{"team:" + project: true}
+	if b, bErr := crewroot.ReadSync(project); bErr == nil && b != nil && b.PeerProjectID != "" {
+		mineKeys["mac:"+b.PeerProjectID] = true
+	}
+	if teamActive {
+		for _, p := range t.Projects {
+			if p.ProjectID != "" && p.ProjectID != project {
+				mineKeys[p.ProjectID] = true
+			}
+			if p.ProjectID == project || !crewTeamProjectMakerAllowed(t, p.ProjectID, person) {
+				continue
+			}
+			addTarget(p.ProjectID, t.onlineSpaceOf(p.ProjectID))
+		}
+	}
+	// Include only the caller's own strictly private Just me space bound to this project; never widen access to teammates.
+	if records, rErr := defaultProjectOwners().All(); rErr == nil {
+		for _, rec := range records {
+			if rec.OwnerID != person || !rec.Private || rec.Product != crewProfileID || !mineKeys[rec.MineFor] {
+				continue
+			}
+			if len(rec.CoOwners)+len(rec.Users)+len(rec.RunPeople)+len(rec.SharedAgents) > 0 || !crewRecordLivesOnServer(rec) {
+				continue
+			}
+			addTarget(rec.ProjectID, onlineSpaceMine)
+		}
+	}
+	for _, target := range targets {
+		online := target.projectID
 		_, name := crewOwnerAndTitle(online)
 		req := r.Clone(r.Context())
 		req.Method = http.MethodGet
@@ -43,7 +86,7 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 			if capture.status >= 300 {
 				reason = "http_status"
 			}
-			log.Printf("[CREW_PLACE] project=%s event=online_chats_unavailable target_project=%s user=%s status=%d reason=%s waited_ms=%d", project, online, logUsernameForUserID(person), capture.status, reason, time.Since(started).Milliseconds())
+			log.Printf("[CREW_PLACE] project=%s event=online_chats_unavailable target_project=%s actor=%s status=%d reason=%s waited_ms=%d", project, online, sanitizeUserIDForPath(person), capture.status, reason, time.Since(started).Milliseconds())
 			continue
 		}
 		for _, row := range rows {
@@ -52,7 +95,7 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 			}
 			row.IsDefaultAgent, row.AgentID = false, ""
 			row.TabOwnerID, row.TabOwnerName = crewTeamProjectMemberID(online), name+" · online"
-			row.OnlineProject = &apicontract.SidebarOnlineProject{ID: online, Name: name, Space: t.onlineSpaceOf(online)}
+			row.OnlineProject = &apicontract.SidebarOnlineProject{ID: online, Name: name, Space: target.space}
 			out = append(out, row)
 		}
 	}

@@ -506,6 +506,10 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 		if msg.Conversation != "" && json.Valid(msg.Event) {
 			crewRelayStreams.append(sock.owner, msg.Project, msg.Conversation, crewRelayBatch{Kind: "event", Seq: msg.Seq, Body: msg.Event})
 		}
+	case "status":
+		if msg.Conversation != "" && json.Valid(msg.Event) {
+			crewRelayStreams.pushStatus(sock.owner, msg.Project, msg.Conversation, msg.Seq, msg.Event)
+		}
 	case "state":
 		if owner := ownerOfCrewProjectID(msg.Project); owner != "" && owner != sock.owner {
 			return // the Crew's Mac state is its owner's Mac; a member's Mac reports through its own agents
@@ -520,6 +524,7 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 		sock.mu.Lock()
 		delete(sock.twins, msg.Project)
 		sock.mu.Unlock()
+		clearCrewMacOwnerTabsCache(sock.owner, msg.Project)
 		log.Printf("[CREW_RELAY] removed owner=%s device=%s project=%s pair=%s", sock.owner, sock.device, msg.Project, pair)
 	default:
 		log.Printf("[CREW_RELAY] refused owner=%s device=%s project=%s reason=%q", sock.owner, sock.device, msg.Project, "unknown message "+msg.Type)
@@ -784,11 +789,15 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 	}
 	if changed {
 		stream.running, stream.waiting, stream.since = running, waiting, now
+		fanoutCrewRelayBatchLocked(stream, crewRelayTurnStatusBatch(project, conversation, state, stream.finishedOutcome, crewRelayLastSeq(stream.batches)))
 	}
 	resolvedAgentName := stream.agentName
 	resolvedTabID := stream.tabID
 	s.Unlock()
 	if changed {
+		if state == "idle" {
+			crewRelaySubmissions.clearConversation(owner, project, conversation)
+		}
 		if meta.agentName == "" {
 			meta.agentName = resolvedAgentName
 		}
@@ -804,18 +813,125 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 	}
 }
 
+// crewRelayTurnStatusPayload builds the SSE status payload for a Mac-relayed turn transition or disconnect (#8958).
+func crewRelayTurnStatusPayload(project, conversation, state, outcome string) []byte {
+	sessionID := crewChatSessionID(project, conversation)
+	msg := apicontract.SSEStatusMessage{
+		SessionStatus: "inactive",
+		DisplayStatus: apicontract.SessionDisplayIdle,
+		RuntimeState: &apicontract.RuntimeSnapshot{
+			SessionID: sessionID,
+			Phase:     apicontract.RuntimePhaseIdle,
+		},
+	}
+	switch state {
+	case "running":
+		msg.SessionStatus = "running"
+		msg.DisplayStatus = apicontract.SessionDisplayBusy
+		msg.RuntimeState.Phase = apicontract.RuntimePhaseRunning
+		msg.RuntimeState.ForegroundTurn.Busy = true
+	case "waiting":
+		msg.SessionStatus = "waiting"
+		msg.DisplayStatus = apicontract.SessionDisplayIdle
+		msg.RuntimeState.Phase = apicontract.RuntimePhaseWaiting
+		msg.RuntimeState.WaitingForUser = true
+	case "idle":
+		switch outcome {
+		case "failed":
+			msg.SessionStatus = "error"
+			msg.RuntimeState.Phase = apicontract.RuntimePhaseFailed
+		case "stopped":
+			msg.SessionStatus = "stopped"
+			msg.RuntimeState.Phase = apicontract.RuntimePhaseCanceled
+		case "disconnected":
+			msg.SessionStatus = "inactive"
+			msg.RuntimeState.Phase = apicontract.RuntimePhaseIdle
+		default:
+			msg.SessionStatus = "completed"
+			msg.RuntimeState.Phase = apicontract.RuntimePhaseCompleted
+		}
+	}
+	body, _ := json.Marshal(msg)
+	return body
+}
+
+func crewRelayTurnStatusBatch(project, conversation, state, outcome string, seq int) crewRelayBatch {
+	return crewRelayBatch{Kind: "status", Seq: seq, Body: crewRelayTurnStatusPayload(project, conversation, state, outcome)}
+}
+
+func fanoutCrewRelayBatchLocked(stream *crewRelayStream, batch crewRelayBatch) {
+	for sub := range stream.subs {
+		select {
+		case sub <- batch:
+		default: // a stalled viewer resumes from its last event number
+		}
+	}
+}
+
+// pushStatus fans out a Mac-relayed SSE status update (e.g., terminal session_status with 0 new events) to open viewers (#8958).
+func (s *crewRelayStreamSet) pushStatus(owner, project, conversation string, seq int, body json.RawMessage) {
+	s.Lock()
+	stream := s.get(owner + "/" + project + "/" + conversation)
+	stream.last = time.Now()
+	var parsed apicontract.SSEStatusMessage
+	panelChanged := false
+	if json.Unmarshal(body, &parsed) == nil && parsed.SessionStatus != "" {
+		nextRunning := parsed.SessionStatus == "running"
+		nextWaiting := parsed.SessionStatus == "waiting"
+		if parsed.RuntimeState != nil {
+			if parsed.RuntimeState.WaitingForUser {
+				nextRunning, nextWaiting = false, true
+			} else if parsed.RuntimeState.Phase == apicontract.RuntimePhaseRunning {
+				nextRunning = parsed.RuntimeState.ForegroundTurn.Busy || nextRunning
+			} else if parsed.RuntimeState.Phase == apicontract.RuntimePhaseIdle || parsed.RuntimeState.Phase == apicontract.RuntimePhaseCompleted || parsed.RuntimeState.Phase == apicontract.RuntimePhaseFailed || parsed.RuntimeState.Phase == apicontract.RuntimePhaseCanceled {
+				nextRunning, nextWaiting = false, false
+			}
+		}
+		if nextRunning != stream.running || nextWaiting != stream.waiting {
+			stream.running, stream.waiting, stream.since = nextRunning, nextWaiting, stream.last
+			panelChanged = true
+		}
+		if !nextRunning && !nextWaiting {
+			crewRelaySubmissions.clearConversation(owner, project, conversation)
+		}
+	}
+	if seq <= 0 {
+		seq = crewRelayLastSeq(stream.batches)
+	}
+	fanoutCrewRelayBatchLocked(stream, crewRelayBatch{Kind: "status", Seq: seq, Body: body})
+	s.Unlock()
+	if panelChanged {
+		go publishCrewPanelChanged(project)
+		go livefeed.Default.PublishProject(livefeed.Sessions, project)
+	}
+}
+
 // clearRunning: the Mac that reported these chats is gone, so none of them is working any more (a turn it never
 // reported the end of would otherwise show a teammate's agent working forever).
 func (s *crewRelayStreamSet) clearRunning(owner, project string) bool {
 	s.Lock()
-	defer s.Unlock()
-	prefix, cleared := owner+"/"+project+"/", false
+	prefix, clearedCount := owner+"/"+project+"/", 0
+	now := time.Now()
 	for key, stream := range s.streams {
-		if (stream.running || stream.waiting) && strings.HasPrefix(key, prefix) {
-			stream.running, stream.waiting, stream.since, cleared = false, false, time.Now(), true
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		conv := strings.TrimPrefix(key, prefix)
+		wasActive := stream.running || stream.waiting
+		if wasActive {
+			stream.running, stream.waiting, stream.since = false, false, now
+			clearedCount++
+		}
+		if wasActive || len(stream.subs) > 0 {
+			fanoutCrewRelayBatchLocked(stream, crewRelayTurnStatusBatch(project, conv, "idle", "disconnected", crewRelayLastSeq(stream.batches)))
 		}
 	}
-	return cleared
+	s.Unlock()
+	if clearedCount > 0 {
+		crewRelaySubmissions.clearProject(owner, project)
+		log.Printf("[CREW_RELAY] event=stream_settled_on_disconnect owner=%s project=%s streams=%d", sanitizeUserIDForPath(owner), project, clearedCount)
+	}
+	return clearedCount > 0
 }
 
 // clearNextCard drops any cached next-steps card for a relayed Mac chat (e.g. after mobile/web dismisses it).
@@ -984,6 +1100,7 @@ func (s *crewRelayStreamSet) forget(owner, project string) {
 			delete(s.streams, key)
 		}
 	}
+	clearCrewMacOwnerTabsCache(owner, project)
 }
 
 func crewRelayLastSeq(batches []crewRelayBatch) int {
@@ -1054,6 +1171,20 @@ func (s *crewRelaySubmissionSet) working(owner, project string) {
 	if ok {
 		crewRelayMessageState(owner, project, latest.conversation, latest.submission, "working", "")
 	}
+}
+
+func (s *crewRelaySubmissionSet) clearConversation(owner, project, conversation string) {
+	s.Lock()
+	if latest, ok := s.latest[owner+"/"+project]; ok && (conversation == "" || latest.conversation == conversation) {
+		delete(s.latest, owner+"/"+project)
+	}
+	s.Unlock()
+}
+
+func (s *crewRelaySubmissionSet) clearProject(owner, project string) {
+	s.Lock()
+	delete(s.latest, owner+"/"+project)
+	s.Unlock()
 }
 
 func crewRelaySince(r *http.Request) int {

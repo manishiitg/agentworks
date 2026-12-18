@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, Cloud, Loader2, Minus, X } from 'lucide-react'
 import { openOwnOnlineAgent } from '../../products/work/openOwnOnlineAgent'
+import { openAppProduct } from '../../utils/appNavigation'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { forgetOnlineProjects, teamChanged, teamFailure, teamRequest } from '../../products/work/teamApi'
 import { usePublishContinueOnlineStatus } from './useContinueOnlineStatus'
 import { useChatStore } from '../../stores/useChatStore'
@@ -338,9 +341,20 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
           {plan.done.setup_state === 'ready' && !slackWatches.some(chosen) && <span className="mt-1 block text-[11px]">Try 24/7 Slack watching in the new chat on {destination}.</span>}
           {onlineChat && <button type="button" className="mt-2 block rounded-md bg-primary px-3 py-1.5 text-primary-foreground hover:opacity-90"
             onClick={() => {
-              if (!openOwnOnlineAgent(onlineChat.project, onlineKey)) {
-                window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
+              if (openOwnOnlineAgent(onlineChat.project, onlineKey)) return
+              // A private "Just me" online space (or any server copy not mounted as a Team tab) opens directly in its
+              // own online project instead of failing with a Team-tab lookup toast (#8958).
+              if (!hasDesktopConnections()) {
+                openAppProduct({ surface: 'work', id: onlineChat.project, agent: onlineChat.chat_id })
+                return
               }
+              const conn = remoteProjectConnection(onlineChat.project)
+                || useConnectedWorkStore.getState().connections.find(c => c.id !== 'local' && c.kind !== 'ssh' && (!plan.server || c.name === plan.server))?.id
+              if (conn) {
+                openProjectInPlace(conn, { surface: 'work', id: onlineChat.project, agent: onlineChat.chat_id }, 'continue_online')
+                return
+              }
+              window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: project, key: onlineKey } }))
             }}>Open the online chat</button>}
           {plan.done.setup_state && <span role="status" className="mt-1 block font-medium">
             {plan.done.setup_state === 'ready' ? 'Setup ready' : plan.done.setup_state === 'missing'
