@@ -93,6 +93,9 @@ profile:
       - brain_repos
       - brain_search
       - company_brain
+      # Organization Vault Keys and Organization Plugins work on both local Mac and servers.
+      - company_secrets
+      - company_skills
     # Populated by features above. Not enabled, deliberately: workflow
     # schedule/route tools,
     # pulse/improvement tools, workflow-step orchestration, media-generation tools,

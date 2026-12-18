@@ -23,6 +23,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 const (
@@ -1034,154 +1035,256 @@ func resolveCompanySkillAllowedUsers(raw []string) []string {
 	return companyskills.NormalizeAllowedUsers(resolved)
 }
 
-func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
-	claims := GetUserFromContext(r.Context())
-	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
-		externalError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required.")
-		return
+// createCompanySkillsTools registers company_skills for in-app project chats so
+// platformtools.Project folds company_skills_list/get/targets/publish/set_access/delete
+// into the chat's `skills` tool (same behavior & admin checks as external MCP).
+func createCompanySkillsTools(userID, workspace string) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
+	params := &llmtypes.Parameters{
+		Type: "object",
+		Properties: map[string]interface{}{
+			"action": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"guides", "read_guide", "list", "get", "list_targets", "publish", "set_access", "delete"},
+				"description": "Action to perform on Organization Plugins.",
+			},
+			"guide_id": map[string]interface{}{
+				"type":        "string",
+				"description": "Live shared guide ID from action=guides (for example \"my-skill\" or \"my-plugin:review\"); required for read_guide.",
+			},
+			"guide_file": map[string]interface{}{
+				"type":        "string",
+				"description": "Optional supporting file path inside the guide for read_guide (defaults to SKILL.md).",
+			},
+			"slug": map[string]interface{}{
+				"type":        "string",
+				"description": "Plugin/skill slug (required for get, set_access, and delete; optional for publish, defaults to SKILL.md frontmatter name).",
+			},
+			"query": map[string]interface{}{
+				"type":        "string",
+				"description": "Optional search query for list or list_targets (matches name, slug, email, or username).",
+			},
+			"access": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"company", "users"},
+				"description": "Required when publishing a new plugin (optional on updates to keep existing access): company (everyone) or users (only allowed_users / allowed_teams + author + admins).",
+			},
+			"allowed_users": map[string]interface{}{
+				"type":        "array",
+				"items":       map[string]interface{}{"type": "string"},
+				"description": "User IDs, emails, or usernames allowed when access is \"users\" (resolved automatically).",
+			},
+			"allowed_teams": map[string]interface{}{
+				"type":        "array",
+				"items":       map[string]interface{}{"type": "string"},
+				"description": "Team names or Crew IDs allowed when access is \"users\" (resolved automatically).",
+			},
+			"bump": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"minor", "major"},
+				"description": "Optional version bump on publish: minor (default when content changes, e.g. 1.0 -> 1.1) or major (e.g. 1.2 -> 2.0).",
+			},
+			"plugin_preview": map[string]interface{}{
+				"type":        "string",
+				"description": "For a multi-guide plugin publish without this field first. Show the guides and resolved audience to the owner. Only after approval repeat with the returned plugin_preview and identical arguments.",
+			},
+			"version": map[string]interface{}{
+				"type":        "string",
+				"description": "Optional explicit major.minor version on publish (for example \"1.0\" or \"2.0\").",
+			},
+			"files": map[string]interface{}{
+				"type":        "array",
+				"minItems":    1,
+				"maxItems":    companyskills.MaxSkillFiles,
+				"description": "Standalone SKILL.md and supporting files, or plugin.json (name, description only), skills/<name>/SKILL.md and optional references/*.md or *.txt in each skill.",
+				"items": map[string]interface{}{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"path"},
+					"properties": map[string]interface{}{
+						"path":           map[string]interface{}{"type": "string", "description": "Relative path inside the skill, for example SKILL.md, references/guide.md, or scripts/run.py."},
+						"content":        map[string]interface{}{"type": "string", "description": "UTF-8 text content."},
+						"content_base64": map[string]interface{}{"type": "string", "description": "Base64 bytes for a non-text file."},
+					},
+				},
+			},
+		},
+		Required: []string{"action"},
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	action := externalArg(args, "action")
-	if IsLocalMode() {
-		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
-		if workspace == "" {
-			workspace = externalArg(args, "workspace_path")
-		}
-		switch action {
-		case "guides", "read_guide":
-			conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
-			if !ok {
-				writeCompanySkillsError(w, remoteCompanySkillsNotLinkedError(reason))
-				return
-			}
-			guideID := ""
-			guideFile := ""
-			if action == "read_guide" {
-				guideID = strings.TrimSpace(externalArg(args, "guide_id"))
-				if guideID == "" {
-					externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "guide_id is required for read_guide.")
-					return
-				}
-				guideFile = strings.TrimSpace(externalArg(args, "guide_file"))
-			}
-			q := url.Values{"id": {guideID}, "file": {guideFile}}
-			status, data, reqErr := remoteCompanySkillsDo(r.Context(), actor.UserID, conn, http.MethodGet, "/api"+sharedGuidancePath+"?"+q.Encode(), nil, remoteCompanySkillsPkgTimeout)
-			if reqErr != nil || status != http.StatusOK {
-				externalError(w, http.StatusNotFound, "unavailable", errSharedUnavailable.Error())
-				return
-			}
-			var reply sharedReply
-			if json.Unmarshal(data, &reply) != nil {
-				externalError(w, http.StatusBadGateway, "unavailable", errSharedUnavailable.Error())
-				return
-			}
-			externalJSON(w, reply)
-		case "list":
-			conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
-			if !ok {
-				writeCompanySkillsError(w, remoteCompanySkillsNotLinkedError(reason))
-				return
-			}
-			out, _, csErr := remoteCompanySkillsListFresh(r.Context(), actor.UserID, conn, externalArg(args, "query"))
-			if csErr != nil {
-				writeCompanySkillsError(w, csErr)
-				return
-			}
-			externalJSON(w, map[string]any{"skills": out.Skills, "server_name": conn.Name})
-		case "get":
-			slug := externalArg(args, "slug")
-			if slug == "" {
-				slug = externalArg(args, "folder_path")
-			}
-			pkg, err := remoteCompanySkillGet(r.Context(), actor.UserID, workspace, slug)
-			if err != nil {
-				writeCompanySkillsError(w, err)
-				return
-			}
-			externalJSON(w, pkg)
-		case "list_targets":
-			people, teams, err := remoteCompanySkillTargets(r.Context(), actor.UserID, workspace, externalArg(args, "query"))
-			if err != nil {
-				writeCompanySkillsError(w, err)
-				return
-			}
-			externalJSON(w, map[string]any{"people": people, "teams": teams})
-		case "publish":
-			files, err := parseSkillFileInputs(args["files"])
-			if err != nil {
-				externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
-				return
-			}
-			payload := map[string]any{
-				"slug":                    externalArg(args, "slug"),
-				"files":                   files,
-				"access":                  externalArg(args, "access"),
-				"allowed_users":           parseStringSliceArg(args["allowed_users"]),
-				"allowed_teams":           parseStringSliceArg(args["allowed_teams"]),
-				"bump":                    externalArg(args, "bump"),
-				"version":                 externalArg(args, "version"),
-				"require_explicit_access": true,
-				"plugin_preview":          externalArg(args, "plugin_preview"),
-			}
-			summary, err := remoteCompanySkillPublish(r.Context(), actor.UserID, workspace, payload)
-			if err != nil {
-				writeCompanySkillsError(w, err)
-				return
-			}
-			externalJSON(w, summary)
-		case "set_access":
-			summary, err := remoteCompanySkillUpdateAccess(r.Context(), actor.UserID, workspace, externalArg(args, "slug"), externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]), parseStringSliceArg(args["allowed_teams"]))
-			if err != nil {
-				writeCompanySkillsError(w, err)
-				return
-			}
-			externalJSON(w, summary)
-		case "delete":
-			slug := externalArg(args, "slug")
-			if err := remoteCompanySkillDelete(r.Context(), actor.UserID, workspace, slug); err != nil {
-				writeCompanySkillsError(w, err)
-				return
-			}
-			externalJSON(w, map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(slug)})
-		default:
-			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Unknown company_skills action.")
-		}
-		return
+
+	tool := llmtypes.Tool{
+		Type: "function",
+		Function: &llmtypes.FunctionDefinition{
+			Name:        externalCompanySkillsTool,
+			Description: "Organization Plugins (Organization › Plugins, separate from Brain). List accessible plugins, inspect files, list scoping targets, or publish/scope/delete Organization Plugins (administrators only).",
+			Parameters:  params,
+		},
 	}
+
+	exec := func(ctx context.Context, args map[string]interface{}) (string, error) {
+		claims := GetUserFromContext(ctx)
+		if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+			if trimmed := strings.TrimSpace(userID); trimmed != "" {
+				claims = &UserClaims{UserID: trimmed}
+				ctx = context.WithValue(ctx, UserContextKey, claims)
+			} else {
+				return "", errors.New("Authentication is required.")
+			}
+		}
+		action := strings.ToLower(strings.TrimSpace(externalArg(args, "action")))
+		isRead := action == "guides" || action == "read_guide" || action == "list" || action == "get"
+		if !isRead && (crewAskInputFromContext(ctx) != nil || ctx.Value(crewMacSharedAskKey{}) != nil || ctx.Value(directWebhookExecutionKey{}) != nil) {
+			log.Printf("[COMPANY_SKILLS] event=refused action=%s actor=%s reason=delegated_turn", action, logUsernameForUserID(claims.UserID))
+			return "", errors.New("Organization Plugin changes require the administrator's own interactive chat.")
+		}
+		actor := companySkillActor(ctx)
+		var (
+			payload any
+			err     error
+		)
+		if IsLocalMode() {
+			ws := strings.TrimSpace(workspace)
+			if argWS := strings.TrimSpace(externalArg(args, "workspace_path")); argWS != "" {
+				ws = argWS
+			}
+			payload, _, _, err = runCompanySkillsRemote(ctx, actor, ws, action, args)
+		} else {
+			payload, _, _, err = runCompanySkillsLocal(ctx, actor, action, args)
+		}
+		if err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
+
+	return []llmtypes.Tool{tool},
+		map[string]interface{}{externalCompanySkillsTool: exec},
+		map[string]string{externalCompanySkillsTool: "skill_tools"}
+}
+
+func runCompanySkillsRemote(ctx context.Context, actor companyskills.Actor, workspace, action string, args map[string]any) (any, int, string, error) {
+	switch action {
+	case "guides", "read_guide":
+		conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
+		if !ok {
+			return nil, 0, "company_skills_err", remoteCompanySkillsNotLinkedError(reason)
+		}
+		guideID := ""
+		guideFile := ""
+		if action == "read_guide" {
+			guideID = strings.TrimSpace(externalArg(args, "guide_id"))
+			if guideID == "" {
+				return nil, http.StatusBadRequest, "INVALID_ARGUMENT", errors.New("guide_id is required for read_guide.")
+			}
+			guideFile = strings.TrimSpace(externalArg(args, "guide_file"))
+		}
+		q := url.Values{"id": {guideID}, "file": {guideFile}}
+		status, data, reqErr := remoteCompanySkillsDo(ctx, actor.UserID, conn, http.MethodGet, "/api"+sharedGuidancePath+"?"+q.Encode(), nil, remoteCompanySkillsPkgTimeout)
+		if reqErr != nil || status != http.StatusOK {
+			return nil, http.StatusNotFound, "unavailable", errSharedUnavailable
+		}
+		var reply sharedReply
+		if json.Unmarshal(data, &reply) != nil {
+			return nil, http.StatusBadGateway, "unavailable", errSharedUnavailable
+		}
+		return reply, http.StatusOK, "", nil
+	case "list":
+		conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
+		if !ok {
+			return nil, 0, "company_skills_err", remoteCompanySkillsNotLinkedError(reason)
+		}
+		out, _, csErr := remoteCompanySkillsListFresh(ctx, actor.UserID, conn, externalArg(args, "query"))
+		if csErr != nil {
+			return nil, 0, "company_skills_err", csErr
+		}
+		return map[string]any{"skills": out.Skills, "server_name": conn.Name}, http.StatusOK, "", nil
+	case "get":
+		slug := externalArg(args, "slug")
+		if slug == "" {
+			slug = externalArg(args, "folder_path")
+		}
+		pkg, err := remoteCompanySkillGet(ctx, actor.UserID, workspace, slug)
+		if err != nil {
+			return nil, 0, "company_skills_err", err
+		}
+		return pkg, http.StatusOK, "", nil
+	case "list_targets":
+		people, teams, err := remoteCompanySkillTargets(ctx, actor.UserID, workspace, externalArg(args, "query"))
+		if err != nil {
+			return nil, 0, "company_skills_err", err
+		}
+		return map[string]any{"people": people, "teams": teams}, http.StatusOK, "", nil
+	case "publish":
+		files, err := parseSkillFileInputs(args["files"])
+		if err != nil {
+			return nil, http.StatusBadRequest, "INVALID_ARGUMENT", err
+		}
+		payload := map[string]any{
+			"slug":                    externalArg(args, "slug"),
+			"files":                   files,
+			"access":                  externalArg(args, "access"),
+			"allowed_users":           parseStringSliceArg(args["allowed_users"]),
+			"allowed_teams":           parseStringSliceArg(args["allowed_teams"]),
+			"bump":                    externalArg(args, "bump"),
+			"version":                 externalArg(args, "version"),
+			"require_explicit_access": true,
+			"plugin_preview":          externalArg(args, "plugin_preview"),
+		}
+		summary, err := remoteCompanySkillPublish(ctx, actor.UserID, workspace, payload)
+		if err != nil {
+			return nil, 0, "company_skills_err", err
+		}
+		return summary, http.StatusOK, "", nil
+	case "set_access":
+		summary, err := remoteCompanySkillUpdateAccess(ctx, actor.UserID, workspace, externalArg(args, "slug"), externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]), parseStringSliceArg(args["allowed_teams"]))
+		if err != nil {
+			return nil, 0, "company_skills_err", err
+		}
+		return summary, http.StatusOK, "", nil
+	case "delete":
+		slug := externalArg(args, "slug")
+		if err := remoteCompanySkillDelete(ctx, actor.UserID, workspace, slug); err != nil {
+			return nil, 0, "company_skills_err", err
+		}
+		return map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(slug)}, http.StatusOK, "", nil
+	default:
+		return nil, http.StatusBadRequest, "INVALID_ARGUMENT", errors.New("Unknown company_skills action.")
+	}
+}
+
+func runCompanySkillsLocal(ctx context.Context, actor companyskills.Actor, action string, args map[string]any) (any, int, string, error) {
 	store, err := companySkillsStore()
 	if err != nil {
-		externalError(w, http.StatusInternalServerError, "STORAGE_UNAVAILABLE", err.Error())
-		return
+		return nil, http.StatusInternalServerError, "STORAGE_UNAVAILABLE", err
 	}
 	switch action {
 	case "guides":
-		reply, err := serveSharedGuidance(r.Context(), "", "")
+		reply, err := serveSharedGuidance(ctx, "", "")
 		if err != nil {
-			externalError(w, http.StatusNotFound, "unavailable", errSharedUnavailable.Error())
-			return
+			return nil, http.StatusNotFound, "unavailable", errSharedUnavailable
 		}
 		logOnChangeEvery("ext_mcp_shared_tool|"+actor.UserID, 0, "[EXTERNAL_MCP_SKILLS] event=shared_listed person=%s guides=%d via=tool", actor.UserID, len(reply.Guides))
-		externalJSON(w, reply)
+		return reply, http.StatusOK, "", nil
 	case "read_guide":
 		guideID := strings.TrimSpace(externalArg(args, "guide_id"))
 		if guideID == "" {
-			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "guide_id is required for read_guide.")
-			return
+			return nil, http.StatusBadRequest, "INVALID_ARGUMENT", errors.New("guide_id is required for read_guide.")
 		}
-		reply, err := serveSharedGuidance(r.Context(), guideID, strings.TrimSpace(externalArg(args, "guide_file")))
+		reply, err := serveSharedGuidance(ctx, guideID, strings.TrimSpace(externalArg(args, "guide_file")))
 		if err != nil {
-			externalError(w, http.StatusNotFound, "unavailable", errSharedUnavailable.Error())
-			return
+			return nil, http.StatusNotFound, "unavailable", errSharedUnavailable
 		}
-		externalJSON(w, reply)
+		return reply, http.StatusOK, "", nil
 	case "list":
 		items, err := store.ListFor(actor, externalArg(args, "query"))
 		if err != nil {
-			writeCompanySkillsError(w, err)
-			return
+			return nil, 0, "company_skills_err", err
 		}
 		enrichCompanySkillAudienceNames(items)
-		externalJSON(w, map[string]any{"skills": items})
+		return map[string]any{"skills": items}, http.StatusOK, "", nil
 	case "get":
 		slug := externalArg(args, "slug")
 		if slug == "" {
@@ -1189,29 +1292,25 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		}
 		pkg, err := store.GetFor(actor, slug)
 		if err != nil {
-			writeCompanySkillsError(w, err)
-			return
+			return nil, 0, "company_skills_err", err
 		}
-		externalJSON(w, pkg)
+		return pkg, http.StatusOK, "", nil
 	case "list_targets":
 		people, teams := listCompanySkillTargets(actor, externalArg(args, "query"))
-		externalJSON(w, map[string]any{"people": people, "teams": teams})
+		return map[string]any{"people": people, "teams": teams}, http.StatusOK, "", nil
 	case "publish":
 		if !actor.IsAdmin {
 			log.Printf("[COMPANY_SKILLS] event=publish_refused actor=%s via=tool reason=admin_required", actor.UserID)
-			externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can publish or update Organization Plugins.")
-			return
+			return nil, http.StatusForbidden, "FORBIDDEN", errors.New("Only an administrator can publish or update Organization Plugins.")
 		}
 		files, err := parseSkillFileInputs(args["files"])
 		if err != nil {
-			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
-			return
+			return nil, http.StatusBadRequest, "INVALID_ARGUMENT", err
 		}
 		users := resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"]))
 		teams := resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"]))
 		if err := checkGuideAudience(actor, files, users, teams); err != nil {
-			externalError(w, 400, "INVALID_ARGUMENT", err.Error())
-			return
+			return nil, http.StatusBadRequest, "INVALID_ARGUMENT", err
 		}
 		summary, err := store.PublishWithOptions(actor, externalArg(args, "slug"), files, companyskills.PublishOptions{
 			AllowPlugin: true, PluginPreview: externalArg(args, "plugin_preview"),
@@ -1223,36 +1322,65 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			RequireExplicitAccess: true,
 		})
 		if err != nil {
-			writeCompanySkillsError(w, err)
-			return
+			return nil, 0, "company_skills_err", err
 		}
-		externalJSON(w, summary)
+		return summary, http.StatusOK, "", nil
 	case "set_access":
 		if !actor.IsAdmin {
 			log.Printf("[COMPANY_SKILLS] event=set_access_refused actor=%s via=tool reason=admin_required", actor.UserID)
-			externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can change access for Organization Plugins.")
-			return
+			return nil, http.StatusForbidden, "FORBIDDEN", errors.New("Only an administrator can change access for Organization Plugins.")
 		}
 		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])), resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])))
 		if err != nil {
-			writeCompanySkillsError(w, err)
-			return
+			return nil, 0, "company_skills_err", err
 		}
-		externalJSON(w, summary)
+		return summary, http.StatusOK, "", nil
 	case "delete":
 		if !actor.IsAdmin {
 			log.Printf("[COMPANY_SKILLS] event=delete_refused actor=%s via=tool reason=admin_required", actor.UserID)
-			externalError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can remove Organization Plugins.")
-			return
+			return nil, http.StatusForbidden, "FORBIDDEN", errors.New("Only an administrator can remove Organization Plugins.")
 		}
 		if err := store.DeleteFor(actor, externalArg(args, "slug")); err != nil {
+			return nil, 0, "company_skills_err", err
+		}
+		return map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(externalArg(args, "slug"))}, http.StatusOK, "", nil
+	default:
+		return nil, http.StatusBadRequest, "INVALID_ARGUMENT", errors.New("Unknown company_skills action.")
+	}
+}
+
+func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+		externalError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required.")
+		return
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	action := externalArg(args, "action")
+	var (
+		payload any
+		status  int
+		code    string
+		err     error
+	)
+	if IsLocalMode() {
+		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+		if workspace == "" {
+			workspace = externalArg(args, "workspace_path")
+		}
+		payload, status, code, err = runCompanySkillsRemote(r.Context(), actor, workspace, action, args)
+	} else {
+		payload, status, code, err = runCompanySkillsLocal(r.Context(), actor, action, args)
+	}
+	if err != nil {
+		if code == "company_skills_err" {
 			writeCompanySkillsError(w, err)
 			return
 		}
-		externalJSON(w, map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(externalArg(args, "slug"))})
-	default:
-		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Unknown company_skills action.")
+		externalError(w, status, code, err.Error())
+		return
 	}
+	externalJSON(w, payload)
 }
 
 func parseSkillFileInputs(raw any) ([]companyskills.SkillFileInput, error) {

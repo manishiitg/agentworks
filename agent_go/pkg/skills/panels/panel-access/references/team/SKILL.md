@@ -207,7 +207,7 @@ A key that lives only in a member's Mac Vault can still reach the Team: the memb
 secret and that name on the Mac. The Mac reads the value from its own Vault and sends it straight to the server; never ask for, read
 out, paste or message a key's value, and report the name only.
 
-Sharing a skill with a Team (#6644): Team Kit no longer stores separate `shared-skills/*.json` files. Use **Company Skills** (`company_skills` tool with `action="publish"` or `action="set_access"`, `access="users"`, and `allowed_teams=["<team name or Crew ID>"]`) so teammates can browse, install, invoke via `/`, and receive automatic updates.
+Sharing a plugin or skill with a Team (#6644, #8818): Team Kit no longer stores separate `shared-skills/*.json` files. Administrators publish via **Organization › Plugins** (`skills` with `action="company_skills_publish"` or `action="company_skills_set_access"`, `access="users"`, and `allowed_teams=["<team name or Crew ID>"]`) so teammates can browse, install, invoke via `/`, and receive automatic updates.
 
 Updating a shared command, schedule or theme (#3458): copies are never linked to
 the shared file, so you compare. When the person asks, when Onboarding's "Ask my agent

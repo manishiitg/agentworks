@@ -327,6 +327,22 @@ func createCustomTools(workflowMode bool, sessionInfo ...string) ([]llmtypes.Too
 	for name, category := range cbCategories {
 		toolCategories[name] = category
 	}
+	csecTools, csecExecutors, csecCategories := createCompanySecretsTools(userID)
+	allTools = append(allTools, csecTools...)
+	for name, execute := range csecExecutors {
+		allExecutors[name] = execute
+	}
+	for name, category := range csecCategories {
+		toolCategories[name] = category
+	}
+	cskTools, cskExecutors, cskCategories := createCompanySkillsTools(userID, kbWorkspace)
+	allTools = append(allTools, cskTools...)
+	for name, execute := range cskExecutors {
+		allExecutors[name] = execute
+	}
+	for name, category := range cskCategories {
+		toolCategories[name] = category
+	}
 	admitted := allTools[:0]
 	selection := builderProductSelection(&UserClaims{UserID: userID})
 	for _, tool := range allTools {
