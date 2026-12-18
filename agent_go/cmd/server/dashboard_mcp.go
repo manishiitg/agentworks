@@ -50,6 +50,7 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		if action == "create" || action == "update" {
 			props["title"] = externalString("Page title (at most 200 characters): the browser tab and link previews show it.")
 			props["description"] = externalString("One sentence on what the page is for (at most 300 characters): shown on the Artifacts list and in link previews. Omitted on update keeps it.")
+			props["image"] = externalString("The page's cover picture: the path of a PNG, JPEG, WebP, GIF or SVG file in files (at most 2 MB, ideally 1200×630). App cards and link previews show it. Omitted on update keeps it.")
 			props["icon"] = externalString("The page's icon in the browser tab and lists: one emoji (like 📊), or the path of an SVG/PNG file in files (at most 32 KB). Omitted on update keeps it.")
 			props["artifact"] = map[string]any{"type": "boolean", "description": "true lists this page under Artifacts: a finished page made in a chat to show or share one idea (a proposal, comparison, plan or mock-up), HTML with its CSS, images and fonts only: no TSX, scripts, report.query/run or loadData (the server refuses them; use a dashboard for data). Defaults to false on create; omitted on update preserves it."}
 			props["files"] = map[string]any{"type": "object", "maxProperties": 100, "additionalProperties": map[string]any{"type": "string"}, "description": "File contents by dashboard-relative path. Binary images/fonts use matching base64 data URLs. index.tsx is the React dashboard source; default-export a component and optionally export async loadData(report). Relative TSX/TS/JS/JSON/CSS imports are bundled by the server; see dashboard action=catalog for runtime modules. The server generates index.html/dashboard-app.js/dashboard-app.css. Use shared shadcn components from @agentworks/dashboard and charts from recharts. index.html alone makes a quick shareable HTML page (a decision, a report or a file view). JSON dashboards are not supported. Assets may be HTML/TSX/TS/CSS/JS/JSON/SVG/text/CSV, Python/JS scripts go under scripts/. Use {{dashboard_assets}} and {{dashboard_scripts}} in source to address this exact revision."}
@@ -420,7 +421,7 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 }
 
 func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[string]any {
-	row := map[string]any{"dashboard_id": d.ID, "title": d.Title, "description": d.Description, "icon": d.Icon, "motion": d.Motion, "artifact": d.Artifact, "workspace": target.Root, "project_id": target.ID, "project_title": target.Title, "product": target.Kind, "document_path": d.DocumentPath, "revision": d.Revision, "managed": d.Managed, "can_edit": target.Edit}
+	row := map[string]any{"dashboard_id": d.ID, "title": d.Title, "description": d.Description, "icon": d.Icon, "has_image": d.Image != "", "motion": d.Motion, "artifact": d.Artifact, "workspace": target.Root, "project_id": target.ID, "project_title": target.Title, "product": target.Kind, "document_path": d.DocumentPath, "revision": d.Revision, "managed": d.Managed, "can_edit": target.Edit}
 	if d.UpdatedAt > 0 {
 		row["updated_at"] = d.UpdatedAt
 	}

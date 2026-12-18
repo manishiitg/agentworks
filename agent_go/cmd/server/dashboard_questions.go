@@ -12,6 +12,7 @@ import (
 func (api *StreamingAPI) registerDashboardQuestionRoutes(router *mux.Router) {
 	router.HandleFunc("/dashboards/{dashboard}", api.handleDashboardQuestionView).Methods(http.MethodGet)
 	router.HandleFunc("/dashboards/{dashboard}/comments", api.handleDashboardComments).Methods(http.MethodGet, http.MethodPost)
+	router.HandleFunc("/dashboards/{dashboard}/image", api.handleDashboardImage).Methods(http.MethodGet)
 	router.HandleFunc("/dashboards/{dashboard}/videos", api.handleDashboardVideos).Methods(http.MethodGet)
 	router.HandleFunc("/dashboards/{dashboard}/videos/{export}/{file}", api.handleDashboardVideoFile).Methods(http.MethodGet)
 }

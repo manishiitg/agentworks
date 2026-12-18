@@ -25,6 +25,7 @@ type artifactGrant struct {
 	Title    string           `json:"title"`
 	Desc     string           `json:"description,omitempty"`
 	Icon     string           `json:"icon,omitempty"`
+	Image    string           `json:"image,omitempty"` // cover picture as a data:image URL (#8960)
 	Access   string           `json:"access"`
 	People   []runSharePerson `json:"people,omitempty"`
 	Readers  []string         `json:"account_ids,omitempty"`
@@ -46,6 +47,7 @@ type artifactGrantRequest struct {
 	// Description and Icon (a data:image URL) head the public page (#8954).
 	Description string `json:"description,omitempty"`
 	Icon        string `json:"icon,omitempty"`
+	Image       string `json:"image,omitempty"`
 	HTML        string `json:"html,omitempty"`
 	Account     string `json:"account,omitempty"`
 }
@@ -176,7 +178,10 @@ func artifactGrants(dir, base, owner string, q artifactGrantRequest, ids []strin
 		if q.Project == "" || q.Page == "" || q.HTML == "" || q.Revision == "" || len(q.HTML) > artifactGrantLimit || dashboardPublicToken.MatchString(q.HTML) {
 			return nil, dashboardFailure(400, "A saved static Artifact is required.")
 		}
-		g.HTML, g.Revision, g.Title, g.Desc, g.Icon = q.HTML, q.Revision, q.Title, q.Description, q.Icon
+		g.HTML, g.Revision, g.Title, g.Desc, g.Icon, g.Image = q.HTML, q.Revision, q.Title, q.Description, q.Icon, q.Image
+		if !strings.HasPrefix(g.Image, "data:image/") || len(g.Image) > 3<<20 {
+			g.Image = ""
+		}
 		if !strings.HasPrefix(g.Icon, "data:image/") || len(g.Icon) > 32<<10 {
 			g.Icon = ""
 		}

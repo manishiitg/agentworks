@@ -17,7 +17,7 @@ import { openAppAgent, startAppMoveOnline } from './appActions'
 import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { SidebarAppMenu } from './SidebarAppMenu'
 
-type Row = ProjectDashboardPage & { motion?: boolean; space?: string }
+type Row = ProjectDashboardPage & { motion?: boolean; space?: string; icon?: string }
 
 const INLINE_DASHBOARD_LIMIT = 5
 
@@ -52,7 +52,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     const out: Row[] = []
     for (const list of lists) for (const item of list.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
       const workspace = item.workspace || list.workspace
-      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion', appId: workspace === list.workspace ? item.id : undefined })
+      out.push({ projectId, connection, title: item.title, workspace, path: item.path, removableId: item.can_delete && workspace === list.workspace ? item.id : undefined, motion: item.kind === 'motion', appId: workspace === list.workspace ? item.id : undefined, icon: item.icon_url })
     }
     return out
   })
@@ -65,7 +65,7 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
     if (!bindLinkedTarget(team, bind)) return []
     const lists = await loadSidebarDashboardsTab(team)
     const out: Row[] = []
-    for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space })
+    for (const list of lists) for (const item of list.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ projectId, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion', space: item.space, icon: item.icon_url })
     return out
   })
   const lists = connection ? [own] : [own, workflows, online]
@@ -259,7 +259,8 @@ function AppGroupRow({ row, group, statuses, selected, open, onToggle, onOpen, o
       <button type="button" title={row.title} onClick={onOpen} aria-current={selected ? 'page' : undefined}
         className={`${sidebarNestedAgentRowClass} !pl-1 gap-1.5 pr-2 hover:bg-muted hover:text-foreground`}>
         {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
-        {row.motion ? <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" /> : <LayoutGrid aria-label="App" className="h-3 w-3 shrink-0" />}
+        {/* An app's own icon (#8954), when its agent set one. */}
+        {row.motion ? <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" /> : row.icon ? <img src={row.icon} alt="" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 object-contain" /> : <LayoutGrid aria-label="App" className="h-3 w-3 shrink-0" />}
         <span className="min-w-0 flex-1 truncate text-left">{row.title}</span>
         {mark && <span role="img" aria-label={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} title={mark === 'failed' ? 'A workflow failed' : 'A workflow is running'} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(mark)}`} />}
         {group?.online && <Cloud role="img" aria-label="Online" className="h-3 w-3 shrink-0 text-primary" />}

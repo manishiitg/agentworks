@@ -63,6 +63,8 @@ type dashboardPublicRecord struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Bytes     int       `json:"bytes"`
+	// ImageType is the frozen cover image's type, saved beside the page as "image" (#8960).
+	ImageType string `json:"image_type,omitempty"`
 }
 
 // dashboardPublicDialog is the confirm box before a link goes public, worded here; the screens only lay it out.
@@ -377,6 +379,12 @@ func (api *StreamingAPI) saveDashboardPublicCopy(ctx context.Context, claims *Us
 		return dashboardPublicFailure(422, "export_failed", "The dashboard could not be frozen into a public page.")
 	}
 	files["index.html"] = strings.ReplaceAll(files["index.html"], relative, `<script src="/p/`+record.Code+`/report-preview.js"></script>`)
+	if got, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: id}); e == nil && got.Snapshot != nil && got.Snapshot.Image != "" {
+		if data, kind, e := dashboards.ImageOf(*got.Snapshot); e == nil {
+			files["image"], record.ImageType = string(data), kind
+			files["index.html"] = withPreviewImage(files["index.html"], publicImageURL(record.Code))
+		}
+	}
 	if err := saveDashboardPublicPage(record, files); err != nil {
 		log.Printf("[DASHBOARD_PUBLIC] save failed project=%s dashboard=%s: %v", target.ID, id, err)
 		return dashboardPublicFailure(500, "public_link_failed", "The public page could not be saved. Try again.")
@@ -421,6 +429,10 @@ func (api *StreamingAPI) handleDashboardPublicPage(w http.ResponseWriter, r *htt
 	code, name := vars["code"], vars["file"]
 	if name == "version" {
 		servePublicPageVersion(w, r, code)
+		return
+	}
+	if name == "image" {
+		servePublicPageImage(w, r, code)
 		return
 	}
 	if name == "" && artifactShareCode.MatchString(code) {
