@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -356,6 +358,105 @@ func TestCrewRelayOwnerTabsCacheAndPrivateOnlineSiblingIsolation(t *testing.T) {
 	for _, row := range rows {
 		if row.ChatLocation == "mac" {
 			t.Fatalf("cached Mac tab should be cleared after forget: %+v", row)
+		}
+	}
+}
+
+func TestCrewRelayCallCrewMacLogsNoSocketAndKeepsPollingQuiet(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+
+	owner := "owner-nosock"
+	other := "other-nosock"
+	project := "33333333-3333-4333-8333-333333333333"
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner-nosock","username":"alex","role":"member","products":["work"]},
+		{"id":"other-nosock","username":"priya","role":"member","products":["work"]}
+	]}`)
+	if err := saveRemoteRoute(remoteControlRoute{ID: project, OwnerID: owner, Title: "Mac Project"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync(project, crewroot.SyncBinding{
+		Side: "server", Editing: "local", Mode: "relay", PairID: "secret-pair-token-xyz", PeerProjectID: "local-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pollKey := "crew_relay_no_socket|" + sanitizeUserIDForPath(owner) + "|" + project + "|status"
+	logOnChangeLast.Delete(pollKey)
+	t.Cleanup(func() { logOnChangeLast.Delete(pollKey) })
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	})
+
+	api := &StreamingAPI{}
+	makeReq := func(userID, username, reqID string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/agent-profiles/work/conversation", nil).
+			WithContext(context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: userID, Username: username, Provider: "web"}))
+		if reqID != "" {
+			r.Header.Set("X-Request-ID", reqID)
+		}
+		return r
+	}
+
+	// 1. Interactive resolve & send log reason=no_socket with stable IDs and request_id, without private content or pair IDs.
+	resResolve := api.callCrewMac(makeReq(owner, "alex", "req-no-socket-1"), project, crewChatCall{
+		Operation: "resolve",
+		Tab:       "raw-tab-key",
+		Name:      "PRIVATE_TAB_NAME",
+	})
+	if resResolve.Status != http.StatusServiceUnavailable || string(resResolve.Body) != `{"error":"`+crewMacOffMessage+`"}` {
+		t.Fatalf("resolve returned unexpected status=%d body=%s", resResolve.Status, string(resResolve.Body))
+	}
+
+	resSend := api.callCrewMac(makeReq(owner, "alex", "req-no-socket-2"), project, crewChatCall{
+		Operation: "send",
+		Message:   "TOP_SECRET_CHAT_TEXT",
+	})
+	if resSend.Status != http.StatusServiceUnavailable || string(resSend.Body) != `{"error":"`+crewMacOffMessage+`"}` {
+		t.Fatalf("send returned unexpected status=%d body=%s", resSend.Status, string(resSend.Body))
+	}
+
+	// 2. Repeat polling (status) with varying request IDs logs at most once and stays quiet on repeats.
+	for _, reqID := range []string{"poll-req-1", "poll-req-2", "poll-req-3"} {
+		resPoll := api.callCrewMac(makeReq(owner, "alex", reqID), project, crewChatCall{Operation: "status"})
+		if resPoll.Status != http.StatusServiceUnavailable {
+			t.Fatalf("poll returned unexpected status=%d", resPoll.Status)
+		}
+	}
+
+	// 3. Unauthorized caller still gets 403 and never logs no_socket.
+	resDenied := api.callCrewMac(makeReq(other, "priya", "req-denied-1"), project, crewChatCall{Operation: "resolve"})
+	if resDenied.Status != http.StatusForbidden {
+		t.Fatalf("unauthorized caller expected 403, got %d", resDenied.Status)
+	}
+
+	logs := logBuf.String()
+	wantResolve := `[CREW_CHAT_RELAY] event=command_failed project=` + project + ` actor=` + owner + ` operation=resolve reason=no_socket request_id="req-no-socket-1"`
+	wantSend := `[CREW_CHAT_RELAY] event=command_failed project=` + project + ` actor=` + owner + ` operation=send reason=no_socket request_id="req-no-socket-2"`
+	wantPoll := `[CREW_CHAT_RELAY] event=command_failed project=` + project + ` actor=` + owner + ` operation=status reason=no_socket`
+	if !strings.Contains(logs, wantResolve) {
+		t.Fatalf("missing resolve no_socket log:\ngot:\n%s\nwant line: %s", logs, wantResolve)
+	}
+	if !strings.Contains(logs, wantSend) {
+		t.Fatalf("missing send no_socket log:\ngot:\n%s\nwant line: %s", logs, wantSend)
+	}
+	if count := strings.Count(logs, wantPoll); count != 1 {
+		t.Fatalf("expected polling no_socket log once, got %d:\n%s", count, logs)
+	}
+	if count := strings.Count(logs, "[CREW_CHAT_RELAY]"); count != 3 {
+		t.Fatalf("expected exactly 3 [CREW_CHAT_RELAY] lines (resolve, send, 1 deduped status), got %d:\n%s", count, logs)
+	}
+	for _, forbidden := range []string{"TOP_SECRET_CHAT_TEXT", "PRIVATE_TAB_NAME", "raw-tab-key", "secret-pair-token-xyz", "req-denied-1", "alex"} {
+		if strings.Contains(logs, forbidden) {
+			t.Fatalf("no_socket log leaked forbidden string %q:\n%s", forbidden, logs)
 		}
 	}
 }
