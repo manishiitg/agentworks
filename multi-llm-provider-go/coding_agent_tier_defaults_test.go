@@ -191,6 +191,33 @@ func TestCodingAgentDefaultTierModelsMuse(t *testing.T) {
 	}
 }
 
+// Gemini 4 Neon for Main/High and Gemini Helium for Medium/Low (owner, 2026-12-18).
+func TestCodingAgentDefaultTierModelsAgy(t *testing.T) {
+	defaults, ok := GetCodingAgentDefaultTierModels(ProviderAgyCLI)
+	if !ok {
+		t.Fatal("GetCodingAgentDefaultTierModels(agy-cli) ok = false")
+	}
+	check := func(name string, got CodingAgentTierModelRef, wantModel, wantEffort string) {
+		t.Helper()
+		if got.Provider != string(ProviderAgyCLI) {
+			t.Fatalf("%s provider = %q, want %q", name, got.Provider, ProviderAgyCLI)
+		}
+		if got.ModelID != wantModel {
+			t.Fatalf("%s model_id = %q, want %q", name, got.ModelID, wantModel)
+		}
+		if got.Options["reasoning_effort"] != wantEffort {
+			t.Fatalf("%s reasoning_effort = %#v, want %q", name, got.Options["reasoning_effort"], wantEffort)
+		}
+	}
+	check("main", defaults.Main, "gemini-4-neon-high", "high")
+	check("high", defaults.High, "gemini-4-neon-high", "high")
+	check("medium", defaults.Medium, "gemini-helium-medium", "medium")
+	check("low", defaults.Low, "gemini-helium-low", "low")
+	if got := GetDefaultModel(ProviderAgyCLI); got != "gemini-4-neon-high" {
+		t.Fatalf("GetDefaultModel(agy-cli) = %q, want gemini-4-neon-high", got)
+	}
+}
+
 func TestCodingAgentDefaultTierModelsArePublished(t *testing.T) {
 	published := map[string]map[string]bool{}
 	for _, meta := range codingAgentPublishedModelMetadata() {

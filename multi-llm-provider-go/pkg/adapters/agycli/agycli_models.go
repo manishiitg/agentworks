@@ -9,9 +9,9 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/vertex"
 )
 
-// DefaultModelID tracks the CLI default. Verified against `agy models`
-// output on 2026-09-20: Gemini 3.8 Flash (High) is the session default.
-const DefaultModelID = "gemini-3.8-flash-high"
+// DefaultModelID is the default concrete agy model slug when a caller omits one
+// (owner, 2026-12-18: Gemini 4 Neon High).
+const DefaultModelID = "gemini-4-neon-high"
 
 type knownAgyModel struct {
 	id   string
