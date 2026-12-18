@@ -844,15 +844,17 @@ func (api *StreamingAPI) recoveredQuestionRequest(r *http.Request, sessionID, pr
 	return &req, nil
 }
 
-// supersedeRecoveredQuestions closes the cards kept open across a restart when
-// the person sends a new message instead of answering them: the agent that
-// asked is gone, so the new message is their answer and the card would
-// otherwise stay on screen under every later turn.
-func (api *StreamingAPI) supersedeRecoveredQuestions(sessionID string) {
+// supersedeOpenQuestions closes the ordinary question cards asked before the person's new message: the person moved
+// on by typing instead of clicking, so the message is their answer. Covers cards kept across a restart (#4021) and
+// questions whose tool already returned (Cursor's request_clarification, Codex async questions): nothing waits on
+// those, and an open one kept the chat on "Waiting for your input" for 24 hours under every later turn (#9013).
+// Approvals with a callback, external Ask questions and questions forwarded to a parent chat stay open. before keeps
+// a question the new turn itself asks.
+func (api *StreamingAPI) supersedeOpenQuestions(sessionID string, before time.Time) {
 	api.codingAgentClarificationsMu.Lock()
 	defer api.codingAgentClarificationsMu.Unlock()
 	for key, p := range api.codingAgentClarifications {
-		if p.sessionID != sessionID || !p.recovered {
+		if !questionSupersededByNewMessage(p, sessionID, before) {
 			continue
 		}
 		p.closureMessage = "You sent a new message instead, so this earlier question was closed."
@@ -861,8 +863,18 @@ func (api *StreamingAPI) supersedeRecoveredQuestions(sessionID string) {
 			continue
 		}
 		delete(api.codingAgentClarifications, key)
-		log.Printf("[HUMAN_INPUT] session=%s prompt=%s status=unanswered reason=new_message", sessionID, p.promptID)
+		log.Printf("[HUMAN_INPUT] session=%s prompt=%s provider=%s status=unanswered reason=new_message recovered=%t", sessionID, p.promptID, p.provider, p.recovered)
 	}
+}
+
+func questionSupersededByNewMessage(p *pendingCodingAgentClarification, sessionID string, before time.Time) bool {
+	if p == nil || p.sessionID != sessionID || p.ask != nil || p.forwardedTo != "" || p.onSettled != nil || !(p.recovered || p.nativeAsync) {
+		return false
+	}
+	if p.requestKind != "" && p.requestKind != "question" {
+		return false
+	}
+	return p.recovered || p.askedAt.Before(before)
 }
 
 func (api *StreamingAPI) hasRecoveredQuestion(sessionID string) bool {
