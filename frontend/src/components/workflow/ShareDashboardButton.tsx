@@ -135,10 +135,12 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
       const { data } = await api.post<{ dashboards?: { dashboard_id?: string; document_path?: string; short_url?: string; url?: string }[] }>('/api/dashboards', { workspace: workspacePath, action: 'list' })
       const rows = (data.dashboards || []).filter(row => row.short_url || row.url)
       const row = documentPath ? rows.find(item => item.document_path === documentPath) : rows.find(item => item.dashboard_id === 'overview') || rows[0]
-      const link = row?.short_url || row?.url
+      // The server's link answer decides: an Artifact with a synced Team copy gets the Team server's link (#8988).
+      const linked = row?.dashboard_id ? await api.post<{ url?: string; scope?: string }>('/api/dashboards', { workspace: workspacePath, action: 'link', dashboard_id: row.dashboard_id }).then(({ data }) => data).catch(() => undefined) : undefined
+      const link = linked?.url || row?.short_url || row?.url
       if (!link) { setError('There is no page to link to yet.'); return }
       await navigator.clipboard.writeText(link)
-      setNotice(state?.local_only ? 'Link copied. It opens on this computer.' : 'Link copied. People still need access to open it.')
+      setNotice(linked?.scope === 'team' ? 'Link copied. It opens for your Team.' : state?.local_only ? 'Link copied. It opens on this computer.' : 'Link copied. People still need access to open it.')
     } catch (cause) { setError(errorText(cause, 'Could not copy the link.')) }
   }
   // A project only on this Mac (no online copy, no Team) shares nothing: its link stays local (owner, 8 Dec).

@@ -62,8 +62,11 @@ export function dashboardWorkspaceLink(href: string): { workspace: string; docum
   if (!currentProductRoute()) return null
   try {
     const url = new URL(href, window.location.href)
-    if (url.origin !== window.location.origin) return null
     const short = /^\/d\/([2-9a-hj-km-np-z]{10})$/.exec(url.pathname)
+    // On the Mac app, an Artifact's link is its Team server copy (#8988): same code, so it still reads as this
+    // project's page (and gets its Team chip, which the Mac's server answers only for its own pages).
+    const teamCopy = short && url.protocol === 'https:' && MAC_LOCAL_HOSTS.has(window.location.hostname)
+    if (url.origin !== window.location.origin && !teamCopy) return null
     if (short) return { code: short[1] }
     if (url.pathname !== '/report') return null
     const encoded = url.searchParams.get('path')
