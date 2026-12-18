@@ -41,7 +41,7 @@ var externalToolMerges = []externalToolMerge{
 	{"database", "Read managed project data and schemas. Offered write, migration and snapshot actions retain the current owner, connection, step and file-grant checks.", platformMergeActions("database")},
 	{"skills", "Find, install and select project skills and reusable commands using existing access.", platformMergeActions("skills")},
 	{"mcp", "Manage the current project's connections and call already selected tools with existing account and connection access.", platformMergeActions("mcp")},
-	{"brain", "Read and maintain shared company knowledge using existing folder roles and project grants.", platformMergeActions("brain")},
+	{"brain", "GitHub-backed Knowledge Bases (Brain): list, attach, sync, and search Project and Organization repositories using each caller's GitHub permissions.", platformMergeActions("brain")},
 	{"vault", "Select and store secrets and manage allowed connections. Values stay write-only; current project, Vault and administrator checks apply.", platformMergeActions("vault")},
 	{"automations", "Make a project's work start by itself: at set times (scope=schedule), when a condition becomes true (scope=watcher), or when another service calls a web address (scope=webhook). List, change and check their runs with the same project access.", platformMergeActions("automations")},
 	{"functions", "Discover, call and maintain offered functions. Published access, caller identity and active-invocation checks still apply.", platformMergeActions("functions")},

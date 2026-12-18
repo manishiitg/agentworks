@@ -92,6 +92,7 @@ profile:
       # GitHub-backed Knowledge Bases (Brain) work on both local Mac and servers (#8859).
       - brain_repos
       - brain_search
+      - company_brain
     # Populated by features above. Not enabled, deliberately: workflow
     # schedule/route tools,
     # pulse/improvement tools, workflow-step orchestration, media-generation tools,

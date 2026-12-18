@@ -4,7 +4,7 @@ Brain ("Knowledge Base") uses normal **GitHub repositories** mirrored locally in
 
 ## Three layers & overlap rules
 
-1. **Organization (`company_brain`, admins only):** Company-wide or Company-Team-scoped repos (e.g. `acme/handbook`). Auto-inherited by matching Teams and Projects.
+1. **Organization (`brain` `action="company_brain_*"`, admins only):** Company-wide or Company-Team-scoped repos (e.g. `acme/handbook`). Auto-inherited by matching Teams and Projects.
 2. **Team (`team_sync action=context_save team_brain_repo="owner/repo"`, Team owners/co-owners):** Optional 1 repo for a Team's shared decisions and runbooks. Inherited by the Team's projects.
 3. **Project (`brain_repos`, project owner):** Any extra repos specific to this project. Works standalone on Mac (using local `gh`/SSH) even with no company network connected.
 
@@ -16,7 +16,7 @@ Brain ("Knowledge Base") uses normal **GitHub repositories** mirrored locally in
 
 - **Project KB (`brain` tool):** `action="repos_list"` (shows all effective repos, clone paths, sync time, FTS5/embedding index status, and `auth_sources`), `action="repos_add"` with `repo="owner/repo"`, `action="repos_remove"` with `repo="owner/repo"`, `action="repos_sync"` with `repo="owner/repo"`. (Standalone `brain_repos` uses `action="list|add|remove|sync"`.)
 - **Team KB:** `team_sync action=context` → `team_sync action=context_save context_version=<v> team_brain_repo="owner/repo"` (pass `""` to clear).
-- **Organization KB (admins only):** `company_brain` with `action=list | add | set_access | remove`.
+- **Organization KB (`brain` tool, admins only):** `action="company_brain_list"`, `action="company_brain_targets"`, `action="company_brain_add"` (`repo`, optional `description`, `access="everyone"|"teams"`, `allowed_teams`), `action="company_brain_set_access"`, `action="company_brain_remove"`. (Standalone `company_brain` over external MCP uses `action="list|list_targets|add|set_access|remove"`.)
 - **Read & search (native-first):** Explore and search files **directly on the local mirror path** listed under Knowledge Bases in `## Connected here` using your native tools (`Read`, `Glob`, `Grep`/`rg`, `ls`) — mirrors are readable on both Mac and Online Projects and synced automatically in the background (60s cooldown). Use `brain` `action="search_repos"` (or `brain_search`) as a secondary option for ranked FTS5 + semantic embedding search across larger repos. Always cite `repo`, `source`, and `path`.
 
 ## Interactive `/brain` setup & multi-brain best practices

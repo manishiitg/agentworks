@@ -87,7 +87,7 @@ type featureDefinition struct {
 // the bundle layer does not fork their implementations.
 var featureCatalog = map[string]featureDefinition{
 	"knowledgebase": {
-		Tools: []string{"brain_repos", "brain_search"},
+		Tools: []string{"brain_repos", "brain_search", "company_brain"},
 		// Bound project guidance is supplied dynamically by the runtime.
 		PromptExtension: "",
 	},

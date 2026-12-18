@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
+	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
 func resetCompanyBrainStoreForTest() {
@@ -154,5 +156,135 @@ func TestCompanyBrainReposStoreScopingHTTPAndTool(t *testing.T) {
 	cached := readCompanyBrainReposState().Repos
 	if len(cached) != 2 || cached[0].Repo != "acme/eng-docs" || cached[1].Repo != "acme/handbook" {
 		t.Fatalf("cached Mac repos = %+v, want [acme/eng-docs, acme/handbook]", cached)
+	}
+}
+
+func TestCompanyBrainInChatProjectionAndExecution(t *testing.T) {
+	_ = managedGlobalTestAPI(t)
+	t.Setenv("AGENTWORKS_BRAIN_REPOS_DIR", t.TempDir())
+	resetCompanyBrainStoreForTest()
+	t.Cleanup(resetCompanyBrainStoreForTest)
+
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"admin","email":"admin@example.com","admin":true,"can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"priya","username":"priya","email":"priya@example.com","can_create":true,"products":["work","mcp-gateway"]}
+	]}`)
+
+	if err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		return append(teams, companyTeam{
+			ID:      "cteam_eng",
+			Name:    "Engineering",
+			Members: []string{"priya"},
+		}), true, nil
+	}); err != nil {
+		t.Fatalf("seed company team: %v", err)
+	}
+
+	rawTools, executors, _ := createCustomTools(false, "admin", "sess-company-brain", "Crew/test")
+	var defs []mcpagent.ToolDefinition
+	for _, tool := range rawTools {
+		if tool.Function == nil {
+			continue
+		}
+		execFn, ok := executors[tool.Function.Name].(func(context.Context, map[string]interface{}) (string, error))
+		if !ok {
+			continue
+		}
+		var schema map[string]any
+		if tool.Function.Parameters != nil {
+			b, err := json.Marshal(tool.Function.Parameters)
+			if err != nil {
+				t.Fatalf("marshal params for %s: %v", tool.Function.Name, err)
+			}
+			if err := json.Unmarshal(b, &schema); err != nil {
+				t.Fatalf("unmarshal params for %s: %v", tool.Function.Name, err)
+			}
+		}
+		defs = append(defs, mcpagent.ToolDefinition{
+			Name:        tool.Function.Name,
+			Description: tool.Function.Description,
+			InputSchema: schema,
+			Execute:     execFn,
+		})
+	}
+
+	projected, err := platformtools.Project(defs)
+	if err != nil {
+		t.Fatalf("platformtools.Project failed: %v", err)
+	}
+	var brainTool *mcpagent.ToolDefinition
+	for i := range projected {
+		if projected[i].Name == "brain" {
+			brainTool = &projected[i]
+			break
+		}
+	}
+	if brainTool == nil {
+		t.Fatal("projected custom tools missing brain family")
+	}
+
+	props, _ := brainTool.InputSchema["properties"].(map[string]any)
+	actionProp, _ := props["action"].(map[string]any)
+	actionEnum, _ := actionProp["enum"].([]any)
+	offered := map[string]bool{}
+	for _, a := range actionEnum {
+		offered[a.(string)] = true
+	}
+	for _, want := range []string{
+		"company_brain_list",
+		"company_brain_targets",
+		"company_brain_add",
+		"company_brain_set_access",
+		"company_brain_remove",
+		"repos_list",
+		"repos_add",
+	} {
+		if !offered[want] {
+			t.Fatalf("projected brain tool missing action %q; offered=%v", want, actionEnum)
+		}
+	}
+
+	adminCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "admin", Username: "admin"})
+	nonAdminCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "priya", Username: "priya"})
+	delegatedAdminCtx := context.WithValue(adminCtx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "priya"})
+
+	// Non-admin and delegated shared-ask turns cannot add Organization Brain repos.
+	if _, err := brainTool.Execute(nonAdminCtx, map[string]any{"action": "company_brain_add", "repo": "acme/handbook"}); err == nil {
+		t.Fatal("expected non-admin company_brain_add to fail")
+	}
+	if _, err := brainTool.Execute(delegatedAdminCtx, map[string]any{"action": "company_brain_add", "repo": "acme/handbook"}); err == nil {
+		t.Fatal("expected delegated shared-ask company_brain_add to fail")
+	}
+
+	// Admin lists targets, adds, scopes, lists, and removes via the projected `brain` tool.
+	targetsOut, err := brainTool.Execute(adminCtx, map[string]any{"action": "company_brain_targets"})
+	if err != nil || !strings.Contains(targetsOut, "Engineering") {
+		t.Fatalf("company_brain_targets = %q, err=%v", targetsOut, err)
+	}
+	addOut, err := brainTool.Execute(adminCtx, map[string]any{
+		"action":      "company_brain_add",
+		"repo":        "acme/handbook",
+		"description": "Company handbook",
+		"access":      "everyone",
+	})
+	if err != nil || !strings.Contains(addOut, "acme/handbook") {
+		t.Fatalf("company_brain_add = %q, err=%v", addOut, err)
+	}
+	setOut, err := brainTool.Execute(adminCtx, map[string]any{
+		"action":        "company_brain_set_access",
+		"repo":          "acme/handbook",
+		"access":        "teams",
+		"allowed_teams": []any{"Engineering"},
+	})
+	if err != nil || !strings.Contains(setOut, `"Engineering"`) {
+		t.Fatalf("company_brain_set_access = %q, err=%v", setOut, err)
+	}
+	listOut, err := brainTool.Execute(nonAdminCtx, map[string]any{"action": "company_brain_list"})
+	if err != nil || !strings.Contains(listOut, "acme/handbook") {
+		t.Fatalf("non-admin company_brain_list = %q, err=%v", listOut, err)
+	}
+	remOut, err := brainTool.Execute(adminCtx, map[string]any{"action": "company_brain_remove", "repo": "acme/handbook"})
+	if err != nil || !strings.Contains(remOut, "acme/handbook") {
+		t.Fatalf("company_brain_remove = %q, err=%v", remOut, err)
 	}
 }

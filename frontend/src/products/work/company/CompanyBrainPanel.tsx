@@ -175,7 +175,7 @@ export function CompanyBrainPanel() {
               <div>
                 <p className="font-semibold text-foreground">Manage Organization Brain from any chat (admins only)</p>
                 <p className="mt-0.5 text-muted-foreground">
-                  Ask your agent in AgentWorks or Claude Code — it uses <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">company_brain</code> to add, scope, or remove GitHub repositories.
+                  Ask your agent in any AgentWorks project chat or Claude Code — it uses <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">brain</code> (<code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">action=company_brain_add</code>, etc.) to add, scope, or remove GitHub repositories.
                 </p>
               </div>
               <button
