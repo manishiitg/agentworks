@@ -73,3 +73,18 @@ func TestWatcherFailureBackoffKeepsTrying(t *testing.T) {
 		}
 	}
 }
+
+// #8946: a chat's watch that ended on its own held its last message as "watcher is paused" for good.
+func TestWatchEndedAfterMessageDeliversLastMessage(t *testing.T) {
+	end := time.Date(2026, 12, 17, 15, 22, 54, 0, time.UTC)
+	native := &conditiontrigger.Config{ReplyWait: &conditiontrigger.ReplyWait{Source: conditiontrigger.ReplySourceSlack}}
+	if !watchEndedAfterMessage(native, conditiontrigger.Ledger{CompletedAt: end}, end.Add(-time.Second)) {
+		t.Fatal("the message an ended watch sent before it ended must be delivered")
+	}
+	if watchEndedAfterMessage(native, conditiontrigger.Ledger{}, end) {
+		t.Fatal("a watch the person paused (no end time) must keep holding its messages")
+	}
+	if watchEndedAfterMessage(native, conditiontrigger.Ledger{CompletedAt: end}, end.Add(time.Hour)) {
+		t.Fatal("a message sent long after the watch ended is not its last message")
+	}
+}

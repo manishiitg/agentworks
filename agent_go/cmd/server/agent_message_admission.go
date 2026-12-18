@@ -103,7 +103,8 @@ func (api *StreamingAPI) recheckAgentMessageAdmission(ctx context.Context, c age
 				return conditiontrigger.HoldError{Err: err}
 			}
 			cfg := job.Schedule.Condition
-			if !cfg.Once || l.OnceCompletedAt.IsZero() || l.OnceRevision != cfg.Revision() || m.Submission != conditiontrigger.Submission(conditionKey(job), l.OnceEventID) {
+			onceDone := cfg.Once && !l.OnceCompletedAt.IsZero() && l.OnceRevision == cfg.Revision() && m.Submission == conditiontrigger.Submission(conditionKey(job), l.OnceEventID)
+			if !onceDone && !watchEndedAfterMessage(cfg, l, m.SentAt) {
 				return conditiontrigger.ErrPaused
 			}
 		}
@@ -262,4 +263,12 @@ func agentMessageConnectionClaims(ctx context.Context, id string) (*UserClaims, 
 		return nil, err
 	}
 	return accessTokenClaims(token)
+}
+
+// watchEndedAfterMessage: a chat's watch that ended on its own (its time ran out, or it got the reply it waited for)
+// is switched off right after it sends its last message. That message was held as "watcher is paused" and retried
+// forever (#8946). It is delivered when it was sent before the watch ended; a watch the person paused has no end time
+// and still holds its messages.
+func watchEndedAfterMessage(cfg *conditiontrigger.Config, l conditiontrigger.Ledger, sentAt time.Time) bool {
+	return cfg != nil && cfg.Native() && !l.CompletedAt.IsZero() && !sentAt.IsZero() && !sentAt.After(l.CompletedAt.Add(time.Minute))
 }
