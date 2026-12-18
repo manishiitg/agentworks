@@ -280,3 +280,27 @@ it('uses a fixed cloud title and shows the App name separately', async () => {
   expect(dialogText()).toContain('Move inventory')
   expect(send).not.toHaveBeenCalled()
 })
+
+it('runs online with one click when the server decides the place (#9057)', async () => {
+  request.mockReset().mockImplementation(async (_target, path, method) =>
+    method === 'GET' ? { places: [mine, team], one_click: true } : path === '/continue-online/run' ? { status: 'moving' } : { ref: 'unused' })
+  const preparing = vi.fn()
+  window.addEventListener('agentworks:continue-preparing', preparing)
+  await open()
+  expect(request.mock.calls.map(call => [call[1], call[2]])).toEqual([['/continue-online/destinations', 'GET'], ['/continue-online/run', 'POST']])
+  expect(request.mock.calls[1][3]).toEqual({ key: source.chatKey })
+  expect(send).not.toHaveBeenCalled()
+  expect(preparing).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('dialog')).toBeNull()
+  window.removeEventListener('agentworks:continue-preparing', preparing)
+})
+
+it('says why one click could not start and offers no destination picker (#9057)', async () => {
+  request.mockReset().mockImplementation(async (_target, path, method) => {
+    if (method === 'GET') return { places: [mine, team], one_click: true }
+    throw new Error('Ask the owner to keep one Team online project.')
+  })
+  await open()
+  expect(dialogText()).toContain('Ask the owner to keep one Team online project.')
+  expect(dialogButton('Just me')).toBeUndefined()
+})

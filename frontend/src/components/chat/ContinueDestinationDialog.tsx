@@ -49,9 +49,23 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
     setBusy(false)
     setPlaces(undefined)
     choose(undefined)
-    teamRequest<{ places: Place[]; access_supported?: boolean }>({ project }, route, 'GET', undefined, false, request.signal)
+    teamRequest<{ places: Place[]; access_supported?: boolean; one_click?: boolean }>({ project }, route, 'GET', undefined, false, request.signal)
       .then(data => {
         if (request.signal.aborted) return
+        // One-click Run online (#9057): the server decides where this chat goes and starts the move; the plan card
+        // above the message box shows it. Nothing to choose here.
+        if (data.one_click && !app) {
+          setBusy(true)
+          console.info('[CONTINUE_ONLINE] event=one_click')
+          teamRequest<{ status: string }>({ project }, '/continue-online/run', 'POST', { key: chatKey }, false, request.signal)
+            .then(() => {
+              if (request.signal.aborted) return
+              window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
+              close()
+            })
+            .catch(e => { if (!request.signal.aborted) { setBusy(false); setPlaces([]); setError(teamFailure(e).message) } })
+          return
+        }
         const usable = (data.places || []).filter(row => !row.problem)
         usable.sort((a, b) => Number(a.kind === 'ssh') - Number(b.kind === 'ssh'))
         // Only the app menu has already confirmed the move. Opening the chat review is read-only.

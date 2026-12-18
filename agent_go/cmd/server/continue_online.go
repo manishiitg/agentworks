@@ -92,6 +92,8 @@ type continueOnlineRepo struct {
 // changes it (continue_online_propose), the person moves it from the card; the browser only shows it.
 type continueOnlinePlan struct {
 	githubSelection string // Mac only; bind push to the reviewed project account.
+	chatTeam        bool   // one-click Run online: the chat is shared with the Team (#9057)
+	oneClickReason  string // one-click Run online: private_chat, team_chat or no_team
 
 	Space       string               `json:"space,omitempty"`
 	Machine     bool                 `json:"machine,omitempty"`
@@ -332,6 +334,14 @@ func continueOnlineProjectName(ctx context.Context, workspace string, roots crew
 func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID string, plan *continueOnlinePlan) {
 	pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
 	rows := api.onlinePlaces(ctx, plan)
+	if pick == nil && runOnlineOneClick(ctx) {
+		row, reason, problem := oneClickPlace(rows, plan.chatTeam)
+		if problem != "" {
+			plan.Problem = problem
+			return
+		}
+		pick, plan.oneClickReason = &continuePick{place: row, ref: "one-click"}, reason
+	}
 	for _, row := range rows {
 		space := "team" // separate repository handoff
 		if pick != nil {
@@ -399,6 +409,7 @@ func (api *StreamingAPI) onlinePlaces(ctx context.Context, plan *continueOnlineP
 		mine.ProjectName = firstNonEmptyTrimmed(personal.Name, mineSpaceName(plan.macName))
 	}
 	shared := view.teamPlace(plan.team, conn.ID)
+	plan.chatTeam = view.Team.On && view.chatIsTeam(crewAgentKeyTab(plan.sourceKey))
 	if !view.Team.On && mine.Problem == "" {
 		logOnChange("continue_destination|"+plan.macProject+"|"+conn.ID, "[CONTINUE_ONLINE] event=destination team_off=true picked=mine project=%s team=%s", plan.macProject, plan.team)
 	}
@@ -412,6 +423,7 @@ type continueTeamView struct {
 	CanSwitch      bool                       `json:"can_switch"`
 	CanLeave       bool                       `json:"can_leave"`
 	OnlineProjects []crewTeamTabOnlineProject `json:"online_projects"`
+	Agents         []continueTeamAgent        `json:"agents"`
 }
 
 func (view continueTeamView) teamPlace(team, connection string) continuePlace {
@@ -433,7 +445,7 @@ func (view continueTeamView) teamPlace(team, connection string) continuePlace {
 			shared.Problem = "Ask the project owner for access."
 		}
 	default:
-		shared.Problem = "Ask the owner to keep one Team online project."
+		shared.Problem = multipleTeamProjectsProblem
 	}
 	return shared
 }
