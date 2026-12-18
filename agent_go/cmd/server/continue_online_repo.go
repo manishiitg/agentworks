@@ -202,5 +202,5 @@ func (p *continueOnlinePlan) logMove(outcome, reason string) {
 			schedules++
 		}
 	}
-	logOnlineAgent("move", "project", p.macProject, "agent", p.sourceKey, "files", firstNonEmptyTrimmed(p.FilesVia, "none"), "workers", 0, "apps", len(p.movingApps()), "schedules", schedules, "outcome", outcome, "reason", firstNonEmptyTrimmed(reason, "none"))
+	logOnlineAgent("move", "project", p.macProject, "agent", p.sourceKey, "files", firstNonEmptyTrimmed(p.FilesVia, "none"), "workers", p.workersMoved, "apps", len(p.movingApps()), "schedules", schedules, "outcome", outcome, "reason", firstNonEmptyTrimmed(reason, "none"))
 }
