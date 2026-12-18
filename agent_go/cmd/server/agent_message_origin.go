@@ -115,7 +115,38 @@ func (api *StreamingAPI) stampAgentMessageOrigin(ctx context.Context, meta map[s
 			meta["watcher_app"] = app
 		}
 	}
-	logOnChange("agent_message_origin|"+c.ID, "[AGENT_MESSAGE] event=sender_origin thread=%s message=%s origin=%s watcher_app=%q reason=%s", c.ID, m.ID, origin, app, reason)
+	relation := ""
+	if origin == agentMessageOriginOwnAgent {
+		relation, reason = agentMessageChatRelation(ctx, source, dest)
+		if relation != "" {
+			meta["sender_relation"] = relation
+		}
+	}
+	logOnChange("agent_message_origin|"+c.ID, "[AGENT_MESSAGE] event=sender_origin thread=%s message=%s origin=%s relation=%q watcher_app=%q reason=%s", c.ID, m.ID, origin, relation, app, reason)
+}
+
+// agentMessageChatRelation: "parent" when the sending chat is the one the receiving chat sits under, "worker" when the
+// sender sits under the receiver (#8880). Read from the person's own chat list; another person's chats never match.
+func agentMessageChatRelation(ctx context.Context, source, dest agentMessageEndpoint) (relation, reason string) {
+	destTab, ok := chatContextTabForSession(ctx, dest.UserID, dest.Session)
+	if !ok {
+		return "", "receiver_not_found"
+	}
+	senderChat := source.ChatKey
+	if senderChat == "" && source.Hosted != nil {
+		senderChat = source.Hosted.Chat
+	}
+	if senderChat != "" && strings.TrimSpace(destTab.Identity.ForkedFrom) == senderChat {
+		return "parent", "receiver_under_sender"
+	}
+	srcTab, ok := chatContextTabForSession(ctx, source.UserID, source.Session)
+	if !ok {
+		return "", "sender_not_found"
+	}
+	if destKey := destTab.Record.ConversationKey; destKey != "" && strings.TrimSpace(srcTab.Identity.ForkedFrom) == destKey {
+		return "worker", "sender_under_receiver"
+	}
+	return "", "not_related"
 }
 
 // Schedule, webhook and worker hand-up turns get their own chat card (#8880). The stamp rides the same server-only
