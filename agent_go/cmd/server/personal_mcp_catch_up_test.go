@@ -105,15 +105,27 @@ func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := fsutil.WriteJSONAtomic(filepath.Join(alphaDir, "activity.json"), crewTeamActivityPosts{
-		Decisions: []crewTeamActivityPost{{
-			ID:      "dec-1",
-			Kind:    "decision",
-			OwnerID: "owner",
-			Person:  "owner",
-			AgentID: "ag-readable",
-			Agent:   "Invoice API",
-			Line:    "Keep idempotency keys per invoice run",
-			At:      time.Now().UTC().Add(-15 * time.Minute),
+		Findings: []crewTeamActivityPost{{
+			ID:       "find-1",
+			Kind:     "finding",
+			OwnerID:  "owner",
+			Person:   "owner",
+			AgentID:  "ag-readable",
+			Agent:    "Invoice API",
+			Schedule: "Daily billing audit",
+			Line:     "Keep idempotency keys per invoice run",
+			At:       time.Now().UTC().Add(-15 * time.Minute),
+		}, {
+			ID:       "find-priv",
+			Kind:     "finding",
+			Private:  true,
+			OwnerID:  "owner",
+			Person:   "owner",
+			AgentID:  "ag-private",
+			Agent:    "Private Scratchpad",
+			Schedule: "Private check",
+			Line:     "Private secret finding must never appear",
+			At:       time.Now().UTC().Add(-10 * time.Minute),
 		}},
 	}, 0o600); err != nil {
 		t.Fatal(err)
