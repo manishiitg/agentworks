@@ -876,6 +876,7 @@ type TeamHelpLine struct {
 
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
+	UnifiedShare       bool   `json:"unified_share,omitempty"`
 	SharePlacesEnabled bool   `json:"share_places_enabled,omitempty"`
 	PanelKind          string `json:"panel_kind,omitempty"`
 	// CoOwnerReadIDs lists other active builders (owner/co-owners) whose direct online project chats this builder reads view-only without Pair (#8491), for both team.on true and false.

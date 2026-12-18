@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // The Team tab (owner, 5 Nov, approved mockup "Single Team Tab"): one tab for the owner and every teammate, in the Mac
@@ -30,6 +31,7 @@ type crewTeamTabAgent = apicontract.TeamTabAgent
 type crewTeamTabSync = apicontract.TeamTabSync
 
 type crewTeamTabReply struct {
+	UnifiedShare       bool                 `json:"unified_share,omitempty"`
 	SharePlacesEnabled bool                 `json:"share_places_enabled,omitempty"`
 	PanelKind          string               `json:"panel_kind,omitempty"`
 	CoOwnerReadIDs     []string             `json:"co_owner_read_ids,omitempty"`
@@ -316,6 +318,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	}
 	out.CoOwnerReadIDs = crewCoOwnerReadPeerIDs(t.ProjectID, viewer)
 	out.SharePlacesEnabled = crewSharePlacesEnabled()
+	out.UnifiedShare = featureflags.On("unified_share")
 	if out.CanLeave {
 		out.LeaveConfirm = crewTeamLeaveConfirm(t)
 	}

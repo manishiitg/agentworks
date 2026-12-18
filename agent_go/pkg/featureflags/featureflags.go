@@ -57,6 +57,7 @@ var flags = []Flag{
 	{Name: "claude_ai_link_mirror", Description: "Mirror Bridge: sync a paired AgentWorks chat into a paired teammate's own claude.ai and Claude app while keeping one running agent on the chat owner's Claude account.", Issue: "#8814", Stage: StageTest},
 	{Name: "company_teams", Description: "Company Teams: groups of people made once in Organization › Teams and added whole to online and Mac projects' People; Pair (Only me / Chosen people / Whole Team) and Share (Let the Team ask it) are independent (#8197).", Issue: "#8127", Stage: StageEveryone},
 	{Name: "pair_access", Description: "Set View only or Can type for each person invited to a chat.", Issue: "#8510", Stage: StageEveryone},
+	{Name: "unified_share", Description: "One Share menu with separate controls for asking the agent, reading or replying in its chat, and connected apps.", Issue: "#8903", Stage: StageTest},
 	{Name: "share_places", Description: "Suggest places to use this agent from its Share menu.", Issue: "#8529", Stage: StageEveryone},
 	{Name: "smart_watchers", Description: "Smart Watchers: ongoing Slack watches of online and dev-box agents, shown on their Team card as the public channels they cover.", Issue: "#8433", Stage: StageTest},
 	{Name: "autopilot_linked_asks", Description: "Autopilot tasks follow the ask that hands them out: linked when sent, moved on when the agent says done, marked stuck when it stalls.", Issue: "#8416", Stage: StageEveryone},
