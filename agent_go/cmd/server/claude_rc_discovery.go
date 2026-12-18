@@ -288,7 +288,7 @@ func reconcileRCSessions(account string, sessions []rcSession, candidates []rcCa
 			}
 		}
 		logOnChange("rc_link|"+row.Key, "[CREW_TEAM] event=rc_session_linked session=%s tab=%q matched_by=%s", id, row.Key, row.MatchedBy)
-		logOnChange("rc_status|"+row.Key, "[CREW_TEAM] event=rc_status session=%s state=%s", id, firstNonEmptyTrimmed(string(row.State), "offline"))
+		logOnChangeEvery("rc_status|"+row.Key, logOnChangeSteady, "[CREW_TEAM] event=rc_status session=%s state=%s", id, firstNonEmptyTrimmed(string(row.State), "offline"))
 		rows = append(rows, row)
 	}
 	return rows

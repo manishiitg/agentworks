@@ -233,7 +233,7 @@ func (m *rcDiscoveryManager) markAllOffline() {
 		if entry.state != "" {
 			entry.state = ""
 			changed = true
-			logOnChange("rc_status|"+entry.projectID+"|"+entry.tab, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=offline", entry.projectID, entry.tab, entry.claudeSessionID)
+			logOnChangeEvery("rc_status|"+entry.projectID+"|"+entry.tab, logOnChangeSteady, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=offline", entry.projectID, entry.tab, entry.claudeSessionID)
 		}
 		if entry.browser != nil {
 			browsers = append(browsers, entry.browser)
@@ -360,7 +360,7 @@ func (m *rcDiscoveryManager) reconcileOnce(ctx context.Context) {
 		if entry.state != "" {
 			entry.state = ""
 			anyStateChanged = true
-			logOnChange("rc_status|"+entry.projectID+"|"+entry.tab, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=offline", entry.projectID, entry.tab, entry.claudeSessionID)
+			logOnChangeEvery("rc_status|"+entry.projectID+"|"+entry.tab, logOnChangeSteady, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=offline", entry.projectID, entry.tab, entry.claudeSessionID)
 		}
 		if entry.browser != nil {
 			toClose = append(toClose, entry.browser)
@@ -1146,7 +1146,7 @@ func (m *rcDiscoveryManager) applyMatch(
 	}
 
 	stateLabel := firstNonEmptyTrimmed(string(match.State), "offline")
-	logOnChange("rc_status|"+projectID+"|"+tab, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=%s", projectID, tab, s.ID, stateLabel)
+	logOnChangeEvery("rc_status|"+projectID+"|"+tab, logOnChangeSteady, "[CREW_TEAM] event=rc_status project=%s agent=%s session=%s state=%s", projectID, tab, s.ID, stateLabel)
 
 	if prevState != match.State {
 		stateChanged = true

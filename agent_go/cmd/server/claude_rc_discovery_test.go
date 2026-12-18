@@ -1,9 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
@@ -86,5 +90,39 @@ func TestRCInventoryDecodesEnvironmentKindAndOrigin(t *testing.T) {
 		if got := rcSessionSurface(rows[i]); got != w {
 			t.Fatalf("row[%d] (%s) rcSessionSurface = %q, want %q (env=%q origin=%q)", i, rows[i].ID, got, w, rows[i].EnvironmentKind, rows[i].Config.Origin)
 		}
+	}
+}
+
+// Each Mac re-reads its Claude sessions every few seconds. An unchanged session state was logged again every 10 minutes
+// per agent, which made most forwarded rc_status lines (PLAT-746-2041). It now repeats at most hourly; every real
+// state change is still logged at once.
+func TestRCStatusLogsChangesAndRepeatsSteadyStateHourly(t *testing.T) {
+	const key = "rc_status|steady-row"
+	logOnChangeLast.Delete(key)
+	t.Cleanup(func() { logOnChangeLast.Delete(key) })
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	s := rcSession{ID: "cse_steady", Worker: "idle"}
+	candidate := rcCandidate{Account: "one", Session: s.ID, Key: "steady-row"}
+	lines := func() int { return strings.Count(buf.String(), "event=rc_status session=cse_steady ") }
+
+	reconcileRCSessions("one", []rcSession{s}, []rcCandidate{candidate})
+	reconcileRCSessions("one", []rcSession{s}, []rcCandidate{candidate})
+	last, _ := logOnChangeLast.Load(key)
+	entry := last.(logOnChangeEntry)
+	entry.at = time.Now().Add(-15 * time.Minute)
+	logOnChangeLast.Store(key, entry)
+	reconcileRCSessions("one", []rcSession{s}, []rcCandidate{candidate})
+	if got := lines(); got != 1 {
+		t.Fatalf("an unchanged state within the hour logged again: %d lines\n%s", got, buf.String())
+	}
+	s.Worker = "running"
+	reconcileRCSessions("one", []rcSession{s}, []rcCandidate{candidate})
+	s.Worker = "idle"
+	reconcileRCSessions("one", []rcSession{s}, []rcCandidate{candidate})
+	if got := lines(); got != 3 {
+		t.Fatalf("want a line for each state change, got %d\n%s", got, buf.String())
 	}
 }
