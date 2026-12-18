@@ -184,3 +184,31 @@ func TestTeamOnboardingLogsAccessOnlyOnChange(t *testing.T) {
 		t.Fatal("expected one anonymized log per access transition")
 	}
 }
+
+func TestCrewOwnAgentMatchLogsTransitionsOnly(t *testing.T) {
+	const project = "project-match-test"
+	const person = "member@example.com"
+	for _, id := range []string{"agent-a", "agent-b"} {
+		key := "crew_agent_match|" + project + "|" + person + "|" + id
+		logOnChangeLast.Delete(key)
+		t.Cleanup(func() { logOnChangeLast.Delete(key) })
+	}
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(orig) })
+
+	for _, id := range []string{"agent-a", "agent-b", "agent-a"} {
+		logCrewOwnAgentMatch(project, person, id, "id")
+	}
+	logCrewOwnAgentMatch(project, person, "agent-a", "name")
+	logCrewOwnAgentMatch(project, person, "agent-a", "name")
+	got := buf.String()
+	if strings.Count(got, "event=agent_matched") != 3 || strings.Count(got, "agent=agent-a by=id") != 1 ||
+		!strings.Contains(got, "agent=agent-b by=id") || !strings.Contains(got, "agent=agent-a by=name") {
+		t.Fatalf("expected first match per agent and one change: %s", got)
+	}
+	if strings.Contains(got, person) {
+		t.Fatal("match log contains the account email")
+	}
+}
