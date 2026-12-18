@@ -1515,6 +1515,9 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 	}
 	answer := make(chan continueOnlineReply, 1)
 	turnCtx := context.WithoutCancel(ctx)
+	if in.ChatID != "" {
+		turnCtx = context.WithValue(turnCtx, continuedAnswerKey{}, key)
+	}
 	go func() {
 		reply, err := api.continueOnlineSelectedTurn(turnCtx, claims.UserID, key, in.Message, in.AI)
 		res := continueTurnOutcome(reply, err)
@@ -1606,6 +1609,26 @@ func matchesContinuedModel(req map[string]any, required *destinationModel) bool 
 	model, _ := req["model_id"].(string)
 	return provider != "" && provider == required.Provider && required.Connection != "" &&
 		canonicalProviderConnectionID(provider, connection) == required.Connection && (required.Model == "" || model == required.Model)
+}
+
+// A setup answer is another turn of the same destination chat, not a
+// request to choose a default account again. Scope the marker to that exact chat.
+type continuedAnswerKey struct{}
+
+func continuedAnswerAccount(ctx context.Context, chat ProductConversationRecord) string {
+	key, _ := ctx.Value(continuedAnswerKey{}).(string)
+	if key == "" || key != chat.ConversationKey || chat.Provider == "" {
+		return ""
+	}
+	return canonicalProviderConnectionID(chat.Provider, chat.ConnectionID)
+}
+
+func checkContinuedAnswerAccount(chat ProductConversationRecord, query QueryRequest, account string) error {
+	if account != "" && (chat.Provider != query.Provider || query.ConnectionID != account) {
+		log.Printf("[CONTINUE_ONLINE] event=turn_refused chat=%s reason=answer_account_changed", chat.ConversationKey)
+		return fmt.Errorf("the online account changed; check the model in the online chat before continuing")
+	}
+	return nil
 }
 
 func (api *StreamingAPI) continueOnlineSelectedTurn(ctx context.Context, userID, key, text string, required *destinationModel) (string, error) {

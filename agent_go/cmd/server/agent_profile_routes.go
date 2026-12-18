@@ -1212,6 +1212,7 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 			input.Engine, input.ModelID, input.ReasoningEffort = own.Engine, own.ModelID, own.ReasoningEffort
 		}
 	}
+	answerAccount := continuedAnswerAccount(ctx, conversation)
 	projectOwned := projectAgentSession(conversation.ConversationKey, conversation.SessionID)
 	if projectOwned || crewSetupLocked(conversation.WorkspacePath, userID) {
 		// A project User (crew_setup_lock.go) always runs on the project's default model, whatever the
@@ -1220,6 +1221,8 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 		input.Engine, input.ModelID, input.ReasoningEffort, input.ConnectionID = "", "", "", ""
 		useProjectChatDefault(&input, &modelConversation, profile)
 		input.ConnectionID, modelConversation.ConnectionID = "", ""
+	} else if answerAccount != "" && input.ConnectionID == "" {
+		input.ConnectionID = answerAccount
 	}
 	query, err := queryRequestForAgentProfileChat(profile, input, modelConversation)
 	if err != nil {
@@ -1271,6 +1274,9 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 	if strings.TrimSpace(query.ConnectionID) == "" && strings.TrimSpace(query.Provider) != "" {
 		query.ConnectionID = productChatDefaultAccount(ctx, userID, profile, query.Provider)
 		filledAccount = true
+	}
+	if err := checkContinuedAnswerAccount(conversation, query, answerAccount); err != nil {
+		return QueryRequest{}, err
 	}
 	// Filling in the account a chat with none recorded already ran on is not a change.
 	fillsUnrecorded := filledAccount && strings.TrimSpace(conversation.ConnectionID) == ""
