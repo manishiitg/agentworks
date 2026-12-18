@@ -86,7 +86,11 @@ func teamBrainGuide(teamRepo string, orgRepos []orgBrainRepo) string {
 var teamBrainCacheMu sync.Mutex
 
 func teamBrainCachePath() string {
-	return filepath.Join(workspaceStateRoot(), "team-brain-cache.json")
+	state, err := workflowCLIStateRoot()
+	if err != nil || strings.TrimSpace(state) == "" {
+		return ""
+	}
+	return filepath.Join(state, "team-brain-cache.json")
 }
 
 // cacheRemoteTeamBrainRepo persists a remote Team's team_brain_repo locally on Mac
@@ -105,6 +109,9 @@ func cacheRemoteTeamBrainRepo(projectID, repo string) {
 	teamBrainCacheMu.Lock()
 	defer teamBrainCacheMu.Unlock()
 	path := teamBrainCachePath()
+	if path == "" {
+		return
+	}
 	entries := map[string]string{}
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &entries)
@@ -144,7 +151,11 @@ func cachedRemoteTeamBrainRepo(projectID string) string {
 	}
 	teamBrainCacheMu.Lock()
 	defer teamBrainCacheMu.Unlock()
-	data, err := os.ReadFile(teamBrainCachePath())
+	path := teamBrainCachePath()
+	if path == "" {
+		return ""
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}

@@ -282,7 +282,7 @@ func enrichRemoteTeamContextBrainForMac(ctx context.Context, person, localProjec
 				tok, acc := resolveBrainRepoAuth(ctx, person, "", teamRepo)
 				if acc.Pull || tok != "" {
 					syncCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-					_, _ = mgr.SyncRepo(syncCtx, teamRepo, tok)
+					_, _ = mgr.Sync(syncCtx, teamRepo, tok, true)
 					cancel()
 				}
 			} else if st, err := mgr.Status(teamRepo); err == nil && !st.Synced {
@@ -291,7 +291,7 @@ func enrichRemoteTeamContextBrainForMac(ctx context.Context, person, localProjec
 					defer cancel()
 					tok, acc := resolveBrainRepoAuth(bgCtx, p, "", r)
 					if acc.Pull || tok != "" {
-						_, _ = mgr.SyncRepo(bgCtx, r, tok)
+						_, _ = mgr.Sync(bgCtx, r, tok, false)
 					}
 				}(person, teamRepo)
 			}
