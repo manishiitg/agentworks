@@ -49,6 +49,22 @@ func appMoveQuestion(question string) bool {
 	return strings.Contains(q, "plan card") && strings.Contains(q, "click") && (strings.Contains(q, "move online") || strings.Contains(q, "move to cloud"))
 }
 
+func rememberForwardedCard(session string, card *workerNextCard) bool {
+	out := workerForwardOut{PromptID: workerNextCardPromptID, Parent: card.Parent, ParentKey: card.ParentKey, Owner: card.Owner}
+	if appMoveQuestion(card.Question) {
+		continueOnlineCards.Lock()
+		defer continueOnlineCards.Unlock()
+		if p := continueOnlineCards.plans[continueOnlineCardKey(card.Owner, session)]; p != nil && p.App != "" {
+			if p.Status != "proposed" && p.Status != "failed" {
+				return false
+			}
+			out.AppPlanID = p.ID
+		}
+	}
+	storeWorkerForward(session, out)
+	return true
+}
+
 func (api *StreamingAPI) settleAppChoice(session string, plan *continueOnlinePlan) {
 	if plan.App == "" {
 		return
@@ -58,11 +74,24 @@ func (api *StreamingAPI) settleAppChoice(session string, plan *continueOnlinePla
 	}
 	// Forwarded cards are already dismissed locally. Drop only this plan's
 	// forwarded request; an unrelated pending question must remain answerable.
+	if clearAppForward(session, plan.ID) {
+		api.observeRuntimeSnapshot(session)
+		api.publishSessionChanged(session)
+	}
+}
+
+func clearAppForward(session, id string) bool {
+	workerForwardWrite.Lock()
+	defer workerForwardWrite.Unlock()
 	if value, ok := workerForwardsOut.Load(session); ok {
 		out := value.(workerForwardOut)
-		if out.AppPlanID != "" && out.AppPlanID == plan.ID {
-			workerForwardsOut.Delete(session)
+		if out.AppPlanID != "" && out.AppPlanID == id {
+			if _, taken := workerForwardsOut.LoadAndDelete(session); !taken {
+				return false
+			}
 			log.Printf("[CONTINUE_ONLINE] event=forward_resolved session=%s reason=app_move_decided", session)
+			return true
 		}
 	}
+	return false
 }
