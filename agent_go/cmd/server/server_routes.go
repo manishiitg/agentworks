@@ -310,6 +310,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/company-skills/{slug}", api.handleDeleteCompanySkill).Methods("DELETE", "OPTIONS")
 	// Organization › Agents (#8828, #8903): verified online agents open for organization Ask audiences.
 	apiRouter.HandleFunc("/org-agents", api.handleListOrgAgents).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/agent-pins", api.handleAgentPins).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/org-agents/targets", api.handleOrgAgentTargets).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/org-agents/{project}/{agent}/call", api.handleCallOrgAgentFunction).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/org-agents/{project}/{agent}/turn-off", api.handleTurnOffOrgAgent).Methods("POST", "OPTIONS")

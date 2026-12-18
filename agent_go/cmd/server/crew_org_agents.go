@@ -65,6 +65,9 @@ type orgSharedBotRow struct {
 	Functions     []orgBotFunctionSummary           `json:"functions"`
 	ConnectionID  string                            `json:"connection_id,omitempty"`
 	ServerName    string                            `json:"server_name,omitempty"`
+	// Online Agents v1 (#9057): the viewer maintains it (builds its project), and has pinned it.
+	CanMaintain bool `json:"can_maintain,omitempty"`
+	Pinned      bool `json:"pinned,omitempty"`
 }
 
 type orgSharedBotsResponse struct {
@@ -509,6 +512,13 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 	}
 	out := []orgSharedBotRow{}
 	seen := map[string]bool{}
+	v1 := featureflags.On("online_agents_v1")
+	pinned := map[agentPin]bool{}
+	if v1 {
+		for _, p := range readAgentPins(viewer) {
+			pinned[p] = true
+		}
+	}
 	for _, rec := range records {
 		if rec.Product != crewProfileID || rec.ProjectID == "" || !crewRecordLivesOnServer(rec) {
 			continue
@@ -523,8 +533,9 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 		root := crewRecordRoot(rec)
 		projectName := firstNonEmptyTrimmed(strings.TrimSpace(t.Name), rec.Folder, rec.ProjectID)
 		defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, rec.ProjectID)
+		maintains := v1 && crewServerProjectBuilder(rec.ProjectID, viewer)
 		for _, a := range t.Agents {
-			if a.ID == "" || !a.hasOrgAsk() || a.ChatKey == "" || a.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(a.Place), "mac") || hiddenFromTabStrip(a.ChatKey) || crewFunctionTabKey(a.ChatKey) {
+			if a.ID == "" || (!a.hasOrgAsk() && !maintains) || a.ChatKey == "" || a.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(a.Place), "mac") || hiddenFromTabStrip(a.ChatKey) || crewFunctionTabKey(a.ChatKey) {
 				continue
 			}
 			maker := strings.TrimSpace(a.OwnerID)
@@ -533,7 +544,7 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 			}
 			mine := sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker)
 			canManage := mine || sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(rec.OwnerID)
-			if !canManage && !a.canBeAskedByOrgWithTeams(viewer, viewerTeams) {
+			if !canManage && !maintains && !a.canBeAskedByOrgWithTeams(viewer, viewerTeams) {
 				continue
 			}
 			conv, found, err := defaultProductConversationRegistryStore().lookupEntry(ctx, maker, crewProfileID, a.ChatKey)
@@ -575,6 +586,8 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				QuestionsOnly: a.Rule.QuestionsOnly,
 				WhenOthersAsk: strings.TrimSpace(a.Rule.WhenOthersAsk),
 				Functions:     orgBotFunctionsForAgent(ctx, rec.ProjectID, rec.OwnerID, root, a, isDefault),
+				CanMaintain:   canManage || maintains,
+				Pinned:        pinned[agentPin{ProjectID: rec.ProjectID, ChatKey: a.ChatKey}],
 			}
 			// Never leak scoped org allowlists to non-managers (#8903).
 			if canManage {
