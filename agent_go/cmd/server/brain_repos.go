@@ -161,6 +161,115 @@ func effectiveBrainRepoSlugs(items []effectiveBrainRepo) []string {
 	return out
 }
 
+// teamBrainUIItems returns the effective Knowledge Base repositories for the Team panel
+// ("Team Brain"): the Team's own repo (if set, primary source "team") plus inherited
+// Organization repos for this person (primary source "organization"), hydrated with local
+// mirror status and per-user GitHub access.
+func teamBrainUIItems(ctx context.Context, person, teamBrainRepo string) []brainRepoUIItem {
+	byKey := map[string]*effectiveBrainRepo{}
+	order := []string{}
+	add := func(rawRepo, source, description, audience string, allowedTeams, allowedTeamNames []string) {
+		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+		if err != nil {
+			return
+		}
+		key := strings.ToLower(slug)
+		if existing, ok := byKey[key]; ok {
+			found := false
+			for _, s := range existing.Sources {
+				if s == source {
+					found = true
+					break
+				}
+			}
+			if !found {
+				existing.Sources = append(existing.Sources, source)
+			}
+			if existing.Description == "" && description != "" {
+				existing.Description = description
+			}
+			if existing.Audience == "" && audience != "" {
+				existing.Audience = audience
+				existing.AllowedTeams = append([]string(nil), allowedTeams...)
+				existing.AllowedTeamNames = append([]string(nil), allowedTeamNames...)
+			}
+			return
+		}
+		byKey[key] = &effectiveBrainRepo{
+			Repo:             slug,
+			Description:      strings.TrimSpace(description),
+			Source:           source,
+			Sources:          []string{source},
+			Audience:         audience,
+			AllowedTeams:     append([]string(nil), allowedTeams...),
+			AllowedTeamNames: append([]string(nil), allowedTeamNames...),
+		}
+		order = append(order, key)
+	}
+
+	// Team view prioritizes the Team's own repo first, then inherited Organization repos.
+	if strings.TrimSpace(teamBrainRepo) != "" {
+		add(teamBrainRepo, brainSourceTeam, "", "", nil, nil)
+	}
+	orgRepos := companyBrainReposForPerson(person, nil)
+	var teamNames map[string]string
+	if len(orgRepos) > 0 {
+		teamNames = companyTeamNameMap()
+	}
+	for _, r := range orgRepos {
+		var names []string
+		for _, tid := range r.AllowedTeams {
+			if n := strings.TrimSpace(teamNames[tid]); n != "" {
+				names = append(names, n)
+			} else if strings.TrimSpace(tid) != "" {
+				names = append(names, tid)
+			}
+		}
+		add(r.Repo, brainSourceOrganization, r.Description, r.Access, r.AllowedTeams, names)
+	}
+	if len(order) == 0 {
+		return nil
+	}
+
+	mgr, err := brainRepoManager()
+	if err != nil {
+		return nil
+	}
+	tok, localBypass := callerGitHubTokenForBrain(ctx, person, "")
+	checker := brainRepoAccessChecker()
+	items := make([]brainRepoUIItem, 0, len(order))
+	for _, key := range order {
+		eff := byKey[key]
+		st, err := mgr.Status(eff.Repo)
+		if err != nil {
+			continue
+		}
+		var acc brainrepo.AccessResult
+		if localBypass {
+			acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
+		} else {
+			acc = checker.Check(ctx, person, tok, eff.Repo)
+		}
+		items = append(items, brainRepoUIItem{
+			Repo:             st.Repo,
+			Description:      eff.Description,
+			LocalPath:        st.LocalPath,
+			ReadmeSummary:    st.ReadmeSummary,
+			HeadSHA:          st.HeadSHA,
+			LastSyncedAt:     st.LastSyncedAt,
+			Synced:           st.Synced,
+			GitHubURL:        "https://github.com/" + st.Repo,
+			Source:           eff.Source,
+			Sources:          eff.Sources,
+			Audience:         eff.Audience,
+			AllowedTeams:     eff.AllowedTeams,
+			AllowedTeamNames: eff.AllowedTeamNames,
+			Access:           acc,
+		})
+	}
+	return items
+}
+
 func enrichBrainSearchHits(hits []brainrepo.SearchHit, effective []effectiveBrainRepo) []brainSearchHitWithSource {
 	byKey := make(map[string]effectiveBrainRepo, len(effective))
 	for _, item := range effective {

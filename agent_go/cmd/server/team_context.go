@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -33,77 +33,84 @@ type teamSource struct {
 	Version uint64 `json:"version,omitempty"`
 }
 
-// The Team brain is the Team's own folder in the company Brain (#7831): one per Team, first in Context. Company pages
-// are Brain pages the Team relies on. Both are references only; reading and writing them uses the person's own Brain
-// access, and every person on the server can already edit Shared/ (one company per server), so nothing grants access.
+// Legacy Brain source kinds kept only to filter out retired entries from older team-context.json files.
 const (
 	teamBrainKind = "Team brain"
 	brainPageKind = "Brain page"
 )
 
-func teamBrainPath(raw string) (string, error) {
-	p := strings.Trim(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")), "/")
-	if p == "" || len(p) > 500 || strings.Contains(p, "..") || strings.ContainsAny(p, "\r\n\t") {
-		return "", fmt.Errorf("Choose a Brain folder or page by its path, for example Shared/Company/pricing.md")
-	}
-	return p, nil
-}
-
 type teamSourceBook struct {
-	Version uint64            `json:"version"`
-	Sources []teamSource      `json:"sources"`
-	Removed map[string]uint64 `json:"removed,omitempty"`
-	Floor   uint64            `json:"floor,omitempty"`
+	Version       uint64            `json:"version"`
+	TeamBrainRepo string            `json:"team_brain_repo,omitempty"`
+	Sources       []teamSource      `json:"sources"`
+	Removed       map[string]uint64 `json:"removed,omitempty"`
+	Floor         uint64            `json:"floor,omitempty"`
 }
 type teamSourceView struct {
-	Version     uint64       `json:"version"`
-	Sources     []teamSource `json:"sources"`
-	Removed     []string     `json:"removed,omitempty"`
-	Full        bool         `json:"full"`
-	Available   []teamSource `json:"available,omitempty"`
-	Unavailable []string     `json:"unavailable,omitempty"`
-	// Guide tells agents how to use the Team brain. It rides on the context result, never on every turn's prompt.
+	Version       uint64            `json:"version"`
+	TeamBrainRepo string            `json:"team_brain_repo,omitempty"`
+	BrainRepos    []brainRepoUIItem `json:"brain_repos,omitempty"`
+	CanEdit       bool              `json:"can_edit,omitempty"`
+	Sources       []teamSource      `json:"sources"`
+	Removed       []string          `json:"removed,omitempty"`
+	Full          bool              `json:"full"`
+	Available     []teamSource      `json:"available,omitempty"`
+	Unavailable   []string          `json:"unavailable,omitempty"`
+	// Guide tells agents how to use the Team's GitHub-backed Knowledge Bases. It rides on the context result, never on every turn's prompt.
 	Guide string `json:"team_brain_guide,omitempty"`
-	// BrainOn: the team_brain feature flag is on here (#8043), so the panel offers the Team brain and company pages.
-	BrainOn bool `json:"team_brain_on,omitempty"`
 	// Added and Skipped answer an agent's batch save (sources=[…]): what it added, and why the rest were left out.
 	Added   int      `json:"added,omitempty"`
 	Skipped []string `json:"skipped,omitempty"`
 }
 
-// teamBrainOn is the team_brain feature flag (#8043): test installations first.
-func teamBrainOn() bool { return featureflags.On("team_brain") }
-
-func teamBrainGuide(sources []teamSource) string {
-	for _, s := range sources {
-		if s.Kind == teamBrainKind {
-			return "Team brain: the Brain folder " + s.Path + " holds what this Team knows. For Team questions, search it first (brain_read action=search folder_path=" + s.Path + "), then the whole Brain without folder_path; dedupe by entry, and say which pages came from the Team brain and which from the company Brain. Read its README.md for the Team's filing rules before saving. When an important decision is made, proactively offer to save a short, non-private draft. Show the exact draft and destination in chat with Save / Skip. Never write without explicit approval. Save only to this Team unless another is named. Keep replaced pages; mark them status: replaced and link the new page with replaces: \"[[path]]\". If a request goes against an active decision page, say so once with its link, then do what was asked. For what changed, use brain_browse action=changes folder_path=" + s.Path + ". To share a Team page with the company when asked, move it (brain_update action=move, which keeps its history) to a folder under Shared/ they choose (default Shared/Company/), then save a one-line page at the old path linking to the new one. Kind \"Brain page\" sources are company pages this Team relies on; check them too."
-		}
+func teamBrainGuide(teamRepo string, orgRepos []orgBrainRepo) string {
+	teamRepo = strings.TrimSpace(teamRepo)
+	if teamRepo == "" && len(orgRepos) == 0 {
+		return ""
 	}
-	return ""
-}
-
-// teamBrainStarter is the README a new Team brain starts with. The Team edits it; agents follow it when saving.
-func teamBrainStarter(team string) string {
-	return "# " + team + " Team brain\n\nWhat this Team knows, kept by the Team. Change these rules any time; agents read them before saving.\n\n" +
-		"- `decisions/` one page per decision: what, why, who decided, and what it replaces. Keep replaced pages and mark them `status: replaced`.\n" +
-		"- `how-we-work/` how we release, review and hand over.\n" +
-		"- `projects/` one page per piece of work: status, owner, links.\n" +
-		"- `people/` who decides and who knows what.\n\n" +
-		"A decision page can start like this:\n\n```\n---\ntype: decision\nstatus: active\nreplaces: \"[[decisions/older-page]]\"\n---\n```\n"
-}
-
-// prepareTeamBrain checks a Brain reference as the person, with their own Brain access, before it is saved: a Team
-// brain folder must open (or is created under Shared/Teams/<team-id> with a starter README), a company page must
-// read. It returns the path to save.
-func prepareTeamBrain(_ context.Context, c *UserClaims, t crewTeam, brain bool, _ string) (string, error) {
-	log.Printf("[TEAM_CONTEXT] event=team_brain_refused project=%s person=%s brain=%t reason=legacy_brain_retired", t.ProjectID, c.UserID, brain)
-	return "", fmt.Errorf("Legacy Team Brain has been replaced by GitHub-backed Knowledge Bases; attach a GitHub repository in project Knowledge Bases instead")
+	var parts []string
+	if teamRepo != "" {
+		parts = append(parts, "Team Brain: the GitHub repository "+teamRepo+" holds what this Team knows.")
+	} else {
+		parts = append(parts, "Team Brain: this Team inherits Organization Knowledge Base repositories.")
+	}
+	parts = append(parts, "For Team or company questions, call brain_search first (it searches the Team repo, inherited Organization repos, and Project repos using your GitHub access) and cite repo, source (organization/team/project), and path.")
+	if teamRepo != "" {
+		parts = append(parts, "When an important reusable decision is made, proactively offer a short, non-private markdown draft (for example under decisions/). Show the exact draft and target repository ("+teamRepo+") in chat with Save / Skip. Never write without explicit approval. On Save, default to opening a GitHub pull request against "+teamRepo+" using the person's existing GitHub access. Never silently write to an inherited Organization repository.")
+	} else {
+		parts = append(parts, "When an important reusable decision is made, proactively offer a short, non-private markdown draft with Save / Skip. No Team repository is configured yet; never silently write to an inherited Organization repository — ask which repository to target or set team_brain_repo via team_sync action=context_save first.")
+	}
+	return strings.Join(parts, " ")
 }
 
 // teamBrainRepoForProject returns the optional GitHub Knowledge Base repository attached
-// to a project's Team (#8859). Wired by Team Module Manager in PR 3.
-func teamBrainRepoForProject(_ string) string {
+// to a project's Team (#8859). Pure local read so prompt/session assembly never blocks on HTTP.
+func teamBrainRepoForProject(projectID string) string {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return ""
+	}
+	readRepo := func(id string) string {
+		dir, err := crewTeamDir(id)
+		if err != nil {
+			return ""
+		}
+		b, err := readTeamSources(dir)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(b.TeamBrainRepo)
+	}
+	if repo := readRepo(projectID); repo != "" {
+		return repo
+	}
+	if IsLocalMode() {
+		if syncBinding, err := crewroot.ReadSync(projectID); err == nil && syncBinding != nil && syncBinding.PeerProjectID != "" {
+			if repo := readRepo(syncBinding.PeerProjectID); repo != "" {
+				return repo
+			}
+		}
+	}
 	return ""
 }
 
@@ -164,36 +171,36 @@ func (b *teamSourceBook) change(action string, args map[string]any) error {
 		}
 		b.Removed[id] = next
 	} else {
-		title, why := strings.TrimSpace(externalArg(args, "source_title")), strings.TrimSpace(externalArg(args, "source_purpose"))
-		var kind, link, path string
-		if brain, _ := args["team_brain"].(bool); brain || externalArg(args, "source_path") != "" {
-			p, err := teamBrainPath(externalArg(args, "source_path"))
-			if err != nil {
-				return err
-			}
-			path, kind = p, brainPageKind
-			if brain {
-				kind = teamBrainKind
-				for i, s := range b.Sources {
-					if s.Kind == teamBrainKind && idx < 0 {
-						idx, id = i, s.ID
-					}
+		if _, hasRepo := args["team_brain_repo"]; hasRepo && externalArg(args, "source_url") == "" && id == "" {
+			rawRepo := strings.TrimSpace(externalArg(args, "team_brain_repo"))
+			slug := ""
+			if rawRepo != "" {
+				var err error
+				slug, err = brainrepo.NormalizeRepoSlug(rawRepo)
+				if err != nil {
+					return err
 				}
-				title, why = firstNonEmptyTrimmed(title, "Team brain"), firstNonEmptyTrimmed(why, "The Team's own pages: decisions, how we work, projects and people. Search it first.")
-			} else {
-				title, why = firstNonEmptyTrimmed(title, strings.TrimSuffix(filepath.Base(p), ".md")), firstNonEmptyTrimmed(why, "A company page this Team relies on")
 			}
-		} else {
-			var err error
-			if kind, link, err = teamSourceLink(externalArg(args, "source_url")); err != nil {
-				return err
+			if b.TeamBrainRepo == slug {
+				return nil
 			}
+			b.TeamBrainRepo = slug
+			b.Version = next
+			return nil
+		}
+		if brain, _ := args["team_brain"].(bool); brain || externalArg(args, "source_path") != "" {
+			return fmt.Errorf("Legacy Team Brain has been replaced by GitHub-backed Knowledge Bases; set team_brain_repo (owner/repo) via context_save instead")
+		}
+		title, why := strings.TrimSpace(externalArg(args, "source_title")), strings.TrimSpace(externalArg(args, "source_purpose"))
+		kind, link, err := teamSourceLink(externalArg(args, "source_url"))
+		if err != nil {
+			return err
 		}
 		if title == "" || why == "" || len([]rune(title)) > 90 || len([]rune(why)) > 200 {
 			return fmt.Errorf("Give a short name and say when to use this source")
 		}
 		for i, s := range b.Sources {
-			if i != idx && (link != "" && s.URL == link || path != "" && s.Path == path) {
+			if i != idx && link != "" && s.URL == link {
 				return fmt.Errorf("This source is already in Team context")
 			}
 		}
@@ -205,22 +212,26 @@ func (b *teamSourceBook) change(action string, args map[string]any) error {
 			idx = len(b.Sources)
 			b.Sources = append(b.Sources, teamSource{})
 		}
-		s := teamSource{ID: id, Kind: kind, Title: title, Purpose: why, URL: link, Path: path, Version: next}
-		if prior := b.Sources[idx]; prior.Kind == kind && prior.URL == s.URL && prior.Path == path && prior.Title == title && prior.Purpose == why {
+		s := teamSource{ID: id, Kind: kind, Title: title, Purpose: why, URL: link, Version: next}
+		if prior := b.Sources[idx]; prior.Kind == kind && prior.URL == s.URL && prior.Title == title && prior.Purpose == why {
 			return nil
 		}
 		b.Sources[idx] = s
-		if kind == teamBrainKind && idx > 0 {
-			// The Team brain is always the first source.
-			b.Sources = append([]teamSource{s}, append(b.Sources[:idx], b.Sources[idx+1:]...)...)
-		}
 	}
 	b.Version = next
 	return nil
 }
 func (b teamSourceBook) view(since uint64, full bool) teamSourceView {
-	v := teamSourceView{Version: b.Version, Full: full || since > b.Version || since < b.Floor, Sources: []teamSource{}}
+	v := teamSourceView{
+		Version:       b.Version,
+		TeamBrainRepo: strings.TrimSpace(b.TeamBrainRepo),
+		Full:          full || since > b.Version || since < b.Floor,
+		Sources:       []teamSource{},
+	}
 	for _, s := range b.Sources {
+		if s.Kind == teamBrainKind || s.Kind == brainPageKind {
+			continue
+		}
 		if v.Full || s.Version > since {
 			v.Sources = append(v.Sources, s)
 		}
@@ -266,23 +277,7 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			return nil, err
 		}
 		before := b.Version
-		brain, _ := args["team_brain"].(bool)
-		if action == "context_save" && (brain || externalArg(args, "source_path") != "") {
-			if !teamBrainOn() {
-				featureFlagRefused("team_brain", "context_save")
-				return nil, fmt.Errorf("The Team brain isn't available on this server yet. Add a link as a source instead")
-			}
-			path, err := prepareTeamBrain(ctx, c, t, brain, externalArg(args, "source_path"))
-			if err != nil {
-				return nil, err
-			}
-			copied := map[string]any{}
-			for k, v := range args {
-				copied[k] = v
-			}
-			copied["source_path"] = path
-			args = copied
-		}
+		beforeRepo := b.TeamBrainRepo
 		var added int
 		var skipped, kinds []string
 		if list, ok := args["sources"].([]any); ok && action == "context_save" {
@@ -315,30 +310,37 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 			if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team-context.json"), b, 0600); err != nil {
 				return nil, err
 			}
-			log.Printf("[TEAM_CONTEXT] event=%s project=%s person=%s version=%d count=%d team_brain=%t path=%q", action, t.ProjectID, c.UserID, b.Version, len(b.Sources), brain, externalArg(args, "source_path"))
+			if b.TeamBrainRepo != beforeRepo {
+				log.Printf("[TEAM_CONTEXT] event=team_brain_repo_updated project=%s person=%s repo=%q version=%d", t.ProjectID, c.UserID, b.TeamBrainRepo, b.Version)
+			} else {
+				log.Printf("[TEAM_CONTEXT] event=%s project=%s person=%s version=%d count=%d", action, t.ProjectID, c.UserID, b.Version, len(b.Sources))
+			}
 		}
 		v := b.view(0, true)
 		v.Added, v.Skipped = added, skipped
-		if v.BrainOn = teamBrainOn(); v.BrainOn {
-			v.Guide = teamBrainGuide(b.Sources)
-		}
+		v.CanEdit = true
+		v.BrainRepos = teamBrainUIItems(ctx, c.UserID, b.TeamBrainRepo)
+		v.Guide = teamBrainGuide(b.TeamBrainRepo, companyBrainReposForPerson(c.UserID, nil))
 		return v, nil
 	}
 	b, err := readTeamSources(dir)
 	if err != nil {
 		return nil, err
 	}
+	orgRepos := companyBrainReposForPerson(c.UserID, nil)
 	if action == "context_version" {
-		return map[string]any{"version": b.Version, "has_knowledge": teamBrainOn() && knowledgeFolder(b.Sources) != ""}, nil
+		return map[string]any{"version": b.Version, "has_knowledge": strings.TrimSpace(b.TeamBrainRepo) != "" || len(orgRepos) > 0}, nil
 	}
 	v := b.view(since, args["context_since"] == nil)
+	if _, editErr := crewChecklistTeam(c, t.ProjectID, true); editErr == nil {
+		v.CanEdit = true
+	}
 	if v.Full {
 		api.discoverTeamSources(ctx, c, t, &v)
+		v.BrainRepos = teamBrainUIItems(ctx, c.UserID, b.TeamBrainRepo)
 	}
-	if v.BrainOn = teamBrainOn(); v.BrainOn {
-		v.Guide = teamBrainGuide(b.Sources)
-	}
-	logOnChange("context|"+t.ProjectID+"|"+c.UserID, "[TEAM_CONTEXT] event=resolved project=%s person=%s version=%d full=%t sources=%d available=%d gaps=%d", t.ProjectID, c.UserID, b.Version, v.Full, len(v.Sources), len(v.Available), len(v.Unavailable))
+	v.Guide = teamBrainGuide(b.TeamBrainRepo, orgRepos)
+	logOnChange("context|"+t.ProjectID+"|"+c.UserID, "[TEAM_CONTEXT] event=resolved project=%s person=%s version=%d full=%t sources=%d brain_repos=%d available=%d gaps=%d", t.ProjectID, c.UserID, b.Version, v.Full, len(v.Sources), len(v.BrainRepos), len(v.Available), len(v.Unavailable))
 	return v, nil
 }
 
@@ -470,9 +472,6 @@ func (api *StreamingAPI) appendSourceNotice(ctx context.Context, req *QueryReque
 		return
 	}
 	val, ok := sourceSessions.Load(key)
-	if !ok && !teamBrainOn() {
-		return
-	}
 	prior := sourceCursor{Team: key.Project}
 	if ok {
 		prior = val.(sourceCursor)
@@ -516,7 +515,7 @@ func (api *StreamingAPI) appendSourceNotice(ctx context.Context, req *QueryReque
 			return
 		}
 		version = b.Version
-		hasKnowledge = teamBrainOn() && knowledgeFolder(b.Sources) != ""
+		hasKnowledge = strings.TrimSpace(b.TeamBrainRepo) != "" || len(companyBrainReposForPerson(c.UserID, nil)) > 0
 	}
 	if !ok {
 		// A metadata check is not a source read. Do not advance the read cursor.

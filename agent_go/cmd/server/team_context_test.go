@@ -102,8 +102,9 @@ func TestTeamContextGitHubSkipsLocalAndForeignOrigins(t *testing.T) {
 	}
 }
 
-// #7831: a Team has one Team brain, always listed first; saving another replaces it, and a Brain page is kept once.
-func TestTeamContextOneTeamBrainFirst(t *testing.T) {
+// #8859: a Team can attach one optional GitHub Knowledge Base repo (team_brain_repo),
+// clear it with "", and rejects legacy team_brain/source_path writes.
+func TestTeamContextGitHubBrainRepoAndGuide(t *testing.T) {
 	var b teamSourceBook
 	save := func(args map[string]any) error {
 		args["context_version"] = float64(b.Version)
@@ -112,30 +113,34 @@ func TestTeamContextOneTeamBrainFirst(t *testing.T) {
 	if err := save(map[string]any{"source_title": "Decisions", "source_url": "https://docs.google.com/document/d/example/edit", "source_purpose": "Launch"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"Shared/Teams/team", "/Shared/Teams/other/"} {
-		if err := save(map[string]any{"team_brain": true, "source_path": path}); err != nil {
-			t.Fatal(err)
-		}
+	if err := save(map[string]any{"team_brain_repo": "https://github.com/acme/team-docs"}); err != nil {
+		t.Fatalf("save team_brain_repo: %v", err)
 	}
-	if err := save(map[string]any{"source_path": "Shared/Company/pricing.md"}); err != nil {
-		t.Fatal(err)
+	if b.TeamBrainRepo != "acme/team-docs" {
+		t.Fatalf("expected normalized team_brain_repo acme/team-docs, got %q", b.TeamBrainRepo)
 	}
-	if err := save(map[string]any{"source_path": "Shared/Company/pricing.md"}); err == nil {
-		t.Fatal("the same Brain page was added twice")
+	if err := save(map[string]any{"team_brain_repo": "not a valid repo"}); err == nil {
+		t.Fatal("expected invalid repo slug to be rejected")
 	}
-	if err := save(map[string]any{"source_path": "Shared/../secret.md"}); err == nil {
-		t.Fatal("a path leaving the folder was accepted")
+	if err := save(map[string]any{"team_brain": true, "source_path": "Shared/Teams/other"}); err == nil {
+		t.Fatal("expected legacy team_brain save to be rejected")
 	}
-	brains := 0
-	for _, s := range b.Sources {
-		if s.Kind == teamBrainKind {
-			brains++
-		}
+	guide := teamBrainGuide(b.TeamBrainRepo, nil)
+	if !strings.Contains(guide, "acme/team-docs") || !strings.Contains(guide, "brain_search") || !strings.Contains(guide, "GitHub pull request") {
+		t.Fatalf("unexpected teamBrainGuide: %q", guide)
 	}
-	if len(b.Sources) != 3 || brains != 1 || b.Sources[0].Kind != teamBrainKind || b.Sources[0].Path != "Shared/Teams/other" || b.Sources[2].Title != "pricing" {
-		t.Fatalf("bad sources: %+v", b.Sources)
+	// Clearing team_brain_repo with "" removes it cleanly.
+	if err := save(map[string]any{"team_brain_repo": ""}); err != nil {
+		t.Fatalf("clear team_brain_repo: %v", err)
 	}
-	if !strings.Contains(teamBrainGuide(b.Sources), "folder_path=Shared/Teams/other") {
-		t.Fatal("guide does not point at the Team brain")
+	if b.TeamBrainRepo != "" {
+		t.Fatalf("expected cleared team_brain_repo, got %q", b.TeamBrainRepo)
+	}
+	if teamBrainGuide("", nil) != "" {
+		t.Fatal("expected empty guide when neither team repo nor org repos exist")
+	}
+	orgOnlyGuide := teamBrainGuide("", []orgBrainRepo{{Repo: "acme/handbook", Access: orgBrainAccessEveryone}})
+	if !strings.Contains(orgOnlyGuide, "brain_search") || !strings.Contains(orgOnlyGuide, "never silently write") {
+		t.Fatalf("unexpected org-only guide: %q", orgOnlyGuide)
 	}
 }
