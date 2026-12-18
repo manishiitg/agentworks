@@ -855,13 +855,16 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			continue
 		}
 		rel := filepath.Base(path)
-		if rel == "AGENTS.md" {
+		if rel == "AGENTS.md" && !githubOnly {
 			rel = "AGENTS.mac.md" // an AGENTS.md is an instruction file the server keeps private; this copy is for reading
 		}
 		if strings.HasSuffix(path, "SKILL.md") {
 			rel = "skills/" + filepath.Base(filepath.Dir(path)) + "/SKILL.md"
 		}
 		to := "from-mac/setup/" + rel
+		if githubOnly {
+			to = rel // v1 §8: installed at its real path in the space (installSetupInSpace)
+		}
 		if used[to] || total+info.Size() > continueOnlineTotalLimit || len(plan.Files)+len(plan.Setup) >= continueOnlineMaxFiles {
 			continue
 		}

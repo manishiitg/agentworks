@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -833,7 +834,12 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	copied, problems := []string{}, []string{}
 	files := []continueOnlineFile{}
-	for _, f := range append(append([]continueOnlineFile{}, plan.Files...), plan.Setup...) {
+	installSetup := featureflags.On("online_agents_v1") && !plan.Machine // v1 §8: installed, not copied
+	setup := plan.Setup
+	if installSetup {
+		setup = nil
+	}
+	for _, f := range append(append([]continueOnlineFile{}, plan.Files...), setup...) {
 		if !f.Dropped {
 			files = append(files, f)
 		}
@@ -863,6 +869,26 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			text += "; " + continueOnlineCount(len(problems), "file") + " could not be copied (the online agent is told)"
 		}
 		finish(n, text)
+	}
+	if brains := projectBrainRepos(ctx, plan.macRoot); installSetup && (len(plan.Setup) > 0 || len(brains) > 0) {
+		if stopped() {
+			return
+		}
+		n := step("Installing the agent's setup")
+		installed, kept, err := installSetupInSpace(ctx, serverSpaceFiles{owner: userID, project: plan.ProjectID, conn: conn}, plan.Chat, plan.Setup)
+		if err != nil {
+			problems = append(problems, "setup: "+err.Error())
+		}
+		copied = append(copied, installed...)
+		for _, k := range kept {
+			problems = append(problems, k+": the online project already has a different skill with this name, so it was kept")
+		}
+		added := addSpaceBrainRepos(brains, func(repo string) error {
+			_, err := callServerTool(ctx, userID, conn, "brain_repos", map[string]any{"crew_id": plan.ProjectID, "action": "add", "repo": repo})
+			return err
+		})
+		logOnlineAgent("setup", "project", plan.macProject, "agent", plan.sourceKey, "installed", len(installed), "kept", len(kept), "brain_repos", len(added), "brain_wanted", len(brains), "outcome", map[bool]string{true: "failed", false: "done"}[err != nil])
+		finish(n, "Installed "+continueOnlineCount(len(installed), "setup file")+" and "+continueOnlineCount(len(added), "Brain repo"))
 	}
 	history := plan.history
 	for len(history) > 1 {
