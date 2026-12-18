@@ -130,9 +130,11 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
   return <dialog ref={dialog} aria-labelledby="continue-title" className="m-auto w-[350px] max-w-[94vw] rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl backdrop:bg-foreground/20"
     onCancel={e => { e.preventDefault(); if (!busy) close() }}>
     <div className="mb-3 flex items-center gap-2">
-      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : `Move ${app.title} online`}</h2>
+      <h2 id="continue-title" className="min-w-0 flex-1 break-words font-semibold">Move to cloud</h2>
       <button disabled={busy} aria-label="Close" onClick={close}><X size={16} /></button>
     </div>
+    <p className="mb-2 break-words text-sm">{app.title}</p>
+    <p role="status" className="text-xs text-muted-foreground">{!places && !error ? 'Getting ready to move…' : places?.length === 1 ? choice?.name : null}</p>
     {places && places.length > 1 && <div className="max-h-[45vh] overflow-y-auto">
       {places?.map(row => {
         const Icon = row.kind === 'ssh' ? Terminal : Cloud

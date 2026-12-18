@@ -184,3 +184,38 @@ it('opens a private Just me online sibling directly in its own online project on
     await act(async () => root.unmount())
   }
 })
+
+it('settles an App proposal moved in another view and stays settled after reload', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const plan = { id: 'app-plan', app: 'items', ready: true, files: [], setup: [], repos: [], skipped: [], project_name: 'Project' }
+  const moved = { ...plan, status: 'moved', done: { project: 'online', chat_id: 'agent', setup_state: 'ready' } }
+  mockTeamRequest.mockReset().mockResolvedValueOnce({ ...plan, status: 'proposed' }).mockResolvedValue(moved)
+  const show = (key: string) => act(async () => root.render(<ContinueOnlinePlanCard key={key} project="local" chatKey="app-chat" tabId="tab" streaming={false} />))
+  try {
+    await show('first')
+    expect(host.textContent).toContain('Move online')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(host.textContent).toContain('Open the online chat')
+    await show('second')
+    expect(host.textContent).not.toMatch(/Move online|Cancel/)
+    expect(mockTeamRequest.mock.calls.every(call => !call[2])).toBe(true)
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('retains retry on failure and clears the App choice on cancellation', async () => {
+  const rootNode = document.createElement('div')
+  const root = createRoot(rootNode)
+  const plan = { id: 'one', app: 'items', ready: true, files: [], setup: [], repos: [], skipped: [], project_name: 'Project' }
+  mockTeamRequest.mockReset().mockResolvedValueOnce({ ...plan, status: 'failed' })
+    .mockResolvedValueOnce({ ...plan, status: 'failed' }).mockResolvedValueOnce({})
+  const click = (label: string) => act(async () => { [...rootNode.querySelectorAll('button')].find(b => b.textContent === label)!.click() })
+  try {
+    await act(async () => root.render(<ContinueOnlinePlanCard project="local" chatKey="app-chat" tabId="tab" streaming={false} />))
+    await click('Try again')
+    expect(rootNode.textContent).toContain('Try again')
+    await click('Cancel')
+    expect(rootNode.textContent).not.toMatch(/Try again|Cancel/)
+    expect(mockTeamRequest.mock.calls.slice(1).map(call => call[3].action)).toEqual(['move', 'cancel'])
+  } finally { await act(async () => root.unmount()) }
+})
