@@ -13,7 +13,7 @@ import (
 
 // Comments on an Artifact's online shares (named people and public links, #8892/#8893) live on the server, one
 // discussion per share. The page's maker sees them on their own page next to the Team's and sends them to the page's
-// agent with Send to agent, like the Team's (#8943). On this Mac a share comment's ID is artifactShareCommentID, the
+// agent with Ask agent, like the Team's (#8943, #8970). On this Mac a share comment's ID is artifactShareCommentID, the
 // share's ID, "." and the server's comment ID, so an answer or a change goes back to the right share.
 const artifactShareCommentID = "s-"
 
@@ -121,13 +121,13 @@ func (p artifactSharePages) withShares(ctx context.Context, view artifactComment
 	return view
 }
 
-// newShareComments is every share's comments that wait for the agent.
+// newComments is every share's comments the maker may send: notes and those handed to the agent.
 func (p artifactSharePages) newComments(ctx context.Context) []artifactComment {
 	var out []artifactComment
 	for _, share := range p.ids {
 		if theirs, err := p.ask(ctx, share, nil); err == nil {
 			for _, c := range theirs.Comments {
-				if c.Status == artifactCommentNew {
+				if c.Status == artifactCommentNew || c.Status == artifactCommentAsked {
 					out = append(out, c)
 				}
 			}

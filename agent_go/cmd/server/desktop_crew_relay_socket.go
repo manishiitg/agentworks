@@ -470,6 +470,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				publishCrewPanelChanged(local)
 				if msg.State == crewTeamNoteComments {
 					publishReportChanged(crewProjectRootByID(local)) // the maker's own open page shows them too
+					go api.sendAskedTeamComments(owner, local)       // and its agent gets those tagged for it (#8970)
 				}
 				if msg.State == "team" {
 					// The Team record changed (an agent switched to Full chat, say): its chat goes to the server now,

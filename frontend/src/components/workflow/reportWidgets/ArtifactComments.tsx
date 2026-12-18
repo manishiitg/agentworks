@@ -9,12 +9,12 @@ import type { CommentPlace, PageCommentAnchor, PageCommentEvent, PageComments } 
 
 type Reply = { by?: string; by_name: string; agent?: boolean; text: string; at: number }
 type Comment = {
-  comment_id: string; status: 'new' | 'sent' | 'answered' | 'resolved'; by: string; by_name: string
+  comment_id: string; status: 'new' | 'asked' | 'sent' | 'answered' | 'resolved'; by: string; by_name: string
   where?: CommentPlace; quote?: string; text: string; replies: Reply[]; created_at: number; can_resolve: boolean
 }
-type View = { comments: Comment[]; me: string; builder: boolean; can_send: boolean; agent?: string }
+type View = { comments: Comment[]; me: string; builder: boolean; can_send: boolean; agent?: string; notice?: string }
 type Draft = { place?: CommentPlace; quote: string; speak?: boolean }
-type Change = { action: 'add' | 'reply' | 'resolve' | 'reopen' | 'send'; comment_id?: string; comment_ids?: string[]; text?: string; quote?: string; where?: CommentPlace }
+type Change = { action: 'add' | 'reply' | 'resolve' | 'reopen' | 'ask'; comment_id?: string; text?: string; quote?: string; where?: CommentPlace; ask?: boolean }
 /** Where a box opens: beside the active mark in the page's frame. */
 type Anchor = { frame: HTMLIFrameElement | null; at: PageCommentAnchor }
 
@@ -33,6 +33,28 @@ const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rou
 const linkButton = 'text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground disabled:opacity-60'
 const floating = 'border border-border bg-popover text-popover-foreground shadow-2xl'
 const words = 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+const newBadge = 'shrink-0 rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-4 text-primary-foreground'
+const agentTag = 'ml-1.5 rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-primary'
+
+function Dots() {
+  return <span aria-hidden="true" className="inline-flex gap-0.5">{[0, 150, 300].map(delay => <i key={delay} style={{ animationDelay: `${delay}ms` }} className="h-1 w-1 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />)}</span>
+}
+
+/** When this person last saw each comment's answers (#8970): per viewer and browser, a convenience like a remembered tab.
+ * A page opened for the first time starts with everything seen. */
+type Seen = { since: number; at: Record<string, number> }
+const seenKey = (url: string) => `aw-comment-seen:${url}`
+function readSeen(url: string): Seen {
+  try {
+    const saved = JSON.parse(localStorage.getItem(seenKey(url)) ?? 'null') as Seen | null
+    if (saved && typeof saved.since === 'number' && saved.at && typeof saved.at === 'object') return saved
+  } catch { /* storage unavailable: everything counts as seen from now */ }
+  return { since: Date.now(), at: {} }
+}
+function writeSeen(url: string, seen: Seen) {
+  try { localStorage.setItem(seenKey(url), JSON.stringify(seen)) } catch { /* not kept; fine */ }
+}
+const lastAnswer = (comment: Comment) => comment.replies.reduce((latest, reply) => reply.agent ? Math.max(latest, reply.at) : latest, 0)
 
 function refusal(error: unknown, fallback: string): string {
   const message = (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message
@@ -45,13 +67,28 @@ function useVoice() {
   return available && shown
 }
 
-function Composer({ label, placeholder, action, busy, reply = false, speak = false, onCancel, onSubmit }: {
+/** The @word being typed at the end of text, if any: what the mention picker matches against. */
+const typedMention = (text: string) => /(?:^|\s)@([^\s@]*)$/.exec(text)?.[1]
+const squash = (value: string) => value.toLowerCase().replace(/\s+/g, '')
+
+function Composer({ label, placeholder, action, busy, reply = false, speak = false, agent, onCancel, onSubmit }: {
   label: string; placeholder: string; action: string; busy: boolean; reply?: boolean
   /** Starts listening as it opens. */
   speak?: boolean
-  onCancel: () => void; onSubmit: (text: string) => void
+  /** The page's agent, offered when the person types @ (#8970). */
+  agent: string
+  /** ask: the words tag the agent, or the person pressed Ask agent. */
+  onCancel: () => void; onSubmit: (text: string, ask: boolean) => void
 }) {
   const [text, setText] = useState('')
+  const tag = `@${agent}`
+  const typed = typedMention(text)
+  const offer = typed !== undefined && squash(agent).startsWith(squash(typed))
+  const tagged = text.includes(tag)
+  const pick = () => {
+    setText(current => current.replace(/@[^\s@]*$/, `${tag} `))
+    box.current?.focus()
+  }
   const box = useRef<HTMLTextAreaElement>(null)
   // Speaking (#7179): the chat's microphone. What was said lands in the box to check; saving stays a press.
   const voice = useVoice()
@@ -77,15 +114,20 @@ function Composer({ label, placeholder, action, busy, reply = false, speak = fal
     box.current.style.height = 'auto'
     box.current.style.height = `${Math.min(box.current.scrollHeight, 160)}px`
   }, [text])
-  const submit = () => {
+  const submit = (ask = tagged) => {
     if (recording) mic.current?.stopDictation()
-    else if (text.trim() && !busy && !speaking) onSubmit(text.trim())
+    else if (text.trim() && !busy && !speaking) onSubmit(text.trim(), ask)
   }
   return <form onSubmit={event => { event.preventDefault(); submit() }} className={reply ? 'rounded-xl border border-border bg-background focus-within:border-primary' : undefined}>
     <div ref={setBanner} className="p-1.5 pb-0 empty:hidden" />
+    {offer && <div role="listbox" aria-label="Mention" className="m-1.5 mb-0 overflow-hidden rounded-lg border border-border bg-popover shadow-lg">
+      <button type="button" role="option" aria-selected="true" onMouseDown={event => event.preventDefault()} onClick={pick}
+        className="flex w-full items-center gap-2 bg-muted px-2.5 py-1.5 text-left text-sm"><Face name={agent} agent /><b className="font-semibold">{agent}</b><span className="ml-auto text-xs text-muted-foreground">changes the page</span></button>
+    </div>}
     <div className={reply ? 'flex items-end' : undefined}>
       <textarea ref={box} autoFocus={!reply} rows={reply ? 1 : 2} aria-label={label} placeholder={placeholder} value={text} maxLength={4000} onChange={event => setText(event.target.value)}
         onKeyDown={event => {
+          if (offer && (event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); pick(); return }
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit() }
           if (event.key === 'Escape') { event.stopPropagation(); onCancel() }
         }}
@@ -94,8 +136,10 @@ function Composer({ label, placeholder, action, busy, reply = false, speak = fal
         {(voice || speaking) && <div className={reply ? undefined : 'mr-auto'}><Suspense fallback={null}><MicButton ref={setMic} profileId="" onText={heard} onStateChange={setMicState}
           bannerHost={banner} takesShortcuts disabled={busy} autoSubmitOnStop={leaveForReview} canHoldSpace={boxIsEmpty} /></Suspense></div>}
         {!reply && <button type="button" aria-label="Cancel" title="Cancel (Esc)" className={iconButton} onClick={onCancel}><X className="h-4 w-4" aria-hidden="true" /></button>}
-        <button type="submit" aria-label={action} title={`${action} (Enter)`} disabled={busy || (!recording && (speaking || !text.trim()))}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition hover:bg-primary/90 active:scale-95 disabled:opacity-30"><ArrowUp className="h-4 w-4" aria-hidden="true" /></button>
+        {!tagged && <button type="button" aria-label={`Ask ${agent}`} title={`Ask ${agent}: it changes the page and answers here`} disabled={busy || speaking || !text.trim()} onClick={() => submit(true)}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-30"><Sparkles className="h-4 w-4" aria-hidden="true" /></button>}
+        <button type="submit" aria-label={tagged ? `Ask ${agent}` : action} title={tagged ? `Ask ${agent} (Enter)` : `${action} (Enter)`} disabled={busy || (!recording && (speaking || !text.trim()))}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition hover:bg-primary/90 active:scale-95 disabled:opacity-30">{tagged ? <Sparkles className="h-4 w-4" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}</button>
       </div>
     </div>
   </form>
@@ -196,6 +240,48 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
     return () => observer.disconnect()
   }, [container])
   const live = useMemo(() => view?.comments.filter(comment => comment.status !== 'resolved') ?? [], [view])
+  // New replies (#8970): an answer is new until its thread is opened, here in this browser.
+  const [seen, setSeen] = useState<Seen | null>(null)
+  useEffect(() => {
+    if (!url) { setSeen(null); return }
+    const saved = readSeen(url)
+    writeSeen(url, saved)
+    setSeen(saved)
+  }, [url])
+  const seenBefore = useCallback((id: string) => seen ? Math.max(seen.since, seen.at[id] ?? 0) : Infinity, [seen])
+  const unread = useMemo(() => new Set((view?.comments ?? []).filter(comment => comment.status !== 'resolved' && comment.comment_id !== active && lastAnswer(comment) > seenBefore(comment.comment_id)).map(comment => comment.comment_id)), [view, active, seenBefore])
+  // A thread's answers count as seen once it closes, so they stay marked while it is open.
+  const opened = useRef('')
+  useEffect(() => {
+    const previous = opened.current
+    opened.current = active
+    if (!previous || previous === active || !url || !seen) return
+    const comment = view?.comments.find(item => item.comment_id === previous)
+    const at = comment ? lastAnswer(comment) : 0
+    if (at <= (seen.at[previous] ?? 0)) return
+    const next = { ...seen, at: { ...seen.at, [previous]: at } }
+    writeSeen(url, next)
+    setSeen(next)
+  }, [active, url, seen, view])
+  // An answer that arrives while the page is open says so.
+  const [toast, setToast] = useState<{ id: string; agent: string; mine: boolean } | null>(null)
+  const known = useRef<Map<string, number> | null>(null)
+  useEffect(() => { known.current = null; setToast(null) }, [url])
+  useEffect(() => {
+    if (!view) return
+    const before = known.current
+    known.current = new Map(view.comments.map(comment => [comment.comment_id, lastAnswer(comment)]))
+    if (!before) return
+    const arrived = view.comments.find(comment => comment.comment_id !== active && lastAnswer(comment) > (before.get(comment.comment_id) ?? 0))
+    if (!arrived) return
+    const answer = [...arrived.replies].reverse().find(reply => reply.agent)
+    setToast({ id: arrived.comment_id, agent: answer?.by_name || 'The agent', mine: arrived.by === view.me || arrived.replies.some(reply => reply.by === view.me) })
+  }, [view, active])
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
   const change = async (body: Change, fallback: string): Promise<View | null> => {
     if (!url || busy) return null
     setBusy(true); setError('')
@@ -203,6 +289,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
       const { data } = await api.post<View>(url, body)
       if (current.current !== url) return null
       setView(data)
+      if (data.notice) setError(data.notice)
       return data
     } catch (reason) {
       if (current.current === url) setError(refusal(reason, fallback))
@@ -230,7 +317,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
   const comments = useMemo<PageComments | undefined>(() => view ? {
     picking, voice, reveal,
     marks: [
-      ...view.comments.flatMap(comment => comment.where && (comment.status !== 'resolved' || active === comment.comment_id) ? [{ id: comment.comment_id, pin: letter(comment.by_name), place: comment.where, state: comment.status === 'resolved' ? 'answered' as const : comment.status, active: comment.comment_id === active }] : []),
+      ...view.comments.flatMap(comment => comment.where && (comment.status !== 'resolved' || active === comment.comment_id) ? [{ id: comment.comment_id, pin: letter(comment.by_name), place: comment.where, state: comment.status === 'resolved' ? 'answered' as const : comment.status === 'asked' ? 'sent' as const : comment.status, active: comment.comment_id === active }] : []),
       ...(draft?.place ? [{ id: DRAFT, place: draft.place, state: 'new' as const, active: true }] : []),
     ],
   } : undefined, [view, live, picking, voice, reveal, active, draft])
@@ -238,21 +325,22 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
   if (!url || (!view && !failed)) return { container: setContainer, sidebar: false, panel: null, frame: {} }
 
   const name = (by: string | undefined, byName: string) => by && by === view?.me ? 'You' : byName
-  const ready = live.filter(comment => comment.status === 'new')
   const resolved = view?.comments.filter(comment => comment.status === 'resolved') ?? []
-  const agent = view?.agent || 'The agent'
-  const send = (ids: string[]) => void change({ action: 'send', comment_ids: ids }, 'The comments were not sent. Try again.')
+  const agent = view?.agent || 'Agent'
+  const ask = (id: string) => void change({ action: 'ask', comment_id: id }, `The comment didn't reach ${agent}. Try again.`)
   const shown = view?.comments.find(comment => comment.comment_id === active)
-  const working = <span className="animate-pulse text-muted-foreground motion-reduce:animate-none">{agent} is working on it</span>
+  const working = <span className="inline-flex items-center gap-1.5 text-muted-foreground"><b className="font-semibold text-foreground">{agent}</b> is updating the page<Dots /></span>
+  const waiting = view?.builder ? 'Waiting for you to ask the agent' : 'Waiting for the people who made this page'
+  const fresh = (comment: Comment) => unread.has(comment.comment_id)
   const alert = error && <p role="alert" className="px-3.5 pb-2 text-xs text-destructive">{error}</p>
   const row = (comment: Comment) => <button key={comment.comment_id} type="button" aria-pressed={comment.comment_id === active} onClick={() => { setDraft(null); setError(''); if (!beside) setOpen(false); show(comment.comment_id) }}
     className={`flex w-full gap-2.5 rounded-xl p-2.5 text-left text-sm hover:bg-muted ${comment.comment_id === active ? 'bg-muted' : ''} ${comment.status === 'resolved' ? 'opacity-70' : ''}`}>
     <Face name={comment.by_name} />
     <span className="min-w-0 flex-1">
-      <span className="flex items-baseline gap-2"><b className="truncate font-semibold">{name(comment.by, comment.by_name)}</b><time className="ml-auto shrink-0 text-xs text-muted-foreground">{ago(comment.created_at)}</time></span>
+      <span className="flex items-baseline gap-2"><b className="truncate font-semibold">{name(comment.by, comment.by_name)}</b>{fresh(comment) && <b className={newBadge}>New reply</b>}<time className="ml-auto shrink-0 text-xs text-muted-foreground">{ago(comment.created_at)}</time></span>
       {(comment.quote || !comment.where) && <span className="mt-0.5 block truncate border-l-2 border-[hsl(42_94%_54%)] pl-2 text-xs text-muted-foreground">{comment.quote || 'The whole page'}</span>}
       <span className={`mt-0.5 line-clamp-3 ${words}`}>{comment.text}</span>
-      <span className="mt-0.5 block text-xs text-muted-foreground">{missing.includes(comment.comment_id) ? 'This part isn’t visible in the current view' : comment.status === 'sent' ? working : comment.status === 'answered' ? <span className="text-success">Answered</span> : comment.status === 'new' ? 'Not sent yet' : 'Resolved'}</span>
+      <span className="mt-0.5 block text-xs text-muted-foreground">{missing.includes(comment.comment_id) ? 'This part isn’t visible in the current view' : comment.status === 'sent' ? working : comment.status === 'asked' ? waiting : comment.status === 'answered' ? <span className="text-success">Answered by {agent}</span> : comment.status === 'new' ? 'Note for people' : 'Resolved'}</span>
     </span>
   </button>
   const thread = (comment: Comment) => {
@@ -267,18 +355,19 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
             <button type="button" aria-label="Close" title="Close" className={iconButton} onClick={close}><X className="h-4 w-4" aria-hidden="true" /></button>
           </span>
         </div>
-        {comment.replies.map((reply, index) => <div key={index} className="flex gap-2.5">
+        {comment.replies.map((reply, index) => <div key={index} className={`flex gap-2.5 ${reply.agent && reply.at > seenBefore(id) ? '-mx-1.5 rounded-lg bg-primary/10 px-1.5 py-1' : ''}`}>
           <Face name={reply.by_name} agent={reply.agent} />
-          <div className="min-w-0 flex-1"><b className="font-semibold">{name(reply.by, reply.by_name)}</b><p className={words}>{reply.text}</p></div>
+          <div className="min-w-0 flex-1"><b className="font-semibold">{name(reply.by, reply.by_name)}</b>{reply.agent && <span className={agentTag}>Agent</span>}<time className="ml-1.5 text-xs text-muted-foreground">{ago(reply.at)}</time><p className={words}>{reply.text}</p></div>
         </div>)}
         {missing.includes(id) && <p className="text-xs text-muted-foreground">This part isn’t visible in the current view.</p>}
         {comment.status === 'sent' && <p className="text-xs">{working}</p>}
-        {view?.can_send && comment.status === 'new' && <button type="button" className={`${linkButton} self-start`} disabled={busy} onClick={() => send([id])}>Send to agent</button>}
+        {comment.status === 'asked' && <p className="text-xs text-muted-foreground">{waiting}</p>}
+        {(comment.status === 'new' || comment.status === 'answered' || comment.status === 'asked' && view?.builder) && <button type="button" className={`${linkButton} inline-flex items-center gap-1 self-start`} disabled={busy} onClick={() => ask(id)}><Sparkles className="h-3 w-3" aria-hidden="true" />Ask {agent}</button>}
         {comment.can_resolve && comment.status === 'resolved' && <button type="button" className={`${linkButton} self-start`} disabled={busy} onClick={() => void change({ action: 'reopen', comment_id: id }, 'The comment was not reopened. Try again.')}>Reopen</button>}
       </div>
       {alert}
-      {comment.status !== 'resolved' && <div className="p-2 pt-0"><Composer key={`${id}:${comment.replies.filter(mine => mine.by === view?.me).length}`} reply label="Reply" placeholder="Reply" action="Reply" busy={busy} onCancel={close}
-        onSubmit={text => void change({ action: 'reply', comment_id: id, text }, 'The reply was not saved. Try again.')} /></div>}
+      {comment.status !== 'resolved' && <div className="p-2 pt-0"><Composer key={`${id}:${comment.replies.filter(mine => mine.by === view?.me).length}`} reply label="Reply" placeholder={`Reply, or @ to ask ${agent}`} action="Reply" busy={busy} agent={agent} onCancel={close}
+        onSubmit={(text, tagged) => void change({ action: 'reply', comment_id: id, text, ask: tagged }, 'The reply was not saved. Try again.')} /></div>}
     </>
   }
 
@@ -294,7 +383,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
         {add}
         <button type="button" title="Comments" aria-label={live.length ? `Comments (${live.length})` : 'Comments'} onClick={() => setOpen(true)} className="inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-full px-2 hover:bg-muted">
           <MessageSquare className="h-4 w-4" aria-hidden="true" />
-          {live.length > 0 && <b className={`min-w-4 rounded-full px-1 text-center text-[11px] leading-4 ${pen}`}>{live.length}</b>}
+          {unread.size > 0 ? <b className={newBadge}>{unread.size} new</b> : live.length > 0 && <b className={`min-w-4 rounded-full px-1 text-center text-[11px] leading-4 ${pen}`}>{live.length}</b>}
         </button>
       </div>}
       {picking && <div role="status" className="absolute bottom-4 left-1/2 z-30 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 items-center gap-1 rounded-lg bg-foreground py-2 pl-3.5 pr-2 text-xs text-background shadow-lg">
@@ -304,21 +393,20 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
       </div>}
       {container && (draft || shown) && <div ref={pageBox} className="contents"><PageBox key={draft ? JSON.stringify(draft) : active} label={draft ? 'New comment' : 'Comment'} container={container} anchor={anchor} marked={Boolean(draft ? draft.place : shown?.where)}>
         {draft ? <div className="p-1">
-          <Composer label="Comment" placeholder={draft.quote || draft.place ? 'What should change?' : 'What should change on the page?'} action="Comment" busy={busy} speak={draft.speak} onCancel={close}
-            onSubmit={text => void change({ action: 'add', text, quote: draft.quote, where: draft.place }, 'The comment was not saved. Try again.').then(saved => { if (saved) close() })} />
+          <Composer label="Comment" placeholder={`${draft.quote || draft.place ? 'What should change?' : 'What should change on the page?'} Type @ to ask ${agent}.`} action="Comment" busy={busy} speak={draft.speak} agent={agent} onCancel={close}
+            onSubmit={(text, tagged) => void change({ action: 'add', text, quote: draft.quote, where: draft.place, ask: tagged }, 'The comment was not saved. Try again.').then(saved => { if (saved && !saved.notice) close() })} />
           {alert}
         </div> : shown && thread(shown)}
       </PageBox></div>}
-      {view?.can_send && ready.length > 0 && !picking && !draft && <div className={`absolute ${beside ? 'bottom-4' : 'bottom-20'} z-20 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 flex-col items-center gap-2 ${open && beside ? 'left-[calc(50%-150px)]' : 'left-1/2'}`}>
-        {error && !shown && <p role="alert" className={`rounded-lg px-3 py-1.5 text-xs text-destructive ${floating}`}>{error}</p>}
-        <div className={`flex items-center gap-2.5 rounded-full py-1.5 pl-3.5 pr-1.5 text-xs ${floating}`}>
-          {ready.length > 1 ? `${ready.length} comments ready` : '1 comment ready'}
-          <button type="button" className={mainButton} disabled={busy} title={`${agent} updates the page and answers each one`} onClick={() => send(ready.map(comment => comment.comment_id))}><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Send to agent</button>
-        </div>
+      {toast && !shown && !picking && !draft && <div role="status" className={`absolute top-3 z-20 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 items-center gap-2.5 rounded-full bg-foreground py-1.5 pl-2 pr-1.5 text-xs text-background shadow-lg ${open && beside ? 'left-[calc(50%-150px)]' : 'left-1/2'}`}>
+        <Face name={agent} agent /><span className="truncate"><b>{toast.agent}</b> replied to {toast.mine ? 'your comment' : 'a comment'}</span>
+        <button type="button" className="shrink-0 rounded-full bg-background px-2.5 py-1 font-medium text-foreground" onClick={() => { setToast(null); setDraft(null); show(toast.id) }}>View</button>
       </div>}
+      {error && !shown && !draft && <p role="alert" className={`absolute bottom-20 left-1/2 z-20 max-w-[calc(100%-1.25rem)] -translate-x-1/2 rounded-lg px-3 py-1.5 text-xs text-destructive ${floating}`}>{error}</p>}
       {open && !(picking && !beside) && <aside aria-label="Comments" className={`flex min-h-0 flex-col bg-background ${beside ? 'w-[300px] shrink-0 border-l border-border' : 'absolute inset-x-0 bottom-0 z-20 h-3/5 border-t border-border shadow-xl'}`}>
         <header className="flex shrink-0 items-center py-2 pl-4 pr-2">
           <h3 className="flex-1 text-sm font-semibold">Comments</h3>
+          {unread.size > 0 && <b className={`${newBadge} mr-1`}>{unread.size === 1 ? '1 new reply' : `${unread.size} new replies`}</b>}
           {!picking && add}
           <button type="button" aria-label="Hide comments" onClick={() => setOpen(false)} className={iconButton}><X className="h-4 w-4" aria-hidden="true" /></button>
         </header>
@@ -328,7 +416,7 @@ export function useArtifactComments(url: string | undefined, refresh: number | u
           {live.map(row)}
           {resolved.length > 0 && <details><summary className="cursor-pointer px-2.5 py-2 text-xs text-muted-foreground">Resolved ({resolved.length})</summary>{resolved.map(row)}</details>}
         </div>
-        {view && !view.builder && live.length > 0 && <p className="shrink-0 border-t border-border p-3 text-center text-xs text-muted-foreground">The people who made this page choose what the agent changes.</p>}
+        {view && !view.builder && live.some(comment => comment.status === 'asked') && <p className="shrink-0 border-t border-border p-3 text-center text-xs text-muted-foreground">The people who made this page send what you ask to {agent}.</p>}
       </aside>}
     </>,
   }

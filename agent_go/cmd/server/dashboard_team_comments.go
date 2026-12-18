@@ -10,9 +10,12 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -208,13 +211,13 @@ func changeArtifactTeamComments(ctx context.Context, root, rel, user string, mak
 	if change.Action == "answer" {
 		name := []rune(firstNonEmptyTrimmed(change.Agent, "The agent"))
 		_, err := changeArtifactComment(ctx, root, rel, change.Comment, func(c *artifactComment) error {
-			return replyToArtifactComment(c, artifactCommentReply{ByName: string(name[:min(len(name), 80)]), Agent: true, Text: change.Text})
+			return replyToArtifactComment(c, artifactCommentReply{ByName: string(name[:min(len(name), 80)]), Agent: true, Text: change.Text}, false)
 		})
 		return change.Comment, err
 	}
-	from, to := artifactCommentNew, artifactCommentSent
+	from, to := []string{artifactCommentNew, artifactCommentAsked}, artifactCommentSent
 	if change.Action == "unsent" {
-		from, to = to, from
+		from, to = []string{artifactCommentSent}, artifactCommentAsked
 	}
 	return strings.Join(change.IDs, ","), moveArtifactComments(ctx, root, rel, change.IDs, from, to)
 }
@@ -359,4 +362,69 @@ func teamArtifactByCode(claims *UserClaims, code string) (crewTeamArtifactSource
 		}
 	}
 	return crewTeamArtifactSource{}, crewTeamArtifact{}, false
+}
+
+// Team members hand a comment to the page's agent by tagging it (#8970). Their Team's server can't reach that agent, so
+// the maker's Mac, told of every Team comment, sends the tagged ones on its own pages' Team copies, as the maker. One
+// sweep per project at a time; a note that arrives during one runs one more after it.
+var askedTeamSweeps sync.Map // local project -> *atomic.Bool (another sweep wanted)
+
+func (api *StreamingAPI) sendAskedTeamComments(owner, project string) {
+	again := &atomic.Bool{}
+	if running, busy := askedTeamSweeps.LoadOrStore(project, again); busy {
+		running.(*atomic.Bool).Store(true)
+		return
+	}
+	defer askedTeamSweeps.Delete(project)
+	for {
+		again.Store(false)
+		api.sweepAskedTeamComments(owner, project)
+		if !again.Load() {
+			return
+		}
+	}
+}
+
+func (api *StreamingAPI) sweepAskedTeamComments(owner, project string) {
+	root := crewProjectRootByID(project)
+	if root == "" || owner == "" {
+		return
+	}
+	roots, found, err := crewStorageRoots(root)
+	if err != nil || !found {
+		return
+	}
+	team, ok := crewTeamCopyHere(roots.ID)
+	if !ok {
+		return
+	}
+	claims := &UserClaims{UserID: owner, Username: owner}
+	ctx := context.WithValue(context.Background(), UserContextKey, claims)
+	target := dashboardTarget{Root: root, Kind: "crew", ID: project, Edit: true}
+	pages, sent := 0, 0
+	for _, copied := range (crewTeamArtifactsPlace{Files: team.Root, Dirs: team.artifactDirs()}).list() {
+		if copied.Project != roots.ID || copied.Artifact == "" {
+			continue
+		}
+		theirs, err := (artifactTeamPage{team, copied.ID}).ask(ctx, nil)
+		if err != nil || !theirs.Builder || !slices.ContainsFunc(theirs.Comments, func(c artifactComment) bool { return c.Status == artifactCommentAsked }) {
+			continue
+		}
+		pages++
+		page, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "get", ID: copied.Artifact, Guard: dashboardFileGuard(claims)})
+		if err != nil || page.Dashboard == nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=team_asked_skipped project=%s dashboard=%s reason=page_unavailable", project, copied.Artifact)
+			continue
+		}
+		n, err := api.sendArtifactComments(ctx, claims, target, *page.Dashboard, nil)
+		if err != nil {
+			log.Printf("[ARTIFACT_COMMENTS] event=team_asked_waiting project=%s dashboard=%s reason=%q", project, copied.Artifact, err)
+			continue
+		}
+		sent += n
+		publishReportChanged(root)
+	}
+	if pages > 0 {
+		log.Printf("[ARTIFACT_COMMENTS] event=team_asked_swept project=%s pages=%d sent=%d", project, pages, sent)
+	}
 }

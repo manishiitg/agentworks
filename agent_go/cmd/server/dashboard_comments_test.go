@@ -76,6 +76,10 @@ func TestArtifactCommentsFollowWhoMayOpenAndChangeThePage(t *testing.T) {
 	if mine["status"] != artifactCommentNew || mine["can_resolve"] != true || theirs["where"] != nil {
 		t.Fatalf("saved comments: %v %v", mine, theirs)
 	}
+	// A tag from someone who doesn't build the page waits for its makers (#8970).
+	if asked := last(do("reader", http.MethodPost, plan, 200, map[string]any{"action": "add", "text": "@Agent add a total", "ask": true})); asked["status"] != artifactCommentAsked {
+		t.Fatalf("a reader's tag: %v", asked)
+	}
 	do("reader", http.MethodPost, plan, 400, map[string]any{"action": "add", "text": " "})
 	do("reader", http.MethodPost, plan, 403, map[string]any{"action": "send"})
 	do("reader", http.MethodPost, plan, 403, map[string]any{"action": "resolve", "comment_id": theirs["comment_id"]})
@@ -237,11 +241,16 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	if last := shareTold[len(shareTold)-1]; last.Action != "answer" || last.Comment != "c-9" || last.Text != "Fixed." {
 		t.Fatalf("the agent's answer on a share: %+v", shareTold)
 	}
+	// Tagged comments go when none are named (#8970): the Team's at once, a share's only when the maker names it.
+	theirs.Status, onShare.Status = artifactCommentAsked, artifactCommentAsked
+	if n, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err != nil || n != 1 || theirs.Status != artifactCommentSent || onShare.Status != artifactCommentAsked {
+		t.Fatalf("tagged comments: %d %v team=%s share=%s", n, err, theirs.Status, onShare.Status)
+	}
 	artifactSharePagesOf = realShares
 	artifactTeamPageOf = realPage
 	refused = io.ErrUnexpectedEOF
-	if _, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err == nil || !strings.Contains(err.Error(), "Launch agent is not running") || list().Status != artifactCommentNew {
-		t.Fatalf("a refused send: %v %+v", err, listed)
+	if _, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, []string{added.ID}); err == nil || !strings.Contains(err.Error(), "Launch agent is not running") || list().Status != artifactCommentAsked {
+		t.Fatalf("a refused send waits for the agent: %v %+v", err, listed)
 	}
 	refused = nil
 	if n, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err != nil || n != 1 {

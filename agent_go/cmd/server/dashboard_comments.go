@@ -22,18 +22,21 @@ import (
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
 // Comments on an Artifact (owner, 11 Dec, #7168): anyone who can open it comments on a part of the page and replies;
 // people who build the project send comments to the agent that made the page, which updates the page and answers
 // under each one. People resolve a comment, the agent never does. Dashboards and motion pages have none.
 //
-//	new       written or replied to by a person, not sent yet
+//	new       written or replied to by a person: a note for people
+//	asked     handed to the agent (@agent or Ask agent, #8970), waiting for the page's maker to send it
 //	sent      sent to the agent
 //	answered  the agent answered it
 //	resolved  a person is done with it
 const (
 	artifactCommentNew      = "new"
+	artifactCommentAsked    = "asked"
 	artifactCommentSent     = "sent"
 	artifactCommentAnswered = "answered"
 	artifactCommentResolved = "resolved"
@@ -203,11 +206,11 @@ func changeArtifactComment(ctx context.Context, root, id, commentID string, chan
 	return c, err
 }
 
-// moveArtifactComments takes these comments from one status to another; those no longer at from stay as they are.
-func moveArtifactComments(ctx context.Context, root, id string, ids []string, from, to string) error {
+// moveArtifactComments takes these comments from one of the from statuses to another; the rest stay as they are.
+func moveArtifactComments(ctx context.Context, root, id string, ids []string, from []string, to string) error {
 	for _, comment := range ids {
 		if _, err := changeArtifactComment(ctx, root, id, comment, func(c *artifactComment) error {
-			if c.Status == from {
+			if slices.Contains(from, c.Status) {
 				c.Status = to
 			}
 			return nil
@@ -218,8 +221,9 @@ func moveArtifactComments(ctx context.Context, root, id string, ids []string, fr
 	return nil
 }
 
-// replyToArtifactComment adds a reply. A person's reply makes the comment new again; an agent's answers it.
-func replyToArtifactComment(c *artifactComment, reply artifactCommentReply) error {
+// replyToArtifactComment adds a reply. A person's reply makes the comment new again, or asked when it hands the comment to
+// the agent or it already waits for it; an agent's answers it.
+func replyToArtifactComment(c *artifactComment, reply artifactCommentReply, ask bool) error {
 	reply.Text = strings.TrimSpace(reply.Text)
 	if reply.Text == "" || utf8.RuneCountInString(reply.Text) > artifactCommentMaxText {
 		return dashboardFailure(400, fmt.Sprintf("Write a reply of 1 to %d characters.", artifactCommentMaxText))
@@ -230,6 +234,8 @@ func replyToArtifactComment(c *artifactComment, reply artifactCommentReply) erro
 	reply.At = time.Now().UnixMilli()
 	c.Replies = append(c.Replies, reply)
 	switch {
+	case !reply.Agent && (ask || c.Status == artifactCommentAsked):
+		c.Status = artifactCommentAsked
 	case !reply.Agent:
 		c.Status = artifactCommentNew
 	case c.Status != artifactCommentResolved:
@@ -512,7 +518,9 @@ func (api *StreamingAPI) prepareCommentPins(ctx context.Context, target dashboar
 	log.Printf("[ARTIFACT_COMMENTS] event=pin_context project=%s dashboard=%s comments=%d located=%d captured=%d attached=%d", target.ID, document.ID, len(comments), located, captured, attached)
 }
 
-// sendArtifactComments sends the page's new comments (or just the named ones) to its agent.
+// sendArtifactComments sends the named comments (new or asked) to the page's agent; with none named, every comment handed to
+// the agent on the page and its Team copy (#8970). Comments from the page's shares only go when the maker names them: those
+// people have the page, not the project its agent works in.
 func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserClaims, target dashboardTarget, document dashboards.Dashboard, ids []string) (int, error) {
 	refuse := func(status int, reason, message string) (int, error) {
 		log.Printf("[ARTIFACT_COMMENTS] event=send_refused project=%s dashboard=%s user=%s reason=%s", target.ID, document.ID, claims.UserID, reason)
@@ -538,10 +546,14 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		comments = append(comments, shares.newComments(ctx)...)
 	}
 	comments = slices.DeleteFunc(comments, func(c artifactComment) bool {
-		return c.Status != artifactCommentNew || len(ids) > 0 && !slices.Contains(ids, c.ID)
+		if len(ids) > 0 {
+			return !slices.Contains(ids, c.ID) || c.Status != artifactCommentNew && c.Status != artifactCommentAsked
+		}
+		_, _, onShare := splitShareCommentID(c.ID)
+		return c.Status != artifactCommentAsked || onShare
 	})
 	if len(comments) == 0 {
-		return refuse(409, "nothing_new", "There are no new comments to send.")
+		return refuse(409, "nothing_new", "There are no comments waiting for the agent.")
 	}
 	chat, source, ok := artifactCommentAgent(ctx, claims.UserID, target, document.ID)
 	if !ok {
@@ -559,7 +571,7 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		}
 	}
 	takeBack := func() {
-		_ = moveArtifactComments(ctx, target.Root, document.ID, mine, artifactCommentSent, artifactCommentNew)
+		_ = moveArtifactComments(ctx, target.Root, document.ID, mine, []string{artifactCommentSent}, artifactCommentAsked)
 		if len(theirs) > 0 {
 			_, _ = teamPage.ask(ctx, &artifactCommentChange{Action: "unsent", IDs: theirs})
 		}
@@ -568,7 +580,7 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		}
 	}
 	// Marked before the turn starts, so an answer that comes straight back is not overwritten.
-	if err := moveArtifactComments(ctx, target.Root, document.ID, mine, artifactCommentNew, artifactCommentSent); err != nil {
+	if err := moveArtifactComments(ctx, target.Root, document.ID, mine, []string{artifactCommentNew, artifactCommentAsked}, artifactCommentSent); err != nil {
 		return 0, err
 	}
 	if len(theirs) > 0 {
@@ -607,6 +619,8 @@ type artifactCommentsPage struct {
 	Builder  bool              `json:"builder"`
 	CanSend  bool              `json:"can_send"`
 	Agent    string            `json:"agent,omitempty"`
+	// Notice: the change was saved, but handing it to the agent didn't work; says what to do.
+	Notice string `json:"notice,omitempty"`
 }
 
 // Pixels are for the receiving agent, not for every page refresh or tool response.
@@ -671,6 +685,8 @@ type artifactCommentChange struct {
 	Where   json.RawMessage `json:"where,omitempty"`
 	IDs     []string        `json:"comment_ids,omitempty"`
 	Agent   string          `json:"agent,omitempty"` // who answered, from the maker's Mac to the Team's server
+	// Ask hands the comment to the agent (an @agent tag or Ask agent, #8970).
+	Ask bool `json:"ask,omitempty"`
 }
 
 func decodeArtifactCommentChange(w http.ResponseWriter, r *http.Request) (artifactCommentChange, bool) {
@@ -689,10 +705,25 @@ func applyArtifactCommentChange(ctx context.Context, root, id, user string, buil
 	switch change.Action {
 	case "add":
 		added, err := addArtifactComment(ctx, root, id, user, change.Text, change.Quote, change.Where)
+		if err == nil && change.Ask {
+			_, err = changeArtifactComment(ctx, root, id, added.ID, func(c *artifactComment) error {
+				c.Status = artifactCommentAsked
+				return nil
+			})
+		}
 		return added.ID, err
 	case "reply":
 		_, err := changeArtifactComment(ctx, root, id, change.Comment, func(c *artifactComment) error {
-			return replyToArtifactComment(c, artifactCommentReply{By: user, Text: change.Text})
+			return replyToArtifactComment(c, artifactCommentReply{By: user, Text: change.Text}, change.Ask)
+		})
+		return change.Comment, err
+	case "ask":
+		// Anyone who can comment hands a comment to the agent; the page's makers then send it (#8970).
+		_, err := changeArtifactComment(ctx, root, id, change.Comment, func(c *artifactComment) error {
+			if c.Status == artifactCommentNew || c.Status == artifactCommentAnswered {
+				c.Status = artifactCommentAsked
+			}
+			return nil
 		})
 		return change.Comment, err
 	case "resolve", "reopen":
@@ -742,6 +773,7 @@ func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.
 		externalError(w, 404, "not_an_artifact", artifactCommentsOnlyArtifacts)
 		return
 	}
+	notice := ""
 	if r.Method == http.MethodPost {
 		change, ok := decodeArtifactCommentChange(w, r)
 		if !ok {
@@ -759,7 +791,8 @@ func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.
 			dashboardError(w, err)
 			return
 		}
-		log.Printf("[ARTIFACT_COMMENTS] event=changed action=%s project=%s dashboard=%s user=%s comment=%s", change.Action, target.ID, id, claims.UserID, comment)
+		log.Printf("[ARTIFACT_COMMENTS] event=changed action=%s project=%s dashboard=%s user=%s comment=%s ask=%t", change.Action, target.ID, id, claims.UserID, comment, change.Ask)
+		notice = api.sendAskedHere(r.Context(), claims, target, resolved.Document, change)
 		publishReportChanged(target.Root)
 	}
 	view, err := artifactCommentsView(r.Context(), claims, target, id)
@@ -767,7 +800,33 @@ func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.
 		dashboardError(w, err)
 		return
 	}
+	view.Notice = notice
 	externalJSON(w, view)
+}
+
+// sendAskedHere: a page maker who hands a comment to the agent sends it at once (#8970), with the others handed over on
+// the page and its Team copy; a share's comment goes on its own, by name. Someone who doesn't build the page leaves it
+// waiting for the maker. The comment stays saved either way; a failed send is the returned notice.
+func (api *StreamingAPI) sendAskedHere(ctx context.Context, claims *UserClaims, target dashboardTarget, document dashboards.Dashboard, change artifactCommentChange) string {
+	if change.Action != "ask" && !(change.Ask && (change.Action == "add" || change.Action == "reply")) {
+		return ""
+	}
+	if !dashboardAuthoringAllowed(claims, &target) {
+		log.Printf("[ARTIFACT_COMMENTS] event=asked_waiting project=%s dashboard=%s user=%s comment=%s reason=not_a_builder", target.ID, document.ID, claims.UserID, change.Comment)
+		return ""
+	}
+	var ids []string
+	if _, _, onShare := splitShareCommentID(change.Comment); onShare {
+		ids = []string{change.Comment}
+	}
+	if _, err := api.sendArtifactComments(ctx, claims, target, document, ids); err != nil {
+		var failure *wf.FileError
+		if errors.As(err, &failure) && failure.Message != "" {
+			return "Saved. " + failure.Message
+		}
+		return "Saved, but the agent didn't get it. Press Ask agent to try again."
+	}
+	return ""
 }
 
 func answerArtifactComment(ctx context.Context, claims *UserClaims, target dashboardTarget, id, commentID, agent, text string) (artifactComment, error) {
@@ -790,7 +849,7 @@ func answerArtifactComment(ctx context.Context, claims *UserClaims, target dashb
 		}
 	}
 	return changeArtifactComment(ctx, target.Root, id, commentID, func(c *artifactComment) error {
-		return replyToArtifactComment(c, artifactCommentReply{ByName: agent, Agent: true, Text: text})
+		return replyToArtifactComment(c, artifactCommentReply{ByName: agent, Agent: true, Text: text}, false)
 	})
 }
 
