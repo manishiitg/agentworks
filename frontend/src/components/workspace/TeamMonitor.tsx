@@ -10,7 +10,8 @@ import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { CodingCliIcon, CodingCliIcons, UsedAppChips } from '../chat/CodingCliIcon'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { GitFork, Users } from 'lucide-react'
+import { GitFork, Sparkles, Users } from 'lucide-react'
+import { copyPersonalMcpStarterPrompt, openPersonalMcpEndpoint } from '../../products/work/personalMcpCatchUp'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useAppStore } from '../../stores/useAppStore'
@@ -76,11 +77,11 @@ export function useTeamCrews(
  period:'day'|'week'='day',
  includeCompany=false,
  options?:{minIntervalMs?:number;open?:boolean;board?:boolean}
-):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean;loading:boolean} {
+):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean;personalMcpCatchup:boolean;loading:boolean} {
  const user=useAuthStore(state=>state.user?.id||'')
  const active=getRawActiveWorkspaceId()
  const allowed=(useAuthStore(state=>state.user?.allowed_products)||['work']).includes('work')
- const [loaded,setLoaded]=useState<{identity:number;period:string;sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean}>()
+ const [loaded,setLoaded]=useState<{identity:number;period:string;sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;overview:boolean;personalMcpCatchup:boolean}>()
  const [refresh,setRefresh]=useState(0)
  const lastFetchAtRef=useRef(0)
  const prevOpenRef=useRef(Boolean(options?.open))
@@ -109,11 +110,11 @@ export function useTeamCrews(
   lastFetchAtRef.current=Date.now()
   void fetchTeamMonitorInFlight(requestKey,url).then(data=>{
    if(disposed||!isChatIdentityCurrent(identity))return
-   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',overview:data.overview===true,sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error,shares:source.shares||[]}))})
-  }).catch(cause=>{if(!disposed&&isChatIdentityCurrent(identity)){const failure=teamFailure(cause);setLoaded({identity,period,sources:[],people:[],summary:'',overview:false,notice:failure.code==='overview_admins_only'?failure.message:'Teams temporarily unavailable. Try again.'})}})
+   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',overview:data.overview===true,personalMcpCatchup:data.personal_mcp_catchup===true,sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error,shares:source.shares||[]}))})
+  }).catch(cause=>{if(!disposed&&isChatIdentityCurrent(identity)){const failure=teamFailure(cause);setLoaded({identity,period,sources:[],people:[],summary:'',overview:false,personalMcpCatchup:false,notice:failure.code==='overview_admins_only'?failure.message:'Teams temporarily unavailable. Try again.'})}})
   return()=>{disposed=true}
  },[active,user,allowed,refresh,period,includeCompany,board])
- return loaded&&isChatIdentityCurrent(loaded.identity)&&loaded.period===period?{...loaded,loading:false}:{sources:[],notice:'',people:[],summary:'',overview:false,loading:true}
+ return loaded&&isChatIdentityCurrent(loaded.identity)&&loaded.period===period?{...loaded,loading:false}:{sources:[],notice:'',people:[],summary:'',overview:false,personalMcpCatchup:false,loading:true}
 }
 
 export function openCrewTeam(connectionId: string, crewId: string) {
@@ -138,7 +139,8 @@ export function TeamMonitor() {
  const [showInHeader,setShowInHeader]=useTeamMonitorInHeader()
  const [view,setView]=useState<'team'|'person'|'company'>('team'),[openPerson,setOpenPerson]=useState('')
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
- const {sources,notice,people,summary,overview,loading}=useTeamCrews('day',open&&view==='company',{minIntervalMs:open?5000:15000,open})
+ const [catchUpOpen,setCatchUpOpen]=useState(false),[catchUpCopied,setCatchUpCopied]=useState(false)
+ const {sources,notice,people,summary,overview,personalMcpCatchup,loading}=useTeamCrews('day',open&&view==='company',{minIntervalMs:open?5000:15000,open})
  // The board (the Team button and its panel) only for people the server lets see the Teams overview (#8127); everyone
  // keeps their own pill, Needs you, Pair invites and chat copies.
  const showBoard=showInHeader&&overview
@@ -476,6 +478,20 @@ export function TeamMonitor() {
     <section aria-label="Your Teams">
      <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">{view==='company'?'Organization':'Your Teams'}</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{views.map(([value,label])=><button key={label} type="button" role="radio" aria-checked={view===value} onClick={()=>setView(value)} className={`rounded px-2 py-0.5 ${view===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
      {view!=='company'&&summary&&<p className="px-2 pb-1 text-[11px] text-muted-foreground">{lead.includes('working')?<b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b>:lead}{rest.map(part=>` · ${part}`).join('')}</p>}
+     {view!=='company'&&personalMcpCatchup&&teams.length>=2&&<div className="mx-1.5 mb-1.5 rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-[11px]">
+      <button type="button" aria-expanded={catchUpOpen} onClick={()=>setCatchUpOpen(v=>!v)} className="flex w-full items-center gap-1.5 text-left font-medium text-foreground hover:text-primary">
+       <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true"/>
+       <span className="flex-1 truncate">Catch up across all {teams.length} Teams</span>
+       <span className="shrink-0 text-[10px] text-muted-foreground">{catchUpOpen?'Hide':'AI app'}</span>
+      </button>
+      {catchUpOpen&&<div className="mt-1.5 space-y-1.5 border-t border-border/70 pt-1.5 text-[11px] text-muted-foreground">
+       <p>Ask Claude, Codex, Duet, or Muse over your private MCP endpoint. Your AI app synthesizes using your live Team access.</p>
+       <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={()=>{setOpen(false);setCatchUpOpen(false);openPersonalMcpEndpoint()}} className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90">Connect your personal agent</button>
+        <button type="button" onClick={()=>{void copyPersonalMcpStarterPrompt().then(ok=>{if(ok){setCatchUpCopied(true);window.setTimeout(()=>setCatchUpCopied(false),2000)}})}} className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted">{catchUpCopied?'Prompt copied':'Copy starter prompt'}</button>
+       </div>
+      </div>}
+     </div>}
      {view==='company'?<><p className="px-2 pb-1 text-[11px] text-muted-foreground">Everyone on the server, in Teams or not</p>{companyView}</>:view==='person'?<>
       {busyPeople.length>0&&<><h4 className={`${section} border-t border-border`}>Working now</h4>{busyPeople.map(personView)}</>}
       {earlier.length>0&&<><h4 className={`${section} border-t border-border`}>Earlier</h4>{earlier.map(personView)}</>}

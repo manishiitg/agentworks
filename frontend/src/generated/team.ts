@@ -765,6 +765,7 @@ export interface TeamMonitorResponse {
   notice?: string;
   overview: boolean;
   people: TeamOverviewPerson[];
+  personal_mcp_catchup?: boolean;
   summary?: string;
   tokens: number;
 }
@@ -927,6 +928,7 @@ export interface TeamTabView {
   panel_kind?: string;
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
+  personal_mcp_catchup?: boolean;
   reachable: TeamPanelReachableAgent[];
   share_places_enabled?: boolean;
   stop_confirm?: TeamConfirm;

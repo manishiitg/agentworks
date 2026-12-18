@@ -79,6 +79,7 @@ export type TeamOnboardingStateResponse = {
   removed_count: number
   banner_dismissed?: boolean
   banner_revision?: string
+  personal_mcp_catchup?: boolean
 }
 
 export type TeamOnboardingApplyOp =

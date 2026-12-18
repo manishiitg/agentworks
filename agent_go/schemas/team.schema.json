@@ -1781,6 +1781,9 @@
           },
           "type": "array"
         },
+        "personal_mcp_catchup": {
+          "type": "boolean"
+        },
         "summary": {
           "type": "string"
         },
@@ -3506,6 +3509,9 @@
             "$ref": "#/$defs/TeamTabPerson"
           },
           "type": "array"
+        },
+        "personal_mcp_catchup": {
+          "type": "boolean"
         },
         "reachable": {
           "items": {

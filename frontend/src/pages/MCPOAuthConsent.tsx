@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import api from '../services/api'
 import { Button } from '../components/ui/Button'
 
-type Consent = { client_name: string; redirect_uri: string; scopes: string[]; project?: { id: string; title: string; kind: string; access: 'view' | 'use' } | null }
+type Consent = { client_name: string; redirect_uri: string; scopes: string[]; personal_mcp_catchup?: boolean; default_mode?: 'read_act' | 'read_only'; project?: { id: string; title: string; kind: string; access: 'view' | 'use' } | null }
 
 const scopeDescriptions: Record<string, string> = {
   'vault:manage': 'Manage Vault MCP connections, groups, tool and regex permissions, and secret access as an administrator. Secret values are not returned',
@@ -43,6 +43,7 @@ export function MCPOAuthConsent() {
   const consentAPI = vault ? '/api/oauth/vault/consent' : '/api/oauth/mcp/consent'
   const request = new URLSearchParams(window.location.search).get('request')
   const [consent, setConsent] = useState<Consent | null>(null)
+  const [mode, setMode] = useState<'read_act' | 'read_only'>('read_act')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -59,7 +60,10 @@ export function MCPOAuthConsent() {
     setBusy(true)
     setError(null)
     try {
-      const { data } = await api.post<{ redirect_url: string }>(`${consentAPI}?request=${encodeURIComponent(request)}`, { decision, workflow_ids: [] })
+      const payload = !vault && !consent.project && consent.personal_mcp_catchup
+        ? { decision, workflow_ids: [], mode }
+        : { decision, workflow_ids: [] }
+      const { data } = await api.post<{ redirect_url: string }>(`${consentAPI}?request=${encodeURIComponent(request)}`, payload)
       const destination = new URL(data.redirect_url)
       if (destination.origin !== new URL(consent.redirect_uri).origin || destination.pathname !== new URL(consent.redirect_uri).pathname) {
         throw new Error('The connection response had an unexpected destination.')
@@ -82,7 +86,20 @@ export function MCPOAuthConsent() {
         {vault
           ? <ul className="space-y-2 text-sm text-foreground">{scopeGroups.filter(group => group.scopes.some(scope => consent.scopes.includes(scope))).map(group => <li key={group.summary} className="rounded-md bg-muted p-3">{group.summary}</li>)}</ul>
           : consent.project ? <div className="rounded-md bg-muted p-3 text-sm text-foreground"><p className="font-medium">{consent.project.title} only</p><p className="mt-1">{consent.project.access === 'use' ? 'View and use this project within your current permissions.' : 'View this project within your current permissions.'} Other projects and project settings are excluded. Removing your project access ends this connection’s access.</p></div>
-          : <p className="rounded-md bg-muted p-3 text-sm text-foreground">This app can do what you can do on the website, and nothing more. Your role on each project, workflow or project still decides what it may change.</p>}
+          : <div className="space-y-2">
+            <p className="rounded-md bg-muted p-3 text-sm text-foreground">{mode === 'read_only' ? 'Strict Read-only mode: this app can catch up, search, and read shared work within your access, with zero writes (no mark-seen, no asking agents, no Vault MCP calls).' : 'This app can do what you can do on the website, and nothing more. Your role on each project, workflow or project still decides what it may change.'}</p>
+            {consent.personal_mcp_catchup && <fieldset className="grid grid-cols-2 gap-2 text-xs">
+              <legend className="mb-1 font-medium text-foreground">Access mode</legend>
+              <label className={`cursor-pointer rounded-md border p-2 ${mode === 'read_act' ? 'border-primary bg-primary/5 font-medium text-foreground' : 'border-border text-muted-foreground'}`}>
+                <input type="radio" name="mcp-access-mode" value="read_act" checked={mode === 'read_act'} onChange={() => setMode('read_act')} className="mr-1.5" />
+                Read &amp; Act (default)
+              </label>
+              <label className={`cursor-pointer rounded-md border p-2 ${mode === 'read_only' ? 'border-primary bg-primary/5 font-medium text-foreground' : 'border-border text-muted-foreground'}`}>
+                <input type="radio" name="mcp-access-mode" value="read_only" checked={mode === 'read_only'} onChange={() => setMode('read_only')} className="mr-1.5" />
+                Strict Read-only
+              </label>
+            </fieldset>}
+          </div>}
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">Show details</summary>
           <ul className="mt-2 space-y-1">{consent.scopes.map(scope => <li key={scope}>{scopeDescriptions[scope] || scope}</li>)}</ul>
