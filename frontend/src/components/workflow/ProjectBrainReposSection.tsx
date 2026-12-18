@@ -178,7 +178,7 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
           <h3 className="text-sm font-semibold">Knowledge Base repositories</h3>
         </div>
         <div className="flex items-center gap-1.5">
-          {canManage && !disabled && (
+          {canManage && !disabled && !loading && projectRepos.length > 0 && (
             <Button
               type="button"
               variant={showGuide ? 'secondary' : 'outline'}
