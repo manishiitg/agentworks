@@ -155,8 +155,10 @@ func (api *StreamingAPI) callCrewMac(r *http.Request, project string, call crewC
 	if err != nil {
 		return failure(403, err.Error())
 	}
-	sock := crewMacSocketFor(GetUserIDFromContext(r.Context()), project, b.PairID)
+	owner := GetUserIDFromContext(r.Context())
+	sock := crewMacSocketFor(owner, project, b.PairID)
 	if sock == nil {
+		logCrewMacNoSocket(r, owner, project, call.Operation)
 		return failure(503, crewMacOffMessage)
 	}
 	timeout := crewMacCommandTimeout(call.Operation)
@@ -184,6 +186,39 @@ func (api *StreamingAPI) callCrewMac(r *http.Request, project string, call crewC
 		}
 	}
 	return result
+}
+
+// crewMacNoSocketInteractiveOperation separates explicit chat/user actions from
+// repeat polling reads so missing-socket failures log every interactive request
+// with its request_id while keeping background polls deduplicated (#8995).
+func crewMacNoSocketInteractiveOperation(operation string) bool {
+	switch operation {
+	case "resolve", "send", "cancel", "answer", "forward", "upload", "file",
+		"set_chat_model", "chat_context_set", "slack_watch_update":
+		return true
+	default:
+		return false
+	}
+}
+
+func logCrewMacNoSocket(r *http.Request, actor, project, operation string) {
+	safeActor := sanitizeUserIDForPath(actor)
+	op := strings.TrimSpace(operation)
+	if op == "" {
+		op = "unknown"
+	}
+	if !crewMacNoSocketInteractiveOperation(op) {
+		logOnChange("crew_relay_no_socket|"+safeActor+"|"+project+"|"+op,
+			"[CREW_CHAT_RELAY] event=command_failed project=%s actor=%s operation=%s reason=no_socket",
+			project, safeActor, op)
+		return
+	}
+	reqID := requestLogID(r)
+	if len(reqID) > 128 {
+		reqID = reqID[:128]
+	}
+	log.Printf("[CREW_CHAT_RELAY] event=command_failed project=%s actor=%s operation=%s reason=no_socket request_id=%q",
+		project, safeActor, op, reqID)
 }
 
 // classifyCrewMacCommandError distinguishes dead-socket write errors, client
