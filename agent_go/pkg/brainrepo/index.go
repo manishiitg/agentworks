@@ -19,7 +19,7 @@ import (
 
 const (
 	schemaVersion       = "2"
-	maxIndexedFileBytes = 512 * 1024
+	maxIndexedFileBytes = 4 * 1024 * 1024
 	readmeSummaryLimit  = 180
 )
 

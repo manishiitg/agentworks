@@ -168,3 +168,62 @@ func TestAccessCheckerPermissionsAndCache(t *testing.T) {
 		t.Fatalf("expected bob github_404, got %+v", resBob)
 	}
 }
+
+func TestPartialCloneRecoveryAndLargeDocIndexing(t *testing.T) {
+	tmp := t.TempDir()
+	originDir := filepath.Join(tmp, "origin")
+	if err := os.MkdirAll(originDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, originDir, "init")
+
+	// Write a >512 KB markdown document to verify large decision logs are indexed in FTS5.
+	largeBody := make([]byte, 0, 700*1024)
+	largeBody = append(largeBody, []byte("# Decisions Log\n\n")...)
+	chunk := []byte("Repeated architecture decision record entry for load testing.\n")
+	for len(largeBody) < 650*1024 {
+		largeBody = append(largeBody, chunk...)
+	}
+	largeBody = append(largeBody, []byte("\n## Final Decision\n\nUNIQUE_LARGE_DOC_TOKEN_9034 confirmed.\n")...)
+	if err := os.WriteFile(filepath.Join(originDir, "DECISIONS.md"), largeBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, originDir, "add", ".")
+	runTestGit(t, originDir, "commit", "-m", "add large decisions log")
+
+	mirrorsDir := filepath.Join(tmp, "mirrors")
+	mgr := NewManager(mirrorsDir)
+	mgr.RemoteURLOverride = func(string) string { return originDir }
+
+	// Seed a broken partial .git directory (like an interrupted clone) with no valid HEAD or index.sqlite.
+	repoDir, err := RepoDir(mirrorsDir, "example-org/large-docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pre, err := mgr.Status("example-org/large-docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pre.Synced {
+		t.Fatalf("partial .git without indexed HEAD must not report synced=true: %+v", pre)
+	}
+
+	// Sync must detect the invalid HEAD, wipe the partial dir, clone cleanly, and index the >512 KB file.
+	ctx := context.Background()
+	st, err := mgr.Sync(ctx, "example-org/large-docs", "", true)
+	if err != nil {
+		t.Fatalf("Sync recovery failed: %v", err)
+	}
+	if !st.Synced || st.HeadSHA == "" || st.FTSDocCount != 1 {
+		t.Fatalf("expected recovered synced status with 1 doc, got %+v", st)
+	}
+
+	hits, err := mgr.Search(ctx, []string{"example-org/large-docs"}, "", "UNIQUE_LARGE_DOC_TOKEN_9034", 5)
+	if err != nil || len(hits) == 0 || hits[0].Path != "DECISIONS.md" {
+		t.Fatalf("expected DECISIONS.md hit for large doc, got (%+v, %v)", hits, err)
+	}
+}
