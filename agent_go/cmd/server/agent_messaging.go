@@ -1619,6 +1619,9 @@ func agentDeliveryRetryable(err error) bool {
 
 // Same-person agent communications may enter an existing owner turn. Other
 // people and delegated/restricted turns retain their own admission boundary.
+// The person's own Watchers steer too (owner, 18 Dec, #9050): a turn that runs for hours otherwise left a Slack
+// message unanswered for hours. A webhook-woken Watcher is not owner-originated, so it still never enters a turn the
+// person typed.
 func agentMessageMaySteer(c agentConversation, m agentMessage) bool {
 	// An FYI never steers a running turn: it starts its own turn once the agent is idle.
 	if (m.From != 0 && m.From != 1) || m.QueuedRequest || agentFYIMessage(m) || m.Kind != "" || len(m.Attachments) > 0 {
@@ -1630,7 +1633,7 @@ func agentMessageMaySteer(c agentConversation, m agentMessage) bool {
 	}
 	return crewOwnAgentMessage(dest, source) && dest.Session != "" && !dest.External &&
 		dest.ShareID == "" && source.ShareID == "" &&
-		dest.FunctionCallID == "" && dest.ConditionJob == "" && source.FunctionCallID == "" && source.ConditionJob == "" &&
+		dest.FunctionCallID == "" && dest.ConditionJob == "" && source.FunctionCallID == "" &&
 		crossPersonOwner(source, dest.UserID) == ""
 }
 
@@ -1659,6 +1662,7 @@ func (api *StreamingAPI) steerAgentMessageReply(ctx context.Context, c agentConv
 		return false, nil
 	}
 	text := agentMessageText(c, m)
+	gateBound := api.bindSteeredWatcherReplyGate(ctx, dest.Session, source)
 	inputCtx, cancel := context.WithTimeout(ctx, liveCodingAgentInputTimeout)
 	defer cancel()
 	messageID := newSteerMessageID()
@@ -1668,7 +1672,30 @@ func (api *StreamingAPI) steerAgentMessageReply(ctx context.Context, c agentConv
 	if delivery.Provider == "" {
 		delivery.Provider = mcpagent.ReadAgentRuntimeInfo(runningAgent).Provider
 	}
-	return api.finishAgentMessageSteer(ctx, c, m, messageID, text, delivery, err)
+	steered, err := api.finishAgentMessageSteer(ctx, c, m, messageID, text, delivery, err)
+	if gateBound && !steered && err == nil {
+		clearSessionReplyGate(dest.Session) // Not sent: the message waits for its own turn, which binds the rule then.
+	}
+	return steered, err
+}
+
+// bindSteeredWatcherReplyGate keeps a watch's reply rule (Observe / Draft / Safe / Full) when its message steers into
+// a running turn instead of starting its own: the rule is bound to that turn, as a watcher turn binds it at admission,
+// and the next turn the person starts clears it. A turn that already has a rule keeps it. Reports whether it bound one.
+func (api *StreamingAPI) bindSteeredWatcherReplyGate(ctx context.Context, sessionID string, source agentMessageEndpoint) bool {
+	if source.ConditionJob == "" || sessionID == "" {
+		return false
+	}
+	if existing, active := activeSessionReplyGate(sessionID); active {
+		log.Printf("[SLACK_WAIT] event=steer_reply_rule session=%s watch=%s bound=false reason=turn_has_rule rule_watch=%s", sessionID, source.ConditionJob, existing.WatchID)
+		return false
+	}
+	api.syncSessionReplyGate(context.WithValue(ctx, deliveredAgentMessageKey{}, map[string]interface{}{
+		"condition_job": source.ConditionJob, "condition_user_id": source.UserID,
+	}), sessionID)
+	gate, bound := activeSessionReplyGate(sessionID)
+	log.Printf("[SLACK_WAIT] event=steer_reply_rule session=%s watch=%s bound=%t mode=%s", sessionID, source.ConditionJob, bound, gate.Mode)
+	return bound
 }
 
 var errAgentMessageSteerUnconfirmed = errors.New("Delivery unconfirmed. It will not be sent again automatically; check the receiving chat before sending it again.")
