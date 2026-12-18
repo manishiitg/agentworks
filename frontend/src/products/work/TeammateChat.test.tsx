@@ -571,7 +571,25 @@ it('renders Unified Share full-chat banners, countdown, expiry lock with Switch 
  expect(host.querySelector('[data-testid="shared-session-ended"]')?.textContent).toContain('This shared session ended.')
  expect(host.querySelector('[data-testid="switch-to-ask-button"]')).toBeNull()
 
- // 4. Full chat · View only under unified_share: no composer, "View only" banner, quiet "Ask separately" opens Direct Ask.
+ // 3b. Expired View-only share stays locked on "This shared session ended." (never leaks into View only).
+ f.team = {
+  target: { project: 'crew' },
+  view: {
+   unified_share: true,
+   team: { on: true, name: 'Ops' },
+   agents: [{
+    id: 'peer', name: 'Release Agent', owner_name: 'Sam', place: 'server', online: true,
+    in_team: false, shared: false, chat_invited: true, can_pair_write: false, can_message: false,
+    pair_expires_at: pastExpiry,
+   }],
+   reachable: [],
+  },
+ }
+ await act(async () => root.render(<Probe />))
+ expect(host.querySelector('[data-testid="shared-session-ended"]')?.textContent).toContain('This shared session ended.')
+ expect(host.querySelector('[data-testid="ask-separately-button"]')).toBeNull()
+
+ // 4. Fresh unexpired View-only share clears prior expired state: no composer, "View only" banner, quiet "Ask separately" opens Direct Ask.
  f.team = {
   target: { project: 'crew' },
   view: {
