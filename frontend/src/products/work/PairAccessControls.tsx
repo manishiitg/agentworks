@@ -23,50 +23,26 @@ export function PairingAvailability({ agent, target }: { agent?: TeamTabAgent; t
   </p>
 }
 
-function AccessSegment({ label, value, disabled, onChange }: {
+// Existing read-only grants remain visible. Only an explicit action can add replies.
+function AccessStatus({ label, value, disabled, onChange, exception }: {
   label: string
   value: PairAccessLevel
   disabled: boolean
-  onChange: (next: PairAccessLevel) => void
+  onChange: () => void
+  exception?: boolean
 }) {
   return (
-    <div role="group" aria-label={`Access for ${label}`} className="flex w-full items-stretch gap-0.5 rounded-lg border border-border bg-background p-0.5 sm:w-auto">
-      <button
-        type="button"
-        disabled={disabled}
-        aria-pressed={value === 'view'}
-        onClick={() => { if (value !== 'view') onChange('view') }}
-        className={`flex-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none ${
-          value === 'view'
-            ? 'border-primary bg-primary/10 text-primary'
-            : 'border-transparent text-muted-foreground hover:text-foreground'
-        }`}
-      >
-        View only
-      </button>
-      <button
-        type="button"
-        disabled={disabled}
-        aria-pressed={value === 'type'}
-        onClick={() => { if (value !== 'type') onChange('type') }}
-        className={`flex-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none ${
-          value === 'type'
-            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-            : 'border-transparent text-muted-foreground hover:text-foreground'
-        }`}
-      >
-        Read and reply
-      </button>
+    <div role="group" aria-label={`Access for ${label}`} className="flex items-center gap-2 text-xs">
+      <span className="text-muted-foreground">{value === 'view' ? 'View only' : 'Read and reply'}</span>
+      {(value === 'view' || exception) && (
+        <button type="button" disabled={disabled} onClick={onChange} className="text-primary hover:underline disabled:opacity-50">
+          {value === 'view' ? 'Allow replies' : 'Remove exception'}
+        </button>
+      )}
     </div>
   )
 }
 
-/**
- * Per-person and Whole Team pairing access controls (#8510, approved mockup mockups/pair-view-only/index.html):
- * - Off / Chosen people / Whole Team
- * - Chosen people: choose View only or Read and reply before adding (no temporary typing grant); toggle or remove each person independently.
- * - Whole Team: new invitation starts at Read and reply; Everyone toggle sets the Team default; individual exceptions differ in either direction and return to default when set to the Team setting.
- */
 export function PairAccessControls({
   unified,
   options,
@@ -157,9 +133,9 @@ export function PairAccessControls({
     }
   }
 
-  const updateChosenPerson = (userId: string, level: PairAccessLevel) => {
+  const updateChosenPerson = (userId: string) => {
     if (locked) return
-    const next = { ...chosenLevels, [userId]: level }
+    const next = { ...chosenLevels, [userId]: 'type' as const }
     void onSave(chosenPairPayload(next, chosenIds))
   }
 
@@ -171,10 +147,10 @@ export function PairAccessControls({
     void onSave(chosenPairPayload(next, restIds))
   }
 
-  const addChosenPerson = async (level: PairAccessLevel) => {
+  const addChosenPerson = async () => {
     if (locked || !selected) return
     const nextIds = chosenIds.includes(selected) ? chosenIds : [...chosenIds, selected]
-    const nextLevels = { ...chosenLevels, [selected]: level }
+    const nextLevels = { ...chosenLevels, [selected]: 'type' as const }
     const addedName = personById(selected).name
     const saved = await onSave(chosenPairPayload(nextLevels, nextIds), [addedName])
     if (saved) {
@@ -184,24 +160,22 @@ export function PairAccessControls({
     }
   }
 
-  const updateWholeTeamDefault = (level: PairAccessLevel) => {
+  const updateWholeTeamDefault = () => {
     if (locked) return
     // Changing Everyone drops individual exceptions that now match the new Team default.
-    void onSave(wholeTeamPairPayload(level, teamExceptions))
+    void onSave(wholeTeamPairPayload('type', teamExceptions))
   }
 
-  const updateWholeTeamPerson = (userId: string, level: PairAccessLevel) => {
+  const removeWholeTeamException = (userId: string) => {
     if (locked) return
     const next = { ...teamExceptions }
-    if (level === normalized.default) delete next[userId]
-    else next[userId] = level
+    delete next[userId]
     void onSave(wholeTeamPairPayload(normalized.default, next))
   }
 
   const addWholeTeamException = async () => {
-    if (locked || !selected) return
-    const exceptionLevel: PairAccessLevel = normalized.default === 'view' ? 'type' : 'view'
-    const next = { ...teamExceptions, [selected]: exceptionLevel }
+    if (locked || !selected || normalized.default !== 'view') return
+    const next = { ...teamExceptions, [selected]: 'type' as const }
     const saved = await onSave(wholeTeamPairPayload(normalized.default, next))
     if (saved) {
       setAdding(false)
@@ -235,9 +209,9 @@ export function PairAccessControls({
             <span className="min-w-0">
               <span className="block text-sm font-semibold">{choice.label}</span>
               <span className="block text-xs text-muted-foreground">{
-                choice.value === 'chosen' ? 'Choose who can read this chat and who can also reply.'
+                choice.value === 'chosen' ? 'Invite people to read and reply in this chat.'
                   : choice.value !== 'whole_team' ? choice.line
-                    : audience === 'whole_team' ? 'Everyone can read. You choose who can reply.'
+                    : audience === 'whole_team' ? 'Everyone can read this chat.'
                       : 'New teammates can read and reply by default.'
               }</span>
             </span>
@@ -249,7 +223,7 @@ export function PairAccessControls({
         <div className="mt-3">
           <div className="flex flex-col items-start gap-1.5 border-y border-border py-2.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-xs font-semibold text-foreground">Everyone</span>
-            <AccessSegment label="Whole Team" value={normalized.default} disabled={locked} onChange={updateWholeTeamDefault} />
+            <AccessStatus label="Whole Team" value={normalized.default} disabled={locked} onChange={updateWholeTeamDefault} />
           </div>
           {mirroredSet.size > 0 && (
             <div data-testid="pair-mirrored-team-summary" className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -271,14 +245,14 @@ export function PairAccessControls({
                         <span className="min-w-0 break-words text-xs font-medium text-foreground">{face.name}</span>
                         {renderMirroredBadge(id)}
                       </div>
-                      <AccessSegment label={face.name} value={level} disabled={locked} onChange={next => updateWholeTeamPerson(id, next)} />
+                      <AccessStatus label={face.name} value={level} disabled={locked} exception onChange={() => removeWholeTeamException(id)} />
                     </div>
                   )
                 })}
               </div>
             </>
           )}
-          {availableForAdd.length > 0 && (
+          {normalized.default === 'view' && availableForAdd.length > 0 && (
             adding ? (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 <select
@@ -300,7 +274,7 @@ export function PairAccessControls({
                     onClick={() => void addWholeTeamException()}
                     className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   >
-                    {normalized.default === 'view' ? 'Allow replies' : 'Set view only'}
+                    Allow replies
                   </button>
                 )}
                 <button type="button" disabled={busy} onClick={cancelAdding} className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -315,7 +289,7 @@ export function PairAccessControls({
                 className="mt-2.5 inline-flex items-center gap-1 rounded-lg border border-dashed border-primary/60 px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary/5 disabled:opacity-50"
               >
                 <Plus aria-hidden="true" className="h-3 w-3" />
-                {normalized.default === 'view' ? 'Let someone reply' : 'Make someone view only'}
+                Let someone reply
               </button>
             )
           )}
@@ -337,7 +311,7 @@ export function PairAccessControls({
                       {renderMirroredBadge(id)}
                     </div>
                     <div className="flex w-full items-center gap-1.5 sm:w-auto">
-                      <AccessSegment label={face.name} value={level} disabled={locked} onChange={next => updateChosenPerson(id, next)} />
+                      <AccessStatus label={face.name} value={level} disabled={locked} onChange={() => updateChosenPerson(id)} />
                       <button
                         type="button"
                         aria-label={`Remove ${face.name}`}
@@ -370,24 +344,14 @@ export function PairAccessControls({
                   ))}
                 </select>
                 {selected && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={locked}
-                      onClick={() => void addChosenPerson('type')}
-                      className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                    >
-                      Read and reply
-                    </button>
-                    <button
-                      type="button"
-                      disabled={locked}
-                      onClick={() => void addChosenPerson('view')}
-                      className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                    >
-                      View only
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => void addChosenPerson()}
+                    className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    Read and reply
+                  </button>
                 )}
                 <button type="button" disabled={busy} onClick={cancelAdding} className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
                   Cancel
@@ -408,14 +372,7 @@ export function PairAccessControls({
         </div>
       )}
 
-      {shownAudience !== 'only_me' ? (
-        <div className="mt-3 grid gap-1 text-xs text-muted-foreground">
-          <span><strong className="font-medium text-foreground">View only</strong> · Follow the chat without posting in it.</span>
-          <span><strong className="font-medium text-foreground">Read and reply</strong> · Read the conversation and send messages here.</span>
-        </div>
-      ) : teammates.length > 0 ? (
-        <p className="mt-2.5 text-xs text-muted-foreground">Choose people to give each one their own access.</p>
-      ) : (
+      {shownAudience === 'only_me' && teammates.length === 0 && (
         <p className="mt-2.5 text-xs text-muted-foreground">Add a person or Team in the Team panel to share this chat.</p>
       )}
     </>
