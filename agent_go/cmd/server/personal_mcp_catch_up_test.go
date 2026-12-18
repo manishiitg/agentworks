@@ -82,6 +82,11 @@ func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("register owner %s: %v", tc.ProjectID, err)
 		}
+		if tc.ProjectID != "proj-secret" {
+			if _, err := defaultProjectOwners().AddUser("work", tc.ProjectID+"-folder", "member"); err != nil {
+				t.Fatalf("add member to %s: %v", tc.ProjectID, err)
+			}
+		}
 		if err := writeCrewTeamAgentFixture(tc); err != nil {
 			t.Fatalf("seed %s: %v", tc.ProjectID, err)
 		}
