@@ -62,8 +62,11 @@ func (api *StreamingAPI) addTeamPageURL(ctx context.Context, c *UserClaims, t da
 	if crewTeamRemoteJSON(ctx, c.UserID, conn, http.MethodGet, "/api/dashboards/by-code/"+code, nil, &copy) == nil {
 		reason = "copy_mismatch"
 		if link := verifiedTeamPageURL(conn.Server, b.PeerProjectID, t.ID, id, code, source.Snapshot.Title, page, copy); link != "" {
-			out["online_url"] = link
-			out["online_audience"] = "Existing signed-in Team readers only. No access granted."
+			// The Team's server copy is the link people get (owner, 18 Dec, #8988); the Mac's own stays as local_url.
+			out["local_url"], out["url"] = out["url"], link
+			out["shareable"], out["scope"] = true, "team"
+			delete(out, "warning")
+			out["authentication"] = "Opens for signed-in people in this project's Team. This URL grants no access."
 			reason = "verified"
 		}
 	}
