@@ -460,8 +460,12 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
                       onFinished={finishedSession => {
                         setGuidedSession(finishedSession)
                         void refresh()
+                        window.dispatchEvent(new CustomEvent('provider-connections-changed', { detail: { refresh: true } }))
                       }}
-                      onClose={() => setGuidedSession(null)}
+                      onClose={() => {
+                        setGuidedSession(null)
+                        window.dispatchEvent(new CustomEvent('provider-connections-changed', { detail: { refresh: true } }))
+                      }}
                     />
                   )}
 

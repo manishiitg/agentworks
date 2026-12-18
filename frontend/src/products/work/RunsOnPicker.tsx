@@ -100,15 +100,19 @@ export function RunsOnPicker({ profileId, onChange, disabled, options: givenOpti
     return () => { cancelled = true }
   }, [profileId, givenOptions, accountsProduct])
 
-  // Signing in happens on the Providers screen; pick up the new account when the person is back.
+  // Signing in or installing a CLI happens on the Providers screen; pick up the new state when the person is back.
   useEffect(() => {
-    window.addEventListener('provider-connections-changed', refreshAccounts)
+    const onConnectionsChanged = () => {
+      refreshAccounts()
+      void loadProviderManifest()
+    }
+    window.addEventListener('provider-connections-changed', onConnectionsChanged)
     window.addEventListener('focus', refreshAccounts)
     return () => {
-      window.removeEventListener('provider-connections-changed', refreshAccounts)
+      window.removeEventListener('provider-connections-changed', onConnectionsChanged)
       window.removeEventListener('focus', refreshAccounts)
     }
-  }, [refreshAccounts])
+  }, [refreshAccounts, loadProviderManifest])
 
   const choices = useMemo(() => {
     const readyIds = readyCodingProviders(providerManifest, records).map(provider => provider.id)

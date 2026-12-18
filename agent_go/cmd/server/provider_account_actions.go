@@ -476,9 +476,28 @@ func museAccountStatus(target providerAccountTarget) (state, identity string) {
 func agyAccountStatus(ctx context.Context, target providerAccountTarget, verify bool, status providerAccountStatus) providerAccountStatus {
 	// `agy login --status` inspects stored OAuth credentials only and exits 1
 	// when a host or account authenticates with GEMINI_API_KEY / GOOGLE_API_KEY.
-	if envValue(target.Env, "GEMINI_API_KEY") != "" || envValue(target.Env, "GOOGLE_API_KEY") != "" {
+	// An ambient GEMINI_API_KEY on a Google-signed-in server account must not
+	// override Google OAuth status checks (#8881).
+	home := strings.TrimSpace(target.Home)
+	if home == "" {
+		home = strings.TrimSpace(envValue(target.Env, "HOME"))
+	}
+	apiKey := firstNonEmptyTrimmed(envValue(target.Env, "GEMINI_API_KEY"), envValue(target.Env, "GOOGLE_API_KEY"))
+	usesKey := apiKey != ""
+	if target.Server {
+		usesKey = agycli.UsesAPIKey(home, apiKey)
+	}
+	if usesKey {
 		return agyModelsAccountStatus(ctx, target, verify, status)
 	}
+	filteredEnv := make([]string, 0, len(target.Env))
+	for _, entry := range target.Env {
+		if strings.HasPrefix(entry, "GEMINI_API_KEY=") || strings.HasPrefix(entry, "GOOGLE_API_KEY=") {
+			continue
+		}
+		filteredEnv = append(filteredEnv, entry)
+	}
+	target.Env = filteredEnv
 	output, err := runProviderAccountCommand(ctx, target, providerStatusCommands["agy-cli"], providerStatusTimeout)
 	if err == nil {
 		status.State = "signed_in"
