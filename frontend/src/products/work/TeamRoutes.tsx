@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { AgentCardOnHover } from './AgentCardPreview'
-import { Bot, Pin } from 'lucide-react'
+import { Bot, Eye, Pin } from 'lucide-react'
+import { AgentInTeamMark } from '../../components/chat/AgentInTeamMark'
+import { Avatar } from '../../components/ui/Avatar'
 import type { TeamPanelAgent } from './TeamPanel'
 import { TeamPanelRow } from './TeamPanelRow'
 import { pairedPeer } from './teamRoster'
@@ -183,7 +185,6 @@ export function TeamRoutes({
     {(expanded || question) && <div hidden={!expanded} className="mx-1.5 divide-y divide-border">
       {specialists.map(row => {
         const access = unifiedShare && !row.mine ? (teammateAccessLevel(row, now) || 'ask') : 'ask'
-        const accessLabel = TEAMMATE_ACCESS_LABEL[access]
         const timer = unifiedShare && !row.mine && access !== 'ask' ? formatRemainingMinutes(row.pair_expires_at, now) : null
         const pinned = unifiedShare && !row.mine
           ? Boolean(
@@ -195,32 +196,37 @@ export function TeamRoutes({
           : false
         const pinPayload = !row.mine ? teamPanelAgentToPinned(row, liveProjectId, target.connection, now, pinScope?.folder) : undefined
         const actionLabel = row.mine ? 'Open' : (unifiedShare && access !== 'ask' ? 'Open' : 'Ask')
+        const owner = row.mine ? 'You' : row.person || 'Teammate'
+        const accessHint = access === 'collaborate' ? `Paired · ${TEAMMATE_ACCESS_LABEL.collaborate}` : access === 'view' ? TEAMMATE_ACCESS_LABEL.view : 'Shared · Ask only'
         return <div key={row.id} data-testid="team-agent-row" data-id={row.id} data-access={unifiedShare && !row.mine ? access : undefined}>
         <AgentCardOnHover agent={row} disabled={!expanded}>
-          {({visible, toggle, hide}) => <div className="flex items-start gap-1.5 py-2">
-            <button type="button" aria-label={'View profile for ' + row.name} aria-expanded={visible}
-              onClick={toggle} className="min-w-0 flex-1 rounded text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">
-              <span className="block font-medium leading-4 [overflow-wrap:anywhere]">{row.name}</span>
-              <span className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
-                <span className="truncate">{row.mine ? 'You' : row.person}</span>
-                {unifiedShare && !row.mine && (
-                  <span
-                    data-testid="team-agent-access"
-                    data-access={access}
-                    className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"
-                  >
-                    {accessLabel}
-                  </span>
-                )}
-                {timer && (
-                  <span
-                    data-testid="team-agent-timer"
-                    className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-muted-foreground"
-                  >
-                    ⏱ {timer}
-                  </span>
-                )}
-              </span>
+          {({visible, toggle, hide}) => <div className="flex min-w-0 items-center gap-1.5 py-1.5">
+            <button type="button" aria-label={'View profile for ' + row.name} aria-description={owner}
+              aria-expanded={visible} onClick={toggle} title={owner}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring">
+              <Avatar name={row.person || owner} avatar_url={row.avatar_url} avatar_color={row.avatar_color}
+                avatar_icon={row.avatar_icon} connection={target.connection ?? row.connection} className="size-5 text-[10px]" />
+            </button>
+            <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={row.mine || unifiedShare ? undefined : question === row.id} aria-label={`${actionLabel} ${row.name}`}
+              aria-description={[owner, !row.mine && accessHint, timer, row.purpose].filter(Boolean).join(' · ')}
+              onClick={() => {
+                hide()
+                if (row.mine) openOwn(row)
+                else if (unifiedShare) {
+                  if (access === 'ask' && pinPayload) launchDirectAskAgent(liveProjectId, target, pinPayload)
+                  else (onOpenTeammate || openOwn)(row)
+                }
+                else setQuestion(question === row.id ? '' : row.id)
+              }}>
+              <span className="min-w-0 flex-1 font-medium leading-4 [overflow-wrap:anywhere]">{row.name}</span>
+              {!row.mine && <span data-testid="team-agent-access" data-access={access} className="inline-flex shrink-0 items-center text-muted-foreground">
+                {access === 'view'
+                  ? <span role="img" aria-label={accessHint} title={accessHint}><Eye aria-hidden="true" className="size-3.5" /></span>
+                  : <AgentInTeamMark share={{ paired: access === 'collaborate', shared: access === 'ask', tooltip: accessHint }} />}
+              </span>}
+              {timer && <span data-testid="team-agent-timer" className="shrink-0 text-[10px] tabular-nums text-muted-foreground">⏱ {timer}</span>}
+              <span className="shrink-0 text-xs font-medium text-primary">{actionLabel}</span>
             </button>
             {unifiedShare && !row.mine && pinScope && pinPayload && (
               <button
@@ -234,17 +240,6 @@ export function TeamRoutes({
                 <Pin aria-hidden="true" className={`h-3.5 w-3.5 ${pinned ? 'fill-current' : ''}`} />
               </button>
             )}
-            <button type="button" className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-              aria-expanded={row.mine || unifiedShare ? undefined : question === row.id} aria-label={`${actionLabel} ${row.name}`} aria-description={row.purpose}
-              onClick={() => {
-                hide()
-                if (row.mine) openOwn(row)
-                else if (unifiedShare) {
-                  if (access === 'ask' && pinPayload) launchDirectAskAgent(liveProjectId, target, pinPayload)
-                  else (onOpenTeammate || openOwn)(row)
-                }
-                else setQuestion(question === row.id ? '' : row.id)
-              }}>{actionLabel}</button>
           </div>}
         </AgentCardOnHover>
         {!unifiedShare && !row.mine && question === row.id && <Suspense fallback={<p>Opening…</p>}>

@@ -68,7 +68,7 @@ it('lists my shared agents with Open, keeps private agents out, and pins a profi
     await act(async () => root.render(<TeamRoutes scope="team" agents={rows} target={{project:'team'}} openOwn={openOwn}/>))
     const click = (name: string) => act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')!.click())
     await click('Team Agents (1)')
-    expect(host.textContent).toContain('You')
+    expect(host.querySelector('[aria-label="View profile for Reviewer"]')?.getAttribute('title')).toBe('You')
     expect(host.textContent).not.toContain('Private helper')
     expect(host.querySelector('[aria-label="Ask Reviewer"]')).toBeNull()
     await click('View profile for Reviewer')
@@ -98,6 +98,8 @@ it('shows only profile details on Team Agent hover or focus, without sending an 
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (1)"]')!
     await act(async () => toggle.click())
     const ask = host.querySelector<HTMLButtonElement>('[aria-label="Ask Release helper"]')!
+    expect(host.textContent).not.toContain('Maintainer')
+    expect(host.querySelector('[aria-label="View profile for Release helper"]')?.getAttribute('title')).toBe('Maintainer')
     await act(async () => {
       ask.dispatchEvent(new MouseEvent('mouseover', { bubbles:true }))
       vi.advanceTimersByTime(200)

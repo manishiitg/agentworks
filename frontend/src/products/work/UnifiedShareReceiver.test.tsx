@@ -197,19 +197,30 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
       expect(rows).toHaveLength(4)
 
       const accessOf = (id: string) =>
-        host.querySelector(`[data-testid="team-agent-row"][data-id="${id}"] [data-testid="team-agent-access"]`)?.textContent
-      expect(accessOf('ask-named')).toBe('Ask')
-      expect(accessOf('view-only-1')).toBe('View only')
-      expect(accessOf('dual-1')).toBe('Read & reply')
-      expect(accessOf('crew:chat:bob-inh')).toBe('View only')
+        host.querySelector(`[data-testid="team-agent-row"][data-id="${id}"] [data-testid="team-agent-access"] [role="img"]`)
+      expect(accessOf('ask-named')?.getAttribute('aria-label')).toBe('Shared · Ask only')
+      expect(accessOf('view-only-1')?.getAttribute('aria-label')).toBe('View only')
+      expect(accessOf('dual-1')?.getAttribute('aria-label')).toBe('Paired · Read & reply')
+      expect(accessOf('crew:chat:bob-inh')?.getAttribute('aria-label')).toBe('View only')
+      expect(accessOf('ask-named')?.querySelector('svg')).toBeTruthy()
+      expect(accessOf('dual-1')?.innerHTML).not.toBe(accessOf('ask-named')?.innerHTML)
+      const photo = host.querySelector<HTMLButtonElement>('[aria-label="View profile for Release bot"]')!
+      expect(photo.title).toBe('Sam')
+      expect(photo.textContent).toBe('S')
+      expect(rows[0].textContent).not.toContain('Sam')
       expect(host.querySelector('[data-testid="team-agent-timer"]')?.textContent).toMatch(/⏱\s*\d+m/)
 
-      // Clicking Ask or Open launches the agent and NEVER auto-pins.
-      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Ask Release bot"]')!.click())
+      // The name and the action share one button. Click the name itself, not its nearby label.
+      const clickName = (label: string, name: string) => act(async () => {
+        const action = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+        const text = Array.from(action.querySelectorAll('span')).find(span => span.textContent === name)!
+        text.click()
+      })
+      await clickName('Ask Release bot', 'Release bot')
       expect(openAskSpy).toHaveBeenCalledTimes(1)
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Open Audit log"]')!.click())
       expect(openFullSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'view-only-1' }))
-      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Open Incident chat"]')!.click())
+      await clickName('Open Incident chat', 'Incident chat')
       expect(openFullSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'dual-1' }))
       expect(useSharedAgentPinsStore.getState().pinsFor(pinScope)).toEqual([])
 
@@ -218,6 +229,9 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Pin Incident chat"]')!.click())
       expect(useSharedAgentPinsStore.getState().isPinned(pinScope, 'view-only-1')).toBe(true)
       expect(useSharedAgentPinsStore.getState().isPinned(pinScope, 'dual-1')).toBe(true)
+
+      expect(openAskSpy).toHaveBeenCalledTimes(1)
+      expect(openFullSpy).toHaveBeenCalledTimes(2)
 
       // Unpin removes pin only — row remains visible in Team Agents on the right.
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Unpin Audit log"]')!.click())
