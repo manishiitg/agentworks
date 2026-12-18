@@ -12,10 +12,13 @@ export const TEAM_PANEL_SECTIONS: readonly { key: TeamPanelSectionKey; label: st
   { key: 'people', label: 'People' },
 ]
 
-/** Available toggleable Team panel sections for this view (#8839). */
+/** Available toggleable Team panel sections for this view (#8839, #9031).
+ * Duplicate Team Brain is omitted once the unified Brain panel is available,
+ * and retained only when the viewer has no access to the Brain panel (e.g. projectUser). */
 export function availableTeamPanelSections(
   view: Pick<TeamTabView, 'team' | 'team_panel' | 'panel_kind' | 'agents' | 'reachable'> | undefined,
   menuKeys?: readonly string[],
+  options?: { includeBrain?: boolean },
 ): { key: TeamPanelSectionKey; label: string }[] {
   if (!view || (!view.team.on && view.panel_kind !== 'online_team')) return []
   const hasOnboarding = Boolean(
@@ -28,6 +31,7 @@ export function availableTeamPanelSections(
     (view.reachable || []).some(row => !row.worker && Boolean(row.agent_id) && Boolean(row.address)),
   )
   return TEAM_PANEL_SECTIONS.filter(section => {
+    if (section.key === 'brain') return Boolean(options?.includeBrain)
     if (section.key === 'onboarding') return hasOnboarding
     if (section.key === 'agents') return hasAgents
     return true

@@ -152,16 +152,16 @@ function mapSheetKey(key: TeamPanelSheetKey | TeamDestination): TeamDestination 
   return key as TeamDestination
 }
 
-function sheetSectionKey(tab: TeamDestination | undefined): TeamPanelSectionKey | undefined {
+function sheetSectionKey(tab: TeamDestination | undefined, includeBrain: boolean): TeamPanelSectionKey | undefined {
   if (tab === 'catch_up') return 'catch_up'
   if (tab === 'onboarding') return 'onboarding'
-  if (tab === 'context') return 'brain'
+  if (tab === 'context') return includeBrain ? 'brain' : undefined
   if (tab === 'panel_agents') return 'agents'
   if (tab === 'panel_people') return 'people'
   return undefined
 }
 
-export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline }: { inline?: { onPlugins?: () => void; roster: (catchUp: ((users?: string[]) => void) | null, list?: PeopleListSlot, sectionDisplay?: TeamPanelSectionDisplay) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection }) {
+export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, people, initialTab, inline, brainPanelAvailable = true }: { inline?: { onPlugins?: () => void; roster: (catchUp: ((users?: string[]) => void) | null, list?: PeopleListSlot, sectionDisplay?: TeamPanelSectionDisplay) => ReactNode; select: (id?: string) => void }; projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; people?: ReactNode; workspacePath?: string; initialTab?: CrewTeamSection; brainPanelAvailable?: boolean }) {
   const state = useTeamTab(projectId)
   const [section, setSection] = useState<{ project: string; tab: TeamDestination } | undefined>(() => {
     const requested = initialTab ?? (inline ? undefined : pendingCrewTeamSection(projectId))
@@ -273,7 +273,8 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   if (view.new_team && !noTeam && !online) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   const catchUp = null
   const panelMenu = teamPanelMenu(view)
-  const panelSections = shell ? availableTeamPanelSections(view, panelMenu.map(item => item.key)) : []
+  const includeBrain = !brainPanelAvailable
+  const panelSections = shell ? availableTeamPanelSections(view, panelMenu.map(item => item.key), { includeBrain }) : []
   const hasOnboardingSection = panelSections.some(item => item.key === 'onboarding')
   const hideWithToast = (key: TeamPanelSectionKey, label: string) => {
     panelPrefs.hideSection(key)
@@ -285,15 +286,15 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
     onToggle: key => {
       const wasHidden = panelPrefs.hidden.has(key)
       panelPrefs.toggleSection(key)
-      if (!wasHidden && sheetSectionKey(sheet) === key) setSection(undefined)
+      if (!wasHidden && sheetSectionKey(sheet, includeBrain) === key) setSection(undefined)
     },
     onOpenHidden: key => choose(mapSheetKey(key)),
   } : undefined
-  const activeSheetSection = sheetSectionKey(sheet)
+  const activeSheetSection = sheetSectionKey(sheet, includeBrain)
   const canPinSheet = Boolean(activeSheetSection && panelPrefs.hidden.has(activeSheetSection))
   const showCatchUp = !panelPrefs.hidden.has('catch_up')
   const showOnboarding = hasOnboardingSection && !panelPrefs.hidden.has('onboarding')
-  const showBrain = !panelPrefs.hidden.has('brain')
+  const showBrain = includeBrain && !panelPrefs.hidden.has('brain')
   const showAgents = !panelPrefs.hidden.has('agents')
   const showPeople = !panelPrefs.hidden.has('people')
   const allPanelSectionsHidden = panelSections.length > 0 && panelSections.every(item => panelPrefs.hidden.has(item.key))

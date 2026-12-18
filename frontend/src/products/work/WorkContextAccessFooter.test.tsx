@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { Globe } from 'lucide-react'
 
-vi.mock('./TeamTab', () => ({ TeamTab: () => <div>Inline tabs</div> }))
+const capturedTeamTabProps = vi.hoisted(() => ({ brainPanelAvailable: undefined as boolean | undefined }))
+vi.mock('./TeamTab', () => ({ TeamTab: ({ brainPanelAvailable }: { brainPanelAvailable?: boolean }) => { capturedTeamTabProps.brainPanelAvailable = brainPanelAvailable; return <div>Inline tabs</div> } }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
 vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: ({ menu }: { menu?: ReactNode }) => <div>Team header{menu}</div> }))
 vi.mock('../../components/chat/PendingAgentForks', () => ({ PendingAgentForks: () => null }))
@@ -77,6 +78,16 @@ describe('WorkContextAccessFooter hook order', () => {
         root.render(<WorkContextAccessFooter {...baseProps} accessItems={[]} />)
       })
       expect(host.innerHTML).toBe('')
+
+      // #9031: projectUser (access.role === 'user', gated out of Brain panel by crew_panel_sources.go !projectUser)
+      // retains legacy Team Brain fallback; normal users with Brain panel access do not get a duplicate row.
+      const macTeamState = { ...emptyTeamState, view: { panel_kind: 'mac_team', team: { on: true } } } as TeamTabState
+      await act(async () => root.render(<WorkContextAccessFooter {...baseProps} showTeam teamState={macTeamState} access={{ role: 'user', tree: [], asking: [] }} accessItems={[sampleItem]} />))
+      expect(capturedTeamTabProps.brainPanelAvailable).toBe(false)
+      await act(async () => root.render(<WorkContextAccessFooter {...baseProps} showTeam teamState={macTeamState} access={{ role: 'owner', tree: [], asking: [] }} accessItems={[sampleItem]} />))
+      expect(capturedTeamTabProps.brainPanelAvailable).toBe(true)
+      await act(async () => root.render(<WorkContextAccessFooter {...baseProps} showTeam teamState={macTeamState} access={{ role: 'owner', tree: [], asking: [] }} brainPanelAvailable={false} accessItems={[sampleItem]} />))
+      expect(capturedTeamTabProps.brainPanelAvailable).toBe(false)
     } finally {
       await act(async () => root.unmount())
       host.remove()

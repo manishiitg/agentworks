@@ -68,6 +68,7 @@ export function WorkContextAccessFooter({
   onSelectPerson,
   onToggleTeamCollapsed,
   onHideTeam,
+  brainPanelAvailable,
 }: {
   projectId: string
   scope: string
@@ -85,6 +86,7 @@ export function WorkContextAccessFooter({
   onSelectPerson: (id?: string) => void
   onToggleTeamCollapsed: () => void
   onHideTeam: () => void
+  brainPanelAvailable?: boolean
 }) {
   const panelPrefs = useTeamPanelPrefs(projectId, teamState.target)
   // Remote Control and Artifacts live in WorkContextToolsStrip (#5754); this footer owns Team rows.
@@ -136,8 +138,9 @@ export function WorkContextAccessFooter({
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
   const renderTeamPanel = () => {
+    const effectiveBrainPanelAvailable = brainPanelAvailable ?? (access?.role !== 'user')
     const menu = teamState.view ? teamPanelMenu(teamState.view) : []
-    const sections = teamState.view ? availableTeamPanelSections(teamState.view, menu.map(item => item.key)) : []
+    const sections = teamState.view ? availableTeamPanelSections(teamState.view, menu.map(item => item.key), { includeBrain: !effectiveBrainPanelAvailable }) : []
     const sectionControl: TeamPanelSectionControl | undefined = sections.length > 0 ? {
       sections,
       hidden: panelPrefs.hidden,
@@ -155,7 +158,7 @@ export function WorkContextAccessFooter({
         onToggle={onToggleTeamCollapsed} needsCount={needsCount} />
       <PendingAgentForks state={teamState} place="menu" />
       {showTeam && <div className="min-w-0 pt-1 pb-0.5">
-        <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath}
+        <TeamTab key={scope} projectId={projectId} workspacePath={workspacePath} brainPanelAvailable={effectiveBrainPanelAvailable}
           initialTab={selectedPerson ? 'people' : undefined} inline={{ roster, onPlugins, select: onSelectPerson }} />
       </div>}
     </>
