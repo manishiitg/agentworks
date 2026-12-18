@@ -79,6 +79,8 @@ type appChoice struct {
 	Name string `json:"name"`
 }
 type appPublishResult struct {
+	Replayed bool `json:"already_published,omitempty"`
+	DataKept bool `json:"online_data_preserved,omitempty"`
 	// Local diagnostics only. Never accept stage or error text from a remote payload.
 	stage          string
 	SetupPending   bool              `json:"setup_pending,omitempty"`
@@ -225,8 +227,15 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	out.Agents = dest.Agents
 	publishing := mode == "publish"
 	out.stage = "revision_check"
-	if publishing && ((!standalone && revision != out.Revision) || expected != dest.Target) {
-		return out, fmt.Errorf("The local or online app changed. Review the latest versions")
+	reviewed := appReviewSnapshot{
+		Source:      appDigest([]any{localUser, t.ID, id, links}),
+		Destination: appDigest([]any{connection, conn.User.ID, team, in.Online, destID}),
+		Audience:    dest.ReviewKey, Revision: out.Revision, Target: dest.Target,
+	}
+	fingerprint := appDigest(in)
+	if publishing && !standalone && routes.Confirmed.replay(reviewed, fingerprint, revision, expected, dest, &out) {
+		log.Printf("[APP_PUBLISH] event=already_published project=%q target=%q app=%q", t.ID, in.Online, id)
+		return out, nil
 	}
 	out.stage = "dependencies"
 	out.Links = links
@@ -277,16 +286,13 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 				return out, err
 			}
 		}
-	} else if len(in.Tables) > 0 {
-		return out, fmt.Errorf("Republishing keeps the online data")
+	} else if len(in.Tables) > 0 && publishing {
+		return out, fmt.Errorf("An app already exists here. Check the online copy first. To update it, review and publish without tables; online data stays in place")
 	}
 	if !localOnly {
-		out.ReviewKey = appDigest([]any{connection, in.Online, dest.ReviewKey, dest.Target, release.Tables})
+		out.DataKept = dest.Target != "" && !standalone
 		if !publishing {
 			out.Seeds = release.Tables
-		}
-		if publishing && in.ReviewKey != out.ReviewKey {
-			return out, fmt.Errorf("Review the destination audience and selected rows again before publishing")
 		}
 	}
 	out.stage = "workflow_review"
@@ -333,13 +339,22 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			return out, fmt.Errorf("This workflow requires secrets. Set it up at the destination instead; no keys were moved")
 		}
 		out.Revision = appDigest(selectedWorkflow)
-		if publishing && revision != out.Revision {
-			return out, fmt.Errorf("The workflow changed. Review its current version")
-		}
+		reviewed.Revision = out.Revision
 		out.Links = appLinks{Workflows: []string{workflowID}}
 		release.Page.Title = selectedWorkflow.Definition.Name
 		out.LocalAgents = nil
 		out.Functions = nil
+	}
+	if !localOnly {
+		out.ReviewKey = reviewed.key(release.Tables)
+		if publishing {
+			out.stage = "revision_check"
+			if err := reviewed.check(in.ReviewKey, revision, expected, release.Tables); err != nil {
+				return out, err
+			}
+			// Only the matched snapshot may supply the destination compare-and-swap.
+			expected = reviewed.Target
+		}
 	}
 	out.stage = "schedule_review"
 	jobs, e := api.projectActions.JobsForUserProject(ctx, claims.UserID, t.ID)
@@ -506,7 +521,7 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	if err = crewTeamRemoteJSON(ctx, localUser, conn, "POST", "/api/dashboards", request, &dest); err != nil {
 		return out, err
 	}
-	if (!dest.Saved && !dest.SetupPending) || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
+	if dest.Target == "" || (!dest.Saved && !dest.SetupPending) || dest.Machine != out.Machine || (!standalone && !out.Machine && dest.Link == "") {
 		return out, fmt.Errorf("The server did not confirm the app. Check the destination before retrying")
 	}
 
@@ -514,7 +529,11 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 	release.AgentRoutes = dest.Routes
 	out.Routes = dest.Routes
 	out.WorkflowRoutes = dest.WorkflowRoutes
+	routes.Confirmed = nil
 	routes.IDs = dest.Routes
+	if routes.IDs == nil {
+		routes.IDs = map[string]string{}
+	}
 	out.stage = "route_save"
 	if e := routes.save(); e != nil {
 		return out, e
@@ -567,6 +586,12 @@ func (api *StreamingAPI) publishLocalApp(r *http.Request, claims *UserClaims, t 
 			return out, e
 		}
 		out.Moved[job.Schedule.ID] = online
+	}
+	if !standalone {
+		routes.Confirmed = &appPublishConfirmation{Snapshot: reviewed, Request: fingerprint, Installed: out.Target, Link: out.Link, Moved: out.Moved, WorkflowRoutes: out.WorkflowRoutes}
+		if err := routes.save(); err != nil {
+			return out, fmt.Errorf("Installed online but the confirmation could not be saved. Check the online app before retrying")
+		}
 	}
 	out.Saved = true
 	return out, nil

@@ -261,6 +261,7 @@ func (api *StreamingAPI) forwardQuestionToParent(p *pendingCodingAgentClarificat
 
 // workerForwardOut is a question a worker sent its parent that the parent has not answered yet.
 type workerForwardOut struct {
+	AppPlanID string
 	PromptID  string
 	Provider  string
 	Parent    string
