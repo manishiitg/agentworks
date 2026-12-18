@@ -26,3 +26,11 @@ it('#8880 shows schedule, webhook and worker turns as their own cards only when 
   expect(agentInboxMessage({ ...worker, automation_kind: 'example' })).toBeNull()
   expect(agentInboxMessage({ ...worker, display_content: '' })).toBeNull()
 })
+
+it('#8880 shows a message between a chat and the chat it sits under as Parent or Worker', () => {
+  const base = { source: 'agent_message', sender_label: 'Person · Release QA', display_content: 'Done', sender_origin: 'own_agent' }
+  expect(agentInboxMessage({ ...base, sender_relation: 'worker' })).toMatchObject({ origin: 'worker', automation: false })
+  expect(agentInboxMessage({ ...base, sender_relation: 'parent' })?.origin).toBe('parent')
+  // Only the person's own chats are related; a teammate's agent stays a Team agent.
+  expect(agentInboxMessage({ ...base, sender_origin: 'team_agent', sender_relation: 'parent' })?.origin).toBe('team_agent')
+})
