@@ -75,7 +75,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
       return
     }
     if (next === 'computer-use' && (!canEdit || !local)) return
-    if (!isWorkIntegrationTabEnabled(next === 'github' ? 'secrets' : next, enabledPanels) || next === 'brain' && !integrationProductAvailable('knowledgebase', allowedProducts)) return
+    if (!isWorkIntegrationTabEnabled(next === 'github' ? 'secrets' : next, enabledPanels)) return
     if (['connected', 'available', 'secrets', 'gmail', 'slack-account', 'github'].includes(next)) { setTab('apps'); setIntegrationSection(next as IntegrationSection); return }
     if (next === 'message-agents' && !integrationProductAvailable('bullpen', allowedProducts)) return
     const accessTarget = ACCESS_OPEN_TARGETS[target]

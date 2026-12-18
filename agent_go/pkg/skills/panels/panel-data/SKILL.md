@@ -8,11 +8,10 @@ metadata:
     - execute_shell_command
     - files
     - database
-    - brain_browse
-    - brain_read
-    - brain_update
+    - brain_search
+    - brain_repos
+    - company_brain
     - company_skills
-    - brain_access
     - list_skills
     - search_skills
     - import_skill
@@ -25,11 +24,10 @@ metadata:
     - execute_shell_command
     - files
     - database
-    - brain_browse
-    - brain_read
-    - brain_update
+    - brain_search
+    - brain_repos
+    - company_brain
     - company_skills
-    - brain_access
     - list_skills
     - search_skills
     - import_skill
