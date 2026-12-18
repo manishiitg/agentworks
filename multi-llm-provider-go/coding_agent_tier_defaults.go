@@ -97,14 +97,13 @@ func GetCodingAgentDefaultTierModels(provider Provider) (*CodingAgentDefaultTier
 			Low:    codingAgentReasoningRef(providerID, "muse-ember-1.1", "high"),
 		}, true
 	case ProviderAgyCLI:
-		// Effort is baked into agy's model slugs. Gemini 4 Hydrogen for Main
-		// and High; 3.8 Flash for Medium and Low (owner, 2026-11-13).
-		const agyModel = "gemini-3.8-flash"
+		// Effort is baked into agy's model slugs. Gemini 4 Neon for Main and
+		// High; Gemini Helium for Medium and Low (owner, 2026-12-18).
 		return &CodingAgentDefaultTierModels{
-			Main:   codingAgentReasoningRef(providerID, "gemini-4-hydrogen-high", "high"),
-			High:   codingAgentReasoningRef(providerID, "gemini-4-hydrogen-high", "high"),
-			Medium: codingAgentReasoningRef(providerID, agyModel+"-medium", "medium"),
-			Low:    codingAgentReasoningRef(providerID, agyModel+"-low", "low"),
+			Main:   codingAgentReasoningRef(providerID, "gemini-4-neon-high", "high"),
+			High:   codingAgentReasoningRef(providerID, "gemini-4-neon-high", "high"),
+			Medium: codingAgentReasoningRef(providerID, "gemini-helium-medium", "medium"),
+			Low:    codingAgentReasoningRef(providerID, "gemini-helium-low", "low"),
 		}, true
 	}
 
