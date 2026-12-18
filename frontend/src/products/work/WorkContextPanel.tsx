@@ -442,6 +442,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamActive || (!restrictedContext && teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team')))
+  const brainPanelAvailable = Boolean(ownMain && !restrictedContext && !macElsewhere && byId.has('mcp:brain') && access?.role !== 'user')
 
   const teamMenu = showAccessFooter && <WorkContextAccessFooter
       projectId={mainProjectId}
@@ -455,6 +456,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
       noTeamYet={noTeamYet}
       teamHidden={teamHidden}
       workspacePath={mainWorkspacePath}
+      brainPanelAvailable={brainPanelAvailable}
       onOpen={open}
       onPlugins={byId.has('memory:skills') ? () => openID('memory:skills') : undefined}
       onSelectPerson={selectPerson}
