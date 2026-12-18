@@ -659,7 +659,8 @@ type TeamMonitorResponse struct {
 	Summary     string                  `json:"summary,omitempty"`
 	// Overview: the viewer may see the board (admins only where company Teams are on, #8127). False, the reply keeps
 	// only each Team's own signals and no overview, people or summary.
-	Overview bool `json:"overview"`
+	Overview           bool `json:"overview"`
+	PersonalMCPCatchUp bool `json:"personal_mcp_catchup,omitempty"`
 }
 
 // TeamSharedPath identifies one shared folder or file entry inside a Team's folder list.
@@ -983,6 +984,7 @@ type TeamHelpLine struct {
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
 	UnifiedShare       bool   `json:"unified_share,omitempty"`
+	PersonalMCPCatchUp bool   `json:"personal_mcp_catchup,omitempty"`
 	SharePlacesEnabled bool   `json:"share_places_enabled,omitempty"`
 	PairTimerEnabled   bool   `json:"pair_timer_enabled,omitempty"`
 	PanelKind          string `json:"panel_kind,omitempty"`

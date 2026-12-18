@@ -244,3 +244,25 @@ it('pops up a received chat copy anywhere and opens it on this Mac',async()=>{
   expect(document.querySelector('[aria-label="Chat copy"]')).toBeNull()
  }finally{await act(async()=>root.unmount());host.remove()}
 })
+
+// #8986 Slice 4 Touch Point 1: top-bar Your Teams menu shows Catch up across all N Teams when flagged on and in 2+ Teams.
+it('shows Catch up across all N Teams in Your Teams when personal_mcp_catchup is on and in 2+ Teams',async()=>{
+ f.companyShow.mockClear()
+ f.list.mockResolvedValue({data:{overview:true,personal_mcp_catchup:true,connections:[{connection:'local',teams:[
+  {project_id:'t1',name:'Billing',people:[],agents:[],idle:[],needs:[]},
+  {project_id:'t2',name:'Mobile',people:[],agents:[],idle:[],needs:[]},
+ ]}]}})
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
+ try{
+  await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
+  await act(async()=>{host.querySelector<HTMLButtonElement>('[aria-label="Open Team monitor"]')!.click();await Promise.resolve()})
+  const panel=document.querySelector('[aria-label="Team monitor"]')!
+  const toggle=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('Catch up across all 2 Teams'))!
+  expect(toggle).toBeTruthy()
+  await act(async()=>{toggle.click();await Promise.resolve()})
+  const connect=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('Connect your personal agent'))!
+  expect(connect).toBeTruthy()
+  await act(async()=>{connect.click();await Promise.resolve()})
+  expect(f.companyShow).toHaveBeenCalledWith('endpoint')
+ }finally{await act(async()=>root.unmount());host.remove()}
+})

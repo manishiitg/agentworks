@@ -47,7 +47,8 @@ type crewTeamMonitorReply struct {
 	// Overview: the viewer may see the board (admins only where company Teams are on, #8127). False, the reply keeps the
 	// viewer's own Teams list (their cards, Pair invites, chat copies, Needs you) without the board, and the app shows no
 	// Team monitor button.
-	Overview bool `json:"overview"`
+	Overview           bool `json:"overview"`
+	PersonalMCPCatchUp bool `json:"personal_mcp_catchup,omitempty"`
 }
 
 // Team membership, not the own-project sidebar, is the monitor's inventory.
@@ -158,7 +159,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 			local.Company = crewTeamCompanyPeople(r.Context(), claims)
 		}
 	}
-	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}, Overview: overview}
+	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}, Overview: overview, PersonalMCPCatchUp: personalMCPCatchUpOn()}
 	failed := []string{}
 	if IsLocalMode() {
 		out.Connections[0].Network = "This Mac"

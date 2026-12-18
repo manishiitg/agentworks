@@ -81,6 +81,7 @@ type teamOnboardingStateResponse struct {
 	RemovedCount       int                          `json:"removed_count"`
 	BannerDismissed    bool                         `json:"banner_dismissed"`
 	BannerRevision     string                       `json:"banner_revision,omitempty"`
+	PersonalMCPCatchUp bool                         `json:"personal_mcp_catchup,omitempty"`
 }
 
 var teamOnboardingLocalMu sync.Mutex
@@ -452,11 +453,12 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 
 	out := teamOnboardingStateResponse{
 		Enabled:      true,
-		SetupAllowed: true,
-		Project:      bundle.Project,
-		Revision:     bundle.Revision,
-		Items:        resolved,
-		People:       bundle.People,
+		SetupAllowed:       true,
+		Project:            bundle.Project,
+		Revision:           bundle.Revision,
+		Items:              resolved,
+		People:             bundle.People,
+		PersonalMCPCatchUp: personalMCPCatchUpOn(),
 	}
 	bannerParts := []string{out.Project}
 	for _, ri := range resolved {

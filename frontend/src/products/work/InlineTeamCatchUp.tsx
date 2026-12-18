@@ -4,6 +4,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { fillOwnTabDraft, ownWritableTabs } from '../../utils/agentPurposeDraft'
 import { randomUUID } from '../../utils/randomUUID'
 import { BUILT_IN_CATCH_UP_PROMPT } from './catchUpDraft'
+import { copyPersonalMcpStarterPrompt, openPersonalMcpEndpoint } from './personalMcpCatchUp'
 import { teamAgentMail } from './TeamAgentAsk'
 import type { TeamTabView, TeamTarget } from './teamApi'
 import {
@@ -90,6 +91,7 @@ export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }:
   const [draft, setDraft] = useState('')
   const [savingPrompt, setSavingPrompt] = useState(false)
   const [promptError, setPromptError] = useState('')
+  const [starterCopied, setStarterCopied] = useState(false)
 
   const job = useRef<AbortController | null>(null)
   const allowed = new Set((view.reachable || []).filter(row => row.chat_readable && row.chat_share !== 'private')
@@ -344,6 +346,15 @@ export function InlineTeamCatchUp({ view, target, projectId, activity, onHide }:
           </button>
         </div>
       </div>
+      {view.personal_mcp_catchup && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+        <button type="button" onClick={openPersonalMcpEndpoint} className="font-medium text-primary hover:underline">
+          Also in Claude · Codex · Duet →
+        </button>
+        <button type="button" onClick={() => { void copyPersonalMcpStarterPrompt().then(ok => { if (ok) { setStarterCopied(true); window.setTimeout(() => setStarterCopied(false), 2000) } }) }}
+          className="text-[11px] text-muted-foreground hover:text-foreground">
+          {starterCopied ? 'Prompt copied' : 'Copy prompt'}
+        </button>
+      </div>}
     </div>}
 
     {customizeOpen && <div className="flex items-center gap-2 text-[11px] text-muted-foreground">

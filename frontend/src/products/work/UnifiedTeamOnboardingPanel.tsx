@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, ExternalLink, Lock, Plus } from 'lucide-react'
+import { Check, ExternalLink, Lock, Plus, Sparkles } from 'lucide-react'
+import { copyPersonalMcpStarterPrompt, openPersonalMcpEndpoint } from './personalMcpCatchUp'
 import {
   teamOnboardingApi,
   type TeamOnboardingApplyOp,
@@ -51,6 +52,7 @@ export function UnifiedTeamOnboardingPanel({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [starterCopied, setStarterCopied] = useState(false)
   const [showPublish, setShowPublish] = useState(false)
 
   // Quick bulk-publish composer state (supports adding commands, schedules, MCP steps, or referencing plugins/skills).
@@ -373,6 +375,43 @@ export function UnifiedTeamOnboardingPanel({
           </button>
         </div>
       </div>
+
+      {state.personal_mcp_catchup && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2 text-xs">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 font-medium text-foreground">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+              Connect Claude, Duet, Codex, or Muse for 1-ask Catch up across your Teams
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Starts in Read &amp; Act (default) · optional Strict Read-only mode anytime in Organization › MCP endpoint.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openPersonalMcpEndpoint}
+              className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+            >
+              Open MCP setup
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void copyPersonalMcpStarterPrompt().then(ok => {
+                  if (ok) {
+                    setStarterCopied(true)
+                    window.setTimeout(() => setStarterCopied(false), 2000)
+                  }
+                })
+              }}
+              className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+            >
+              {starterCopied ? 'Prompt copied' : 'Copy prompt'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <p role="status" className="rounded-lg bg-muted px-2.5 py-1.5 text-foreground">
