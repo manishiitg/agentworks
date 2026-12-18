@@ -357,6 +357,7 @@ func (api *StreamingAPI) deliverCrewMacWaiting(owner, project, pair string) {
 				continue
 			}
 			call.ID = uuid.NewString()
+			call.SenderLine = crewPairCurrentLine(project, firstNonEmptyTrimmed(person, owner), held.Tab, call.Caller)
 		}
 		result := send(call, 60*time.Second)
 		log.Printf("[CREW_MAC_WAITING] project=%s tab=%s action=deliver_held operation=%s inbox=%q status=%d", project, held.Tab, call.Operation, held.Inbox, result.Status)

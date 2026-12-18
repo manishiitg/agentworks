@@ -228,7 +228,7 @@ func (api *StreamingAPI) handleProjectAgents(w http.ResponseWriter, r *http.Requ
 	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: a.StorageUser, Username: a.StorageUser})
 	ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: sender, SenderName: name, Owner: rec, Typed: true})
 	log.Printf("[PROJECT_AGENT] event=send project=%q user=%q chat=%q submission=%q mode=%q", project, sender, key, id, in.DeliveryMode)
-	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, id, nil, AgentProfileChatRequest{ConversationKey: key, DeliveryMode: apicontract.ChatDeliveryMode(in.DeliveryMode)})
+	api.dispatchSharedChat(w, ctx, a.Session, sender, name, in.Message, "", id, nil, AgentProfileChatRequest{ConversationKey: key, DeliveryMode: apicontract.ChatDeliveryMode(in.DeliveryMode)})
 }
 
 // Project viewers see only admitted project messages. The storage user's
