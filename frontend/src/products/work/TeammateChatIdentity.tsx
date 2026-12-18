@@ -1,8 +1,9 @@
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Clock, Eye, Users, WifiOff } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
+import { ClaudeAIMirrorControl } from './ClaudeAILinkMenuItem'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { ownerShortName, teamAgentPerson } from '../../components/chat/chatTabName'
@@ -12,6 +13,7 @@ import { teamAgentFor, useTeamTab, type TeamTabAgent, type WorkContext } from '.
 import { isOnlineProjectBuilderRead } from './teamRoster'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { ModeChip, ModeIntro, teammateChatMode, type TeammateChatMode } from './TeammateChatMode'
+import { canAskSeparatelyFromAgent, directAskAgentFromTeamRow, isUnifiedShareEnabled, pairExpiresAtOf, usePairCountdown } from './unifiedShareReceiver'
 
 
 /** Display only the observed tab and its server row, never the last own tab. */
@@ -37,8 +39,17 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const person=teamAgentPerson(agent?.owner_name,agent?.online_project)||ownerShortName(ownerPerson?.name||tab?.metadata?.agentProfileTabOwnerName||'another person')
  const pairViewOnly=Boolean(agent?.chat_invited&&!agent?.can_pair_write)
  const canMessage=Boolean(agent?.can_message)
+ const unifiedShare=isUnifiedShareEnabled(team.view)
+ const pairExpiresAt=pairExpiresAtOf(agent)
+ const canAskSeparately=canAskSeparatelyFromAgent(agent,reach)
+ const directAskAgent=directAskAgentFromTeamRow(tab?.metadata?.agentProfileProjectId||'',team.view?.team?.name||undefined,team.target?.connection,agent,reach,person)
  return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url||ownerPerson?.avatar_url,avatar_icon:agent?.avatar_icon||ownerPerson?.avatar_icon,avatar_color:agent?.avatar_color||ownerPerson?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||undefined,purpose:agent?.purpose,questions:agent?.examples,questionsOnly:Boolean(agent?.questions_only),person,place:agent?.place==='mac'?`${person}'s Mac`:(agent?.place==='server'||projectBuilderRead)?'the server':'another computer',online:reach?.online??agent?.online??(projectBuilderRead?true:undefined),working:agent?.activity==='running',hidden:!agent?.can_pair_write&&!agent?.chat_invited&&!projectBuilderRead&&!!agent?.chat_private_line,
   inTeam:Boolean(agent?.in_team), invited:Boolean(agent?.chat_invited),
+  shared:Boolean(agent?.shared||agent?.org_shared),
+  unifiedShare,
+  pairExpiresAt,
+  canAskSeparately,
+  directAskAgent,
   terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
   pairViewOnly,
@@ -106,22 +117,22 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  if(!identity)return null
  const {project,backTabId,backName}=backInfo
  const viewOnly=Boolean(!identity.canPairWrite&&(identity.pairViewOnly||(identity.projectBuilderRead&&!identity.ask.address)))
- return <SharedChatHeader identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden,viewOnly})}
+ return <SharedChatHeader identity={identity} unifiedShare={identity.unifiedShare} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,privateLine:identity.hidden,viewOnly})}
   backLabel={backName?`Back to ${backName}`:'Back'} onBack={project?()=>backTabId?openAgentTab(backTabId):openAppProduct({surface:'work',id:project}):undefined}>
   {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
  </SharedChatHeader>
 }
 
-export function SharedChatHeader({identity,mode,onBack,backLabel='Back to chat',children}:Parameters<typeof TeammateAgentIdentity>[0]&{onBack?:()=>void;backLabel?:string;children?:React.ReactNode}) {
+export function SharedChatHeader({identity,mode,onBack,backLabel='Back to chat',unifiedShare=false,children}:Parameters<typeof TeammateAgentIdentity>[0]&{onBack?:()=>void;backLabel?:string;children?:React.ReactNode}) {
  return <div className="flex min-w-0 flex-1 items-center gap-1.5">
   {onBack&&<button type="button" aria-label={backLabel} title={backLabel} onClick={onBack} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
-  <TeammateAgentIdentity identity={identity} mode={mode}/>
+  <TeammateAgentIdentity identity={identity} mode={mode} unifiedShare={unifiedShare}/>
   {children}
  </div>
 }
 
-export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {
+export function TeammateAgentIdentity({identity,mode,unifiedShare=false}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode;unifiedShare?:boolean}) {
  const {name,purpose,person,place,online,working,avatar,connection,workContext}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  const whereLabel=place==='the server'?`${person} · the server`:person
@@ -131,12 +142,53 @@ export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;pro
    <span className="flex min-w-0 items-center gap-1.5">
     <span className="shrink-0 font-semibold text-foreground">{name}</span>
     <span className="min-w-0 truncate text-xs text-muted-foreground" title={place}>{whereLabel}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}</span>
-    <ModeChip mode={mode}/><ModeIntro/>
+    <ModeChip mode={mode} unifiedShare={unifiedShare}/><ModeIntro unifiedShare={unifiedShare}/>
    </span>
    {(purpose||workContext?.team_issue)&&<span className="flex min-w-0 items-center gap-1.5">
     {workContext&&<WorkContextChip workContext={workContext} interactive/>}
     {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
    </span>}
   </span>
+ </div>
+}
+
+/** §4 Unified Share 1-line honest top banner for a teammate's full chat (gated on view.unified_share). */
+export function TeammateFullChatBanner({tabId}:{tabId?:string|null}) {
+ const identity=useTeammateChatIdentity(tabId)
+ const countdown=usePairCountdown(identity?.unifiedShare?identity.pairExpiresAt:undefined)
+ if(!identity||!identity.unifiedShare||identity.hidden)return null
+ const isReadReply=Boolean(identity.canPairWrite)
+ const isViewOnly=Boolean(!isReadReply&&(identity.pairViewOnly||identity.projectBuilderRead||identity.readable))
+ if(!isReadReply&&!isViewOnly)return null
+ const expired=Boolean(countdown?.expired)
+ const owner=identity.person||'Teammate'
+ const isOnlineServer=identity.place==='the server'
+ const isMacOffline=!isOnlineServer&&identity.online===false
+ const modeLabel=isReadReply?'Read & reply':'View only'
+ const tone=expired
+  ?'border-amber-500/35 bg-amber-500/10 text-foreground'
+  :isReadReply
+   ?'border-emerald-500/25 bg-emerald-500/10 text-foreground'
+   :'border-border bg-muted/40 text-foreground'
+ return <div role="status" data-testid="full-chat-banner" data-mode={expired?'expired':isReadReply?'read_reply':'view_only'} className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs ${tone}`}>
+  <span className="flex min-w-0 items-center gap-1.5">
+   {expired
+    ?<Clock aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"/>
+    :isMacOffline
+     ?<WifiOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"/>
+     :isReadReply
+      ?<Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"/>
+      :<Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/>}
+   <span className="min-w-0 truncate">
+    {expired
+     ?<>This shared session ended</>
+     :<>In <strong className="font-semibold">{owner}&apos;s</strong> live chat · <strong className="font-semibold">{modeLabel}</strong>{countdown?.label&&<> · <span data-testid="full-chat-countdown" className="inline-flex items-center gap-0.5 font-medium">⏱ {countdown.label}</span></>}{isMacOffline&&<span className="text-muted-foreground"> · {owner}&apos;s Mac is offline — can&apos;t reply right now</span>}</>}
+   </span>
+  </span>
+  {!expired&&isOnlineServer&&identity.sessionId&&(
+   <span className="flex shrink-0 items-center gap-1.5">
+    <ClaudeAIMirrorControl sessionId={identity.sessionId} projectId={identity.project} connection={identity.ask.target?.connection} compact/>
+   </span>
+  )}
  </div>
 }
