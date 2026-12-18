@@ -15,18 +15,19 @@ import (
 )
 
 type continuePlace struct {
-	Space       string `json:"space,omitempty"`
-	Kind        string `json:"kind"`
-	Connection  string `json:"connection"`
-	Team        string `json:"team,omitempty"`
-	Project     string `json:"project"`
-	Name        string `json:"name"`
-	ProjectName string `json:"project_name"`
-	Problem     string `json:"problem,omitempty"`
+	server, account string // local identity behind the opaque pick, never accepted from JSON
+	Space           string `json:"space,omitempty"`
+	Kind            string `json:"kind"`
+	Connection      string `json:"connection"`
+	Team            string `json:"team,omitempty"`
+	Project         string `json:"project"`
+	Name            string `json:"name"`
+	ProjectName     string `json:"project_name"`
+	Problem         string `json:"problem,omitempty"`
 }
 
 func (p continuePlace) matches(q continuePlace) bool {
-	return p.Problem == "" && p.Connection != "" && p.Connection == q.Connection && p.Space == q.Space && p.Kind == q.Kind && p.Team == q.Team && p.Project == q.Project
+	return (q.account == "" || (p.account == q.account && p.server == q.server)) && p.Problem == "" && p.Connection != "" && p.Connection == q.Connection && p.Space == q.Space && p.Kind == q.Kind && p.Team == q.Team && p.Project == q.Project
 }
 
 type continueSource struct{ user, project, chat string }

@@ -37,6 +37,7 @@ func validateMineSpaces(records map[string]projectOwnerRecord) error {
 }
 
 type mineSpaceView struct {
+	Account string `json:"account,omitempty"`
 	Project string `json:"project"`
 	Name    string `json:"name"`
 	Created bool   `json:"created"`
@@ -108,6 +109,14 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		refuse(403, "account_required", "Use your own signed-in server account and project.")
 		return
 	}
+	macSource, account := source, ""
+	if r.URL.Query().Get("via") == "mac" {
+		account = actor
+		if expected := r.URL.Query().Get("account"); expected != "" && expected != actor {
+			refuse(403, "account_changed", "Check your server sign-in and try again.")
+			return
+		}
+	}
 	key, own, why := mineSource(c, source, r.URL.Query().Get("via"))
 	if why != "" {
 		if why == "multiple_links" {
@@ -135,10 +144,14 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		if rec.OwnerID != actor || rec.MineFor != source || rec.Product != crewProfileID {
 			continue
 		}
+		if account != "" && !macMineTarget(actor, macSource, rec.ProjectID) {
+			refuseMacMine(w)
+			return
+		}
 		if create {
 			log.Printf("[ONLINE_SPACE] event=linked actor=%q source=%q project=%q reason=existing_mine", actor, source, rec.ProjectID)
 		}
-		externalJSON(w, mineSpaceView{Project: rec.ProjectID, Name: crewTeamProjectName(rec.ProjectID)})
+		externalJSON(w, mineSpaceView{Account: account, Project: rec.ProjectID, Name: crewTeamProjectName(rec.ProjectID)})
 		return
 	}
 	// Both a joined Team and a direct online request refer to the same project.
@@ -149,7 +162,7 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		name = mineSpaceName(title)
 	}
 	if !create {
-		externalJSON(w, mineSpaceView{Name: name})
+		externalJSON(w, mineSpaceView{Account: account, Name: name})
 		return
 	}
 	var input struct {
@@ -175,6 +188,10 @@ func (api *StreamingAPI) handleMineSpace(w http.ResponseWriter, r *http.Request)
 		refuse(409, "creation_failed", "Could not create your Just me project. Check the project name and try again.")
 		return
 	}
+	if account != "" && !macMineTarget(actor, macSource, id) {
+		refuseMacMine(w)
+		return
+	}
 	log.Printf("[ONLINE_SPACE] event=created actor=%q source=%q project=%q reason=first_mine title_source=source_project", actor, source, id)
-	externalJSON(w, mineSpaceView{Project: id, Name: name, Created: true})
+	externalJSON(w, mineSpaceView{Account: account, Project: id, Name: name, Created: true})
 }
