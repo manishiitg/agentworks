@@ -764,7 +764,7 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 		}
 		repo.Head = continueOnlineGit(top, "rev-parse", "--verify", "HEAD^{commit}")
 		if repo.Head != "" {
-			_, err := fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", repo.Head, "--not", "--remotes"), &repo.Unpushed)
+			_, err := fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", repo.Head, "--not", "--remotes=origin"), &repo.Unpushed)
 			repo.scanFailed = err != nil || listed == nil
 		}
 		repo.workBranch = repo.Branch
@@ -1516,7 +1516,7 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 	answer := make(chan continueOnlineReply, 1)
 	turnCtx := context.WithoutCancel(ctx)
 	go func() {
-		reply, err := api.continueOnlineTurn(turnCtx, claims.UserID, key, in.Message)
+		reply, err := api.continueOnlineSelectedTurn(turnCtx, claims.UserID, key, in.Message, in.AI)
 		res := continueTurnOutcome(reply, err)
 		if err != nil {
 			log.Printf("[CONTINUE_ONLINE] event=turn_failed project=%s chat=%s reason=destination_turn_failed", project, chatID)
@@ -1592,6 +1592,23 @@ func (api *StreamingAPI) handleContinueFromMacCheck(w http.ResponseWriter, r *ht
 
 // continueOnlineTurn runs one turn in the person's own online agent, like a message typed in it.
 func (api *StreamingAPI) continueOnlineTurn(ctx context.Context, userID, key, text string) (string, error) {
+	return api.continueOnlineSelectedTurn(ctx, userID, key, text, nil)
+}
+
+// An explicit "keep my account" must still match after project policy and
+// per-chat defaults resolve the actual request. Never substitute another login.
+func matchesContinuedModel(req map[string]any, required *destinationModel) bool {
+	if required == nil {
+		return true
+	}
+	provider, _ := req["provider"].(string)
+	connection, _ := req["connection_id"].(string)
+	model, _ := req["model_id"].(string)
+	return provider != "" && provider == required.Provider && required.Connection != "" &&
+		canonicalProviderConnectionID(provider, connection) == required.Connection && (required.Model == "" || model == required.Model)
+}
+
+func (api *StreamingAPI) continueOnlineSelectedTurn(ctx context.Context, userID, key, text string, required *destinationModel) (string, error) {
 	profile, err := api.agentProfiles.Resolve(crewProfileID, 0, userID)
 	if err != nil {
 		return "", err
@@ -1609,6 +1626,10 @@ func (api *StreamingAPI) continueOnlineTurn(ctx context.Context, userID, key, te
 	if err != nil {
 		return "", err
 	}
+	if !matchesContinuedModel(reqMap, required) {
+		log.Printf("[CONTINUE_ONLINE] event=turn_refused chat=%s reason=selected_model_changed", key)
+		return "", fmt.Errorf("the prepared turn does not match your selected account or model; check this chat’s model before sending")
+	}
 	reqMap["triggered_by"] = "code_chat"
 	reqMap["triggered_by_label"] = "From your Mac"
 	result, err := api.startSessionInternalWithResult(ctx, reqMap, sessionID, userID, nil)
@@ -1623,7 +1644,11 @@ func (api *StreamingAPI) continueOnlineTurn(ctx context.Context, userID, key, te
 	if !continueGitName.MatchString(provider) {
 		provider = "unspecified"
 	}
-	log.Printf("[CONTINUE_ONLINE] event=turn_route chat=%s query=%s provider=%s route=%s completed=%t", key, result.QueryID, provider, route, err == nil)
+	model, _ := reqMap["model_id"].(string)
+	if !continueGitName.MatchString(model) {
+		model = "unspecified"
+	}
+	log.Printf("[CONTINUE_ONLINE] event=turn_route chat=%s query=%s provider=%s model=%s route=%s completed=%t", key, result.QueryID, provider, model, route, err == nil)
 	return result.FinalResponse, err
 }
 

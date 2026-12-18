@@ -885,42 +885,49 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		text = "Dev box agent started"
 	}
 	plan.setupIncomplete = plan.setupIncomplete || len(problems) > 0
+	done.SetupState = "pending"
 	if reply.TurnState == "failed" {
 		text = "Online chat created, but its first turn failed"
-	} else if !reply.StillWorking && strings.TrimSpace(reply.Reply) != "" && !reply.readyPrefix() {
-		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
-	}
-	// Reuse the existing Mac follow-up, only after this exact chat opened.
-	// A real question already needs an answer; avoid a second turn in that case.
-	if done.FollowUp == "" {
-		route := fmt.Sprintf("using server_project_files action=continue_online_answer project=%q chat_id=%q", plan.ProjectID, reply.ChatID)
-		if !plan.Machine && reply.Address != "" {
-			route = fmt.Sprintf("using messages action=ask target=%q submission_id=%q", reply.Address, "setup-"+reply.ChatID)
-		}
-		done.FollowUp = fmt.Sprintf("Check the completed handoff. Send one setup check %s. Ask the new agent to verify its working folder, expected files and branches, available conversation context and required tools, then reply with what is ready or missing. No changes, credentials or private content. Do not repeat the move or try another destination. Report readiness only from its reply; if pending, say so.", route)
+		plan.setupIncomplete = true
+		done.FollowUp = fmt.Sprintf("The destination chat was created but its first turn failed. Report the failure without private details. Do not send another turn, change accounts, move again or publish anything. Mark server_project_files action=continue_online_status project=%q chat_id=%q setup_state=missing.", plan.ProjectID, reply.ChatID)
 	} else {
-		done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
-	}
-	if plan.App != "" {
-		route := plan.ProjectID
-		if plan.Machine {
-			route += " with placement=machine"
+		if !reply.StillWorking && strings.TrimSpace(reply.Reply) != "" && !reply.readyPrefix() {
+			done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 		}
-		done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the review's revision and review_key. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
-		log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, plan.App, plan.ProjectID, reply.ChatID)
+		// Reuse the existing Mac follow-up, only after this exact chat opened.
+		// A real question already needs an answer; avoid a second turn in that case.
+		if done.FollowUp == "" {
+			route := fmt.Sprintf("using server_project_files action=continue_online_answer project=%q chat_id=%q", plan.ProjectID, reply.ChatID)
+			if !plan.Machine && reply.Address != "" {
+				route = fmt.Sprintf("using messages action=ask target=%q submission_id=%q", reply.Address, "setup-"+reply.ChatID)
+			}
+			done.FollowUp = fmt.Sprintf("Check the completed handoff. Send one setup check %s. Ask the new agent to verify its working folder, expected files and branches, available conversation context and required tools, then reply with what is ready or missing. No changes, credentials or private content. Do not repeat the move or try another destination. Report readiness only from its reply; if pending, say so.", route)
+		} else {
+			done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
+		}
+		if plan.App != "" {
+			route := plan.ProjectID
+			if plan.Machine {
+				route += " with placement=machine"
+			}
+			done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the review's revision and review_key. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
+			log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, plan.App, plan.ProjectID, reply.ChatID)
+		}
+		if len(plan.agentChecks) > 0 {
+			done.FollowUp += " Specifically confirm " + strings.Join(plan.agentChecks, ", ") + " in that same reply. Report missing if any required item remains unverified. Use read-only checks; never print key values."
+		}
+		done.FollowUp += " " + continueModelAdvice + " First destination turn: " + firstNonEmptyTrimmed(reply.TurnState, "unconfirmed") + "."
+		done.FollowUp += fmt.Sprintf(" After receiving the destination reply, update the Mac card with server_project_files action=continue_online_status project=%q chat_id=%q setup_state=ready only if required checks passed, or setup_state=missing if anything required is missing. Describe missing items in chat without secrets. If awaiting a reply, leave the card pending and update it when the reply arrives.", plan.ProjectID, reply.ChatID)
 	}
-	if len(plan.agentChecks) > 0 {
-		done.FollowUp += " Specifically confirm " + strings.Join(plan.agentChecks, ", ") + " in that same reply. Report missing if any required item remains unverified. Use read-only checks; never print key values."
-	}
-	done.SetupState = "pending"
-	done.FollowUp += " " + continueModelAdvice + " First destination turn: " + firstNonEmptyTrimmed(reply.TurnState, "unconfirmed") + "."
-	done.FollowUp += fmt.Sprintf(" After receiving the destination reply, update the Mac card with server_project_files action=continue_online_status project=%q chat_id=%q setup_state=ready only if required checks passed, or setup_state=missing if anything required is missing. Describe missing items in chat without secrets. If awaiting a reply, leave the card pending and update it when the reply arrives.", plan.ProjectID, reply.ChatID)
 	continueOnlineCards.Lock()
 	if ctx.Err() != nil || plan.Status != "moving" || n >= len(plan.Steps) {
 		continueOnlineCards.Unlock()
 		return
 	}
 	plan.Steps[n] = continueOnlineStep{Text: text, State: "done"}
+	if reply.TurnState == "failed" {
+		plan.Steps[n].State = "failed"
+	}
 	plan.accessReceipt = reply.AccessReceipt
 	plan.Done, plan.Status = done, "moved"
 	continueOnlineCards.Unlock()

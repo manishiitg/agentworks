@@ -150,3 +150,27 @@ func TestRunOnlineDestinationEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestRunOnlinePreparedRoute(t *testing.T) {
+	required := &destinationModel{Provider: "coding", Model: "chosen", Connection: "own"}
+	req := map[string]any{"provider": "coding", "model_id": "chosen", "connection_id": "own"}
+	if !matchesContinuedModel(req, required) {
+		t.Fatal("same account rejected")
+	}
+	for k, v := range map[string]string{"provider": "different", "connection_id": "global:coding", "model_id": "other"} {
+		orig := req[k]
+		req[k] = v
+		if matchesContinuedModel(req, required) {
+			t.Errorf("accepted changed %s", k)
+		}
+		req[k] = orig
+	}
+	delete(req, "connection_id")
+	if matchesContinuedModel(req, required) {
+		t.Fatal("missing personal account accepted")
+	}
+	required.Connection = "global:coding"
+	if !matchesContinuedModel(req, required) || !matchesContinuedModel(req, nil) {
+		t.Fatal("canonical global/default rejected")
+	}
+}
