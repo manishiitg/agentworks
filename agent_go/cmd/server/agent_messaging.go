@@ -1608,11 +1608,13 @@ func (api *StreamingAPI) finishAgentMessageSteer(ctx context.Context, c agentCon
 	}
 	provider := string(delivery.Provider)
 	label, senderAgent, senderChannel := agentMessageSender(ctx, source, dest.UserID)
-	api.recordAttributedCodingAgentUserMessage(dest.Session, text, provider, messageID, status, "", map[string]interface{}{
+	steerMeta := map[string]interface{}{
 		"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel,
 		"sender_kind": agentMessageSenderKind(source), "sender_user_id": source.UserID, "agent_message_inbox": c.ID,
 		"display_content": m.Text, "agent_message_instructions": agentMessageInstructions(c.ID),
-	})
+	}
+	api.stampAgentMessageOrigin(ctx, steerMeta, c, m, source, dest)
+	api.recordAttributedCodingAgentUserMessage(dest.Session, text, provider, messageID, status, "", steerMeta)
 	if unconfirmed {
 		log.Printf("[AGENT_MESSAGE] steer %s into %s unconfirmed; held without automatic resend", m.ID, dest.Session)
 		return true, errAgentMessageSteerUnconfirmed
@@ -1842,6 +1844,7 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 			deliveryMeta["condition_job"] = source.ConditionJob
 			deliveryMeta["condition_user_id"] = source.UserID
 		}
+		api.stampAgentMessageOrigin(ctx, deliveryMeta, c, m, source, dest)
 		ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, deliveryMeta)
 	}
 
