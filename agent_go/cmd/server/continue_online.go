@@ -73,10 +73,11 @@ type continueOnlineRepo struct {
 	Remote string `json:"remote"`
 	Branch string `json:"branch"`
 	// Checkout is where the online agent checks the branch out, inside the online project.
-	Checkout     string `json:"checkout"`
-	Head         string `json:"head,omitempty"` // reviewed base; the destination copy pins the snapshot instead
-	scanFailed   bool
-	CheckoutOnly bool `json:"checkout_only,omitempty"`
+	Checkout                 string `json:"checkout"`
+	Head                     string `json:"head,omitempty"` // reviewed base; the destination copy pins the snapshot instead
+	scanFailed               bool
+	sourceBranch, workBranch string
+	CheckoutOnly             bool `json:"checkout_only,omitempty"`
 	// Changed: files sent on the branch; Unpushed: commits not on any remote yet (always sent with HEAD).
 	Changed  int                      `json:"changed"`
 	Unpushed int                      `json:"unpushed"`
@@ -90,6 +91,8 @@ type continueOnlineRepo struct {
 // continueOnlinePlan is what the popup and the plan card show and what the move does. Code collects it, the Mac agent
 // changes it (continue_online_propose), the person moves it from the card; the browser only shows it.
 type continueOnlinePlan struct {
+	githubSelection string // Mac only; bind push to the reviewed project account.
+
 	Space       string               `json:"space,omitempty"`
 	Machine     bool                 `json:"machine,omitempty"`
 	Server      string               `json:"server"`
@@ -269,6 +272,13 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 		api.continueOnlineDestination(ctx, userID, plan)
 	}
 	continueOnlineCollectFiles(plan, roots)
+	if plan.Problem == "" {
+		id, err := plan.continueGitSelection(ctx, userID)
+		if err != nil {
+			plan.Problem = err.Error()
+		}
+		plan.githubSelection = id
+	}
 	if !plan.Machine {
 		continueOnlineFindAlso(plan, roots)
 	}
@@ -757,6 +767,11 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			_, err := fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", repo.Head, "--not", "--remotes"), &repo.Unpushed)
 			repo.scanFailed = err != nil || listed == nil
 		}
+		repo.workBranch = repo.Branch
+		branch := continueOnlineGit(top, "symbolic-ref", "--quiet", "--short", "HEAD")
+		if repo.Head != "" && workspaceGitBranchName(context.Background(), top, branch) && continueOnlineGit(top, "rev-parse", "--verify", "refs/remotes/origin/"+branch+"^{commit}") == repo.Head {
+			repo.sourceBranch = branch
+		}
 		repo.count()
 		if len(repo.Files) > 0 || repo.Head != "" {
 			plan.Repos = append(plan.Repos, *repo)
@@ -888,6 +903,12 @@ func (r *continueOnlineRepo) count() {
 		}
 	}
 	r.CheckoutOnly = r.Head != "" && r.Changed == 0 && r.Unpushed == 0 && !r.scanFailed
+	if r.workBranch != "" {
+		r.Branch = r.workBranch
+		if r.CheckoutOnly && r.sourceBranch != "" {
+			r.Branch = r.sourceBranch
+		}
+	}
 }
 
 func (r *continueOnlineRepo) has(rel string) bool {
@@ -1063,6 +1084,7 @@ func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, sessi
 }
 
 type continueOnlineReply struct {
+	TurnState     string `json:"destination_turn,omitempty"`
 	AccessReceipt string `json:"access_receipt,omitempty"`
 	ChatID        string `json:"chat_id"`
 	Name          string `json:"name"`
@@ -1127,6 +1149,24 @@ func continueOnlineSiblings(ctx context.Context, project, team, maker, onlineKey
 	return line, onlineAddress
 }
 
+// Turn evidence is scoped to the addressed destination. It does not
+// certify the Mac account, a second provider, or the rest of setup.
+const continueModelAdvice = "The source account comparison tests portability only, not whether this chat can run. A destination reply shows it could answer, not which login it used. Do not infer a missing model login from a different account, a missing local CLI login, or a pending check. Report actual sign-in errors and unmet explicit model requirements; never switch accounts."
+
+func (r continueOnlineReply) readyPrefix() bool {
+	return !r.StillWorking && r.TurnState != "failed" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Reply)), "ready, working online")
+}
+
+func continueTurnOutcome(text string, err error) continueOnlineReply {
+	if err != nil {
+		return continueOnlineReply{TurnState: "failed", Reply: "The destination turn failed: " + laptopActionErrorText(err.Error())}
+	}
+	if strings.TrimSpace(text) == "" {
+		return continueOnlineReply{TurnState: "unconfirmed"}
+	}
+	return continueOnlineReply{TurnState: "replied", Reply: text}
+}
+
 func continueOnlineReplyOut(out map[string]any, reply continueOnlineReply, server string) map[string]any {
 	defer func() {
 		if reply.Address != "" {
@@ -1134,11 +1174,19 @@ func continueOnlineReplyOut(out map[string]any, reply continueOnlineReply, serve
 			out["next"] = fmt.Sprint(out["next"]) + " The online agent is this chat's sibling, not its worker: it runs on its own; message it at " + reply.Address + " for a handover."
 		}
 	}()
+	if reply.TurnState != "" {
+		out["destination_turn"] = reply.TurnState
+	}
 	switch {
+	case reply.TurnState == "failed":
+		out["online_agent_error"] = reply.Reply
+		out["next"] = "The destination turn failed. Report the error, not a successful move. " + continueModelAdvice
 	case reply.StillWorking:
 		out["online_agent"] = "still checking; its answer will be in its own chat"
 		out["next"] = fmt.Sprintf("Tell the person the chat now continues online in %s on %s and keeps working with the Mac closed. Its tab is in this project's agent list.", firstNonEmptyTrimmed(stringValue(out["project_name"]), "the online project"), server)
-	case strings.Contains(strings.ToLower(reply.Reply), "ready, working online"):
+	case reply.TurnState == "unconfirmed":
+		out["next"] = "The destination has not confirmed setup. Check this same chat; do not infer a missing login or report ready."
+	case reply.readyPrefix():
 		out["online_agent_reply"] = reply.Reply
 		out["next"] = "The online agent has everything and is working. Tell the person in one line that the chat continues online (name the project) and that anything typed here is separate from now on."
 	default:
@@ -1185,7 +1233,7 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	if plan.App != "" {
 		fmt.Fprintf(&b, "\nYou look after the app %q. Right after this handoff the agent on the Mac moves it into this project (its page, tables, workflows and schedules) and tells you. When it arrives, open the app, run each of its workflows once and check the page shows real data. Ask the agent on the Mac for anything missing, by name, never values. Then tell the person in one line that the app is live online, or what it still needs.\n", plan.App)
 	}
-	b.WriteString("\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, ask for the file or setup by name in your reply. Never request or send credential values. Use the destination’s own accounts and Vault. If a login or grant is missing, tell the person what to connect. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
+	b.WriteString("\n" + continueModelAdvice + "\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, ask for the file or setup by name in your reply. Never request or send credential values. Use the destination’s own accounts and Vault. If a login or grant is missing, tell the person what to connect. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
 	return b.String()
 }
 
@@ -1465,15 +1513,16 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 			})
 		}
 	}
-	answer := make(chan string, 1)
+	answer := make(chan continueOnlineReply, 1)
 	turnCtx := context.WithoutCancel(ctx)
 	go func() {
 		reply, err := api.continueOnlineTurn(turnCtx, claims.UserID, key, in.Message)
+		res := continueTurnOutcome(reply, err)
 		if err != nil {
-			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=turn_failed reason=%q", team, project, chatID, err)
-			reply = "The online agent could not start: " + err.Error()
+			log.Printf("[CONTINUE_ONLINE] event=turn_failed project=%s chat=%s reason=destination_turn_failed", project, chatID)
 		}
-		answer <- reply
+		log.Printf("[CONTINUE_ONLINE] event=destination_turn project=%s chat=%s requested_account=%t outcome=%s", project, chatID, in.AI != nil, res.TurnState)
+		answer <- res
 	}()
 	out := continueOnlineReply{ChatID: chatID, Name: name, Address: onlineAddress}
 	if in.reviewed != nil && in.ChatID == "" && chatID != "" {
@@ -1482,11 +1531,13 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 		out.AccessReceipt = storeContinuedReview(&review)
 	}
 	select {
-	case out.Reply = <-answer:
+	case res := <-answer:
+		out.Reply, out.TurnState = res.Reply, res.TurnState
 		if runes := []rune(out.Reply); len(runes) > continueOnlineReplyMaxChars {
 			out.Reply = string(runes[:continueOnlineReplyMaxChars]) + "…"
 		}
 	case <-time.After(continueOnlineReplyWait):
+		out.TurnState = "pending"
 		out.StillWorking = true
 	}
 	log.Printf("[CONTINUE_ONLINE] team=%s actor=%s project=%s chat=%s event=turn first=%t answered=%t", team, logUsernameForUserID(claims.UserID), project, chatID, in.ChatID == "", !out.StillWorking)
@@ -1561,6 +1612,18 @@ func (api *StreamingAPI) continueOnlineTurn(ctx context.Context, userID, key, te
 	reqMap["triggered_by"] = "code_chat"
 	reqMap["triggered_by_label"] = "From your Mac"
 	result, err := api.startSessionInternalWithResult(ctx, reqMap, sessionID, userID, nil)
+	provider, _ := reqMap["provider"].(string)
+	connection, _ := reqMap["connection_id"].(string)
+	route := "default"
+	if strings.HasPrefix(connection, "global:") {
+		route = "global"
+	} else if connection != "" {
+		route = "selected"
+	}
+	if !continueGitName.MatchString(provider) {
+		provider = "unspecified"
+	}
+	log.Printf("[CONTINUE_ONLINE] event=turn_route chat=%s query=%s provider=%s route=%s completed=%t", key, result.QueryID, provider, route, err == nil)
 	return result.FinalResponse, err
 }
 

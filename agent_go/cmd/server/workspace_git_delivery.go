@@ -100,6 +100,11 @@ func workspaceGitDeliveryTokenAllowed(r *http.Request, canonical string) bool {
 }
 
 func workspaceGitDeliveryPush(ctx context.Context, dir string, target *workspaceGitDeliveryTarget) error {
+	return workspaceGitDeliveryPushRef(ctx, dir, target, true)
+}
+
+// Snapshots have no local branch and must not change the source branch's upstream.
+func workspaceGitDeliveryPushRef(ctx context.Context, dir string, target *workspaceGitDeliveryTarget, track bool) error {
 	if target == nil || !githubRepoPattern.MatchString(target.Repository) || !workspaceGitBranchName(ctx, dir, target.Branch) || target.token == "" {
 		return errors.New("Choose this project's connected GitHub account and a local branch.")
 	}
@@ -134,6 +139,9 @@ func workspaceGitDeliveryPush(ctx context.Context, dir string, target *workspace
 	// Keep ordinary status/ahead counts and the next Push on this branch.
 	if _, err := workspaceGitRunWrite(ctx, dir, nil, "update-ref", "refs/remotes/origin/"+target.Branch, target.Head); err != nil {
 		return errors.New("The push succeeded, but the local tracking reference could not refresh. Refresh Source Control before another action.")
+	}
+	if !track {
+		return nil
 	}
 	if _, err := workspaceGitRunWrite(ctx, dir, nil, "branch", "--set-upstream-to=origin/"+target.Branch, target.Branch); err != nil {
 		return errors.New("The push succeeded, but tracking could not be saved. Ask the agent to check this branch before pushing again.")

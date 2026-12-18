@@ -1,18 +1,59 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 )
 
 var continueGitName = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
 var continueGitCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
+func (p *continueOnlinePlan) continueGitSelection(ctx context.Context, user string) (string, error) {
+	for _, r := range p.Repos {
+		if filesnapshots.GitHubRepo(continueOnlineHTTPS(r.Origin)) == "" {
+			continue
+		}
+		rec, err := projectGitHubConnection(ctx, user, p.macRoot)
+		if err != nil || (rec != nil && rec.ID == "") {
+			return "", fmt.Errorf("Reconnect the GitHub account selected for this project and review the move again.")
+		}
+		if rec != nil {
+			return rec.ID, nil
+		}
+		break
+	}
+	return "", nil
+}
+
+func (p *continueOnlinePlan) prepareGit(ctx context.Context, user string, r continueOnlineRepo) (string, error) {
+	return continueOnlinePrepareGitWith(ctx, r, func() (string, error) {
+		rec, err := projectGitHubConnection(ctx, user, p.macRoot)
+		if err != nil || (rec == nil && p.githubSelection != "") || (rec != nil && (rec.ID == "" || rec.ID != p.githubSelection)) {
+			return "", fmt.Errorf("The selected GitHub account changed. Review the move again.")
+		}
+		if rec == nil {
+			return "", nil
+		}
+		token := githubTokenValue(rec)
+		if token == "" {
+			return "", fmt.Errorf("Reconnect the selected GitHub account.")
+		}
+		return token, nil
+	})
+}
+
 // Never forward git stderr: it can contain the credential-bearing origin.
-func continueOnlinePrepareGit(r continueOnlineRepo) (sha string, err error) {
+func continueOnlinePrepareGit(r continueOnlineRepo) (string, error) {
+	return continueOnlinePrepareGitWith(context.Background(), r, nil)
+}
+
+func continueOnlinePrepareGitWith(ctx context.Context, r continueOnlineRepo, selected func() (string, error)) (sha string, err error) {
 	reason := "review_changed"
 	defer func() {
 		log.Printf("[CONTINUE_ONLINE] event=git_prepare checkout_only=%t ok=%t reason=%s", r.CheckoutOnly, err == nil, reason)
@@ -22,8 +63,14 @@ func continueOnlinePrepareGit(r continueOnlineRepo) (sha string, err error) {
 		return "", fmt.Errorf("Could not verify the reviewed commit and remote. Check the repository and review the move again.")
 	}
 	if r.CheckoutOnly {
+		if r.sourceBranch != "" && (r.Branch != r.sourceBranch || continueOnlineGit(r.Root, "symbolic-ref", "--quiet", "--short", "HEAD") != r.sourceBranch) {
+			return "", fmt.Errorf("The checked-out branch changed. Review the move again.")
+		}
 		reason = "checkout_only"
 		return r.Head, nil
+	}
+	if r.workBranch != "" && r.Branch != r.workBranch {
+		return "", fmt.Errorf("Review the snapshot branch again.")
 	}
 	sha, err = continueOnlineSnapshot(r)
 	if err != nil || !continueGitCommit.MatchString(sha) {
@@ -39,6 +86,27 @@ func continueOnlinePrepareGit(r continueOnlineRepo) (sha string, err error) {
 			if tree != "" && tree == continueOnlineGit(r.Root, "rev-parse", previous+"^{tree}") {
 				sha = previous
 			}
+		}
+	}
+	if repo := filesnapshots.GitHubRepo(continueOnlineHTTPS(r.Origin)); repo != "" && selected != nil {
+		reason = "github_selection_changed"
+		token, e := selected()
+		if e != nil {
+			return "", e
+		}
+		if token != "" {
+			raw, ok := workspaceGitOutput(ctx, r.Root, "config", "--get", "remote.origin.url")
+			if !ok || filesnapshots.GitHubRepo(raw) != repo {
+				return "", fmt.Errorf("Check the configured GitHub origin and review the move again.")
+			}
+			pushCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			reason = "project_github_push_failed"
+			if e := workspaceGitDeliveryPushRef(pushCtx, r.Root, &workspaceGitDeliveryTarget{Repository: repo, Branch: r.Branch, Head: sha, token: token}, false); e != nil {
+				return "", e
+			}
+			reason = "project_github_snapshot"
+			return sha, nil
 		}
 	}
 	if _, err = continueOnlineGitErr(r.Root, 2*time.Minute, "push", "origin", sha+":refs/heads/"+r.Branch); err != nil {

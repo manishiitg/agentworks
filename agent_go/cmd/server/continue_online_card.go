@@ -102,7 +102,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["project_dependency_check"] = api.destinationResourceCheck(ctx, userID, plan)
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
-	out["next"] = "Use the task, actual tools used, dependency files and destination checks. Compare GitHub revision and edits, read-only inputs, Vault key names, Slack, Google, other apps, MCPs, skills and plugins. On propose pass unused_setup with omit_id values ONLY for clearly unrelated review items. Keep dependencies and uncertain items selected. Never omit an app or key required by a selected tool. For a required item missing from both the transfer and destination pass missing_setup categories and describe the check in handoff_note. A missing destination item already being carried is not a gap. Leave schedules and Watchers to the person. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
+	out["next"] = continueModelAdvice + " Use the task, actual tools used, dependency files and destination checks. Compare GitHub revision and edits, read-only inputs, Vault key names, Slack, Google, other apps, MCPs, skills and plugins. On propose pass unused_setup with omit_id values ONLY for clearly unrelated review items. Keep dependencies and uncertain items selected. Never omit an app or key required by a selected tool. For a required item missing from both the transfer and destination pass missing_setup categories and describe the check in handoff_note. A missing destination item already being carried is not a gap. Leave schedules and Watchers to the person. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The dev box uses its own AI account. The person reviews setup and optional schedules on the card. Never include secret values."
 	}
@@ -560,6 +560,10 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	if stopped() {
 		return
 	}
+	if id, err := plan.continueGitSelection(ctx, userID); err != nil || id != plan.githubSelection {
+		fail(step("Checking GitHub"), "github_selection_changed", "", "Check the selected GitHub account and review the move again.")
+		return
+	}
 	conn := plan.conn
 	if plan.macMine() {
 		n := step("Checking your private destination")
@@ -779,7 +783,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			continue
 		}
 		n := step("Checking the version of " + repo.Name)
-		sha, err := continueOnlinePrepareGit(repo)
+		sha, err := plan.prepareGit(ctx, userID, repo)
 		if err != nil {
 			fail(n, "git_failed", repo.Name+": "+err.Error(), repo.Name+": "+err.Error())
 			return
@@ -881,7 +885,9 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		text = "Dev box agent started"
 	}
 	plan.setupIncomplete = plan.setupIncomplete || len(problems) > 0
-	if !reply.StillWorking && !strings.Contains(strings.ToLower(reply.Reply), "ready, working online") {
+	if reply.TurnState == "failed" {
+		text = "Online chat created, but its first turn failed"
+	} else if !reply.StillWorking && strings.TrimSpace(reply.Reply) != "" && !reply.readyPrefix() {
 		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s, server=%s). Use only the destination’s own credentials; never send secret values. Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID, conn.ID)
 	}
 	// Reuse the existing Mac follow-up, only after this exact chat opened.
@@ -907,6 +913,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		done.FollowUp += " Specifically confirm " + strings.Join(plan.agentChecks, ", ") + " in that same reply. Report missing if any required item remains unverified. Use read-only checks; never print key values."
 	}
 	done.SetupState = "pending"
+	done.FollowUp += " " + continueModelAdvice + " First destination turn: " + firstNonEmptyTrimmed(reply.TurnState, "unconfirmed") + "."
 	done.FollowUp += fmt.Sprintf(" After receiving the destination reply, update the Mac card with server_project_files action=continue_online_status project=%q chat_id=%q setup_state=ready only if required checks passed, or setup_state=missing if anything required is missing. Describe missing items in chat without secrets. If awaiting a reply, leave the card pending and update it when the reply arrives.", plan.ProjectID, reply.ChatID)
 	continueOnlineCards.Lock()
 	if ctx.Err() != nil || plan.Status != "moving" || n >= len(plan.Steps) {

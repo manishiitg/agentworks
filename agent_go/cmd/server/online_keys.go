@@ -158,10 +158,10 @@ func (api *StreamingAPI) continueOnlineKeyItemsFromInventory(ctx context.Context
 // macGitHubToken is the GitHub login this Mac project uses: its GitHub connection, a GITHUB_TOKEN Vault key, or the
 // gh CLI login of the Mac's own person.
 func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string) string {
-	if rec, _ := projectGitHubConnection(ctx, userID, root); rec != nil {
-		if token := githubTokenValue(rec); token != "" {
-			return token
-		}
+	if rec, err := projectGitHubConnection(ctx, userID, root); err != nil {
+		return ""
+	} else if rec != nil {
+		return githubTokenValue(rec)
 	}
 	_, own, _ := ownVaultItems(ctx, userID)
 	for name := range own {
@@ -172,7 +172,7 @@ func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string
 		}
 	}
 	if githubCLIAvailable(userID) {
-		if accounts, err := githubReadCLIAccounts(ctx); err == nil && len(accounts) > 0 {
+		if accounts, err := githubReadCLIAccounts(ctx); err == nil && len(accounts) == 1 {
 			if token, err := githubReadCLIToken(ctx, accounts[0]); err == nil {
 				return token
 			}
