@@ -52,9 +52,8 @@ type crewTeamAgent struct {
 	// Address is how another agent messages it (send_message target), written here so no screen builds it.
 	Address string `json:"address,omitempty"`
 	// people, shared and askPeople: its saved Pair (chosen people), Share, and ask-only allowlist, for private / canRead / canBeAsked (#8197, #8781).
-	people        []string
-	pairExpiresAt string
-	shared        bool
+	people     []string
+	shared     bool
 	askPeople  []string
 	forkedFrom string
 	worker     bool
@@ -293,7 +292,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	// read may omit runtime metadata, but must not remove a registered teammate.
 	missingByPerson := make([][]crewTeamRegisteredAgent, len(out))
 	var preloadTerminals []crewTeamRegisteredAgent
-	pairNow := crewPairNow()
+	pairNow := time.Now().UTC()
 	for i := range out {
 		seen := map[string]bool{}
 		for _, a := range out[i].Agents {
@@ -391,7 +390,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		// A teammate's list is only what the saved record lets the caller use (#8197): agents with "Let the Team ask
 		// it" on, or paired with the caller. Never a row's own flag, which an older Mac app may still report as Team.
 		if !t.ownsAgentRow(caller, out[i].UserID) {
-			pairNow := crewPairNow()
+			pairNow := now.UTC()
 			hidden := 0
 			out[i].Agents = slices.DeleteFunc(out[i].Agents, func(a crewTeamAgent) bool {
 				if t.chatInvite(a.ID, caller, pairNow) {

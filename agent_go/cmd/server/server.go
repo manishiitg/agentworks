@@ -1508,8 +1508,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	defer stopRemoteMachineTunnels()
 	stopMacWaiting := api.startCrewMacWaiting()
 	defer stopMacWaiting()
-	stopPairExpirySweep := api.startCrewPairExpirySweep()
-	defer stopPairExpirySweep()
 	stopRCDiscovery := api.startRCDiscoveryLoop()
 	defer stopRCDiscovery()
 

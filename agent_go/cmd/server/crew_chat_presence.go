@@ -272,7 +272,7 @@ func crewPresencePersonFor(t crewTeam, a crewTeamRegisteredAgent, viewer string)
 	switch {
 	case viewer == owner:
 		role = "owner"
-	case a.Kind != "terminal" && t.pairAllows(a.ID, viewer, crewPairNow()):
+	case a.Kind != "terminal" && t.pairAllows(a.ID, viewer, time.Now().UTC()):
 		role = "can_message"
 	}
 	av := avatarFieldsFor(viewer, t.ProjectID)
@@ -352,7 +352,7 @@ func (api *StreamingAPI) crewServerStreamPresence(r *http.Request, sessionID str
 			// Team member or User without own chats) still joins the registered chat's presence room (#8602).
 			if err == nil {
 				if a, ok := t.registeredAgent(owner, record.ConversationKey); ok && a.ID != "" &&
-					(viewer == owner || (crewProjectPeopleHas(project, viewer) && (a.pairedWithWholeTeam() || t.chatInvite(a.ID, viewer, crewPairNow())))) {
+					(viewer == owner || (crewProjectPeopleHas(project, viewer) && (a.pairedWithWholeTeam() || t.chatInvite(a.ID, viewer, time.Now().UTC())))) {
 					return project, a.ID, crewPresencePersonFor(t, a, viewer), true
 				}
 			}
@@ -437,7 +437,7 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 		owner = maker
 	}
 	if claims.UserID != owner {
-		paired := t.chatInvite(a.ID, claims.UserID, crewPairNow())
+		paired := t.chatInvite(a.ID, claims.UserID, time.Now().UTC())
 		if !paired && !a.pairedWithWholeTeam() {
 			refuse("chat_private", crewChatPrivateLine(owner))
 			return

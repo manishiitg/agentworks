@@ -219,7 +219,6 @@ export interface TeamOverlap {
 }
 export interface TeamPairState {
   active: boolean;
-  expires_at?: string;
   joined?: boolean;
   last_activity_at?: string;
   people?: TeamAudiencePerson[];

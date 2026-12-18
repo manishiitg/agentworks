@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -134,7 +135,6 @@ type crewTeamAgentRuleChange struct {
 	WhenOthersAsk    *string         `json:"when_others_ask,omitempty"`
 	PairAccess       *crewPairAccess `json:"pair_access,omitempty"`
 	Pair             *string         `json:"pair,omitempty"`
-	PairTimer        *string         `json:"pair_timer,omitempty"`
 	Share            *bool           `json:"share,omitempty"`
 	OrgShared        *bool           `json:"org_shared,omitempty"`
 	Purpose          *string         `json:"purpose,omitempty"`
@@ -145,7 +145,7 @@ type crewTeamAgentRuleChange struct {
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
-	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Pair == nil && c.PairTimer == nil && c.Share == nil && c.OrgShared == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
+	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Pair == nil && c.Share == nil && c.OrgShared == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
 }
 
 // sharingOnly reports whether a change is only its Pair, Share, or OrgShared.
@@ -173,29 +173,14 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 	if in.PairAccess != nil && (!crewPairAccessEnabled() || share == "") {
 		return errPairAccess
 	}
-	timerAction, err := validateCrewPairTimerRequest(share, in.PairTimer)
-	if err != nil {
-		reason := "invalid_pair_timer"
-		if errors.Is(err, errCrewPairTimerDisabled) {
-			reason = "pair_timer_disabled"
-		}
-		logTeamShareDecision("refused", project, in.Key, person, share, crewPairAccessLogLabel(in.PairAccess), "", reason)
-		return err
-	}
 	if in.Purpose != nil {
 		if err := setCrewTeamAgentPurpose(ctx, project, person, in.Key, *in.Purpose); err != nil {
 			return err
 		}
 	}
-	if share == crewTeamAudienceOnlyMe || timerAction == crewPairTimerEnd {
-		if share == crewTeamAudienceOnlyMe {
-			if err := saveCrewTeamPairWithTimer(ctx, project, person, in.Key, share, nil, nil, timerAction); err != nil {
-				return err
-			}
-		} else {
-			if err := applyCrewTeamPairTimer(ctx, project, person, in.Key, timerAction); err != nil {
-				return err
-			}
+	if share == crewTeamAudienceOnlyMe {
+		if err := setCrewTeamAgentAudience(ctx, project, person, in.Key, share, nil); err != nil {
+			return err
 		}
 	}
 	if in.Share != nil && !*in.Share {
@@ -219,11 +204,7 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 		}
 	}
 	if share != "" && share != crewTeamAudienceOnlyMe {
-		if err := saveCrewTeamPairWithTimer(ctx, project, person, in.Key, share, in.People, in.PairAccess, timerAction); err != nil {
-			return err
-		}
-	} else if timerAction != "" && timerAction != crewPairTimerEnd && share == "" {
-		if err := applyCrewTeamPairTimer(ctx, project, person, in.Key, timerAction); err != nil {
+		if err := saveCrewTeamPair(ctx, project, person, in.Key, share, in.People, in.PairAccess); err != nil {
 			return err
 		}
 	}
@@ -267,12 +248,6 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errPairAccess):
 			externalError(w, 400, "invalid_pair_access", err.Error())
-		case errors.Is(err, errCrewPairTimerDisabled):
-			externalError(w, 403, "pair_timer_disabled", "Timed chat sharing is not enabled on this server.")
-		case errors.Is(err, errCrewPairTimerInvalid):
-			externalError(w, 400, "invalid_pair_timer", err.Error())
-		case errors.Is(err, errCrewPairSessionExpired):
-			externalError(w, 409, "pair_expired", "This shared session ended.")
 		case errors.Is(err, errCrewShareUnknown):
 			externalError(w, 400, "invalid_pair", "Choose who works in this chat with you: pair=only_me, chosen (with people) or whole_team.")
 		case errors.Is(err, errCrewTeamAudiencePerson):
@@ -307,15 +282,10 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		return
 	}
 	reconcileClaudeMirrorsForTeamAgent(r.Context(), targetProject, person, stored)
-	now := crewPairNow()
 	reg := t.withProjectRecord(t.Agents[stored])
 	rule := reg.Rule
-	pair := reg.audienceAt(now)
-	pairExpiresAt := reg.activePairExpiresAt(now)
-	out := map[string]any{"pair": pair, "pair_access": reg.PairAccess, "pair_timer_enabled": crewPairTimerEnabled(), "people": t.pairViewFor(stored, now), "share": reg.Shared, "org_shared": reg.OrgShared, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab, "questions_only": rule.QuestionsOnly, "when_asks": crewTeamWhenAsksView(t, rule)}
-	if pairExpiresAt != "" {
-		out["pair_expires_at"] = pairExpiresAt
-	}
+	pair := reg.audience()
+	out := map[string]any{"pair": pair, "pair_access": reg.PairAccess, "people": t.pairViewFor(stored, time.Now().UTC()), "share": reg.Shared, "org_shared": reg.OrgShared, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab, "questions_only": rule.QuestionsOnly, "when_asks": crewTeamWhenAsksView(t, rule)}
 	// Let the Team / Organization ask it turned on with no card yet: the screen asks the chat's own backend to draft
 	// the card in one side call (POST /sessions/{id}/agent-card, #8197, #8828), with no turn in the chat.
 	draft := ((reg.Shared && in.Share != nil && *in.Share) || (reg.OrgShared && in.OrgShared != nil && *in.OrgShared)) && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "")

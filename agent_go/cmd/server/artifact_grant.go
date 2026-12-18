@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
@@ -22,6 +23,8 @@ type artifactGrant struct {
 	Project  string           `json:"source_project"`
 	Page     string           `json:"dashboard_id"`
 	Title    string           `json:"title"`
+	Desc     string           `json:"description,omitempty"`
+	Icon     string           `json:"icon,omitempty"`
 	Access   string           `json:"access"`
 	People   []runSharePerson `json:"people,omitempty"`
 	Readers  []string         `json:"account_ids,omitempty"`
@@ -40,8 +43,11 @@ type artifactGrantRequest struct {
 	Page     string   `json:"dashboard_id,omitempty"`
 	Revision string   `json:"revision,omitempty"`
 	Title    string   `json:"title,omitempty"`
-	HTML     string   `json:"html,omitempty"`
-	Account  string   `json:"account,omitempty"`
+	// Description and Icon (a data:image URL) head the public page (#8954).
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	HTML        string `json:"html,omitempty"`
+	Account     string `json:"account,omitempty"`
 }
 
 // Leave room for the snapshot policy in the 1,500,000 byte signed-in HTML viewer.
@@ -170,7 +176,13 @@ func artifactGrants(dir, base, owner string, q artifactGrantRequest, ids []strin
 		if q.Project == "" || q.Page == "" || q.HTML == "" || q.Revision == "" || len(q.HTML) > artifactGrantLimit || dashboardPublicToken.MatchString(q.HTML) {
 			return nil, dashboardFailure(400, "A saved static Artifact is required.")
 		}
-		g.HTML, g.Revision, g.Title = q.HTML, q.Revision, q.Title
+		g.HTML, g.Revision, g.Title, g.Desc, g.Icon = q.HTML, q.Revision, q.Title, q.Description, q.Icon
+		if !strings.HasPrefix(g.Icon, "data:image/") || len(g.Icon) > 32<<10 {
+			g.Icon = ""
+		}
+		if len(g.Desc) > 1200 {
+			g.Desc = ""
+		}
 	}
 	if q.Mode != "update" {
 		g.Readers = ids

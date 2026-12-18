@@ -16,6 +16,9 @@ type crewTeamDashboard struct {
 	Path     string `json:"path"`
 	Artifact bool   `json:"artifact,omitempty"`
 	Motion   bool   `json:"motion,omitempty"`
+	// Description and Icon are the page's own (#8954); Icon is an emoji or a data:image URL.
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
 	// UpdatedAt is when the page last changed (Unix seconds), from the dashboard list.
 	UpdatedAt int64 `json:"updated_at,omitempty"`
 }
@@ -33,6 +36,8 @@ func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam,
 				DocumentPath string `json:"document_path"`
 				Artifact     bool   `json:"artifact"`
 				Motion       bool   `json:"motion"`
+				Description  string `json:"description"`
+				Icon         string `json:"icon"`
 				Managed      bool   `json:"managed"`
 				UpdatedAt    int64  `json:"updated_at"`
 			} `json:"dashboards"`
@@ -59,7 +64,7 @@ func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam,
 		}
 
 		for _, d := range page.Dashboards {
-			row := crewTeamDashboard{ID: d.ID, Title: d.Title, Path: d.DocumentPath, Artifact: d.Artifact, Motion: d.Motion, UpdatedAt: d.UpdatedAt}
+			row := crewTeamDashboard{ID: d.ID, Title: d.Title, Path: d.DocumentPath, Artifact: d.Artifact, Motion: d.Motion, Description: d.Description, Icon: d.Icon, UpdatedAt: d.UpdatedAt}
 			rows = append(rows, row)
 		}
 		if !page.HasMore || len(page.Dashboards) == 0 {

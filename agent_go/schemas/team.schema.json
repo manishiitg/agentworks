@@ -162,10 +162,16 @@
         "can_share_team": {
           "type": "boolean"
         },
+        "description": {
+          "type": "string"
+        },
         "from_team": {
           "type": "boolean"
         },
         "group": {
+          "type": "string"
+        },
+        "icon_url": {
           "type": "string"
         },
         "id": {
@@ -340,12 +346,6 @@
           "$ref": "#/$defs/TeamPairAccess"
         },
         "pair_access_enabled": {
-          "type": "boolean"
-        },
-        "pair_expires_at": {
-          "type": "string"
-        },
-        "pair_timer_enabled": {
           "type": "boolean"
         },
         "people": {
@@ -2077,9 +2077,6 @@
         "active": {
           "type": "boolean"
         },
-        "expires_at": {
-          "type": "string"
-        },
         "joined": {
           "type": "boolean"
         },
@@ -2780,9 +2777,6 @@
         "pair": {
           "$ref": "#/$defs/TeamPairState"
         },
-        "pair_expires_at": {
-          "type": "string"
-        },
         "people": {
           "items": {
             "$ref": "#/$defs/TeamAudiencePerson"
@@ -3169,9 +3163,6 @@
             "$ref": "#/$defs/TeamOnlineProject"
           },
           "type": "array"
-        },
-        "pair_timer_enabled": {
-          "type": "boolean"
         },
         "panel_kind": {
           "type": "string"

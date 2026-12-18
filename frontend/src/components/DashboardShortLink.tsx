@@ -6,6 +6,7 @@ import { openAppPage } from '../utils/appNavigation'
 import { ReportPage } from '../pages/ReportPage'
 import { TeamArtifactCopy } from './TeamArtifactCopy'
 import { PageUpdatedBar, usePageVersionWatch } from './workflow/PageUpdatedBar'
+import { usePageHead } from '../hooks/usePageHead'
 
 type Resolved = { root: string; document_path: string; mac_project?: string }
 type TeamCopy = { team_copy: true; snapshot?: boolean; title: string; shared_by?: string; html: string; version?: string }
@@ -32,6 +33,7 @@ export function DashboardShortLink({ code }: { code: string }) {
     const data = await read(true)
     return data && 'version' in data ? data.version : undefined
   }, [read])
+  usePageHead(copy?.html)
   const update = usePageVersionWatch(copy?.version, checkVersion, { kinds: ['crew_panel'] })
   const reloadCopy = () => void read(false).then(found => { if (found && 'team_copy' in found) setCopy(found) }).catch(() => undefined)
   useEffect(() => {

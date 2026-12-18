@@ -20,6 +20,7 @@ import { allowedReportPath, normalizeReportSource, renderReportMarkdown, reportM
 
 import { WORKFLOW_REPORT_REFRESH_EVENT } from './reportRefreshEvent'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
+import { usePageHead } from '../../hooks/usePageHead'
 import { loadReportDocumentCatalog, selectReportDocument, useSelectedReportDocument, type ReportDocumentCatalog } from './reportDocuments'
 import { reportDocumentLabel } from './reportDocumentLabels'
 import { WorkspaceViewHeader } from './WorkspaceViewHeader'
@@ -254,6 +255,8 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   // A newer version of the open page waits here behind "This page was updated" until Reload (#8935).
   const [pending, setPending] = useState<ReportDocument | null>(null)
   const shown = useRef<ReportDocument | null>(null)
+  // A page opened on its own names the browser tab, with its own icon (#8954).
+  usePageHead(report?.html, publishedView)
   shown.current = report
   const dismissedHtml = useRef('')
   // What is on screen; empty while nothing is.

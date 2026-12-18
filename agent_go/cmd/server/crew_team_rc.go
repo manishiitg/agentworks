@@ -133,7 +133,7 @@ func heldPairSendAllowed(project string, held crewMacWaitingMessage, sender stri
 	if _, ok := t.Agents[held.AgentID]; !ok {
 		return false, true
 	}
-	if t.canWrite(held.AgentID, sender, crewPairNow()) {
+	if t.canWrite(held.AgentID, sender, time.Now().UTC()) {
 		return true, false
 	}
 	return false, true

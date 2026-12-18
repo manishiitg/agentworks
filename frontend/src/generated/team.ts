@@ -161,8 +161,10 @@ export interface CrewDashboardsTabFilter {
 export interface CrewDashboardsTabItem {
   can_delete?: boolean;
   can_share_team?: boolean;
+  description?: string;
   from_team?: boolean;
   group: string;
+  icon_url?: string;
   id: string;
   kind: "dashboard" | "artifact" | "motion";
   line: string;
@@ -206,8 +208,6 @@ export interface CrewShareAsk {
   pair: string;
   pair_access?: TeamPairAccess;
   pair_access_enabled?: boolean;
-  pair_expires_at?: string;
-  pair_timer_enabled?: boolean;
   people?: TeamAudiencePerson[];
   places?: CrewSharePlace[];
   purpose: string;
@@ -321,7 +321,6 @@ export interface TeamTabAgent {
   owner_id: string;
   owner_name: string;
   pair?: TeamPairState;
-  pair_expires_at?: string;
   people?: TeamAudiencePerson[];
   place: SidebarProjectLocation;
   place_label?: string;
@@ -366,7 +365,6 @@ export interface TeamOverlap {
 }
 export interface TeamPairState {
   active: boolean;
-  expires_at?: string;
   joined?: boolean;
   last_activity_at?: string;
   people?: TeamAudiencePerson[];
@@ -842,7 +840,6 @@ export interface TeamTabView {
   live: TeamLiveView;
   new_team?: boolean;
   online_projects?: TeamOnlineProject[];
-  pair_timer_enabled?: boolean;
   panel_kind?: string;
   pending_forks?: TeamPendingFork[];
   people: TeamTabPerson[];
