@@ -68,7 +68,9 @@ describe('One Brain', () => {
       source('example/checklist', 'team'), source('example/manual', 'project'),
     ))
     await render()
-    expect([...host.querySelectorAll('h3')].map(h => h.textContent)).toEqual(['PersonalOnly you', 'Project', 'Team', 'Organization'])
+    const sections = [...host.querySelectorAll('section[aria-label="Brain"] section')]
+    expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Personal', 'Project', 'Team', 'Organization'])
+    expect(sections[0].querySelector('h3')?.textContent).toContain('Only you')
     expect(host.textContent?.match(/example\/policy/gi)).toHaveLength(1)
     expect(host.querySelectorAll('[data-team]')).toHaveLength(1)
     await click('example/policy')
