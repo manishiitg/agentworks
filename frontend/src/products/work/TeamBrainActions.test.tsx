@@ -141,7 +141,9 @@ describe('TeamBrainActions (#9031)', () => {
       const prompt = vi.mocked(sendToOpenChat).mock.calls[0][1]
       expect(prompt).toContain('Team "Storefront"')
       expect(prompt).toContain('No Team Knowledge Base repository is configured yet')
-      expect(prompt).toContain('never silently fall back to an inherited Organization or personal repository')
+      expect(prompt).toContain('If unset, keep a draft and stop')
+      expect(prompt).toContain('Do not change Team settings')
+      expect(prompt).toContain('Never silently fall back to an inherited Organization or personal repository')
       expect(prompt).toContain('pull request for review')
       expect(prompt).toContain('Never include private chats, personal notes, or secret values')
     } finally {
@@ -279,7 +281,8 @@ describe('TeamBrainActions (#9031)', () => {
       await act(async () => button('Save a Team decision')!.click())
       const prompt = vi.mocked(sendToOpenChat).mock.calls[0][1]
       expect(prompt).toContain('Team "Storefront" · acme/storefront-brain')
-      expect(prompt).toContain('open a GitHub pull request for review against acme/storefront-brain')
+      expect(prompt).toContain('On Save, recheck team_brain_repo. If it changed, do not write.')
+      expect(prompt).toContain('open a GitHub pull request for review against the confirmed Team repository')
       expect(prompt).toContain('Never silently fall back to an inherited Organization or personal repository')
 
       // Blocked Team repo (access.pull === false) -> renders nothing.
