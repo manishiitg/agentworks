@@ -84,9 +84,8 @@ function OriginSender({ message, sessionID }: { message: AgentInboxContent; sess
     return <span className="min-w-0 truncate">{message.sender.replace(/^Watcher:\s*/, '') || 'Watcher'}</span>
   }
   if (message.automation) return <span className="min-w-0 truncate">{message.sender}</span>
-  // A teammate's agent keeps its person and photo; the person's own agents (and parent/worker chats) show only the agent's name.
-  const own = message.origin === 'own_agent' || message.origin === 'parent' || message.origin === 'worker'
-  return <AgentMessageIdentity inboxID={message.inboxID} messageID={message.messageID} sessionID={sessionID} fallback={message.sender} avatar={!own} hidePerson={own} />
+  // A teammate's agent shows the person's photo (it takes the icon's place); your own agents keep the agent icon.
+  return <AgentMessageIdentity inboxID={message.inboxID} messageID={message.messageID} sessionID={sessionID} fallback={message.sender} avatar={message.origin === 'team_agent'} />
 }
 
 export function AgentInboxMessage({ message, timestamp, artifact = null, queueStatus, sessionID }: { sessionID?: string; queueStatus?: ReactNode; message: AgentInboxContent; timestamp: string; artifact?: ChatArtifactRef | null }) {
@@ -105,7 +104,7 @@ export function AgentInboxMessage({ message, timestamp, artifact = null, queueSt
           <button type="button" aria-expanded={open} aria-label={open ? 'Hide message' : 'Show message'}
             className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setOpen(value => !value)}>
-            <OriginTile message={message} />
+            {message.origin !== 'team_agent' && <OriginTile message={message} />}
             <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground"><OriginSender message={message} sessionID={sessionID} /></span>
             <span className="shrink-0 whitespace-nowrap text-[11px] font-normal text-muted-foreground">· {style.label}</span>
             {/* The app's icon already names it (#8894); only a detail ("Needs a choice", "Run now") is written out. */}
