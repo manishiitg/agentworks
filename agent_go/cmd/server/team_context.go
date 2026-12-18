@@ -83,6 +83,78 @@ func teamBrainGuide(teamRepo string, orgRepos []orgBrainRepo) string {
 	return strings.Join(parts, " ")
 }
 
+var teamBrainCacheMu sync.Mutex
+
+func teamBrainCachePath() string {
+	return filepath.Join(workspaceStateRoot(), "team-brain-cache.json")
+}
+
+// cacheRemoteTeamBrainRepo persists a remote Team's team_brain_repo locally on Mac
+// so effectiveBrainRepos() and prompt/Landlock assembly can read it without HTTP.
+func cacheRemoteTeamBrainRepo(projectID, repo string) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return
+	}
+	repo = strings.TrimSpace(repo)
+	if repo != "" {
+		if normalized, err := brainrepo.NormalizeRepoSlug(repo); err == nil {
+			repo = normalized
+		}
+	}
+	teamBrainCacheMu.Lock()
+	defer teamBrainCacheMu.Unlock()
+	path := teamBrainCachePath()
+	entries := map[string]string{}
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &entries)
+	}
+	prev, existed := entries[projectID]
+	if repo == "" {
+		if !existed {
+			return
+		}
+		delete(entries, projectID)
+	} else {
+		if prev == repo {
+			return
+		}
+		entries[projectID] = repo
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return
+	}
+	raw, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, path); err == nil {
+		log.Printf("[BRAIN] event=team_brain_cache_updated project=%s repo=%q", projectID, repo)
+	}
+}
+
+func cachedRemoteTeamBrainRepo(projectID string) string {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return ""
+	}
+	teamBrainCacheMu.Lock()
+	defer teamBrainCacheMu.Unlock()
+	data, err := os.ReadFile(teamBrainCachePath())
+	if err != nil {
+		return ""
+	}
+	var entries map[string]string
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(entries[projectID])
+}
+
 // teamBrainRepoForProject returns the optional GitHub Knowledge Base repository attached
 // to a project's Team (#8859). Pure local read so prompt/session assembly never blocks on HTTP.
 func teamBrainRepoForProject(projectID string) string {
@@ -105,8 +177,14 @@ func teamBrainRepoForProject(projectID string) string {
 		return repo
 	}
 	if IsLocalMode() {
+		if repo := cachedRemoteTeamBrainRepo(projectID); repo != "" {
+			return repo
+		}
 		if syncBinding, err := crewroot.ReadSync(projectID); err == nil && syncBinding != nil && syncBinding.PeerProjectID != "" {
 			if repo := readRepo(syncBinding.PeerProjectID); repo != "" {
+				return repo
+			}
+			if repo := cachedRemoteTeamBrainRepo(syncBinding.PeerProjectID); repo != "" {
 				return repo
 			}
 		}
@@ -329,7 +407,11 @@ func (api *StreamingAPI) teamSourceAction(ctx context.Context, c *UserClaims, t 
 	}
 	orgRepos := companyBrainReposForPerson(c.UserID, nil)
 	if action == "context_version" {
-		return map[string]any{"version": b.Version, "has_knowledge": strings.TrimSpace(b.TeamBrainRepo) != "" || len(orgRepos) > 0}, nil
+		return map[string]any{
+			"version":         b.Version,
+			"has_knowledge":   strings.TrimSpace(b.TeamBrainRepo) != "" || len(orgRepos) > 0,
+			"team_brain_repo": strings.TrimSpace(b.TeamBrainRepo),
+		}, nil
 	}
 	v := b.view(since, args["context_since"] == nil)
 	if _, editErr := crewChecklistTeam(c, t.ProjectID, true); editErr == nil {
@@ -491,14 +573,21 @@ func (api *StreamingAPI) appendSourceNotice(ctx context.Context, req *QueryReque
 			return
 		}
 		var result struct {
-			Knowledge bool   `json:"has_knowledge"`
-			Version   uint64 `json:"version"`
+			Knowledge     bool    `json:"has_knowledge"`
+			Version       uint64  `json:"version"`
+			TeamBrainRepo *string `json:"team_brain_repo"`
 		}
 		if crewTeamRemoteJSON(ctx, c.UserID, conn, http.MethodPost, "/api/crew-teams/"+url.PathEscape(prior.Team)+"/checklists", map[string]any{"action": "context_version"}, &result) != nil {
 			return
 		}
 		version = result.Version
 		hasKnowledge = result.Knowledge
+		if result.TeamBrainRepo != nil {
+			cacheRemoteTeamBrainRepo(key.Project, *result.TeamBrainRepo)
+			if strings.TrimSpace(*result.TeamBrainRepo) != "" {
+				triggerBrainMirrorBackgroundSync(c.UserID, req.SelectedFolder)
+			}
+		}
 	} else {
 		if key.Project != prior.Team {
 			return

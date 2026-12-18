@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/gorilla/mux"
 )
@@ -255,5 +257,49 @@ func (api *StreamingAPI) crewChecklistChat(ctx context.Context, caller *UserClai
 	if err := crewTeamRemoteJSON(ctx, caller.UserID, *connection, http.MethodPost, route, payload, &out); err != nil {
 		return "", err
 	}
+	if IsLocalMode() && (action == "context" || action == "context_save") {
+		out = enrichRemoteTeamContextBrainForMac(ctx, caller.UserID, local, action, out)
+	}
 	return string(bytes.TrimSpace(out)), nil
+}
+
+// enrichRemoteTeamContextBrainForMac caches a remote Team's team_brain_repo locally on Mac,
+// syncs the local Mac mirror on save/read, and replaces remote server brain_repos paths/auth
+// with this Mac's own local mirror paths and multi-method GitHub auth status.
+func enrichRemoteTeamContextBrainForMac(ctx context.Context, person, localProjectID, action string, raw json.RawMessage) json.RawMessage {
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
+		return raw
+	}
+	teamRepo, hasField := body["team_brain_repo"].(string)
+	teamRepo = strings.TrimSpace(teamRepo)
+	if hasField || action == "context_save" {
+		cacheRemoteTeamBrainRepo(localProjectID, teamRepo)
+	}
+	if teamRepo != "" {
+		if mgr, err := brainRepoManager(); err == nil {
+			if action == "context_save" {
+				tok, acc := resolveBrainRepoAuth(ctx, person, "", teamRepo)
+				if acc.Pull || tok != "" {
+					syncCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+					_, _ = mgr.SyncRepo(syncCtx, teamRepo, tok)
+					cancel()
+				}
+			} else if st, err := mgr.Status(teamRepo); err == nil && !st.Synced {
+				go func(p, r string) {
+					bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					tok, acc := resolveBrainRepoAuth(bgCtx, p, "", r)
+					if acc.Pull || tok != "" {
+						_, _ = mgr.SyncRepo(bgCtx, r, tok)
+					}
+				}(person, teamRepo)
+			}
+		}
+	}
+	body["brain_repos"] = teamBrainUIItems(ctx, person, teamRepo)
+	if updated, err := json.Marshal(body); err == nil {
+		return updated
+	}
+	return raw
 }
