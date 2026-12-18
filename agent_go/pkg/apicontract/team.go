@@ -983,7 +983,9 @@ type TeamHelpLine struct {
 
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
-	UnifiedShare       bool   `json:"unified_share,omitempty"`
+	UnifiedShare bool `json:"unified_share,omitempty"`
+	// OnlineAgentsV1: people outside the Team can be chosen to pair with an agent (#9057).
+	OnlineAgentsV1     bool   `json:"online_agents_v1,omitempty"`
 	PersonalMCPCatchUp bool   `json:"personal_mcp_catchup,omitempty"`
 	SharePlacesEnabled bool   `json:"share_places_enabled,omitempty"`
 	PairTimerEnabled   bool   `json:"pair_timer_enabled,omitempty"`

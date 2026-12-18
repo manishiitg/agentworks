@@ -923,6 +923,7 @@ export interface TeamTabView {
   leave_confirm?: TeamConfirm;
   live: TeamLiveView;
   new_team?: boolean;
+  online_agents_v1?: boolean;
   online_projects?: TeamOnlineProject[];
   pair_timer_enabled?: boolean;
   panel_kind?: string;

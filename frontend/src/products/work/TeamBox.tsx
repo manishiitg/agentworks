@@ -861,6 +861,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           canChange={canChange}
           fixedLine={fixedLine}
           canOrgShare={canOrgShare}
+          outsidersCanPair={view?.online_agents_v1 === true}
           mirroredViewers={mirroredViewers}
           legacyTime={time}
           busy={busy}

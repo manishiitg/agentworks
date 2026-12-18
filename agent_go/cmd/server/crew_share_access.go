@@ -12,6 +12,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -241,9 +242,6 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 		return validatedAccessChangesPlan{}, errOrgAskFeatureOff
 	}
 	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
-	if hasTeamOrPersonNonNone && onlineProjectSpace(project) == onlineSpaceMine {
-		return validatedAccessChangesPlan{}, errOnlineSpaceRule{space: onlineSpaceMine}
-	}
 	if hasOrg {
 		if IsLocalMode() || !crewLivesOnServer(project) {
 			log.Printf("[TEAM_SHARE] event=refused project=%s agent=%q actor=%s reason=not_online_agent", project, key, teamLogID(person))
@@ -263,6 +261,26 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 		return validatedAccessChangesPlan{}, err
 	}
 	before := t.withProjectRecord(t.Agents[stored])
+	// Online Agents v1 (#9057): people outside the Team chosen on this agent's Pairing list. They neither need a Team
+	// nor open the Team's scope, so they are left out of the space and Team checks below.
+	outsider := func(id string) bool {
+		id = strings.TrimSpace(id)
+		return id != "" && id != targetOwner && id != crewTeamRowRunsAs(targetOwner) && featureflags.On("online_agents_v1") &&
+			!crewPairViewerInScope(t, id) && crewTeamAccountActive(id)
+	}
+	insiderNonNone := false
+	for _, c := range changes {
+		if c.Level == apicontract.TeamShareAccessNone {
+			continue
+		}
+		if c.Target == apicontract.TeamShareTargetTeam || (c.Target == apicontract.TeamShareTargetPerson && !outsider(c.ID)) {
+			insiderNonNone = true
+		}
+	}
+	hasTeamOrPersonNonNone = insiderNonNone
+	if hasTeamOrPersonNonNone && onlineProjectSpace(project) == onlineSpaceMine {
+		return validatedAccessChangesPlan{}, errOnlineSpaceRule{space: onlineSpaceMine}
+	}
 	if hasOrg {
 		if before.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(before.Place), "mac") || hiddenFromTabStrip(before.ChatKey) || crewFunctionTabKey(before.ChatKey) {
 			log.Printf("[TEAM_SHARE] event=refused project=%s agent=%s actor=%s reason=unsupported_agent", project, stored, teamLogID(person))
@@ -309,6 +327,18 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 					chosenLevels[id] = "type"
 				} else {
 					chosenLevels[id] = "view"
+				}
+			}
+		}
+	}
+	outsiderLevels := map[string]string{}
+	if !before.pairExpiredAt(now) {
+		for _, id := range before.People {
+			if outsider(id) {
+				if before.canPairTypeAt(id, now) {
+					outsiderLevels[id] = "type"
+				} else {
+					outsiderLevels[id] = "view"
 				}
 			}
 		}
@@ -425,6 +455,20 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 			continue
 		}
 		id := strings.TrimSpace(c.ID)
+		if outsider(id) && c.Level != apicontract.TeamShareAccessAsk {
+			if before.Kind == "terminal" && c.Level != apicontract.TeamShareAccessNone {
+				return validatedAccessChangesPlan{}, errCrewPairTerminal
+			}
+			switch c.Level {
+			case apicontract.TeamShareAccessView:
+				outsiderLevels[id] = "view"
+			case apicontract.TeamShareAccessCollaborate:
+				outsiderLevels[id] = "type"
+			case apicontract.TeamShareAccessNone:
+				delete(outsiderLevels, id)
+			}
+			continue
+		}
 		if id == "" || id == targetOwner || id == runsAs || !crewTeamAccountActive(id) || !crewPairViewerInScope(t, id) {
 			return validatedAccessChangesPlan{}, errCrewTeamAudiencePerson
 		}
@@ -542,6 +586,28 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 			next.PairAccess = canonicalContinuedPairAccess(people, chosenLevels)
 		}
 	}
+	if len(outsiderLevels) > crewTeamAudienceMaxPeople {
+		return validatedAccessChangesPlan{}, errCrewTeamAudiencePerson
+	}
+	if len(outsiderLevels) > 0 {
+		pa := cloneCrewPairAccess(next.PairAccess)
+		if pa == nil {
+			pa = &crewPairAccess{Default: "type"}
+		}
+		if pa.People == nil {
+			pa.People = map[string]string{}
+		}
+		people := map[string]bool{}
+		for _, id := range next.People {
+			people[id] = true
+		}
+		for id, lvl := range outsiderLevels {
+			pa.People[id] = lvl
+			people[id] = true
+		}
+		next.People = sortedBoolMapKeys(people)
+		next.PairAccess = pa
+	}
 	isPairedNow := next.InTeam || len(next.People) > 0
 	if !isPairedNow {
 		next.PairExpiresAt = ""
@@ -630,10 +696,35 @@ func applyCrewTeamAccessChanges(ctx context.Context, project, person, key string
 	if expires == "" {
 		expires = "none"
 	}
+	for _, c := range changes {
+		if c.Target == apicontract.TeamShareTargetTeam {
+			continue
+		}
+		kind := "user"
+		if c.Target == apicontract.TeamShareTargetOrgTeam {
+			kind = "team"
+		} else if c.Target == apicontract.TeamShareTargetOrg {
+			kind = "org"
+		}
+		logOnlineAgent("access_saved", "project", plan.project, "agent", plan.stored, "subject_kind", kind, "subject", teamLogID(c.ID), "level", onlineAgentLevelLabel(c.Level), "outcome", "saved")
+	}
 	log.Printf("[TEAM_SHARE] event=set_access project=%s agent=%s actor=%s audience=%s pair_access=%s shared=%t ask_people=%d org_shared=%t org_teams=%d org_people=%d expires_at=%s",
 		plan.project, plan.stored, teamLogID(person), plan.next.audience(), crewPairAccessLogLabel(plan.next.PairAccess),
 		plan.next.Shared, len(plan.next.AskPeople), plan.next.OrgShared, len(plan.next.OrgAskTeams), len(plan.next.OrgAskPeople), expires)
 	return nil
+}
+
+// onlineAgentLevelLabel is a Share level as the [ONLINE_AGENT] lines name it (spec §10).
+func onlineAgentLevelLabel(level apicontract.TeamShareAccessLevel) string {
+	switch level {
+	case apicontract.TeamShareAccessView:
+		return "pair_view"
+	case apicontract.TeamShareAccessCollaborate:
+		return "pair_reply"
+	case apicontract.TeamShareAccessAsk:
+		return "ask"
+	}
+	return "none"
 }
 
 func sortedStringMapKeys(m map[string]string) []string {

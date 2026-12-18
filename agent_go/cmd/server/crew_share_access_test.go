@@ -634,3 +634,85 @@ func TestRecipientFirstShareRawAskPeopleAndChatPaths(t *testing.T) {
 		t.Fatalf("compact chat view missing agent %s", reg.ID)
 	}
 }
+
+// Online Agents v1 (#9057): an agent's Pairing list may name active company members outside the Team. View only and
+// Read and reply save as that person's own level, also while the whole Team is paired; deactivated people are refused,
+// and with the flag off people outside the Team stay refused (unchanged).
+func TestShareOutsiderPairLevelsSaved(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"rakesh","username":"rakesh","role":"member","products":["work"]},
+		{"id":"sam","username":"sam","role":"member","products":["work"]},
+		{"id":"gone","username":"gone","role":"member","products":["work"],"disabled":true}
+	]}`)
+	activateTestAccounts(t, "owner", "rakesh", "sam")
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	if _, err := defaultProjectOwners().AddUser(crewProfileID, "test-team", "rakesh"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	ownerCtx := internalBotRequestContext(t.Context(), "owner")
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatKey := "team" + codeChatSideMarker + "helper"
+	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, chatKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, binding, ""); err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ownerCtx, "team", "owner", chatKey, "Release helper")
+	post := func(changes ...map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"agent_key": chatKey, "access_changes": changes})
+		req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/team/agent-rule", bytes.NewReader(raw))
+		req = mux.SetURLVars(req, map[string]string{"project": "team", "op": "agent-rule"})
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"}))
+		w := httptest.NewRecorder()
+		f.api.handleCrewTeamMemberAction(w, req)
+		return w
+	}
+	person := func(id, level string) map[string]any {
+		return map[string]any{"target": "person", "id": id, "level": level}
+	}
+
+	if w := post(person("sam", "view")); w.Code != http.StatusOK {
+		t.Fatalf("outsider View only got %d: %s", w.Code, w.Body.String())
+	}
+	reg, _ := crewServerProjectAgent("team", "owner", chatKey)
+	if !reg.canRead("sam") || reg.canPairType("sam") || reg.canRead("rakesh") {
+		t.Fatalf("outsider view saved wrong: %+v", reg)
+	}
+	if w := post(person("sam", "collaborate")); w.Code != http.StatusOK {
+		t.Fatalf("outsider Read and reply got %d: %s", w.Code, w.Body.String())
+	}
+	if reg, _ = crewServerProjectAgent("team", "owner", chatKey); !reg.canPairType("sam") {
+		t.Fatalf("outsider collaborate saved wrong: %+v", reg)
+	}
+	// Whole Team View only keeps Sam's own Read and reply.
+	if w := post(map[string]any{"target": "team", "level": "view"}); w.Code != http.StatusOK {
+		t.Fatalf("team view got %d: %s", w.Code, w.Body.String())
+	}
+	if reg, _ = crewServerProjectAgent("team", "owner", chatKey); !reg.InTeam || !reg.canPairType("sam") || reg.canPairType("rakesh") || !reg.canRead("rakesh") {
+		t.Fatalf("team view must keep the outsider's own level: %+v", reg)
+	}
+	if w := post(person("sam", "none")); w.Code != http.StatusOK {
+		t.Fatalf("removing outsider got %d: %s", w.Code, w.Body.String())
+	}
+	// canRead does not check scope (callers do); a removed outsider must be off the saved lists.
+	if reg, _ = crewServerProjectAgent("team", "owner", chatKey); slices.Contains(reg.People, "sam") || (reg.PairAccess != nil && reg.PairAccess.People["sam"] != "") {
+		t.Fatalf("removed outsider still listed: %+v", reg)
+	}
+	if w := post(person("gone", "view")); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_people") {
+		t.Fatalf("deactivated person got %d: %s", w.Code, w.Body.String())
+	}
+	t.Setenv(featureflags.RingEnv, featureflags.RingCustomer)
+	if w := post(person("sam", "view")); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_people") {
+		t.Fatalf("flag off: outsider got %d: %s", w.Code, w.Body.String())
+	}
+}

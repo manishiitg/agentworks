@@ -205,6 +205,29 @@ describe('shareAccessModel (#9008)', () => {
     ])
   })
 
+  it('lets a person outside the Team pair when Online Agents is on, saved on the agent itself (#9057)', () => {
+    const candidates = buildShareCandidates({
+      teamOn: true,
+      teamName: 'AI Work Team',
+      teammates: [] as unknown as TeamTabView['people'],
+      canOrgShare: true,
+      orgTeams: [{ team_id: 'qa-team', name: 'QA Team' }],
+      orgPeople: [{ user_id: 'sam', name: 'Sam', username: 'sam' }],
+      existingKeys: new Set<string>(),
+      meId: 'owner-1',
+      outsidersCanPair: true,
+    })
+    const sam = candidates.find(c => c.id === 'sam')!
+    const qaTeam = candidates.find(c => c.id === 'qa-team')!
+    expect(sam.supportsFullChat).toBe(true)
+    expect(qaTeam.supportsFullChat).toBe(false)
+    expect(buildShareChangesForRecipients([sam, qaTeam], 'collaborate')).toEqual([
+      { target: 'person', id: 'sam', level: 'collaborate' },
+      { target: 'org_team', id: 'qa-team', level: 'ask' },
+    ])
+    expect(buildShareChangesForRecipients([sam], 'ask')).toEqual([{ target: 'org_person', id: 'sam', level: 'ask' }])
+  })
+
   it('builds closed-state status summary including named ask_people', () => {
     expect(
       buildShareStatusItems({
