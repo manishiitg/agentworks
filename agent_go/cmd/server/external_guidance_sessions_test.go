@@ -168,11 +168,11 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 		}
 		return string(data)
 	}
-	measured := call("dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "measured", "title": "Measured", "files": map[string]any{"index.html": "<html><title>Measured</title><body>Data</body></html>"}}, handle)
+	measured := call("dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "measured", "title": "Measured", "files": map[string]any{"index.html": "<html><title>Measured</title><body>Data</body></html>"}}, handle)
 	revision := measured["dashboard"].(map[string]any)["revision"].(string)
 	// PLAT-746-464: a retry after a dropped connection returns the first result
 	// instead of failing on the dashboard it already created.
-	retry := map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "retry-probe", "title": "Retry probe", "files": map[string]any{"index.html": "<html><body>Retry</body></html>"}, "request_id": "retry-probe-1"}
+	retry := map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "retry-probe", "title": "Retry probe", "files": map[string]any{"index.html": "<html><body>Retry</body></html>"}, "request_id": "retry-probe-1"}
 	first, again := call("dashboard", retry, handle), call("dashboard", retry, handle)
 	if first["dashboard"].(map[string]any)["revision"] != again["dashboard"].(map[string]any)["revision"] {
 		t.Fatalf("retry did not return the first result: %+v / %+v", first, again)
@@ -244,7 +244,7 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 		t.Fatal("REST schemas did not reuse canonical topic")
 	}
 	// Neither an absent receipt nor a forged receipt prevents an authorized mutation.
-	raw, err := rest.Call(agentworksclient.WithGuidanceSession(ctx, "awg_forged"), "dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "guide", "title": "Guide", "files": map[string]any{"index.html": "<html><title>Guide</title><body>Visible</body></html>"}})
+	raw, err := rest.Call(agentworksclient.WithGuidanceSession(ctx, "awg_forged"), "dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "guide", "title": "Guide", "files": map[string]any{"index.html": "<html><title>Guide</title><body>Visible</body></html>"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 	}
 	other, _ := agentworksclient.New(srv.URL, "another-connection")
 	other.WithGuidanceSession(handle, nil)
-	raw, err = other.Call(ctx, "dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "connection-probe", "title": "Connection probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}})
+	raw, err = other.Call(ctx, "dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "connection-probe", "title": "Connection probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if call("dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "stale-probe", "title": "Stale probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}}, handle)["guidance"] != nil {
+	if call("dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "stale-probe", "title": "Stale probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}}, handle)["guidance"] != nil {
 		t.Fatal("successful create carried a stale reminder")
 	}
 	refreshed := decode(callRemoteTool(t, ctx, cli, externalMCPToolSpec, map[string]any{"names": "dashboard", "guidance_session_id": handle}))
@@ -312,7 +312,7 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 	if id(reloaded) != handle || status(reloaded) != "delivered_to_client" {
 		t.Fatal("explicit context-loss reload failed")
 	}
-	_, err = rest.Call(ctx, "dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "invalid-probe", "title": "Invalid probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}, "unknown": true})
+	_, err = rest.Call(ctx, "dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "invalid-probe", "title": "Invalid probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}, "unknown": true})
 	if err == nil {
 		t.Fatal("domain validator bypassed")
 	}
@@ -347,7 +347,7 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 	if stdioValidation["guidance"] != nil {
 		t.Fatal("stdio validation includes unnecessary guidance")
 	}
-	stdioCreated := decode(callRemoteTool(t, ctx, stdio, "dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "stdio-probe", "title": "Stdio probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}, "guidance_session_id": handle}))
+	stdioCreated := decode(callRemoteTool(t, ctx, stdio, "dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "stdio-probe", "title": "Stdio probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}, "guidance_session_id": handle}))
 	if stdioCreated["guidance"] != nil {
 		t.Fatal("stdio create carried a reminder")
 	}
@@ -384,7 +384,7 @@ func TestExternalGuidanceSessionsNative(t *testing.T) {
 	if err = f.api.guidanceStore.Close(); err != nil {
 		t.Fatal(err)
 	}
-	fallback := call("dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "unavailable-probe", "title": "Unavailable probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}}, handle)
+	fallback := call("dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "unavailable-probe", "title": "Unavailable probe", "files": map[string]any{"index.html": "<html><body>Probe</body></html>"}}, handle)
 	if fallback["dashboard"] == nil || fallback["guidance"] != nil {
 		t.Fatal("storage failure refused ordinary operation or added a reminder")
 	}

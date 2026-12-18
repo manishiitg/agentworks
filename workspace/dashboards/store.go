@@ -40,13 +40,16 @@ type Edit struct {
 }
 
 type Request struct {
-	Root             string            `json:"root"`
-	Action           string            `json:"action"`
-	ID               string            `json:"id,omitempty"`
-	Title            string            `json:"title,omitempty"`
-	Description      string            `json:"description,omitempty"`
-	Icon             string            `json:"icon,omitempty"`
-	Image            string            `json:"image,omitempty"`
+	Root        string `json:"root"`
+	Action      string `json:"action"`
+	ID          string `json:"id,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Image       string `json:"image,omitempty"`
+	// RequireHead: a save from an agent's tool call must leave the page with a description and icon, and an App also
+	// with a cover image (owner, 18 Dec 2026). Server-made pages (the automatic dashboard, online copies) don't ask.
+	RequireHead      bool              `json:"require_head,omitempty"`
 	Artifact         *bool             `json:"artifact,omitempty"`
 	Files            map[string]string `json:"files,omitempty"`
 	Edits            []Edit            `json:"edits,omitempty"`
@@ -687,6 +690,14 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	}
 	if req.Image != "" {
 		snap.Image = strings.TrimPrefix(strings.TrimSpace(req.Image), "./")
+		// A picture sent inline is kept as a file of the page, like any other image.
+		if media, _, found := strings.Cut(strings.TrimPrefix(snap.Image, "data:"), ";"); strings.HasPrefix(snap.Image, "data:image/") && found {
+			name := "cover" + map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/svg+xml": ".svg"}[media]
+			if name == "cover" {
+				return out, fail(400, imageRule)
+			}
+			snap.Files[name], snap.Image = snap.Image, name
+		}
 	}
 	if snap.Image != "" {
 		// Checked on every save: a later save that removes the file must also clear or replace the image.
@@ -695,6 +706,11 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		}
 	}
 	snap.Motion = !snap.Artifact && usesMotion(snap.Files)
+	if req.RequireHead {
+		if err := headComplete(snap); err != nil {
+			return out, err
+		}
+	}
 	// Bound authored input before compilation as well as the resulting bundle.
 	input, err := json.Marshal(snap)
 	if err != nil {

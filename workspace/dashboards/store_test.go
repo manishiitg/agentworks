@@ -438,4 +438,15 @@ func TestPageTitleDescriptionAndIcon(t *testing.T) {
 	if data, kind, err := ImageOf(*out.Snapshot); err != nil || kind != "image/png" || len(data) != 8 || out.Dashboard.Image != "cover.png" {
 		t.Fatalf("cover image: %v %s %d %+v", err, kind, len(data), out.Dashboard)
 	}
+	// An agent's save needs a description and icon, and an App also a cover image (owner, 18 Dec 2026, #8967);
+	// a refused save stores nothing. A cover sent inline is kept as a file of the page.
+	app := Request{Root: root, Action: "create", ID: "app", Title: "Sales", Icon: "📈", Edit: true, RequireHead: true, Files: map[string]string{"index.html": page}}
+	if _, err := Execute(context.Background(), docs, app); err == nil || !strings.Contains(err.Error(), "description") || !strings.Contains(err.Error(), "image") || strings.Contains(err.Error(), "icon (") {
+		t.Fatalf("incomplete App must be refused naming what is missing: %v", err)
+	}
+	app.Description, app.Image = "Sales by region.", png
+	out, err = Execute(context.Background(), docs, app)
+	if err != nil || out.Dashboard.Image != "cover.png" || out.Snapshot.Files["cover.png"] != png {
+		t.Fatalf("inline cover: %v %+v", err, out.Dashboard)
+	}
 }

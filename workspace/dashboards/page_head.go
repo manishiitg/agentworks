@@ -121,7 +121,7 @@ const maxImageBytes = 2 << 20
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}
 
-const imageRule = "image must be the path of a PNG, JPEG, WebP, GIF or SVG file in this page, at most 2 MB"
+const imageRule = "image must be the path of a PNG, JPEG, WebP, GIF or SVG file in this page, or a data:image URL of one, at most 2 MB"
 
 // ImageOf is the snapshot's cover image (#8960): its bytes and type, from the file it names.
 func ImageOf(snap Snapshot) ([]byte, string, error) {
@@ -157,4 +157,22 @@ func PreviewImageTag(url string) string {
 	}
 	u := html.EscapeString(url)
 	return `<meta property="og:image" content="` + u + `"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="` + u + `">`
+}
+
+// headComplete refuses a page an agent saved without what names it in tabs, lists and previews, saying all that is missing.
+func headComplete(snap Snapshot) error {
+	var missing []string
+	if strings.TrimSpace(snap.Description) == "" {
+		missing = append(missing, "description (one sentence on what the page is for)")
+	}
+	if snap.Icon == "" {
+		missing = append(missing, "icon (one emoji, or an SVG/PNG file in the page)")
+	}
+	if !snap.Artifact && snap.Image == "" {
+		missing = append(missing, "image (a 1200×630 PNG, JPEG or SVG cover picture: a file in the page or a data:image URL)")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fail(400, "Nothing was saved. Every page needs a title, description and icon, and every App also a cover image. Add: "+strings.Join(missing, "; ")+".")
 }

@@ -192,7 +192,7 @@ func TestCrewSharedAgentsKeepExistingConversationAndAuthority(t *testing.T) {
 			t.Fatalf("run-only connection acquired owner action %s: %s", action, w.Body.String())
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"workspace": externalCommandCrewRoot, "action": "create", "dashboard_id": "unauthorized", "title": "Unauthorized", "files": map[string]string{"index.tsx": "export default function Page(){return null}"}})
+	body, _ := json.Marshal(map[string]any{"workspace": externalCommandCrewRoot, "action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "dashboard_id": "unauthorized", "title": "Unauthorized", "files": map[string]string{"index.tsx": "export default function Page(){return null}"}})
 	dashboardRequest := httptest.NewRequest(http.MethodPost, "/api/dashboards", strings.NewReader(string(body)))
 	dashboardRequest = dashboardRequest.WithContext(context.WithValue(dashboardRequest.Context(), UserContextKey, reader))
 	dashboardResponse := httptest.NewRecorder()
