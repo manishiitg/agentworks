@@ -528,7 +528,7 @@
     "family": "brain",
     "name": "repos_list",
     "member": "brain_repos__list",
-    "description": "List effective GitHub Knowledge Base repositories for this project (Organization, Team, and Project) with clone paths, sync time, and FTS5/embedding index status.",
+    "description": "List effective GitHub Knowledge Base repositories for this project (Organization, Team, and Project) with clone paths, sync time, and FTS5 index status.",
     "source": "brain_repos",
     "source_action": "list"
   },
@@ -560,7 +560,7 @@
     "family": "brain",
     "name": "search_repos",
     "member": "brain_search",
-    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using hybrid FTS5 + semantic embedding search."
+    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using SQLite FTS5 full-text search."
   },
   {
     "family": "brain",

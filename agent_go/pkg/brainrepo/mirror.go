@@ -22,23 +22,19 @@ const (
 
 // RepoStatus describes the local mirror state for one GitHub Knowledge Base repo.
 type RepoStatus struct {
-	Repo                string `json:"repo"`
-	LocalPath           string `json:"local_path"`
-	ReadmeSummary       string `json:"readme_summary,omitempty"`
-	HeadSHA             string `json:"head_sha,omitempty"`
-	LastSyncedAt        string `json:"last_synced_at,omitempty"`
-	Synced              bool   `json:"synced"`
-	FTSDocCount         int    `json:"fts_doc_count,omitempty"`
-	EmbeddingChunkCount int    `json:"embedding_chunk_count,omitempty"`
-	EmbeddingModel      string `json:"embedding_model,omitempty"`
-	EmbeddingConfigured bool   `json:"embedding_configured"`
+	Repo          string `json:"repo"`
+	LocalPath     string `json:"local_path"`
+	ReadmeSummary string `json:"readme_summary,omitempty"`
+	HeadSHA       string `json:"head_sha,omitempty"`
+	LastSyncedAt  string `json:"last_synced_at,omitempty"`
+	Synced        bool   `json:"synced"`
+	FTSDocCount   int    `json:"fts_doc_count,omitempty"`
 }
 
-// Manager coordinates local git mirrors, 60s cooldown syncs, and incremental index.sqlite updates.
+// Manager coordinates local git mirrors, 60s cooldown syncs, and incremental FTS5 index.sqlite updates.
 type Manager struct {
 	baseDir  string
 	cooldown time.Duration
-	embedder Embedder
 
 	// RemoteURLOverride optionally maps a normalized "owner/repo" slug to a custom git URL (for tests).
 	RemoteURLOverride func(slug string) string
@@ -49,11 +45,10 @@ type Manager struct {
 }
 
 // NewManager creates a Manager storing mirrors under baseDir (<baseDir>/<owner>__<repo>/{repo/, index.sqlite}).
-func NewManager(baseDir string, embedder Embedder) *Manager {
+func NewManager(baseDir string) *Manager {
 	return &Manager{
 		baseDir:    baseDir,
 		cooldown:   defaultSyncCooldown,
-		embedder:   embedder,
 		repoLocks:  make(map[string]*sync.Mutex),
 		lastSynced: make(map[string]time.Time),
 	}
@@ -86,12 +81,8 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 		return RepoStatus{}, err
 	}
 	st := RepoStatus{
-		Repo:                norm,
-		LocalPath:           repoDir,
-		EmbeddingConfigured: m.embedder != nil,
-	}
-	if m.embedder != nil {
-		st.EmbeddingModel = strings.TrimSpace(m.embedder.Model())
+		Repo:      norm,
+		LocalPath: repoDir,
 	}
 	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
 		return st, nil
@@ -102,11 +93,7 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 			st.HeadSHA = getMeta(db, "last_indexed_sha")
 			st.LastSyncedAt = getMeta(db, "last_synced_at")
 			st.ReadmeSummary = getMeta(db, "readme_summary")
-			if indexedModel := strings.TrimSpace(getMeta(db, "embedding_model")); indexedModel != "" {
-				st.EmbeddingModel = indexedModel
-			}
 			_ = db.QueryRow(`SELECT COUNT(*) FROM docs`).Scan(&st.FTSDocCount)
-			_ = db.QueryRow(`SELECT COUNT(*) FROM doc_chunks`).Scan(&st.EmbeddingChunkCount)
 			_ = db.Close()
 		}
 	}
@@ -117,7 +104,7 @@ func (m *Manager) Status(slug string) (RepoStatus, error) {
 }
 
 // Sync ensures the local mirror exists, pulls latest changes if cooldown expired (or force=true),
-// and runs incremental FTS5 + embedding indexing if HEAD changed.
+// and runs incremental FTS5 indexing if HEAD changed.
 func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (RepoStatus, error) {
 	norm, err := NormalizeRepoSlug(slug)
 	if err != nil {
@@ -209,7 +196,7 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 		return RepoStatus{}, err
 	}
 
-	stats, err := indexRepo(ctx, norm, repoDir, dbPath, headSHA, m.embedder)
+	stats, err := indexRepo(ctx, norm, repoDir, dbPath, headSHA)
 	if err != nil {
 		return RepoStatus{}, err
 	}
@@ -222,7 +209,7 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 	if stats.Skipped {
 		log.Printf("[BRAIN_REPO] event=sync_skipped repo=%s sha=%s reason=same_sha ms=%d", norm, shortSHA(headSHA), time.Since(start).Milliseconds())
 	} else {
-		log.Printf("[BRAIN_REPO] event=sync repo=%s sha=%s changed=%d backfilled=%d embed_failed=%d ms=%d", norm, shortSHA(headSHA), stats.FilesUpdated+stats.FilesDeleted, stats.Backfilled, stats.EmbedFailed, time.Since(start).Milliseconds())
+		log.Printf("[BRAIN_REPO] event=sync repo=%s sha=%s changed=%d ms=%d", norm, shortSHA(headSHA), stats.FilesUpdated+stats.FilesDeleted, time.Since(start).Milliseconds())
 	}
 
 	st, err := m.Status(norm)
@@ -248,7 +235,7 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 	return st, nil
 }
 
-// Search syncs (subject to 60s cooldown) and runs hybrid FTS5 + embedding search across one or more repos,
+// Search syncs (subject to 60s cooldown) and runs SQLite FTS5 full-text search across one or more repos,
 // merging and ranking hits into a single top-limit list.
 func (m *Manager) Search(ctx context.Context, slugs []string, token, query string, limit int) ([]SearchHit, error) {
 	return m.SearchWithTokens(ctx, slugs, func(string) string { return token }, query, limit)
@@ -297,7 +284,7 @@ func (m *Manager) SearchWithTokens(ctx context.Context, slugs []string, tokenFor
 		if err != nil {
 			continue
 		}
-		hits, err := searchRepoDB(ctx, norm, repoDir, dbPath, query, limit, m.embedder)
+		hits, err := searchRepoDB(ctx, norm, repoDir, dbPath, query, limit)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

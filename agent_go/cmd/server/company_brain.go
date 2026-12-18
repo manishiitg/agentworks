@@ -61,12 +61,9 @@ type companyBrainRepoUIItem struct {
 	ReadmeSummary    string                 `json:"readme_summary,omitempty"`
 	HeadSHA             string                 `json:"head_sha,omitempty"`
 	LastSyncedAt        string                 `json:"last_synced_at,omitempty"`
-	Synced              bool                   `json:"synced"`
-	FTSDocCount         int                    `json:"fts_doc_count,omitempty"`
-	EmbeddingChunkCount int                    `json:"embedding_chunk_count,omitempty"`
-	EmbeddingModel      string                 `json:"embedding_model,omitempty"`
-	EmbeddingConfigured bool                   `json:"embedding_configured"`
-	GitHubURL           string                 `json:"github_url"`
+	Synced           bool                   `json:"synced"`
+	FTSDocCount      int                    `json:"fts_doc_count,omitempty"`
+	GitHubURL        string                 `json:"github_url"`
 	Source           string                 `json:"source"`
 	Sources          []string               `json:"sources"`
 	Audience         string                 `json:"audience"`
@@ -384,9 +381,6 @@ func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *br
 			ui.LastSyncedAt = st.LastSyncedAt
 			ui.Synced = st.Synced
 			ui.FTSDocCount = st.FTSDocCount
-			ui.EmbeddingChunkCount = st.EmbeddingChunkCount
-			ui.EmbeddingModel = st.EmbeddingModel
-			ui.EmbeddingConfigured = st.EmbeddingConfigured
 		}
 	}
 	_, ui.Access = resolveBrainRepoAuth(ctx, person, "", item.Repo)

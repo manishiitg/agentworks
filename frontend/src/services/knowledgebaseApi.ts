@@ -57,9 +57,6 @@ export interface BrainRepoItem {
   last_synced_at?: string
   synced: boolean
   fts_doc_count?: number
-  embedding_chunk_count?: number
-  embedding_model?: string
-  embedding_configured?: boolean
   github_url: string
   source?: BrainRepoSource
   sources?: BrainRepoSource[]
