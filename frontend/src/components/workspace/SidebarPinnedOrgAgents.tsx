@@ -76,9 +76,9 @@ export function SidebarPinnedOrgAgents({ activeServer }: { activeServer: string 
   if (entries.length === 0) return null
 
   return (
-    <section aria-label="Shared with you" data-testid="sidebar-org-shared-with-you" className="mb-2.5 shrink-0 space-y-0.5">
+    <section aria-label="Pinned organization agents" data-testid="sidebar-pinned-org-agents" className="mb-2.5 shrink-0 space-y-0.5">
       <div className="flex items-center justify-between px-2 pb-0.5 pt-1">
-        <h2 className="text-xs font-medium text-muted-foreground">Shared with you</h2>
+        <h2 className="text-xs font-medium text-muted-foreground">Pinned agents</h2>
         <span className="text-[11px] tabular-nums text-muted-foreground">{entries.length}</span>
       </div>
       <div role="list" aria-label="Pinned organization agents" className="space-y-0.5">
@@ -121,7 +121,7 @@ export function SidebarPinnedOrgAgents({ activeServer }: { activeServer: string 
               <button
                 type="button"
                 aria-label={`Unpin ${pin.name}`}
-                title="Unpin from Shared with you"
+                title="Unpin from left menu"
                 onClick={event => {
                   event.stopPropagation()
                   useSharedAgentPinsStore.getState().unpin(scope, pin.id)
