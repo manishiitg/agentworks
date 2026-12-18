@@ -53,26 +53,29 @@ export function agentInboxPreview(body: string) {
   return text.length > 280 ? `${text.slice(0, 280)}…` : text
 }
 
-// One colour per origin, matching the approved mockup: amber Watcher, violet own agent, teal teammate's agent.
-const ORIGIN_STYLE: Record<AgentInboxOrigin, { card: string; head: string; pill: string; tile: string; label: string }> = {
-  watcher: { card: 'border-amber-500/30 border-l-amber-500', head: 'from-amber-500/[0.08]', pill: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', label: 'Watcher' },
-  own_agent: { card: 'border-violet-500/30 border-l-violet-500', head: 'from-violet-500/[0.08]', pill: 'bg-violet-500/15 text-violet-700 dark:text-violet-300', tile: 'bg-violet-500/15 text-violet-700 dark:text-violet-300', label: 'Your agent' },
-  team_agent: { card: 'border-cyan-500/30 border-l-cyan-500', head: 'from-cyan-500/[0.08]', pill: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300', tile: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300', label: 'Team agent' },
-  agent: { card: 'border-border/70 border-l-muted-foreground/40', head: 'from-muted/40', pill: 'bg-muted text-muted-foreground', tile: 'bg-muted text-muted-foreground', label: 'Agent' },
-  schedule: { card: 'border-emerald-500/30 border-l-emerald-500', head: 'from-emerald-500/[0.08]', pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', tile: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', label: 'Schedule' },
-  webhook: { card: 'border-emerald-500/30 border-l-emerald-500', head: 'from-emerald-500/[0.08]', pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', tile: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', label: 'Webhook' },
-  parent: { card: 'border-indigo-500/30 border-l-indigo-500', head: 'from-indigo-500/[0.08]', pill: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300', tile: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300', label: 'Parent' },
-  worker: { card: 'border-fuchsia-500/30 border-l-fuchsia-500', head: 'from-fuchsia-500/[0.08]', pill: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300', tile: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300', label: 'Worker' },
+// Calm, flat cards (ui/ux direction, 18 Dec): neutral chrome, colour only on the icon. Your own agents, parent and
+// worker chats are neutral; sky for a teammate's agent (same hue as the teammate bubble), amber Watcher, emerald
+// schedule/webhook.
+const NEUTRAL = 'text-muted-foreground'
+const ORIGIN_STYLE: Record<AgentInboxOrigin, { icon: string; label: string }> = {
+  watcher: { icon: 'text-amber-600/85 dark:text-amber-400/85', label: 'Watcher' },
+  own_agent: { icon: NEUTRAL, label: 'Your agent' },
+  team_agent: { icon: 'text-sky-600/85 dark:text-sky-400/85', label: 'Team agent' },
+  agent: { icon: NEUTRAL, label: 'Agent' },
+  schedule: { icon: 'text-emerald-600/85 dark:text-emerald-400/85', label: 'Schedule' },
+  webhook: { icon: 'text-emerald-600/85 dark:text-emerald-400/85', label: 'Webhook' },
+  parent: { icon: NEUTRAL, label: 'Parent' },
+  worker: { icon: NEUTRAL, label: 'Worker' },
 }
 const ORIGIN_ICON = { watcher: Eye, schedule: Clock, webhook: Webhook, worker: Network, parent: CornerLeftUp } as const
 
 function OriginTile({ message }: { message: AgentInboxContent }) {
   const style = ORIGIN_STYLE[message.origin]
   if (message.origin === 'watcher' && message.watcherApp) {
-    return <span title={WATCHER_APPS[message.watcherApp]}><ConnectionIcon icon={message.watcherApp} size="xs" className="!h-6 !w-6 rounded-md border border-border/70" /></span>
+    return <span title={WATCHER_APPS[message.watcherApp]} className="inline-flex h-5 w-5 shrink-0 items-center justify-center"><ConnectionIcon icon={message.watcherApp} size="xs" className="!h-4 !w-4 rounded-sm" /></span>
   }
   const Icon = message.origin in ORIGIN_ICON ? ORIGIN_ICON[message.origin as keyof typeof ORIGIN_ICON] : Bot
-  return <span aria-hidden="true" className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${style.tile}`}><Icon className="h-3.5 w-3.5" /></span>
+  return <span aria-hidden="true" className={`inline-flex h-5 w-5 shrink-0 items-center justify-center ${style.icon}`}><Icon className="h-4 w-4" /></span>
 }
 
 function OriginSender({ message, sessionID }: { message: AgentInboxContent; sessionID?: string }) {
@@ -96,28 +99,29 @@ export function AgentInboxMessage({ message, timestamp, artifact = null, queueSt
   const style = ORIGIN_STYLE[message.origin]
   const preview = agentInboxPreview(body)
   return (
-    <article data-testid="agent-inbox-message" data-origin={message.origin} className={`my-1.5 w-[min(100%,52rem)] overflow-hidden rounded-xl border border-l-[3px] bg-card text-left shadow-sm ${style.card}`}>
-      <header className={`bg-gradient-to-b to-transparent px-3 py-2.5 ${style.head}`}>
+    <article data-testid="agent-inbox-message" data-origin={message.origin} className="my-1 w-[min(100%,52rem)] overflow-hidden rounded-lg border border-border/60 bg-muted/25 text-left">
+      <header className="px-3 py-2 transition-colors hover:bg-muted/40">
         <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
           <button type="button" aria-expanded={open} aria-label={open ? 'Hide message' : 'Show message'}
             className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setOpen(value => !value)}>
             <OriginTile message={message} />
-            <span className="min-w-0 shrink truncate text-[12.5px] font-semibold text-foreground"><OriginSender message={message} sessionID={sessionID} /></span>
-            <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[10.5px] font-semibold ${style.pill}`}>{style.label}</span>
-            {(message.watcherApp || message.detail) && <span className="hidden shrink-0 items-center whitespace-nowrap rounded-md border border-border/70 bg-card/80 px-1.5 py-px text-[10.5px] font-medium sm:inline-flex">{message.watcherApp ? WATCHER_APPS[message.watcherApp] : message.detail}</span>}
+            <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground"><OriginSender message={message} sessionID={sessionID} /></span>
+            <span className="shrink-0 whitespace-nowrap text-[11px] font-normal text-muted-foreground">· {style.label}</span>
+            {/* The app's icon already names it (#8894); only a detail ("Needs a choice", "Run now") is written out. */}
+            {message.detail && <span className="hidden min-w-0 truncate text-[11px] font-normal text-muted-foreground/80 sm:inline">· {message.detail}</span>}
           </button>
           {queueStatus}
-          {timestamp && <time className="shrink-0 text-[10.5px] tabular-nums">{timestamp}</time>}
+          {timestamp && <time className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground/80">{timestamp}</time>}
           <button type="button" tabIndex={-1} aria-hidden="true" className="shrink-0 hover:text-foreground" onClick={() => setOpen(value => !value)}>
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>
         </div>
         {!open && preview && <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(true)}
-          className="mt-1.5 line-clamp-2 w-full pl-8 text-left text-[length:calc(12.8px*var(--chat-scale,1))] leading-[1.48] text-foreground/80">{preview}</button>}
+          className="mt-1 line-clamp-2 w-full pl-7 text-left text-[length:calc(12.5px*var(--chat-scale,1))] leading-[1.45] text-muted-foreground">{preview}</button>}
       </header>
       {open && <>
-        <div data-testid="agent-inbox-body" className="agent-inbox-prose min-w-0 max-w-full break-words [overflow-wrap:anywhere] border-t border-border/60 px-3.5 py-2.5 text-left text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground">
+        <div data-testid="agent-inbox-body" className="agent-inbox-prose min-w-0 max-w-full break-words [overflow-wrap:anywhere] border-t border-border/50 px-3.5 py-2.5 text-left text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground">
           <ConversationMarkdownRenderer content={body} framed={false} maxHeight="none" copyableCode />
           {/* Legacy summaries lack the body marker: retain their existing access
               to full content rather than treating an unknown body as complete. */}

@@ -726,10 +726,10 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
 // A teammate typing in a shared chat (team_pair) sits on the left with their name, so only the person's own messages
 // are on the right (#8880).
 const TeammateSender: React.FC<{ name: string }> = ({ name }) => (
-  <div data-testid="teammate-message-sender" className="mb-1 inline-flex items-center gap-1.5 px-1 text-[11.5px] font-semibold text-foreground">
-    <Avatar name={name} className="h-5 w-5 text-[10px]" />
-    <span className="truncate">{name}</span>
-    <span className="rounded-full bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold text-sky-700 dark:text-sky-300">Teammate</span>
+  <div data-testid="teammate-message-sender" className="mb-1 inline-flex items-center gap-1.5 px-0.5 text-[11.5px]">
+    <Avatar name={name} className="h-4 w-4 text-[9px]" />
+    <span className="truncate font-medium text-foreground/90">{name}</span>
+    <span className="text-[11px] font-normal text-muted-foreground">· Teammate</span>
   </div>
 )
 
@@ -934,7 +934,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
       <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto items-start text-left' : 'ml-auto items-end text-right'} mt-2 flex max-w-[90%] flex-col md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <TeammateSender name={pairSender} />}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
-        {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className={`max-w-full whitespace-pre-wrap break-words rounded-2xl ${pairSender ? 'rounded-tl-md border border-sky-500/25 bg-sky-500/10' : 'bg-muted'} px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground`}><ChatFilePathText text={shown} /></div>}
+        {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className={`max-w-full whitespace-pre-wrap break-words rounded-2xl ${pairSender ? 'rounded-tl-md border border-sky-500/15 bg-sky-500/[0.05] dark:bg-sky-400/[0.07]' : 'bg-muted'} px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground`}><ChatFilePathText text={shown} /></div>}
         {showReceipt && (
           <div className={`mt-0.5 flex flex-wrap items-center ${pairSender ? 'justify-start' : 'justify-end'} gap-x-2 text-[10px] leading-4 text-muted-foreground`}>
             {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
@@ -956,7 +956,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   }
 
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto border-sky-500/25 bg-sky-500/10' : 'ml-auto border-border bg-muted/30'} mt-4 w-[min(92%,52rem)] rounded-lg border px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto border-sky-500/15 bg-sky-500/[0.05] dark:bg-sky-400/[0.07]' : 'ml-auto border-border bg-muted/30'} mt-4 w-[min(92%,52rem)] rounded-lg border px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
       {pairSender && <div className="mb-1.5"><TeammateSender name={pairSender} /></div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}

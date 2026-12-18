@@ -215,7 +215,9 @@ export function slackWaitShortLabel(wait: ConditionTrigger): string {
     const plain = label.replace(/^an? /i, '')
     return plain.charAt(0).toUpperCase() + plain.slice(1)
   }
-  return wait.reply_wait?.target_id || 'Slack'
+  // Never a raw Slack ID (#8894): the server fills the name; until then say what kind of place it is.
+  const target = wait.reply_wait?.target_id || ''
+  return /^[DUW]/.test(target) ? 'Direct message' : target.startsWith('G') ? 'Group message' : 'Slack channel'
 }
 
 export interface ParsedSlackUrl {
