@@ -1,5 +1,50 @@
 {
   "$defs": {
+    "ArtifactShareNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "by_name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "team": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "by",
+        "by_name",
+        "title",
+        "url",
+        "at"
+      ],
+      "type": "object"
+    },
     "ChatPresencePayload": {
       "additionalProperties": false,
       "properties": {
@@ -1525,6 +1570,12 @@
         },
         "network_id": {
           "type": "string"
+        },
+        "shares": {
+          "items": {
+            "$ref": "#/$defs/ArtifactShareNotice"
+          },
+          "type": "array"
         },
         "teams": {
           "items": {

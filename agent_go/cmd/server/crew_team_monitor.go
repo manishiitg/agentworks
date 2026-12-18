@@ -30,7 +30,10 @@ type crewTeamMonitorConnection struct {
 	// viewer's Teams (owner, 1 Dec), shown to everyone (owner, 2 Dec).
 	Company    []crewTeamAdminPerson `json:"company,omitempty"`
 	HasCompany bool                  `json:"has_company,omitempty"`
-	Error      string                `json:"error,omitempty"`
+	// Shares are pages shared with this person on that server (#8983), kept on the connection, not its Teams: someone
+	// named under Specific people may be in no Team there.
+	Shares []artifactShareNotice `json:"shares,omitempty"`
+	Error  string                `json:"error,omitempty"`
 }
 type crewTeamMonitorReply struct {
 	Connections []crewTeamMonitorConnection `json:"connections"`
@@ -146,7 +149,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		externalError(w, 503, "team_unavailable", "Your Teams could not be loaded. Try again.")
 		return
 	}
-	local := crewTeamMonitorConnection{Connection: "local", Teams: teams}
+	local := crewTeamMonitorConnection{Connection: "local", Teams: teams, Shares: artifactShareNotices(claims)}
 	// Everyone who sees the board sees the Organization tab (owner, 2 Dec: "yes make it for everyone"); scoped tokens
 	// are already refused above.
 	if overview && !IsLocalMode() {
@@ -192,7 +195,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 					}
 				}
 				if hasGood {
-					result.Teams = good.teams
+					result.Teams, result.Shares = good.teams, good.shares
 					if includeCompany {
 						result.Company = good.company
 					}
@@ -434,8 +437,16 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	}
 	teams := []crewTeamLiveView{}
 	company := []crewTeamAdminPerson{}
+	shares := []artifactShareNotice{}
 	hasCompany := false
 	for _, source := range reply.Connections {
+		for _, share := range source.Shares {
+			// A named share opens on its server's website; a Team copy opens here, from this Mac's synced Team folder.
+			if share.Kind != "team" {
+				share.URL = strings.TrimRight(c.Server, "/") + share.URL
+			}
+			shares = append(shares, share)
+		}
 		if source.HasCompany || len(source.Company) > 0 {
 			hasCompany = true
 		}
@@ -454,6 +465,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	good := crewTeamMonitorGood{
 		at:             time.Now(),
 		teams:          teams,
+		shares:         shares,
 		overview:       reply.Overview,
 		hasCompany:     hasCompany,
 		hasCompanyRows: includeCompany,
@@ -510,6 +522,7 @@ const crewTeamMonitorLastGoodFor = 2 * time.Minute
 type crewTeamMonitorGood struct {
 	at             time.Time
 	teams          []crewTeamLiveView
+	shares         []artifactShareNotice
 	overview       bool
 	hasCompany     bool
 	hasCompanyRows bool

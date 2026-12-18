@@ -687,7 +687,20 @@ export interface TeamMonitorConnection {
   has_company?: boolean;
   network?: string;
   network_id?: string;
+  shares?: ArtifactShareNotice[];
   teams: TeamLiveView[];
+}
+export interface ArtifactShareNotice {
+  at: number;
+  by: string;
+  by_name: string;
+  description?: string;
+  icon?: string;
+  key: string;
+  kind: string;
+  team?: string;
+  title: string;
+  url: string;
 }
 export interface TeamMonitorResponse {
   connections: TeamMonitorConnection[];
