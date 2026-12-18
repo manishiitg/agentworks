@@ -109,6 +109,10 @@ profile:
       description: Put this chat on autopilot until an objective is done (the coding program's own goal mode)
       icon: target
       file: commands/goal.md
+    - name: brain
+      description: Set up, inspect, or organize GitHub Knowledge Bases (Project, Team, or Organization Brain)
+      icon: brain
+      file: commands/brain.md
   runtime:
     # Managed data uses the same direct bridge in Builder and Run. Registration
     # and session access decide whether the database family has reads or writes.

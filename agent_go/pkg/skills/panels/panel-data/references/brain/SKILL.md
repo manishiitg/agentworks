@@ -14,10 +14,20 @@ Brain ("Knowledge Base") uses normal **GitHub repositories** mirrored locally in
 
 ## Setup & search actions
 
-- **Project KB:** `brain_repos` with `action=list` (shows all effective repos, clone paths, sync time, and FTS5/embedding index status), `action=add repo="owner/repo"`, `action=remove repo="owner/repo"`, `action=sync repo="owner/repo"`.
+- **Project KB (`brain` tool):** `action="repos_list"` (shows all effective repos, clone paths, sync time, FTS5/embedding index status, and `auth_sources`), `action="repos_add"` with `repo="owner/repo"`, `action="repos_remove"` with `repo="owner/repo"`, `action="repos_sync"` with `repo="owner/repo"`. (Standalone `brain_repos` uses `action="list|add|remove|sync"`.)
 - **Team KB:** `team_sync action=context` → `team_sync action=context_save context_version=<v> team_brain_repo="owner/repo"` (pass `""` to clear).
 - **Organization KB (admins only):** `company_brain` with `action=list | add | set_access | remove`.
-- **Read & search (native-first):** Explore and search files **directly on the local mirror path** listed under Knowledge Bases in `## Connected here` using your native tools (`Read`, `Glob`, `Grep`/`rg`, `ls`) — mirrors are readable on both Mac and Online Projects and synced automatically in the background (60s cooldown). Use `brain_search` as a secondary option for ranked FTS5 + semantic embedding search across larger repos. Always cite `repo`, `source`, and `path`.
+- **Read & search (native-first):** Explore and search files **directly on the local mirror path** listed under Knowledge Bases in `## Connected here` using your native tools (`Read`, `Glob`, `Grep`/`rg`, `ls`) — mirrors are readable on both Mac and Online Projects and synced automatically in the background (60s cooldown). Use `brain` `action="search_repos"` (or `brain_search`) as a secondary option for ranked FTS5 + semantic embedding search across larger repos. Always cite `repo`, `source`, and `path`.
+
+## Interactive `/brain` setup & multi-brain best practices
+
+When the user runs `/brain` or asks to set up Knowledge Bases:
+1. **Inspect first:** Run `brain` `action="repos_list"` (and `team_sync action=context` if in a Team) to show what is already attached and which GitHub `auth_sources` are detected.
+2. **Help pick single vs. multiple Knowledge Bases:**
+   - **Start with 1 repo** when a project or team shares one coherent domain (most teams start with 1 Team repo).
+   - **Attach multiple repos** when audiences or lifecycles differ — e.g. `company/handbook` at **Organization** scope + `team/eng-brain` at **Team** scope + `project/specs` or `partner/api-docs` at **Project** scope. Multiple repos can be attached at Project and Organization layers without duplicating content; `effectiveBrainRepos` deduplicates automatically.
+3. **Existing repo vs. new private repo:** Offer to attach an existing GitHub repo (`owner/repo`) OR create a new private repo pre-seeded with the default structure below (always confirm the GitHub org/owner and visibility before creating).
+4. **Wire project agents automatically:** Every existing agent in the project automatically inherits attached repos via `## Connected here` — no separate Brain tab/agent needed. Optionally add a concise 2–3 line rule to `PROJECT_INSTRUCTIONS.md` stating which repo holds project decisions and to propose updates as GitHub PRs after showing a draft.
 
 ## Default repository structure
 

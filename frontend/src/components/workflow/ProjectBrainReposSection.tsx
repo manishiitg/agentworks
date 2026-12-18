@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, CheckCircle2, Copy, ExternalLink, GitBranch, MessageSquare, RefreshCw, Sparkles, Users, X } from 'lucide-react'
+import { Building2, CheckCircle2, Copy, ExternalLink, GitBranch, Lock, MessageSquare, RefreshCw, Sparkles, Users, X } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { BrainRepoMeta, formatBrainSyncLabel } from './BrainRepoMeta'
 import { knowledgebaseApi, knowledgebaseError, type BrainRepoItem } from '../../services/knowledgebaseApi'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { openProjectIntegrations } from '../../utils/projectIntegrationNavigation'
 
 type Props = {
   workspacePath: string
@@ -12,22 +13,31 @@ type Props = {
   onAsk?: (message: string) => void
 }
 
-const SETUP_PROMPT = 'Set up a GitHub Knowledge Base (Brain) for this project in this chat (no new tab needed). Ask whether to attach an existing GitHub repo or create a new private repo with the default structure (README.md, decisions/, runbooks/, architecture/), attach it with brain_repos action=add, and add a short note in PROJECT_INSTRUCTIONS.md so every agent in this project knows how to search and contribute to it.'
+const SETUP_PROMPT = 'Set up GitHub Knowledge Bases (Brain) for this project in this chat (no new tab needed). Read panel-data references/brain/SKILL.md first, inspect current repos with brain action=repos_list, then ask whether I want to attach one or more existing GitHub repos or create a new private repo scaffolded with the default structure (README.md, glossary.md, decisions/, runbooks/, architecture/) and optionally add a short note to PROJECT_INSTRUCTIONS.md.'
 
 const QUICK_PROMPTS = [
   {
     label: 'Attach an existing GitHub repo',
-    prompt: 'Attach an existing GitHub repository as a Knowledge Base (Brain) for this project using brain_repos action=add. Ask me which owner/repo to attach.',
+    hint: 'brain action=repos_add',
+    prompt: 'Attach an existing GitHub repository as a Knowledge Base (Brain) for this project using brain action=repos_add. Ask me which owner/repo to attach.',
   },
   {
     label: 'Create & attach a new Knowledge Base',
+    hint: 'README.md, glossary.md, decisions/, runbooks/, architecture/',
     prompt: SETUP_PROMPT,
   },
   {
     label: 'Detach a project repo',
-    prompt: 'List this project’s Knowledge Base repositories with brain_repos action=list, ask which project-level repo I want to detach, and remove it with brain_repos action=remove.',
+    hint: 'brain action=repos_remove',
+    prompt: 'List this project’s Knowledge Base repositories with brain action=repos_list, ask which project-level repo I want to detach, and remove it with brain action=repos_remove.',
   },
 ]
+
+function needsGitHubSignIn(reason?: string, githubConnected = true): boolean {
+  if (!githubConnected) return true
+  const r = (reason || '').toLowerCase()
+  return r === 'no_github_token' || r.includes('no github')
+}
 
 function isInheritedRepo(item: BrainRepoItem): boolean {
   return item.source === 'organization' || item.source === 'team'
@@ -105,22 +115,31 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
 
   const renderRepoRow = (item: BrainRepoItem, inherited: boolean) => {
     const isBusy = busyRepo === item.repo
+    const blocked = !item.access.pull
+    const needsConnect = blocked && needsGitHubSignIn(item.access.reason, githubConnected)
     const summary = item.description || item.readme_summary
     return (
-      <li key={`${inherited ? 'inh' : 'proj'}-${item.repo}`} className="rounded-md border border-border px-3 py-2 space-y-1">
+      <li
+        key={`${inherited ? 'inh' : 'proj'}-${item.repo}`}
+        className={`rounded-lg border px-3 py-2.5 space-y-1.5 ${
+          blocked
+            ? 'border-destructive/30 bg-destructive/5'
+            : 'border-border bg-card'
+        }`}
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <a
               href={item.github_url}
               target="_blank"
               rel="noreferrer"
-              className="font-medium text-foreground hover:underline inline-flex items-center gap-1 truncate"
+              className="font-mono text-xs font-semibold text-foreground hover:underline inline-flex items-center gap-1 truncate"
             >
               {item.repo}
               <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
             </a>
             {inherited && item.source === 'organization' && (
-              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground">
                 <Building2 className="h-3 w-3" />
                 {item.audience === 'teams' && item.allowed_team_names?.length
                   ? `Org · ${item.allowed_team_names.join(', ')}`
@@ -128,26 +147,54 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
               </span>
             )}
             {inherited && item.source === 'team' && (
-              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground">
                 <Users className="h-3 w-3" />
                 Team
               </span>
             )}
-            {!item.access.pull ? (
-              <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] text-destructive">
+            {blocked ? (
+              <span
+                title={item.access.reason || 'Your GitHub account does not have pull access to this repository.'}
+                className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive"
+              >
+                <Lock className="h-3 w-3" aria-hidden="true" />
                 Needs GitHub access
               </span>
             ) : (
               <span
                 title={item.last_synced_at || undefined}
-                className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                className={item.synced
+                  ? 'rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
+                  : 'rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground'}
               >
                 {formatBrainSyncLabel(item)}
               </span>
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {item.access.pull && (
+            {blocked ? (
+              needsConnect ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => openProjectIntegrations('github')}
+                >
+                  Connect GitHub
+                </Button>
+              ) : (
+                <a
+                  href={item.github_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  Request access
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )
+            ) : (
               <Button
                 variant="ghost"
                 size="icon"
@@ -162,10 +209,20 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
             )}
           </div>
         </div>
-        {summary && (
-          <p className="text-muted-foreground">{summary}</p>
+        {blocked ? (
+          <p className="text-[11px] text-muted-foreground">
+            {needsConnect
+              ? 'Connect GitHub to sync and search this private Knowledge Base repository.'
+              : 'Omitted from search and CLI mirror mounts until your GitHub account has pull access.'}
+          </p>
+        ) : (
+          <>
+            {summary && (
+              <p className="text-muted-foreground">{summary}</p>
+            )}
+            <BrainRepoMeta item={item} />
+          </>
         )}
-        <BrainRepoMeta item={item} />
       </li>
     )
   }
@@ -240,7 +297,10 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
                 onClick={() => sendPrompt(item.prompt, item.label)}
                 className="group flex w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
               >
-                <span className="font-medium text-foreground">{item.label}</span>
+                <span className="min-w-0">
+                  <span className="block font-medium text-foreground">{item.label}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{item.hint}</span>
+                </span>
                 <Copy className="h-3 w-3 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
               </button>
             ))}
@@ -249,9 +309,18 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
       )}
 
       {!githubConnected && (
-        <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground">
-          Connect your GitHub account in Apps to search private Knowledge Base repositories.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground">
+          <span>Connect your GitHub account to sync and search private Knowledge Base repositories.</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 px-2.5 text-xs"
+            onClick={() => openProjectIntegrations('github')}
+          >
+            Connect GitHub
+          </Button>
+        </div>
       )}
 
       {error && (
