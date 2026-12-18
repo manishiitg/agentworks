@@ -199,7 +199,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const artifactsItem = accessItems.find(item => item.id === 'mcp:artifacts')
   const hiddenSetups: WorkContextHiddenSetup[] = restrictedContext ? [] : [
     ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: ListChecks, title: 'Autopilot', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
-    ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: teamState.view?.team_panel?.company_teams ? 'Add people' : 'Start a Team', onClick: () => open(teamItem) }] : []),
+    ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: teamState.unbound ? 'Start or join a Team' : teamState.view?.team_panel?.company_teams ? 'Add people' : 'Start a Team', onClick: () => open(teamItem) }] : []),
     // Link this Mac to a company server without starting a Team (owner, 8 Dec): opens the Servers page. Only the Mac
     // app's own window manages servers.
     ...(window.electronAPI?.getDesktopConnection?.() === 'local' ? [{ id: 'server', icon: Server, title: 'Server', line: 'Link this Mac to your company server, no Team needed', action: 'Connect', onClick: () => openConnectedServers() }] : []),

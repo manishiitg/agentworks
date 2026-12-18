@@ -354,3 +354,47 @@ describe('Team for SSH projects (#6402)', () => {
     expect(host.textContent).not.toContain('this Mac')
   })
 })
+
+it.each([true, false])('checks this Mac project before joining an existing Team (eligible: %s)', async eligible => {
+  mocks.apiGet.mockResolvedValue({ data: { binding: null } })
+  mocks.apiRequest.mockResolvedValue({ data: { agents: [] } })
+  const join = '/api/desktop-connections/srv/crew-teams/design/join'
+  mocks.fetchMock.mockImplementation(async (input: string) => {
+    const url = String(input)
+    if (url.endsWith('/api/connections/srv/api/crew-teams')) return Response.json({
+      invites: [{ project_id: 'design', name: 'Design', can_add_to_mac: true }, { project_id: 'other', name: 'Unavailable' }],
+      teams: [{ project_id: 'design', name: 'Design', on: true, folder_access: true, where: 'web' }],
+    })
+    if (url.endsWith(join + '?name=Design&projects=1')) return Response.json({
+      projects: [{ project_id: 'other', can_join: true }, { project_id: 'my-project', can_join: eligible, reason: 'Already online' }],
+    })
+    return Response.json({ project_id: 'my-project' })
+  })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  const onJoined = vi.fn()
+  await act(async () => {
+    root!.render(<TeamTab projectId="my-project" goOnline={{
+      servers: [{ id: 'srv', name: 'Studio' }], go: vi.fn(), signIn: vi.fn(), onJoined,
+    }} />)
+  })
+  await flush()
+  expect(host.textContent).toContain('Join an existing Team')
+  expect(host.textContent).not.toContain('Unavailable')
+  const buttons = (text: string) => Array.from(host.querySelectorAll('button')).filter(b => b.textContent === text)
+  expect(buttons('Review')).toHaveLength(1)
+  await act(async () => buttons('Review')[0].click())
+  await flush()
+  const posts = () => mocks.fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+  expect(posts()).toHaveLength(0)
+  expect(buttons('Join Team')[0].disabled).toBe(!eligible)
+  if (!eligible) {
+    expect(host.textContent).toContain('Already online')
+    return
+  }
+  await act(async () => buttons('Join Team')[0].click())
+  await flush()
+  expect(posts()).toEqual([[expect.stringContaining(join), expect.objectContaining({ body: JSON.stringify({ local_project: 'my-project' }) })]])
+  expect(onJoined).toHaveBeenCalledOnce()
+})

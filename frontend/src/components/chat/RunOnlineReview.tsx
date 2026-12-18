@@ -16,6 +16,11 @@ const link = 'inline-flex items-center gap-1 rounded font-medium text-primary ho
 const heading = 'text-xl font-semibold tracking-tight'
 const note = 'mt-1.5 leading-relaxed text-muted-foreground'
 
+// An unbound chat can reach more than one company account.
+function cloudName(place: Place) {
+  return isPersonal(place) && place.name && place.name !== 'Just me' ? 'Company cloud · ' + place.name : 'Company cloud'
+}
+
 function Destination({ place, combined }: { place: Place; combined: boolean }) {
   const machine = place.kind === 'ssh'
   const cloud = !machine && (combined || isPersonal(place))
@@ -23,7 +28,7 @@ function Destination({ place, combined }: { place: Place; combined: boolean }) {
   return <>
     <Icon aria-hidden size={18} className="shrink-0 text-primary" />
     <span className="min-w-0 flex-1">
-      <span className="block font-medium">{machine ? place.name : cloud ? 'Company cloud' : place.project_name}
+      <span className="block font-medium">{machine ? place.name : cloud ? cloudName(place) : place.project_name}
         {cloud && <span className="ml-2 inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">Recommended</span>}
       </span>
       <span className="mt-0.5 block text-xs text-muted-foreground">{machine ? place.project_name + ' · SSH' : combined ? 'Run privately or let your Team use the agent.' : isPersonal(place)
@@ -70,7 +75,7 @@ export function RunOnlineReview({ source, accessSupported, places, choice, busy,
     {!places?.length ? error ? <>
       <h3 className={heading}>No destination available</h3>
       <p className={note} role="alert">{error}</p>
-      <p className={note}>Your chat stays on {here.thisComputer}.</p>
+      <p className={note}>Your chat stays on {here.thisComputer}. You don’t need a Team to run privately online.</p>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
         <button className={secondary} onClick={retry}>Try again</button>
         <button className={primary} onClick={() => { close(); openConnectedServers() }}>Connect company cloud</button>
@@ -111,7 +116,7 @@ export function RunOnlineReview({ source, accessSupported, places, choice, busy,
             <Target aria-hidden size={18} className="shrink-0 text-primary" />
             <div className="min-w-0 flex-1">
               <div className="text-xs text-muted-foreground">Runs on</div>
-              <div className="font-medium">{machine ? choice.name : 'Company cloud'}</div>
+              <div className="font-medium">{machine ? choice.name : cloudName(choice)}</div>
               {(team || machine) && <div className="text-xs text-muted-foreground">{choice.project_name} · {machine ? 'Linked machine (SSH)' : 'Team project'}</div>}
             </div>
             {places.length > 1 && <button disabled={busy} className={link} onClick={() => setStep('choose')}>Change</button>}

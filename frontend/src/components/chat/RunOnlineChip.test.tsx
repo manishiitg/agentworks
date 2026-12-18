@@ -238,3 +238,37 @@ it('ignores a late draft after Back and does not move or share', async () => {
   expect(dialogText()).not.toContain('Release lead')
   expect(postBodies()).toEqual([])
 })
+
+it('uses the linked machine without a Team or a working company connection', async () => {
+  request.mockResolvedValueOnce({ places: [{ ...mine, problem: 'No binding' }, machine] })
+  await open()
+  expect(dialogText()).toContain('Build box')
+  expect(dialogText()).not.toContain('No binding')
+  await click('Review setup')
+  expect(request).toHaveBeenCalledTimes(1)
+  await click('Run online')
+  expect(request.mock.calls[1][3]).toEqual({ key: source.chatKey, place: machine })
+})
+
+it('does not pick a company by list order for an unbound private chat', async () => {
+  const first = { ...mine, name: 'Studio', team: '', connection: 'studio' }
+  const second = { ...mine, name: 'Design', team: '', connection: 'design' }
+  request.mockResolvedValueOnce({ places: [first, second] })
+  await open()
+  expect(dialogButton('Run online')).toBeUndefined()
+  expect(dialogText()).toContain('Studio')
+  await click('Company cloud · Design')
+  expect(dialogText()).toContain('Company cloud · Design')
+  expect(dialogText()).toContain('Just me')
+  expect(request).toHaveBeenCalledTimes(1)
+  await click('Run online')
+  expect(request.mock.calls[1][3]).toEqual({ key: source.chatKey, place: second })
+})
+
+it('shows a linked machine failure rather than sending the user to start a Team', async () => {
+  request.mockResolvedValueOnce({ places: [{ ...mine, problem: 'Missing binding' }, { ...machine, problem: 'Offline' }] })
+  await open()
+  expect(dialogText()).toContain('Build box: Offline')
+  expect(dialogText()).not.toContain('Missing binding')
+  expect(send).not.toHaveBeenCalled()
+})

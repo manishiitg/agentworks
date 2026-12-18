@@ -589,13 +589,15 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
   const ownChat = surface === 'work' && !nativeHeader && openTab && canControl(openTab) && isAgentTab(openTab) ? openTab : undefined
   const ownIsDefault = Boolean(ownChat && (ownChat.tabId === canonicalTabId || ownChat.metadata?.agentProfileIsDefaultAgent === true || listedFor(ownChat)?.is_default_agent === true))
   const { chatTeam, ownTeamRow, showTeam } = useHeaderTeam(teamState, placeProject, ownChat, ownIsDefault)
-  // Location belongs to the chat, not to the Team share menu. An unbound
-  // desktop project may still have a personal online destination (#8744).
-  const sourceKey = ownChat?.metadata?.agentProfileConversationKey || (ownChat?.tabId === canonicalTabId ? macProject : undefined)
-  const localSource = ownChat && macProject && sourceKey && getRawActiveWorkspaceId() === 'local'
+  // A slow/failed Team read must not hide a local chat's SSH or private cloud action.
+  // The destination endpoint checks the source and available connections on click.
+  const localChatProject = getRawActiveWorkspaceId() === 'local' && !projectConnection
+    ? (hasDesktopConnections() ? placeProject : macProject) : undefined
+  const sourceKey = ownChat?.metadata?.agentProfileConversationKey || (ownChat?.tabId === canonicalTabId ? localChatProject : undefined)
+  const localSource = ownChat && localChatProject && sourceKey
     && !ownChat.metadata?.agentProfileOnlineProject && !ownChat.metadata?.agentProfileChatLocation
-    && !listedFor(ownChat)?.machine_name && !remoteProjectConnection(placeProject)
-    ? { tabId: ownChat.tabId, project: macProject, chatKey: sourceKey } : undefined
+    && !listedFor(ownChat)?.machine_name
+    ? { tabId: ownChat.tabId, project: localChatProject, chatKey: sourceKey } : undefined
   const embeddedPlace = ownChat?.metadata?.agentProfileOnlineProject
   const ownOnline = !!embeddedPlace && (!embeddedPlace.kind || embeddedPlace.kind === 'online')
   const access = ownChat && placeProject && showTeam

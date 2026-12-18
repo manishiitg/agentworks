@@ -229,12 +229,14 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             <div className="flex items-center gap-2">
               <h3 className="flex-1 font-semibold">People</h3>
             </div>
-            <p className="text-xs text-muted-foreground">{shareByAdding ? 'Only you work here. Add a person or Team to share this project.' : 'Only you work here. Start a Team to work on this project with people and with your projects on the server.'}</p>
+            <p className="text-xs text-muted-foreground">{shareByAdding ? 'Only you work here. Add a person or Team to share this project.' : 'Start a Team for this project or join one you have access to.'}</p>
             {goOnline && <Button size="sm" variant="outline" onClick={() => { if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }}>{shareByAdding ? 'Add a person or Team' : 'Start Team'}</Button>}
             <NeverOnlinePeople projectId={projectId} sshConnection={goOnline?.sshConnectionId} />
           </section>
-          {goOnline?.sshConnectionId && goOnline.servers.length > 0 && (
-            <SSHJoinTeamCard
+          {goOnline && goOnline.servers.length > 0 && (
+            <JoinTeamCard
+              key={JSON.stringify([projectId, goOnline.sshConnectionId, goOnline.servers.map(server => server.id)])}
+              projectId={projectId}
               sshConnectionId={goOnline.sshConnectionId}
               machineName={goOnline.machineName || 'this machine'}
               servers={goOnline.servers}
@@ -473,7 +475,7 @@ function NeverOnlinePeople({ projectId, sshConnection }: { projectId: string; ss
   return line ? <p className="text-xs text-muted-foreground opacity-80">{line}</p> : null
 }
 
-type SSHJoinableTeam = {
+type JoinableTeam = {
   project_id: string
   name: string
   owner_name: string
@@ -483,23 +485,29 @@ type SSHJoinableTeam = {
   invite?: TeamInvite
 }
 
-/** Join an existing Team (or accept a Team invite) onto a connected SSH machine by Team name,
+/** Join an existing Team (or accept a Team invite) by Team name,
  * never by ID (#6402). Picks New folder (~/AgentWorks/<Team>), Choose a folder, or Decline,
  * and shows the single plain move notice when replacing another machine's working copy. */
-function SSHJoinTeamCard({
+function JoinTeamCard({
+  projectId,
   sshConnectionId,
   machineName,
   servers,
   onJoined,
 }: {
-  sshConnectionId: string
+  projectId: string
+  sshConnectionId?: string
   machineName: string
   servers: { id: string; name: string }[]
   onJoined?: () => void
 }) {
-  const [items, setItems] = useState<SSHJoinableTeam[]>([])
+  const local = !sshConnectionId
+  const [canLink, setCanLink] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
+  const [attempt, retry] = useState(0)
+  const [items, setItems] = useState<JoinableTeam[]>([])
   const [loading, setLoading] = useState(true)
-  const [selected, setSelected] = useState<SSHJoinableTeam | null>(null)
+  const [selected, setSelected] = useState<JoinableTeam | null>(null)
   const [defaultFolder, setDefaultFolder] = useState('')
   const [moveNotice, setMoveNotice] = useState('')
   const [customOpen, setCustomOpen] = useState(false)
@@ -514,14 +522,16 @@ function SSHJoinTeamCard({
     let active = true
     setLoading(true)
     const load = async () => {
-      const found: SSHJoinableTeam[] = []
+      let failed = false
+      const base = getDesktopApiBaseUrl() + (sshConnectionId ? '/api/connections/' + encodeURIComponent(sshConnectionId) : '')
+      const found: JoinableTeam[] = []
       await Promise.all(servers.map(async server => {
         try {
           const response = await fetch(
-            `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(sshConnectionId)}/api/connections/${encodeURIComponent(server.id)}/api/crew-teams`,
+            `${base}/api/connections/${encodeURIComponent(server.id)}/api/crew-teams`,
             { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } },
           )
-          if (!response.ok) return
+          if (!response.ok) { failed = true; return }
           const data = await response.json() as { teams?: Team[]; invites?: TeamInvite[] }
           for (const invite of data.invites || []) {
             if (!invite.can_add_to_mac) continue
@@ -538,7 +548,7 @@ function SSHJoinTeamCard({
           for (const team of data.teams || []) {
             if (!team.on || !team.folder_access) continue
             // Skip Teams where this person is the owner (they already have the owner copy).
-            if (!team.where) continue
+            if (!team.where || found.some(entry => entry.server_id === server.id && entry.project_id === team.project_id)) continue
             found.push({
               project_id: team.project_id,
               name: team.name,
@@ -548,19 +558,23 @@ function SSHJoinTeamCard({
               invited: false,
             })
           }
-        } catch { /* Offline server keeps its existing local copies. */ }
+        } catch { failed = true }
       }))
       if (active) {
+        if (local) console.info('[TEAM_JOIN] event=available_teams', { project: projectId, count: found.length, ...(failed ? { reason: 'list_unavailable' } : {}) })
+        setUnavailable(failed)
         setItems(found)
         setLoading(false)
       }
     }
     void load()
     return () => { active = false }
-  }, [sshConnectionId, serverKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sshConnectionId, serverKey, attempt, projectId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pickTeam = async (item: SSHJoinableTeam) => {
+  const pickTeam = async (item: JoinableTeam) => {
     setSelected(item)
+    setCanLink(false)
+    setBusy(true)
     setDefaultFolder('')
     setMoveNotice('')
     setCustomOpen(false)
@@ -568,16 +582,21 @@ function SSHJoinTeamCard({
     setPreview(null)
     setError('')
     try {
-      const data = await desktopMachineRequest<{ folder?: string; move_notice?: string }>(
+      const data = await desktopMachineRequest<{ folder?: string; move_notice?: string; projects?: { project_id: string; can_join: boolean; reason?: string }[] }>(
         sshConnectionId,
-        `/${encodeURIComponent(item.server_id)}/crew-teams/${encodeURIComponent(item.project_id)}/join?name=${encodeURIComponent(item.name)}`,
+        `/${encodeURIComponent(item.server_id)}/crew-teams/${encodeURIComponent(item.project_id)}/join?name=${encodeURIComponent(item.name)}${local ? '&projects=1' : ''}`,
         'GET',
       )
+      if (local) {
+        const current = data.projects?.find(project => project.project_id === projectId)
+        if (!current?.can_join) setError(current?.reason || 'This project cannot join this Team.')
+        else setCanLink(true)
+      }
       setDefaultFolder(data.folder || '')
       setMoveNotice(data.move_notice || '')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not prepare this Team folder.')
-    }
+    } finally { setBusy(false) }
   }
 
   const checkFolder = async () => {
@@ -598,8 +617,8 @@ function SSHJoinTeamCard({
     }
   }
 
-  const doJoin = async (choice: { new: true } | { folder: string }) => {
-    if (!selected) return
+  const doJoin = async (choice: { new: true } | { folder: string } | { local_project: string }) => {
+    if (!selected || busy || (local && (!canLink || !('local_project' in choice) || choice.local_project !== projectId))) return
     setBusy(true); setError('')
     try {
       const result = await desktopMachineRequest<{ project_id: string; notice?: string; move_notice?: string }>(
@@ -620,7 +639,7 @@ function SSHJoinTeamCard({
     }
   }
 
-  const doDecline = async (item: SSHJoinableTeam) => {
+  const doDecline = async (item: JoinableTeam) => {
     if (!item.invite) return
     setBusy(true); setError('')
     try {
@@ -634,14 +653,18 @@ function SSHJoinTeamCard({
     }
   }
 
-  if (loading && !receipt) return null
-  if (!items.length && !receipt) return null
+  if (loading && !receipt) return local ? <p role="status" className="text-xs text-muted-foreground">Checking for Teams…</p> : null
+  if (!local && !items.length && !receipt) return null
+  const title = local ? 'Join an existing Team' : 'Join a Team on ' + machineName
 
-  return <section aria-label={`Join a Team on ${machineName}`} className={card}>
+  return <section aria-label={title} className={card}>
     <div className="flex items-center gap-2">
-      <Terminal aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
-      <h3 className="flex-1 font-semibold">Join a Team on {machineName}</h3>
+      {!local && <Terminal aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />}
+      <h3 className="flex-1 font-semibold">{title}</h3>
     </div>
+    {local && !receipt && !selected && (unavailable
+      ? <p className="text-xs text-muted-foreground">Couldn’t check every server. <button className="text-primary underline" onClick={() => retry(n => n + 1)}>Try again</button></p>
+      : !items.length && <p className="text-xs text-muted-foreground">No Teams available to join. Ask a teammate to invite you.</p>)}
     {receipt && <div role="status" className="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
       <p className="font-medium text-foreground">{receipt.notice}</p>
       {receipt.moveNotice && <p className="text-muted-foreground">{receipt.moveNotice}</p>}
@@ -652,17 +675,20 @@ function SSHJoinTeamCard({
           <p className="truncate font-medium text-foreground">{item.name}{item.invited ? ' · Invited' : ''}</p>
           <p className="truncate text-muted-foreground">{item.owner_name ? `${item.owner_name} · ` : ''}{item.server_name}</p>
         </div>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void pickTeam(item)}>Join on {machineName}</Button>
-        {item.invited && <button type="button" disabled={busy} onClick={() => void doDecline(item)} className="shrink-0 text-xs text-muted-foreground hover:text-destructive">Decline</button>}
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void pickTeam(item)}>{local ? 'Review' : 'Join on ' + machineName}</Button>
+        {!local && item.invited && <button type="button" disabled={busy} onClick={() => void doDecline(item)} className="shrink-0 text-xs text-muted-foreground hover:text-destructive">Decline</button>}
       </div>)}
     </div>}
     {selected && <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3 text-xs">
       <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 font-medium text-foreground">Where should {selected.name} live on {machineName}?</p>
+        <p className="min-w-0 flex-1 font-medium text-foreground">{local ? 'Join ' + selected.name + ' with this project?' : 'Where should ' + selected.name + ' live on ' + machineName + '?'}</p>
         <button type="button" disabled={busy} onClick={() => { setSelected(null); setError('') }} className="text-muted-foreground hover:text-foreground">Back</button>
       </div>
       {moveNotice && <p role="note" className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">{moveNotice}</p>}
-      {preview ? <div className="space-y-2">
+      {local ? <>
+        <p className="text-muted-foreground">Your existing chats stay private. This project will use the Team’s shared folders and instructions.</p>
+        <Button size="sm" disabled={busy || !canLink} onClick={() => void doJoin({ local_project: projectId })}>Join Team</Button>
+      </> : preview ? <div className="space-y-2">
         <p>{preview.confirm}</p>
         <p className="truncate font-mono text-[11px] text-muted-foreground" title={preview.folder}>{preview.folder}</p>
         <div className="flex flex-wrap items-center gap-2">

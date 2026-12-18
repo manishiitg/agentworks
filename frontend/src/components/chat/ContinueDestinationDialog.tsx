@@ -56,7 +56,9 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
         usable.sort((a, b) => Number(a.kind === 'ssh') - Number(b.kind === 'ssh'))
         // Only the app menu has already confirmed the move. Opening the chat review is read-only.
         const direct = !!app && usable.length === 1 && isPersonal(usable[0])
-        const initial = usable.length === 1 ? usable[0] : app ? undefined : usable.find(isPersonal)
+        // Never infer which company to send a private chat to from list order.
+        const personal = usable.filter(isPersonal)
+        const initial = usable.length === 1 ? usable[0] : !app && personal.length === 1 ? personal[0] : undefined
         console.info(`[CONTINUE_ONLINE] event=destination auto=${direct} count=${usable.length} initial=${initial?.space || initial?.kind || 'none'}`)
         if (direct) {
           void confirm(usable[0], request.signal)
@@ -65,7 +67,12 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
         setAccessSupported(!app && data.access_supported === true)
         setPlaces(usable)
         choose(initial)
-        if (!usable.length) setError(data.places?.find(row => row.problem)?.problem || 'No destination is available right now.')
+        if (!usable.length) {
+          const machine = data.places?.find(row => row.kind === 'ssh' && row.problem)
+          const cloud = data.places?.find(row => row.kind === 'server' && row.problem)
+          console.info('[CONTINUE_ONLINE] event=no_destination reason=' + (machine ? 'machine_unavailable' : cloud ? 'cloud_unavailable' : 'no_connection'))
+          setError(machine ? machine.name + ': ' + machine.problem : cloud?.problem || 'Connect your company account or link an SSH machine to this project.')
+        }
       })
       .catch(e => { if (!request.signal.aborted) setError(teamFailure(e).message) })
     return () => request.abort()
