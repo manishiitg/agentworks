@@ -87,3 +87,14 @@ func TestEffectiveBrainReposIncludesOrganizationRepos(t *testing.T) {
 		t.Fatalf("got[1] = %+v", got[1])
 	}
 }
+
+func TestAppendUniqueReadPaths(t *testing.T) {
+	got := appendUniqueReadPaths(
+		[]string{"/workspace/project", "/state/brain-repos/acme__docs/repo"},
+		[]string{"/state/brain-repos/acme__docs/repo/", "/state/brain-repos/acme__handbook/repo", "", "."},
+	)
+	want := []string{"/workspace/project", "/state/brain-repos/acme__docs/repo", "/state/brain-repos/acme__handbook/repo"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("appendUniqueReadPaths = %v, want %v", got, want)
+	}
+}
