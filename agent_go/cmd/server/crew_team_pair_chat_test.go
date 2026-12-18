@@ -713,3 +713,45 @@ func TestPairingAdmitsChosenCompanyMemberOutsideTeam(t *testing.T) {
 		t.Fatalf("flag off: got %d %s, want 403 team_forbidden", status, code)
 	}
 }
+
+// Online Agents v1 (#9057, owner 18 Dec 19:19): in live pairing only the person's own "When <person> asks" line is
+// added to their message, and only when the owner set one; the general When others ask rule stays out (29 Nov, #4863).
+// A message that waited for the Mac uses the line as it is when it is delivered.
+func TestPairSendCarriesSenderAndPerPersonLine(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	a := crewTeamRegisteredAgent{ID: "agent-a", OwnerID: "owner", Tab: "a", Rule: crewTeamAgentRule{
+		WhenOthersAsk: "Never share prices.",
+		WhenAsks:      map[string]string{"sam": "Only release questions"},
+	}}
+	if got := crewPairOwnLine(a, "sam"); got != "Only release questions" {
+		t.Fatalf("own line for sam = %q", got)
+	}
+	if got := crewPairOwnLine(a, "priya"); got != "" {
+		t.Fatalf("a teammate without a line gets no limits in pairing, got %q", got)
+	}
+	with := crewPairPromptWithAttachments("Sam", "Ship it?", nil, "Only release questions")
+	if !strings.Contains(with, "When Sam asks: Only release questions") || strings.Contains(with, "Never share prices") {
+		t.Fatalf("prompt with line = %q", with)
+	}
+	if !strings.HasPrefix(with, crewPairChatPrompt("Sam", "")+"\n\n") {
+		t.Fatalf("the pair header must still lead the prompt: %q", with)
+	}
+	if without := crewPairPromptWithAttachments("Priya", "Ship it?", nil, ""); strings.Contains(without, " asks: ") {
+		t.Fatalf("prompt without line = %q", without)
+	}
+
+	team := crewTeam{ProjectID: "held-proj", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "sam"}},
+		Agents: map[string]crewTeamRegisteredAgent{"agent-a": a}}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	a.Rule.WhenAsks = map[string]string{"sam": "Only questions about the March release"}
+	team.Agents["agent-a"] = a
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if got := crewPairCurrentLine("held-proj", "owner", "a", "sam"); got != "Only questions about the March release" {
+		t.Fatalf("held message must use the line as it is now, got %q", got)
+	}
+}
