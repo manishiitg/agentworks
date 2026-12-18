@@ -6,8 +6,9 @@ import { type AgentMenuState } from '../chat/agentMenuState'
 import { menuItem, sidebarContainsActiveRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
 import { type SessionPendingDrafts } from './SidebarWatchMarks'
-import type { SessionActiveWatches } from '../../utils/slackWaits'
+import { type SessionActiveWatches } from '../../utils/slackWaits'
 import { useSidebarAgentState, useSidebarAgentStatus } from './useSidebarAgentStatus'
+import type { AvatarFields } from '../ui/Avatar'
 
 /** One dot for a folded group or tree when anything inside works, waits or has a new reply (each member's own mark). */
 function MemberMark({ projectId, agent, hasPendingDraft = false }: { projectId: string; agent: CrewAgentRow; hasPendingDraft?: boolean }) {
@@ -113,6 +114,9 @@ type AgentRowProps = {
   onTopDropChange?: (next: { before: string | null } | null) => void
   onDropAtTop?: (beforeId: string | null) => void
   person?: string
+  personAvatar?: AvatarFields & { connection?: string }
+  unifiedShare?: boolean
+  pairExpiresAt?: string
   groupMenu?: (done: () => void) => ReactNode
   canNest?: (fromKey: string) => NestCheck
   onNest?: (fromKey: string) => void
@@ -127,7 +131,7 @@ export function AgentRow({
   projectId, editable, agent, workerFor, status, pairJoin, teamProvider,
   watches, pendingDrafts, active, containsActive, nested, trailing, dragging,
   onDrag, draggingGroup, onDragGroupEnd, topDropSlot, localReorder, onTopDropChange, onDropAtTop,
-  popup, reordering, onSelect, person, groupMenu, canNest, onNest,
+  popup, reordering, onSelect, person, personAvatar, unifiedShare = false, pairExpiresAt, groupMenu, canNest, onNest,
   canNestGroup, onNestGroup, nestTargets, onNestUnder, markUnread,
 }: AgentRowProps) {
   const { state, forwardAt, nextPick, shownStatus, lastAt, provider } =
@@ -232,7 +236,7 @@ export function AgentRow({
     )}
     <div className="flex min-w-0 items-center">
       <div className="relative min-w-0 flex-1">
-        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} workerFor={workerFor} forwardAt={forwardAt} pendingDraftCount={pendingDrafts?.count} pendingDraftLabel={pendingDrafts?.label} nextPick={nextPick} person={person} teamShare={agent.ownerId ? undefined : agent.teamShare} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} workerFor={workerFor} forwardAt={forwardAt} pendingDraftCount={pendingDrafts?.count} pendingDraftLabel={pendingDrafts?.label} nextPick={nextPick} person={person} personAvatar={personAvatar} unifiedShare={unifiedShare} pairExpiresAt={pairExpiresAt} teamShare={agent.ownerId ? undefined : agent.teamShare} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
           place={agent.place} placeLabel={agent.placeLabel} space={agent.space} source={agent.source} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} onPrefetch={agent.onPrefetch} />
         {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
           className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
