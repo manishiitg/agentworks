@@ -24,8 +24,10 @@ import (
 // to worker ON unless explicitly turned off (Worker == false, owner 8 Dec): this covers both new forks (except /btw
 // and second-opinion reviews, which save Worker=false) and existing sub-chats where Worker was unset (nil). A chat
 // or group moved under another agent stays non-worker when Make worker is unchecked (fork_parent.go saves Worker=false).
+// A chat nested under another chat is its worker, always (owner, 18 Dec, #8963): a chat that doesn't need to be
+// a worker is not nested. Turning Worker off moves it out (product_conversation_registry.go).
 func (identity ProductAgentIdentity) workerOn() bool {
-	return strings.TrimSpace(identity.ForkedFrom) != "" && (identity.Worker == nil || *identity.Worker)
+	return strings.TrimSpace(identity.ForkedFrom) != ""
 }
 
 // workerAssumes: a worker that carries on with the likeliest answer instead of waiting for its parent's.

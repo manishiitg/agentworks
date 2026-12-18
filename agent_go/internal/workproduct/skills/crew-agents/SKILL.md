@@ -81,9 +81,10 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   `task` no turn starts.
 - Starting another agent: two choices. Context: `sessions action=fork` copies this
   conversation; `sessions action=open` starts fresh with only the task. Place:
-  either way it sits under you in the left menu. `place=under` (default) makes it
-  your helper that reports back; `place=own` makes it its own agent: its task
-  arrives as a plain message, it works with the person and does not report back.
+  a chat nested under another is always its worker, so `place=under` (default)
+  nests it under you as your worker that reports back; `place=own` puts it at
+  the top of the left menu as its own agent: its task arrives as a plain
+  message, it works with the person and does not report back.
   Use own whenever the person wants a separate agent or one to talk to. Both take
   `task` and start at once.
   Your own group shows in `sessions action=list`; it follows you there. When
@@ -110,20 +111,19 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   - To use another app or model, pass `engine`, `model_id` and
     `reasoning_effort` in the same open or fork call; pick them from
     `models action=list`.
-  - The person wants to talk to it themselves: `place=own`, or `worker=false`.
-  - The person says "you manage it" or "don't ask me": a chat must sit under
-    the one that manages it. Dragging it onto that chat in the left menu,
-    "Move under…", or "Move all under…" on a group shows a **Make worker**
-    checkbox (checked by default) so moving can turn Worker on in one step;
-    they can also toggle Worker afterward from "Make worker for <parent>" in
-    its … menu or the Worker switch in its mode menu. Its questions on
-    parent-started turns then go to that parent chat, and the parent can
-    change its CLI/model/effort. From chat tools, `sessions action=move_out`
-    (with `under`) and `sessions action=group` (`op=move_under`) accept
-    `make_worker=true`, and `sessions action=worker chat="<id>" worker=true|false`
-    (with optional `on_question=wait|assume` when `worker=true`) toggles Worker
-    mode on an already-nested own child without reparenting it and notifies both
-    chats.
+  - The person wants to talk to it themselves: `place=own` (or `worker=false`):
+    it goes to the top of the left menu, not under you.
+  - Nested means worker, always: a chat under another chat is its worker, and
+    one that should not be a worker is not nested. The person says "you manage
+    it" or "don't ask me": put the chat under the one that manages it (drag it
+    onto that chat in the left menu, "Move under…", or "Move all under…" on a
+    group); it becomes that chat's worker. Its questions on parent-started turns
+    then go to the parent, and the parent can change its CLI/model/effort. From
+    chat tools, `sessions action=move_out` (with `under`) and
+    `sessions action=group` (`op=move_under`) do the same. `sessions
+    action=worker chat="<id>" worker=false` (or "Move out of <parent>") moves it
+    out to the top of the menu; `worker=true` with `on_question=wait|assume`
+    sets how a worker handles questions. Both chats are notified.
   - Same-project forks the person creates also start as workers under the
     source chat (except `/btw` and second-opinion reviews, which stay
     non-worker); Next-step cards from a turn the person typed directly stay
@@ -163,14 +163,13 @@ There is no whole-project edit lock; coordinate overlapping file changes through
 - When the person asks, move one of their forks out from under its agent with
   `sessions action=move_out chat="<id>"` (it becomes an agent of its own, clears
   Worker, and its parent can then no longer delete it); add `under="<id>"` to
-  put it back (plus optional `make_worker=true` to make it a worker under that
-  parent).
+  put it back (it becomes that parent's worker again).
 - Agent lists show `group` (the person's own left-menu group; agents in one group
   usually work together, so ask them first) and `forked_from` (the agent a fork
   came from). When the person asks, you can reorganize their left menu (owner's
   own turn only; child-only `delete` still applies only to tabs under you):
   - **Groups:** `sessions action=group` (op `new`, `move`, `move_under`,
-    `rename` or `ungroup`; `move_under` accepts optional `make_worker=true`); a
+    `rename` or `ungroup`; `move_under` makes the moved chats workers); a
     fork follows its parent. Groups are layout only and never change access
     (except `move_under`, which reparents owned chats).
   - **Rename any own tab:** `sessions action=rename chat="<id or name>" name="<new name>"`

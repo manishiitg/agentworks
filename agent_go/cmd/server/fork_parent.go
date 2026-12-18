@@ -15,8 +15,8 @@ import (
 
 // setForkParent saves which agent a fork hangs under: "" moves it out, a key puts it under that agent. The server
 // decides: only the fork's own person, never Main, never under itself or one of its own forks, and only within the
-// same Crew. When parent != "" and makeWorker is true (#5816), the moved chat becomes a worker under parent and both
-// sides are notified via tellWorkerChange; when makeWorker is false, its existing worker flag is preserved. Moving out
+// same Crew. A chat moved under a parent always becomes its worker (nested is a worker, owner 18 Dec; makeWorker is
+// ignored) and both sides are notified via tellWorkerChange. Moving out
 // (parent == "") always clears worker=false. The status is 0 when it was saved, else an HTTP status with a plain reason.
 func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, projectID, workspacePath, key, parent string, makeWorker bool) (int, string) {
 	key, parent = strings.TrimSpace(key), strings.TrimSpace(parent)
@@ -65,6 +65,8 @@ func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, p
 			up = strings.TrimSpace(identity.ForkedFrom)
 		}
 	}
+	// Nested is a worker (#8963): moving a chat under another always makes it that chat's worker.
+	makeWorker = parent != ""
 	wasWorker := tab.Identity.workerOn()
 	oldParent := strings.TrimSpace(tab.Identity.ForkedFrom)
 	change := chatContextChange{ForkedFrom: &parent}

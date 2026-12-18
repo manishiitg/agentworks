@@ -463,10 +463,9 @@ it('moves a fork out of its agent from the menu or by dragging, and puts it back
  }
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
+  // Nested is always a worker (owner, 18 Dec): there is no worker toggle, only Move out.
   await click('More for Parent (fork)')
-  await click('Make worker for Parent')
-  expect(setWorker).toHaveBeenLastCalledWith(true)
-  await click('More for Parent (fork)')
+  expect(host.textContent).not.toContain('Make worker for Parent')
   await click('Move out of Parent')
   expect(forkParent).toHaveBeenLastCalledWith('')
   expect(host.querySelector('[role="status"]')).toBeNull()
@@ -525,7 +524,7 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   const subRow = rowByKey('crew:chat:sub')
   rect(parentRow); rect(mainRow); rect(subRow)
 
-  // Drag Topic onto middle of Parent -> opens Move under dialog with "Make worker" checked by default (#5816).
+  // Drag Topic onto middle of Parent -> opens Move under dialog; the moved chat becomes Parent's worker (no checkbox).
   await act(async () => drag('dragstart', topicRow))
   await act(async () => drag('dragover', parentRow, 118))
   expect(parentRow.textContent).toContain('Make sub-chat')
@@ -541,9 +540,7 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   await act(async () => drag('dragover', parentRow, 118))
   await act(async () => drag('drop', parentRow, 118))
   moveDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Topic under Parent"]')!
-  let makeWorkerBox = moveDialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
-  expect(makeWorkerBox.checked).toBe(true)
-  expect(moveDialog.textContent).toContain('Make worker')
+  expect(moveDialog.querySelector('input[type="checkbox"]')).toBeNull()
   expect(moveDialog.textContent).toContain('can change its CLI, model, and effort.')
   await act(async () => {
     ;[...moveDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move under Parent')!.click()
@@ -560,20 +557,16 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   expect(targetDropHere).toHaveBeenCalledWith('crew:chat:topic')
   expect(childForkParent).not.toHaveBeenCalled()
 
-  // Drag Topic onto the default agent -> uncheck "Make worker" to keep it independent (makeWorker=false).
+  // Drag Topic onto the default agent -> it becomes the default agent's worker.
   await act(async () => drag('dragstart', topicRow))
   await act(async () => drag('dragover', mainRow, 115))
   await act(async () => drag('drop', mainRow, 115))
   moveDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Topic under Agent"]')!
   expect(moveDialog).toBeTruthy()
-  makeWorkerBox = moveDialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
-  expect(makeWorkerBox.checked).toBe(true)
-  await act(async () => makeWorkerBox.click())
-  expect(makeWorkerBox.checked).toBe(false)
   await act(async () => {
     ;[...moveDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move under Agent')!.click()
   })
-  expect(childForkParent).toHaveBeenLastCalledWith('crew', false)
+  expect(childForkParent).toHaveBeenLastCalledWith('crew', true)
 
   // Drag Parent onto its own sub-chat Child -> refused cleanly without opening a dialog.
   await act(async () => drag('dragstart', parentRow))
@@ -583,7 +576,7 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   expect(parentForkParent).not.toHaveBeenCalled()
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Parent can’t go under Child')
 
-  // Menu fallback: Move under… lists eligible chats and opens the Move dialog with Make worker checked by default.
+  // Menu fallback: Move under… lists eligible chats and opens the Move dialog.
   childForkParent.mockClear()
   await click('More for Topic')
   await click('Move under…', '[role="menuitem"]')
@@ -594,7 +587,6 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   await click('Parent', '[role="menuitem"]')
   moveDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Topic under Parent"]')!
   expect(moveDialog).toBeTruthy()
-  expect(moveDialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true)
   await act(async () => {
     ;[...moveDialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move under Parent')!.click()
   })
@@ -644,10 +636,7 @@ it('moves eligible chats in a group under another agent via Move all under… wi
   expect(dialog.textContent).toContain('Default agent stays top-level')
   expect(dialog.textContent).toContain('Partner bot')
   expect(dialog.textContent).not.toContain('Destination agent')
-  const makeWorkerBox = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
-  expect(makeWorkerBox).toBeTruthy()
-  expect(makeWorkerBox.checked).toBe(true)
-  expect(dialog.textContent).toContain('Make worker')
+  expect(dialog.querySelector('input[type="checkbox"]')).toBeNull()
   expect(dialog.textContent).toContain('can change their CLI, model, and effort.')
   expect(dialog.textContent).toContain('CFO will be able to delete chats nested under it.')
 
@@ -657,22 +646,6 @@ it('moves eligible chats in a group under another agent via Move all under… wi
   expect(f.moveGroupUnder).toHaveBeenCalledExactlyOnceWith('crew', 'Workflows', 'crew:chat:cfo', true)
   expect(document.querySelector('[role="dialog"][aria-label="Move Workflows under CFO"]')).toBeNull()
 
-  // Reopen and uncheck "Make worker" -> forwards makeWorker=false (#5816).
-  f.moveGroupUnder.mockClear()
-  await act(async () => moreGroup.click())
-  const moveAllBtn2 = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes('Move all under'))!
-  await act(async () => moveAllBtn2.click())
-  const cfoTarget2 = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.trim() === 'CFO')!
-  await act(async () => cfoTarget2.click())
-  const dialog2 = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Workflows under CFO"]')!
-  const box2 = dialog2.querySelector<HTMLInputElement>('input[type="checkbox"]')!
-  expect(box2.checked).toBe(true)
-  await act(async () => box2.click())
-  expect(box2.checked).toBe(false)
-  expect(dialog2.textContent).toContain('existing worker settings won’t change.')
-  const confirmBtn2 = [...dialog2.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move 2 chats')!
-  await act(async () => confirmBtn2.click())
-  expect(f.moveGroupUnder).toHaveBeenCalledExactlyOnceWith('crew', 'Workflows', 'crew:chat:cfo', false)
  } finally {
   f.groups = {}
   f.extra = []

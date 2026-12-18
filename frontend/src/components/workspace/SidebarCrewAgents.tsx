@@ -3,7 +3,7 @@ import { useFolds, useProjectDisclosure, sidebarPreferenceScope, type SidebarPre
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { ChevronRight, Cog, MoreHorizontal, PinOff } from 'lucide-react'
+import { ChevronRight, MoreHorizontal, PinOff } from 'lucide-react'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { isDirectAskAgentShown, isPairExpired, isUnifiedShareEnabled, launchDirectAskAgent, pairExpiresAtFor, resolveSharedPinScope, useSharedAgentPins, type PinnedAskAgent } from '../../products/work/sharedAgentPins'
@@ -319,7 +319,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (below(from).some(descendant => descendant.key === target.key)) return { ok: false, reason: 'Own sub-chat' }
     return { ok: true }
   }
-  // #5816: moving an agent under another opens the explicit confirmation sheet with "Make worker" checked by default.
+  // Moving an agent under another opens a confirmation sheet; a nested agent is always a worker (owner, 18 Dec).
   const requestNestUnder = (agent: CrewAgentRow, target: CrewAgentRow) => {
     if (!agent.actions?.forkParent || !agent.key || !target.key) return
     const check = canNestUnder(agent.key, target)
@@ -342,8 +342,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (!parent || !agent.actions?.forkParent) return undefined
     return (done: () => void) => <div role="group" aria-label="Fork" className="mb-0.5 border-b border-border pb-0.5">
       <button type="button" role="menuitem" className={menuItem} onClick={() => { void moveOut(agent, parent); done() }}>Move out of {parent.name}</button>
-      {agent.actions?.setWorker && <button type="button" role="menuitem" className={menuItem} title={agent.worker ? 'Its questions will come to you again' : `Its questions go to ${parent.name}, which asks you only when the decision is yours`}
-        onClick={() => { void agent.actions?.setWorker?.(!agent.worker); done() }}><Cog aria-hidden="true" className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />{agent.worker ? 'Stop being a worker' : `Make worker for ${parent.name}`}</button>}
     </div>
   }
   const teammates = agents.filter(agent => agent.ownerId && agent.key)
@@ -1065,8 +1063,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         agentName={agent.name}
         alreadyWorker={Boolean(agent.worker)}
         targetName={target.name}
-        makeWorker={makeWorker}
-        onMakeWorkerChange={checked => setMoveAgentDialog(current => current && { ...current, makeWorker: checked })}
         busy={Boolean(busy)}
         error={error}
         onCancel={() => { if (!busy) setMoveAgentDialog(null) }}
@@ -1118,8 +1114,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         targetName={target.name}
         willMove={willMove}
         willSkip={willSkip}
-        makeWorker={makeWorker}
-        onMakeWorkerChange={checked => setMoveGroupDialog(current => current && { ...current, makeWorker: checked })}
         busy={Boolean(busy)}
         error={error}
         onCancel={() => { if (!busy) setMoveGroupDialog(null) }}
