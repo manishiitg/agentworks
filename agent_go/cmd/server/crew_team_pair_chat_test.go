@@ -312,7 +312,7 @@ func TestCrewTeamPairChatAttributionStampsWithClientMessageID(t *testing.T) {
 	store := events.NewEventStore(64)
 	sessionID := "sess-pair-stamp"
 	submissionID := "pair-sub-1"
-	wrapped := crewPairPromptWithAttachments("Priya", "looks good", []string{"Crew/demo/uploads/u1-shot.png"})
+	wrapped := crewPairPromptWithAttachments("Priya", "looks good", []string{"Crew/demo/uploads/u1-shot.png"}, "")
 	store.ExpectClientUserMessage(sessionID, submissionID, wrapped)
 	clear := store.ExpectAgentMessageSender(sessionID, wrapped, crewPairAttribution("priya", "Priya", "looks good", submissionID))
 	defer clear()
@@ -402,7 +402,7 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 		},
 		{
 			ID: "q-pair-priya", UserID: "default", SessionID: "sess-local", CreatedAt: now,
-			Request: QueryRequest{Query: crewPairPromptWithAttachments("Priya", "looks good", nil)},
+			Request: QueryRequest{Query: crewPairPromptWithAttachments("Priya", "looks good", nil, "")},
 			Principal: queuedConversationPrincipal{
 				DeliveredMessageSession: "sess-local", DeliveredMessageUser: "default",
 				DeliveredMessage: map[string]interface{}{
