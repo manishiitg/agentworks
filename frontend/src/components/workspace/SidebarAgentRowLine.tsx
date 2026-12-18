@@ -1,6 +1,8 @@
 import { ArrowLeftRight, Eye, GripVertical } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
+import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
+import { formatRemainingMinutes } from '../../products/work/sharedAgentPins'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon, codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
@@ -48,7 +50,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, teamShare, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, personAvatar, unifiedShare = false, pairExpiresAt, teamShare, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
   name: string
@@ -65,6 +67,9 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
   /** The last reply ends with a next card nobody picked yet. */
   nextPick?: boolean
   person?: string
+  personAvatar?: AvatarFields & { connection?: string }
+  unifiedShare?: boolean
+  pairExpiresAt?: string
   teamShare?: AgentTeamShare
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
   place?: 'mac' | 'server' | 'ssh' | 'laptop'
@@ -100,7 +105,16 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
   // age reveal inline on hover/focus alongside the full row tooltip. A paired agent shows only the pairing mark,
   // even if also shared; both states remain in the tooltip (#8705).
   // Only the server's own-row Pair/Share state draws the icons; the older in-team flag alone is not "shared" (#8197).
-  const pairLine = person ? (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : ''
+  const pairTimer = unifiedShare && pairExpiresAt ? formatRemainingMinutes(pairExpiresAt) : null
+  const pairLine = person
+    ? unifiedShare
+      ? [
+          `${person}’s shared chat`,
+          pairJoin === 'view' ? 'View only' : pairJoin === 'offline' ? 'Offline' : pairJoin ? 'Read & reply' : '',
+          pairTimer ? `${pairTimer} left` : '',
+        ].filter(Boolean).join(' · ')
+      : (pairJoin === 'view' ? `${person}’s shared chat (view only)` : pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`)
+    : ''
   const automations = enabledAgentAutomations(setup)
   const program = codingCliName(provider)
   const draftLine = pendingDraftCount > 0
@@ -133,6 +147,7 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
   return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-contains-active={!active && containsActive ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick} onPointerEnter={!active ? onPrefetch : undefined} onPointerDown={!active ? onPrefetch : undefined}
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
+    {unifiedShare && person && <Avatar name={person} {...personAvatar} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />}
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
     {/* Where it runs (owner, 15 Nov); external From Claude Code sessions keep an always-visible Claude mark (#8241). */}
@@ -143,10 +158,17 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
     {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); view-only rows also name their owner (#8491). */}
-    {person && pairJoin === 'view' && <span className="max-w-16 shrink-0 truncate text-[10px] text-muted-foreground">{person}</span>}
-    {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
-    {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
-    {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
+    {unifiedShare && person ? <>
+      {pairTimer && <span data-testid="sidebar-pair-timer" title={`Ends in ${pairTimer}`} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">⏱ {pairTimer}</span>}
+      {pairJoin === 'view' && <span className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">View only</span>}
+      {(pairJoin === 'live' || pairJoin === 'joined') && <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">Read &amp; reply</span>}
+      {pairJoin === 'offline' && <span className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
+    </> : <>
+      {person && pairJoin === 'view' && <span className="max-w-16 shrink-0 truncate text-[10px] text-muted-foreground">{person}</span>}
+      {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
+      {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
+      {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
+    </>}
     {forwardAt && state !== 'running' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
     {pendingDraftCount > 0 && <span data-testid="sidebar-pending-draft" title={draftLine} aria-label={draftLine} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/85">{pendingDraftCount > 1 ? `${pendingDraftCount} drafts` : 'Draft'}</span>}
     {nextPick && pendingDraftCount === 0 && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}

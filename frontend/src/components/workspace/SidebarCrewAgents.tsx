@@ -2,8 +2,11 @@ import { teamRoster, pairedPeer, isOnlineProjectBuilderRead } from '../../produc
 import { useFolds, useProjectDisclosure, sidebarPreferenceScope, type SidebarPreferenceScope } from './useProjectDisclosure'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { RemoveArchived } from '../chat/ArchivedRemovalDialog'
-import { Fragment, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { ChevronRight, Cog, MoreHorizontal } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { ChevronRight, Cog, MoreHorizontal, PinOff } from 'lucide-react'
+import { Avatar, type AvatarFields } from '../ui/Avatar'
+import { useAuthStore } from '../../stores/useAuthStore'
+import { isDirectAskAgentShown, isPairExpired, isUnifiedShareEnabled, launchDirectAskAgent, pairExpiresAtFor, resolveSharedPinScope, useSharedAgentPins, type PinnedAskAgent } from '../../products/work/sharedAgentPins'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { ownerShortName } from '../chat/chatTabName'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -20,7 +23,7 @@ import { sidebarPageUnavailableReason, useSidebarPageRegistrations } from '../..
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
-import { menuItem, nameInput, sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
+import { menuItem, nameInput, sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
 import { useProjectActiveWatches, useProjectPendingDrafts, type SessionPendingDrafts } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
@@ -86,7 +89,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
   }))
   // A native/hidden chat or a pinned Terminal/Preview/Page tab shown in the main canvas is the selected row; no app agent row is then (#6242, #6512, #6619).
-  const nativeShown = Boolean(useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId))
+  const shownTerminal = useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId)
+  const nativeShown = Boolean(shownTerminal)
   const developerMode = useDeveloperMode()
   const shownToolTab = useShownSidebarToolTab(isSelectedProject ? projectId : undefined, connectionId)
   const appPageOpen = useProjectDashboardPage(state => Boolean(state.page))
@@ -143,6 +147,85 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const teamState = useTeamTab(projectId, connectionId)
   const team = teamState?.view
   const teamIndex = teamRoster(team)
+  const authUserId = useAuthStore(state => state.user?.id)
+  const unifiedShare = isUnifiedShareEnabled(team)
+  const pinViewer = team?.people?.find(person => person.you)?.user_id || authUserId || preferences.account || ''
+  const pinServer = teamState?.target?.connection || connectionId || preferences.connection || 'local'
+  const pinScope = resolveSharedPinScope({ viewer: pinViewer, server: pinServer, project: projectId })
+  const { pins: pinnedAskAgents, unpin: unpinAskAgent, reconcile: reconcilePins } = useSharedAgentPins(unifiedShare ? pinScope : undefined)
+  // Refresh countdown pills and drop expired temporary full-chat rows live (#8903).
+  const [now, setNow] = useState(() => Date.now())
+  const soonestExpiry = useMemo(() => {
+    if (!unifiedShare || !team?.agents?.length) return 0
+    let earliest = Infinity
+    for (const item of team.agents) {
+      if (item.mine) continue
+      const exp = pairExpiresAtFor(item)
+      if (!exp) continue
+      const ts = Date.parse(exp)
+      if (Number.isFinite(ts) && ts > now && ts < earliest) earliest = ts
+    }
+    return earliest < Infinity ? earliest : 0
+  }, [unifiedShare, team?.agents, now])
+  useEffect(() => {
+    if (!soonestExpiry) return
+    const remaining = soonestExpiry - Date.now()
+    if (remaining <= 0) {
+      setNow(Date.now())
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: projectId } }))
+      return
+    }
+    const delay = Math.min(30_000, Math.max(250, remaining + 50))
+    const timer = window.setTimeout(() => {
+      const current = Date.now()
+      setNow(current)
+      if (current >= soonestExpiry) {
+        window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: projectId } }))
+      }
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [soonestExpiry, projectId])
+  // Keep project-scoped pinned Ask-only agents in sync with live server access (live removal on revocation).
+  const liveAskableSummary = useMemo(() => {
+    if (!unifiedShare || !team || teamState?.error) return ''
+    return (team.agents || [])
+      .filter(item => !item.mine && !(item.id && teamIndex.reachable.get(item.id)?.worker) && item.id && item.can_message && item.address && (item.shared || !!item.chat_private_line))
+      .map(item => `${item.id}|${item.address}|${item.name}|${item.owner_name}|${item.online ? 1 : 0}|${item.purpose || ''}|${item.questions_only ? 1 : 0}`)
+      .sort()
+      .join('\n')
+  }, [unifiedShare, team, teamState?.error])
+  useEffect(() => {
+    if (!unifiedShare || !team || teamState?.error) return
+    const liveIds = new Set<string>()
+    const updates = new Map<string, Partial<PinnedAskAgent>>()
+    for (const item of team.agents || []) {
+      if (item.mine || !item.id || teamIndex.reachable.get(item.id)?.worker || !item.can_message || !item.address) continue
+      if (!item.shared && !item.chat_private_line) continue
+      const person = team.people?.find(p => p.user_id === item.owner_id)
+      liveIds.add(item.id)
+      liveIds.add(item.address)
+      updates.set(item.id, {
+        id: item.id,
+        address: item.address,
+        name: item.name,
+        ownerId: item.owner_id,
+        ownerName: person?.name || item.owner_name,
+        avatarUrl: person?.avatar_url || item.avatar_url,
+        avatarColor: person?.avatar_color || item.avatar_color,
+        avatarIcon: person?.avatar_icon || item.avatar_icon,
+        purpose: item.purpose,
+        examples: item.examples,
+        questionsOnly: item.questions_only,
+        online: item.online,
+        place: item.place,
+        projectId,
+        connection: teamState?.target?.connection || connectionId,
+        source: 'team',
+      })
+    }
+    reconcilePins(liveIds, { updates, source: 'team' })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unifiedShare, Boolean(team), Boolean(teamState?.error), pinScope.viewer, pinScope.server, pinScope.project, liveAskableSummary, reconcilePins])
   // Active Slack/Gmail/Google/GitHub watches & pending held reply drafts per chat tab (#5723, #7102): one project-level read each.
   const activeWatches = useProjectActiveWatches(local ? projectId : '')
   const pendingDraftsBySession = useProjectPendingDrafts(local ? projectId : '')
@@ -163,9 +246,14 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     return keys
   }))
+  const hasDayOneSharedWithYou = unifiedShare && (
+    teamIndex.paired.some(item => !isPairExpired(pairExpiresAtFor(item), now)) ||
+    pinnedAskAgents.length > 0
+  )
   // The roster can be incomplete. An absent row does not tell us that sharing
   // changed; keep the saved group so the row can reappear with the next list.
-  if (editable && (crew.projectId !== projectId || !crew.agents.length)) return <><OwnTerminalAgents projectId={projectId} />{sharedRows}{beforeArchive}</>
+  // Under unifiedShare, still render Shared with you for Day-1 newcomers with 0 own chats (#8903).
+  if (editable && (crew.projectId !== projectId || !crew.agents.length) && !hasDayOneSharedWithYou) return <><OwnTerminalAgents projectId={projectId} />{sharedRows}{beforeArchive}</>
   const teamRowFor = (agent: CrewAgentRow) => {
     const key = (agent.ownerId ? teammateKeys[agent.tabId] : undefined) || agent.key || ''
     if (agent.ownerId) return teamAgentFor(team?.agents, key)
@@ -291,6 +379,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const pairJoinForKey = (key?: string): 'live' | 'joined' | 'offline' | 'view' | undefined => {
     const row = teamAgentFor(team?.agents, key)
     if (!row || !pairedPeer(row)) return undefined
+    if (unifiedShare && isPairExpired(pairExpiresAtFor(row), now)) return undefined
     if (row.can_pair_write) {
       const reach = row.id ? teamIndex.reachable.get(row.id) : undefined
       if (reach?.online === false) return 'offline'
@@ -324,6 +413,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const listedTeamAgents = new Set([...existingSharedKeys].map(key => teamAgentFor(team?.agents, key)?.id).filter(Boolean))
   const invitedSharedRows: CrewAgentRow[] = teamIndex.paired
     .filter(item => {
+      if (unifiedShare && isPairExpired(pairExpiresAtFor(item), now)) return false
       const targetKey = item.watch_key || item.key
       return !(item.id && listedTeamAgents.has(item.id)) && !existingSharedKeys.has(targetKey) && !existingSharedKeys.has(item.key)
     })
@@ -360,7 +450,64 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     return row?.place === 'mac' ? { ...agent, place: 'mac' } : agent
   })
   const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForClosed(agent)))
-  const ungroupedPairTeammates = pairedTeammates.filter(agent => !groupOf(agent))
+  const ungroupedPairTeammates = unifiedShare ? [] : pairedTeammates.filter(agent => !groupOf(agent))
+  // Under unifiedShare (#8903), full-chat shares and pinned Ask-only agents live in a dedicated
+  // Shared with you subsection separated from My chats, with strict dedup against full-chat rows.
+  const fullChatDedupeIds = new Set<string>()
+  if (unifiedShare) {
+    for (const agent of pairedTeammates) {
+      const row = teamRowFor(agent)
+      if (agent.key) fullChatDedupeIds.add(agent.key)
+      if (row?.id) fullChatDedupeIds.add(row.id)
+      if (row?.address) fullChatDedupeIds.add(row.address)
+      if (row?.key) fullChatDedupeIds.add(row.key)
+      if (row?.watch_key) fullChatDedupeIds.add(row.watch_key)
+    }
+    for (const agent of pairedTheirClosed) {
+      const row = teamAgentFor(team?.agents, agent.key)
+      fullChatDedupeIds.add(agent.key)
+      if (row?.id) fullChatDedupeIds.add(row.id)
+      if (row?.address) fullChatDedupeIds.add(row.address)
+    }
+    for (const item of teamIndex.paired) {
+      if (isPairExpired(pairExpiresAtFor(item), now)) continue
+      if (item.id) fullChatDedupeIds.add(item.id)
+      if (item.address) fullChatDedupeIds.add(item.address)
+      if (item.key) fullChatDedupeIds.add(item.key)
+      if (item.watch_key) fullChatDedupeIds.add(item.watch_key)
+    }
+  }
+  const liveAskableIds = new Set<string>()
+  if (unifiedShare && team && !teamState?.error) {
+    for (const item of team.agents || []) {
+      if (item.mine || !item.id || teamIndex.reachable.get(item.id)?.worker || !item.can_message || !item.address) continue
+      if (!item.shared && !item.chat_private_line) continue
+      liveAskableIds.add(item.id)
+      liveAskableIds.add(item.address)
+    }
+  }
+  const visiblePinnedAsk = unifiedShare
+    ? pinnedAskAgents.filter(pin =>
+        !fullChatDedupeIds.has(pin.id) &&
+        !fullChatDedupeIds.has(pin.address) &&
+        (!team || Boolean(teamState?.error) || pin.source === 'org' || liveAskableIds.has(pin.id)),
+      )
+    : []
+  const sharedFullChats = unifiedShare ? pairedTeammates : []
+  const sharedClosedFullChats = unifiedShare
+    ? pairedTheirClosed.filter(agent => !pairedTeammates.some(liveRow => liveRow.key === agent.key))
+    : []
+  const sharedWithYouCount = sharedFullChats.length + sharedClosedFullChats.length + visiblePinnedAsk.length
+  const hasSharedWithYou = unifiedShare && sharedWithYouCount > 0
+  const ownerAvatarFor = (ownerId?: string, teamRow?: ReturnType<typeof teamRowFor>): (AvatarFields & { connection?: string }) | undefined => {
+    const person = ownerId ? team?.people?.find(p => p.user_id === ownerId) : undefined
+    const avatarUrl = person?.avatar_url || teamRow?.avatar_url
+    const avatarColor = person?.avatar_color || teamRow?.avatar_color
+    const avatarIcon = person?.avatar_icon || teamRow?.avatar_icon
+    const conn = teamState?.target?.connection || connectionId
+    if (!avatarUrl && !avatarColor && !avatarIcon && !conn) return undefined
+    return { avatar_url: avatarUrl, avatar_color: avatarColor, avatar_icon: avatarIcon, connection: conn }
+  }
   // Linked chats and local chats have separate tab orders. Even without a group,
   // their combined list needs the sidebar order, not a cross-project tab move (#8418).
   const linked = (agent: CrewAgentRow) => local && (agent.place === 'server' || agent.place === 'ssh' || agent.place === 'laptop')
@@ -599,6 +746,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         }
       }
     }
+    const agentTeamRow = agent.ownerId ? teamRowFor(agent) : undefined
     return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent, inGroupName) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} pendingDrafts={pendingDraftsFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
       dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn(''); setTopDrop(null) }}
       draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={clearDrag}
@@ -608,7 +756,10 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       onDropAtTop={dropAtTop}
       popup={popup} reordering={editable && reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
-      groupMenu={editable ? (isRoot ? moveMenu(agent) : forkMenu(agent)) : undefined}
+      personAvatar={unifiedShare && agent.ownerId ? ownerAvatarFor(agent.ownerId, agentTeamRow) : undefined}
+      unifiedShare={unifiedShare && Boolean(agent.ownerId)}
+      pairExpiresAt={unifiedShare && agent.ownerId ? pairExpiresAtFor(agentTeamRow) : undefined}
+      groupMenu={editable && !(unifiedShare && agent.ownerId) ? (isRoot ? moveMenu(agent) : forkMenu(agent)) : undefined}
       canNest={editable && agent.key ? fromKey => canNestUnder(fromKey, agent) : undefined}
       onNest={editable && agent.key ? fromKey => { const source = byKey.get(fromKey); if (source) requestNestUnder(source, agent) } : undefined}
       canNestGroup={editable && agent.key ? groupName => canNestGroupUnder(groupName, agent) : undefined}
@@ -688,8 +839,8 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const foldKey = `group:${name}`
     const folded = isFolded(foldKey)
     const members = roots.filter(agent => groupOf(agent) === name)
-    const theirs = pairedTeammates.filter(agent => groupOf(agent) === name)
-    const theirsClosed = pairedTheirClosed.filter(agent => groups[agent.key] === name)
+    const theirs = unifiedShare ? [] : pairedTeammates.filter(agent => groupOf(agent) === name)
+    const theirsClosed = unifiedShare ? [] : pairedTheirClosed.filter(agent => groups[agent.key] === name)
     const inside = [...members.flatMap(agent => [agent, ...below(agent)]), ...theirs]
     const count = members.length + theirs.length + theirsClosed.length
     const renaming = naming?.kind === 'rename' && naming.group === name
@@ -820,6 +971,9 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     onDragLeave={event => { if (!listRef.current?.contains(event.relatedTarget as Node | null)) { setTopDrop(null); setDropOn('') } }}>
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
+      {hasSharedWithYou && (top.length > 0 || toolTabs.length > 0) && (
+        <div data-testid="sidebar-my-chats-heading" className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">My chats</div>
+      )}
       {toolTabs.filter(tab => !tab.group || !names.includes(tab.group)).map(toolRow)}
       {top.map(({ id, value }, index) => {
         const prevIsGroup = index > 0 && typeof top[index - 1]?.value === 'string'
@@ -828,6 +982,52 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       })}
       {editable && between(null, true)}
     </>}
+    {hasSharedWithYou && (
+      <div role="group" aria-label="Shared with you" data-testid="sidebar-shared-with-you" className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5">
+        <div className="flex items-center justify-between px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <span>Shared with you</span>
+          <span className="font-normal tabular-nums">{sharedWithYouCount}</span>
+        </div>
+        {sharedFullChats.map(agent => <div key={agent.tabId}>{row(agent, false)}</div>)}
+        {sharedClosedFullChats.map(closedRow)}
+        {visiblePinnedAsk.map(pin => {
+          const active = isDirectAskAgentShown(shownTerminal, pin.id)
+          const ownerLabel = pin.ownerName || 'Teammate'
+          const pinTarget = teamState?.target || { project: pin.projectId || projectId, connection: pin.connection || connectionId }
+          return <div key={`pin:${pin.id}`} data-testid="sidebar-pinned-ask" data-id={pin.id} className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+            <button
+              type="button"
+              role="listitem"
+              aria-current={active ? 'page' : undefined}
+              title={[`${pin.name} · ${ownerLabel}`, 'Ask only · Chat history is private', pin.purpose].filter(Boolean).join('\n')}
+              onClick={() => {
+                closeSidebarToolTab()
+                if (useProjectDashboardPage.getState().page) useProjectDashboardPage.getState().close()
+                if (useProjectWorkflowPage.getState().page) useProjectWorkflowPage.getState().close()
+                launchDirectAskAgent(projectId, pinTarget, pin)
+                closeDrawer()
+              }}
+              className={`min-w-0 flex-1 ${sidebarAgentRowClass} gap-2 pr-7 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'font-medium text-foreground' : 'text-foreground/90 group-hover:text-foreground'}`}
+            >
+              <Avatar name={ownerLabel} avatar_url={pin.avatarUrl} avatar_color={pin.avatarColor} avatar_icon={pin.avatarIcon} connection={pin.connection || connectionId} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />
+              <span className="block min-w-0 truncate">{pin.name}</span>
+              <span className="flex-1" />
+              <span className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Ask</span>
+              {pin.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
+            </button>
+            <button
+              type="button"
+              aria-label={`Unpin ${pin.name}`}
+              title="Unpin from Shared with you"
+              onClick={event => { event.stopPropagation(); unpinAskAgent(pin.id) }}
+              className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:grid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:grid group-focus-within:grid max-md:grid"
+            >
+              <PinOff aria-hidden="true" className="h-3 w-3" />
+            </button>
+          </div>
+        })}
+      </div>
+    )}
     {sharedRows}
     {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
       {...dropZone('out', key => { void edit({ op: 'move', key, group: '' }) })}>Drop here to take it out of the group</div>}
@@ -931,7 +1131,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   function closedRow(agent: CrewClosedAgent) {
     const peer = agent.owner ? teamAgentFor(team?.agents, agent.key) : undefined
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} pairJoin={agent.owner ? pairJoinForClosed(agent) : undefined} teamShare={agent.owner ? undefined : agent.teamShare} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} place={peer?.online_project ? 'server' : peer?.place === 'mac' ? 'mac' : undefined} projectId={projectId} name={agent.name} continuedFromMac={agent.continuedFromMac} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} personAvatar={unifiedShare && agent.owner ? ownerAvatarFor(agent.ownerId, peer) : undefined} unifiedShare={unifiedShare && Boolean(agent.owner)} pairExpiresAt={unifiedShare && agent.owner ? pairExpiresAtFor(peer) : undefined} pairJoin={agent.owner ? pairJoinForClosed(agent) : undefined} teamShare={agent.owner ? undefined : agent.teamShare} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }

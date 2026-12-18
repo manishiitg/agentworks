@@ -13,6 +13,7 @@ import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 import type { SidebarInventory } from './useSidebarInventory'
 import { SidebarClaudeSessions } from './SidebarClaudeSessions'
+import { SidebarPinnedOrgAgents } from './SidebarPinnedOrgAgents'
 
 type Section = SidebarInventory['resolvedSections'][number]
 type Project = SidebarInventory['rows'][number]
@@ -233,6 +234,8 @@ export function SidebarNavigation({
           add(rows, 'all')
           return out
         })()} />
+
+        <SidebarPinnedOrgAgents activeServer={model.active} />
 
         {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
         {rows.length > 0 && <section
