@@ -31,10 +31,11 @@ import (
 
 const (
 	providerSetupOutputLimit = 1024 * 1024
-	providerSetupMaxDuration = 20 * time.Minute
 	providerSetupRetention   = 10 * time.Minute
 	providerSetupStopTimeout = 2 * time.Second
 )
+
+var providerSetupMaxDuration = 20 * time.Minute
 
 type providerSetupConflictError struct {
 	provider string
@@ -193,23 +194,23 @@ type providerSetupSession struct {
 	authFilePath   string
 	authFileBefore providerSetupFileStamp
 	mu             sync.Mutex
-	id            string
-	provider      string
-	action        string
-	installMethod string
-	ownerID       string
-	status        string
-	exitCode      *int
-	errMessage    string
-	createdAt     time.Time
-	updatedAt     time.Time
-	terminal      *os.File
-	pipeReader    io.ReadCloser
-	stdinPipe     io.WriteCloser
-	cancel        context.CancelFunc
-	output        []byte
-	subscribers   map[chan []byte]struct{}
-	done          chan struct{}
+	id             string
+	provider       string
+	action         string
+	installMethod  string
+	ownerID        string
+	status         string
+	exitCode       *int
+	errMessage     string
+	createdAt      time.Time
+	updatedAt      time.Time
+	terminal       *os.File
+	pipeReader     io.ReadCloser
+	stdinPipe      io.WriteCloser
+	cancel         context.CancelFunc
+	output         []byte
+	subscribers    map[chan []byte]struct{}
+	done           chan struct{}
 }
 
 func (s *providerSetupSession) userInput(data string) error {
@@ -291,7 +292,40 @@ func (s *providerSetupSession) logInstallEventLocked(ok bool, reason string, inc
 	log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s", s.provider, providerInstallHostOS, s.installMethod, ok, reason)
 }
 
+// providerSetupFinishReason maps a finished provider setup command outcome to a
+// closed-enum, safe log reason (never raw output, error text, or credentials).
+func providerSetupFinishReason(waitErr, ctxErr error, exitCode int) string {
+	if waitErr == nil {
+		return "ok"
+	}
+	if errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(waitErr, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(ctxErr, context.Canceled) || errors.Is(waitErr, context.Canceled) {
+		return "canceled"
+	}
+	var execErr *exec.Error
+	var pathErr *os.PathError
+	if errors.As(waitErr, &execErr) || errors.As(waitErr, &pathErr) ||
+		errors.Is(waitErr, os.ErrNotExist) || errors.Is(waitErr, os.ErrPermission) ||
+		errors.Is(waitErr, exec.ErrNotFound) || errors.Is(waitErr, exec.ErrDot) {
+		return "launch_failed"
+	}
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) {
+		if exitCode < 0 || exitErr.ExitCode() < 0 {
+			return "signaled"
+		}
+		return "exit_failed"
+	}
+	return "wait_failed"
+}
+
 func (s *providerSetupSession) finish(err error) {
+	s.finishWithContext(err, nil)
+}
+
+func (s *providerSetupSession) finishWithContext(err, ctxErr error) {
 	s.mu.Lock()
 	if s.status != "running" {
 		s.mu.Unlock()
@@ -309,6 +343,7 @@ func (s *providerSetupSession) finish(err error) {
 	} else {
 		s.status = "completed"
 	}
+	reason := providerSetupFinishReason(err, ctxErr, code)
 	s.exitCode = &code
 	s.updatedAt = time.Now().UTC()
 	for subscriber := range s.subscribers {
@@ -320,15 +355,13 @@ func (s *providerSetupSession) finish(err error) {
 	bindingID := s.bindingID
 	authFilePath := s.authFilePath
 	authFileBefore := s.authFileBefore
-	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d", s.id, s.provider, s.action, s.status, code)
+	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d reason=%s", s.id, s.provider, s.action, s.status, code, reason)
 	if err != nil {
-		reason := fmt.Sprintf("exit_%d", code)
-		if errors.Is(err, context.DeadlineExceeded) {
-			reason = "timeout"
-		} else if errors.Is(err, context.Canceled) {
-			reason = "canceled"
+		installReason := reason
+		if installReason == "exit_failed" || installReason == "wait_failed" {
+			installReason = fmt.Sprintf("exit_%d", code)
 		}
-		s.logInstallEventLocked(false, reason, true)
+		s.logInstallEventLocked(false, installReason, true)
 	} else {
 		s.logInstallEventLocked(true, "ok", false)
 	}
@@ -472,6 +505,7 @@ func (s *providerSetupSession) stop() {
 	bindingID := s.bindingID
 	authFilePath := s.authFilePath
 	authFileBefore := s.authFileBefore
+	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d reason=%s", s.id, s.provider, s.action, s.status, -1, "canceled")
 	s.logInstallEventLocked(false, "canceled", false)
 	for subscriber := range s.subscribers {
 		close(subscriber)
@@ -541,6 +575,8 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 	if err != nil {
 		if action == "install" {
 			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=command_unavailable", provider, providerInstallHostOS, providerInstallMethod(providerInstallCommand(provider)))
+		} else {
+			log.Printf("[PROVIDER_SETUP] provider=%s action=%s finished status=failed exit_code=-1 reason=launch_failed", provider, action)
 		}
 		cleanup()
 		return nil, err
@@ -548,6 +584,8 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 	if _, err := exec.LookPath(spec.command); err != nil {
 		if action == "install" {
 			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=shell_missing", provider, providerInstallHostOS, spec.method)
+		} else {
+			log.Printf("[PROVIDER_SETUP] provider=%s action=%s finished status=failed exit_code=-1 reason=launch_failed", provider, action)
 		}
 		cleanup()
 		return nil, fmt.Errorf("required command %q is not available on the server", spec.command)
@@ -618,6 +656,7 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 	// A personal account's terminal runs confined to that account's private home (provider_setup_confine.go).
 	releaseConfinement, confineErr := confineProviderSetup(command, provider, environment, providerSetupIsPersonalBinding(provider, bindingID), spec.readPaths...)
 	if confineErr != nil {
+		log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=failed exit_code=-1 reason=launch_failed", id, provider, action)
 		cancel()
 		cleanup()
 		return nil, fmt.Errorf("start %s %s: %w", provider, action, confineErr)
@@ -665,6 +704,7 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		}
 	}
 	if err != nil {
+		log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=failed exit_code=-1 reason=launch_failed", id, provider, action)
 		if action == "install" {
 			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=start_failed", provider, providerInstallHostOS, spec.method)
 		}
@@ -677,19 +717,19 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		authFilePath:   authFilePath,
 		authFileBefore: authFileBefore,
 		id:             id,
-		provider:      provider,
-		action:        action,
-		installMethod: spec.method,
-		ownerID:       ownerID,
-		status:        "running",
-		createdAt:     now,
-		updatedAt:     now,
-		terminal:      terminal,
-		pipeReader:    pipeReader,
-		stdinPipe:     stdinPipe,
-		cancel:        cancel,
-		subscribers:   make(map[chan []byte]struct{}),
-		done:          make(chan struct{}),
+		provider:       provider,
+		action:         action,
+		installMethod:  spec.method,
+		ownerID:        ownerID,
+		status:         "running",
+		createdAt:      now,
+		updatedAt:      now,
+		terminal:       terminal,
+		pipeReader:     pipeReader,
+		stdinPipe:      stdinPipe,
+		cancel:         cancel,
+		subscribers:    make(map[chan []byte]struct{}),
+		done:           make(chan struct{}),
 	}
 	m.mu.Lock()
 	m.sessions[id] = session
@@ -707,6 +747,7 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 			}
 		}
 		waitErr := command.Wait()
+		ctxErr := ctx.Err()
 		cancel()
 		if terminal != nil {
 			_ = terminal.Close()
@@ -717,7 +758,7 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		if stdinPipe != nil {
 			_ = stdinPipe.Close()
 		}
-		session.finish(waitErr)
+		session.finishWithContext(waitErr, ctxErr)
 		close(session.done)
 		time.AfterFunc(providerSetupRetention, func() { m.remove(id, false) })
 	}()

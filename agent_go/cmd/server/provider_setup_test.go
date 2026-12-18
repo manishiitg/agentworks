@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"log"
 	"os"
-
+	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -262,4 +266,198 @@ func TestProviderSetupTerminalStartsOnAnAllowedModel(t *testing.T) {
 	if providerSetupModelArgs("codex-cli", nil) != nil || providerSetupModelArgs("cursor-cli", []string{"x"}) != nil {
 		t.Fatal("no model flag when every model is allowed or the provider's flag is unknown")
 	}
+}
+
+type providerSetupLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *providerSetupLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *providerSetupLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *providerSetupLogBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func TestProviderSetupFinishReasonClassification(t *testing.T) {
+	// Synthesize real *exec.ExitError values for exit_code > 0 and exit_code == -1 (signaled).
+	nonzeroErr := exec.Command("/bin/sh", "-c", "exit 2").Run()
+	if nonzeroErr == nil {
+		t.Fatal("expected non-zero exit error")
+	}
+	killedCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	killedErr := exec.CommandContext(killedCtx, "/bin/sh", "-c", "exec sleep 5").Run()
+	if killedErr == nil {
+		t.Fatal("expected killed exit error")
+	}
+
+	cases := []struct {
+		name     string
+		waitErr  error
+		ctxErr   error
+		exitCode int
+		want     string
+	}{
+		{name: "ok", waitErr: nil, ctxErr: nil, exitCode: 0, want: "ok"},
+		{name: "timeout_via_ctx_with_sigkill", waitErr: killedErr, ctxErr: context.DeadlineExceeded, exitCode: -1, want: "timeout"},
+		{name: "timeout_via_err", waitErr: context.DeadlineExceeded, ctxErr: nil, exitCode: -1, want: "timeout"},
+		{name: "canceled_via_ctx_with_sigkill", waitErr: killedErr, ctxErr: context.Canceled, exitCode: -1, want: "canceled"},
+		{name: "canceled_via_err", waitErr: context.Canceled, ctxErr: nil, exitCode: -1, want: "canceled"},
+		{name: "launch_exec_err", waitErr: &exec.Error{Name: "missing-cli", Err: exec.ErrNotFound}, ctxErr: nil, exitCode: -1, want: "launch_failed"},
+		{name: "launch_path_err", waitErr: &os.PathError{Op: "fork/exec", Path: "/nonexistent/cli", Err: os.ErrNotExist}, ctxErr: nil, exitCode: -1, want: "launch_failed"},
+		{name: "exit_nonzero", waitErr: nonzeroErr, ctxErr: nil, exitCode: 2, want: "exit_failed"},
+		{name: "signaled_without_ctx_err", waitErr: killedErr, ctxErr: nil, exitCode: -1, want: "signaled"},
+		{name: "other_wait_err", waitErr: errors.New("unexpected wait failure with secret-value"), ctxErr: nil, exitCode: -1, want: "wait_failed"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := providerSetupFinishReason(tc.waitErr, tc.ctxErr, tc.exitCode); got != tc.want {
+				t.Fatalf("providerSetupFinishReason() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProviderSetupFinishLogsSafeReasonWithoutRawOutput(t *testing.T) {
+	originalCommands := providerSetupCommands
+	originalMaxDuration := providerSetupMaxDuration
+	t.Cleanup(func() {
+		providerSetupCommands = originalCommands
+		providerSetupMaxDuration = originalMaxDuration
+	})
+
+	logs := &providerSetupLogBuffer{}
+	origOut := log.Writer()
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	waitDone := func(t *testing.T, session *providerSetupSession) {
+		t.Helper()
+		select {
+		case <-session.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for provider setup session to finish")
+		}
+	}
+
+	t.Run("exit_failed_no_raw_output", func(t *testing.T) {
+		logs.Reset()
+		providerSetupMaxDuration = 10 * time.Second
+		providerSetupCommands = map[string]map[string]providerSetupCommand{
+			"codex-cli": {
+				"authenticate": {command: "/bin/sh", args: []string{"-c", "printf 'secret-token-value-12345'; exit 2"}, noPTY: true},
+			},
+		}
+		manager := newProviderSetupManager()
+		session, err := manager.start("owner-1", "codex-cli", "authenticate", 80, 24, nil, nil, false)
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		waitDone(t, session)
+		out := logs.String()
+		want := "[PROVIDER_SETUP] session=" + session.id + " provider=codex-cli action=authenticate finished status=failed exit_code=2 reason=exit_failed"
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing expected log %q in:\n%s", want, out)
+		}
+		if strings.Contains(out, "secret-token-value-12345") {
+			t.Fatalf("raw command output leaked into log:\n%s", out)
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		logs.Reset()
+		providerSetupMaxDuration = 120 * time.Millisecond
+		providerSetupCommands = map[string]map[string]providerSetupCommand{
+			"codex-cli": {
+				"authenticate": {command: "/bin/sh", args: []string{"-c", "exec sleep 5"}, noPTY: true},
+			},
+		}
+		manager := newProviderSetupManager()
+		session, err := manager.start("owner-1", "codex-cli", "authenticate", 80, 24, nil, nil, false)
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		waitDone(t, session)
+		out := logs.String()
+		want := "[PROVIDER_SETUP] session=" + session.id + " provider=codex-cli action=authenticate finished status=failed exit_code=-1 reason=timeout"
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing expected timeout log %q in:\n%s", want, out)
+		}
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		logs.Reset()
+		providerSetupMaxDuration = 10 * time.Second
+		providerSetupCommands = map[string]map[string]providerSetupCommand{
+			"codex-cli": {
+				"authenticate": {command: "/bin/sh", args: []string{"-c", "exec sleep 5"}, noPTY: true},
+			},
+		}
+		manager := newProviderSetupManager()
+		session, err := manager.start("owner-1", "codex-cli", "authenticate", 80, 24, nil, nil, false)
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		session.stop()
+		waitDone(t, session)
+		out := logs.String()
+		want := "[PROVIDER_SETUP] session=" + session.id + " provider=codex-cli action=authenticate finished status=cancelled exit_code=-1 reason=canceled"
+		if strings.Count(out, want) != 1 {
+			t.Fatalf("expected exactly 1 canceled log %q, got:\n%s", want, out)
+		}
+	})
+
+	t.Run("launch_failed", func(t *testing.T) {
+		logs.Reset()
+		providerSetupMaxDuration = 10 * time.Second
+		providerSetupCommands = map[string]map[string]providerSetupCommand{
+			"codex-cli": {
+				"authenticate": {command: "agentworks-nonexistent-provider-cli-binary", noPTY: true},
+			},
+		}
+		manager := newProviderSetupManager()
+		if _, err := manager.start("owner-1", "codex-cli", "authenticate", 80, 24, nil, nil, false); err == nil {
+			t.Fatal("expected launch error for nonexistent binary")
+		}
+		out := logs.String()
+		want := "[PROVIDER_SETUP] provider=codex-cli action=authenticate finished status=failed exit_code=-1 reason=launch_failed"
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing expected launch_failed log %q in:\n%s", want, out)
+		}
+	})
+
+	t.Run("signaled", func(t *testing.T) {
+		logs.Reset()
+		providerSetupMaxDuration = 10 * time.Second
+		providerSetupCommands = map[string]map[string]providerSetupCommand{
+			"codex-cli": {
+				"authenticate": {command: "/bin/sh", args: []string{"-c", "kill -TERM $$"}, noPTY: true},
+			},
+		}
+		manager := newProviderSetupManager()
+		session, err := manager.start("owner-1", "codex-cli", "authenticate", 80, 24, nil, nil, false)
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		waitDone(t, session)
+		out := logs.String()
+		want := "[PROVIDER_SETUP] session=" + session.id + " provider=codex-cli action=authenticate finished status=failed exit_code=-1 reason=signaled"
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing expected signaled log %q in:\n%s", want, out)
+		}
+	})
 }
