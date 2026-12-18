@@ -166,13 +166,37 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 	if !hasClone {
 		_ = os.RemoveAll(repoDir)
 		if err := runGit(ctx, "", token, "clone", "--depth", "1", "--single-branch", remoteURL, repoDir); err != nil {
-			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=clone_error", norm)
-			return RepoStatus{}, fmt.Errorf("clone %s failed", norm)
+			// On tokenless local hosts (SSH-key setups), automatically retry over SSH.
+			if token == "" && m.RemoteURLOverride == nil {
+				_ = os.RemoveAll(repoDir)
+				sshURL := "git@github.com:" + norm + ".git"
+				if sshErr := runGit(ctx, "", "", "clone", "--depth", "1", "--single-branch", sshURL, repoDir); sshErr == nil {
+					err = nil
+				}
+			}
+			if err != nil {
+				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=clone_error", norm)
+				return RepoStatus{}, fmt.Errorf("clone %s failed", norm)
+			}
 		}
 	} else {
 		if err := runGit(ctx, repoDir, token, "fetch", "--depth", "1", "origin"); err != nil {
-			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=fetch_error", norm)
-			return RepoStatus{}, fmt.Errorf("fetch %s failed", norm)
+			// If a mirror was cloned with one transport (HTTPS vs SSH) and now authenticates
+			// with the other, switch origin URL and retry once.
+			if m.RemoteURLOverride == nil {
+				altURL := remoteURL
+				if token == "" {
+					altURL = "git@github.com:" + norm + ".git"
+				}
+				_ = runGit(ctx, repoDir, "", "remote", "set-url", "origin", altURL)
+				if retryErr := runGit(ctx, repoDir, token, "fetch", "--depth", "1", "origin"); retryErr == nil {
+					err = nil
+				}
+			}
+			if err != nil {
+				log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=fetch_error", norm)
+				return RepoStatus{}, fmt.Errorf("fetch %s failed", norm)
+			}
 		}
 		if err := runGit(ctx, repoDir, "", "reset", "--hard", "FETCH_HEAD"); err != nil {
 			log.Printf("[BRAIN_REPO] event=sync_failed repo=%s reason=reset_error", norm)
@@ -214,6 +238,12 @@ func (m *Manager) Sync(ctx context.Context, slug, token string, force bool) (Rep
 // Search syncs (subject to 60s cooldown) and runs hybrid FTS5 + embedding search across one or more repos,
 // merging and ranking hits into a single top-limit list.
 func (m *Manager) Search(ctx context.Context, slugs []string, token, query string, limit int) ([]SearchHit, error) {
+	return m.SearchWithTokens(ctx, slugs, func(string) string { return token }, query, limit)
+}
+
+// SearchWithTokens runs Search using a per-repo GitHub token resolver so multi-account
+// callers can search repositories belonging to different GitHub accounts in one call.
+func (m *Manager) SearchWithTokens(ctx context.Context, slugs []string, tokenForRepo func(slug string) string, query string, limit int) ([]SearchHit, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, fmt.Errorf("query is required")
@@ -232,7 +262,11 @@ func (m *Manager) Search(ctx context.Context, slugs []string, token, query strin
 		if err != nil {
 			continue
 		}
-		if _, syncErr := m.Sync(ctx, norm, token, false); syncErr != nil {
+		repoToken := ""
+		if tokenForRepo != nil {
+			repoToken = tokenForRepo(norm)
+		}
+		if _, syncErr := m.Sync(ctx, norm, repoToken, false); syncErr != nil {
 			if firstErr == nil {
 				firstErr = syncErr
 			}

@@ -237,8 +237,6 @@ func teamBrainUIItems(ctx context.Context, person, teamBrainRepo string) []brain
 	if err != nil {
 		return nil
 	}
-	tok, localBypass := callerGitHubTokenForBrain(ctx, person, "")
-	checker := brainRepoAccessChecker()
 	items := make([]brainRepoUIItem, 0, len(order))
 	for _, key := range order {
 		eff := byKey[key]
@@ -246,12 +244,7 @@ func teamBrainUIItems(ctx context.Context, person, teamBrainRepo string) []brain
 		if err != nil {
 			continue
 		}
-		var acc brainrepo.AccessResult
-		if localBypass {
-			acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
-		} else {
-			acc = checker.Check(ctx, person, tok, eff.Repo)
-		}
+		_, acc := resolveBrainRepoAuth(ctx, person, "", eff.Repo)
 		items = append(items, brainRepoUIItem{
 			Repo:             st.Repo,
 			Description:      eff.Description,
@@ -405,28 +398,143 @@ func setProjectBrainRepos(ctx context.Context, owner, workspace string, repos []
 	return cleaned, nil
 }
 
-// callerGitHubTokenForBrain resolves ONLY the calling person's own GitHub token (never borrowing another user's).
-// On local single-user Mac mode, returns ("", true) so local gh/SSH credentials apply automatically.
+type brainAuthCandidate struct {
+	Source string // "project_github", "saved_github", "gh_cli"
+	Token  string // never logged
+}
+
+var brainLocalGHCLICache struct {
+	mu      sync.Mutex
+	fetched time.Time
+	items   []brainAuthCandidate
+}
+
+const brainLocalGHCLICacheTTL = 2 * time.Minute
+
+// brainLocalCLIHostAllowed reports whether this server is a single-user local installation
+// (packaged app OR source build via ./run_agentworks) where the local user's own gh CLI
+// accounts and git/SSH credentials belong to this caller.
+func brainLocalCLIHostAllowed(person string) bool {
+	if !IsLocalMode() || IsMultiUserMode() {
+		return false
+	}
+	p := strings.TrimSpace(person)
+	return p == "" || p == GetDefaultUserID()
+}
+
+func cachedLocalGHCLITokens(ctx context.Context) []brainAuthCandidate {
+	brainLocalGHCLICache.mu.Lock()
+	if !brainLocalGHCLICache.fetched.IsZero() && time.Since(brainLocalGHCLICache.fetched) < brainLocalGHCLICacheTTL {
+		out := append([]brainAuthCandidate(nil), brainLocalGHCLICache.items...)
+		brainLocalGHCLICache.mu.Unlock()
+		return out
+	}
+	brainLocalGHCLICache.mu.Unlock()
+
+	accounts, err := githubReadCLIAccounts(ctx)
+	if err != nil || len(accounts) == 0 {
+		brainLocalGHCLICache.mu.Lock()
+		brainLocalGHCLICache.fetched = time.Now()
+		brainLocalGHCLICache.items = nil
+		brainLocalGHCLICache.mu.Unlock()
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []brainAuthCandidate
+	for _, login := range accounts {
+		tok, err := githubReadCLIToken(ctx, login)
+		tok = strings.TrimSpace(tok)
+		if err != nil || tok == "" || seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		out = append(out, brainAuthCandidate{Source: "gh_cli", Token: tok})
+	}
+	brainLocalGHCLICache.mu.Lock()
+	brainLocalGHCLICache.fetched = time.Now()
+	brainLocalGHCLICache.items = append([]brainAuthCandidate(nil), out...)
+	brainLocalGHCLICache.mu.Unlock()
+	return out
+}
+
+// callerGitHubCandidatesForBrain collects ONLY the calling person's own GitHub auth candidates
+// in priority order: project GitHub account -> other saved GitHub accounts (OAuth/PAT) ->
+// local gh CLI accounts (single-user local host) -> local git/SSH fallback.
+func callerGitHubCandidatesForBrain(ctx context.Context, person, workspace string) (candidates []brainAuthCandidate, sources []string, localFallback bool) {
+	seenTok := map[string]bool{}
+	seenSrc := map[string]bool{}
+	addCand := func(source, tok string) {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || seenTok[tok] {
+			return
+		}
+		seenTok[tok] = true
+		candidates = append(candidates, brainAuthCandidate{Source: source, Token: tok})
+		if !seenSrc[source] {
+			seenSrc[source] = true
+			sources = append(sources, source)
+		}
+	}
+
+	if strings.TrimSpace(person) != "" {
+		// 1. Project's selected GitHub connection (OAuth or PAT).
+		if workspace != "" {
+			if rec, err := projectGitHubConnection(ctx, person, workspace); err == nil && rec != nil {
+				addCand("project_github", githubTokenValue(rec))
+			}
+		}
+		// 2. Caller's other saved GitHub connections (OAuth or PAT).
+		for _, rec := range gitHubConnections(person) {
+			r := rec
+			addCand("saved_github", githubTokenValue(&r))
+		}
+	}
+
+	// 3. Single-user local host: all signed-in gh CLI accounts + native git/SSH fallback.
+	if brainLocalCLIHostAllowed(person) {
+		for _, cand := range cachedLocalGHCLITokens(ctx) {
+			addCand(cand.Source, cand.Token)
+		}
+		localFallback = true
+		if !seenSrc["local_git_ssh"] {
+			seenSrc["local_git_ssh"] = true
+			sources = append(sources, "local_git_ssh")
+		}
+	}
+	return candidates, sources, localFallback
+}
+
+// callerGitHubTokenForBrain resolves the caller's primary GitHub token and whether local
+// git/SSH fallback is allowed. Kept for callers that need a quick connected check.
 func callerGitHubTokenForBrain(ctx context.Context, person, workspace string) (token string, localBypass bool) {
-	if localGitHubCLIAllowed(person) {
-		return "", true
+	cands, _, localFallback := callerGitHubCandidatesForBrain(ctx, person, workspace)
+	if len(cands) > 0 {
+		return cands[0].Token, localFallback
 	}
-	if strings.TrimSpace(person) == "" {
-		return "", false
-	}
-	// Prefer the project's selected GitHub connection if it belongs to this caller.
-	if rec, err := projectGitHubConnection(ctx, person, workspace); err == nil && rec != nil {
-		if val := strings.TrimSpace(githubTokenValue(rec)); val != "" {
-			return val, false
+	return "", localFallback
+}
+
+// resolveBrainRepoAuth tries each of the caller's own GitHub auth candidates for a specific repo
+// and returns the first token with pull access, falling back to native local git/SSH on single-user
+// local hosts.
+func resolveBrainRepoAuth(ctx context.Context, person, workspace, slug string) (string, brainrepo.AccessResult) {
+	cands, _, localFallback := callerGitHubCandidatesForBrain(ctx, person, workspace)
+	checker := brainRepoAccessChecker()
+	var lastResult brainrepo.AccessResult
+	for _, cand := range cands {
+		res := checker.Check(ctx, person, cand.Token, slug)
+		if res.Pull {
+			return cand.Token, res
 		}
+		lastResult = res
 	}
-	for _, rec := range gitHubConnections(person) {
-		r := rec
-		if val := strings.TrimSpace(githubTokenValue(&r)); val != "" {
-			return val, false
-		}
+	if localFallback {
+		return "", brainrepo.AccessResult{Repo: slug, Pull: true, Push: true}
 	}
-	return "", false
+	if lastResult.Repo == "" {
+		lastResult = brainrepo.AccessResult{Repo: slug, Reason: "no GitHub token"}
+	}
+	return "", lastResult
 }
 
 type brainRepoSkipped struct {
@@ -434,21 +542,18 @@ type brainRepoSkipped struct {
 	Reason string `json:"reason"`
 }
 
-func authorizeBrainReposForCaller(ctx context.Context, person, workspace string, repos []string) (allowed []string, skipped []brainRepoSkipped, token string) {
-	tok, localBypass := callerGitHubTokenForBrain(ctx, person, workspace)
-	if localBypass {
-		return repos, nil, ""
-	}
-	checker := brainRepoAccessChecker()
+func authorizeBrainReposForCaller(ctx context.Context, person, workspace string, repos []string) (allowed []string, skipped []brainRepoSkipped, tokensByRepo map[string]string) {
+	tokensByRepo = make(map[string]string, len(repos))
 	for _, slug := range repos {
-		res := checker.Check(ctx, person, tok, slug)
+		tok, res := resolveBrainRepoAuth(ctx, person, workspace, slug)
 		if res.Pull {
 			allowed = append(allowed, slug)
+			tokensByRepo[strings.ToLower(slug)] = tok
 		} else {
 			skipped = append(skipped, brainRepoSkipped{Repo: slug, Reason: res.Reason})
 		}
 	}
-	return allowed, skipped, tok
+	return allowed, skipped, tokensByRepo
 }
 
 // createBrainRepoTools registers:
@@ -499,24 +604,18 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 		if err != nil {
 			return "", err
 		}
-		tok, localBypass := callerGitHubTokenForBrain(ctx, caller, workspace)
-		checker := brainRepoAccessChecker()
 
 		switch action {
 		case "list":
 			effective := effectiveBrainRepos(ctx, caller, workspace)
+			_, authSources, localFallback := callerGitHubCandidatesForBrain(ctx, caller, workspace)
 			items := make([]brainRepoUIItem, 0, len(effective))
 			for _, eff := range effective {
 				st, err := mgr.Status(eff.Repo)
 				if err != nil {
 					continue
 				}
-				var acc brainrepo.AccessResult
-				if localBypass {
-					acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
-				} else {
-					acc = checker.Check(ctx, caller, tok, eff.Repo)
-				}
+				_, acc := resolveBrainRepoAuth(ctx, caller, workspace, eff.Repo)
 				items = append(items, brainRepoUIItem{
 					Repo:                st.Repo,
 					Description:         eff.Description,
@@ -541,7 +640,8 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			b, _ := json.Marshal(map[string]any{
 				"repos":            items,
 				"can_manage":       crewProjectOwnedByCallerStrict(caller, workspace),
-				"github_connected": localBypass || tok != "",
+				"github_connected": localFallback || len(authSources) > 0,
+				"auth_sources":     authSources,
 			})
 			return string(b), nil
 
@@ -553,11 +653,9 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			if !crewProjectOwnedByCallerStrict(caller, workspace) {
 				return "", errors.New("Only this project's owner can add Knowledge Base repositories.")
 			}
-			if !localBypass {
-				acc := checker.Check(ctx, caller, tok, slug)
-				if !acc.Pull {
-					return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
-				}
+			tok, acc := resolveBrainRepoAuth(ctx, caller, workspace, slug)
+			if !acc.Pull {
+				return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
 			}
 			current := projectBrainRepos(ctx, workspace)
 			updated, err := setProjectBrainRepos(ctx, caller, workspace, append(current, slug))
@@ -603,11 +701,9 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			if err != nil {
 				return "", err
 			}
-			if !localBypass {
-				acc := checker.Check(ctx, caller, tok, slug)
-				if !acc.Pull {
-					return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
-				}
+			tok, acc := resolveBrainRepoAuth(ctx, caller, workspace, slug)
+			if !acc.Pull {
+				return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
 			}
 			st, err := mgr.Sync(ctx, slug, tok, true)
 			if err != nil {
@@ -696,7 +792,7 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			}
 		}
 
-		allowed, skipped, tok := authorizeBrainReposForCaller(ctx, caller, workspace, targetRepos)
+		allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(ctx, caller, workspace, targetRepos)
 		if len(allowed) == 0 {
 			payload := map[string]any{
 				"hits":          []brainSearchHitWithSource{},
@@ -711,7 +807,7 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 		if err != nil {
 			return "", err
 		}
-		hits, err := mgr.Search(ctx, allowed, tok, query, limit)
+		hits, err := mgr.SearchWithTokens(ctx, allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, query, limit)
 		if err != nil {
 			return "", err
 		}
@@ -816,8 +912,7 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 			return
 		}
 		effective := effectiveBrainRepos(r.Context(), person, workspace)
-		tok, localBypass := callerGitHubTokenForBrain(r.Context(), person, workspace)
-		checker := brainRepoAccessChecker()
+		_, authSources, localFallback := callerGitHubCandidatesForBrain(r.Context(), person, workspace)
 
 		items := make([]brainRepoUIItem, 0, len(effective))
 		for _, eff := range effective {
@@ -825,17 +920,12 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				continue
 			}
-			var acc brainrepo.AccessResult
-			if localBypass {
-				acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
-			} else {
-				acc = checker.Check(r.Context(), person, tok, eff.Repo)
-			}
+			_, acc := resolveBrainRepoAuth(r.Context(), person, workspace, eff.Repo)
 			items = append(items, brainRepoUIItem{
-				Repo:             st.Repo,
-				Description:      eff.Description,
-				LocalPath:        st.LocalPath,
-				ReadmeSummary:    st.ReadmeSummary,
+				Repo:                st.Repo,
+				Description:         eff.Description,
+				LocalPath:           st.LocalPath,
+				ReadmeSummary:       st.ReadmeSummary,
 				HeadSHA:             st.HeadSHA,
 				LastSyncedAt:        st.LastSyncedAt,
 				Synced:              st.Synced,
@@ -844,18 +934,19 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				EmbeddingModel:      st.EmbeddingModel,
 				EmbeddingConfigured: st.EmbeddingConfigured,
 				GitHubURL:           "https://github.com/" + st.Repo,
-				Source:           eff.Source,
-				Sources:          eff.Sources,
-				Audience:         eff.Audience,
-				AllowedTeams:     eff.AllowedTeams,
-				AllowedTeamNames: eff.AllowedTeamNames,
-				Access:           acc,
+				Source:              eff.Source,
+				Sources:             eff.Sources,
+				Audience:            eff.Audience,
+				AllowedTeams:        eff.AllowedTeams,
+				AllowedTeamNames:    eff.AllowedTeamNames,
+				Access:              acc,
 			})
 		}
 		knowledgebaseWriteJSON(w, map[string]any{
 			"repos":            items,
 			"can_manage":       crewProjectOwnedByCallerStrict(person, workspace),
-			"github_connected": localBypass || tok != "",
+			"github_connected": localFallback || len(authSources) > 0,
+			"auth_sources":     authSources,
 		})
 
 	case http.MethodPost:
@@ -883,7 +974,6 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 			externalError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 			return
 		}
-		tok, localBypass := callerGitHubTokenForBrain(r.Context(), person, workspace)
 
 		switch strings.TrimSpace(req.Action) {
 		case "add":
@@ -891,12 +981,10 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				externalError(w, http.StatusForbidden, "FORBIDDEN", "Only this project's owner can add Knowledge Base repositories.")
 				return
 			}
-			if !localBypass {
-				acc := brainRepoAccessChecker().Check(r.Context(), person, tok, slug)
-				if !acc.Pull {
-					externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
-					return
-				}
+			tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, slug)
+			if !acc.Pull {
+				externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
+				return
 			}
 			current := projectBrainRepos(r.Context(), workspace)
 			updated, err := setProjectBrainRepos(r.Context(), person, workspace, append(current, slug))
@@ -934,12 +1022,10 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 			knowledgebaseWriteJSON(w, map[string]any{"repos": updated})
 
 		case "sync":
-			if !localBypass {
-				acc := brainRepoAccessChecker().Check(r.Context(), person, tok, slug)
-				if !acc.Pull {
-					externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
-					return
-				}
+			tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, slug)
+			if !acc.Pull {
+				externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
+				return
 			}
 			st, err := mgr.Sync(r.Context(), slug, tok, true)
 			if err != nil {
@@ -992,7 +1078,7 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 		}
 		repos = []string{norm}
 	}
-	allowed, skipped, tok := authorizeBrainReposForCaller(r.Context(), claims.UserID, req.WorkspacePath, repos)
+	allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(r.Context(), claims.UserID, req.WorkspacePath, repos)
 	if len(allowed) == 0 {
 		knowledgebaseWriteJSON(w, map[string]any{"hits": []brainSearchHitWithSource{}, "skipped_repos": skipped})
 		return
@@ -1002,7 +1088,7 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 		externalError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
-	hits, err := mgr.Search(r.Context(), allowed, tok, req.Query, req.Limit)
+	hits, err := mgr.SearchWithTokens(r.Context(), allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, req.Query, req.Limit)
 	if err != nil {
 		externalError(w, http.StatusBadRequest, "SEARCH_FAILED", err.Error())
 		return
@@ -1103,25 +1189,19 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 		externalError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	tok, localBypass := callerGitHubTokenForBrain(r.Context(), person, workspace)
-	checker := brainRepoAccessChecker()
 	rawRepo := externalArg(args, "repo")
 
 	switch action {
 	case "list":
 		effective := effectiveBrainRepos(r.Context(), person, workspace)
+		_, authSources, localFallback := callerGitHubCandidatesForBrain(r.Context(), person, workspace)
 		items := make([]brainRepoUIItem, 0, len(effective))
 		for _, eff := range effective {
 			st, err := mgr.Status(eff.Repo)
 			if err != nil {
 				continue
 			}
-			var acc brainrepo.AccessResult
-			if localBypass {
-				acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
-			} else {
-				acc = checker.Check(r.Context(), person, tok, eff.Repo)
-			}
+			_, acc := resolveBrainRepoAuth(r.Context(), person, workspace, eff.Repo)
 			items = append(items, brainRepoUIItem{
 				Repo:                st.Repo,
 				Description:         eff.Description,
@@ -1146,7 +1226,8 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 		externalJSON(w, map[string]any{
 			"repos":            items,
 			"can_manage":       crewProjectOwnedByCallerStrict(person, workspace),
-			"github_connected": localBypass || tok != "",
+			"github_connected": localFallback || len(authSources) > 0,
+			"auth_sources":     authSources,
 		})
 
 	case "add":
@@ -1159,12 +1240,10 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 			externalError(w, http.StatusForbidden, "forbidden", "Only this project's owner can add Knowledge Base repositories.")
 			return
 		}
-		if !localBypass {
-			acc := checker.Check(r.Context(), person, tok, slug)
-			if !acc.Pull {
-				externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
-				return
-			}
+		tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, slug)
+		if !acc.Pull {
+			externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
+			return
 		}
 		current := projectBrainRepos(r.Context(), workspace)
 		updated, err := setProjectBrainRepos(r.Context(), person, workspace, append(current, slug))
@@ -1213,12 +1292,10 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
 			return
 		}
-		if !localBypass {
-			acc := checker.Check(r.Context(), person, tok, slug)
-			if !acc.Pull {
-				externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
-				return
-			}
+		tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, slug)
+		if !acc.Pull {
+			externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
+			return
 		}
 		st, err := mgr.Sync(r.Context(), slug, tok, true)
 		if err != nil {
@@ -1302,7 +1379,7 @@ func (api *StreamingAPI) externalBrainSearchCall(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	allowed, skipped, tok := authorizeBrainReposForCaller(r.Context(), person, workspace, targetRepos)
+	allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(r.Context(), person, workspace, targetRepos)
 	if len(allowed) == 0 {
 		externalJSON(w, map[string]any{
 			"hits":          []brainSearchHitWithSource{},
@@ -1316,7 +1393,7 @@ func (api *StreamingAPI) externalBrainSearchCall(w http.ResponseWriter, r *http.
 		externalError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	hits, err := mgr.Search(r.Context(), allowed, tok, query, limit)
+	hits, err := mgr.SearchWithTokens(r.Context(), allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, query, limit)
 	if err != nil {
 		externalError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -1384,7 +1461,7 @@ func triggerBrainMirrorBackgroundSync(personID, workspace string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		allowed, _, tok := authorizeBrainReposForCaller(ctx, personID, workspace, slugs)
+		allowed, _, tokensByRepo := authorizeBrainReposForCaller(ctx, personID, workspace, slugs)
 		if len(allowed) == 0 {
 			return
 		}
@@ -1393,7 +1470,7 @@ func triggerBrainMirrorBackgroundSync(personID, workspace string) {
 			return
 		}
 		for _, slug := range allowed {
-			if _, err := mgr.Sync(ctx, slug, tok, false); err != nil {
+			if _, err := mgr.Sync(ctx, slug, tokensByRepo[strings.ToLower(slug)], false); err != nil {
 				log.Printf("[BRAIN_REPO] event=bg_sync_failed repo=%s person=%s reason=%v", slug, personID, err)
 			}
 		}

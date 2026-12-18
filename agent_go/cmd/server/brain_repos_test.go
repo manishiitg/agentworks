@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 )
@@ -96,5 +97,28 @@ func TestAppendUniqueReadPaths(t *testing.T) {
 	want := []string{"/workspace/project", "/state/brain-repos/acme__docs/repo", "/state/brain-repos/acme__handbook/repo"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("appendUniqueReadPaths = %v, want %v", got, want)
+	}
+}
+
+func TestResolveBrainRepoAuthLocalFallbackWorksFromSource(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	oldAccounts := githubReadCLIAccounts
+	githubReadCLIAccounts = func(context.Context) ([]string, error) { return nil, nil }
+	t.Cleanup(func() {
+		githubReadCLIAccounts = oldAccounts
+		brainLocalGHCLICache.mu.Lock()
+		brainLocalGHCLICache.fetched = time.Time{}
+		brainLocalGHCLICache.items = nil
+		brainLocalGHCLICache.mu.Unlock()
+	})
+	brainLocalGHCLICache.mu.Lock()
+	brainLocalGHCLICache.fetched = time.Time{}
+	brainLocalGHCLICache.items = nil
+	brainLocalGHCLICache.mu.Unlock()
+
+	_, acc := resolveBrainRepoAuth(context.Background(), GetDefaultUserID(), "", "acme/private-brain")
+	if !acc.Pull {
+		t.Fatalf("expected local fallback Pull=true on single-user local mode, got %+v", acc)
 	}
 }
