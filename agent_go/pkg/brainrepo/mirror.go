@@ -317,10 +317,14 @@ func runGit(ctx context.Context, dir, token string, args ...string) error {
 	gitCtx, cancel := context.WithTimeout(ctx, gitCommandTimeout)
 	defer cancel()
 
-	fullArgs := make([]string, 0, len(args)+2)
-	if token = strings.TrimSpace(token); token != "" {
+	token = strings.TrimSpace(token)
+	fullArgs := make([]string, 0, len(args)+4)
+	if token != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-		fullArgs = append(fullArgs, "-c", "http.extraHeader=AUTHORIZATION: basic "+basic)
+		fullArgs = append(fullArgs,
+			"-c", "http.extraHeader=AUTHORIZATION: basic "+basic,
+			"-c", "credential.helper=",
+		)
 	}
 	fullArgs = append(fullArgs, args...)
 
@@ -328,7 +332,13 @@ func runGit(ctx context.Context, dir, token string, args ...string) error {
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	if token != "" {
+		// Isolate from user/system gitconfig (e.g. url.git@github.com:.insteadOf=https://github.com/)
+		// so token-authenticated HTTPS clones/fetches are never rewritten to another account's SSH key.
+		env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	}
+	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
