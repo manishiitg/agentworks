@@ -348,6 +348,17 @@ func (api *StreamingAPI) finishContinuationReview(ctx context.Context, user, ses
 	}
 	state, chat := p.Done.SetupState, p.sourceKey
 	continueOnlineCards.Unlock()
+	if p.macMine() && state == "ready" {
+		if _, err := p.checkPersonal(ctx, user); err != nil {
+			log.Printf("[CONTINUE_ONLINE] event=review_refused project=%s reason=private_destination_changed", source)
+			continueOnlineCards.Lock()
+			if continueOnlineCards.plans[key] == p {
+				p.Done.SetupState = "missing"
+			}
+			continueOnlineCards.Unlock()
+			return map[string]any{"setup_state": "missing", "failed": 1, "slack_watchers_moved": 0, "problem": "Check your private online project and server sign-in."}
+		}
+	}
 	var results []string
 	failed, moved := 0, 0
 	for _, row := range p.Review {

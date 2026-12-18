@@ -480,6 +480,11 @@ func (api *StreamingAPI) continueOnlineAddKey(ctx context.Context, userID string
 	if plan.ProjectID == "" {
 		return fmt.Errorf("the online project is made by the move; add GITHUB_TOKEN to its vault after it")
 	}
+	if plan.macMine() {
+		if _, err := plan.checkPersonal(ctx, userID); err != nil {
+			return err
+		}
+	}
 	token := api.macGitHubToken(ctx, userID, plan.macRoot)
 	if token == "" {
 		return fmt.Errorf("this Mac has no GITHUB_TOKEN to add; connect GitHub in Vault (Settings, Vault, GitHub) first")
@@ -556,6 +561,16 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		return
 	}
 	conn := plan.conn
+	if plan.macMine() {
+		n := step("Checking your private destination")
+		current, err := plan.personalConnection(userID)
+		if err != nil || !api.unboundSource(ctx, userID, plan.macProject) || (plan.ProjectID == "" && !plan.NewProject) {
+			fail(n, "private_destination_changed", "", "Check your server sign-in and choose the destination again.")
+			return
+		}
+		plan.conn, conn = current, current
+		finish(n, "Server sign-in checked")
+	}
 	if plan.Machine {
 		n := step("Checking the linked machine project")
 		ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: userID, Username: userID})
@@ -840,6 +855,12 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		var ticket string
 		if plan.access != nil {
 			ticket = plan.access.ticket
+		}
+		if plan.macMine() {
+			if _, e := plan.personalConnection(userID); e != nil {
+				fail(n, "private_destination_changed", "", "Check your server sign-in and try again.")
+				return
+			}
 		}
 		err = api.continueOnlineRemote(ctx, userID, conn, plan.team, continuationInput{AccessTicket: ticket, ProjectID: plan.ProjectID, Name: plan.Chat, Purpose: card.Purpose, Examples: card.Examples, Source: plan.macName, SourceKey: plan.sourceKey, MacProject: plan.macProject, Branches: metaBranches, Message: message, History: history, AI: plan.model}, &reply)
 	}
