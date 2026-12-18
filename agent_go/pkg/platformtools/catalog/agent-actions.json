@@ -559,9 +559,8 @@
   {
     "family": "brain",
     "name": "search_repos",
-    "member": "brain_search__search",
-    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using hybrid FTS5 + semantic embedding search.",
-    "source": "brain_search"
+    "member": "brain_search",
+    "description": "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using hybrid FTS5 + semantic embedding search."
   },
   {
     "family": "brain",
