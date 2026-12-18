@@ -53,7 +53,8 @@ func serveArtifactGrant(w http.ResponseWriter, r *http.Request, id string, publi
 		root, key := "artifact-share:"+g.key(), "page"
 		made := actor == g.Owner
 		if r.Method == http.MethodPost {
-			_, err = applyArtifactCommentChange(r.Context(), root, key, actor, made, change)
+			// The maker's Mac also marks comments sent to its agent and posts the agent's answers (#8943).
+			_, err = changeArtifactTeamComments(r.Context(), root, key, actor, made, change)
 			if err != nil {
 				artifactGrantMu.RUnlock()
 				dashboardError(w, err)

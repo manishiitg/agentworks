@@ -532,6 +532,11 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 			comments = append(comments, theirs.Comments...)
 		}
 	}
+	// What people wrote on the page's online shares, unless the server can't be reached: those wait for the next send.
+	shares, onShares := artifactSharePagesOf(claims, target, document.ID)
+	if onShares {
+		comments = append(comments, shares.newComments(ctx)...)
+	}
 	comments = slices.DeleteFunc(comments, func(c artifactComment) bool {
 		return c.Status != artifactCommentNew || len(ids) > 0 && !slices.Contains(ids, c.ID)
 	})
@@ -543,10 +548,12 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		return refuse(409, source, "No agent here can change this page. Ask the person who made it.")
 	}
 	name := artifactCommentAgentName(chat)
-	var mine, theirs []string
+	var mine, theirs, onShare []string
 	for _, c := range comments {
 		if strings.HasPrefix(c.ID, artifactTeamCommentID) {
 			theirs = append(theirs, c.ID)
+		} else if _, _, ok := splitShareCommentID(c.ID); ok {
+			onShare = append(onShare, c.ID)
 		} else {
 			mine = append(mine, c.ID)
 		}
@@ -556,6 +563,9 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 		if len(theirs) > 0 {
 			_, _ = teamPage.ask(ctx, &artifactCommentChange{Action: "unsent", IDs: theirs})
 		}
+		if len(onShare) > 0 {
+			_ = shares.move(ctx, onShare, "unsent")
+		}
 	}
 	// Marked before the turn starts, so an answer that comes straight back is not overwritten.
 	if err := moveArtifactComments(ctx, target.Root, document.ID, mine, artifactCommentNew, artifactCommentSent); err != nil {
@@ -563,6 +573,12 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 	}
 	if len(theirs) > 0 {
 		if _, err := teamPage.ask(ctx, &artifactCommentChange{Action: "sent", IDs: theirs}); err != nil {
+			takeBack()
+			return 0, err
+		}
+	}
+	if len(onShare) > 0 {
+		if err := shares.move(ctx, onShare, "sent"); err != nil {
 			takeBack()
 			return 0, err
 		}
@@ -580,7 +596,7 @@ func (api *StreamingAPI) sendArtifactComments(ctx context.Context, claims *UserC
 			store.Close()
 		}
 	}
-	log.Printf("[ARTIFACT_COMMENTS] event=sent project=%s dashboard=%s user=%s chat=%s agent=%s comments=%d from_team=%d", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, source, len(comments), len(theirs))
+	log.Printf("[ARTIFACT_COMMENTS] event=sent project=%s dashboard=%s user=%s chat=%s agent=%s comments=%d from_team=%d from_shares=%d", target.ID, document.ID, claims.UserID, chat.Record.ConversationKey, source, len(comments), len(theirs), len(onShare))
 	return len(comments), nil
 }
 
@@ -632,10 +648,14 @@ func artifactCommentsView(ctx context.Context, claims *UserClaims, target dashbo
 			view = teamPage.withTeam(view, theirs)
 		}
 	}
+	shares, onShares := artifactSharePagesOf(claims, target, id)
+	if onShares {
+		view = shares.withShares(ctx, view)
+	}
 	for i := range view.Comments {
 		omitPinPreview(&view.Comments[i])
 	}
-	logOnChange("artifact_comments|"+target.Root+"|"+id+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=listed project=%s dashboard=%s user=%s comments=%d builder=%t team_copy=%t agent=%s chat=%s", target.ID, id, claims.UserID, len(view.Comments), builder, shared, source, chat.Record.ConversationKey)
+	logOnChange("artifact_comments|"+target.Root+"|"+id+"|"+claims.UserID, "[ARTIFACT_COMMENTS] event=listed project=%s dashboard=%s user=%s comments=%d builder=%t team_copy=%t shares=%d agent=%s chat=%s", target.ID, id, claims.UserID, len(view.Comments), builder, shared, len(shares.ids), source, chat.Record.ConversationKey)
 	return view, nil
 }
 
@@ -691,6 +711,14 @@ func applyArtifactCommentChange(ctx context.Context, root, id, user string, buil
 // changeArtifactCommentHere makes a person's change to one of this server's pages. A page shared with the Team takes its
 // new comments on the Team's copy, where the Team sees them.
 func changeArtifactCommentHere(ctx context.Context, claims *UserClaims, target dashboardTarget, id string, change artifactCommentChange) (string, error) {
+	if _, _, ok := splitShareCommentID(change.Comment); ok {
+		shares, found := artifactSharePagesOf(claims, target, id)
+		if !found {
+			return change.Comment, dashboardFailure(404, "This page's shared copy can't be reached from here. Open the page on the computer that shared it.")
+		}
+		_, err := shares.change(ctx, change)
+		return change.Comment, err
+	}
 	theirs := strings.HasPrefix(change.Comment, artifactTeamCommentID)
 	if theirs || change.Action == "add" {
 		if page, shared := artifactTeamPageOf(claims, target, id); shared {
@@ -743,6 +771,13 @@ func (api *StreamingAPI) handleDashboardComments(w http.ResponseWriter, r *http.
 }
 
 func answerArtifactComment(ctx context.Context, claims *UserClaims, target dashboardTarget, id, commentID, agent, text string) (artifactComment, error) {
+	if _, _, ok := splitShareCommentID(commentID); ok {
+		shares, found := artifactSharePagesOf(claims, target, id)
+		if !found {
+			return artifactComment{ID: commentID}, dashboardFailure(404, "This page's shared copy can't be reached from here.")
+		}
+		return shares.change(ctx, artifactCommentChange{Action: "answer", Comment: commentID, Text: text, Agent: agent})
+	}
 	if strings.HasPrefix(commentID, artifactTeamCommentID) {
 		if page, shared := artifactTeamPageOf(claims, target, id); shared {
 			view, err := page.ask(ctx, &artifactCommentChange{Action: "answer", Comment: commentID, Text: text, Agent: agent})

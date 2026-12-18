@@ -200,6 +200,44 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 	if last := told[len(told)-1]; last.Action != "answer" || last.Text != "Added one." || last.Agent != "Launch agent" {
 		t.Fatalf("the agent's answer to a teammate: %+v", told)
 	}
+	// A comment on a named-people or public share goes with them too, marked and answered on its share (#8943).
+	sid := "s" + strings.Repeat("a", 22)
+	onShare := artifactComment{ID: "c-9", Status: artifactCommentNew, By: "reader", ByName: "reader", Text: "Fix the date", Replies: []artifactCommentReply{}}
+	var shareTold []artifactCommentChange
+	shareServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/dashboards/by-code/"+sid+"/comments" {
+			t.Errorf("share server asked for %s", r.URL)
+		}
+		if r.Method == http.MethodPost {
+			var change artifactCommentChange
+			_ = json.NewDecoder(r.Body).Decode(&change)
+			shareTold = append(shareTold, change)
+			switch change.Action {
+			case "sent":
+				onShare.Status = artifactCommentSent
+			case "unsent":
+				onShare.Status = artifactCommentNew
+			case "answer":
+				onShare.Status = artifactCommentAnswered
+			}
+		}
+		externalJSON(w, artifactCommentsPage{Comments: []artifactComment{onShare}, Me: "remote-owner", Builder: true})
+	}))
+	t.Cleanup(shareServer.Close)
+	realShares := artifactSharePagesOf
+	artifactSharePagesOf = func(*UserClaims, dashboardTarget, string) (artifactSharePages, bool) {
+		return artifactSharePages{user: GetDefaultUserID(), conn: desktopConnection{ID: "share", Server: shareServer.URL, Token: "test-session", User: UserInfo{ID: "remote-owner"}}, ids: []string{sid}}, true
+	}
+	t.Cleanup(func() { artifactSharePagesOf = realShares })
+	shareComment := artifactShareCommentID + sid + ".c-9"
+	if n, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, []string{shareComment}); err != nil || n != 1 || onShare.Status != artifactCommentSent || !strings.Contains(message, "Fix the date") {
+		t.Fatalf("a comment on a share: %d %v %+v %s", n, err, shareTold, message)
+	}
+	dashboard(map[string]any{"action": "answer_comment", "comment_id": shareComment, "text": "Fixed."})
+	if last := shareTold[len(shareTold)-1]; last.Action != "answer" || last.Comment != "c-9" || last.Text != "Fixed." {
+		t.Fatalf("the agent's answer on a share: %+v", shareTold)
+	}
+	artifactSharePagesOf = realShares
 	artifactTeamPageOf = realPage
 	refused = io.ErrUnexpectedEOF
 	if _, err := f.api.sendArtifactComments(ctx, owner, resolved.Target, resolved.Document, nil); err == nil || !strings.Contains(err.Error(), "Launch agent is not running") || list().Status != artifactCommentNew {
