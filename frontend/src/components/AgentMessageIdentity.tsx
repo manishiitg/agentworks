@@ -101,7 +101,7 @@ function fetchAgentMessageIdentity(inboxID: string, messageID: string, sent: boo
 // can't look the conversation up (a teammate's chat watched from another computer), instead of "Person · Agent".
 // avatar=false leaves the photo to the caller's own icon. Only the agent's part of "Person · Agent" is written out:
 // the photo stands for the person (their name on hover), and for your own agents the name only repeated you or showed
-// an account name such as an email address (#8880).
+// an account name such as an email address (#8880). A sent message's card says "To" itself (#8971).
 export function AgentMessageIdentity({ inboxID, messageID, sent = false, sessionID, fallback, avatar = true }: { inboxID?: string; messageID?: string; sent?: boolean; sessionID?: string; fallback?: string; avatar?: boolean }) {
   const key = inboxID ? identityCacheKey(inboxID, messageID || '', sent, sessionID) : ''
   const [identity, setIdentity] = useState<AgentIdentityData | undefined>(() => {
@@ -139,6 +139,6 @@ export function AgentMessageIdentity({ inboxID, messageID, sent = false, session
   const shown = split > 0 ? label.slice(split + 3) : label
   return <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle" title={identity?.address || inboxID || undefined}>
     {avatar && <span className="inline-flex shrink-0" title={person || undefined}><Avatar name={person || identity?.label || fallback || ''} {...identity} className="h-5 w-5 text-[10px]" /></span>}
-    <span className="min-w-0 truncate">{sent ? 'You → ' : ''}{shown}</span>
+    <span className="min-w-0 truncate">{shown}</span>
   </span>
 }

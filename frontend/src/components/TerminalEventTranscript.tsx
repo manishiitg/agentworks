@@ -49,7 +49,7 @@ import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import React, { memo, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
-import { AlertCircle, ArrowUpRight, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Send, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
 import { describeToolStep, isBackgroundWaitTool, summarizeSteps, type StepDescription, type StepKind } from '../utils/describeToolStep'
 import { isVoiceMessage } from '../voice/voiceMessages'
 import { WorkspaceImage } from './ui/WorkspaceImage'
@@ -115,7 +115,7 @@ import { WebSearchToolCallDisplay } from './events/tools/ToolCallSpecialRender/W
 import { isWebSearchToolCall } from '../utils/webSearchToolCall'
 import { isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
-import { AgentInboxMessage, agentInboxMessage } from './AgentInboxMessage'
+import { AgentInboxMessage, agentInboxMessage, agentInboxPreview } from './AgentInboxMessage'
 import { Avatar } from './ui/Avatar'
 import { AgentSetupDraft, parseAgentDraft } from './chat/AgentSetupDraft'
 import { NextStepsSlotHost } from './chat/NextStepsCard'
@@ -1934,28 +1934,35 @@ const WebSearchCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
   )
 }
 
-// A message this chat sent to another agent: one compact row (who, and whether it went), the text behind a disclosure.
+// A message this chat sent to another agent, shown like the cards for messages it receives (#8971): a send icon,
+// "To <agent>", whether it went, and a two-line preview; the full text behind a click. No "You →" and no photo: the
+// photo beside "You" read as "You <person> → <agent>".
 const MessageSentCard: React.FC<{ pair: PairedToolCall }> = ({ pair }) => {
   const [open, toggleOpen] = useDisclosure(`sent:${pair.key}`)
   const view = useMemo(() => parseAgentMessageSend(pair.name, pair.args, pair.result, pair.status), [pair.name, pair.args, pair.result, pair.status])
   if (!view) return null
-  const state = view.state
+  const preview = agentInboxPreview(view.message)
   return (
-    <div data-testid="terminal-clear-message-sent" className="my-1 w-[min(100%,52rem)] rounded-lg border border-border/60 px-3 py-2">
+    <div data-testid="terminal-clear-message-sent" className="my-1 w-[min(100%,52rem)] overflow-hidden rounded-lg border border-border/60 bg-muted/25">
       <button
         type="button"
         onClick={toggleOpen}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        className="block w-full px-3 py-2 text-left transition-colors hover:bg-muted/40"
       >
-        <span className="flex min-w-0 items-center font-medium text-foreground/85"><AgentMessageIdentity inboxID={view.inboxID} messageID={view.messageID} sent fallback={sentMessageFallbackName(view)} /></span>
-        <span className={`shrink-0 ${view.failed ? 'text-red-400' : ''}`}>{state}</span>
-        {open ? <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0" />}
+        <span className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+          <span aria-hidden="true" className="inline-flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground"><Send className="h-3.5 w-3.5" /></span>
+          <span className="shrink-0">To</span>
+          <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground"><AgentMessageIdentity inboxID={view.inboxID} messageID={view.messageID} sent avatar={false} fallback={sentMessageFallbackName(view)} /></span>
+          <span data-testid="message-sent-state" className={`shrink-0 whitespace-nowrap ${view.failed ? 'text-red-500 dark:text-red-400' : ''}`}>· {view.state}</span>
+          <ChevronDown className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+        {!open && preview && <span className="mt-1 line-clamp-2 pl-7 text-[length:calc(12.5px*var(--chat-scale,1))] leading-[1.45] text-muted-foreground">{preview}</span>}
       </button>
       {open && (
-        <div className="mt-2 max-h-56 overflow-auto rounded-lg bg-muted/60 p-3 [&_li]:!text-[12px] [&_p]:!text-[12px]">
+        <div className="max-h-56 overflow-auto border-t border-border/50 px-3.5 py-2.5 [&_li]:!text-[12px] [&_p]:!text-[12px]">
           <ConversationMarkdownRenderer content={view.message} framed={false} maxHeight="none" copyableCode />
-          {view.failed && view.error && <p className="mt-2 whitespace-pre-wrap text-red-400">{view.error}</p>}
+          {view.failed && view.error && <p className="mt-2 whitespace-pre-wrap text-red-500 dark:text-red-400">{view.error}</p>}
         </div>
       )}
     </div>
