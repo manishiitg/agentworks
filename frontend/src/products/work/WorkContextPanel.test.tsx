@@ -53,7 +53,7 @@ vi.mock('./teamApi', () => ({ useTeamTab: () => f.team }))
 vi.mock('./useTeamSetupsList', () => ({ useTeamSetupsList: () => ({ data: undefined }) }))
 vi.mock('./ActivitySection', () => ({ CrewActivitySection: () => null }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => null }))
-vi.mock('./TeamTab', () => ({ TeamTab: () => <div data-testid="mock-team-tab">Team roster</div> }))
+vi.mock('./TeamTab', () => ({ TeamTab: ({ brainPanelAvailable }: { brainPanelAvailable?: boolean }) => <div data-testid="mock-team-tab" data-brain-panel-available={String(brainPanelAvailable)}>Team roster</div> }))
 vi.mock('../../components/workspace/ChatContextSection', () => ({ ChatContextSection: () => null }))
 vi.mock('../../components/workspace/ChatChangesRow', () => ({
   ChatChangesRow: ({ storageKey }: { storageKey: string }) => {
@@ -262,6 +262,7 @@ it('renders the online Team panel for a restricted projectUser without exposing 
     <WorkContextPanel workspacePath="Crew/team-proj" projectId="team-proj" reviewSessionId="s-pair" panels={[]} enabledPanels={new Set(['context', 'dashboard'])} restrictedContext onOpen={f.opened} />,
   ))
   expect(host.querySelector('[data-testid="mock-team-tab"]')).toBeTruthy()
+  expect(host.querySelector('[data-testid="mock-team-tab"]')?.getAttribute('data-brain-panel-available')).toBe('false')
   expect(host.textContent).toContain('Online team')
   expect(host.querySelector('[data-testid="changes-row"]')).toBeNull()
   expect(host.querySelector('[data-testid="context-connections"]')).toBeNull()
@@ -269,4 +270,56 @@ it('renders the online Team panel for a restricted projectUser without exposing 
   expect(host.querySelector('[data-testid="context-remote"]')).toBeNull()
   expect(host.textContent).not.toContain('Private autopilot')
   expect(host.textContent).not.toContain('Secret MCP')
+})
+
+it('passes real Brain panel availability to WorkContextAccessFooter and retains fallback for mac_elsewhere or foreign main project (#9031)', async () => {
+  f.team = {
+    view: {
+      panel_kind: 'mac_team',
+      team: { on: true, name: 'Storefront' },
+      people: [],
+      team_panel: { header: 'Storefront', online: 1 },
+    },
+  }
+  f.panelData = {
+    mac_elsewhere: false,
+    sections: [
+      { id: 'access', rows: [], access: { place: 'online', role: 'owner', tree: [] } },
+    ],
+    details: {},
+  }
+  await act(async () => root.render(
+    <WorkContextPanel workspacePath="Crew/demo" projectId="demo" mainProjectId="demo" panels={panels} onOpen={f.opened} />,
+  ))
+  expect(host.querySelector('[data-testid="context-brain"]')).toBeTruthy()
+  expect(host.querySelector('[data-testid="mock-team-tab"]')?.getAttribute('data-brain-panel-available')).toBe('true')
+
+  // Mac elsewhere hides the Brain tool strip icon -> fallback Team Brain row must stay available.
+  f.panelData = {
+    mac_elsewhere: true,
+    sections: [
+      { id: 'access', rows: [], access: { place: 'mac', role: 'owner', tree: [] } },
+    ],
+    details: {},
+  }
+  await act(async () => root.render(null))
+  await act(async () => root.render(
+    <WorkContextPanel workspacePath="Crew/demo" projectId="demo" mainProjectId="demo" panels={panels} onOpen={f.opened} />,
+  ))
+  expect(host.querySelector('[data-testid="context-brain"]')).toBeNull()
+  expect(host.querySelector('[data-testid="mock-team-tab"]')?.getAttribute('data-brain-panel-available')).toBe('false')
+
+  // Different main project (online/machine chat viewing another project) -> do not assume Brain icon targets mainProjectId's Team.
+  f.panelData = {
+    mac_elsewhere: false,
+    sections: [
+      { id: 'access', rows: [], access: { place: 'online', role: 'owner', tree: [] } },
+    ],
+    details: {},
+  }
+  await act(async () => root.render(null))
+  await act(async () => root.render(
+    <WorkContextPanel workspacePath="Crew/chat-proj" projectId="chat-proj" mainProjectId="main-proj" mainWorkspacePath="Crew/main-proj" panels={panels} onOpen={f.opened} />,
+  ))
+  expect(host.querySelector('[data-testid="mock-team-tab"]')?.getAttribute('data-brain-panel-available')).toBe('false')
 })
