@@ -1,0 +1,119 @@
+package server
+
+import (
+	"context"
+	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+)
+
+// Who sent an incoming agent message, for the chat card's look (#8880). Display only: routing and access never read it.
+const (
+	agentMessageOriginWatcher   = "watcher"
+	agentMessageOriginOwnAgent  = "own_agent"
+	agentMessageOriginTeamAgent = "team_agent"
+)
+
+func agentMessageSenderOrigin(source, dest agentMessageEndpoint) string {
+	switch {
+	case source.ConditionJob != "":
+		return agentMessageOriginWatcher
+	case source.UserID != "" && dest.UserID != "" && source.UserID != dest.UserID:
+		return agentMessageOriginTeamAgent
+	}
+	return agentMessageOriginOwnAgent
+}
+
+// watcherAppHints are the apps a script watcher can be matched to, by its secret names and the API hosts its script
+// calls. Slugs are the chat's brand-icon names (frontend connectors/brandMarks.ts).
+var watcherAppHints = []struct {
+	app     string
+	secrets []string
+	hosts   []string
+}{
+	{"slack", []string{"SLACK"}, []string{"slack.com/api"}},
+	{"gmail", []string{"GMAIL"}, []string{"gmail.googleapis.com", "googleapis.com/gmail"}},
+	{"googlesheets", []string{"GOOGLE_SHEETS", "GSHEETS"}, []string{"sheets.googleapis.com"}},
+	{"googledocs", []string{"GOOGLE_DOCS", "GDOCS"}, []string{"docs.googleapis.com"}},
+	{"googledrive", []string{"GOOGLE_DRIVE", "GDRIVE"}, []string{"googleapis.com/drive", "googleapis.com/upload/drive"}},
+	{"googlecalendar", []string{"GOOGLE_CALENDAR", "GCAL"}, []string{"googleapis.com/calendar"}},
+	{"notion", []string{"NOTION"}, []string{"api.notion.com"}},
+	{"linear", []string{"LINEAR"}, []string{"api.linear.app"}},
+	{"github", []string{"GITHUB", "GH_TOKEN"}, []string{"api.github.com"}},
+}
+
+// watcherApp names the app a Watcher watches, read only from its saved setup: a native watch's own source, a personal
+// Gmail inbox watch, or the one app a script watcher's secret names and API hosts point to. Unknown, or a script that
+// touches several apps, returns "" with the reason, and the card shows a plain watcher icon.
+func watcherApp(cfg *conditiontrigger.Config) (app, reason string) {
+	if cfg == nil {
+		return "", "no_condition"
+	}
+	if cfg.GitHubPR != nil {
+		return "github", "github_pr"
+	}
+	if w := cfg.EffectiveReplyWait(); w != nil {
+		switch w.Source {
+		case conditiontrigger.ReplySourceSlack:
+			return "slack", "reply_wait"
+		case conditiontrigger.ReplySourceGitHubIssue:
+			return "github", "reply_wait"
+		}
+		return "", "reply_wait_unknown_source"
+	}
+	if cfg.CheckMode == "inbox" {
+		if cfg.PersonalGmail() {
+			return "gmail", "personal_gmail"
+		}
+		return "", "project_inbox"
+	}
+	script := strings.ToLower(cfg.Script)
+	found := ""
+	for _, hint := range watcherAppHints {
+		matched := false
+		for _, name := range cfg.Secrets {
+			upper := strings.ToUpper(name)
+			for _, key := range hint.secrets {
+				if strings.Contains(upper, key) {
+					matched = true
+				}
+			}
+		}
+		for _, host := range hint.hosts {
+			if strings.Contains(script, host) {
+				matched = true
+			}
+		}
+		if !matched {
+			continue
+		}
+		if found != "" {
+			return "", "several_apps"
+		}
+		found = hint.app
+	}
+	if found == "" {
+		return "", "no_app_hint"
+	}
+	return found, "script_hint"
+}
+
+// stampAgentMessageOrigin adds sender_origin (and watcher_app for a Watcher) to a delivered message's metadata.
+func (api *StreamingAPI) stampAgentMessageOrigin(ctx context.Context, meta map[string]interface{}, c agentConversation, m agentMessage, source, dest agentMessageEndpoint) {
+	origin := agentMessageSenderOrigin(source, dest)
+	meta["sender_origin"] = origin
+	app, reason := "", ""
+	if origin == agentMessageOriginWatcher {
+		if api == nil || api.projectActions == nil {
+			reason = "no_project_actions"
+		} else if job, err := api.projectActions.Job(ctx, source.UserID, source.ConditionJob); err != nil {
+			reason = "job_lookup_failed"
+		} else {
+			app, reason = watcherApp(job.Schedule.Condition)
+		}
+		if app != "" {
+			meta["watcher_app"] = app
+		}
+	}
+	logOnChange("agent_message_origin|"+c.ID, "[AGENT_MESSAGE] event=sender_origin thread=%s message=%s origin=%s watcher_app=%q reason=%s", c.ID, m.ID, origin, app, reason)
+}

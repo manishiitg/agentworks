@@ -99,7 +99,9 @@ function fetchAgentMessageIdentity(inboxID: string, messageID: string, sent: boo
  * permission: the server admits the reader and resolves the current identity. */
 // fallback: the sender's name the server stamped on the message when it was delivered. It shows when this computer
 // can't look the conversation up (a teammate's chat watched from another computer), instead of "Person · Agent".
-export function AgentMessageIdentity({ inboxID, messageID, sent = false, sessionID, fallback }: { inboxID?: string; messageID?: string; sent?: boolean; sessionID?: string; fallback?: string }) {
+// avatar=false leaves the photo to the caller's own icon; hidePerson shows only the agent's part of "Person · Agent"
+// (the person's own agents, where the name would only repeat the reader, #8880).
+export function AgentMessageIdentity({ inboxID, messageID, sent = false, sessionID, fallback, avatar = true, hidePerson = false }: { inboxID?: string; messageID?: string; sent?: boolean; sessionID?: string; fallback?: string; avatar?: boolean; hidePerson?: boolean }) {
   const key = inboxID ? identityCacheKey(inboxID, messageID || '', sent, sessionID) : ''
   const [identity, setIdentity] = useState<AgentIdentityData | undefined>(() => {
     if (!key) return undefined
@@ -130,8 +132,10 @@ export function AgentMessageIdentity({ inboxID, messageID, sent = false, session
     )
     return () => { active = false; unsubscribe() }
   }, [inboxID, messageID, sent, sessionID])
+  const label = identity?.label || fallback?.trim() || 'Person · Agent'
+  const shown = hidePerson && label.includes(' · ') ? label.slice(label.indexOf(' · ') + 3) : label
   return <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle" title={identity?.address || inboxID || undefined}>
-    <Avatar name={identity?.label || fallback || ''} {...identity} className="h-5 w-5 text-[10px]" />
-    <span className="min-w-0 truncate">{sent ? 'You → ' : ''}{identity?.label || fallback?.trim() || 'Person · Agent'}</span>
+    {avatar && <Avatar name={identity?.label || fallback || ''} {...identity} className="h-5 w-5 text-[10px]" />}
+    <span className="min-w-0 truncate">{sent ? 'You → ' : ''}{shown}</span>
   </span>
 }

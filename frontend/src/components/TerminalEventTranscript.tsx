@@ -116,6 +116,7 @@ import { isWebSearchToolCall } from '../utils/webSearchToolCall'
 import { isAgentMessageSendToolCall, parseAgentMessageSend, sentMessageFallbackName } from '../utils/agentMessageSend'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
 import { AgentInboxMessage, agentInboxMessage } from './AgentInboxMessage'
+import { Avatar } from './ui/Avatar'
 import { AgentSetupDraft, parseAgentDraft } from './chat/AgentSetupDraft'
 import { NextStepsSlotHost } from './chat/NextStepsCard'
 import { formatChatClock } from '../utils/relativeTime'
@@ -722,6 +723,16 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
   return paths.filter(path => path.trim() !== '')
 }
 
+// A teammate typing in a shared chat (team_pair) sits on the left with their name, so only the person's own messages
+// are on the right (#8880).
+const TeammateSender: React.FC<{ name: string }> = ({ name }) => (
+  <div data-testid="teammate-message-sender" className="mb-1 inline-flex items-center gap-1.5 px-1 text-[11.5px] font-semibold text-foreground">
+    <Avatar name={name} className="h-5 w-5 text-[10px]" />
+    <span className="truncate">{name}</span>
+    <span className="rounded-full bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold text-sky-700 dark:text-sky-300">Teammate</span>
+  </div>
+)
+
 const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; eventTimestamp?: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; itemKey?: string; limitTag?: boolean }> = ({ content: rawContent, timestamp, eventTimestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, itemKey, limitTag = false }) => {
   const isTeamPair = metadata?.source === 'team_pair'
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
@@ -920,12 +931,12 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
 
   if (!collapsible) {
     return (
-      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto items-end text-right mt-2 flex max-w-[90%] flex-col md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
-        {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
+      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto items-start text-left' : 'ml-auto items-end text-right'} mt-2 flex max-w-[90%] flex-col md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+        {pairSender && <TeammateSender name={pairSender} />}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
-        {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
+        {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className={`max-w-full whitespace-pre-wrap break-words rounded-2xl ${pairSender ? 'rounded-tl-md border border-sky-500/25 bg-sky-500/10' : 'bg-muted'} px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground`}><ChatFilePathText text={shown} /></div>}
         {showReceipt && (
-          <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
+          <div className={`mt-0.5 flex flex-wrap items-center ${pairSender ? 'justify-start' : 'justify-end'} gap-x-2 text-[10px] leading-4 text-muted-foreground`}>
             {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
             {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
             {hoverActions}
@@ -945,8 +956,8 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   }
 
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
-      {pairSender && <div className="mb-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto border-sky-500/25 bg-sky-500/10' : 'ml-auto border-border bg-muted/30'} mt-4 w-[min(92%,52rem)] rounded-lg border px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+      {pairSender && <div className="mb-1.5"><TeammateSender name={pairSender} /></div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}
       <div className="mt-1 flex items-center gap-2">
