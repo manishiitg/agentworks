@@ -88,6 +88,20 @@ func artifactShareNotices(claims *UserClaims) []artifactShareNotice {
 	return out
 }
 
+// artifactShareNoticesOn makes a saved server's notice links full addresses on that server. A Mac carries them; a
+// bare "/d/<code>" would open on the Mac itself and, in the Mac app, replace the app window with no way back.
+func artifactShareNoticesOn(server string, notices []artifactShareNotice) []artifactShareNotice {
+	server = strings.TrimRight(strings.TrimSpace(server), "/")
+	out := make([]artifactShareNotice, len(notices))
+	for i, n := range notices {
+		if server != "" && strings.HasPrefix(n.URL, "/") && !strings.HasPrefix(n.URL, "//") {
+			n.URL = server + n.URL
+		}
+		out[i] = n
+	}
+	return out
+}
+
 type crewTeamFirstShare struct {
 	by string
 	at int64
