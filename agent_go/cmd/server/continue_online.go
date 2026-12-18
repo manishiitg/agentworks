@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -86,6 +87,8 @@ type continueOnlineRepo struct {
 	Reason   string                   `json:"reason,omitempty"`
 	// Fetch: "ok" (public, or the online project has GITHUB_TOKEN), "needs_key" or "unknown" (a new online project).
 	Fetch string `json:"fetch"`
+	// create: the folder has no remote; Online Agents v1 makes a private GitHub repository for it at move time.
+	create bool
 }
 
 // continueOnlinePlan is what the popup and the plan card show and what the move does. Code collects it, the Mac agent
@@ -107,8 +110,11 @@ type continueOnlinePlan struct {
 	Files       []continueOnlineFile `json:"files"`
 	Setup       []continueOnlineFile `json:"setup"`
 	Skipped     []string             `json:"skipped"`
-	Problem     string               `json:"problem,omitempty"`
-	Ready       bool                 `json:"ready"`
+	// FilesVia is how work files move with Online Agents v1: "github" (pushed branches) or "none".
+	FilesVia string   `json:"files_via,omitempty"`
+	loose    []string // v1: files the chat wrote outside any Git folder; they go into one new private repository
+	Problem  string   `json:"problem,omitempty"`
+	Ready    bool     `json:"ready"`
 	// The online project's GITHUB_TOKEN: whether the person may add it (owner or co-owner), else who to ask.
 	CanAddKey bool   `json:"can_add_key,omitempty"`
 	OwnerName string `json:"owner_name,omitempty"`
@@ -284,6 +290,15 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 			plan.Problem = err.Error()
 		}
 		plan.githubSelection = id
+	}
+	if plan.Problem == "" && !plan.Machine && featureflags.On("online_agents_v1") {
+		var gh *githubAccountRecord
+		if plan.needsNewRepo() {
+			if gh = api.continueOnlineGitHubAccount(ctx, userID, plan); gh != nil && plan.githubSelection == "" {
+				plan.githubSelection = gh.ID
+			}
+		}
+		plan.settleFiles(gh)
 	}
 	if !plan.Machine {
 		continueOnlineFindAlso(plan, roots)
@@ -703,6 +718,7 @@ func continueOnlineChatPaths(history []llmtypes.MessageContent, roots crewroot.R
 // the Mac unless the agent keeps it, #4520). Other files the chat wrote are copied under from-mac/, then the project's
 // instructions, memory and skills.
 func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) {
+	githubOnly := featureflags.On("online_agents_v1") // §8: work files move only through GitHub
 	written, touched := continueOnlineChatPaths(plan.history, roots)
 	touched = append(touched, roots.Files)
 	stamp := time.Now().Format("20060102-1504")
@@ -728,10 +744,10 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			continue
 		}
 		origin := continueOnlineGit(top, "remote", "get-url", "origin")
-		if origin == "" {
+		if origin == "" && !githubOnly {
 			continue // nothing to push to: its files are copied like any other
 		}
-		repo := &continueOnlineRepo{Root: top, Origin: origin, Remote: continueOnlineRemoteName(origin), Files: []continueOnlineRepoFile{}}
+		repo := &continueOnlineRepo{Root: top, Origin: origin, Remote: continueOnlineRemoteName(origin), Files: []continueOnlineRepoFile{}, create: origin == ""}
 		repo.Name = strings.TrimSuffix(filepath.Base(continueOnlineHTTPS(origin)), ".git")
 		if repo.Name == "" || repo.Name == "." || names[repo.Name] {
 			repo.Name = filepath.Base(top) // two checkouts of one repository (worktrees) keep apart
@@ -789,6 +805,10 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			repo.sourceBranch = branch
 		}
 		repo.count()
+		if repo.create && repo.Head == "" {
+			plan.Skipped = append(plan.Skipped, repo.Name+" has no commits yet and stays on this Mac")
+			continue
+		}
 		if len(repo.Files) > 0 || repo.Head != "" {
 			plan.Repos = append(plan.Repos, *repo)
 		}
@@ -804,6 +824,12 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			if repo.has(filepath.ToSlash(rel)) || continueOnlineGit(top, "ls-files", "--", rel) != "" {
 				continue
 			}
+		}
+		if githubOnly {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= continueOnlineFileLimit && !slices.Contains(plan.loose, path) {
+				plan.loose = append(plan.loose, path)
+			}
+			continue
 		}
 		if file, why := continueOnlineFileFor(path, roots, used, &total, len(plan.Files)+len(plan.Setup)); why != "" {
 			if why != "-" {

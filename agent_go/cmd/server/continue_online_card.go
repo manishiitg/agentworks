@@ -572,10 +572,12 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			plan.Status = "failed"
 		})
 		log.Printf("[CONTINUE_ONLINE] event=move_failed project=%s online_project=%s step=%d reason=%s err=%q", plan.macProject, plan.ProjectID, n, reason, errDetail)
+		plan.logMove("failed", reason)
 	}
 	if stopped() {
 		return
 	}
+	plan.logMove("started", "")
 	if id, err := plan.continueGitSelection(ctx, userID); err != nil || id != plan.githubSelection {
 		fail(step("Checking GitHub"), "github_selection_changed", "", "Check the selected GitHub account and review the move again.")
 		return
@@ -790,6 +792,23 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			return
 		}
 	}
+	if plan.needsNewRepo() {
+		n := step("Making a private GitHub repository for your files")
+		var repos []continueOnlineRepo
+		rec, err := projectGitHubConnection(ctx, userID, plan.macRoot)
+		if err == nil && (rec == nil || rec.ID != plan.githubSelection || githubTokenValue(rec) == "") {
+			err = fmt.Errorf("the selected GitHub account changed. Try again")
+		}
+		if err == nil {
+			repos, err = newRepos(ctx, githubTokenValue(rec), plan.Chat, plan.Repos, plan.loose)
+		}
+		if err != nil {
+			fail(n, "github_repo_failed", err.Error(), "Could not make a private GitHub repository: "+err.Error())
+			return
+		}
+		update(func() { plan.Repos, plan.loose = repos, nil })
+		finish(n, "Made a private GitHub repository for your files")
+	}
 	branches := []continueOnlineRepo{}
 	for _, repo := range plan.Repos {
 		if stopped() {
@@ -948,6 +967,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	plan.Done, plan.Status = done, "moved"
 	continueOnlineCards.Unlock()
 	api.settleAppChoice(strings.TrimPrefix(key, userID+"\x00"), plan)
+	plan.logMove("ready", "")
 	log.Printf("[CONTINUE_ONLINE] event=move_finished project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d still_working=%t follow_up=%t", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems), reply.StillWorking, done.FollowUp != "")
 }
 
