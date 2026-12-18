@@ -193,6 +193,46 @@ export function requestOpenBrainCitation(projectId: string | undefined, target: 
   return true
 }
 
+type CitationSubscriber = (target: BrainCitationTarget) => void
+
+const citationSubscribersByProject = new Map<string, Set<CitationSubscriber>>()
+let citationWindowListenerAttached = false
+
+function onWindowBrainCitation(event: Event) {
+  const detail = (event as CustomEvent<OpenBrainCitationDetail>).detail
+  const projectId = detail?.projectId?.trim()
+  if (!projectId) return
+  const listeners = citationSubscribersByProject.get(projectId)
+  if (!listeners || listeners.size === 0) return
+  const valid = validateBrainCitationTarget({ repo: detail.repo, path: detail.path })
+  if (!valid) return
+  for (const notify of listeners) notify({ ...valid })
+}
+
+function subscribeBrainCitation(projectId: string, notify: CitationSubscriber): () => void {
+  let set = citationSubscribersByProject.get(projectId)
+  if (!set) {
+    set = new Set()
+    citationSubscribersByProject.set(projectId, set)
+  }
+  set.add(notify)
+  if (!citationWindowListenerAttached && typeof window !== 'undefined') {
+    window.addEventListener(OPEN_BRAIN_CITATION_EVENT, onWindowBrainCitation)
+    citationWindowListenerAttached = true
+  }
+  return () => {
+    const current = citationSubscribersByProject.get(projectId)
+    if (current) {
+      current.delete(notify)
+      if (current.size === 0) citationSubscribersByProject.delete(projectId)
+    }
+    if (citationWindowListenerAttached && citationSubscribersByProject.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener(OPEN_BRAIN_CITATION_EVENT, onWindowBrainCitation)
+      citationWindowListenerAttached = false
+    }
+  }
+}
+
 /**
  * Project-scoped Brain citation hook for `ProjectKnowledgebasePanel` (#9031).
  * Returns the latest `{ repo, path? }` citation clicked inside `projectId` (including any
@@ -213,16 +253,7 @@ export function useBrainCitation(projectId: string | undefined): BrainCitationTa
     }
     const pending = pendingByProject.get(cleanProject)
     setTarget(pending ? { ...pending } : undefined)
-
-    const onCitation = (event: Event) => {
-      const detail = (event as CustomEvent<OpenBrainCitationDetail>).detail
-      if (!detail || detail.projectId !== cleanProject) return
-      const valid = validateBrainCitationTarget({ repo: detail.repo, path: detail.path })
-      if (!valid) return
-      setTarget({ ...valid })
-    }
-    window.addEventListener(OPEN_BRAIN_CITATION_EVENT, onCitation)
-    return () => window.removeEventListener(OPEN_BRAIN_CITATION_EVENT, onCitation)
+    return subscribeBrainCitation(cleanProject, next => setTarget(next))
   }, [cleanProject])
 
   return target

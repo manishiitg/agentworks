@@ -48,54 +48,79 @@ type brainSearchHitWithSource struct {
 	Sources []string `json:"sources,omitempty"`
 }
 
-// effectiveBrainRepos resolves and deduplicates Knowledge Base repositories across
-// Organization (companyBrainReposForPerson), Team (teamBrainRepoForProject), and
-// Project (workflow_manifest capabilities.brain_repos). Pure local read; never blocks on HTTP.
-func effectiveBrainRepos(ctx context.Context, person, workspace string) []effectiveBrainRepo {
-	byKey := map[string]*effectiveBrainRepo{}
-	order := []string{}
+type brainRepoAccumulator struct {
+	byKey map[string]*effectiveBrainRepo
+	order []string
+}
 
-	add := func(rawRepo, source, description, audience string, allowedTeams, allowedTeamNames []string) {
-		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-		if err != nil {
-			return
-		}
-		key := strings.ToLower(slug)
-		if existing, ok := byKey[key]; ok {
-			found := false
-			for _, s := range existing.Sources {
-				if s == source {
-					found = true
-					break
-				}
-			}
-			if !found {
-				existing.Sources = append(existing.Sources, source)
-			}
-			if existing.Description == "" && description != "" {
-				existing.Description = description
-			}
-			return
-		}
-		entry := &effectiveBrainRepo{
-			Repo:             slug,
-			Description:      strings.TrimSpace(description),
-			Source:           source,
-			Sources:          []string{source},
-			Audience:         audience,
-			AllowedTeams:     append([]string(nil), allowedTeams...),
-			AllowedTeamNames: append([]string(nil), allowedTeamNames...),
-		}
-		byKey[key] = entry
-		order = append(order, key)
+func newBrainRepoAccumulator(capHint int) *brainRepoAccumulator {
+	return &brainRepoAccumulator{
+		byKey: make(map[string]*effectiveBrainRepo, capHint),
+		order: make([]string, 0, capHint),
 	}
+}
 
-	// 1. Organization-level repos (everyone + caller's Company Teams).
+func (a *brainRepoAccumulator) add(rawRepo, source, description, audience string, allowedTeams, allowedTeamNames []string) {
+	slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+	if err != nil {
+		return
+	}
+	key := strings.ToLower(slug)
+	if existing, ok := a.byKey[key]; ok {
+		found := false
+		for _, s := range existing.Sources {
+			if s == source {
+				found = true
+				break
+			}
+		}
+		if !found {
+			existing.Sources = append(existing.Sources, source)
+		}
+		if existing.Description == "" && description != "" {
+			existing.Description = strings.TrimSpace(description)
+		}
+		if existing.Audience == "" && audience != "" {
+			existing.Audience = audience
+			existing.AllowedTeams = append([]string(nil), allowedTeams...)
+			existing.AllowedTeamNames = append([]string(nil), allowedTeamNames...)
+		}
+		return
+	}
+	a.byKey[key] = &effectiveBrainRepo{
+		Repo:             slug,
+		Description:      strings.TrimSpace(description),
+		Source:           source,
+		Sources:          []string{source},
+		Audience:         audience,
+		AllowedTeams:     append([]string(nil), allowedTeams...),
+		AllowedTeamNames: append([]string(nil), allowedTeamNames...),
+	}
+	a.order = append(a.order, key)
+}
+
+func (a *brainRepoAccumulator) addEffective(entry effectiveBrainRepo) {
+	key := strings.ToLower(entry.Repo)
+	if _, ok := a.byKey[key]; ok {
+		for _, src := range entry.Sources {
+			a.add(entry.Repo, src, entry.Description, entry.Audience, entry.AllowedTeams, entry.AllowedTeamNames)
+		}
+		return
+	}
+	cp := entry
+	cp.Sources = append([]string(nil), entry.Sources...)
+	cp.AllowedTeams = append([]string(nil), entry.AllowedTeams...)
+	cp.AllowedTeamNames = append([]string(nil), entry.AllowedTeamNames...)
+	a.byKey[key] = &cp
+	a.order = append(a.order, key)
+}
+
+func (a *brainRepoAccumulator) addOrgRepos(person string) {
 	orgRepos := companyBrainReposForPerson(person, nil)
-	var teamNames map[string]string
-	if len(orgRepos) > 0 {
-		teamNames = companyTeamNameMap()
+	if len(orgRepos) == 0 {
+		return
 	}
+	teamNames, _ := companyBrainTeamNameMap()
 	for _, r := range orgRepos {
 		var names []string
 		for _, tid := range r.AllowedTeams {
@@ -105,29 +130,44 @@ func effectiveBrainRepos(ctx context.Context, person, workspace string) []effect
 				names = append(names, tid)
 			}
 		}
-		add(r.Repo, brainSourceOrganization, r.Description, r.Access, r.AllowedTeams, names)
+		a.add(r.Repo, brainSourceOrganization, r.Description, r.Access, r.AllowedTeams, names)
 	}
+}
 
-	// 2. Team-level repo (optional 1 repo per Team, wired via teamBrainRepoForProject).
-	if projectID := brainRepoProjectID(workspace); projectID != "" {
-		if teamRepo := strings.TrimSpace(teamBrainRepoForProject(projectID)); teamRepo != "" {
-			add(teamRepo, brainSourceTeam, "", "", nil, nil)
-		}
+func (a *brainRepoAccumulator) ordered() []effectiveBrainRepo {
+	out := make([]effectiveBrainRepo, 0, len(a.order))
+	for _, key := range a.order {
+		out = append(out, *a.byKey[key])
 	}
+	return out
+}
 
-	// 3. Project-level repos (workflow_manifest capabilities.brain_repos).
-	for _, slug := range projectBrainRepos(ctx, workspace) {
-		add(slug, brainSourceProject, "", "", nil, nil)
-	}
-
-	out := make([]effectiveBrainRepo, 0, len(order))
-	for _, key := range order {
-		out = append(out, *byKey[key])
-	}
+func (a *brainRepoAccumulator) sorted() []effectiveBrainRepo {
+	out := a.ordered()
 	sort.Slice(out, func(i, j int) bool {
 		return strings.ToLower(out[i].Repo) < strings.ToLower(out[j].Repo)
 	})
 	return out
+}
+
+// effectiveBrainRepos resolves and deduplicates Knowledge Base repositories across
+// Organization (companyBrainReposForPerson), Team (teamBrainRepoForProject), and
+// Project (workflow_manifest capabilities.brain_repos). Pure local read; never blocks on HTTP.
+func effectiveBrainRepos(ctx context.Context, person, workspace string) []effectiveBrainRepo {
+	acc := newBrainRepoAccumulator(4)
+	// 1. Organization-level repos (everyone + caller's Company Teams).
+	acc.addOrgRepos(person)
+	// 2. Team-level repo (optional 1 repo per Team, wired via teamBrainRepoForProject).
+	if projectID := brainRepoProjectID(workspace); projectID != "" {
+		if teamRepo := strings.TrimSpace(teamBrainRepoForProject(projectID)); teamRepo != "" {
+			acc.add(teamRepo, brainSourceTeam, "", "", nil, nil)
+		}
+	}
+	// 3. Project-level repos (workflow_manifest capabilities.brain_repos).
+	for _, slug := range projectBrainRepos(ctx, workspace) {
+		acc.add(slug, brainSourceProject, "", "", nil, nil)
+	}
+	return acc.sorted()
 }
 
 func brainRepoProjectID(workspace string) string {
@@ -147,20 +187,6 @@ func brainRepoProjectID(workspace string) string {
 	return ""
 }
 
-func companyTeamNameMap() map[string]string {
-	teams, err := readCompanyTeams()
-	if err != nil || len(teams) == 0 {
-		return nil
-	}
-	names := make(map[string]string, len(teams))
-	for _, t := range teams {
-		if strings.TrimSpace(t.ID) != "" && strings.TrimSpace(t.Name) != "" {
-			names[t.ID] = strings.TrimSpace(t.Name)
-		}
-	}
-	return names
-}
-
 func effectiveBrainRepoSlugs(items []effectiveBrainRepo) []string {
 	out := make([]string, 0, len(items))
 	for _, item := range items {
@@ -174,85 +200,21 @@ func effectiveBrainRepoSlugs(items []effectiveBrainRepo) []string {
 // Organization repos for this person (primary source "organization"), hydrated with local
 // mirror status and per-user GitHub access.
 func teamBrainUIItems(ctx context.Context, person, teamBrainRepo string) []brainRepoUIItem {
-	byKey := map[string]*effectiveBrainRepo{}
-	order := []string{}
-	add := func(rawRepo, source, description, audience string, allowedTeams, allowedTeamNames []string) {
-		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-		if err != nil {
-			return
-		}
-		key := strings.ToLower(slug)
-		if existing, ok := byKey[key]; ok {
-			found := false
-			for _, s := range existing.Sources {
-				if s == source {
-					found = true
-					break
-				}
-			}
-			if !found {
-				existing.Sources = append(existing.Sources, source)
-			}
-			if existing.Description == "" && description != "" {
-				existing.Description = description
-			}
-			if existing.Audience == "" && audience != "" {
-				existing.Audience = audience
-				existing.AllowedTeams = append([]string(nil), allowedTeams...)
-				existing.AllowedTeamNames = append([]string(nil), allowedTeamNames...)
-			}
-			return
-		}
-		byKey[key] = &effectiveBrainRepo{
-			Repo:             slug,
-			Description:      strings.TrimSpace(description),
-			Source:           source,
-			Sources:          []string{source},
-			Audience:         audience,
-			AllowedTeams:     append([]string(nil), allowedTeams...),
-			AllowedTeamNames: append([]string(nil), allowedTeamNames...),
-		}
-		order = append(order, key)
-	}
-
+	acc := newBrainRepoAccumulator(4)
 	// Team view prioritizes the Team's own repo first, then inherited Organization repos.
 	if strings.TrimSpace(teamBrainRepo) != "" {
-		add(teamBrainRepo, brainSourceTeam, "", "", nil, nil)
+		acc.add(teamBrainRepo, brainSourceTeam, "", "", nil, nil)
 	}
-	orgRepos := companyBrainReposForPerson(person, nil)
-	var teamNames map[string]string
-	if len(orgRepos) > 0 {
-		teamNames = companyTeamNameMap()
-	}
-	for _, r := range orgRepos {
-		var names []string
-		for _, tid := range r.AllowedTeams {
-			if n := strings.TrimSpace(teamNames[tid]); n != "" {
-				names = append(names, n)
-			} else if strings.TrimSpace(tid) != "" {
-				names = append(names, tid)
-			}
-		}
-		add(r.Repo, brainSourceOrganization, r.Description, r.Access, r.AllowedTeams, names)
-	}
-	if len(order) == 0 {
+	acc.addOrgRepos(person)
+	ordered := acc.ordered()
+	if len(ordered) == 0 {
 		return nil
 	}
-
 	mgr, err := brainRepoManager()
 	if err != nil {
 		return nil
 	}
-	items := make([]brainRepoUIItem, 0, len(order))
-	for _, key := range order {
-		eff := byKey[key]
-		st, err := mgr.Status(eff.Repo)
-		if err != nil {
-			continue
-		}
-		_, acc := resolveBrainRepoAuth(ctx, person, "", eff.Repo)
-		items = append(items, buildBrainRepoUIItem(st, *eff, acc))
-	}
+	items, _, _ := buildBrainRepoUIItemsForCaller(ctx, mgr, person, "", ordered)
 	return items
 }
 
@@ -506,6 +468,10 @@ func callerGitHubTokenForBrain(ctx context.Context, person, workspace string) (t
 // local hosts.
 func resolveBrainRepoAuth(ctx context.Context, person, workspace, slug string) (string, brainrepo.AccessResult) {
 	cands, _, localFallback := callerGitHubCandidatesForBrain(ctx, person, workspace)
+	return resolveBrainRepoAuthWithCandidates(ctx, person, slug, cands, localFallback)
+}
+
+func resolveBrainRepoAuthWithCandidates(ctx context.Context, person, slug string, cands []brainAuthCandidate, localFallback bool) (string, brainrepo.AccessResult) {
 	checker := brainRepoAccessChecker()
 	var lastResult brainrepo.AccessResult
 	for _, cand := range cands {
@@ -524,15 +490,30 @@ func resolveBrainRepoAuth(ctx context.Context, person, workspace, slug string) (
 	return "", lastResult
 }
 
+func buildBrainRepoUIItemsForCaller(ctx context.Context, mgr *brainrepo.Manager, person, workspace string, effective []effectiveBrainRepo) ([]brainRepoUIItem, []string, bool) {
+	cands, authSources, localFallback := callerGitHubCandidatesForBrain(ctx, person, workspace)
+	items := make([]brainRepoUIItem, 0, len(effective))
+	for _, eff := range effective {
+		st, err := mgr.Status(eff.Repo)
+		if err != nil {
+			continue
+		}
+		_, acc := resolveBrainRepoAuthWithCandidates(ctx, person, eff.Repo, cands, localFallback)
+		items = append(items, buildBrainRepoUIItem(st, eff, acc))
+	}
+	return items, authSources, localFallback
+}
+
 type brainRepoSkipped struct {
 	Repo   string `json:"repo"`
 	Reason string `json:"reason"`
 }
 
 func authorizeBrainReposForCaller(ctx context.Context, person, workspace string, repos []string) (allowed []string, skipped []brainRepoSkipped, tokensByRepo map[string]string) {
+	cands, _, localFallback := callerGitHubCandidatesForBrain(ctx, person, workspace)
 	tokensByRepo = make(map[string]string, len(repos))
 	for _, slug := range repos {
-		tok, res := resolveBrainRepoAuth(ctx, person, workspace, slug)
+		tok, res := resolveBrainRepoAuthWithCandidates(ctx, person, slug, cands, localFallback)
 		if res.Pull {
 			allowed = append(allowed, slug)
 			tokensByRepo[strings.ToLower(slug)] = tok
@@ -541,6 +522,127 @@ func authorizeBrainReposForCaller(ctx context.Context, person, workspace string,
 		}
 	}
 	return allowed, skipped, tokensByRepo
+}
+
+type brainOpError struct {
+	status int
+	code   string
+	msg    string
+}
+
+func (e *brainOpError) Error() string { return e.msg }
+
+func addProjectBrainRepoForCaller(ctx context.Context, mgr *brainrepo.Manager, person, workspace, rawRepo, logEvent string) (slug string, updated []string, st brainrepo.RepoStatus, synced bool, opErr *brainOpError) {
+	norm, err := brainrepo.NormalizeRepoSlug(rawRepo)
+	if err != nil {
+		return "", nil, brainrepo.RepoStatus{}, false, &brainOpError{status: http.StatusBadRequest, code: "INVALID_ARGUMENT", msg: err.Error()}
+	}
+	if !crewProjectOwnedByCallerStrict(person, workspace) {
+		return "", nil, brainrepo.RepoStatus{}, false, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: "Only this project's owner can add Knowledge Base repositories."}
+	}
+	tok, acc := resolveBrainRepoAuth(ctx, person, workspace, norm)
+	if !acc.Pull {
+		return "", nil, brainrepo.RepoStatus{}, false, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: fmt.Sprintf("Your GitHub account cannot access %s (%s).", norm, acc.Reason)}
+	}
+	current := projectBrainRepos(ctx, workspace)
+	next, err := setProjectBrainRepos(ctx, person, workspace, append(current, norm))
+	if err != nil {
+		return "", nil, brainrepo.RepoStatus{}, false, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: err.Error()}
+	}
+	status, syncErr := mgr.Sync(ctx, norm, tok, true)
+	if syncErr != nil {
+		log.Printf("[BRAIN_REPO] event=%s repo=%s person=%s reason=%s", logEvent, norm, logUsernameForUserID(person), brainSyncFailureReason(syncErr))
+	}
+	return norm, next, status, syncErr == nil, nil
+}
+
+func removeProjectBrainRepoForCaller(ctx context.Context, person, workspace, rawRepo string) (slug string, updated []string, opErr *brainOpError) {
+	norm, err := brainrepo.NormalizeRepoSlug(rawRepo)
+	if err != nil {
+		return "", nil, &brainOpError{status: http.StatusBadRequest, code: "INVALID_ARGUMENT", msg: err.Error()}
+	}
+	if !crewProjectOwnedByCallerStrict(person, workspace) {
+		return "", nil, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: "Only this project's owner can remove Knowledge Base repositories."}
+	}
+	current := projectBrainRepos(ctx, workspace)
+	next := make([]string, 0, len(current))
+	for _, item := range current {
+		if !strings.EqualFold(item, norm) {
+			next = append(next, item)
+		}
+	}
+	saved, err := setProjectBrainRepos(ctx, person, workspace, next)
+	if err != nil {
+		return "", nil, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: err.Error()}
+	}
+	return norm, saved, nil
+}
+
+func syncAdmittedBrainRepoForCaller(ctx context.Context, mgr *brainrepo.Manager, surface, person, workspace string, effective []effectiveBrainRepo, rawRepo string) (brainrepo.RepoStatus, *brainOpError) {
+	norm, err := brainrepo.NormalizeRepoSlug(rawRepo)
+	if err != nil {
+		return brainrepo.RepoStatus{}, &brainOpError{status: http.StatusBadRequest, code: "INVALID_ARGUMENT", msg: err.Error()}
+	}
+	matched, admitted := containsEffectiveBrainRepo(effective, norm)
+	if !admitted {
+		log.Printf("[BRAIN_REPO] event=sync_repo_refused surface=%s repo=%s person=%s reason=not_admitted", surface, norm, logUsernameForUserID(person))
+		return brainrepo.RepoStatus{}, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: fmt.Sprintf("repository %q is not attached to this project", norm)}
+	}
+	tok, acc := resolveBrainRepoAuth(ctx, person, workspace, matched.Repo)
+	if !acc.Pull {
+		return brainrepo.RepoStatus{}, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: fmt.Sprintf("Your GitHub account cannot access %s (%s).", matched.Repo, acc.Reason)}
+	}
+	st, err := mgr.Sync(ctx, matched.Repo, tok, true)
+	if err != nil {
+		return brainrepo.RepoStatus{}, &brainOpError{status: http.StatusBadGateway, code: "SYNC_FAILED", msg: err.Error()}
+	}
+	return st, nil
+}
+
+func searchEffectiveBrainReposForCaller(ctx context.Context, surface, person, workspace string, effective []effectiveBrainRepo, query, repoFilter string, limit int) (map[string]any, *brainOpError) {
+	currentRepos := effectiveBrainRepoSlugs(effective)
+	if len(currentRepos) == 0 {
+		return map[string]any{
+			"hits":    []brainSearchHitWithSource{},
+			"message": "No GitHub Knowledge Base repositories are attached to this project.",
+		}, nil
+	}
+	targetRepos := currentRepos
+	if strings.TrimSpace(repoFilter) != "" {
+		norm, err := brainrepo.NormalizeRepoSlug(repoFilter)
+		if err != nil {
+			return nil, &brainOpError{status: http.StatusBadRequest, code: "INVALID_ARGUMENT", msg: err.Error()}
+		}
+		matched, admitted := containsEffectiveBrainRepo(effective, norm)
+		if !admitted {
+			log.Printf("[BRAIN_REPO] event=search_repo_refused surface=%s repo=%s person=%s reason=not_admitted", surface, norm, logUsernameForUserID(person))
+			return nil, &brainOpError{status: http.StatusForbidden, code: "FORBIDDEN", msg: fmt.Sprintf("repository %q is not attached to this project", norm)}
+		}
+		targetRepos = []string{matched.Repo}
+	}
+	allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(ctx, person, workspace, targetRepos)
+	if len(allowed) == 0 {
+		return map[string]any{
+			"hits":          []brainSearchHitWithSource{},
+			"skipped_repos": skipped,
+			"message":       "Connect GitHub or ensure your GitHub account has read access to the attached Knowledge Base repositories.",
+		}, nil
+	}
+	mgr, err := brainRepoManager()
+	if err != nil {
+		return nil, &brainOpError{status: http.StatusInternalServerError, code: "INTERNAL", msg: err.Error()}
+	}
+	hits, err := mgr.SearchWithTokens(ctx, allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, query, limit)
+	if err != nil {
+		return nil, &brainOpError{status: http.StatusBadRequest, code: "SEARCH_FAILED", msg: err.Error()}
+	}
+	payload := map[string]any{
+		"hits": enrichBrainSearchHits(hits, effective),
+	}
+	if len(skipped) > 0 {
+		payload["skipped_repos"] = skipped
+	}
+	return payload, nil
 }
 
 // createBrainRepoTools registers:
@@ -622,16 +724,7 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 				effective = effectiveBrainRepos(ctx, caller, workspace)
 				logPersonalBrainExclusion(sessionID, caller, privateReason)
 			}
-			_, authSources, localFallback := callerGitHubCandidatesForBrain(ctx, caller, workspace)
-			items := make([]brainRepoUIItem, 0, len(effective))
-			for _, eff := range effective {
-				st, err := mgr.Status(eff.Repo)
-				if err != nil {
-					continue
-				}
-				_, acc := resolveBrainRepoAuth(ctx, caller, workspace, eff.Repo)
-				items = append(items, buildBrainRepoUIItem(st, eff, acc))
-			}
+			items, authSources, localFallback := buildBrainRepoUIItemsForCaller(ctx, mgr, caller, workspace, effective)
 			payload := map[string]any{
 				"repos":               items,
 				"can_manage":          crewProjectOwnedByCallerStrict(caller, workspace),
@@ -650,11 +743,11 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 			if scope != brainSourceProject && scope != brainSourcePersonal {
 				return "", errors.New("scope must be project or personal")
 			}
-			slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-			if err != nil {
-				return "", err
-			}
 			if scope == brainSourcePersonal {
+				slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+				if err != nil {
+					return "", err
+				}
 				if !privateOK {
 					log.Printf("[BRAIN_REPO] event=personal_refused surface=tool action=add person=%s reason=%s", logUsernameForUserID(caller), privateReason)
 					return "", errors.New("Personal Brain sources can only be added from a private chat that no one else can read.")
@@ -680,28 +773,16 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 				})
 				return string(b), nil
 			}
-			if !crewProjectOwnedByCallerStrict(caller, workspace) {
-				return "", errors.New("Only this project's owner can add Knowledge Base repositories.")
-			}
-			tok, acc := resolveBrainRepoAuth(ctx, caller, workspace, slug)
-			if !acc.Pull {
-				return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
-			}
-			current := projectBrainRepos(ctx, workspace)
-			updated, err := setProjectBrainRepos(ctx, caller, workspace, append(current, slug))
-			if err != nil {
-				return "", err
-			}
-			st, syncErr := mgr.Sync(ctx, slug, tok, true)
-			if syncErr != nil {
-				log.Printf("[BRAIN_REPO] event=tool_add_initial_sync_failed repo=%s person=%s reason=%v", slug, caller, syncErr)
+			slug, updated, st, synced, opErr := addProjectBrainRepoForCaller(ctx, mgr, caller, workspace, rawRepo, "tool_add_initial_sync_failed")
+			if opErr != nil {
+				return "", opErr
 			}
 			b, _ := json.Marshal(map[string]any{
 				"repo":   slug,
 				"scope":  brainSourceProject,
 				"repos":  updated,
 				"status": st,
-				"synced": syncErr == nil,
+				"synced": synced,
 			})
 			return string(b), nil
 
@@ -709,11 +790,11 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 			if scope != brainSourceProject && scope != brainSourcePersonal {
 				return "", errors.New("scope must be project or personal")
 			}
-			slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-			if err != nil {
-				return "", err
-			}
 			if scope == brainSourcePersonal {
+				slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+				if err != nil {
+					return "", err
+				}
 				if !privateOK {
 					log.Printf("[BRAIN_REPO] event=personal_refused surface=tool action=remove person=%s reason=%s", logUsernameForUserID(caller), privateReason)
 					return "", errors.New("Personal Brain sources can only be removed from a private chat that no one else can read.")
@@ -729,46 +810,23 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 				})
 				return string(b), nil
 			}
-			if !crewProjectOwnedByCallerStrict(caller, workspace) {
-				return "", errors.New("Only this project's owner can remove Knowledge Base repositories.")
-			}
-			current := projectBrainRepos(ctx, workspace)
-			next := make([]string, 0, len(current))
-			for _, item := range current {
-				if !strings.EqualFold(item, slug) {
-					next = append(next, item)
-				}
-			}
-			updated, err := setProjectBrainRepos(ctx, caller, workspace, next)
-			if err != nil {
-				return "", err
+			slug, updated, opErr := removeProjectBrainRepoForCaller(ctx, caller, workspace, rawRepo)
+			if opErr != nil {
+				return "", opErr
 			}
 			b, _ := json.Marshal(map[string]any{"removed": slug, "scope": brainSourceProject, "repos": updated})
 			return string(b), nil
 
 		case "sync":
-			slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-			if err != nil {
-				return "", err
-			}
 			var effective []effectiveBrainRepo
 			if privateOK {
 				effective = effectiveBrainReposWithPersonal(ctx, caller, workspace)
 			} else {
 				effective = effectiveBrainRepos(ctx, caller, workspace)
 			}
-			matched, admitted := containsEffectiveBrainRepo(effective, slug)
-			if !admitted {
-				log.Printf("[BRAIN_REPO] event=sync_repo_refused surface=tool repo=%s person=%s reason=not_admitted", slug, logUsernameForUserID(caller))
-				return "", fmt.Errorf("repository %q is not attached to this project", slug)
-			}
-			tok, acc := resolveBrainRepoAuth(ctx, caller, workspace, matched.Repo)
-			if !acc.Pull {
-				return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", matched.Repo, acc.Reason)
-			}
-			st, err := mgr.Sync(ctx, matched.Repo, tok, true)
-			if err != nil {
-				return "", err
+			st, opErr := syncAdmittedBrainRepoForCaller(ctx, mgr, "tool", caller, workspace, effective, rawRepo)
+			if opErr != nil {
+				return "", opErr
 			}
 			b, _ := json.Marshal(map[string]any{"status": st})
 			return string(b), nil
@@ -847,48 +905,9 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 			effective = effectiveBrainRepos(ctx, caller, workspace)
 			logPersonalBrainExclusion(sessionID, caller, privateReason)
 		}
-		currentRepos := effectiveBrainRepoSlugs(effective)
-		if len(currentRepos) == 0 {
-			return `{"hits":[],"message":"No GitHub Knowledge Base repositories are attached to this project."}`, nil
-		}
-		targetRepos := currentRepos
-		if strings.TrimSpace(repoFilter) != "" {
-			norm, err := brainrepo.NormalizeRepoSlug(repoFilter)
-			if err != nil {
-				return "", err
-			}
-			matched, found := containsEffectiveBrainRepo(effective, norm)
-			if !found {
-				log.Printf("[BRAIN_REPO] event=search_repo_refused surface=tool repo=%s person=%s reason=not_admitted", norm, logUsernameForUserID(caller))
-				return "", fmt.Errorf("repository %q is not attached to this project", norm)
-			}
-			targetRepos = []string{matched.Repo}
-		}
-
-		allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(ctx, caller, workspace, targetRepos)
-		if len(allowed) == 0 {
-			payload := map[string]any{
-				"hits":          []brainSearchHitWithSource{},
-				"skipped_repos": skipped,
-				"message":       "Connect GitHub or ensure your GitHub account has read access to the attached Knowledge Base repositories.",
-			}
-			b, _ := json.Marshal(payload)
-			return string(b), nil
-		}
-
-		mgr, err := brainRepoManager()
-		if err != nil {
-			return "", err
-		}
-		hits, err := mgr.SearchWithTokens(ctx, allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, query, limit)
-		if err != nil {
-			return "", err
-		}
-		payload := map[string]any{
-			"hits": enrichBrainSearchHits(hits, effective),
-		}
-		if len(skipped) > 0 {
-			payload["skipped_repos"] = skipped
+		payload, opErr := searchEffectiveBrainReposForCaller(ctx, "tool", caller, workspace, effective, query, repoFilter, limit)
+		if opErr != nil {
+			return "", opErr
 		}
 		b, _ := json.Marshal(payload)
 		return string(b), nil
@@ -992,17 +1011,7 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 			return
 		}
 		effective := effectiveBrainReposWithPersonal(r.Context(), person, workspace)
-		_, authSources, localFallback := callerGitHubCandidatesForBrain(r.Context(), person, workspace)
-
-		items := make([]brainRepoUIItem, 0, len(effective))
-		for _, eff := range effective {
-			st, err := mgr.Status(eff.Repo)
-			if err != nil {
-				continue
-			}
-			_, acc := resolveBrainRepoAuth(r.Context(), person, workspace, eff.Repo)
-			items = append(items, buildBrainRepoUIItem(st, eff, acc))
-		}
+		items, authSources, localFallback := buildBrainRepoUIItemsForCaller(r.Context(), mgr, person, workspace, effective)
 		knowledgebaseWriteJSON(w, map[string]any{
 			"repos":               items,
 			"can_manage":          crewProjectOwnedByCallerStrict(person, workspace),
@@ -1080,30 +1089,16 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				})
 				return
 			}
-			if !crewProjectOwnedByCallerStrict(person, workspace) {
-				externalError(w, http.StatusForbidden, "FORBIDDEN", "Only this project's owner can add Knowledge Base repositories.")
+			_, updated, st, synced, opErr := addProjectBrainRepoForCaller(r.Context(), mgr, person, workspace, slug, "add_initial_sync_failed")
+			if opErr != nil {
+				externalError(w, opErr.status, opErr.code, opErr.msg)
 				return
-			}
-			tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, slug)
-			if !acc.Pull {
-				externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
-				return
-			}
-			current := projectBrainRepos(r.Context(), workspace)
-			updated, err := setProjectBrainRepos(r.Context(), person, workspace, append(current, slug))
-			if err != nil {
-				externalError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
-				return
-			}
-			st, syncErr := mgr.Sync(r.Context(), slug, tok, true)
-			if syncErr != nil {
-				log.Printf("[BRAIN_REPO] event=add_initial_sync_failed repo=%s person=%s reason=%v", slug, person, syncErr)
 			}
 			knowledgebaseWriteJSON(w, map[string]any{
 				"scope":  brainSourceProject,
 				"repos":  updated,
 				"status": st,
-				"synced": syncErr == nil,
+				"synced": synced,
 			})
 
 		case "remove":
@@ -1120,40 +1115,18 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				})
 				return
 			}
-			if !crewProjectOwnedByCallerStrict(person, workspace) {
-				externalError(w, http.StatusForbidden, "FORBIDDEN", "Only this project's owner can remove Knowledge Base repositories.")
-				return
-			}
-			current := projectBrainRepos(r.Context(), workspace)
-			next := make([]string, 0, len(current))
-			for _, item := range current {
-				if !strings.EqualFold(item, slug) {
-					next = append(next, item)
-				}
-			}
-			updated, err := setProjectBrainRepos(r.Context(), person, workspace, next)
-			if err != nil {
-				externalError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+			_, updated, opErr := removeProjectBrainRepoForCaller(r.Context(), person, workspace, slug)
+			if opErr != nil {
+				externalError(w, opErr.status, opErr.code, opErr.msg)
 				return
 			}
 			knowledgebaseWriteJSON(w, map[string]any{"scope": brainSourceProject, "repos": updated})
 
 		case "sync":
 			effective := effectiveBrainReposWithPersonal(r.Context(), person, workspace)
-			matched, admitted := containsEffectiveBrainRepo(effective, slug)
-			if !admitted {
-				log.Printf("[BRAIN_REPO] event=sync_repo_refused surface=http repo=%s person=%s reason=not_admitted", slug, logUsernameForUserID(person))
-				externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Repository %s is not in your accessible Brain sources for this project.", slug))
-				return
-			}
-			tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, matched.Repo)
-			if !acc.Pull {
-				externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Your GitHub account cannot access %s (%s).", matched.Repo, acc.Reason))
-				return
-			}
-			st, err := mgr.Sync(r.Context(), matched.Repo, tok, true)
-			if err != nil {
-				externalError(w, http.StatusBadGateway, "SYNC_FAILED", err.Error())
+			st, opErr := syncAdmittedBrainRepoForCaller(r.Context(), mgr, "http", person, workspace, effective, slug)
+			if opErr != nil {
+				externalError(w, opErr.status, opErr.code, opErr.msg)
 				return
 			}
 			knowledgebaseWriteJSON(w, map[string]any{"status": st})
@@ -1206,37 +1179,12 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 		}
 	}
 	effective := effectiveBrainReposWithPersonal(r.Context(), claims.UserID, workspace)
-	repos := effectiveBrainRepoSlugs(effective)
-	if strings.TrimSpace(req.Repo) != "" {
-		norm, err := brainrepo.NormalizeRepoSlug(req.Repo)
-		if err != nil {
-			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
-			return
-		}
-		matched, admitted := containsEffectiveBrainRepo(effective, norm)
-		if !admitted {
-			log.Printf("[BRAIN_REPO] event=search_repo_refused surface=http repo=%s person=%s reason=not_admitted", norm, logUsernameForUserID(claims.UserID))
-			externalError(w, http.StatusForbidden, "FORBIDDEN", fmt.Sprintf("Repository %s is not in your accessible Brain sources for this project.", norm))
-			return
-		}
-		repos = []string{matched.Repo}
-	}
-	allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(r.Context(), claims.UserID, workspace, repos)
-	if len(allowed) == 0 {
-		knowledgebaseWriteJSON(w, map[string]any{"hits": []brainSearchHitWithSource{}, "skipped_repos": skipped})
+	payload, opErr := searchEffectiveBrainReposForCaller(r.Context(), "http", claims.UserID, workspace, effective, req.Query, req.Repo, req.Limit)
+	if opErr != nil {
+		externalError(w, opErr.status, opErr.code, opErr.msg)
 		return
 	}
-	mgr, err := brainRepoManager()
-	if err != nil {
-		externalError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
-		return
-	}
-	hits, err := mgr.SearchWithTokens(r.Context(), allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, req.Query, req.Limit)
-	if err != nil {
-		externalError(w, http.StatusBadRequest, "SEARCH_FAILED", err.Error())
-		return
-	}
-	knowledgebaseWriteJSON(w, map[string]any{"hits": enrichBrainSearchHits(hits, effective), "skipped_repos": skipped})
+	knowledgebaseWriteJSON(w, payload)
 }
 
 func brainReposConfigKey(workspace string) string {
@@ -1343,16 +1291,7 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 	switch action {
 	case "list":
 		effective := effectiveBrainRepos(r.Context(), person, workspace)
-		_, authSources, localFallback := callerGitHubCandidatesForBrain(r.Context(), person, workspace)
-		items := make([]brainRepoUIItem, 0, len(effective))
-		for _, eff := range effective {
-			st, err := mgr.Status(eff.Repo)
-			if err != nil {
-				continue
-			}
-			_, acc := resolveBrainRepoAuth(r.Context(), person, workspace, eff.Repo)
-			items = append(items, buildBrainRepoUIItem(st, eff, acc))
-		}
+		items, authSources, localFallback := buildBrainRepoUIItemsForCaller(r.Context(), mgr, person, workspace, effective)
 		externalJSON(w, map[string]any{
 			"repos":               items,
 			"can_manage":          crewProjectOwnedByCallerStrict(person, workspace),
@@ -1363,82 +1302,31 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 		})
 
 	case "add":
-		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+		slug, updated, st, synced, opErr := addProjectBrainRepoForCaller(r.Context(), mgr, person, workspace, rawRepo, "external_add_initial_sync_failed")
+		if opErr != nil {
+			externalError(w, opErr.status, strings.ToLower(opErr.code), opErr.msg)
 			return
-		}
-		if !crewProjectOwnedByCallerStrict(person, workspace) {
-			externalError(w, http.StatusForbidden, "forbidden", "Only this project's owner can add Knowledge Base repositories.")
-			return
-		}
-		tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, slug)
-		if !acc.Pull {
-			externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", slug, acc.Reason))
-			return
-		}
-		current := projectBrainRepos(r.Context(), workspace)
-		updated, err := setProjectBrainRepos(r.Context(), person, workspace, append(current, slug))
-		if err != nil {
-			externalError(w, http.StatusForbidden, "forbidden", err.Error())
-			return
-		}
-		st, syncErr := mgr.Sync(r.Context(), slug, tok, true)
-		if syncErr != nil {
-			log.Printf("[BRAIN_REPO] event=external_add_initial_sync_failed repo=%s person=%s reason=%v", slug, person, syncErr)
 		}
 		externalJSON(w, map[string]any{
 			"repo":   slug,
 			"repos":  updated,
 			"status": st,
-			"synced": syncErr == nil,
+			"synced": synced,
 		})
 
 	case "remove":
-		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-			return
-		}
-		if !crewProjectOwnedByCallerStrict(person, workspace) {
-			externalError(w, http.StatusForbidden, "forbidden", "Only this project's owner can remove Knowledge Base repositories.")
-			return
-		}
-		current := projectBrainRepos(r.Context(), workspace)
-		next := make([]string, 0, len(current))
-		for _, item := range current {
-			if !strings.EqualFold(item, slug) {
-				next = append(next, item)
-			}
-		}
-		updated, err := setProjectBrainRepos(r.Context(), person, workspace, next)
-		if err != nil {
-			externalError(w, http.StatusForbidden, "forbidden", err.Error())
+		slug, updated, opErr := removeProjectBrainRepoForCaller(r.Context(), person, workspace, rawRepo)
+		if opErr != nil {
+			externalError(w, opErr.status, strings.ToLower(opErr.code), opErr.msg)
 			return
 		}
 		externalJSON(w, map[string]any{"removed": slug, "repos": updated})
 
 	case "sync":
-		slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
-		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-			return
-		}
 		effective := effectiveBrainRepos(r.Context(), person, workspace)
-		matched, admitted := containsEffectiveBrainRepo(effective, slug)
-		if !admitted {
-			log.Printf("[BRAIN_REPO] event=sync_repo_refused surface=external_tool repo=%s person=%s reason=not_admitted", slug, logUsernameForUserID(person))
-			externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("repository %q is not attached to this project", slug))
-			return
-		}
-		tok, acc := resolveBrainRepoAuth(r.Context(), person, workspace, matched.Repo)
-		if !acc.Pull {
-			externalError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("Your GitHub account cannot access %s (%s).", matched.Repo, acc.Reason))
-			return
-		}
-		st, err := mgr.Sync(r.Context(), matched.Repo, tok, true)
-		if err != nil {
-			externalError(w, http.StatusBadGateway, "sync_failed", err.Error())
+		st, opErr := syncAdmittedBrainRepoForCaller(r.Context(), mgr, "external_tool", person, workspace, effective, rawRepo)
+		if opErr != nil {
+			externalError(w, opErr.status, strings.ToLower(opErr.code), opErr.msg)
 			return
 		}
 		externalJSON(w, map[string]any{"status": st})
@@ -1490,58 +1378,10 @@ func (api *StreamingAPI) externalBrainSearchCall(w http.ResponseWriter, r *http.
 		limit = int(rawLimit)
 	}
 	effective := effectiveBrainRepos(r.Context(), person, workspace)
-	currentRepos := effectiveBrainRepoSlugs(effective)
-	if len(currentRepos) == 0 {
-		externalJSON(w, map[string]any{
-			"hits":    []brainSearchHitWithSource{},
-			"message": "No GitHub Knowledge Base repositories are attached to this project.",
-		})
+	payload, opErr := searchEffectiveBrainReposForCaller(r.Context(), "external_tool", person, workspace, effective, query, externalArg(args, "repo"), limit)
+	if opErr != nil {
+		externalError(w, opErr.status, strings.ToLower(opErr.code), opErr.msg)
 		return
-	}
-	targetRepos := currentRepos
-	if repoFilter := strings.TrimSpace(externalArg(args, "repo")); repoFilter != "" {
-		norm, err := brainrepo.NormalizeRepoSlug(repoFilter)
-		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-			return
-		}
-		found := false
-		for _, item := range currentRepos {
-			if strings.EqualFold(item, norm) {
-				targetRepos = []string{item}
-				found = true
-				break
-			}
-		}
-		if !found {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", fmt.Sprintf("repository %q is not attached to this project", norm))
-			return
-		}
-	}
-	allowed, skipped, tokensByRepo := authorizeBrainReposForCaller(r.Context(), person, workspace, targetRepos)
-	if len(allowed) == 0 {
-		externalJSON(w, map[string]any{
-			"hits":          []brainSearchHitWithSource{},
-			"skipped_repos": skipped,
-			"message":       "Connect GitHub or ensure your GitHub account has read access to the attached Knowledge Base repositories.",
-		})
-		return
-	}
-	mgr, err := brainRepoManager()
-	if err != nil {
-		externalError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	hits, err := mgr.SearchWithTokens(r.Context(), allowed, func(s string) string { return tokensByRepo[strings.ToLower(s)] }, query, limit)
-	if err != nil {
-		externalError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	payload := map[string]any{
-		"hits": enrichBrainSearchHits(hits, effective),
-	}
-	if len(skipped) > 0 {
-		payload["skipped_repos"] = skipped
 	}
 	externalJSON(w, payload)
 }
@@ -1583,22 +1423,62 @@ func authorizedBrainMirrorReadPaths(ctx context.Context, personID, workspace str
 	return paths, len(skippedList)
 }
 
-// triggerBrainMirrorBackgroundSync kicks off a non-blocking background refresh of each
-// caller-authorized Knowledge Base mirror attached to this workspace. Manager.Sync enforces
-// a per-repo 60s cooldown, so steady turns are a fast no-op while native filesystem reads
+var brainBgSyncState struct {
+	mu       sync.Mutex
+	inFlight map[string]bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+func cancelBrainBackgroundSyncs() {
+	brainBgSyncState.mu.Lock()
+	cancel := brainBgSyncState.cancel
+	brainBgSyncState.cancel = nil
+	brainBgSyncState.ctx = nil
+	brainBgSyncState.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// triggerBrainMirrorBackgroundSync kicks off a deduplicated, shutdown-aware non-blocking background
+// refresh of each caller-authorized Knowledge Base mirror attached to this workspace. Manager.Sync
+// enforces a per-repo 60s cooldown, so steady turns are a fast no-op while native filesystem reads
 // (ls/rg/Read) stay fresh even when brain_search is never called.
 func triggerBrainMirrorBackgroundSync(personID, workspace string) {
 	workspace = strings.TrimSpace(workspace)
-	if workspace == "" {
+	if workspace == "" || serverShuttingDown.Load() {
 		return
 	}
 	effective := effectiveBrainRepos(context.Background(), personID, workspace)
 	if len(effective) == 0 {
 		return
 	}
+	dedupKey := strings.TrimSpace(personID) + "|" + canonicalCrewWorkspaceRoot(workspace)
+	brainBgSyncState.mu.Lock()
+	if brainBgSyncState.inFlight == nil {
+		brainBgSyncState.inFlight = make(map[string]bool)
+	}
+	if brainBgSyncState.inFlight[dedupKey] {
+		brainBgSyncState.mu.Unlock()
+		return
+	}
+	brainBgSyncState.inFlight[dedupKey] = true
+	baseCtx := brainBgSyncState.ctx
+	if baseCtx == nil {
+		baseCtx, brainBgSyncState.cancel = context.WithCancel(context.Background())
+		brainBgSyncState.ctx = baseCtx
+	}
+	brainBgSyncState.mu.Unlock()
+
 	slugs := effectiveBrainRepoSlugs(effective)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer func() {
+			brainBgSyncState.mu.Lock()
+			delete(brainBgSyncState.inFlight, dedupKey)
+			brainBgSyncState.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(baseCtx, 45*time.Second)
 		defer cancel()
 		allowed, _, tokensByRepo := authorizeBrainReposForCaller(ctx, personID, workspace, slugs)
 		if len(allowed) == 0 {
@@ -1609,8 +1489,11 @@ func triggerBrainMirrorBackgroundSync(personID, workspace string) {
 			return
 		}
 		for _, slug := range allowed {
+			if ctx.Err() != nil {
+				return
+			}
 			if _, err := mgr.Sync(ctx, slug, tokensByRepo[strings.ToLower(slug)], false); err != nil {
-				log.Printf("[BRAIN_REPO] event=bg_sync_failed repo=%s person=%s reason=%v", slug, personID, err)
+				log.Printf("[BRAIN_REPO] event=bg_sync_failed repo=%s person=%s reason=%s", slug, logUsernameForUserID(personID), brainSyncFailureReason(err))
 			}
 		}
 	}()

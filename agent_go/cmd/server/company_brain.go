@@ -349,7 +349,7 @@ func companyBrainTeamNameMap() (map[string]string, []apicontract.CompanyKeyTarge
 	return nameByID, teams
 }
 
-func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *brainrepo.Manager, person string, teamNames map[string]string) companyBrainRepoUIItem {
+func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *brainrepo.Manager, person string, teamNames map[string]string, cands []brainAuthCandidate, localFallback bool) companyBrainRepoUIItem {
 	ui := companyBrainRepoUIItem{
 		Repo:        item.Repo,
 		Description: item.Description,
@@ -373,7 +373,8 @@ func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *br
 		}
 		ui.AllowedTeamNames = names
 	}
-	if mgr != nil {
+	_, ui.Access = resolveBrainRepoAuthWithCandidates(ctx, person, item.Repo, cands, localFallback)
+	if ui.Access.Pull && mgr != nil {
 		if st, err := mgr.Status(item.Repo); err == nil {
 			ui.LocalPath = st.LocalPath
 			ui.ReadmeSummary = st.ReadmeSummary
@@ -383,7 +384,6 @@ func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *br
 			ui.FTSDocCount = st.FTSDocCount
 		}
 	}
-	_, ui.Access = resolveBrainRepoAuth(ctx, person, "", item.Repo)
 	return ui
 }
 
@@ -399,11 +399,11 @@ func companyBrainViewForClaims(ctx context.Context, claims *UserClaims) (company
 	teamNames, availableTeams := companyBrainTeamNameMap()
 	personTeams := personCompanyTeamIDs(person)
 	mgr, _ := brainRepoManager()
-	_, authSources, localFallback := callerGitHubCandidatesForBrain(ctx, person, "")
+	cands, authSources, localFallback := callerGitHubCandidatesForBrain(ctx, person, "")
 
 	items := make([]companyBrainRepoUIItem, 0, len(repos))
 	for _, r := range repos {
-		ui := buildCompanyBrainRepoUIItem(ctx, r, mgr, person, teamNames)
+		ui := buildCompanyBrainRepoUIItem(ctx, r, mgr, person, teamNames, cands, localFallback)
 		if r.Access != orgBrainAccessTeams {
 			ui.ForMe = true
 		} else {
@@ -437,8 +437,8 @@ func upsertCompanyBrainRepoState(ctx context.Context, actor string, req companyB
 		return companyBrainRepoUIItem{}, err
 	}
 	desc := strings.TrimSpace(req.Description)
-	if len(desc) > 240 {
-		desc = desc[:240]
+	if runes := []rune(desc); len(runes) > 240 {
+		desc = string(runes[:240])
 	}
 	access, allowedTeams, err := normalizeOrgBrainAccess(req.Access, req.AllowedTeams)
 	if err != nil {
@@ -495,15 +495,16 @@ func upsertCompanyBrainRepoState(ctx context.Context, actor string, req companyB
 
 	teamNames, _ := companyBrainTeamNameMap()
 	mgr, _ := brainRepoManager()
+	cands, _, localFallback := callerGitHubCandidatesForBrain(ctx, actor, "")
 	if actionName == "add" && mgr != nil {
-		if tok, acc := resolveBrainRepoAuth(ctx, actor, "", saved.Repo); acc.Pull {
+		if tok, acc := resolveBrainRepoAuthWithCandidates(ctx, actor, saved.Repo, cands, localFallback); acc.Pull {
 			if _, syncErr := mgr.Sync(ctx, saved.Repo, tok, true); syncErr != nil {
-				log.Printf("[COMPANY_BRAIN] event=initial_sync_failed repo=%s actor=%s reason=%v", saved.Repo, logUsernameForUserID(actor), syncErr)
+				log.Printf("[COMPANY_BRAIN] event=initial_sync_failed repo=%s actor=%s reason=%s", saved.Repo, logUsernameForUserID(actor), brainSyncFailureReason(syncErr))
 			}
 		}
 	}
 	publishCrewPanelForPerson(actor)
-	return buildCompanyBrainRepoUIItem(ctx, saved, mgr, actor, teamNames), nil
+	return buildCompanyBrainRepoUIItem(ctx, saved, mgr, actor, teamNames, cands, localFallback), nil
 }
 
 func (api *StreamingAPI) upsertCompanyBrainRepo(ctx context.Context, actor string, req companyBrainRepoUpsertRequest, requireExisting bool) (companyBrainRepoUIItem, error) {

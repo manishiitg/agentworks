@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -13,7 +14,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/sqlitefile"
 	_ "modernc.org/sqlite"
 )
 
@@ -82,6 +85,19 @@ func openIndexDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// openIndexDBReadOnly opens an existing index.sqlite read-only with zero DDL/write statements.
+func openIndexDBReadOnly(path string) (*sql.DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", sqlitefile.URI(path)+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
 func getMeta(db *sql.DB, key string) string {
 	var val string
 	_ = db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&val)
@@ -116,16 +132,23 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string) (Inde
 
 	// Load existing doc hashes for incremental diff.
 	existing := make(map[string]string)
-	rows, err := db.Query(`SELECT path, sha256 FROM docs`)
-	if err == nil {
-		for rows.Next() {
-			var p, h string
-			if rows.Scan(&p, &h) == nil {
-				existing[p] = h
-			}
-		}
-		_ = rows.Close()
+	rows, err := db.QueryContext(ctx, `SELECT path, sha256 FROM docs`)
+	if err != nil {
+		return IndexStats{}, fmt.Errorf("index load existing docs: %w", err)
 	}
+	for rows.Next() {
+		var p, h string
+		if err := rows.Scan(&p, &h); err != nil {
+			_ = rows.Close()
+			return IndexStats{}, fmt.Errorf("index scan existing doc: %w", err)
+		}
+		existing[p] = h
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return IndexStats{}, fmt.Errorf("index iterate existing docs: %w", err)
+	}
+	_ = rows.Close()
 
 	type docEntry struct {
 		relPath string
@@ -199,25 +222,39 @@ func indexRepo(ctx context.Context, slug, repoDir, dbPath, headSHA string) (Inde
 	defer func() { _ = tx.Rollback() }()
 
 	for _, p := range toDelete {
-		_, _ = tx.Exec(`DELETE FROM docs WHERE path = ?`, p)
-		_, _ = tx.Exec(`DELETE FROM docs_fts WHERE path = ?`, p)
+		if _, err := tx.Exec(`DELETE FROM docs WHERE path = ?`, p); err != nil {
+			return IndexStats{}, fmt.Errorf("index delete doc: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM docs_fts WHERE path = ?`, p); err != nil {
+			return IndexStats{}, fmt.Errorf("index delete fts doc: %w", err)
+		}
 	}
 
 	for _, doc := range toUpsert {
 		if _, err := tx.Exec(`INSERT INTO docs(path, title, sha256, body) VALUES(?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET title=excluded.title, sha256=excluded.sha256, body=excluded.body`,
 			doc.relPath, doc.title, doc.hash, doc.body); err != nil {
-			return IndexStats{}, err
+			return IndexStats{}, fmt.Errorf("index upsert doc: %w", err)
 		}
-		_, _ = tx.Exec(`DELETE FROM docs_fts WHERE path = ?`, doc.relPath)
+		if _, err := tx.Exec(`DELETE FROM docs_fts WHERE path = ?`, doc.relPath); err != nil {
+			return IndexStats{}, fmt.Errorf("index clear fts doc: %w", err)
+		}
 		if _, err := tx.Exec(`INSERT INTO docs_fts(path, title, body) VALUES(?, ?, ?)`, doc.relPath, doc.title, doc.body); err != nil {
-			return IndexStats{}, err
+			return IndexStats{}, fmt.Errorf("index insert fts doc: %w", err)
 		}
 	}
 
-	_ = setMeta(tx, "schema_version", schemaVersion)
-	_ = setMeta(tx, "last_indexed_sha", headSHA)
-	_ = setMeta(tx, "last_synced_at", time.Now().UTC().Format(time.RFC3339))
-	_ = setMeta(tx, "readme_summary", readmeSummary)
+	if err := setMeta(tx, "schema_version", schemaVersion); err != nil {
+		return IndexStats{}, fmt.Errorf("index set schema_version: %w", err)
+	}
+	if err := setMeta(tx, "last_indexed_sha", headSHA); err != nil {
+		return IndexStats{}, fmt.Errorf("index set last_indexed_sha: %w", err)
+	}
+	if err := setMeta(tx, "last_synced_at", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return IndexStats{}, fmt.Errorf("index set last_synced_at: %w", err)
+	}
+	if err := setMeta(tx, "readme_summary", readmeSummary); err != nil {
+		return IndexStats{}, fmt.Errorf("index set readme_summary: %w", err)
+	}
 
 	if err := tx.Commit(); err != nil {
 		return IndexStats{}, err
@@ -243,9 +280,12 @@ func searchRepoDB(ctx context.Context, slug, repoDir, dbPath, query string, limi
 	if limit > 30 {
 		limit = 30
 	}
-	db, err := openIndexDB(dbPath)
+	db, err := openIndexDBReadOnly(dbPath)
 	if err != nil {
-		return nil, err
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("open index db: %w", err)
 	}
 	defer db.Close()
 
@@ -261,7 +301,7 @@ func searchRepoDB(ctx context.Context, slug, repoDir, dbPath, query string, limi
 		ORDER BY bm25(docs_fts, 2.0, 4.0, 1.0)
 		LIMIT ?`, ftsQuery, limit)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("fts search query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -270,22 +310,26 @@ func searchRepoDB(ctx context.Context, slug, repoDir, dbPath, query string, limi
 	for rows.Next() {
 		var p, title, snip string
 		var bm25Val float64
-		if rows.Scan(&p, &title, &snip, &bm25Val) == nil {
-			rank++
-			score := -bm25Val
-			if score <= 0 {
-				score = 1.0 / (60.0 + float64(rank))
-			}
-			hits = append(hits, SearchHit{
-				Repo:      slug,
-				Path:      p,
-				LocalPath: filepath.Join(repoDir, filepath.FromSlash(p)),
-				Title:     title,
-				Snippet:   strings.TrimSpace(snip),
-				Score:     score,
-				Mode:      "fts",
-			})
+		if err := rows.Scan(&p, &title, &snip, &bm25Val); err != nil {
+			return nil, fmt.Errorf("fts scan hit: %w", err)
 		}
+		rank++
+		score := -bm25Val
+		if score <= 0 {
+			score = 1.0 / (60.0 + float64(rank))
+		}
+		hits = append(hits, SearchHit{
+			Repo:      slug,
+			Path:      p,
+			LocalPath: filepath.Join(repoDir, filepath.FromSlash(p)),
+			Title:     title,
+			Snippet:   strings.TrimSpace(snip),
+			Score:     score,
+			Mode:      "fts",
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("fts iterate hits: %w", err)
 	}
 	return hits, nil
 }
@@ -370,13 +414,13 @@ func extractReadmeSummary(repoDir string) string {
 			continue
 		}
 		para = append(para, cleaned)
-		if len(strings.Join(para, " ")) >= readmeSummaryLimit {
+		if utf8.RuneCountInString(strings.Join(para, " ")) >= readmeSummaryLimit {
 			break
 		}
 	}
 	summary := strings.TrimSpace(whitespaceSpaces.ReplaceAllString(strings.Join(para, " "), " "))
-	if len(summary) > readmeSummaryLimit {
-		summary = strings.TrimSpace(summary[:readmeSummaryLimit-1]) + "…"
+	if runes := []rune(summary); len(runes) > readmeSummaryLimit {
+		summary = strings.TrimSpace(string(runes[:readmeSummaryLimit-1])) + "…"
 	}
 	return summary
 }

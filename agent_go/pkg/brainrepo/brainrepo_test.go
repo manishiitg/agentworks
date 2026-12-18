@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestNormalizeRepoSlug(t *testing.T) {
@@ -225,5 +227,64 @@ func TestPartialCloneRecoveryAndLargeDocIndexing(t *testing.T) {
 	hits, err := mgr.Search(ctx, []string{"example-org/large-docs"}, "", "UNIQUE_LARGE_DOC_TOKEN_9034", 5)
 	if err != nil || len(hits) == 0 || hits[0].Path != "DECISIONS.md" {
 		t.Fatalf("expected DECISIONS.md hit for large doc, got (%+v, %v)", hits, err)
+	}
+}
+
+func TestAccessCheckerMultiTokenCacheAndInvalidate(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		if r.URL.Path == "/repos/example-org/private-docs" && r.Header.Get("Authorization") == "Bearer tok-org" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"private":true,"permissions":{"pull":true,"push":false}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	checker := NewAccessChecker(srv.URL, 5*time.Minute)
+	ctx := context.Background()
+
+	// Candidate #1 gets 404 and is cached for (alice, repo, tok-personal).
+	res1 := checker.Check(ctx, "alice", "tok-personal", "example-org/private-docs")
+	if res1.Pull || res1.Reason != "github_404" {
+		t.Fatalf("candidate 1 = %+v, want github_404", res1)
+	}
+	// Candidate #2 for the same user + repo must NOT hit candidate #1's negative cache.
+	res2 := checker.Check(ctx, "alice", "tok-org", "example-org/private-docs")
+	if !res2.Pull {
+		t.Fatalf("candidate 2 = %+v, want pull=true", res2)
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("expected 2 remote checks (one per token), got %d", got)
+	}
+	// Repeat calls hit each token's cache entry.
+	_ = checker.Check(ctx, "alice", "tok-personal", "example-org/private-docs")
+	_ = checker.Check(ctx, "alice", "tok-org", "example-org/private-docs")
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("expected cached repeats with 2 total calls, got %d", got)
+	}
+	// InvalidateUser clears all token entries for alice.
+	checker.InvalidateUser("alice")
+	_ = checker.Check(ctx, "alice", "tok-org", "example-org/private-docs")
+	if got := atomic.LoadInt32(&calls); got != 3 {
+		t.Fatalf("expected 3rd call after InvalidateUser, got %d", got)
+	}
+}
+
+func TestExtractReadmeSummaryUTF8RuneTruncation(t *testing.T) {
+	dir := t.TempDir()
+	// Multi-byte UTF-8 characters crossing the 180-byte boundary must stay valid UTF-8.
+	longText := strings.Repeat("日本語テスト・", 40)
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Guide\n\n"+longText+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	summary := extractReadmeSummary(dir)
+	if !utf8.ValidString(summary) {
+		t.Fatalf("summary is not valid UTF-8: %q", summary)
+	}
+	if got := utf8.RuneCountInString(summary); got > readmeSummaryLimit {
+		t.Fatalf("summary rune count = %d, want <= %d", got, readmeSummaryLimit)
 	}
 }

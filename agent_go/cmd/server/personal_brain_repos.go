@@ -261,57 +261,14 @@ func effectiveBrainReposWithPersonal(ctx context.Context, person, workspace stri
 	if len(personal) == 0 {
 		return base
 	}
-
-	byKey := make(map[string]*effectiveBrainRepo, len(base)+len(personal))
-	order := make([]string, 0, len(base)+len(personal))
-	for i := range base {
-		entry := base[i]
-		entry.Sources = append([]string(nil), entry.Sources...)
-		entry.AllowedTeams = append([]string(nil), entry.AllowedTeams...)
-		entry.AllowedTeamNames = append([]string(nil), entry.AllowedTeamNames...)
-		key := strings.ToLower(entry.Repo)
-		byKey[key] = &entry
-		order = append(order, key)
+	acc := newBrainRepoAccumulator(len(base) + len(personal))
+	for _, entry := range base {
+		acc.addEffective(entry)
 	}
 	for _, p := range personal {
-		slug, err := brainrepo.NormalizeRepoSlug(p.Repo)
-		if err != nil {
-			continue
-		}
-		key := strings.ToLower(slug)
-		if existing, ok := byKey[key]; ok {
-			hasPersonal := false
-			for _, s := range existing.Sources {
-				if s == brainSourcePersonal {
-					hasPersonal = true
-					break
-				}
-			}
-			if !hasPersonal {
-				existing.Sources = append(existing.Sources, brainSourcePersonal)
-			}
-			if existing.Description == "" && p.Description != "" {
-				existing.Description = p.Description
-			}
-			continue
-		}
-		byKey[key] = &effectiveBrainRepo{
-			Repo:        slug,
-			Description: strings.TrimSpace(p.Description),
-			Source:      brainSourcePersonal,
-			Sources:     []string{brainSourcePersonal},
-		}
-		order = append(order, key)
+		acc.add(p.Repo, brainSourcePersonal, p.Description, "", nil, nil)
 	}
-
-	out := make([]effectiveBrainRepo, 0, len(order))
-	for _, key := range order {
-		out = append(out, *byKey[key])
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].Repo) < strings.ToLower(out[j].Repo)
-	})
-	return out
+	return acc.sorted()
 }
 
 // buildBrainRepoUIItem constructs a BrainRepoItem while scrubbing cached on-disk mirror
@@ -488,6 +445,12 @@ func markPrivateBrainTurn(sessionID, userID, workspace, conversationKey string, 
 		return
 	}
 	privateBrainTurns.Delete(sessionID)
+}
+
+func clearPrivateBrainTurn(sessionID string) {
+	if id := strings.TrimSpace(sessionID); id != "" {
+		privateBrainTurns.Delete(id)
+	}
 }
 
 func resolveToolSessionID(ctx context.Context, boundSessionID string) (string, bool) {

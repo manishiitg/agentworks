@@ -1638,6 +1638,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	serverShuttingDown.Store(true)
 	cancelStart := time.Now()
 	api.cancelActiveWorkForShutdown()
+	cancelBrainBackgroundSyncs()
 	directRemote.Shutdown()
 	stopGmailInbound()
 	fmt.Printf("✅ Active agent work canceled (%s)\n", time.Since(cancelStart).Round(time.Millisecond))
@@ -2383,9 +2384,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// Whether this turn belongs to the person (typed, own schedule, own Watcher, or owner-originated own-agent message)
 	// decides if it gets their own personal Vault apps (#4165, #4966).
 	markOwnChatTurn(sessionID, currentUserID, req.SelectedFolder, personOwnVaultTurn(r.Context(), req, sessionID, crewAskOnly))
-	if !otherRoleTurn {
-		markPrivateBrainTurn(sessionID, currentUserID, req.SelectedFolder, req.AgentProfileConversationKey, isDirectPrivateBrainTurn(r.Context(), req, sessionID, currentUserID, currentUserIsReadOnly, crewAskOnly))
-	}
+	markPrivateBrainTurn(sessionID, currentUserID, req.SelectedFolder, req.AgentProfileConversationKey, !otherRoleTurn && isDirectPrivateBrainTurn(r.Context(), req, sessionID, currentUserID, currentUserIsReadOnly, crewAskOnly))
 	// Vault apps changed since the chat started and it is time to pick them up (#3528): rebuild like a runtime change.
 	vaultReload := !req.IsAutoNotification && retainedProfileCompatible && api.vaultAppsReloadDue(r.Context(), sessionID, req)
 	if vaultReload {
