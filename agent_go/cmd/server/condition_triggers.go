@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	internalevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
@@ -24,12 +23,12 @@ import (
 
 type conditionJobContext struct{}
 type conditionService struct {
-	wakeLocks   sync.Map
-	wakeWorkers sync.Map
-	s           *ProjectActionDispatcher
-	engine      *conditiontrigger.Engine
-	capacity    chan struct{}
-	notifyPause func(context.Context, productScheduleJob, string)
+	wakeLocks     sync.Map
+	wakeWorkers   sync.Map
+	s             *ProjectActionDispatcher
+	engine        *conditiontrigger.Engine
+	capacity      chan struct{}
+	notifyFailing func(context.Context, productScheduleJob, string)
 }
 
 func (s *ProjectActionDispatcher) conditionService() *conditionService {
@@ -38,7 +37,7 @@ func (s *ProjectActionDispatcher) conditionService() *conditionService {
 	if s.conditions == nil {
 		c := &conditionService{s: s, capacity: make(chan struct{}, conditionCheckCapacity)}
 		c.engine = &conditiontrigger.Engine{Store: c, Run: c.runScript, Dispatch: c.dispatch}
-		c.notifyPause = c.pauseNotification
+		c.notifyFailing = c.failingNotice
 		s.conditions = c
 	}
 	return s.conditions
@@ -187,6 +186,10 @@ func (c *conditionService) poll(ctx context.Context, job productScheduleJob, sou
 	if replyWaitShouldStepDownSkip(job, source, time.Now()) {
 		return "", productschedule.ErrSkip
 	}
+	if wait, skip := watcherFailureBackoff(job, source, time.Now()); skip {
+		logOnChange("condition_backoff|"+job.ID(), "[CONDITION] event=check_backoff watcher=%s source=%s failures=%d wait=%s reason=failing", job.ID(), source, job.State.ConsecutiveFailures, wait)
+		return "", productschedule.ErrSkip
+	}
 	if source == "cron" {
 		select {
 		case <-time.After(time.Duration(rand.Int63n(int64(conditionStartJitter)))):
@@ -273,18 +276,15 @@ func (c *conditionService) poll(ctx context.Context, job productScheduleJob, sou
 		err = nil
 	}
 	if stateErr == nil && !backpressure && err != nil {
-		// Five failures in a row pause it through SetEnabled: a Crew watcher's
-		// on/off lives in the project manifest or caller definition, and the
-		// per-person override is ignored for those.
-		pauseCtx := conditionContext(context.Background(), job)
-		if fresh, readErr := c.s.Job(pauseCtx, job.UserID, job.ID()); readErr == nil && fresh.State.ConsecutiveFailures >= 5 {
-			if fresh.Effective().Enabled {
-				if _, offErr := c.s.SetEnabled(pauseCtx, job.UserID, job.ID(), false); offErr != nil {
-					scheduleLogf("[CONDITION] %s pause after failures failed: %v", job.ID(), offErr)
-				}
-			}
-			if fresh.State.ConsecutiveFailures == 5 && c.notifyPause != nil {
-				c.notifyPause(context.Background(), job, errText)
+		// A failing watcher is never switched off on its own (owner, 18 Dec, #8897): a short network or DNS drop paused
+		// ongoing watchers for good. It keeps trying with growing gaps (watcherFailureBackoff) and, once, tells its
+		// chat so the agent can decide what to do (ask the person, fix the setup, or pause it).
+		if fresh, readErr := c.s.Job(conditionContext(context.Background(), job), job.UserID, job.ID()); readErr == nil {
+			n := fresh.State.ConsecutiveFailures
+			wait, _ := watcherFailureBackoff(fresh, "cron", time.Now())
+			scheduleLogf("[CONDITION] event=check_retry watcher=%s failures=%d next_wait=%s reconnect=%t", job.ID(), n, wait, reconnect)
+			if n == watcherFailureNoticeAt && c.notifyFailing != nil {
+				c.notifyFailing(context.Background(), fresh, errText)
 			}
 		}
 	}
@@ -315,47 +315,87 @@ func (c *conditionService) recordBusySkip(ctx context.Context, job productSchedu
 	})
 }
 
-func (c *conditionService) pauseNotification(ctx context.Context, job productScheduleJob, detail string) {
-	// Persist the product chat's notification event without waking a model or
-	// forwarding private Code details to the company notification feed.
-	if c.s.api.eventStore == nil {
-		scheduleLogf("[CONDITION] pause notice event store unavailable")
+// Watcher failure backoff (owner, 18 Dec): after a failed check the next timed check waits 2, 4, 8, 16 then 30
+// minutes, so a watcher that cannot reach its app stays on without hammering it; one good check resets it.
+const (
+	watcherFailureNoticeAt = 5
+	watcherBackoffMax      = 30 * time.Minute
+)
+
+// watcherFailureBackoff is the wait after the last failed check and whether this check should be skipped. A check
+// someone asked for (Run now) always runs.
+func watcherFailureBackoff(job productScheduleJob, source string, now time.Time) (time.Duration, bool) {
+	n := job.State.ConsecutiveFailures
+	if n < 2 {
+		return 0, false
+	}
+	wait := watcherBackoffMax
+	if n <= 5 {
+		wait = time.Minute << (n - 1)
+	}
+	if source == "manual" {
+		return wait, false
+	}
+	last, err := time.Parse(time.RFC3339, strings.TrimSpace(job.State.LastAttemptAt))
+	if err != nil {
+		return wait, false
+	}
+	// Timed checks start a few seconds late (jitter); a small margin keeps a due check from slipping a whole tick.
+	return wait, now.Sub(last) < wait-15*time.Second
+}
+
+// failingNotice tells the watcher's chat, once per failing streak, that its checks keep failing, so the agent there
+// can decide what to do. It is an ordinary Watcher message that starts a turn; the watcher stays on.
+func (c *conditionService) failingNotice(ctx context.Context, job productScheduleJob, detail string) {
+	cfg := job.Schedule.Condition
+	if cfg == nil || c.s.api == nil {
 		return
 	}
-	if job.Schedule.Condition != nil && job.Schedule.Condition.PersonalGmail() {
-		detail = "Open your private Watcher history to inspect the check."
+	if cfg.PersonalGmail() {
+		detail = "Open your private Watcher history to inspect the check"
 	}
 	ctx = conditionContext(ctx, job)
-	key := job.ProjectID
-	if job.Schedule.Condition != nil && job.Schedule.Condition.Native() {
-		chatKey, session, _ := job.Schedule.Condition.BoundChat()
-		if err := nativeWatchChatCurrent(ctx, job, chatKey, session); err != nil {
-			return
-		}
+	caller := c.caller(job)
+	if job.WatcherSource != nil {
 		profile, err := c.s.registry.Resolve(crewProfileID, 0, job.UserID)
 		if err != nil {
+			scheduleLogf("[CONDITION] event=failing_notice watcher=%s sent=false reason=profile_unavailable", job.ID())
 			return
 		}
 		job.Profile = profile
-		key = chatKey
+		job.WorkspacePath = job.WatcherSource.Path
 	}
-	binding, err := resolveProductConversationBinding(ctx, job.UserID, job.Profile, key)
+	chatKey := job.ProjectID
+	if boundKey, boundSession, native := cfg.BoundChat(); native {
+		if err := nativeWatchChatCurrent(ctx, job, boundKey, boundSession); err != nil {
+			scheduleLogf("[CONDITION] event=failing_notice watcher=%s sent=false reason=watch_chat_gone", job.ID())
+			return
+		}
+		chatKey = boundKey
+	} else if id := strings.TrimSpace(cfg.Target.ChatID); cfg.Target.Kind == "agent" && id != "" && id != codeChatMainName && !strings.EqualFold(id, conditionNewChatTab) &&
+		projectChatExists(ctx, job.UserID, job.Profile.ID, job.ProjectID, job.ProjectID+codeChatSideMarker+id) {
+		chatKey = job.ProjectID + codeChatSideMarker + id
+	}
+	binding, err := resolveProductConversationBinding(ctx, job.UserID, job.Profile, chatKey)
 	if err != nil {
-		scheduleLogf("[CONDITION] pause chat unavailable")
+		scheduleLogf("[CONDITION] event=failing_notice watcher=%s sent=false reason=chat_unavailable", job.ID())
 		return
 	}
-	chat, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, job.UserID, job.Profile, binding, "")
+	conversation, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, job.UserID, job.Profile, binding, "")
 	if err != nil {
-		scheduleLogf("[CONDITION] pause chat unavailable")
+		scheduleLogf("[CONDITION] event=failing_notice watcher=%s sent=false reason=chat_unavailable", job.ID())
 		return
 	}
-	c.s.api.eventStore.SetSessionOwner(chat.SessionID, job.UserID)
-	if err := c.s.api.eventStore.SetSessionPersistenceClass(chat.SessionID, internalevents.SessionPersistenceInteractiveChat); err != nil {
-		scheduleLogf("[CONDITION] pause notice persistence unavailable")
+	chat := codeChat{Key: chatKey, ID: chatKey, Name: "Project agent", SessionID: conversation.SessionID}
+	target := codeChatTarget(codeChatProject{OwnerID: job.UserID, ProfileID: workproduct.ProfileID, ProjectID: job.ProjectID}, chat, job.WorkspacePath)
+	text := fmt.Sprintf("Watcher %q has failed its last %d checks. Last error: %s.\n\nIt stays on and keeps trying, waiting longer between checks (up to every %d minutes); one good check puts it back to normal. "+
+		"Decide what to do: if this looks like a short network drop, leave it; if the connection or setup is broken, fix it or tell the person what to reconnect; pause the watcher only if the person wants that.",
+		job.Schedule.Name, watcherFailureNoticeAt, strings.TrimSuffix(strings.TrimSpace(detail), "."), int(watcherBackoffMax/time.Minute))
+	if _, err := c.s.api.sendAgentMessage(withOwnerWatcherDispatch(ctx), job.UserID, caller, target, text, "", "watcher-failing|"+job.ID()+"|"+job.State.LastAttemptAt); err != nil {
+		scheduleLogf("[CONDITION] event=failing_notice watcher=%s sent=false reason=send_failed", job.ID())
 		return
 	}
-	emitter := &sessionEventEmitter{eventStore: c.s.api.eventStore, sessionID: chat.SessionID}
-	emitter.EmitProductInteraction("notify", map[string]interface{}{"title": "Watcher paused", "message": fmt.Sprintf("Watcher %q paused after five failed checks. %s. Open Watchers to inspect and enable it after fixing the script or connection.", job.Schedule.Name, detail)})
+	scheduleLogf("[CONDITION] event=failing_notice watcher=%s sent=true failures=%d", job.ID(), watcherFailureNoticeAt)
 }
 
 // Cursor is stdin. The pinned script gets selected credentials only, no MCP
