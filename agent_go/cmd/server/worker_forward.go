@@ -254,7 +254,7 @@ func (api *StreamingAPI) forwardQuestionToParent(p *pendingCodingAgentClarificat
 	}
 	owner := api.eventStore.GetSessionOwner(p.sessionID)
 	log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d ms=%d", p.sessionID, p.promptID, p.forwardParentKey, via, minutes, time.Since(p.askedAt).Milliseconds())
-	workerForwardsOut.Store(p.sessionID, workerForwardOut{PromptID: p.promptID, Provider: p.provider, Parent: p.forwardParent, ParentKey: p.forwardParentKey, Owner: owner, Questions: p.questions})
+	storeWorkerForward(p.sessionID, workerForwardOut{PromptID: p.promptID, Provider: p.provider, Parent: p.forwardParent, ParentKey: p.forwardParentKey, Owner: owner, Questions: p.questions})
 	go api.tellParentForwardedQuestion(context.Background(), owner, p, via)
 	return true
 }
@@ -272,6 +272,16 @@ type workerForwardOut struct {
 
 // workerForwardsOut holds each worker session's forwarded question until its parent answers or the person does.
 var workerForwardsOut sync.Map
+
+// Serialize replacements with plan-specific removal. The forwarded payload
+// contains a slice so sync.Map.CompareAndDelete cannot compare it directly.
+var workerForwardWrite sync.Mutex
+
+func storeWorkerForward(session string, out workerForwardOut) {
+	workerForwardWrite.Lock()
+	defer workerForwardWrite.Unlock()
+	workerForwardsOut.Store(session, out)
+}
 
 // workerForwardRules: what the parent may decide, and what stays the person's.
 const workerForwardRules = "Answer it yourself only when the decision is yours to make: from your brief, your chat, the repo and the decisions log. " +

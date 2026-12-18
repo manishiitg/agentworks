@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -97,7 +98,21 @@ func TestAppMoveDestinationRows(t *testing.T) {
 		}
 		return reply
 	}
+	r := adminRequest(http.MethodPost, "/api/dashboards", "", c, nil)
+	target := dashboardTarget{Kind: "crew", ID: "team", Root: externalCommandCrewRoot}
+	create := func(agents []appChoice) string {
+		t.Helper()
+		tab, err := f.api.appAgent(r, c, target, id, "local", "Items", "Check items", agents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tab
+	}
+	tab := create(nil)
 	review := send(200)
+	if tab == "" || create(review.Agents) != tab || !appSelected(appChoiceIDs(review.Agents), tab) {
+		t.Fatal("destination agent not reused")
+	}
 	args["review_key"] = review.ReviewKey
 	rel := &appRelease{Page: dashboards.Snapshot{Title: "Items", Files: map[string]string{"index.html": "<!doctype html><html><head><title>Items</title></head><body><main>Items</main></body></html>"}}, Tables: []appSeed{{Name: "items", Schema: "CREATE TABLE items (n INTEGER)", Columns: []string{"n"}, Rows: "[[1],[2],[3]]"}}, AgentRoutes: map[string]string{"local": "unrelated"}}
 	args["release"] = rel
@@ -113,7 +128,34 @@ func TestAppMoveDestinationRows(t *testing.T) {
 	ctx := context.WithValue(context.Background(), UserContextKey, c)
 	client := f.api.reportPreviewWorkspaceClient(ctx, c, externalCommandCrewRoot)
 	data, err := client.QueryAuthorizedWorkflowDB(ctx, workspace.QueryWorkflowDBParams{DBPath: externalCommandCrewRoot + "/db/db.sqlite", SQL: "SELECT n FROM items ORDER BY n"})
-	if err != nil || len(data.Rows) != 3 {
+	if err != nil || len(data.Rows) != 3 || fmt.Sprint(data.Rows[0]["n"], data.Rows[1]["n"], data.Rows[2]["n"]) != "1 2 3" {
 		t.Fatalf("expected three rows, got %d err=%v", len(data.Rows), err)
+	}
+}
+
+func TestAppMoveForward(t *testing.T) {
+	const session = "app-choice"
+	key := continueOnlineCardKey("owner", session)
+	plan := &continueOnlinePlan{App: "items", ID: "proposal", Status: "proposed"}
+	continueOnlineCards.Lock()
+	continueOnlineCards.plans[key] = plan
+	continueOnlineCards.Unlock()
+	defer func() {
+		workerForwardsOut.Delete(session)
+		continueOnlineCards.Lock()
+		delete(continueOnlineCards.plans, key)
+		continueOnlineCards.Unlock()
+	}()
+	card := &workerNextCard{Owner: "owner", Question: "Click Move online on the plan card?"}
+	if !rememberForwardedCard(session, card) || clearAppForward(session, "other") || !clearAppForward(session, "proposal") || clearAppForward(session, "proposal") {
+		t.Fatal("wrong forwarded choice")
+	}
+	plan.Status = "moved"
+	if rememberForwardedCard(session, card) {
+		t.Fatal("stale forward")
+	}
+	card.Question = "Which connection?"
+	if !rememberForwardedCard(session, card) || clearAppForward(session, "proposal") {
+		t.Fatal("unrelated choice lost")
 	}
 }
