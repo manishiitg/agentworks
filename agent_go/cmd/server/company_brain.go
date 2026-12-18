@@ -20,6 +20,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/brainrepo"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Organization › Brain (GitHub-backed Knowledge Base repositories, #8870, part of #8859):
@@ -351,7 +352,7 @@ func companyBrainTeamNameMap() (map[string]string, []apicontract.CompanyKeyTarge
 	return nameByID, teams
 }
 
-func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *brainrepo.Manager, checker *brainrepo.AccessChecker, person, tok string, localBypass bool, teamNames map[string]string) companyBrainRepoUIItem {
+func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *brainrepo.Manager, person string, teamNames map[string]string) companyBrainRepoUIItem {
 	ui := companyBrainRepoUIItem{
 		Repo:        item.Repo,
 		Description: item.Description,
@@ -388,15 +389,11 @@ func buildCompanyBrainRepoUIItem(ctx context.Context, item orgBrainRepo, mgr *br
 			ui.EmbeddingConfigured = st.EmbeddingConfigured
 		}
 	}
-	if localBypass {
-		ui.Access = brainrepo.AccessResult{Repo: item.Repo, Pull: true, Push: true}
-	} else if checker != nil {
-		ui.Access = checker.Check(ctx, person, tok, item.Repo)
-	}
+	_, ui.Access = resolveBrainRepoAuth(ctx, person, "", item.Repo)
 	return ui
 }
 
-func (api *StreamingAPI) companyBrainViewFor(ctx context.Context, claims *UserClaims) (companyBrainReposResponse, error) {
+func companyBrainViewForClaims(ctx context.Context, claims *UserClaims) (companyBrainReposResponse, error) {
 	person := claims.UserID
 	isAdmin := claimsIsAdmin(claims)
 	var repos []orgBrainRepo
@@ -408,12 +405,11 @@ func (api *StreamingAPI) companyBrainViewFor(ctx context.Context, claims *UserCl
 	teamNames, availableTeams := companyBrainTeamNameMap()
 	personTeams := personCompanyTeamIDs(person)
 	mgr, _ := brainRepoManager()
-	tok, localBypass := callerGitHubTokenForBrain(ctx, person, "")
-	checker := brainRepoAccessChecker()
+	_, authSources, localFallback := callerGitHubCandidatesForBrain(ctx, person, "")
 
 	items := make([]companyBrainRepoUIItem, 0, len(repos))
 	for _, r := range repos {
-		ui := buildCompanyBrainRepoUIItem(ctx, r, mgr, checker, person, tok, localBypass, teamNames)
+		ui := buildCompanyBrainRepoUIItem(ctx, r, mgr, person, teamNames)
 		if r.Access != orgBrainAccessTeams {
 			ui.ForMe = true
 		} else {
@@ -428,7 +424,7 @@ func (api *StreamingAPI) companyBrainViewFor(ctx context.Context, claims *UserCl
 	}
 	resp := companyBrainReposResponse{
 		Admin:           isAdmin,
-		GitHubConnected: localBypass || tok != "",
+		GitHubConnected: localFallback || len(authSources) > 0,
 		Repos:           items,
 	}
 	if isAdmin {
@@ -437,7 +433,11 @@ func (api *StreamingAPI) companyBrainViewFor(ctx context.Context, claims *UserCl
 	return resp, nil
 }
 
-func (api *StreamingAPI) upsertCompanyBrainRepo(ctx context.Context, actor string, req companyBrainRepoUpsertRequest, requireExisting bool) (companyBrainRepoUIItem, error) {
+func (api *StreamingAPI) companyBrainViewFor(ctx context.Context, claims *UserClaims) (companyBrainReposResponse, error) {
+	return companyBrainViewForClaims(ctx, claims)
+}
+
+func upsertCompanyBrainRepoState(ctx context.Context, actor string, req companyBrainRepoUpsertRequest, requireExisting bool) (companyBrainRepoUIItem, error) {
 	slug, err := brainrepo.NormalizeRepoSlug(req.Repo)
 	if err != nil {
 		return companyBrainRepoUIItem{}, err
@@ -501,12 +501,22 @@ func (api *StreamingAPI) upsertCompanyBrainRepo(ctx context.Context, actor strin
 
 	teamNames, _ := companyBrainTeamNameMap()
 	mgr, _ := brainRepoManager()
-	tok, localBypass := callerGitHubTokenForBrain(ctx, actor, "")
-	checker := brainRepoAccessChecker()
-	return buildCompanyBrainRepoUIItem(ctx, saved, mgr, checker, actor, tok, localBypass, teamNames), nil
+	if actionName == "add" && mgr != nil {
+		if tok, acc := resolveBrainRepoAuth(ctx, actor, "", saved.Repo); acc.Pull {
+			if _, syncErr := mgr.Sync(ctx, saved.Repo, tok, true); syncErr != nil {
+				log.Printf("[COMPANY_BRAIN] event=initial_sync_failed repo=%s actor=%s reason=%v", saved.Repo, logUsernameForUserID(actor), syncErr)
+			}
+		}
+	}
+	publishCrewPanelForPerson(actor)
+	return buildCompanyBrainRepoUIItem(ctx, saved, mgr, actor, teamNames), nil
 }
 
-func (api *StreamingAPI) deleteCompanyBrainRepo(actor, rawRepo string) (string, error) {
+func (api *StreamingAPI) upsertCompanyBrainRepo(ctx context.Context, actor string, req companyBrainRepoUpsertRequest, requireExisting bool) (companyBrainRepoUIItem, error) {
+	return upsertCompanyBrainRepoState(ctx, actor, req, requireExisting)
+}
+
+func deleteCompanyBrainRepoState(actor, rawRepo string) (string, error) {
 	slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
 	if err != nil {
 		return "", err
@@ -530,7 +540,12 @@ func (api *StreamingAPI) deleteCompanyBrainRepo(actor, rawRepo string) (string, 
 		return "", err
 	}
 	log.Printf("[COMPANY_BRAIN] event=repo_updated action=remove repo=%s actor=%s", slug, logUsernameForUserID(actor))
+	publishCrewPanelForPerson(actor)
 	return slug, nil
+}
+
+func (api *StreamingAPI) deleteCompanyBrainRepo(actor, rawRepo string) (string, error) {
+	return deleteCompanyBrainRepoState(actor, rawRepo)
 }
 
 // proxyCompanyBrainToServer forwards Organization Brain HTTP requests from a local-mode Mac
@@ -693,23 +708,99 @@ func externalCompanyBrainDefinition(add func(string, string, bool, bool, map[str
 	}, "action")
 }
 
-func (api *StreamingAPI) externalCompanyBrainCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
-	claims := GetUserFromContext(r.Context())
-	if claims == nil || strings.TrimSpace(claims.UserID) == "" || !activeMCPPerson(claims.UserID) {
-		externalError(w, http.StatusForbidden, "forbidden", "An active AgentWorks account is required.")
-		return
+// createCompanyBrainTools registers company_brain for in-app project chats so
+// platformtools.Project folds company_brain_list/targets/add/set_access/remove
+// into the chat's `brain` tool (same behavior & admin checks as external MCP).
+func createCompanyBrainTools(userID string) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
+	params := &llmtypes.Parameters{
+		Type: "object",
+		Properties: map[string]interface{}{
+			"action": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"list", "list_targets", "add", "set_access", "remove"},
+				"description": "Operation to run on Organization Brain repositories.",
+			},
+			"repo": map[string]interface{}{
+				"type":        "string",
+				"description": "GitHub repository slug or URL (e.g. acme/handbook). Required for add, set_access, remove.",
+			},
+			"description": map[string]interface{}{
+				"type":        "string",
+				"description": "Short description of what knowledge this repository holds (optional, up to 240 chars).",
+			},
+			"access": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"everyone", "teams"},
+				"description": "Which Teams/projects auto-inherit this repo: \"everyone\" (default) or \"teams\" (specific Organization Teams via allowed_teams). GitHub still enforces repo read access.",
+			},
+			"allowed_teams": map[string]interface{}{
+				"type":        "array",
+				"items":       map[string]interface{}{"type": "string"},
+				"description": "Organization Team IDs or names (from list_targets) when access=\"teams\".",
+			},
+			"query": map[string]interface{}{
+				"type":        "string",
+				"description": "Optional filter string for list or list_targets.",
+			},
+		},
+		Required: []string{"action"},
 	}
-	action := strings.ToLower(strings.TrimSpace(externalArg(args, "action")))
-	if IsLocalMode() {
-		api.externalCompanyBrainRemoteCall(w, r, claims.UserID, action, args)
-		return
+
+	tool := llmtypes.Tool{
+		Type: "function",
+		Function: &llmtypes.FunctionDefinition{
+			Name:        externalCompanyBrainTool,
+			Description: "Organization Brain repositories (Organization › Brain, GitHub-backed Knowledge Bases). GitHub enforces actual repository permissions per person; Organization/Team scoping controls automatic inheritance into Teams and Projects. Admins can add, scope, or remove repositories.",
+			Parameters:  params,
+		},
+	}
+
+	exec := func(ctx context.Context, args map[string]interface{}) (string, error) {
+		claims := GetUserFromContext(ctx)
+		if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+			if trimmed := strings.TrimSpace(userID); trimmed != "" {
+				claims = &UserClaims{UserID: trimmed}
+			} else {
+				return "", errors.New("An active AgentWorks account is required.")
+			}
+		}
+		action := strings.ToLower(strings.TrimSpace(externalArg(args, "action")))
+		if action != "list" && (crewAskInputFromContext(ctx) != nil || ctx.Value(crewMacSharedAskKey{}) != nil || ctx.Value(directWebhookExecutionKey{}) != nil) {
+			log.Printf("[COMPANY_BRAIN] event=access_refused action=%s actor=%s reason=delegated_turn", action, logUsernameForUserID(claims.UserID))
+			return "", errors.New("Organization Brain changes require the administrator's own interactive chat.")
+		}
+		if IsLocalMode() {
+			raw, _, _, err := runCompanyBrainRemote(ctx, claims.UserID, action, args)
+			if err != nil {
+				return "", err
+			}
+			return string(raw), nil
+		}
+		payload, _, _, err := runCompanyBrainLocal(ctx, claims, action, args)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
+
+	return []llmtypes.Tool{tool},
+		map[string]interface{}{externalCompanyBrainTool: exec},
+		map[string]string{externalCompanyBrainTool: "knowledgebase"}
+}
+
+func runCompanyBrainLocal(ctx context.Context, claims *UserClaims, action string, args map[string]any) (any, int, string, error) {
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || !activeMCPPerson(claims.UserID) {
+		return nil, http.StatusForbidden, "forbidden", errors.New("An active AgentWorks account is required.")
 	}
 	switch action {
 	case "list":
-		view, err := api.companyBrainViewFor(r.Context(), claims)
+		view, err := companyBrainViewForClaims(ctx, claims)
 		if err != nil {
-			externalError(w, http.StatusInternalServerError, "internal", err.Error())
-			return
+			return nil, http.StatusInternalServerError, "internal", err
 		}
 		q := strings.ToLower(strings.TrimSpace(externalArg(args, "query")))
 		repos := view.Repos
@@ -723,16 +814,15 @@ func (api *StreamingAPI) externalCompanyBrainCall(w http.ResponseWriter, r *http
 			}
 			repos = filtered
 		}
-		externalJSON(w, map[string]any{
+		return map[string]any{
 			"admin":            view.Admin,
 			"github_connected": view.GitHubConnected,
 			"repos":            repos,
-		})
+		}, http.StatusOK, "", nil
 	case "list_targets":
 		if !claimsIsAdmin(claims) {
 			log.Printf("[COMPANY_BRAIN] event=access_refused action=list_targets actor=%s reason=admin_required", logUsernameForUserID(claims.UserID))
-			externalError(w, http.StatusForbidden, "forbidden", "Only organization administrators can manage Organization Brain repositories.")
-			return
+			return nil, http.StatusForbidden, "forbidden", errors.New("Only organization administrators can manage Organization Brain repositories.")
 		}
 		_, teams := companyBrainTeamNameMap()
 		if q := strings.ToLower(strings.TrimSpace(externalArg(args, "query"))); q != "" {
@@ -744,12 +834,11 @@ func (api *StreamingAPI) externalCompanyBrainCall(w http.ResponseWriter, r *http
 			}
 			teams = ft
 		}
-		externalJSON(w, map[string]any{"teams": teams})
+		return map[string]any{"teams": teams}, http.StatusOK, "", nil
 	case "add", "set_access":
 		if !claimsIsAdmin(claims) {
 			log.Printf("[COMPANY_BRAIN] event=access_refused action=%s repo=%s actor=%s reason=admin_required", action, externalArg(args, "repo"), logUsernameForUserID(claims.UserID))
-			externalError(w, http.StatusForbidden, "forbidden", "Only organization administrators can manage Organization Brain repositories.")
-			return
+			return nil, http.StatusForbidden, "forbidden", errors.New("Only organization administrators can manage Organization Brain repositories.")
 		}
 		req := companyBrainRepoUpsertRequest{
 			Repo:         externalArg(args, "repo"),
@@ -757,65 +846,58 @@ func (api *StreamingAPI) externalCompanyBrainCall(w http.ResponseWriter, r *http
 			Access:       externalArg(args, "access"),
 			AllowedTeams: parseStringSliceArg(args["allowed_teams"]),
 		}
-		item, err := api.upsertCompanyBrainRepo(r.Context(), claims.UserID, req, action == "set_access")
+		item, err := upsertCompanyBrainRepoState(ctx, claims.UserID, req, action == "set_access")
 		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-			return
+			return nil, http.StatusBadRequest, "invalid_arguments", err
 		}
-		externalJSON(w, map[string]any{"repo": item})
+		return map[string]any{"repo": item}, http.StatusOK, "", nil
 	case "remove":
 		if !claimsIsAdmin(claims) {
 			log.Printf("[COMPANY_BRAIN] event=access_refused action=remove repo=%s actor=%s reason=admin_required", externalArg(args, "repo"), logUsernameForUserID(claims.UserID))
-			externalError(w, http.StatusForbidden, "forbidden", "Only organization administrators can remove Organization Brain repositories.")
-			return
+			return nil, http.StatusForbidden, "forbidden", errors.New("Only organization administrators can remove Organization Brain repositories.")
 		}
-		slug, err := api.deleteCompanyBrainRepo(claims.UserID, externalArg(args, "repo"))
+		slug, err := deleteCompanyBrainRepoState(claims.UserID, externalArg(args, "repo"))
 		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-			return
+			return nil, http.StatusBadRequest, "invalid_arguments", err
 		}
-		externalJSON(w, map[string]any{"removed": slug})
+		return map[string]any{"removed": slug}, http.StatusOK, "", nil
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "action must be list, list_targets, add, set_access, or remove.")
+		return nil, http.StatusBadRequest, "invalid_arguments", errors.New("action must be list, list_targets, add, set_access, or remove.")
 	}
 }
 
-func (api *StreamingAPI) externalCompanyBrainRemoteCall(w http.ResponseWriter, r *http.Request, person, action string, args map[string]any) {
+func runCompanyBrainRemote(ctx context.Context, person, action string, args map[string]any) ([]byte, int, string, error) {
 	conn, ok := companyKeysRemoteServerFor(person, "")
 	if !ok {
-		externalError(w, http.StatusServiceUnavailable, "no_company_server", "Sign in to your organization server in Settings to manage Organization Brain repositories.")
-		return
+		return nil, http.StatusServiceUnavailable, "no_company_server", errors.New("Sign in to your organization server in Settings to manage Organization Brain repositories.")
 	}
 	switch action {
 	case "list", "list_targets":
-		status, data, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodGet, "/api/company-brain-repos", nil)
+		status, data, err := companyKeysRemoteDo(ctx, person, conn, http.MethodGet, "/api/company-brain-repos", nil)
 		if err != nil {
-			externalError(w, http.StatusBadGateway, "server_unreachable", "Your organization server could not be reached.")
-			return
+			return nil, http.StatusBadGateway, "server_unreachable", errors.New("Your organization server could not be reached.")
 		}
 		if status != http.StatusOK {
-			externalError(w, status, "brain_operation_failed", remoteCompanyKeyErrorText(data, "Could not load Organization Brain repositories."))
-			return
+			return nil, status, "brain_operation_failed", errors.New(remoteCompanyKeyErrorText(data, "Could not load Organization Brain repositories."))
 		}
 		var view companyBrainReposResponse
 		if json.Unmarshal(data, &view) != nil {
-			externalError(w, http.StatusBadGateway, "invalid_response", "Invalid response from organization server.")
-			return
+			return nil, http.StatusBadGateway, "invalid_response", errors.New("Invalid response from organization server.")
 		}
 		saveLocalCompanyBrainReposCache(view.Repos)
 		if action == "list_targets" {
 			if !view.Admin {
-				externalError(w, http.StatusForbidden, "forbidden", "Only organization administrators can manage Organization Brain repositories.")
-				return
+				return nil, http.StatusForbidden, "forbidden", errors.New("Only organization administrators can manage Organization Brain repositories.")
 			}
-			externalJSON(w, map[string]any{"teams": view.AvailableTeams})
-			return
+			out, _ := json.Marshal(map[string]any{"teams": view.AvailableTeams})
+			return out, http.StatusOK, "", nil
 		}
-		externalJSON(w, map[string]any{
+		out, _ := json.Marshal(map[string]any{
 			"admin":            view.Admin,
 			"github_connected": view.GitHubConnected,
 			"repos":            view.Repos,
 		})
+		return out, http.StatusOK, "", nil
 	case "add", "set_access":
 		req := companyBrainRepoUpsertRequest{
 			Repo:         externalArg(args, "repo"),
@@ -824,47 +906,68 @@ func (api *StreamingAPI) externalCompanyBrainRemoteCall(w http.ResponseWriter, r
 			AllowedTeams: parseStringSliceArg(args["allowed_teams"]),
 		}
 		body, _ := json.Marshal(req)
-		status, data, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodPut, "/api/admin/company-brain-repos", body)
+		status, data, err := companyKeysRemoteDo(ctx, person, conn, http.MethodPut, "/api/admin/company-brain-repos", body)
 		if err != nil {
-			externalError(w, http.StatusBadGateway, "server_unreachable", "Your organization server could not be reached.")
-			return
+			return nil, http.StatusBadGateway, "server_unreachable", errors.New("Your organization server could not be reached.")
 		}
 		if status != http.StatusOK {
-			externalError(w, status, "brain_operation_failed", remoteCompanyKeyErrorText(data, "Could not save Organization Brain repository."))
-			return
+			return nil, status, "brain_operation_failed", errors.New(remoteCompanyKeyErrorText(data, "Could not save Organization Brain repository."))
 		}
 		companyBrainRemoteCache.mu.Lock()
 		companyBrainRemoteCache.lastRefresh = time.Time{}
 		companyBrainRemoteCache.mu.Unlock()
 		maybeRefreshCompanyBrainReposCacheAsync(person)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write(data)
+		return data, status, "", nil
 	case "remove":
 		slug, err := brainrepo.NormalizeRepoSlug(externalArg(args, "repo"))
 		if err != nil {
-			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-			return
+			return nil, http.StatusBadRequest, "invalid_arguments", err
 		}
 		parts := strings.SplitN(slug, "/", 2)
 		remotePath := "/api/admin/company-brain-repos/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1])
-		status, data, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodDelete, remotePath, nil)
+		status, data, err := companyKeysRemoteDo(ctx, person, conn, http.MethodDelete, remotePath, nil)
 		if err != nil {
-			externalError(w, http.StatusBadGateway, "server_unreachable", "Your organization server could not be reached.")
-			return
+			return nil, http.StatusBadGateway, "server_unreachable", errors.New("Your organization server could not be reached.")
 		}
 		if status != http.StatusOK {
-			externalError(w, status, "brain_operation_failed", remoteCompanyKeyErrorText(data, "Could not remove Organization Brain repository."))
-			return
+			return nil, status, "brain_operation_failed", errors.New(remoteCompanyKeyErrorText(data, "Could not remove Organization Brain repository."))
 		}
 		companyBrainRemoteCache.mu.Lock()
 		companyBrainRemoteCache.lastRefresh = time.Time{}
 		companyBrainRemoteCache.mu.Unlock()
 		maybeRefreshCompanyBrainReposCacheAsync(person)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write(data)
+		return data, status, "", nil
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "action must be list, list_targets, add, set_access, or remove.")
+		return nil, http.StatusBadRequest, "invalid_arguments", errors.New("action must be list, list_targets, add, set_access, or remove.")
 	}
+}
+
+func (api *StreamingAPI) externalCompanyBrainCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || !activeMCPPerson(claims.UserID) {
+		externalError(w, http.StatusForbidden, "forbidden", "An active AgentWorks account is required.")
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(externalArg(args, "action")))
+	if IsLocalMode() {
+		api.externalCompanyBrainRemoteCall(w, r, claims.UserID, action, args)
+		return
+	}
+	payload, status, code, err := runCompanyBrainLocal(r.Context(), claims, action, args)
+	if err != nil {
+		externalError(w, status, code, err.Error())
+		return
+	}
+	externalJSON(w, payload)
+}
+
+func (api *StreamingAPI) externalCompanyBrainRemoteCall(w http.ResponseWriter, r *http.Request, person, action string, args map[string]any) {
+	data, status, code, err := runCompanyBrainRemote(r.Context(), person, action, args)
+	if err != nil {
+		externalError(w, status, code, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }

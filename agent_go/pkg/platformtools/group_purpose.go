@@ -8,7 +8,7 @@ import "regexp"
 var groupPurpose = map[string]string{
 	"account":      "People and accounts, for administrators: user access, availability, usage and shared-account limits.",
 	"automations":  "Make this project's work start by itself: at set times (scope=schedule), when a condition becomes true (scope=watcher), or when another service calls a web address (scope=webhook); list, change and check their runs.",
-	"brain":        "Company shared knowledge (Brain): browse folders and files, hybrid semantic + full-text search, read with backlinks, and save shared notes.",
+	"brain":        "GitHub-backed Knowledge Bases (Brain): list, attach, sync, and search Project and Organization repositories (Organization actions require admin).",
 	"browser":      "Use a web browser: open pages and act on them, and set up or choose a browser connection.",
 	"costs":        "Token usage and cost of this project: totals and breakdowns by person, model and activity.",
 	"dashboard":    "Build, check, preview and publish this project's dashboard (an HTML page with its data).",

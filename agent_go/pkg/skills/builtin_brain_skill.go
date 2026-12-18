@@ -16,7 +16,7 @@ Brain ("Knowledge Base") stores durable team and company knowledge in normal **G
 
 Knowledge Bases attach at three layers and merge automatically into every chat:
 
-1. **Organization (` + "`company_brain`" + `, admins only):** Company-wide or Company-Team-scoped repos (e.g. ` + "`acme/handbook`" + `, ` + "`acme/engineering-standards`" + `). Auto-inherited by matching Teams and Projects.
+1. **Organization (` + "`brain` `action=\"company_brain_*\"`" + `, admins only):** Company-wide or Company-Team-scoped repos (e.g. ` + "`acme/handbook`" + `, ` + "`acme/engineering-standards`" + `). Auto-inherited by matching Teams and Projects.
 2. **Team (` + "`team_sync action=context_save team_brain_repo=\"owner/repo\"`" + `, Team owners/co-owners):** Optional 1 repository for a Team's shared decisions, runbooks, and conventions. Inherited by the Team's projects.
 3. **Project (` + "`brain_repos`" + `, project owner):** Any extra repositories specific to this project. Works standalone on Mac (using local ` + "`gh`" + `/SSH) even with no company network connected.
 
@@ -29,7 +29,7 @@ Knowledge Bases attach at three layers and merge automatically into every chat:
 
 - **Set up / inspect / sync (Project):** ` + "`brain_repos`" + ` with ` + "`action=list`" + ` (shows effective repos across all 3 layers, clone paths, sync time, and FTS5/embedding index status), ` + "`action=add repo=\"owner/repo\"`" + `, ` + "`action=remove repo=\"owner/repo\"`" + `, ` + "`action=sync repo=\"owner/repo\"`" + `.
 - **Set up (Team):** ` + "`team_sync action=context`" + ` (to get ` + "`version`" + ` and ` + "`brain_repos`" + `), then ` + "`team_sync action=context_save context_version=<v> team_brain_repo=\"owner/repo\"`" + ` (pass ` + "`\"\"`" + ` to clear).
-- **Set up (Organization, admins only):** ` + "`company_brain`" + ` with ` + "`action=list|add|set_access|remove`" + `.
+- **Set up (Organization, admins only):** ` + "`brain`" + ` with ` + "`action=company_brain_list|company_brain_targets|company_brain_add|company_brain_set_access|company_brain_remove`" + ` (standalone ` + "`company_brain`" + ` uses ` + "`action=list|list_targets|add|set_access|remove`" + `).
 - **Read & search (native-first):** Read, list, and grep files **directly on the local mirror path** listed under Knowledge Bases in ` + "`## Connected here`" + ` using your native tools (` + "`Read`" + `, ` + "`Glob`" + `, ` + "`Grep`" + `/` + "`rg`" + `, ` + "`ls`" + `) — mirrors are granted read-only on both Mac and Online Projects and refreshed automatically in the background (60s cooldown). Use ` + "`brain_search`" + ` as a secondary option when you want ranked FTS5 + semantic embedding results across larger repos. Always cite ` + "`repo`" + `, ` + "`source`" + `, and ` + "`path`" + `.
 
 ## Default Knowledge Base repository structure

@@ -75,6 +75,10 @@ func agentSourceMutates(source, operation string, original bool) bool {
 		return operation != "clashes" && operation != "agents" && operation != "invites" && operation != "way" && operation != "setup_list" && operation != "setup_get" && operation != "setup_targets" && operation != "setup_kit" && operation != "setup_plugins" && operation != "context"
 	case "manage_crew_chats":
 		return operation != "list" && operation != "read" && operation != "tools" && operation != "project_context" && operation != "native_list"
+	case externalCompanyBrainTool:
+		return operation != "list" && operation != "list_targets"
+	case toolBrainRepos:
+		return operation != "list"
 	}
 	return original
 }
