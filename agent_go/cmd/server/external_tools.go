@@ -334,81 +334,135 @@ func externalTools() ([]externalTool, error) {
 				props["limit"] = externalInteger(1, 2<<20)
 			}
 		}
-		byName := make(map[string]externalTool, len(defined))
-		for _, tool := range defined {
-			byName[tool.Name] = tool
-		}
-		denied := make(map[string]bool)
-		for _, name := range agentworksproduct.RunExternalDenylist() {
-			denied[name] = true
-		}
-		admitted := append(agentworksproduct.RunExternalTools(), agentworksproduct.BuilderExternalTools()...)
+		admitted := append(append([]string(nil), agentworksproduct.RunExternalTools()...), agentworksproduct.BuilderExternalTools()...)
 		crewTools, err := workproduct.BuilderExternalTools()
 		if err != nil {
-			externalCatalogErr = err
+			externalCatalogErr = &externalCatalogBuildError{
+				reason: "work_product_tools_load_failed",
+				err:    err,
+			}
 			return
 		}
 		admitted = append(admitted, crewTools...)
 		admitted = append(admitted, caplayerproduct.ExternalTools()...)
-		seen := make(map[string]bool, len(admitted))
-		for _, name := range admitted {
-			if seen[name] {
-				continue
-			}
-			if denied[name] {
-				externalCatalogErr = fmt.Errorf("product.yaml both admits and withholds external tool %q", name)
-				return
-			}
-			tool, ok := byName[name]
-			if !ok {
-				externalCatalogErr = fmt.Errorf("product.yaml admits unknown external tool %q", name)
-				return
-			}
-			seen[name] = true
-			externalCatalog = append(externalCatalog, tool)
-		}
-		runNames := agentworksproduct.RunTools()
-		runSet := make(map[string]bool, len(runNames))
-		for _, name := range runNames {
-			runSet[name] = true
-			if denied[name] {
-				continue
-			}
-			if seen[name] {
-				continue
-			}
-			if native, ok := byName[name]; ok {
-				seen[name] = true
-				externalCatalog = append(externalCatalog, native)
-			}
-		}
-		for _, tool := range defined {
-			if !seen[tool.Name] && !runSet[tool.Name] {
-				externalCatalogErr = fmt.Errorf("external tool %q is implemented but admitted by neither product.yaml list", tool.Name)
-				return
-			}
-		}
-		if externalCatalog, err = mergeExternalTools(externalCatalog); err != nil {
-			externalCatalogErr = err
-			return
-		}
-		for i := range externalCatalog {
-			tool := &externalCatalog[i]
-			compiler := jsonschema.NewCompiler()
-			uri := "https://agentworks.invalid/schemas/" + tool.Name
-			if err := compiler.AddResource(uri, tool.InputSchema); err != nil {
-				externalCatalogErr = err
-				return
-			}
-			validator, err := compiler.Compile(uri)
-			if err != nil {
-				externalCatalogErr = err
-				return
-			}
-			tool.validator = validator
-		}
+		externalCatalog, externalCatalogErr = assembleExternalToolCatalog(
+			defined,
+			agentworksproduct.RunExternalDenylist(),
+			admitted,
+			agentworksproduct.RunTools(),
+		)
 	})
 	return externalCatalog, externalCatalogErr
+}
+
+type externalCatalogBuildError struct {
+	reason string
+	tool   string
+	err    error
+}
+
+func (e *externalCatalogBuildError) Error() string { return e.err.Error() }
+func (e *externalCatalogBuildError) Unwrap() error { return e.err }
+
+func externalCatalogErrorReason(err error) string {
+	var buildErr *externalCatalogBuildError
+	if errors.As(err, &buildErr) && buildErr.reason != "" {
+		return buildErr.reason
+	}
+	return "catalog_build_failed"
+}
+
+func formatExternalCatalogStartupFailure(err error) string {
+	reason := externalCatalogErrorReason(err)
+	var buildErr *externalCatalogBuildError
+	if errors.As(err, &buildErr) && buildErr.tool != "" {
+		return fmt.Sprintf("[EXTERNAL_CATALOG] event=build_failed reason=%s tool=%q: Failed to build external CLI/MCP catalog: %v", reason, buildErr.tool, err)
+	}
+	return fmt.Sprintf("[EXTERNAL_CATALOG] event=build_failed reason=%s: Failed to build external CLI/MCP catalog: %v", reason, err)
+}
+
+func assembleExternalToolCatalog(defined []externalTool, deniedList, admitted, runNames []string) ([]externalTool, error) {
+	byName := make(map[string]externalTool, len(defined))
+	for _, tool := range defined {
+		byName[tool.Name] = tool
+	}
+	denied := make(map[string]bool, len(deniedList))
+	for _, name := range deniedList {
+		denied[name] = true
+	}
+	catalog := make([]externalTool, 0, len(admitted))
+	seen := make(map[string]bool, len(admitted))
+	for _, name := range admitted {
+		if seen[name] {
+			continue
+		}
+		if denied[name] {
+			return nil, &externalCatalogBuildError{
+				reason: "admitted_and_withheld_tool",
+				tool:   name,
+				err:    fmt.Errorf("product.yaml both admits and withholds external tool %q", name),
+			}
+		}
+		tool, ok := byName[name]
+		if !ok {
+			return nil, &externalCatalogBuildError{
+				reason: "unknown_external_tool",
+				tool:   name,
+				err:    fmt.Errorf("product.yaml admits unknown external tool %q", name),
+			}
+		}
+		seen[name] = true
+		catalog = append(catalog, tool)
+	}
+	runSet := make(map[string]bool, len(runNames))
+	for _, name := range runNames {
+		runSet[name] = true
+		if denied[name] || seen[name] {
+			continue
+		}
+		if native, ok := byName[name]; ok {
+			seen[name] = true
+			catalog = append(catalog, native)
+		}
+	}
+	for _, tool := range defined {
+		if !seen[tool.Name] && !runSet[tool.Name] {
+			return nil, &externalCatalogBuildError{
+				reason: "unadmitted_external_tool",
+				tool:   tool.Name,
+				err:    fmt.Errorf("external tool %q is implemented but admitted by neither product.yaml list", tool.Name),
+			}
+		}
+	}
+	var err error
+	if catalog, err = mergeExternalTools(catalog); err != nil {
+		return nil, &externalCatalogBuildError{
+			reason: "merge_external_tools_failed",
+			err:    err,
+		}
+	}
+	for i := range catalog {
+		tool := &catalog[i]
+		compiler := jsonschema.NewCompiler()
+		uri := "https://agentworks.invalid/schemas/" + tool.Name
+		if err := compiler.AddResource(uri, tool.InputSchema); err != nil {
+			return nil, &externalCatalogBuildError{
+				reason: "schema_resource_invalid",
+				tool:   tool.Name,
+				err:    err,
+			}
+		}
+		validator, err := compiler.Compile(uri)
+		if err != nil {
+			return nil, &externalCatalogBuildError{
+				reason: "schema_compile_failed",
+				tool:   tool.Name,
+				err:    err,
+			}
+		}
+		tool.validator = validator
+	}
+	return catalog, nil
 }
 func externalError(w http.ResponseWriter, status int, code, message string) {
 	externalErrorWithReason(w, status, code, "", message)

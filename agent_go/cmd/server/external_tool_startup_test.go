@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/chatvisuals"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -113,4 +115,103 @@ func assertStartupComputerUseExposure(t *testing.T) {
 			t.Fatalf("computer_use listed=%v want=%v for %s", found, want, user)
 		}
 	}
+}
+
+func TestExternalCatalogStartupFailureClassification(t *testing.T) {
+	validTool := externalTool{
+		Name:        "sample_tool",
+		Description: "Sample tool",
+		InputSchema: map[string]any{"type": "object"},
+	}
+
+	cases := []struct {
+		name       string
+		defined    []externalTool
+		denied     []string
+		admitted   []string
+		runNames   []string
+		wantReason string
+		wantTool   string
+	}{
+		{
+			name:       "unknown external tool",
+			defined:    []externalTool{validTool},
+			admitted:   []string{"sample_tool", "retired_tool"},
+			wantReason: "unknown_external_tool",
+			wantTool:   "retired_tool",
+		},
+		{
+			name:       "admitted and withheld tool",
+			defined:    []externalTool{validTool},
+			denied:     []string{"sample_tool"},
+			admitted:   []string{"sample_tool"},
+			wantReason: "admitted_and_withheld_tool",
+			wantTool:   "sample_tool",
+		},
+		{
+			name:       "unadmitted implemented tool",
+			defined:    []externalTool{validTool},
+			admitted:   nil,
+			wantReason: "unadmitted_external_tool",
+			wantTool:   "sample_tool",
+		},
+		{
+			name: "merge external tools failed",
+			defined: []externalTool{
+				{
+					Name:        "share",
+					Description: "Collides with merged tool name",
+					InputSchema: map[string]any{"type": "object"},
+				},
+			},
+			admitted:   []string{"share"},
+			wantReason: "merge_external_tools_failed",
+			wantTool:   "",
+		},
+		{
+			name: "schema compile failed",
+			defined: []externalTool{
+				{
+					Name:        "bad_schema_tool",
+					Description: "Bad schema",
+					InputSchema: map[string]any{"type": "not_a_valid_json_schema_type"},
+				},
+			},
+			admitted:   []string{"bad_schema_tool"},
+			wantReason: "schema_compile_failed",
+			wantTool:   "bad_schema_tool",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := assembleExternalToolCatalog(tc.defined, tc.denied, tc.admitted, tc.runNames)
+			if err == nil {
+				t.Fatalf("expected catalog build error for %s, got nil", tc.name)
+			}
+			if got := externalCatalogErrorReason(err); got != tc.wantReason {
+				t.Fatalf("externalCatalogErrorReason() = %q, want %q (err=%v)", got, tc.wantReason, err)
+			}
+			line := formatExternalCatalogStartupFailure(err)
+			wantPrefix := `[EXTERNAL_CATALOG] event=build_failed reason=` + tc.wantReason + `: Failed to build external CLI/MCP catalog:`
+			if tc.wantTool != "" {
+				wantPrefix = `[EXTERNAL_CATALOG] event=build_failed reason=` + tc.wantReason + ` tool="` + tc.wantTool + `": Failed to build external CLI/MCP catalog:`
+			}
+			if !strings.HasPrefix(line, wantPrefix) {
+				t.Fatalf("formatExternalCatalogStartupFailure() = %q, want prefix %q", line, wantPrefix)
+			}
+		})
+	}
+
+	t.Run("fallback unclassified error", func(t *testing.T) {
+		err := errors.New("unexpected failure")
+		if got := externalCatalogErrorReason(err); got != "catalog_build_failed" {
+			t.Fatalf("externalCatalogErrorReason() = %q, want catalog_build_failed", got)
+		}
+		line := formatExternalCatalogStartupFailure(err)
+		want := "[EXTERNAL_CATALOG] event=build_failed reason=catalog_build_failed: Failed to build external CLI/MCP catalog: unexpected failure"
+		if line != want {
+			t.Fatalf("formatExternalCatalogStartupFailure() = %q, want %q", line, want)
+		}
+	})
 }
