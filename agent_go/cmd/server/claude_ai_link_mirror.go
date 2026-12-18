@@ -633,6 +633,33 @@ func consumeClaudeMirrorOrigin(chatSessionID, submissionID string) string {
 	return ""
 }
 
+// pruneRevokedClaudeMirrors re-evaluates live Pair access (including pair_expires_at) for
+// every active mirror viewer of chatSessionID and disconnects expired/revoked viewers before
+// broadcasting any new chat events.
+func (api *StreamingAPI) pruneRevokedClaudeMirrors(chatSessionID string) bool {
+	viewers := claudecode.ActiveClaudeAIMirrorViewers(chatSessionID)
+	if len(viewers) == 0 {
+		return false
+	}
+	ctx := context.Background()
+	remaining := 0
+	for _, viewerID := range viewers {
+		resolved := api.resolveClaudeMirrorChat(ctx, chatSessionID, viewerID, "")
+		if !resolved.Found || !resolved.Paired {
+			trigger := "pair_revoked"
+			if resolved.Reason == "pair_expired" {
+				trigger = "pair_expired"
+			}
+			_ = setClaudeAIMirrorPref(chatSessionID, viewerID, claudeAIMirrorPrefEntry{}, false)
+			claudecode.StopClaudeAIMirror(chatSessionID, viewerID, trigger)
+			log.Printf("[CLAUDE_MIRROR] event=revoked chat=%s viewer=%s project=%s agent=%s trigger=%s", chatSessionID, teamLogID(viewerID), resolved.ProjectID, resolved.Agent.ID, trigger)
+			continue
+		}
+		remaining++
+	}
+	return remaining > 0
+}
+
 // ensureClaudeMirrorFanout attaches a single EventStore subscriber to chatSessionID while one or
 // more teammate mirrors are active, streaming attributed user messages, assistant replies, turn
 // state, and quiet approval-waiting notices without touching event_store.go.
@@ -667,6 +694,9 @@ func (api *StreamingAPI) ensureClaudeMirrorFanout(chatSessionID, ownerName strin
 					if isNonPersonUserMessageEvent(ev) {
 						continue
 					}
+					if !api.pruneRevokedClaudeMirrors(chatSessionID) {
+						return
+					}
 					lastAssistantText = ""
 					meta := userMessageEventMetadata(ev)
 					clientMsgID, _ := meta["client_message_id"].(string)
@@ -677,6 +707,9 @@ func (api *StreamingAPI) ensureClaudeMirrorFanout(chatSessionID, ownerName strin
 						claudecode.BroadcastClaudeAIMirrorState(chatSessionID, "running")
 					}
 				case "unified_completion", "agent_end":
+					if !api.pruneRevokedClaudeMirrors(chatSessionID) {
+						return
+					}
 					text := extractClaudeMirrorAssistantMessage(ev)
 					if text != "" && text != lastAssistantText {
 						lastAssistantText = text
@@ -687,13 +720,16 @@ func (api *StreamingAPI) ensureClaudeMirrorFanout(chatSessionID, ownerName strin
 				case "agent_error", "batch_execution_canceled":
 					claudecode.BroadcastClaudeAIMirrorState(chatSessionID, "idle")
 				case "blocking_human_feedback", "request_human_feedback", "coding_agent_question":
+					if !api.pruneRevokedClaudeMirrors(chatSessionID) {
+						return
+					}
 					// Owner-only tool approvals (#8814 D4): mirrors never receive can_use_tool
 					// prompts; they see a quiet read-only status line instead.
 					label := firstNonEmptyTrimmed(ownerName, "the chat owner")
 					claudecode.BroadcastClaudeAIMirrorMessage(chatSessionID, "", "assistant", "Waiting for "+label+"'s approval…")
 				}
 			case <-ticker.C:
-				if !claudecode.HasActiveClaudeAIMirrors(chatSessionID) {
+				if !api.pruneRevokedClaudeMirrors(chatSessionID) {
 					return
 				}
 			}
@@ -716,9 +752,13 @@ func (api *StreamingAPI) handleClaudeAIMirrorInbound(in claudecode.ClaudeAIMirro
 	ctx := context.Background()
 	resolved := api.resolveClaudeMirrorChat(ctx, chatSessionID, viewerID, "")
 	if !resolved.Found || !resolved.Paired {
-		log.Printf("[CLAUDE_MIRROR] event=inbound chat=%s viewer=%s action=refused reason=pair_revoked", chatSessionID, logUsernameForUserID(viewerID))
+		trigger := "pair_revoked"
+		if resolved.Reason == "pair_expired" {
+			trigger = "pair_expired"
+		}
+		log.Printf("[CLAUDE_MIRROR] event=inbound chat=%s viewer=%s action=refused reason=%s", chatSessionID, teamLogID(viewerID), trigger)
 		_ = setClaudeAIMirrorPref(chatSessionID, viewerID, claudeAIMirrorPrefEntry{}, false)
-		claudecode.StopClaudeAIMirror(chatSessionID, viewerID, "pair_revoked")
+		claudecode.StopClaudeAIMirror(chatSessionID, viewerID, trigger)
 		return
 	}
 	if resolved.Access != "write" {
@@ -794,9 +834,13 @@ func reconcileClaudeMirrorsForTeamAgent(ctx context.Context, projectID, ownerID,
 		canType, reason := projectAgentTypeAccess(t, projectID, reg.ID, viewerID)
 		paired, access := claudeMirrorAccessFromPairReason(canType, reason)
 		if !paired {
+			trigger := "pair_removed"
+			if reason == "pair_expired" {
+				trigger = "pair_expired"
+			}
 			_ = setClaudeAIMirrorPref(chatSessionID, viewerID, claudeAIMirrorPrefEntry{}, false)
-			claudecode.StopClaudeAIMirror(chatSessionID, viewerID, "pair_removed")
-			log.Printf("[CLAUDE_MIRROR] event=revoked chat=%s viewer=%s project=%s agent=%s trigger=pair_removed", chatSessionID, logUsernameForUserID(viewerID), projectID, reg.ID)
+			claudecode.StopClaudeAIMirror(chatSessionID, viewerID, trigger)
+			log.Printf("[CLAUDE_MIRROR] event=revoked chat=%s viewer=%s project=%s agent=%s trigger=%s", chatSessionID, teamLogID(viewerID), projectID, reg.ID, trigger)
 			continue
 		}
 		if access == "read" {

@@ -361,6 +361,10 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 			return
 
 		case people := <-presenceCh:
+			if !api.ownsChatSession(r, sessionID) && api.crewSessionChatLimit(r, sessionID) != nil {
+				streamLog.reason = "chat_limited"
+				return
+			}
 			if err := writeSSEEvent(w, "presence", lastIndex, crewChatPresencePayload{People: people}); err != nil {
 				return
 			}
@@ -369,6 +373,10 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 		case event, ok := <-sub.Ch:
 			if !ok {
 				// Channel closed (unsubscribed)
+				return
+			}
+			if !api.ownsChatSession(r, sessionID) && api.crewSessionChatLimit(r, sessionID) != nil {
+				streamLog.reason = "chat_limited"
 				return
 			}
 			// Fork import writes historical rows without publishing them as new
@@ -504,6 +512,10 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 			flusher.Flush()
 
 		case <-heartbeatTicker.C:
+			if !api.ownsChatSession(r, sessionID) && api.crewSessionChatLimit(r, sessionID) != nil {
+				streamLog.reason = "chat_limited"
+				return
+			}
 			// SSE comment heartbeat to keep connection alive
 			if _, err := fmt.Fprintf(w, ": heartbeat %s\n\n", time.Now().Format(time.RFC3339)); err != nil {
 				streamLog.keepaliveMiss()

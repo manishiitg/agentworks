@@ -43,14 +43,14 @@ func (t crewTeam) sharedAgent(agentID string) (crewTeamRegisteredAgent, bool) {
 
 // pairAllows and canWrite resolve the same current invitation, including
 // the authoritative project record for a linked chat.
-func (t crewTeam) pairAllows(agentID, viewer string, _ time.Time) bool {
+func (t crewTeam) pairAllows(agentID, viewer string, now time.Time) bool {
 	a, ok := t.sharedAgent(agentID)
-	return ok && viewer != crewTeamProjectMaker(a.OwnerID) && a.canRead(viewer) && crewPairViewerInScope(t, viewer)
+	return ok && viewer != crewTeamProjectMaker(a.OwnerID) && a.canReadAt(viewer, now) && crewPairViewerInScope(t, viewer)
 }
 
-func (t crewTeam) canWrite(agentID, viewer string, _ time.Time) bool {
+func (t crewTeam) canWrite(agentID, viewer string, now time.Time) bool {
 	a, ok := t.sharedAgent(agentID)
-	return ok && viewer != crewTeamProjectMaker(a.OwnerID) && a.canPairType(viewer) && crewPairViewerInScope(t, viewer)
+	return ok && viewer != crewTeamProjectMaker(a.OwnerID) && a.canPairTypeAt(viewer, now) && crewPairViewerInScope(t, viewer)
 }
 
 // chatInvite is the same answer for reading the chat and its history.
@@ -75,7 +75,7 @@ func (t crewTeam) hasActivePairForOwnerTab(person, tab string, now time.Time) bo
 	if !ok || reg.ID == "" {
 		return false
 	}
-	return t.withProjectRecord(reg).audience() != crewTeamAudienceOnlyMe
+	return t.withProjectRecord(reg).audienceAt(now) != crewTeamAudienceOnlyMe
 }
 
 func (t crewTeam) pairAllowsByOwnerKey(ctx context.Context, person, key, viewer string, now time.Time) bool {
@@ -117,7 +117,7 @@ func crewTeamPairAllowsFor(ctx context.Context, project, owner, chatKey, viewer 
 	if err != nil {
 		return false
 	}
-	return t.pairAllowsByOwnerKey(ctx, owner, chatKey, viewer, time.Now().UTC())
+	return t.pairAllowsByOwnerKey(ctx, owner, chatKey, viewer, crewPairNow())
 }
 
 func (t crewTeam) pairViewFor(agentID string, now time.Time) *crewTeamTabPair {
@@ -130,7 +130,7 @@ func (t crewTeam) pairViewForViewer(agentID, viewer string, now time.Time) *crew
 	if !ok {
 		return nil
 	}
-	scope := a.audience()
+	scope := a.audienceAt(now)
 	if scope == crewTeamAudienceOnlyMe {
 		return nil
 	}
@@ -148,10 +148,11 @@ func (t crewTeam) pairViewForViewer(agentID, viewer string, now time.Time) *crew
 	}
 	viewer = strings.TrimSpace(viewer)
 	return &crewTeamTabPair{
-		Active: true,
-		Scope:  apicontract.TeamPairScope(scope),
-		People: people,
-		Joined: viewer != "" && a.canRead(viewer),
+		Active:    true,
+		Scope:     apicontract.TeamPairScope(scope),
+		People:    people,
+		Joined:    viewer != "" && a.canReadAt(viewer, now),
+		ExpiresAt: a.activePairExpiresAt(now),
 	}
 }
 

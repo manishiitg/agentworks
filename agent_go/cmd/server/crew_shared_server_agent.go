@@ -167,12 +167,16 @@ func projectAgentTypeAccess(t crewTeam, project, agentID, sender string) (bool, 
 	if !ok {
 		return false, "not_registered"
 	}
+	now := crewPairNow()
 	inProject := slices.Contains(projectAgentAudience(project), sender) || crewPairViewerInScope(t, sender)
-	if inProject && a.canPairType(sender) {
+	if inProject && a.canPairTypeAt(sender, now) {
 		return true, "can_type"
 	}
-	if inProject && a.canRead(sender) {
+	if inProject && a.canReadAt(sender, now) {
 		return false, "view_only"
+	}
+	if inProject && a.hadTimedPairExpiredAt(now) {
+		return false, "pair_expired"
 	}
 	return false, "not_shared"
 }
@@ -182,6 +186,8 @@ func projectAgentTypeRefusal(reason string) (int, string, string) {
 	switch reason {
 	case "view_only":
 		return 403, "view_only", "You can view this chat. Ask through your own agent or ask its owner to let you type."
+	case "pair_expired":
+		return 403, "pair_expired", "This shared session ended."
 	case "binding_changed", "no_team", "not_registered":
 		return 403, "agent_unavailable", "This agent is no longer shared with the Team. Refresh to see the project's agents."
 	}

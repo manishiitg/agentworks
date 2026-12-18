@@ -123,7 +123,7 @@ func personMacTabs(ctx context.Context, person, project string) []crewMacTeamTab
 // every reader that filters by it marks first (#8444: the Team list's reader did not, and kept every tab).
 func markCrewMacOnlyMe(team crewTeam, person string, tabs []crewMacTeamTab) []crewMacTeamTab {
 	out := slices.Clone(tabs)
-	now := time.Now().UTC()
+	now := crewPairNow()
 	for i := range out {
 		out[i].OnlyMe = !team.agentInTeam(person, out[i].Tab) && !team.hasActivePairForOwnerTab(person, out[i].Tab, now)
 		// An agent the Team has not saved yet is Only me (#8197), whatever the Mac's join default says.
@@ -547,7 +547,7 @@ func crewMacTabsForTeam(ctx context.Context, person string, team crewTeam, viewe
 // A tab the Team has not saved yet follows its Only me mark. An empty viewer (relay routing) keeps any tab someone
 // may use.
 func filterCrewMacTabsForTeam(tabs []crewMacTeamTab, person, viewer string, team crewTeam, hasTeam bool) []crewMacTeamTab {
-	now := time.Now().UTC()
+	now := crewPairNow()
 	return slices.DeleteFunc(slices.Clone(tabs), func(tab crewMacTeamTab) bool {
 		if !hasTeam {
 			return tab.OnlyMe
@@ -785,7 +785,7 @@ func crewMacTeamWatchAllowed(r *http.Request, project string) bool {
 	if person != watch.person || tab != watch.tab {
 		return false
 	}
-	now := time.Now().UTC()
+	now := crewPairNow()
 	if t.pairAllowsByOwnerTab(person, tab, watch.viewer.UserID, now) {
 		return true
 	}
@@ -807,7 +807,7 @@ func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conve
 	if person == "" || person == viewer {
 		return r, false
 	}
-	paired := t.pairAllowsByOwnerTab(person, tab, viewer, time.Now().UTC())
+	paired := t.pairAllowsByOwnerTab(person, tab, viewer, crewPairNow())
 	if !paired && !t.agentInTeam(person, tab) {
 		return r, false
 	}
@@ -864,7 +864,7 @@ func crewMemberMacAgentForWithReason(ctx context.Context, project, key, caller s
 	if !crewTeamMemberCurrent(t, caller) {
 		return person, crewMacTeamTab{Tab: tab}, "caller_not_member", false
 	}
-	if !t.agentAskable(person, tab) && (caller == person || !t.pairAllowsByOwnerTab(person, tab, caller, time.Now().UTC())) {
+	if !t.agentAskable(person, tab) && (caller == person || !t.pairAllowsByOwnerTab(person, tab, caller, crewPairNow())) {
 		return person, crewMacTeamTab{Tab: tab}, "not_shared", false
 	}
 	for _, mt := range crewMacTabsFor(ctx, person, project, caller) {

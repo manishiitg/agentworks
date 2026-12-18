@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 )
 
 // Pair ("Work together in this chat": Only me, Chosen people or Whole Team) controls who reads a chat and types in it
@@ -68,7 +67,7 @@ func (api *StreamingAPI) crewMacChatLimit(r *http.Request, project, conversation
 	if person == "" || person == viewer {
 		return nil
 	}
-	if t.pairAllowsByOwnerTab(person, tab, viewer, time.Now().UTC()) {
+	if t.pairAllowsByOwnerTab(person, tab, viewer, crewPairNow()) {
 		return nil
 	}
 	return &crewChatRefusal{project: project, person: person, agent: tab}
@@ -99,7 +98,7 @@ func (api *StreamingAPI) crewSessionLimitFor(r *http.Request, session string, sc
 	if err != nil {
 		return nil // the read's own check cannot place this chat either and refuses it
 	}
-	now := time.Now().UTC()
+	now := crewPairNow()
 	for _, record := range doc.Entries {
 		if record.SessionID != session || record.ProfileID != crewProfileID {
 			continue
