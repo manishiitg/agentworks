@@ -22,7 +22,6 @@ import (
 
 func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
-	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 
 	f := newExternalToolsFixture(t)
@@ -74,6 +73,15 @@ func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 			Folder:    crewTeamFolder{ID: "shared-secret", Folders: []string{"team"}},
 		},
 	} {
+		if err := defaultProjectOwners().Register(projectOwnerRecord{
+			Product:   "work",
+			Folder:    tc.ProjectID + "-folder",
+			OwnerID:   "owner",
+			Shared:    true,
+			ProjectID: tc.ProjectID,
+		}); err != nil {
+			t.Fatalf("register owner %s: %v", tc.ProjectID, err)
+		}
 		if err := writeCrewTeamAgentFixture(tc); err != nil {
 			t.Fatalf("seed %s: %v", tc.ProjectID, err)
 		}
