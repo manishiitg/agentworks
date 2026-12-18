@@ -67,7 +67,7 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 			ID: "inbox-other-caller",
 			Endpoints: [2]agentMessageEndpoint{
 				{Kind: triggerCallerUser, UserID: "owner", External: true, NamedAgentID: "agent-other"},
-				{Kind: triggerCallerCrew, UserID: "owner", ID: "crew-a"},
+				{Kind: triggerCallerCrew, UserID: "owner", ID: "crew-a", NamedAgentID: "agent-peer"},
 			},
 		},
 	)
