@@ -1385,88 +1385,39 @@ func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
 						<-agentMessageWakeSem
 					})
 				}
-				tracker.onStarted = releaseWakeSlot
+				started := make(chan struct{})
+				var startedOnce sync.Once
+				tracker.onStarted = func() {
+					releaseWakeSlot()
+					startedOnce.Do(func() { close(started) })
+				}
 				deliveryStart = time.Now()
 				deliveryCtx, cancel = context.WithTimeout(context.WithValue(internalBotRequestContext(ctx, dest.UserID), agentMessageTurnStartedKey{}, &tracker), agentMessageDeliveryWait)
-				func() {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
 					defer releaseWakeSlot()
 					session, deliveryErr = api.deliverAgentMessage(deliveryCtx, conv, msg)
 				}()
-			}
-			// Only count a deadline as delivered when the receiving turn actually started;
-			// a timeout during pre-turn preparation or routing falls through to retry/undeliverable.
-			stillRunning := agentDeliveryTimedOutRunning(steer, tracker.started.Load(), deliveryErr, deliveryCtx.Err())
-			cancel()
-			if deliveryErr != nil {
-				// A retried failure (paused watcher, no turn) logs once per change, not every retry.
-				logOnChange("agent_message_delivery_err|"+msg.ID, "[AGENT_MESSAGE] kind=%s delivery call for %s failed (session=%s started=%t err=%v)", msg.MessageType, msg.ID, session, tracker.started.Load(), deliveryErr)
-			} else {
-				log.Printf("[AGENT_MESSAGE] kind=%s delivery call for %s returned after %dms (session=%s started=%t err=<nil>)", msg.MessageType, msg.ID, time.Since(deliveryStart).Milliseconds(), session, tracker.started.Load())
-			}
-			if stillRunning {
-				log.Printf("[AGENT_MESSAGE] delivery %s in %s: the receiving turn is still queued or running after %s; counted as delivered", msg.ID, conv.ID, agentMessageDeliveryWait)
-				deliveryErr = nil
-			}
-			var held conditiontrigger.HoldError
-			hold := errors.Is(deliveryErr, conditiontrigger.ErrPaused) || errors.As(deliveryErr, &held)
-			retry := !hold && agentDeliveryRetryable(deliveryErr) && msg.DeliveryAttempts+1 < agentMessageDeliveryAttempts
-			if deliveryErr != nil && !hold {
-				log.Printf("[AGENT_MESSAGE] delivery %s in %s failed (attempt %d, retry=%t): %v", msg.ID, conv.ID, msg.DeliveryAttempts+1, retry, deliveryErr)
+				// The delivery call returns only when the receiving turn ends. Holding this chat's lane and this
+				// inbox's queue for that whole turn made every later message to the chat wait behind it without
+				// ever reaching the busy check (busy_waits=0, ~15 min lag behind a long turn). Once the turn is
+				// running in the chat, later messages see it as busy and follow the usual rules (steer or wait for
+				// their own turn), so the lane is released and this message finishes in the background.
+				if agentMessageTurnRunning(started, done, func() bool { return agentMessageTurnOccupied(api, tracker.Session()) }) {
+					log.Printf("[AGENT_MESSAGE] event=delivery_released message=%s thread=%s session=%s reason=turn_running", msg.ID, id, tracker.Session())
+					lane.Unlock()
+					go func() {
+						<-done
+						api.completeAgentMessageDelivery(ctx, id, conv, msg, false, &tracker, session, deliveryErr, deliveryStart, deliveryCtx, cancel)
+						api.kickAgentMessages(id)
+					}()
+					continue
+				}
+				<-done
 			}
 			lane.Unlock()
-			agentMessageMu.Lock()
-			s, err = readAgentMessageStore(ctx)
-			if err == nil {
-				for i := range s.Conversations {
-					c := &s.Conversations[i]
-					if c.ID != id {
-						continue
-					}
-					if session != "" {
-						c.Endpoints[1-msg.From].Session = session
-					}
-					for j := range c.Messages {
-						m := &c.Messages[j]
-						if m.ID == msg.ID {
-							if deliveryErr != nil {
-								m.Delivery = "undeliverable"
-								m.Error = deliveryErr.Error()
-								if errors.Is(deliveryErr, errAgentMessageSteerUnconfirmed) {
-									m.Delivery = "unconfirmed"
-								}
-								if hold {
-									m.Delivery = "pending"
-									m.Error = ""
-								}
-								if retry {
-									m.Delivery = "pending"
-									m.DeliveryAttempts++
-								}
-							} else {
-								m.Delivery = "delivered"
-								stampReceipt(m, m.Delivery, time.Now().UTC())
-								if m.MessageType == "request" && session != "" {
-									m.TaskProgress.Session = session
-									if m.TaskProgress.NextWake.IsZero() {
-										m.TaskProgress.NextWake = time.Now().Add(agentTaskWakeDelay(0))
-									}
-								}
-							}
-							logOnChange("agent_message_outcome|"+m.ID, "[AGENT_MESSAGE] action=delivery thread=%s message=%s outcome=%s recipient=%s", c.ID, m.ID, m.Delivery, c.Endpoints[1-msg.From].ID)
-							break
-						}
-					}
-					break
-				}
-				_ = saveAgentMessageStore(ctx, s)
-			}
-			agentMessageMu.Unlock()
-			if deliveryErr == nil && msg.TaskReplyTo != "" {
-				log.Printf("[AGENT_MESSAGE] event=sender_woken thread=%s task=%s message=%s", conv.ID, msg.TaskReplyTo, msg.ID)
-			}
-			if deliveryErr == nil && session != "" {
-				go api.continueAgentBridgeTask(session)
-			}
+			hold, retry := api.completeAgentMessageDelivery(ctx, id, conv, msg, steer, &tracker, session, deliveryErr, deliveryStart, deliveryCtx, cancel)
 			if hold {
 				followPending = false
 				return
@@ -1476,6 +1427,85 @@ func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
 			}
 		}
 	}()
+}
+
+// completeAgentMessageDelivery records how one delivery call ended (delivered, held, retried or undeliverable).
+// It runs inline, or in the background once the receiving turn is running (delivery_released).
+func (api *StreamingAPI) completeAgentMessageDelivery(ctx context.Context, id string, conv agentConversation, msg agentMessage, steer bool, tracker *agentMessageTurnTracker, session string, deliveryErr error, deliveryStart time.Time, deliveryCtx context.Context, cancel context.CancelFunc) (hold, retry bool) {
+	// Only count a deadline as delivered when the receiving turn actually started;
+	// a timeout during pre-turn preparation or routing falls through to retry/undeliverable.
+	stillRunning := agentDeliveryTimedOutRunning(steer, tracker.started.Load(), deliveryErr, deliveryCtx.Err())
+	cancel()
+	if deliveryErr != nil {
+		// A retried failure (paused watcher, no turn) logs once per change, not every retry.
+		logOnChange("agent_message_delivery_err|"+msg.ID, "[AGENT_MESSAGE] kind=%s delivery call for %s failed (session=%s started=%t err=%v)", msg.MessageType, msg.ID, session, tracker.started.Load(), deliveryErr)
+	} else {
+		log.Printf("[AGENT_MESSAGE] kind=%s delivery call for %s returned after %dms (session=%s started=%t err=<nil>)", msg.MessageType, msg.ID, time.Since(deliveryStart).Milliseconds(), session, tracker.started.Load())
+	}
+	if stillRunning {
+		log.Printf("[AGENT_MESSAGE] delivery %s in %s: the receiving turn is still queued or running after %s; counted as delivered", msg.ID, conv.ID, agentMessageDeliveryWait)
+		deliveryErr = nil
+	}
+	var held conditiontrigger.HoldError
+	hold = errors.Is(deliveryErr, conditiontrigger.ErrPaused) || errors.As(deliveryErr, &held)
+	retry = !hold && agentDeliveryRetryable(deliveryErr) && msg.DeliveryAttempts+1 < agentMessageDeliveryAttempts
+	if deliveryErr != nil && !hold {
+		log.Printf("[AGENT_MESSAGE] delivery %s in %s failed (attempt %d, retry=%t): %v", msg.ID, conv.ID, msg.DeliveryAttempts+1, retry, deliveryErr)
+	}
+	agentMessageMu.Lock()
+	s, err := readAgentMessageStore(ctx)
+	if err == nil {
+		for i := range s.Conversations {
+			c := &s.Conversations[i]
+			if c.ID != id {
+				continue
+			}
+			if session != "" {
+				c.Endpoints[1-msg.From].Session = session
+			}
+			for j := range c.Messages {
+				m := &c.Messages[j]
+				if m.ID == msg.ID {
+					if deliveryErr != nil {
+						m.Delivery = "undeliverable"
+						m.Error = deliveryErr.Error()
+						if errors.Is(deliveryErr, errAgentMessageSteerUnconfirmed) {
+							m.Delivery = "unconfirmed"
+						}
+						if hold {
+							m.Delivery = "pending"
+							m.Error = ""
+						}
+						if retry {
+							m.Delivery = "pending"
+							m.DeliveryAttempts++
+						}
+					} else {
+						m.Delivery = "delivered"
+						stampReceipt(m, m.Delivery, time.Now().UTC())
+						if m.MessageType == "request" && session != "" {
+							m.TaskProgress.Session = session
+							if m.TaskProgress.NextWake.IsZero() {
+								m.TaskProgress.NextWake = time.Now().Add(agentTaskWakeDelay(0))
+							}
+						}
+					}
+					logOnChange("agent_message_outcome|"+m.ID, "[AGENT_MESSAGE] action=delivery thread=%s message=%s outcome=%s recipient=%s", c.ID, m.ID, m.Delivery, c.Endpoints[1-msg.From].ID)
+					break
+				}
+			}
+			break
+		}
+		_ = saveAgentMessageStore(ctx, s)
+	}
+	agentMessageMu.Unlock()
+	if deliveryErr == nil && msg.TaskReplyTo != "" {
+		log.Printf("[AGENT_MESSAGE] event=sender_woken thread=%s task=%s message=%s", conv.ID, msg.TaskReplyTo, msg.ID)
+	}
+	if deliveryErr == nil && session != "" {
+		go api.continueAgentBridgeTask(session)
+	}
+	return hold, retry
 }
 
 // agentMessageDeliveryWait bounds one delivery call, including waiting for a busy receiving chat.
@@ -1490,7 +1520,57 @@ type agentMessageTurnStartedKey struct{}
 
 type agentMessageTurnTracker struct {
 	started   atomic.Bool
+	session   atomic.Value
 	onStarted func()
+}
+
+// Session is the receiving chat the delivery started its turn in ("" before the turn starts).
+func (t *agentMessageTurnTracker) Session() string {
+	if v, ok := t.session.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// noteAgentMessageTurnSession records the receiving chat before its turn starts, so the delivery worker can tell
+// when that chat shows the turn as running.
+func noteAgentMessageTurnSession(ctx context.Context, session string) {
+	if tracker, ok := ctx.Value(agentMessageTurnStartedKey{}).(*agentMessageTurnTracker); ok && tracker != nil {
+		tracker.session.Store(session)
+	}
+}
+
+// agentMessageTurnOccupied is the chat's own busy check; a variable so a test can stand in for a running turn.
+var agentMessageTurnOccupied = func(api *StreamingAPI, session string) bool {
+	return session != "" && api.conversationTurnOccupied(session)
+}
+
+// agentMessageTurnRunningWait bounds how long a started delivery waits for its chat to show the turn as running
+// before it releases the lane; past it the worker keeps the lane until the call returns, as before.
+var agentMessageTurnRunningWait = 10 * time.Second
+
+// agentMessageTurnRunning reports whether the delivered message's turn is running in the receiving chat, so later
+// messages will see the chat as busy. False when the call ended first, or the turn never showed as running in time.
+func agentMessageTurnRunning(started, done <-chan struct{}, occupied func() bool) bool {
+	select {
+	case <-done:
+		return false
+	case <-started:
+	}
+	deadline := time.Now().Add(agentMessageTurnRunningWait)
+	for {
+		if occupied() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-done:
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func markAgentMessageTurnStarted(ctx context.Context) {
@@ -1986,6 +2066,7 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 	var result internalSessionTurnResult
 	agentMessageTurns.Store(m.ID, session)
 	defer agentMessageTurns.Delete(m.ID)
+	noteAgentMessageTurnSession(ctx, session)
 	markAgentMessageTurnStarted(ctx)
 	if agentMessageTurn != nil {
 		result, err = agentMessageTurn(api, ctx, reqMap, session, dest.UserID)

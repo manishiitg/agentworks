@@ -6,6 +6,7 @@ import (
 	"errors"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -582,5 +583,104 @@ func TestAgentMessageWakeSlotsReleaseOnTurnStartAndDontBurnDeliveryTimeout(t *te
 	m5 := waitDelivered(inbox5)
 	if m5.Delivery != "delivered" || m5.DeliveryAttempts != 0 {
 		t.Fatalf("message timed out while waiting for wake slot: delivery=%q attempts=%d err=%q", m5.Delivery, m5.DeliveryAttempts, m5.Error)
+	}
+}
+
+// A delivered message held its chat's delivery lane until the turn it started ended, so later messages to that
+// chat (Slack watch replies, worker updates) queued behind a long turn without reaching the busy check
+// (busy_waits=0, ~15 min lag). Once the turn runs in the chat, the lane must be free; the message still counts as
+// delivered when its turn ends.
+func TestAgentMessageReleasesChatLaneOnceItsTurnRuns(t *testing.T) {
+	env := newTriggerLinkEnv(t)
+	env.api.eventStore = openClientIdentityTestStore(t, "release-lane-test")
+	env.api.agentProfiles = env.svc.registry
+	crewOwnerTabsFixture(t, env)
+	ctx := internalBotRequestContext(context.Background(), "owner")
+	baseTarget, err := resolveTriggerTarget(ctx, GetUserFromContext(ctx), "crew:Beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := env.svc.registry.Resolve("work", 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := resolveProductConversationBinding(ctx, "owner", profile, "beta:chat:release-lane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "Busy agent"
+	if _, err := defaultProductConversationRegistryStore().setAgentIdentity(ctx, "owner", "work", record.ConversationKey, &name, nil, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	target, err := env.api.resolveAgentChatTarget(ctx, baseTarget, record.ConversationKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var running atomic.Bool
+	oldOccupied := agentMessageTurnOccupied
+	agentMessageTurnOccupied = func(_ *StreamingAPI, session string) bool { return session != "" && running.Load() }
+	oldTurn := agentMessageTurn
+	t.Cleanup(func() { agentMessageTurn = oldTurn; agentMessageTurnOccupied = oldOccupied })
+	started := make(chan string, 1)
+	finish := make(chan struct{})
+	agentMessageTurn = func(_ *StreamingAPI, _ context.Context, _ map[string]interface{}, session, _ string) (internalSessionTurnResult, error) {
+		running.Store(true)
+		defer running.Store(false)
+		started <- session
+		<-finish
+		return internalSessionTurnResult{FinalResponse: "ok"}, nil
+	}
+
+	caller := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerUser, ID: "owner"}, Label: "Coordinator"}
+	receipt, err := env.api.sendAgentMessage(ctx, "owner", caller, target, "long task", "", "release-lane-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	select {
+	case session = <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the receiving turn did not start")
+	}
+	got := make(chan struct{})
+	go func() {
+		lane := lockAgentMessageLane("owner:" + session)
+		lane.Unlock()
+		close(got)
+	}()
+	select {
+	case <-got:
+	case <-time.After(3 * time.Second):
+		close(finish)
+		t.Fatal("the chat's delivery lane stayed held while the delivered turn was running")
+	}
+	close(finish)
+	inbox := receipt["inbox_id"].(string)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		agentMessageMu.Lock()
+		s, readErr := readAgentMessageStore(ctx)
+		agentMessageMu.Unlock()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		delivered := false
+		for _, c := range s.Conversations {
+			if c.ID == inbox && len(c.Messages) > 0 && c.Messages[0].Delivery == "delivered" {
+				delivered = true
+			}
+		}
+		if delivered {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the message was not recorded as delivered after its turn ended")
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 }
