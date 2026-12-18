@@ -686,7 +686,7 @@ func (api *StreamingAPI) receiveOnlineApp(r *http.Request, c *UserClaims, id, ex
 		return out, fmt.Errorf("The app was edited online. Resolve those changes before republishing")
 	}
 	out.stage = "release_validation"
-	req := dashboards.Request{Root: t.Root, Action: "create", ID: id, Title: rel.Page.Title, Files: rel.Page.Files, Edit: true}
+	req := dashboards.Request{Root: t.Root, Action: "create", ID: id, Title: rel.Page.Title, Description: rel.Page.Description, Icon: rel.Page.Icon, Image: rel.Page.Image, Files: rel.Page.Files, Edit: true}
 	if expected != "" && !in.WorkflowOnly {
 		if len(rel.Tables) > 0 {
 			return out, fmt.Errorf("An update cannot replace online data")

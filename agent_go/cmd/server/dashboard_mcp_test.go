@@ -48,7 +48,7 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 		result := callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": retired, "arguments": map[string]any{}})
 		requireRemoteError(t, result, "retired dashboard entry point", "unknown_tool")
 	}
-	created := call("dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "overview", "title": "Overview", "files": map[string]any{"index.html": "<!doctype html><html><head><title>Overview</title></head><body><p>First</p></body></html>"}})
+	created := call("dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": "overview", "title": "Overview", "files": map[string]any{"index.html": "<!doctype html><html><head><title>Overview</title></head><body><p>First</p></body></html>"}})
 	rev1 := created["dashboard"].(map[string]any)["revision"].(string)
 	validation := call("dashboard", map[string]any{"action": "validate", "workflow_id": "invoices", "dashboard_id": "overview", "revision": rev1})
 	if validation["valid"] != true {
@@ -219,7 +219,7 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 		t.Fatal(err)
 	}
 	f.write(t, "Crew/dashboard-team/.agentworks/settings/product.json", `{"id":"dashboard-team","product":"work","title":"Team"}`)
-	crewCreated := call("dashboard", map[string]any{"action": "create", "workspace": "Crew/dashboard-team", "dashboard_id": "team", "title": "Team", "files": map[string]any{"index.html": "<html><title>Team</title><body>Shared Crew</body></html>"}})
+	crewCreated := call("dashboard", map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Crew/dashboard-team", "dashboard_id": "team", "title": "Team", "files": map[string]any{"index.html": "<html><title>Team</title><body>Shared Crew</body></html>"}})
 	crewRevision := crewCreated["dashboard"].(map[string]any)["revision"].(string)
 	crewList := callRemoteTool(t, ctx, rcli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "list", "workspace": "Crew/dashboard-team"}})
 	requireRemoteSuccess(t, crewList, "Crew reader discovery through canonical root")

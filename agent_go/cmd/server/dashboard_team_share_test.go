@@ -112,7 +112,7 @@ func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 	}
 	save := func(text string) {
 		t.Helper()
-		dashboard(map[string]any{"action": "update", "title": "Page plan", "files": map[string]string{"index.html": "<html><head></head><body>" + text + "</body></html>"}})
+		dashboard(map[string]any{"action": "update", "title": "Page plan", "description": testPageDescription, "icon": testPageIcon, "files": map[string]string{"index.html": "<html><head></head><body>" + text + "</body></html>"}})
 	}
 	copyHas := func(text string) {
 		t.Helper()

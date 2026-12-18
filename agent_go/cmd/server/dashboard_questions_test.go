@@ -109,7 +109,7 @@ func TestDashboardQuestionHTTPContract(t *testing.T) {
 	}
 	op := func(action, root, slug, revision, text string) map[string]any {
 		t.Helper()
-		return call("owner", http.MethodPost, "/api/dashboards", map[string]any{"action": action, "workspace": root, "dashboard_id": slug, "expected_revision": revision, "title": "Overview", "files": map[string]string{"index.html": "<!doctype html><html><head><title>Overview</title></head><body>" + text + "</body></html>"}}, 200)
+		return call("owner", http.MethodPost, "/api/dashboards", map[string]any{"action": action, "workspace": root, "dashboard_id": slug, "expected_revision": revision, "title": "Overview", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "files": map[string]string{"index.html": "<!doctype html><html><head><title>Overview</title></head><body>" + text + "</body></html>"}}, 200)
 	}
 	root, slug := "Workflow/invoices", "overview"
 	created := op("create", root, slug, "", "Total: 42")

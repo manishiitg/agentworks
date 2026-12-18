@@ -268,7 +268,7 @@ func TestCrewDashboardChatCannotRetargetSharing(t *testing.T) {
 	}
 	// PLAT-825-113: a selected action must not admit its whole family. Seed a
 	// real draft through the same bound service so get succeeds before refusal.
-	if _, err := reg.tools["dashboard"].exec(ctx, map[string]any{"action": "create", "dashboard_id": "selection", "title": "Selection", "files": map[string]any{"index.html": "<!doctype html><html><head><title>Selection</title></head><body>Selection</body></html>"}}); err != nil {
+	if _, err := reg.tools["dashboard"].exec(ctx, map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "dashboard_id": "selection", "title": "Selection", "files": map[string]any{"index.html": "<!doctype html><html><head><title>Selection</title></head><body>Selection</body></html>"}}); err != nil {
 		t.Fatal(err)
 	}
 	partial := &productSurfaceDraft{gate: newProductToolGateForAllowlist("partial", []string{"dashboard.get"})}
@@ -279,7 +279,7 @@ func TestCrewDashboardChatCannotRetargetSharing(t *testing.T) {
 	if _, err := partial.tools["dashboard"].exec(ctx, map[string]any{"action": "get", "dashboard_id": "selection"}); err != nil {
 		t.Fatalf("selected dashboard.get refused: %v", err)
 	}
-	if _, err := partial.tools["dashboard"].exec(ctx, map[string]any{"action": "create", "dashboard_id": "forbidden", "title": "Forbidden", "files": map[string]any{"index.html": "<p>Forbidden</p>"}}); err == nil || !strings.Contains(err.Error(), "unavailable in this chat") {
+	if _, err := partial.tools["dashboard"].exec(ctx, map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "dashboard_id": "forbidden", "title": "Forbidden", "files": map[string]any{"index.html": "<p>Forbidden</p>"}}); err == nil || !strings.Contains(err.Error(), "unavailable in this chat") {
 		t.Fatalf("partial selection widened to create: %v", err)
 	}
 	foreign := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "other"})

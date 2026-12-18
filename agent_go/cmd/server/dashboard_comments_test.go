@@ -56,7 +56,7 @@ func TestArtifactCommentsFollowWhoMayOpenAndChangeThePage(t *testing.T) {
 	}
 	page := func(id string, artifact bool) string {
 		t.Helper()
-		call := map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": id, "title": "Plan", "artifact": artifact, "files": map[string]string{"index.html": "<p>Launch on 7 October</p>"}}
+		call := map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": "Workflow/invoices", "dashboard_id": id, "title": "Plan", "artifact": artifact, "files": map[string]string{"index.html": "<p>Launch on 7 October</p>"}}
 		do("owner", http.MethodPost, "/api/dashboards", 200, call)
 		got := do("owner", http.MethodPost, "/api/dashboards", 200, map[string]any{"action": "get", "workspace": "Workflow/invoices", "dashboard_id": id})
 		return "/api/dashboards/" + got["resource_id"].(string) + "/comments"
@@ -132,7 +132,7 @@ func TestArtifactCommentsGoToTheAgentThatMadeThePage(t *testing.T) {
 		}
 		return w
 	}
-	dashboard(map[string]any{"action": "create", "title": "Plan", "artifact": true, "files": map[string]string{"index.html": "<p>Launch on 7 October</p>"}})
+	dashboard(map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "title": "Plan", "artifact": true, "files": map[string]string{"index.html": "<p>Launch on 7 October</p>"}})
 	target, err := f.api.dashboardTarget(ctx, owner, externalCommandCrewRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestArtifactCommentsA1A2VisibilityAndTitlePrivacy(t *testing.T) {
 	}
 
 	// Owner creates an Artifact from that private chat (so artifact_agents points to owner's Only-me chat).
-	raw, _ := json.Marshal(map[string]any{"action": "create", "workspace": externalCommandCrewRoot, "dashboard_id": "plan", "title": "Plan", "artifact": true, "files": map[string]string{"index.html": "<p>Draft</p>"}})
+	raw, _ := json.Marshal(map[string]any{"action": "create", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "workspace": externalCommandCrewRoot, "dashboard_id": "plan", "title": "Plan", "artifact": true, "files": map[string]string{"index.html": "<p>Draft</p>"}})
 	w := httptest.NewRecorder()
 	req := adminRequest(http.MethodPost, "/api/dashboards", string(raw), owner, nil)
 	f.api.handleDashboards(w, req.WithContext(context.WithValue(req.Context(), common.ChatSessionIDKey, "sess-private")))

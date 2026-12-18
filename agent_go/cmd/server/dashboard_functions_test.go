@@ -55,7 +55,7 @@ func TestDashboardFunctionRoutesFollowTheDashboardProject(t *testing.T) {
 	}
 	op := func(action, revision string) map[string]any {
 		t.Helper()
-		status, out := do("owner", http.MethodPost, "/api/dashboards", map[string]any{"action": action, "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": revision, "title": "Overview", "files": map[string]string{"index.html": "<p>Total</p>"}})
+		status, out := do("owner", http.MethodPost, "/api/dashboards", map[string]any{"action": action, "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": revision, "title": "Overview", "description": testPageDescription, "icon": testPageIcon, "image": testPageImage, "files": map[string]string{"index.html": "<p>Total</p>"}})
 		if status != 200 {
 			t.Fatalf("%s: %d %v", action, status, out)
 		}
