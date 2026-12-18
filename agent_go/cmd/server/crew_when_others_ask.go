@@ -462,8 +462,12 @@ func askerIsNotAgentOwner(ctx context.Context, req *QueryRequest, userID, ownerI
 	case req.BotPlatform != "" && strings.TrimSpace(req.BotUserID) != "" && GetUserFromContext(ctx) != nil && GetUserFromContext(ctx).Provider == "bot_route":
 		askerID, askerName = req.BotPlatform+":"+req.BotUserID, req.BotUserName
 		if featureflags.On("online_agents_v1") {
-			if who, _ := resolvePlaceSender(ctx, req.BotPlatform, req.BotUserID, ""); who != "" {
-				askerID = who // v1 §9: the same matching as Watchers
+			// v1 §9: the same matching as Watchers. A match only picks the guidance line; it never makes the sender
+			// the owner, who alone may change the agent's instructions, limits or sharing.
+			if who, method := resolvePlaceSender(ctx, req.BotPlatform, req.BotUserID, ""); who != "" && sanitizeUserIDForPath(who) != sanitizeUserIDForPath(owner) {
+				askerID = who
+			} else if who != "" {
+				log.Printf("[PLACE_IDENTITY] event=owner_match_ignored place=%s external=%s method=%s reason=owner_needs_sign_in", req.BotPlatform, req.BotUserID, method)
 			}
 		}
 	default:

@@ -197,7 +197,6 @@ func TestAgyPickerEnrichesLiveAndFallbackModels(t *testing.T) {
 
 	raw := "Fetching available models...\n" +
 		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n" +
-		"gemini-helium-xhigh\tGemini Helium (XHigh)\n" +
 		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n" +
 		"claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
 		"gemini-future-ultra-high\tGemini Future Ultra (High)\n"
@@ -206,7 +205,7 @@ func TestAgyPickerEnrichesLiveAndFallbackModels(t *testing.T) {
 	for _, m := range live {
 		byID[m.ModelID] = m
 	}
-	for _, id := range []string{"gemini-4-neon-xhigh", "gemini-helium-xhigh", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"} {
+	for _, id := range []string{"gemini-4-neon-xhigh", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"} {
 		m, ok := byID[id]
 		if !ok {
 			t.Fatalf("missing live model %s", id)

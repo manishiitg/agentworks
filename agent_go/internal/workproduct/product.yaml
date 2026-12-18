@@ -167,7 +167,7 @@ profile:
       - id: agy-cli
         label: Antigravity CLI
         provider: agy-cli
-        model_id: gemini-4-neon-high
+        model_id: gemini-4-hydrogen-high
         reasoning_efforts: [low, medium, high, xhigh]
         options:
           reasoning_effort: high

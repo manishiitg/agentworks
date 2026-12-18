@@ -53,7 +53,7 @@ const (
 	DefaultCursorCLIModel = "auto"
 	DefaultPiCLIModel     = picli.DefaultModelID
 	DefaultMuseCLIModel   = "muse-spark-1.3"
-	DefaultAgyCLIModel    = "gemini-4-neon-high"
+	DefaultAgyCLIModel    = "gemini-3.8-flash-high"
 	DefaultACPCLIModel    = "opencode"
 
 	// EnvClaudeCodeTransport selects the Claude Code provider transport.
