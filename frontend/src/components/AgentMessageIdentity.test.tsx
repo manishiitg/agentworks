@@ -20,10 +20,10 @@ it('shows current server names and keeps raw addresses in the tooltip', async ()
   const host = document.createElement('div'), root = createRoot(host)
   try {
     await act(async () => root.render(<AgentMessageIdentity inboxID="inbox-example" messageID="message" sent />))
-    expect(host.querySelector('.truncate')?.textContent).toBe('You → Reviewer')
+    expect(host.querySelector('.truncate')?.textContent).toBe('Reviewer')
     expect(host.textContent).not.toContain('app-opaque')
     await act(async () => { window.dispatchEvent(new Event('focus')) })
-    expect(host.querySelector('.truncate')?.textContent).toBe('You → Updated reviewer')
+    expect(host.querySelector('.truncate')?.textContent).toBe('Updated reviewer')
     expect(host.querySelector('[title="agent:app-opaque"]')).not.toBeNull()
     // The person is the photo (name on hover), not written out (#8880).
     expect(host.querySelector('[title="Example Person"]')).not.toBeNull()
