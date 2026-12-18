@@ -333,21 +333,16 @@ func (api *StreamingAPI) personalMCPSearchWork(ctx context.Context, claims *User
 							truncated = true
 							break
 						}
-						snippet := ""
-						at := ""
-						if len(ch.Matches) > 0 {
-							m := ch.Matches[0]
-							snippet = personalMCPScrubSecrets(firstNonEmptyTrimmed(m.Reply, m.Asked))
-							at = m.At
-						}
+						snippet := personalMCPScrubSecrets(firstNonEmptyTrimmed(ch.Snippet, ch.Reply, ch.Asked))
+						id := firstNonEmptyTrimmed(ch.Address, ch.AgentName)
 						hits = append(hits, personalMCPSearchHit{
 							Kind:        "chat",
 							ProjectID:   team.ProjectID,
 							ProjectName: team.TeamName,
-							ID:          team.ProjectID + ":" + ch.AgentID,
-							Title:       firstNonEmptyTrimmed(ch.Agent, ch.AgentID),
+							ID:          team.ProjectID + ":" + id,
+							Title:       firstNonEmptyTrimmed(ch.AgentName, id),
 							Person:      ch.Person,
-							At:          at,
+							At:          ch.At,
 							Snippet:     personalMCPClipText(snippet, 240),
 						})
 					}
@@ -358,18 +353,14 @@ func (api *StreamingAPI) personalMCPSearchWork(ctx context.Context, claims *User
 							truncated = true
 							break
 						}
-						snippet := ""
-						if len(doc.Matches) > 0 {
-							snippet = personalMCPScrubSecrets(doc.Matches[0].Text)
-						}
 						hits = append(hits, personalMCPSearchHit{
 							Kind:        "knowledge",
 							ProjectID:   team.ProjectID,
 							ProjectName: team.TeamName,
-							ID:          team.ProjectID + ":" + doc.Path,
-							Title:       doc.Path,
+							ID:          team.ProjectID + ":" + doc.Source,
+							Title:       firstNonEmptyTrimmed(doc.Section, doc.Source),
 							At:          doc.Date,
-							Snippet:     personalMCPClipText(snippet, 240),
+							Snippet:     personalMCPClipText(personalMCPScrubSecrets(doc.Text), 240),
 						})
 					}
 				}
