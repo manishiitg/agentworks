@@ -43,6 +43,7 @@ func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 				"ag-readable": {
 					ID:      "ag-readable",
 					OwnerID: "owner",
+					Tab:     "tab-readable",
 					Name:    "Invoice API",
 					ChatKey: "chat-readable",
 					InTeam:  true,
@@ -50,6 +51,7 @@ func TestPersonalMCPCatchUpMultiTeamAndAnnotations(t *testing.T) {
 				"ag-private": {
 					ID:      "ag-private",
 					OwnerID: "owner",
+					Tab:     "tab-private",
 					Name:    "Private Scratchpad",
 					ChatKey: "chat-private",
 					InTeam:  false,
