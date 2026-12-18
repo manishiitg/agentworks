@@ -63,7 +63,6 @@ type WorkflowManifest struct {
 	// Description is one short line about what the workflow is for. Shown next to the name in Slack's "who should answer"
 	// picker, MCP lists and the Slack target list. Optional.
 	Description      string               `json:"description,omitempty"`
-	Icon             string               `json:"icon,omitempty"` // script.json's icon: one emoji or a data:image URL
 	DeclaredSecrets  []string             `json:"secrets,omitempty"` // Names from script.json; never Vault values or selections.
 	ChatInstructions string               `json:"chat_instructions,omitempty"`
 	Icon             string               `json:"icon,omitempty"`

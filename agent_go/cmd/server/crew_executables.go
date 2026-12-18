@@ -17,10 +17,10 @@ import (
 
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
-	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
 // Crew executable identities live outside editable workspace files. The shared
@@ -451,9 +451,9 @@ func (api *StreamingAPI) handleCrewExecutables(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Keep the description short (up to 500 characters).", http.StatusBadRequest)
 		return
 	}
-	icon, iconErr := dashboards.ResolveIcon(input.Icon)
-	if iconErr != nil {
-		http.Error(w, "The workflow's icon must be one emoji (like 📊) or a small data:image URL.", http.StatusBadRequest)
+	icon := strings.TrimSpace(input.Icon)
+	if reason := workflowtypes.ValidateIcon(icon); reason != "" {
+		http.Error(w, "The workflow's icon must be one emoji (like 📊) or a small image: "+reason+".", http.StatusBadRequest)
 		return
 	}
 	if input.Kind != "" && input.Kind != "script" {

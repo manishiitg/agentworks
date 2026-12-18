@@ -58,9 +58,6 @@ func resolveIcon(icon string, files map[string]string) (string, error) {
 	return icon, nil
 }
 
-// ResolveIcon checks an icon given without a page (a workflow's, #8041): one emoji or a data:image URL.
-func ResolveIcon(icon string) (string, error) { return resolveIcon(icon, nil) }
-
 // IconURL is an icon as an image address: a data: URL as saved, or an emoji drawn as SVG. "" for no icon.
 func IconURL(icon string) string {
 	if icon == "" || strings.HasPrefix(icon, "data:") {
