@@ -144,3 +144,22 @@ func TestTeamContextGitHubBrainRepoAndGuide(t *testing.T) {
 		t.Fatalf("unexpected org-only guide: %q", orgOnlyGuide)
 	}
 }
+
+func TestRemoteTeamBrainRepoCache(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	if got := cachedRemoteTeamBrainRepo("proj-1"); got != "" {
+		t.Fatalf("expected empty cache initially, got %q", got)
+	}
+	cacheRemoteTeamBrainRepo("proj-1", "https://github.com/acme/team-brain")
+	if got := cachedRemoteTeamBrainRepo("proj-1"); got != "acme/team-brain" {
+		t.Fatalf("expected normalized cached repo acme/team-brain, got %q", got)
+	}
+	if got := teamBrainRepoForProject("proj-1"); got != "acme/team-brain" {
+		t.Fatalf("expected teamBrainRepoForProject to read cached remote repo, got %q", got)
+	}
+	cacheRemoteTeamBrainRepo("proj-1", "")
+	if got := cachedRemoteTeamBrainRepo("proj-1"); got != "" {
+		t.Fatalf("expected cleared cache, got %q", got)
+	}
+}
