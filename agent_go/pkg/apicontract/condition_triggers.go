@@ -305,36 +305,38 @@ type ConditionTarget struct {
 
 // ConditionTrigger is the wire DTO returned by /api/condition-triggers for list, create, and update.
 type ConditionTrigger struct {
-	GitHubPR         *ConditionGitHubPR     `json:"github_pr,omitempty"`
-	ReplyWait        *ReplyWaitConfig       `json:"reply_wait,omitempty"`
-	ID               string                 `json:"id"`
-	Name             string                 `json:"name"`
-	Enabled          bool                   `json:"enabled"`
-	CreatedAt        string                 `json:"created_at,omitempty"`
-	CheckMode        ConditionCheckMode     `json:"check_mode,omitempty"`
-	EmailSource      ConditionEmailSource   `json:"email_source,omitempty"`
-	EmailAccountID   string                 `json:"email_account_id,omitempty"`
-	EmailSince       int64                  `json:"email_since,omitempty"`
-	EventAuthMode    ConditionEventAuthMode `json:"event_auth_mode,omitempty"`
-	EventSecret      string                 `json:"event_secret_name,omitempty"`
-	EventPath        string                 `json:"event_path,omitempty"`
-	Once             bool                   `json:"once,omitempty"`
-	CompletedAt      string                 `json:"completed_at,omitempty"`
-	OnceStatus       string                 `json:"once_status,omitempty"`
-	CronExpression   string                 `json:"cron_expression"`
-	Timezone         string                 `json:"timezone"`
-	Script           string                 `json:"script"`
-	SHA256           string                 `json:"sha256"`
-	Revision         string                 `json:"revision"`
-	Secrets          []string               `json:"secrets,omitempty"`
-	Target           ConditionTarget        `json:"target"`
-	LastStatus       string                 `json:"last_status,omitempty"`
-	LastError        string                 `json:"last_error,omitempty"`
-	LastRunAt        string                 `json:"last_run_at,omitempty"`
-	ChangedBy        string                 `json:"changed_by,omitempty"`
-	MadeBy           string                 `json:"made_by,omitempty"`
-	ReplyWaitReplies *int                   `json:"reply_wait_replies,omitempty"`
-	GmailOf          string                 `json:"gmail_of,omitempty"`
+	GitHubPR       *ConditionGitHubPR     `json:"github_pr,omitempty"`
+	ReplyWait      *ReplyWaitConfig       `json:"reply_wait,omitempty"`
+	ID             string                 `json:"id"`
+	Name           string                 `json:"name"`
+	Enabled        bool                   `json:"enabled"`
+	CreatedAt      string                 `json:"created_at,omitempty"`
+	CheckMode      ConditionCheckMode     `json:"check_mode,omitempty"`
+	EmailSource    ConditionEmailSource   `json:"email_source,omitempty"`
+	EmailAccountID string                 `json:"email_account_id,omitempty"`
+	EmailSince     int64                  `json:"email_since,omitempty"`
+	EventAuthMode  ConditionEventAuthMode `json:"event_auth_mode,omitempty"`
+	EventSecret    string                 `json:"event_secret_name,omitempty"`
+	EventPath      string                 `json:"event_path,omitempty"`
+	Once           bool                   `json:"once,omitempty"`
+	CompletedAt    string                 `json:"completed_at,omitempty"`
+	OnceStatus     string                 `json:"once_status,omitempty"`
+	CronExpression string                 `json:"cron_expression"`
+	Timezone       string                 `json:"timezone"`
+	Script         string                 `json:"script"`
+	SHA256         string                 `json:"sha256"`
+	Revision       string                 `json:"revision"`
+	Secrets        []string               `json:"secrets,omitempty"`
+	Target         ConditionTarget        `json:"target"`
+	LastStatus     string                 `json:"last_status,omitempty"`
+	LastError      string                 `json:"last_error,omitempty"`
+	// LastErrorReconnect is the server's decision that the last error needs the person to reconnect the account.
+	LastErrorReconnect bool   `json:"last_error_reconnect,omitempty"`
+	LastRunAt          string `json:"last_run_at,omitempty"`
+	ChangedBy          string `json:"changed_by,omitempty"`
+	MadeBy             string `json:"made_by,omitempty"`
+	ReplyWaitReplies   *int   `json:"reply_wait_replies,omitempty"`
+	GmailOf            string `json:"gmail_of,omitempty"`
 }
 
 // WatcherCaller describes another person's Watcher calling a shared entry point of this product.

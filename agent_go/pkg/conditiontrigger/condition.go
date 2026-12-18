@@ -36,6 +36,10 @@ var ErrBacklog = errors.New("watcher dispatch backlog full")
 var ErrChecking = errors.New("watcher check already running")
 var ErrPaused = errors.New("watcher is paused")
 
+// ErrSuperseded: the watcher's settings changed while a check was running. Not a failure: the check stops and the
+// next one uses the new settings; an event it was dispatching stays pending for them (#8890).
+var ErrSuperseded = errors.New("watcher settings changed during this check")
+
 // HoldError proves admission stopped before target execution.
 type HoldError struct{ Err error }
 
@@ -810,7 +814,7 @@ func (e *Engine) Drain(ctx context.Context, key string, c Config, now time.Time)
 				} else {
 					l.Rows[j].Error = dispatchErr.Error()
 					l.Rows[j].NextAttempt = now.Add(5 * time.Minute)
-					if errors.Is(dispatchErr, ErrPaused) {
+					if errors.Is(dispatchErr, ErrPaused) || errors.Is(dispatchErr, ErrSuperseded) {
 						l.Rows[j].Status = previousStatus
 						l.Rows[j].AttemptAt = previousAttempt
 						l.Rows[j].NextAttempt = time.Time{}

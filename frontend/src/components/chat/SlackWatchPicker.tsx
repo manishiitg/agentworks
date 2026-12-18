@@ -20,6 +20,7 @@ import {
   slackWaitShortLabel,
   slackWaitStatus,
   slackWaitWhere,
+  watchNeedsReconnect,
   type ParsedSlackUrl,
 } from '../../utils/slackWaits'
 
@@ -433,6 +434,8 @@ export function ActiveSlackWatchList({
             const groupPaused = !groupActive
             const groupMixedPaused = groupActive && groupEnabledCount < group.waits.length
             const status = groupActive && group.waits.some(w => w.enabled && slackWaitStatus(w) === 'error') ? 'error' : slackWaitStatus(primary)
+            // Only a sign-in or permission error offers a reconnect; other failures say the next check retries (#8890).
+            const needsReconnect = group.waits.some(watchNeedsReconnect)
             const totalReplies = group.waits.reduce((sum, w) => sum + replyWaitDeliveredCount(w), 0)
             const isOngoing = Boolean(rw.ongoing)
             const mode = effectiveReplyMode(rw)
@@ -526,7 +529,7 @@ export function ActiveSlackWatchList({
                     {groupPaused
                       ? `Paused · ${detailSummary}`
                       : status === 'error'
-                        ? 'Can’t read Slack'
+                        ? (needsReconnect ? 'Can’t read Slack' : 'Last check failed')
                         : groupMixedPaused
                           ? `${groupEnabledCount} active · ${group.waits.length - groupEnabledCount} paused`
                           : detailSummary}
@@ -618,8 +621,9 @@ export function ActiveSlackWatchList({
                 {status === 'error' ? (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive">
                     <span>
-                      Can’t read Slack right now.{' '}
-                      <button type="button" className="underline" onClick={() => { openSlackConnections(); onClose?.() }}>Reconnect in Connections</button>
+                      {needsReconnect ? <>Can’t read Slack right now.{' '}
+                        <button type="button" className="underline" onClick={() => { openSlackConnections(); onClose?.() }}>Reconnect in Connections</button></>
+                        : 'The last check failed; the next check tries again.'}
                     </span>
                     {canAddWatch && (
                       <button
@@ -815,7 +819,7 @@ export function ActiveSlackWatchList({
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                   <span>
-                    {paused ? `Paused · ${detailSummary}` : hasError ? 'Can’t read GitHub' : `Watching · ${detailSummary}`}
+                    {paused ? `Paused · ${detailSummary}` : hasError ? (watchNeedsReconnect(item) ? 'Can’t read GitHub' : 'Last check failed') : `Watching · ${detailSummary}`}
                   </span>
                   {pr.worktree && <span className="truncate">· {pr.worktree}</span>}
                 </div>
@@ -823,8 +827,9 @@ export function ActiveSlackWatchList({
                 {hasError ? (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive">
                     <span>
-                      Can’t read GitHub right now.{' '}
-                      <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
+                      {watchNeedsReconnect(item) ? <>Can’t read GitHub right now.{' '}
+                        <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button></>
+                        : 'The last check failed; the next check tries again.'}
                     </span>
                     {canAddWatch && (
                       <button
@@ -955,7 +960,7 @@ export function ActiveSlackWatchList({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-                  <span>{paused ? `Paused · ${detailSummary}` : hasError ? 'Can’t read GitHub' : detailSummary}</span>
+                  <span>{paused ? `Paused · ${detailSummary}` : hasError ? (watchNeedsReconnect(item) ? 'Can’t read GitHub' : 'Last check failed') : detailSummary}</span>
                   {(rw.mentions_only || skipBotsSelf) && (
                     <span>· {[rw.mentions_only ? '@mentions' : '', skipBotsSelf ? 'skip bots/me' : ''].filter(Boolean).join(', ')}</span>
                   )}
@@ -964,8 +969,9 @@ export function ActiveSlackWatchList({
                 {hasError ? (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive">
                     <span>
-                      Can’t read GitHub right now.{' '}
-                      <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button>
+                      {watchNeedsReconnect(item) ? <>Can’t read GitHub right now.{' '}
+                        <button type="button" className="underline" onClick={() => { openGitHubConnections(); onClose?.() }}>Reconnect in Connections</button></>
+                        : 'The last check failed; the next check tries again.'}
                     </span>
                     {canAddWatch && (
                       <button

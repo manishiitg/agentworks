@@ -81,6 +81,11 @@ export function slackWaitStatus(wait: ConditionTrigger): SlackWaitStatus {
   return wait.completed_at ? 'expired' : 'stopped'
 }
 
+/** The server decided the last error is a sign-in or permission problem, so the chat offers a reconnect (#8890). */
+export function watchNeedsReconnect(wait: ConditionTrigger): boolean {
+  return wait.enabled && wait.last_status === 'error' && wait.last_error_reconnect === true
+}
+
 export function isReplyWaitTrigger(wait: ConditionTrigger): boolean {
   return Boolean(wait.reply_wait)
 }

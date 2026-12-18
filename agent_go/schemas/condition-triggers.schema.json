@@ -366,6 +366,9 @@
         "last_error": {
           "type": "string"
         },
+        "last_error_reconnect": {
+          "type": "boolean"
+        },
         "last_run_at": {
           "type": "string"
         },

@@ -361,6 +361,7 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 					}
 				}
 				v.LastStatus, v.LastError, v.LastRunAt = j.State.LastStatus, j.State.LastError, j.State.LastRunAt
+				v.LastErrorReconnect = j.State.LastStatus == "error" && j.State.LastErrorReconnect
 				v.MadeBy = automationMadeBy(j.Schedule.CreatedBy, actor)
 				if j.Schedule.Condition.PersonalGmail() && j.UserID != actor {
 					// A personal-Gmail Watcher reads the mailbox of the account it is saved under (the Crew owner), not the reader's.
