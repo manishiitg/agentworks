@@ -72,7 +72,7 @@ func (t crewTeam) projectRecordRow(a crewTeamRegisteredAgent) (crewTeamRegistere
 	if space == onlineSpaceTeam && !a.InTeam && !expired && len(canon.People) > 0 {
 		a.People = slices.Clone(canon.People)
 	}
-	if space == onlineSpaceTeam && !a.Shared && len(canon.AskPeople) > 0 {
+	if space == onlineSpaceTeam && len(canon.AskPeople) > 0 {
 		a.AskPeople = slices.Clone(canon.AskPeople)
 	}
 	if strings.TrimSpace(canon.Purpose) != "" {

@@ -36,7 +36,11 @@ func crewTeamAgentSettingsSentence(t crewTeam, person, key, name string) string 
 	if reg, ok := t.registeredAgent(person, key); ok {
 		cur := t.withProjectRecord(reg)
 		agent.Audience, agent.Shared = apicontract.TeamAudience(cur.audience()), cur.Shared
-		agent.InTeam = cur.audience() != crewTeamAudienceOnlyMe || cur.Shared || len(cur.AskPeople) > 0
+		agent.AskPeople = crewAskPeopleView(t, cur.OwnerID, cur.AskPeople)
+		agent.OrgShared = cur.OrgShared
+		agent.OrgAskTeams = orgAskTeamsView(cur.OrgAskTeams)
+		agent.OrgAskPeople = orgAskPeopleView(cur.OrgAskPeople)
+		agent.InTeam = cur.audience() != crewTeamAudienceOnlyMe || cur.Shared || cur.hasOrgAsk() || len(cur.AskPeople) > 0
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On || serverSharing, agent)

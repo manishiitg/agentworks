@@ -127,30 +127,36 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 // the Team ask it" on or off (setCrewTeamAgentShare); purpose is the agent's current purpose, sent by its own chat. FromChat marks a change from the agent's own chat,
 // which fills its own card in that turn, so the reply asks for no card draft.
 type crewTeamAgentRuleChange struct {
-	Key              string          `json:"agent_key"`
-	People           []string        `json:"people,omitempty"`
-	Features         *string         `json:"features,omitempty"`
-	Responsibilities *string         `json:"responsibilities,omitempty"`
-	WhenOthersAsk    *string         `json:"when_others_ask,omitempty"`
-	PairAccess       *crewPairAccess `json:"pair_access,omitempty"`
-	Pair             *string         `json:"pair,omitempty"`
-	PairTimer        *string         `json:"pair_timer,omitempty"`
-	Share            *bool           `json:"share,omitempty"`
-	OrgShared        *bool           `json:"org_shared,omitempty"`
-	OrgAskTeams      *[]string       `json:"org_ask_teams,omitempty"`
-	OrgAskPeople     *[]string       `json:"org_ask_people,omitempty"`
-	Purpose          *string         `json:"purpose,omitempty"`
+	Key              string                              `json:"agent_key"`
+	AccessChanges    []apicontract.TeamShareAccessChange `json:"access_changes,omitempty"`
+	AskPeople        *[]string                           `json:"ask_people,omitempty"`
+	People           []string                            `json:"people,omitempty"`
+	Features         *string                             `json:"features,omitempty"`
+	Responsibilities *string                             `json:"responsibilities,omitempty"`
+	WhenOthersAsk    *string                             `json:"when_others_ask,omitempty"`
+	PairAccess       *crewPairAccess                     `json:"pair_access,omitempty"`
+	Pair             *string                             `json:"pair,omitempty"`
+	PairTimer        *string                             `json:"pair_timer,omitempty"`
+	Share            *bool                               `json:"share,omitempty"`
+	OrgShared        *bool                               `json:"org_shared,omitempty"`
+	OrgAskTeams      *[]string                           `json:"org_ask_teams,omitempty"`
+	OrgAskPeople     *[]string                           `json:"org_ask_people,omitempty"`
+	Purpose          *string                             `json:"purpose,omitempty"`
 	// WhenAsks: per-person lines by name or user ID ("" removes one); QuestionsOnly: the Only these questions switch.
 	WhenAsks      map[string]string `json:"when_asks,omitempty"`
 	QuestionsOnly *bool             `json:"questions_only,omitempty"`
 	FromChat      bool              `json:"from_chat,omitempty"`
 }
 
-func (c crewTeamAgentRuleChange) empty() bool {
-	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Pair == nil && c.PairTimer == nil && c.Share == nil && c.OrgShared == nil && c.OrgAskTeams == nil && c.OrgAskPeople == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
+func (c crewTeamAgentRuleChange) hasRawSharing() bool {
+	return c.Pair != nil || len(c.People) > 0 || c.PairAccess != nil || c.PairTimer != nil || c.Share != nil || c.AskPeople != nil || c.OrgShared != nil || c.OrgAskTeams != nil || c.OrgAskPeople != nil
 }
 
-// sharingOnly reports whether a change is only its Pair, Share, or Org Ask settings.
+func (c crewTeamAgentRuleChange) empty() bool {
+	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && len(c.AccessChanges) == 0 && c.AskPeople == nil && c.Pair == nil && c.PairTimer == nil && c.Share == nil && c.OrgShared == nil && c.OrgAskTeams == nil && c.OrgAskPeople == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
+}
+
+// sharingOnly reports whether a change is only its Pair, Share, Ask, or Org Ask settings.
 func (c crewTeamAgentRuleChange) sharingOnly() bool {
 	return !c.empty() && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
 }
@@ -172,6 +178,14 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 		return errWhenOthersAskTooLong
 	}
 	project, person, in.Key = crewTeamProjectRecordTarget(ctx, project, person, in.Key)
+	if len(in.AccessChanges) > 0 && in.hasRawSharing() {
+		return errShareAmbiguousChange
+	}
+	if len(in.AccessChanges) > 0 {
+		if _, err := planCrewTeamAccessChanges(ctx, project, person, in.Key, in.AccessChanges); err != nil {
+			return err
+		}
+	}
 	share := ""
 	if in.Pair != nil {
 		share = strings.TrimSpace(*in.Pair)
@@ -184,6 +198,9 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 	}
 	if ((share != "" && share != crewTeamAudienceOnlyMe) || (in.Share != nil && *in.Share)) && onlineProjectSpace(project) == onlineSpaceMine {
 		return errOnlineSpaceRule{space: onlineSpaceMine}
+	}
+	if err := validateCrewTeamAskPeoplePatch(ctx, project, person, in.Key, in.AskPeople); err != nil {
+		return err
 	}
 	if _, err := validateCrewTeamOrgAskPatch(ctx, project, person, in.Key, in.OrgShared, in.OrgAskTeams, in.OrgAskPeople); err != nil {
 		return err
@@ -237,8 +254,18 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 			return err
 		}
 	}
+	if len(in.AccessChanges) > 0 {
+		if err := applyCrewTeamAccessChanges(ctx, project, person, in.Key, in.AccessChanges); err != nil {
+			return err
+		}
+	}
 	if in.Share != nil && *in.Share {
 		if err := setCrewTeamAgentShare(ctx, project, person, in.Key, true); err != nil {
+			return err
+		}
+	}
+	if in.AskPeople != nil {
+		if err := setCrewTeamAgentAskPeople(ctx, project, person, in.Key, *in.AskPeople); err != nil {
 			return err
 		}
 	}
@@ -277,6 +304,14 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 			externalError(w, 403, "feature_off", err.Error())
 		case errors.Is(err, errOrgAskInvalidAudience):
 			externalError(w, 400, "invalid_org_ask_audience", err.Error())
+		case errors.Is(err, errOrgAskOnly):
+			externalError(w, 400, "org_ask_only", err.Error())
+		case errors.Is(err, errShareAmbiguousChange):
+			externalError(w, 400, "ambiguous_share_change", err.Error())
+		case errors.Is(err, errShareTeamAccessApplies):
+			externalError(w, 400, "team_access_applies", err.Error())
+		case errors.Is(err, errCrewTeamNotActive):
+			externalError(w, 409, "team_not_active", err.Error())
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errPairAccess):
@@ -306,7 +341,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		return
 	}
 	t, stored, err := crewTeamOwnAgent(r.Context(), targetProject, person, in.Key)
-	if err != nil && (in.OrgShared != nil || in.OrgAskTeams != nil || in.OrgAskPeople != nil) && !IsLocalMode() && crewLivesOnServer(targetProject) && person == ownerOfCrewProjectID(targetProject) {
+	if err != nil && (in.OrgShared != nil || in.OrgAskTeams != nil || in.OrgAskPeople != nil || len(in.AccessChanges) > 0) && !IsLocalMode() && crewLivesOnServer(targetProject) && person == ownerOfCrewProjectID(targetProject) {
 		if loaded, readErr := readCrewTeam(targetProject); readErr == nil {
 			for id, a := range loaded.Agents {
 				if id != "" && (id == in.Key || a.ChatKey == in.Key || a.Tab == in.Key) {
@@ -324,22 +359,47 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	now := crewPairNow()
 	reg := t.withProjectRecord(t.Agents[stored])
 	rule := reg.Rule
+	askPeople := crewAskPeopleView(t, reg.OwnerID, reg.AskPeople)
+	if askPeople == nil {
+		askPeople = []apicontract.TeamAudiencePerson{}
+	}
 	orgTeams := orgAskTeamsView(reg.OrgAskTeams)
+	if orgTeams == nil {
+		orgTeams = []apicontract.TeamOrgAudienceTeam{}
+	}
 	orgPeople := orgAskPeopleView(reg.OrgAskPeople)
+	if orgPeople == nil {
+		orgPeople = []apicontract.TeamAudiencePerson{}
+	}
 	pair := reg.audienceAt(now)
 	pairExpiresAt := reg.activePairExpiresAt(now)
-	out := map[string]any{"pair": pair, "pair_access": reg.PairAccess, "pair_timer_enabled": crewPairTimerEnabled(), "people": t.pairViewFor(stored, now), "share": reg.Shared, "org_shared": reg.OrgShared, "org_ask_teams": orgTeams, "org_ask_people": orgPeople, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "purpose": reg.Purpose, "tab": reg.Tab, "questions_only": rule.QuestionsOnly, "when_asks": crewTeamWhenAsksView(t, rule)}
-	if pairExpiresAt != "" {
-		out["pair_expires_at"] = pairExpiresAt
+	// Let the Team / Organization / named teammates ask turned on with no card yet: the screen asks the chat's own backend to draft
+	// the card in one side call (POST /sessions/{id}/agent-card, #8197, #8828, #8903, #9008), with no turn in the chat.
+	batchAsk := accessChangesHasAskGrant(in.AccessChanges)
+	turnedOnTeamAsk := reg.Shared && ((in.Share != nil && *in.Share) || batchAsk)
+	turnedOnNamedAsk := len(reg.AskPeople) > 0 && ((in.AskPeople != nil && len(*in.AskPeople) > 0) || batchAsk)
+	turnedOnOrgAsk := reg.hasOrgAsk() && ((in.OrgShared != nil && *in.OrgShared) || (in.OrgAskTeams != nil && len(*in.OrgAskTeams) > 0) || (in.OrgAskPeople != nil && len(*in.OrgAskPeople) > 0) || batchAsk)
+	draft := (turnedOnTeamAsk || turnedOnNamedAsk || turnedOnOrgAsk) && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "")
+	out := apicontract.TeamAgentRuleResponse{
+		Pair:             apicontract.TeamAudience(pair),
+		PairAccess:       reg.PairAccess,
+		PairTimerEnabled: crewPairTimerEnabled(),
+		PairExpiresAt:    pairExpiresAt,
+		People:           t.pairViewFor(stored, now),
+		Share:            reg.Shared,
+		AskPeople:        askPeople,
+		OrgShared:        reg.OrgShared,
+		OrgAskTeams:      orgTeams,
+		OrgAskPeople:     orgPeople,
+		WhenOthersAsk:    rule.WhenOthersAsk,
+		HasRule:          rule.WhenOthersAsk != "",
+		Purpose:          reg.Purpose,
+		Tab:              reg.Tab,
+		QuestionsOnly:    rule.QuestionsOnly,
+		WhenAsks:         crewTeamWhenAsksView(t, rule),
+		DraftCard:        draft,
 	}
-	// Let the Team / Organization ask it turned on with no card yet: the screen asks the chat's own backend to draft
-	// the card in one side call (POST /sessions/{id}/agent-card, #8197, #8828, #8903), with no turn in the chat.
-	turnedOnOrgAsk := (in.OrgShared != nil && *in.OrgShared) || (in.OrgAskTeams != nil && len(*in.OrgAskTeams) > 0) || (in.OrgAskPeople != nil && len(*in.OrgAskPeople) > 0)
-	draft := ((reg.Shared && in.Share != nil && *in.Share) || (reg.hasOrgAsk() && turnedOnOrgAsk)) && !in.FromChat && (strings.TrimSpace(reg.Purpose) == "" || strings.TrimSpace(rule.WhenOthersAsk) == "")
-	if draft {
-		out["draft_card"] = true
-	}
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s pair=%s people=%d shared=%t org_shared=%t org_teams=%d org_people=%d has_purpose=%t has_rule=%t draft_card=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, pair, len(reg.People), reg.Shared, reg.OrgShared, len(reg.OrgAskTeams), len(reg.OrgAskPeople), strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", draft, in.FromChat)
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule_saved user=%s agent=%s pair=%s people=%d shared=%t ask_people=%d org_shared=%t org_teams=%d org_people=%d has_purpose=%t has_rule=%t draft_card=%t from_chat=%t", targetProject, logUsernameForUserID(person), stored, pair, len(reg.People), reg.Shared, len(reg.AskPeople), reg.OrgShared, len(reg.OrgAskTeams), len(reg.OrgAskPeople), strings.TrimSpace(reg.Purpose) != "", rule.WhenOthersAsk != "", draft, in.FromChat)
 	externalJSON(w, out)
 }
 

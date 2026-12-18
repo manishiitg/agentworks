@@ -38,12 +38,20 @@ import type {
   PairQueuedMessage,
   SidebarWorkContext,
   Team,
+  TeamAgentRulePatch,
+  TeamAgentRuleResponse,
+  TeamAudiencePerson,
   TeamFolder,
   TeamOnlineProject,
+  TeamOrgAudienceTeam,
   TeamOverlap,
+  TeamPairAccess,
   TeamPairState,
   TeamPanelReachableAgent,
   TeamPendingFork,
+  TeamShareAccessChange,
+  TeamShareAccessLevel,
+  TeamShareTargetKind,
   TeamSharedPath,
   TeamTabAgent,
   TeamTabPerson,
@@ -127,6 +135,9 @@ export type {
   PairAttachment,
   PairQueuedMessage,
   Team,
+  TeamAgentRulePatch,
+  TeamAgentRuleResponse,
+  TeamAudiencePerson,
   TeamDigestBriefing,
   TeamDigestCadence,
   TeamDigestConfig,
@@ -146,11 +157,16 @@ export type {
   TeamKitPerson,
   TeamKitView,
   TeamOnlineProject,
+  TeamOrgAudienceTeam,
   TeamOnlineSchedule,
   TeamOnlineScheduleRunReply,
   TeamOnlineSchedulesView,
   TeamOverlap,
+  TeamPairAccess,
   TeamPairState,
+  TeamShareAccessChange,
+  TeamShareAccessLevel,
+  TeamShareTargetKind,
   TeamSearchAllReply,
   TeamSearchAllTeam,
   TeamSearchChatHit,
@@ -839,6 +855,20 @@ export async function agentCard(session: string, body: { draft?: boolean; notice
 export function crewSharePagePath(placesFor?: string): string {
   const scoped = placesFor?.trim()
   return scoped ? `/share?places_for=${encodeURIComponent(scoped)}` : '/share'
+}
+
+/** Save one agent's sharing or rule settings atomically via POST /api/crew-teams/{project}/agent-rule (#8197, #8903, #9008). */
+export function saveTeamAgentRule(target: TeamTarget, patch: TeamAgentRulePatch): Promise<TeamAgentRuleResponse> {
+  return teamRequest<TeamAgentRuleResponse>(teamBaseTarget(target), '/agent-rule', 'POST', patch)
+}
+
+/** Apply an atomic recipient-first Share delta for one agent (#9008), preserving unrelated grants and active legacy timers. */
+export function saveTeamAgentAccess(
+  target: TeamTarget,
+  agentKey: string,
+  changes: TeamShareAccessChange[],
+): Promise<TeamAgentRuleResponse> {
+  return saveTeamAgentRule(target, { agent_key: agentKey, access_changes: changes })
 }
 export async function crewSharePage(target: TeamTarget, placesFor?: string): Promise<CrewSharePage> {
   const remote = teamRequest<CrewSharePage>(teamBaseTarget(target), crewSharePagePath(placesFor))

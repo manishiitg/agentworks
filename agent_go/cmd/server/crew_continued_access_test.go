@@ -309,19 +309,30 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 			t.Fatalf("%s: crewTeamOnlineScheduleChatShared=(%v,%v) want (%v,%v)", tc.user, schedRead, schedListed, tc.wantRead, tc.wantAsk)
 		}
 
-		// 3. Server Team tab discovery (when t.On == false): never Shared=true for subset; ask-only has WatchKey="" & ChatReadable=false.
+		// 3. Server Team tab discovery (when t.On == false): never Shared=true for subset;
+		// ask-only keeps WatchKey="" & ChatReadable=false; paired non-builders see accurate view/type rows (#9006/#9008).
 		if tc.inLinked {
 			tab := crewTeamTabFor(userCtx, savedTeam, tc.user)
-			sawAskCard := false
+			sawAgentRow := false
 			sawReach := false
 			for _, a := range tab.Agents {
 				if a.ID == saved.ID {
-					sawAskCard = true
+					sawAgentRow = true
 					if a.Shared {
-						t.Fatalf("%s: subset ask-only card reported Shared=true", tc.user)
+						t.Fatalf("%s: subset card reported Shared=true", tc.user)
 					}
-					if a.WatchKey != "" || a.CanPairWrite || a.ChatInvited {
-						t.Fatalf("%s: ask-only card leaked chat/pair fields: %+v", tc.user, a)
+					if !tc.wantRead {
+						if a.WatchKey != "" || a.CanPairWrite || a.ChatInvited || a.Access != "ask" {
+							t.Fatalf("%s: ask-only card leaked chat/pair fields: %+v", tc.user, a)
+						}
+					} else {
+						wantAccess := "view"
+						if tc.wantReply {
+							wantAccess = "type"
+						}
+						if !a.ChatInvited || a.CanPairWrite != tc.wantReply || a.Access != wantAccess {
+							t.Fatalf("%s: paired row mismatch (want access=%s write=%v): %+v", tc.user, wantAccess, tc.wantReply, a)
+						}
 					}
 				}
 			}
@@ -336,8 +347,8 @@ func TestApplyContinuedAccessCustomMixedAudienceAndEnforcement(t *testing.T) {
 			if sawReach != tc.wantAsk {
 				t.Fatalf("%s: tab.Reachable contains agent=%v want %v", tc.user, sawReach, tc.wantAsk)
 			}
-			if sawAskCard != (tc.wantAsk && !tc.wantRead) {
-				t.Fatalf("%s: ask-only card shown=%v want %v", tc.user, sawAskCard, tc.wantAsk && !tc.wantRead)
+			if sawAgentRow != tc.wantAsk {
+				t.Fatalf("%s: tab.Agents contains agent=%v want %v", tc.user, sawAgentRow, tc.wantAsk)
 			}
 		}
 
