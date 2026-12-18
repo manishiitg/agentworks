@@ -669,7 +669,7 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 				}
 				st, syncErr := mgr.Sync(ctx, norm, tok, true)
 				if syncErr != nil {
-					log.Printf("[BRAIN_REPO] event=personal_add_initial_sync_failed repo=%s person=%s reason=%v", norm, logUsernameForUserID(caller), syncErr)
+					log.Printf("[BRAIN_REPO] event=personal_add_initial_sync_failed person=%s reason=%s", logUsernameForUserID(caller), brainSyncFailureReason(syncErr))
 				}
 				b, _ := json.Marshal(map[string]any{
 					"repo":           norm,
@@ -1069,7 +1069,7 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				}
 				st, syncErr := mgr.Sync(r.Context(), norm, tok, true)
 				if syncErr != nil {
-					log.Printf("[BRAIN_REPO] event=personal_add_initial_sync_failed repo=%s person=%s reason=%v", norm, logUsernameForUserID(person), syncErr)
+					log.Printf("[BRAIN_REPO] event=personal_add_initial_sync_failed person=%s reason=%s", logUsernameForUserID(person), brainSyncFailureReason(syncErr))
 				}
 				knowledgebaseWriteJSON(w, map[string]any{
 					"scope":          brainSourcePersonal,

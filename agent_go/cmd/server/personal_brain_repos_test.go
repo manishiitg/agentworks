@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -688,8 +689,18 @@ func TestBrainViewerPanelEndpointsBlockBridgeAndNonViewerTokens(t *testing.T) {
 		"scope":          "personal",
 		"repo":           "alice-org/private-notes",
 	})
+	emptyWorkspacePostBody, _ := json.Marshal(map[string]any{
+		"workspace_path": "",
+		"action":         "add",
+		"scope":          "personal",
+		"repo":           "alice-org/private-notes",
+	})
 	searchBody, _ := json.Marshal(map[string]any{
 		"workspace_path": externalCommandCrewRoot,
+		"query":          "secret",
+	})
+	emptyWorkspaceSearchBody, _ := json.Marshal(map[string]any{
+		"workspace_path": "",
 		"query":          "secret",
 	})
 
@@ -706,10 +717,48 @@ func TestBrainViewerPanelEndpointsBlockBridgeAndNonViewerTokens(t *testing.T) {
 			t.Fatalf("%s POST /api/brain-repos = %d, want 403 (%s)", tc.name, postRec.Code, postRec.Body.String())
 		}
 
+		emptyPostRec := httptest.NewRecorder()
+		f.api.handleBrainRepos(emptyPostRec, tc.build(http.MethodPost, "/api/brain-repos", emptyWorkspacePostBody))
+		if emptyPostRec.Code != http.StatusForbidden {
+			t.Fatalf("%s POST /api/brain-repos (empty workspace) = %d, want 403 (%s)", tc.name, emptyPostRec.Code, emptyPostRec.Body.String())
+		}
+
 		searchRec := httptest.NewRecorder()
 		f.api.handleBrainReposSearch(searchRec, tc.build(http.MethodPost, "/api/brain-repos/search", searchBody))
 		if searchRec.Code != http.StatusForbidden {
 			t.Fatalf("%s POST /api/brain-repos/search = %d, want 403 (%s)", tc.name, searchRec.Code, searchRec.Body.String())
+		}
+
+		emptySearchRec := httptest.NewRecorder()
+		f.api.handleBrainReposSearch(emptySearchRec, tc.build(http.MethodPost, "/api/brain-repos/search", emptyWorkspaceSearchBody))
+		if emptySearchRec.Code != http.StatusForbidden {
+			t.Fatalf("%s POST /api/brain-repos/search (empty workspace) = %d, want 403 (%s)", tc.name, emptySearchRec.Code, emptySearchRec.Body.String())
+		}
+	}
+}
+
+func TestBrainSyncFailureReasonBounded(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{nil, "none"},
+		{context.DeadlineExceeded, "sync_timeout"},
+		{context.Canceled, "sync_canceled"},
+		{errors.New("clone private-org/secret-repo failed: https://token@github.com"), "clone_failed"},
+		{errors.New("git fetch failed for /Users/alice/secret"), "fetch_failed"},
+		{errors.New("reset --hard failed"), "reset_failed"},
+		{errors.New("sqlite index corrupt at /private/path"), "index_failed"},
+		{errors.New("invalid repository slug"), "invalid_repo"},
+		{errors.New("unexpected sensitive error detail xyz123"), "sync_failed"},
+	}
+	for _, tc := range cases {
+		got := brainSyncFailureReason(tc.err)
+		if got != tc.want {
+			t.Fatalf("brainSyncFailureReason(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+		if strings.Contains(got, "secret") || strings.Contains(got, "token") || strings.Contains(got, "xyz123") {
+			t.Fatalf("brainSyncFailureReason leaked raw detail: %q", got)
 		}
 	}
 }

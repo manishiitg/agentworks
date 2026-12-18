@@ -648,3 +648,32 @@ func containsEffectiveBrainRepo(effective []effectiveBrainRepo, slug string) (ef
 	}
 	return effectiveBrainRepo{}, false
 }
+
+// brainSyncFailureReason maps a mirror sync error to a bounded, privacy-safe log code
+// so personal Brain logs never include raw git output, URLs, paths, or private repo details.
+func brainSyncFailureReason(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "sync_timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "sync_canceled"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "clone"):
+		return "clone_failed"
+	case strings.Contains(msg, "fetch"), strings.Contains(msg, "pull"):
+		return "fetch_failed"
+	case strings.Contains(msg, "reset"):
+		return "reset_failed"
+	case strings.Contains(msg, "index"), strings.Contains(msg, "sqlite"):
+		return "index_failed"
+	case strings.Contains(msg, "invalid"):
+		return "invalid_repo"
+	default:
+		return "sync_failed"
+	}
+}
