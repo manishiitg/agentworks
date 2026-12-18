@@ -22,6 +22,7 @@ import (
 
 const (
 	toolBrainSearch = "brain_search"
+	toolBrainRepos  = "brain_repos"
 
 	brainSourceOrganization = "organization"
 	brainSourceTeam         = "team"
@@ -449,16 +450,183 @@ func authorizeBrainReposForCaller(ctx context.Context, person, workspace string,
 	return allowed, skipped, tok
 }
 
-// createBrainRepoTools registers the lightweight brain_search tool when a project has any effective
-// GitHub Knowledge Base repos (Organization, Team, or Project).
+// createBrainRepoTools registers:
+//   - brain_repos (list/add/remove/sync) for every project chat so agents can set up or inspect Knowledge Bases
+//   - brain_search whenever the project has any effective Knowledge Base repo (Organization, Team, or Project)
 func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {
 		return nil, nil, nil
 	}
+
+	var tools []llmtypes.Tool
+	executors := map[string]interface{}{}
+	categories := map[string]string{}
+
+	manageParams := &llmtypes.Parameters{
+		Type: "object",
+		Properties: map[string]interface{}{
+			"action": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"list", "add", "remove", "sync"},
+				"description": "list: show effective Knowledge Base repos (Organization, Team, Project) with local clone paths and FTS5/embedding index status; add: attach a GitHub repo (owner/repo) to this project and sync it; remove: detach a project-level repo; sync: force-pull and re-index a repo now.",
+			},
+			"repo": map[string]interface{}{
+				"type":        "string",
+				"description": "GitHub repository (owner/repo or https://github.com/owner/repo). Required for add, remove, and sync.",
+			},
+		},
+		Required: []string{"action"},
+	}
+	manageTool := llmtypes.Tool{
+		Type: "function",
+		Function: &llmtypes.FunctionDefinition{
+			Name:        toolBrainRepos,
+			Description: "List, attach, detach, or sync GitHub Knowledge Base (Brain) repositories for this project. Works standalone on Mac (using local gh/SSH) and automatically includes inherited Organization and Team repos when connected.",
+			Parameters:  manageParams,
+		},
+	}
+	manageExec := func(ctx context.Context, args map[string]interface{}) (string, error) {
+		caller := userID
+		if claims := GetUserFromContext(ctx); claims != nil && strings.TrimSpace(claims.UserID) != "" {
+			caller = claims.UserID
+		}
+		action := strings.ToLower(strings.TrimSpace(fmt.Sprint(args["action"])))
+		rawRepo, _ := args["repo"].(string)
+
+		mgr, err := brainRepoManager()
+		if err != nil {
+			return "", err
+		}
+		tok, localBypass := callerGitHubTokenForBrain(ctx, caller, workspace)
+		checker := brainRepoAccessChecker()
+
+		switch action {
+		case "list":
+			effective := effectiveBrainRepos(ctx, caller, workspace)
+			items := make([]brainRepoUIItem, 0, len(effective))
+			for _, eff := range effective {
+				st, err := mgr.Status(eff.Repo)
+				if err != nil {
+					continue
+				}
+				var acc brainrepo.AccessResult
+				if localBypass {
+					acc = brainrepo.AccessResult{Repo: eff.Repo, Pull: true, Push: true}
+				} else {
+					acc = checker.Check(ctx, caller, tok, eff.Repo)
+				}
+				items = append(items, brainRepoUIItem{
+					Repo:                st.Repo,
+					Description:         eff.Description,
+					LocalPath:           st.LocalPath,
+					ReadmeSummary:       st.ReadmeSummary,
+					HeadSHA:             st.HeadSHA,
+					LastSyncedAt:        st.LastSyncedAt,
+					Synced:              st.Synced,
+					FTSDocCount:         st.FTSDocCount,
+					EmbeddingChunkCount: st.EmbeddingChunkCount,
+					EmbeddingModel:      st.EmbeddingModel,
+					EmbeddingConfigured: st.EmbeddingConfigured,
+					GitHubURL:           "https://github.com/" + st.Repo,
+					Source:              eff.Source,
+					Sources:             eff.Sources,
+					Audience:            eff.Audience,
+					AllowedTeams:        eff.AllowedTeams,
+					AllowedTeamNames:    eff.AllowedTeamNames,
+					Access:              acc,
+				})
+			}
+			b, _ := json.Marshal(map[string]any{
+				"repos":            items,
+				"can_manage":       crewProjectOwnedByCallerStrict(caller, workspace),
+				"github_connected": localBypass || tok != "",
+			})
+			return string(b), nil
+
+		case "add":
+			slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+			if err != nil {
+				return "", err
+			}
+			if !crewProjectOwnedByCallerStrict(caller, workspace) {
+				return "", errors.New("Only this project's owner can add Knowledge Base repositories.")
+			}
+			if !localBypass {
+				acc := checker.Check(ctx, caller, tok, slug)
+				if !acc.Pull {
+					return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
+				}
+			}
+			current := projectBrainRepos(ctx, workspace)
+			updated, err := setProjectBrainRepos(ctx, caller, workspace, append(current, slug))
+			if err != nil {
+				return "", err
+			}
+			st, syncErr := mgr.Sync(ctx, slug, tok, true)
+			if syncErr != nil {
+				log.Printf("[BRAIN_REPO] event=tool_add_initial_sync_failed repo=%s person=%s reason=%v", slug, caller, syncErr)
+			}
+			b, _ := json.Marshal(map[string]any{
+				"repo":   slug,
+				"repos":  updated,
+				"status": st,
+				"synced": syncErr == nil,
+			})
+			return string(b), nil
+
+		case "remove":
+			slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+			if err != nil {
+				return "", err
+			}
+			if !crewProjectOwnedByCallerStrict(caller, workspace) {
+				return "", errors.New("Only this project's owner can remove Knowledge Base repositories.")
+			}
+			current := projectBrainRepos(ctx, workspace)
+			next := make([]string, 0, len(current))
+			for _, item := range current {
+				if !strings.EqualFold(item, slug) {
+					next = append(next, item)
+				}
+			}
+			updated, err := setProjectBrainRepos(ctx, caller, workspace, next)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(map[string]any{"removed": slug, "repos": updated})
+			return string(b), nil
+
+		case "sync":
+			slug, err := brainrepo.NormalizeRepoSlug(rawRepo)
+			if err != nil {
+				return "", err
+			}
+			if !localBypass {
+				acc := checker.Check(ctx, caller, tok, slug)
+				if !acc.Pull {
+					return "", fmt.Errorf("Your GitHub account cannot access %s (%s).", slug, acc.Reason)
+				}
+			}
+			st, err := mgr.Sync(ctx, slug, tok, true)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(map[string]any{"status": st})
+			return string(b), nil
+
+		default:
+			return "", errors.New("action must be list, add, remove, or sync")
+		}
+	}
+
+	tools = append(tools, manageTool)
+	executors[toolBrainRepos] = manageExec
+	categories[toolBrainRepos] = "knowledgebase"
+
 	repos := effectiveBrainRepos(context.Background(), userID, workspace)
 	if len(repos) == 0 {
-		return nil, nil, nil
+		return tools, executors, categories
 	}
 
 	params := &llmtypes.Parameters{
@@ -556,9 +724,11 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 		return string(b), nil
 	}
 
-	return []llmtypes.Tool{tool},
-		map[string]interface{}{toolBrainSearch: execFn},
-		map[string]string{toolBrainSearch: "knowledgebase"}
+	tools = append(tools, tool)
+	executors[toolBrainSearch] = execFn
+	categories[toolBrainSearch] = "knowledgebase"
+
+	return tools, executors, categories
 }
 
 // connectedBrainReposPromptLine builds a deterministic, prompt-cache-safe Knowledge Base summary for ## Connected here.
