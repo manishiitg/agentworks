@@ -155,6 +155,14 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	if send() != id || !strings.Contains(request("reader", path, nil, 200), "reviewed-second") {
 		t.Fatal("update changed the address or failed to replace the named snapshot")
 	}
+	// An open page learns of the new version: signed-in by ?check=1, public through its hidden version frame (#8935).
+	if !strings.Contains(request("reader", path+"?check=1", nil, 200), `"version":"second"`) {
+		t.Fatal("signed-in check did not report the new version")
+	}
+	if !strings.Contains(request("", "/p/"+public, nil, 200), "This page was updated") || !strings.Contains(request("", "/p/"+public+"/version", nil, 200), `awPageVersion:"rev"`) {
+		t.Fatal("public page lacks its update check")
+	}
+	request("", "/p/"+id+"/version", nil, 404)
 	request("outsider", path, nil, 404)
 	request("owner", "/api/dashboards/artifact-share", q, 409)
 	revoke := map[string]any{"action": "artifact_share", "mode": "revoke", "share_id": id}
@@ -168,4 +176,5 @@ func TestArtifactGrantHTTP(t *testing.T) {
 	revoke["share_id"] = public
 	request("owner", "/api/dashboards", revoke, 200)
 	request("", "/p/"+public, nil, 404)
+	request("", "/p/"+public+"/version", nil, 404)
 }

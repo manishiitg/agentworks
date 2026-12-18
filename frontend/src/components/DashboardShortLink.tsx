@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import api from '../services/api'
 import { useMobileViewport } from '../hooks/useMobileViewport'
 import { openAppPage } from '../utils/appNavigation'
 import { ReportPage } from '../pages/ReportPage'
 import { TeamArtifactCopy } from './TeamArtifactCopy'
+import { PageUpdatedBar, usePageVersionWatch } from './workflow/PageUpdatedBar'
 
 type Resolved = { root: string; document_path: string; mac_project?: string }
-type TeamCopy = { team_copy: true; snapshot?: boolean; title: string; shared_by?: string; html: string }
+type TeamCopy = { team_copy: true; snapshot?: boolean; title: string; shared_by?: string; html: string; version?: string }
 
 /** Opens /d/<code>: asks the server which dashboard the code names (it answers
  * only for a signed-in person who can already open it), then shows it with the
@@ -22,6 +23,17 @@ export function DashboardShortLink({ code }: { code: string }) {
   const [copy, setCopy] = useState<TeamCopy | null>(null)
   const [removed, setRemoved] = useState(false)
   const [failed, setFailed] = useState(false)
+  // A newer saved copy shows "This page was updated"; Reload swaps it in, keeping the comments panel and its draft (#8935).
+  const read = useCallback(async (check: boolean) => (await api.get<Resolved | TeamCopy | { version?: string }>(
+    `/api/dashboards/by-code/${encodeURIComponent(code)}`,
+    { params: { ...(macProjectParam ? { mac_project: macProjectParam } : {}), ...(check ? { check: 1 } : {}) } },
+  ))?.data, [code, macProjectParam])
+  const checkVersion = useCallback(async () => {
+    const data = await read(true)
+    return data && 'version' in data ? data.version : undefined
+  }, [read])
+  const update = usePageVersionWatch(copy?.version, checkVersion, { kinds: ['crew_panel'] })
+  const reloadCopy = () => void read(false).then(found => { if (found && 'team_copy' in found) setCopy(found) }).catch(() => undefined)
   useEffect(() => {
     let cancelled = false
     setResolved(null)
@@ -69,6 +81,7 @@ export function DashboardShortLink({ code }: { code: string }) {
       )}
       {copy && <>
         <h1 className="sr-only">{copy.title} · {copy.snapshot ? 'Shared Artifact' : 'Shared with the Team'}{copy.shared_by && ` by ${copy.shared_by}`}</h1>
+        {update.newer && <PageUpdatedBar detail={copy.shared_by ? `${copy.shared_by} saved a new version.` : 'A new version was shared.'} onReload={reloadCopy} onDismiss={update.dismiss} />}
         <TeamArtifactCopy code={code} html={copy.html} />
       </>}
       {copy ? null : failed

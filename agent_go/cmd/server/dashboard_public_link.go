@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -398,7 +399,7 @@ func dashboardPublicCSP(code string) string {
 	if base := publicBaseURL(); base != "" {
 		source += " " + base + "/p/" + code + "/"
 	}
-	return "sandbox allow-scripts; default-src 'none'; script-src " + source + "; style-src " + source + "; img-src data: blob:; font-src 'self' data: blob:; media-src data: blob:; frame-src data:; connect-src 'none'; form-action 'none'"
+	return "sandbox allow-scripts; default-src 'none'; script-src " + source + "; style-src " + source + "; img-src data: blob:; font-src 'self' data: blob:; media-src data: blob:; frame-src data: " + publicVersionFrameSrc(code) + "; connect-src 'none'; form-action 'none'"
 }
 
 // handleDashboardPublicPage is GET /p/{code} and its runtime files, outside sign-in: the random code is the only key and
@@ -418,6 +419,10 @@ func (api *StreamingAPI) handleDashboardPublicPage(w http.ResponseWriter, r *htt
 	dashboardPublicLimiter.fail(ip)
 	vars := mux.Vars(r)
 	code, name := vars["code"], vars["file"]
+	if name == "version" {
+		servePublicPageVersion(w, r, code)
+		return
+	}
 	if name == "" && artifactShareCode.MatchString(code) {
 		serveArtifactGrant(w, r, code, true, false)
 		return
@@ -454,8 +459,15 @@ func (api *StreamingAPI) handleDashboardPublicPage(w http.ResponseWriter, r *htt
 		}
 		header.Set("Cache-Control", "no-cache") // no data in these; the check keeps Off and Update immediate
 	} else {
-		name = "index.html"
+		page, err := publicDashboardPage(dir, code, record.Revision)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
 		header.Set("Content-Security-Policy", dashboardPublicCSP(code))
+		header.Set("Content-Type", contentType)
+		http.ServeContent(w, r, "", record.UpdatedAt, bytes.NewReader(page))
+		return
 	}
 	file, err := os.Open(filepath.Join(dir, code, name))
 	if err != nil {

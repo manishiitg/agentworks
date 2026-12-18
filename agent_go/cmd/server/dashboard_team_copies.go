@@ -537,8 +537,14 @@ func (api *StreamingAPI) answerTeamArtifactByCode(w http.ResponseWriter, r *http
 				log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s project=%s reason=team_copy_unreadable err=%q", code, claims.UserID, source.project, err)
 				continue
 			}
-			log.Printf("[DASHBOARD_LINK] event=opened_team_copy code=%s user=%s project=%s artifact=%s bytes=%d", code, claims.UserID, source.project, a.ID, len(page))
-			externalJSON(w, map[string]any{"team_copy": true, "team_project_id": source.project, "title": a.Title, "shared_by": a.By, "updated_at": a.Updated.UTC().Format(time.RFC3339), "html": string(page)})
+			version := pageVersion(page)
+			if r.URL.Query().Get("check") == "1" {
+				// The open page's "This page was updated" check (#8935): polled, so quiet.
+				externalJSON(w, map[string]any{"version": version})
+				return true
+			}
+			log.Printf("[DASHBOARD_LINK] event=opened_team_copy code=%s user=%s project=%s artifact=%s bytes=%d version=%s", code, claims.UserID, source.project, a.ID, len(page), version)
+			externalJSON(w, map[string]any{"team_copy": true, "team_project_id": source.project, "title": a.Title, "shared_by": a.By, "updated_at": a.Updated.UTC().Format(time.RFC3339), "html": string(page), "version": version})
 			return true
 		}
 	}
