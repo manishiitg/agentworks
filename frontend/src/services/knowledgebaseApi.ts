@@ -46,7 +46,7 @@ export function normalizeKnowledgeSearch(data: Page & { results?: Array<{ entry:
 
 export type BrainAccessMode = KnowledgeProject['brain_access']
 
-export type BrainRepoSource = 'organization' | 'team' | 'project'
+export type BrainRepoSource = 'personal' | 'organization' | 'team' | 'project'
 
 export interface BrainRepoItem {
   repo: string
@@ -73,7 +73,20 @@ export interface BrainRepoItem {
   }
 }
 
+export interface BrainDocumentHit {
+  repo: string
+  path: string
+  title: string
+  snippet: string
+}
+
+export interface BrainSearchResponse {
+  hits: BrainDocumentHit[]
+  skipped_repos?: Array<{ repo: string; reason: string }>
+}
+
 export interface BrainReposResponse {
+  can_manage_personal?: boolean
   repos: BrainRepoItem[]
   can_manage: boolean
   github_connected: boolean
@@ -102,6 +115,8 @@ export const knowledgebaseApi = {
     (await api.post('/api/knowledgebase/project', { action: 'set_project_access', ...args }, kbConfig(connection))).data,
   brainRepos: async (workspace_path: string, signal?: AbortSignal, connection?: string): Promise<BrainReposResponse> =>
     (await api.get('/api/brain-repos', kbConfig(connection, { params: { workspace_path }, signal }))).data,
+  searchBrainRepos: async (workspace_path: string, query: string, signal?: AbortSignal, connection?: string): Promise<BrainSearchResponse> =>
+    (await api.post('/api/brain-repos/search', { workspace_path, query, limit: 20 }, kbConfig(connection, { signal }))).data,
   addBrainRepo: async (workspace_path: string, repo: string, connection?: string): Promise<{ repos: string[]; synced: boolean }> =>
     (await api.post('/api/brain-repos', { workspace_path, action: 'add', repo }, kbConfig(connection))).data,
   removeBrainRepo: async (workspace_path: string, repo: string, connection?: string): Promise<{ repos: string[] }> =>
