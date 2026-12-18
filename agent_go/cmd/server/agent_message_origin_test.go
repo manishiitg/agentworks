@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
@@ -28,5 +29,21 @@ func TestWatcherAppFromSavedSetup(t *testing.T) {
 		if got, _ := watcherApp(tc.cfg); got != tc.want {
 			t.Errorf("%s: watcherApp = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The parent's chat shows a worker's hand-up without the tag and the closing instructions meant for the agent, and a
+// function call keeps the plain message instead of a Schedule card (#8880).
+func TestAutomationOriginDisplay(t *testing.T) {
+	text := workerNextCardText("Deploy monitor", "agent:example", &workerNextCard{Minutes: 15, Question: "Promote build 419?", Options: []string{"Promote now", "Hold"}}, "timeout")
+	got := workerForwardDisplay(text)
+	if strings.HasPrefix(got, "[") || strings.Contains(got, "agent:example") || !strings.Contains(got, "Promote build 419?") || !strings.Contains(got, "Promote now / Hold") {
+		t.Fatalf("workerForwardDisplay = %q: want the question and options without the tag or the agent instructions", got)
+	}
+	if kind, _, ok := scheduleTurnOrigin("webhook", "Deploy hook"); !ok || kind != automationOriginWebhook {
+		t.Fatalf("webhook run = %q %v", kind, ok)
+	}
+	if _, _, ok := scheduleTurnOrigin("cron", "Called by example"); ok {
+		t.Fatal("a function call must not be stamped as a schedule")
 	}
 }

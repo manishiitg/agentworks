@@ -10,7 +10,6 @@ import {
 } from './terminalEventTranscript'
 import { isAutomaticContinueNotice } from '../components/chat/BackgroundWakeNotice'
 import { isConversationContinuityNotice } from '../components/ConversationContinuityNotice'
-import { agentInboxMessage } from '../components/AgentInboxMessage'
 
 export const CHAT_TURN_RAIL_MIN_TURNS = 3
 
@@ -76,7 +75,7 @@ function extractUserPrompt(event: PollingEvent): string | null {
     : undefined
 
   if (isAutomaticContinueNotice(metadata?.system_notice_kind)) return null
-  if (metadata?.source === 'agent_message' || agentInboxMessage(metadata)) return null
+  if (metadata?.source === 'agent_message') return null
 
   const displayContent = typeof metadata?.display_content === 'string' ? metadata.display_content.trim() : ''
   if (isConversationContinuityNotice(rawContent) && !displayContent) return null

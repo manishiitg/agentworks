@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Bot, ChevronDown, Eye } from 'lucide-react'
+import { Bot, ChevronDown, Clock, Eye, Network, Webhook } from 'lucide-react'
 import { AgentMessageIdentity } from './AgentMessageIdentity'
 import ConnectionIcon from './connectors/ConnectionIcon'
 import { ConversationMarkdownRenderer } from './ui/MarkdownRenderer'
@@ -7,7 +7,10 @@ import { ShowFullContentButton, useChatArtifactText, type ChatArtifactRef } from
 
 // Who sent an incoming message, as the server stamped it (sender_origin, #8880). A row without the stamp shows the
 // neutral agent card; the browser never guesses the origin from the label or the text.
-export type AgentInboxOrigin = 'watcher' | 'own_agent' | 'team_agent' | 'agent'
+export type AgentInboxOrigin = 'watcher' | 'own_agent' | 'team_agent' | 'agent' | AutomationOrigin
+// Schedule, webhook and worker hand-up turns the server stamped (source automation).
+type AutomationOrigin = 'schedule' | 'webhook' | 'worker'
+const AUTOMATION_ORIGINS: readonly string[] = ['schedule', 'webhook', 'worker']
 
 // The apps a Watcher can name (server watcherApp); slugs are connectors/brandMarks.ts names.
 const WATCHER_APPS: Record<string, string> = {
@@ -18,6 +21,7 @@ const WATCHER_APPS: Record<string, string> = {
 // Only server-stamped delivery metadata selects this presentation. Unmarked
 // saved rows and typed envelope text remain ordinary messages.
 export function agentInboxMessage(metadata?: Record<string, unknown>) {
+  if (metadata?.source === 'automation') return automationInboxMessage(metadata)
   if (metadata?.source !== 'agent_message') return null
   const { sender_label: sender, agent_message_inbox: inboxID, message_id: messageID, agent_message_instructions: instructions, display_content: body } = metadata
   if ([sender, body].some(value => typeof value !== 'string' || !value.trim())) return null
@@ -25,7 +29,15 @@ export function agentInboxMessage(metadata?: Record<string, unknown>) {
   const origin: AgentInboxOrigin = stamped === 'watcher' || stamped === 'own_agent' || stamped === 'team_agent' ? stamped : 'agent'
   const app = typeof metadata.watcher_app === 'string' && WATCHER_APPS[metadata.watcher_app] ? metadata.watcher_app : ''
   return { sender: sender as string, kind: typeof metadata.sender_kind === 'string' ? metadata.sender_kind : typeof metadata.sender_channel === 'string' ? metadata.sender_channel : '', inboxID: typeof inboxID === 'string' ? inboxID : '', messageID: typeof messageID === 'string' ? messageID : '', instructions: typeof instructions === 'string' ? instructions : '', body: body as string,
-    bodyTruncated: typeof metadata.display_content_truncated === 'boolean' ? metadata.display_content_truncated : undefined, origin, watcherApp: app }
+    bodyTruncated: typeof metadata.display_content_truncated === 'boolean' ? metadata.display_content_truncated : undefined, origin, watcherApp: app, detail: '' }
+}
+
+function automationInboxMessage(metadata: Record<string, unknown>) {
+  const { sender_label: sender, display_content: body, automation_kind: kind, automation_detail: detail } = metadata
+  if (typeof kind !== 'string' || !AUTOMATION_ORIGINS.includes(kind)) return null
+  if ([sender, body].some(value => typeof value !== 'string' || !value.trim())) return null
+  return { sender: sender as string, kind, inboxID: '', messageID: '', instructions: '', body: body as string, bodyTruncated: undefined as boolean | undefined,
+    origin: kind as AgentInboxOrigin, watcherApp: '', detail: typeof detail === 'string' ? detail : '' }
 }
 
 type AgentInboxContent = NonNullable<ReturnType<typeof agentInboxMessage>>
@@ -44,14 +56,18 @@ const ORIGIN_STYLE: Record<AgentInboxOrigin, { card: string; head: string; pill:
   own_agent: { card: 'border-violet-500/30 border-l-violet-500', head: 'from-violet-500/[0.08]', pill: 'bg-violet-500/15 text-violet-700 dark:text-violet-300', tile: 'bg-violet-500/15 text-violet-700 dark:text-violet-300', label: 'Your agent' },
   team_agent: { card: 'border-cyan-500/30 border-l-cyan-500', head: 'from-cyan-500/[0.08]', pill: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300', tile: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300', label: 'Team agent' },
   agent: { card: 'border-border/70 border-l-muted-foreground/40', head: 'from-muted/40', pill: 'bg-muted text-muted-foreground', tile: 'bg-muted text-muted-foreground', label: 'Agent' },
+  schedule: { card: 'border-emerald-500/30 border-l-emerald-500', head: 'from-emerald-500/[0.08]', pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', tile: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', label: 'Schedule' },
+  webhook: { card: 'border-emerald-500/30 border-l-emerald-500', head: 'from-emerald-500/[0.08]', pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', tile: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', label: 'Webhook' },
+  worker: { card: 'border-fuchsia-500/30 border-l-fuchsia-500', head: 'from-fuchsia-500/[0.08]', pill: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300', tile: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300', label: 'Worker' },
 }
+const ORIGIN_ICON = { watcher: Eye, schedule: Clock, webhook: Webhook, worker: Network } as const
 
 function OriginTile({ message }: { message: AgentInboxContent }) {
   const style = ORIGIN_STYLE[message.origin]
   if (message.origin === 'watcher' && message.watcherApp) {
     return <span title={WATCHER_APPS[message.watcherApp]}><ConnectionIcon icon={message.watcherApp} size="xs" className="!h-6 !w-6 rounded-md border border-border/70" /></span>
   }
-  const Icon = message.origin === 'watcher' ? Eye : Bot
+  const Icon = message.origin in ORIGIN_ICON ? ORIGIN_ICON[message.origin as keyof typeof ORIGIN_ICON] : Bot
   return <span aria-hidden="true" className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${style.tile}`}><Icon className="h-3.5 w-3.5" /></span>
 }
 
@@ -60,6 +76,7 @@ function OriginSender({ message, sessionID }: { message: AgentInboxContent; sess
     // The server names a Watcher "Watcher: <name>"; the pill already says Watcher.
     return <span className="min-w-0 truncate">{message.sender.replace(/^Watcher:\s*/, '') || 'Watcher'}</span>
   }
+  if (AUTOMATION_ORIGINS.includes(message.origin)) return <span className="min-w-0 truncate">{message.sender}</span>
   // A teammate's agent keeps its person and photo; the person's own agents show only the agent's name.
   const own = message.origin === 'own_agent'
   return <AgentMessageIdentity inboxID={message.inboxID} messageID={message.messageID} sessionID={sessionID} fallback={message.sender} avatar={!own} hidePerson={own} />
@@ -84,7 +101,7 @@ export function AgentInboxMessage({ message, timestamp, artifact = null, queueSt
             <OriginTile message={message} />
             <span className="min-w-0 shrink truncate text-[12.5px] font-semibold text-foreground"><OriginSender message={message} sessionID={sessionID} /></span>
             <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[10.5px] font-semibold ${style.pill}`}>{style.label}</span>
-            {message.origin === 'watcher' && message.watcherApp && <span className="hidden shrink-0 items-center whitespace-nowrap rounded-md border border-border/70 bg-card/80 px-1.5 py-px text-[10.5px] font-medium sm:inline-flex">{WATCHER_APPS[message.watcherApp]}</span>}
+            {(message.watcherApp || message.detail) && <span className="hidden shrink-0 items-center whitespace-nowrap rounded-md border border-border/70 bg-card/80 px-1.5 py-px text-[10.5px] font-medium sm:inline-flex">{message.watcherApp ? WATCHER_APPS[message.watcherApp] : message.detail}</span>}
           </button>
           {queueStatus}
           {timestamp && <time className="shrink-0 text-[10.5px] tabular-nums">{timestamp}</time>}

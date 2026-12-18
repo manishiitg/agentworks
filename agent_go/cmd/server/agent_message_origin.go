@@ -117,3 +117,57 @@ func (api *StreamingAPI) stampAgentMessageOrigin(ctx context.Context, meta map[s
 	}
 	logOnChange("agent_message_origin|"+c.ID, "[AGENT_MESSAGE] event=sender_origin thread=%s message=%s origin=%s watcher_app=%q reason=%s", c.ID, m.ID, origin, app, reason)
 }
+
+// Schedule, webhook and worker hand-up turns get their own chat card (#8880). The stamp rides the same server-only
+// delivery context as agent and teammate messages; it changes how the turn looks, never how it runs.
+const (
+	automationOriginSchedule = "schedule"
+	automationOriginWebhook  = "webhook"
+	automationOriginWorker   = "worker"
+)
+
+// withAutomationOrigin stamps the turn's user message with its origin, name and the text to show. A turn that already
+// carries an agent or teammate stamp keeps it.
+func withAutomationOrigin(ctx context.Context, kind, name, display, detail string) context.Context {
+	if strings.TrimSpace(display) == "" || strings.TrimSpace(name) == "" {
+		return ctx
+	}
+	if existing, _ := ctx.Value(deliveredAgentMessageKey{}).(map[string]interface{}); len(existing) > 0 {
+		return ctx
+	}
+	meta := map[string]interface{}{"source": "automation", "automation_kind": kind, "sender_label": strings.TrimSpace(name), "display_content": display}
+	if detail != "" {
+		meta["automation_detail"] = detail
+	}
+	return context.WithValue(ctx, deliveredAgentMessageKey{}, meta)
+}
+
+// scheduleTurnOrigin: a webhook run is a Webhook card, other runs a Schedule card; a function call ("Called by ...")
+// is not stamped and keeps the plain message.
+func scheduleTurnOrigin(triggerSource, name string) (kind, detail string, ok bool) {
+	if strings.HasPrefix(strings.TrimSpace(name), "Called by ") {
+		return "", "", false
+	}
+	switch triggerSource {
+	case "webhook":
+		return automationOriginWebhook, "", true
+	case "manual":
+		return automationOriginSchedule, "Run now", true
+	}
+	return automationOriginSchedule, "", true
+}
+
+// workerForwardDisplay is what the parent's chat shows of a worker hand-up: the text without its "[... from your worker
+// X]" tag (the card names the worker) and without the closing instructions for the agent (after the last blank line).
+func workerForwardDisplay(text string) string {
+	if at := strings.LastIndex(text, "\n\n"); at > 0 {
+		text = text[:at]
+	}
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "[") {
+		if end := strings.Index(text, "] "); end > 0 {
+			text = text[end+2:]
+		}
+	}
+	return strings.TrimSpace(text)
+}

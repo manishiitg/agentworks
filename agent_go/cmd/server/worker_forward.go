@@ -311,7 +311,14 @@ func (api *StreamingAPI) tellParentFromWorker(ctx context.Context, owner, sessio
 		address = "its address from messages action=list_agents"
 	}
 	name := firstNonEmptyTrimmed(worker.Identity.Name, "A chat under you")
-	api.tellChatOnce(ctx, owner, parent.Record, text(name, address), workerForwardTrigger, "worker_forward_told", worker.Record.ConversationKey, parentKey)
+	body := text(name, address)
+	detail := "Question"
+	if promptID == workerNextCardPromptID {
+		detail = "Needs a choice"
+	}
+	ctx = withAutomationOrigin(ctx, automationOriginWorker, name, workerForwardDisplay(body), detail)
+	log.Printf("[WORKER_FORWARD] event=origin_stamped session=%s prompt=%s parent=%s kind=worker detail=%q", sessionID, promptID, parentKey, detail)
+	api.tellChatOnce(ctx, owner, parent.Record, body, workerForwardTrigger, "worker_forward_told", worker.Record.ConversationKey, parentKey)
 }
 
 // keepWorkerQuestion stops a card's countdown: it stays with the person. reason is keep_for_me or person_message.
