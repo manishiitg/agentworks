@@ -13,9 +13,19 @@ export type SharedPinScope = {
   viewer: string
   server: string
   project: string
+  machine?: string
+  folder?: string
 }
 
 export type SharedAgentPinScope = SharedPinScope
+
+export type TeammateAccessLevel = 'collaborate' | 'view' | 'ask'
+
+export const TEAMMATE_ACCESS_LABEL: Record<TeammateAccessLevel, string> = {
+  collaborate: 'Read & reply',
+  view: 'View only',
+  ask: 'Ask',
+}
 
 export interface PinnedAskAgentFunction {
   name: string
@@ -27,6 +37,12 @@ export interface PinnedAskAgent {
   id: string
   address: string
   name: string
+  watchKey?: string
+  projectTab?: string
+  terminal?: boolean
+  access?: TeammateAccessLevel
+  pairExpiresAt?: string
+  coOwnerRead?: boolean
   ownerId?: string
   ownerName?: string
   avatarUrl?: string
@@ -38,6 +54,9 @@ export interface PinnedAskAgent {
   functions?: PinnedAskAgentFunction[]
   online?: boolean
   place?: string
+  machineName?: string
+  machineKind?: string
+  folderIdentity?: string
   projectId?: string
   projectName?: string
   connection?: string
@@ -54,11 +73,17 @@ export function resolveSharedPinScope(input: {
   viewer?: string | null
   server?: string | null
   project?: string | null
+  machine?: string | null
+  folder?: string | null
 }): SharedPinScope {
+  const machine = (input.machine || '').trim()
+  const folder = (input.folder || '').trim()
   return {
     viewer: (input.viewer || '').trim(),
     server: (input.server || '').trim(),
     project: (input.project || '').trim(),
+    ...(machine ? { machine } : {}),
+    ...(folder ? { folder } : {}),
   }
 }
 
@@ -68,7 +93,13 @@ export function sharedPinScopeKey(scope?: SharedPinScope | null): string {
   const server = scope.server.trim()
   const project = scope.project.trim()
   if (!viewer || !server || !project) return ''
-  return `${STORAGE_PREFIX}${JSON.stringify([viewer, server, project])}`
+  const machine = (scope.machine || '').trim()
+  const folder = (scope.folder || '').trim()
+  if (!machine && !folder) {
+    // Preserve exact v1 key format so existing explicit pins remain intact.
+    return `${STORAGE_PREFIX}${JSON.stringify([viewer, server, project])}`
+  }
+  return `${STORAGE_PREFIX}${JSON.stringify([viewer, server, project, machine, folder])}`
 }
 
 function safeStorage(): Storage | undefined {
@@ -79,14 +110,23 @@ function safeStorage(): Storage | undefined {
   }
 }
 
+function normalizeAccess(raw: unknown): TeammateAccessLevel | undefined {
+  return raw === 'collaborate' || raw === 'view' || raw === 'ask' ? raw : undefined
+}
+
 function sanitizePin(raw: unknown): PinnedAskAgent | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   const id = typeof r.id === 'string' ? r.id.trim() : ''
   const address = typeof r.address === 'string' ? r.address.trim() : ''
+  const watchKey = typeof r.watchKey === 'string' ? r.watchKey.trim() : ''
+  const projectTab = typeof r.projectTab === 'string' ? r.projectTab.trim() : ''
+  const terminal = r.terminal === true
   const name = typeof r.name === 'string' ? r.name.trim() : ''
-  if (!id || !address || !name) return null
+  if (!id || !name) return null
+  if (!address && !watchKey && !projectTab && !terminal) return null
   const source = r.source === 'org' ? 'org' : 'team'
+  const access = normalizeAccess(r.access)
   const examples = Array.isArray(r.examples)
     ? r.examples.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : undefined
@@ -103,6 +143,12 @@ function sanitizePin(raw: unknown): PinnedAskAgent | null {
     id,
     address,
     name,
+    ...(watchKey ? { watchKey } : {}),
+    ...(projectTab ? { projectTab } : {}),
+    ...(terminal ? { terminal: true } : {}),
+    ...(access ? { access } : {}),
+    ...(typeof r.pairExpiresAt === 'string' && r.pairExpiresAt.trim() ? { pairExpiresAt: r.pairExpiresAt.trim() } : {}),
+    ...(r.coOwnerRead === true ? { coOwnerRead: true } : {}),
     ...(typeof r.ownerId === 'string' && r.ownerId ? { ownerId: r.ownerId } : {}),
     ...(typeof r.ownerName === 'string' && r.ownerName ? { ownerName: r.ownerName } : {}),
     ...(typeof r.avatarUrl === 'string' && r.avatarUrl ? { avatarUrl: r.avatarUrl } : {}),
@@ -114,6 +160,9 @@ function sanitizePin(raw: unknown): PinnedAskAgent | null {
     ...(functions && functions.length > 0 ? { functions } : {}),
     ...(typeof r.online === 'boolean' ? { online: r.online } : {}),
     ...(typeof r.place === 'string' && r.place ? { place: r.place } : {}),
+    ...(typeof r.machineName === 'string' && r.machineName ? { machineName: r.machineName } : {}),
+    ...(typeof r.machineKind === 'string' && r.machineKind ? { machineKind: r.machineKind } : {}),
+    ...(typeof r.folderIdentity === 'string' && r.folderIdentity ? { folderIdentity: r.folderIdentity } : {}),
     ...(typeof r.projectId === 'string' && r.projectId ? { projectId: r.projectId } : {}),
     ...(typeof r.projectName === 'string' && r.projectName ? { projectName: r.projectName } : {}),
     ...(typeof r.connection === 'string' && r.connection ? { connection: r.connection } : {}),
@@ -156,8 +205,27 @@ function writeScopePins(key: string, pins: PinnedAskAgent[]): void {
   }
 }
 
-function matchesPin(pin: PinnedAskAgent, idOrAddress: string): boolean {
-  return pin.id === idOrAddress || pin.address === idOrAddress
+function pinLookupKeys(pin: Pick<PinnedAskAgent, 'id' | 'address' | 'watchKey' | 'projectTab'>): string[] {
+  const keys: string[] = []
+  if (pin.id) keys.push(pin.id)
+  if (pin.address) keys.push(pin.address)
+  if (pin.watchKey) keys.push(pin.watchKey)
+  if (pin.projectTab) keys.push(pin.projectTab)
+  return keys
+}
+
+function matchesPin(pin: PinnedAskAgent, idOrKey: string): boolean {
+  if (!idOrKey) return false
+  return (
+    pin.id === idOrKey ||
+    (Boolean(pin.address) && pin.address === idOrKey) ||
+    (Boolean(pin.watchKey) && pin.watchKey === idOrKey) ||
+    (Boolean(pin.projectTab) && pin.projectTab === idOrKey)
+  )
+}
+
+function pinsOverlap(a: PinnedAskAgent, b: Pick<PinnedAskAgent, 'id' | 'address' | 'watchKey' | 'projectTab'>): boolean {
+  return pinLookupKeys(b).some(key => matchesPin(a, key))
 }
 
 function pinsEqual(a: PinnedAskAgent[], b: PinnedAskAgent[]): boolean {
@@ -168,6 +236,7 @@ function pinsEqual(a: PinnedAskAgent[], b: PinnedAskAgent[]): boolean {
 export interface ReconcilePinsOptions {
   updates?: ReadonlyMap<string, Partial<PinnedAskAgent>>
   source?: 'team' | 'org'
+  keep?: (pin: PinnedAskAgent) => boolean
 }
 
 interface SharedAgentPinsState {
@@ -209,7 +278,7 @@ export const useSharedAgentPinsStore = create<SharedAgentPinsState>((set, get) =
     const clean = sanitizePin(item)
     if (!key || !clean) return
     const current = get().byScope[key] ?? readScopePins(key)
-    const index = current.findIndex(existing => matchesPin(existing, clean.id) || matchesPin(existing, clean.address))
+    const index = current.findIndex(existing => pinsOverlap(existing, clean))
     const next = index >= 0
       ? current.map((existing, i) => (i === index ? { ...existing, ...clean } : existing))
       : [...current, clean]
@@ -217,7 +286,7 @@ export const useSharedAgentPinsStore = create<SharedAgentPinsState>((set, get) =
     writeScopePins(key, next)
     set(state => ({ byScope: { ...state.byScope, [key]: next } }))
     if (index < 0) {
-      console.info('[TEAM_SHARE] event=pin_toggled', { project: scope.project, agent: clean.id, source: clean.source, pinned: true })
+      console.info('[TEAM_SHARE] event=pin_toggled', { project: scope.project, agent: clean.id, source: clean.source, access: clean.access || 'ask', pinned: true })
     }
   },
   unpin: (scope, idOrAddress) => {
@@ -231,8 +300,10 @@ export const useSharedAgentPinsStore = create<SharedAgentPinsState>((set, get) =
     console.info('[TEAM_SHARE] event=pin_toggled', { project: scope.project, agent: idOrAddress, pinned: false })
   },
   togglePin: (scope, item) => {
-    if (get().isPinned(scope, item.id) || get().isPinned(scope, item.address)) {
-      get().unpin(scope, item.id)
+    const keys = pinLookupKeys(item)
+    const matchedKey = keys.find(k => get().isPinned(scope, k))
+    if (matchedKey) {
+      get().unpin(scope, matchedKey)
       return false
     }
     get().pin(scope, item)
@@ -245,6 +316,7 @@ export const useSharedAgentPinsStore = create<SharedAgentPinsState>((set, get) =
     if (current.length === 0) return
     const sourceFilter = options?.source
     const updates = options?.updates
+    const keep = options?.keep
     let removed = 0
     const next: PinnedAskAgent[] = []
     for (const item of current) {
@@ -252,13 +324,33 @@ export const useSharedAgentPinsStore = create<SharedAgentPinsState>((set, get) =
         next.push(item)
         continue
       }
-      if (!liveIds.has(item.id) && !liveIds.has(item.address)) {
-        removed++
+      const keys = pinLookupKeys(item)
+      const isLive = keys.some(k => liveIds.has(k))
+      if (!isLive) {
+        if (keep?.(item)) {
+          next.push(item)
+        } else {
+          removed++
+        }
         continue
       }
-      const patch = updates?.get(item.id) ?? updates?.get(item.address)
+      const patch =
+        updates?.get(item.id) ??
+        (item.watchKey ? updates?.get(item.watchKey) : undefined) ??
+        (item.address ? updates?.get(item.address) : undefined) ??
+        (item.projectTab ? updates?.get(item.projectTab) : undefined)
       if (patch) {
-        const merged = sanitizePin({ ...item, ...patch, id: item.id, address: patch.address || item.address, source: item.source })
+        const mergedRaw: PinnedAskAgent = {
+          ...item,
+          ...patch,
+          id: patch.id || item.id,
+          address: patch.address !== undefined ? patch.address : item.address,
+          source: item.source,
+        }
+        if ('pairExpiresAt' in patch && !patch.pairExpiresAt) {
+          delete mergedRaw.pairExpiresAt
+        }
+        const merged = sanitizePin(mergedRaw)
         next.push(merged || item)
       } else {
         next.push(item)
@@ -294,15 +386,17 @@ function ensureStorageSync(): void {
   })
 }
 
-/** Single viewer/server/project-scoped pin hook shared across Left sidebar, Right Team Agents, Direct Ask header, and Org directory (#8903). */
+/** Single viewer/server/project/machine/folder-scoped pin hook shared across Left menu, Right Team Agents, Direct Ask header, and Org directory (#8903, #9006). */
 export function useSharedAgentPins(scope?: SharedPinScope | null) {
   const scopeKey = sharedPinScopeKey(scope)
   const viewer = scope?.viewer || ''
   const server = scope?.server || ''
   const project = scope?.project || ''
+  const machine = scope?.machine || ''
+  const folder = scope?.folder || ''
   const stableScope = useMemo<SharedPinScope>(
-    () => ({ viewer: viewer.trim(), server: server.trim(), project: project.trim() }),
-    [viewer, server, project],
+    () => resolveSharedPinScope({ viewer, server, project, machine, folder }),
+    [viewer, server, project, machine, folder],
   )
 
   const cached = useSharedAgentPinsStore(state => (scopeKey ? state.byScope[scopeKey] : undefined))
@@ -365,6 +459,55 @@ export function isPairExpired(expiresAt?: string, now = Date.now()): boolean {
   if (!expiresAt) return false
   const ts = Date.parse(expiresAt)
   return Number.isFinite(ts) && ts <= now
+}
+
+/**
+ * Highest effective access a viewer holds on a teammate's agent under Unified Share (#9006):
+ * Read & reply ('collaborate') > View only ('view') > Ask ('ask'), with automatic fallback
+ * to inherited Co-owner read or independent Ask when a timed Pair grant expires.
+ */
+export function teammateAccessLevel(
+  row?: {
+    mine?: boolean
+    can_pair_write?: boolean
+    chat_invited?: boolean
+    chat_readable?: boolean
+    co_owner_read?: boolean
+    projectTab?: string
+    project_tab?: string
+    can_message?: boolean
+    shared?: boolean
+    org_shared?: boolean
+    address?: string
+    chat_private_line?: string
+    pair_expires_at?: string
+    pair?: { expires_at?: string } | null
+    access?: string
+  } | null,
+  now = Date.now(),
+): TeammateAccessLevel | null {
+  if (!row || row.mine) return null
+  const expiresAt = pairExpiresAtFor(row)
+  const pairExpired = isPairExpired(expiresAt, now)
+  if (!pairExpired) {
+    if (row.can_pair_write || row.access === 'type') return 'collaborate'
+    if (row.chat_invited || row.chat_readable || row.access === 'view' || Boolean(row.projectTab || row.project_tab)) {
+      return 'view'
+    }
+  }
+  // Inherited Project Co-owner read persists even if an optional temporary Pair grant expires.
+  if (row.co_owner_read) return 'view'
+  // Independent Ask access (Whole Team, Org, or named AskPeople where shared=false).
+  const hasAddress = Boolean(row.address && row.address.trim())
+  if (
+    hasAddress &&
+    (row.can_message === true ||
+      row.access === 'ask' ||
+      (row.can_message !== false && (row.shared === true || row.org_shared === true || Boolean(row.chat_private_line))))
+  ) {
+    return 'ask'
+  }
+  return null
 }
 
 /** Compact remaining countdown for timed full-chat sessions (e.g. "28m", "1h 5m", "<1m"). */

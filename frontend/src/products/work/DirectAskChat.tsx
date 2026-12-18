@@ -143,7 +143,12 @@ function useResolvedDirectAskPin(
     ? connUserId || authUserId
     : live.teamViewerId || connUserId || authUserId
   const pinProject = isOrg ? ORG_SHARED_PIN_PROJECT : projectId || target.localProject || target.project || ''
-  const scope = explicitPinScope || resolveSharedPinScope({ viewer, server, project: pinProject })
+  const scope = explicitPinScope || resolveSharedPinScope({
+    viewer,
+    server,
+    project: pinProject,
+    ...(isOrg ? {} : { machine: target.sshConnection, folder: target.folderId }),
+  })
   const canUseStorePin = !overrideToggle && Boolean(sharedPinScopeKey(scope)) && Boolean(live.address) && !live.revokedByTeam
   const storePins = useSharedAgentPins(canUseStorePin ? scope : undefined)
 
@@ -158,6 +163,7 @@ function useResolvedDirectAskPin(
     id: agent.id,
     address: live.address,
     name: live.name,
+    access: 'ask',
     ownerId: live.ownerId,
     ownerName: live.ownerName || undefined,
     avatarUrl: live.avatar.avatar_url,
@@ -169,6 +175,7 @@ function useResolvedDirectAskPin(
     functions: agent.functions,
     online: live.online,
     place: live.place,
+    folderIdentity: isOrg ? undefined : target.folderId,
     projectId: agent.projectId || target.project || undefined,
     projectName: agent.projectName,
     connection: target.connection || agent.connection,

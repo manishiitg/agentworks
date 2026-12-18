@@ -10,6 +10,9 @@ import {
   ORG_SHARED_PIN_PROJECT,
   pairExpiresAtFor,
   resolveSharedPinScope,
+  sharedPinScopeKey,
+  TEAMMATE_ACCESS_LABEL,
+  teammateAccessLevel,
   useSharedAgentPins,
   useSharedAgentPinsStore,
   type PinnedAskAgent,
@@ -143,5 +146,65 @@ describe('sharedAgentPins (#8903)', () => {
       { project: 'proj-1', connection: 'srv-1' },
       agent,
     )
+  })
+
+  it('preserves existing v1 pins, isolates machine/folder scopes, supports full-chat-only pins without address, and handles access fallback (#9006)', () => {
+    const store = useSharedAgentPinsStore.getState()
+    const baseScope = resolveSharedPinScope({ viewer: 'alice', server: 'srv-1', project: 'proj-1' })
+    const sshScope = resolveSharedPinScope({ viewer: 'alice', server: 'srv-1', project: 'proj-1', machine: 'ssh-box-1' })
+    const folderScope = resolveSharedPinScope({ viewer: 'alice', server: 'srv-1', project: 'proj-1', folder: 'folder-a' })
+    const otherFolderScope = resolveSharedPinScope({ viewer: 'alice', server: 'srv-1', project: 'proj-1', folder: 'folder-b' })
+
+    // Exact v1 key preserved when machine & folder are omitted.
+    expect(sharedPinScopeKey(baseScope)).toBe('agentworks.sharedAgentPins.v1:["alice","srv-1","proj-1"]')
+    localStorage.setItem(
+      sharedPinScopeKey(baseScope),
+      JSON.stringify([{ id: 'legacy-ask', address: 'agent:sam/legacy', name: 'Legacy Ask', source: 'team' }]),
+    )
+    expect(store.pinsFor(baseScope).map(p => p.id)).toEqual(['legacy-ask'])
+
+    // Machine and folder scopes stay strictly isolated from base and from each other.
+    store.pin(sshScope, { id: 'full-only-1', address: '', watchKey: 'proj-1:chat:1', name: 'Full chat 1', access: 'view', source: 'team' })
+    store.pin(sshScope, { id: 'full-only-2', address: '', watchKey: 'proj-1:chat:2', name: 'Full chat 2', access: 'collaborate', source: 'team' })
+    store.pin(folderScope, { id: 'inherited-1', address: '', watchKey: 'proj-1:chat:inh', name: 'Co-owner chat', access: 'view', coOwnerRead: true, ownerId: 'bob', source: 'team' })
+
+    expect(store.pinsFor(baseScope).map(p => p.id)).toEqual(['legacy-ask'])
+    expect(store.pinsFor(sshScope).map(p => p.id)).toEqual(['full-only-1', 'full-only-2'])
+    expect(store.pinsFor(folderScope).map(p => p.id)).toEqual(['inherited-1'])
+    expect(store.pinsFor(otherFolderScope)).toEqual([])
+
+    // Dual-access fallback on reconcile: expired pair updates access to 'ask' and clears pairExpiresAt.
+    store.pin(baseScope, {
+      id: 'dual-1',
+      address: 'agent:sam/dual',
+      watchKey: 'proj-1:chat:dual',
+      name: 'Dual agent',
+      access: 'collaborate',
+      pairExpiresAt: '2026-12-18T10:30:00Z',
+      source: 'team',
+    })
+    store.reconcile(baseScope, new Set(['legacy-ask', 'dual-1']), {
+      source: 'team',
+      updates: new Map([['dual-1', { access: 'ask', pairExpiresAt: undefined }]]),
+    })
+    const dual = store.pinsFor(baseScope).find(p => p.id === 'dual-1')
+    expect(dual?.access).toBe('ask')
+    expect(dual?.pairExpiresAt).toBeUndefined()
+
+    // teammateAccessLevel precedence + fallbacks.
+    const now = Date.parse('2026-12-18T10:00:00Z')
+    const future = '2026-12-18T10:30:00Z'
+    const past = '2026-12-18T09:30:00Z'
+    expect(TEAMMATE_ACCESS_LABEL.collaborate).toBe('Read & reply')
+    expect(TEAMMATE_ACCESS_LABEL.view).toBe('View only')
+    expect(TEAMMATE_ACCESS_LABEL.ask).toBe('Ask')
+    expect(teammateAccessLevel({ mine: true, can_pair_write: true }, now)).toBeNull()
+    expect(teammateAccessLevel({ mine: false, can_pair_write: true, chat_invited: true, can_message: true, address: 'a', pair_expires_at: future }, now)).toBe('collaborate')
+    expect(teammateAccessLevel({ mine: false, can_pair_write: true, chat_invited: true, can_message: true, address: 'a', pair_expires_at: past }, now)).toBe('ask')
+    expect(teammateAccessLevel({ mine: false, can_pair_write: true, chat_invited: true, can_message: false, pair_expires_at: past }, now)).toBeNull()
+    expect(teammateAccessLevel({ mine: false, can_pair_write: true, co_owner_read: true, can_message: false, pair_expires_at: past }, now)).toBe('view')
+    expect(teammateAccessLevel({ mine: false, chat_invited: true, can_pair_write: false, can_message: false }, now)).toBe('view')
+    expect(teammateAccessLevel({ mine: false, shared: false, can_message: true, address: 'agent:sam/named' }, now)).toBe('ask')
+    expect(teammateAccessLevel({ mine: false, projectTab: 'tab-1' }, now)).toBe('view')
   })
 })

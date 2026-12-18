@@ -1,7 +1,7 @@
 import { TeamPanelRow } from './TeamPanelRow'
 import { TeamRoutes } from './TeamRoutes'
 import { pairedPeer, inPeople, teamRowAction } from './teamRoster'
-import type { SharedPinScope } from './sharedAgentPins'
+import type { PinnedAskAgent, SharedPinScope } from './sharedAgentPins'
 import { OnlineProjectRow } from './OnlineProjectRow'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
 import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
@@ -95,14 +95,16 @@ function ShareTag({ row }: { row: TeamPanelAgent }) {
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string; questions_only?: boolean; pair_expires_at?: string
- projectTab?: string; connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; can_message?: boolean; chat_private_line?: string; chat_invited?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ projectTab?: string; connection?: string; id: string; watch_key?: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
+ address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; org_shared?: boolean; access?: string; can_message?: boolean; chat_private_line?: string; chat_invited?: boolean; co_owner_read?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
+ machine_name?: string; machine_kind?: string
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; can_pair_write?: boolean; presence_count?: number; worker?: boolean
  work_context?: WorkContext
  watching?: string[]
  overlaps?: TeamOverlap[]
+ onOpen?: () => void
 }
 const name = (row:TeamPanelAgent) => row.name
 const working = (row:TeamPanelAgent) => row.activity==='running'||row.activity==='waiting'
@@ -130,7 +132,7 @@ export type TeamPanelSectionDisplay = {
  peopleExpanded?: boolean
 }
 
-export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay,unifiedShare=false,pinScope,projectId,hasNoOwnChats}: {
+export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay,unifiedShare=false,pinScope,projectId,hasNoOwnChats,keepPin}: {
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -153,6 +155,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  pinScope?:SharedPinScope
  projectId?:string
  hasNoOwnChats?:boolean
+ keepPin?:(pin:PinnedAskAgent)=>boolean
 }) {
  const showAgents = sectionDisplay?.showAgents !== false
  const showPeople = sectionDisplay?.showPeople !== false
@@ -332,9 +335,9 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const introKey='team-intro:'+ (viewerScope || scope)
  if (!showAgents && !showPeople) return null
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} />}
+  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onOpenTeammate={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} />}
   {showPeople && <>
-   <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>
+   {!unifiedShare && <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>}
    <TeamPanelRow icon={Users} label="People" count={sorted.length} expanded={peopleOpen} onClick={togglePeople}
     action={sectionDisplay?.onHidePeople && <button type="button" aria-label="Hide People" title="Hide People into ⚙" onClick={sectionDisplay.onHidePeople}
      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>}>

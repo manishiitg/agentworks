@@ -6,7 +6,20 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type Re
 import { ChevronRight, MoreHorizontal, PinOff } from 'lucide-react'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { useAuthStore } from '../../stores/useAuthStore'
-import { isDirectAskAgentShown, isPairExpired, isUnifiedShareEnabled, launchDirectAskAgent, pairExpiresAtFor, resolveSharedPinScope, useSharedAgentPins, type PinnedAskAgent } from '../../products/work/sharedAgentPins'
+import {
+  formatRemainingMinutes,
+  isDirectAskAgentShown,
+  isPairExpired,
+  isUnifiedShareEnabled,
+  launchDirectAskAgent,
+  pairExpiresAtFor,
+  resolveSharedPinScope,
+  TEAMMATE_ACCESS_LABEL,
+  teammateAccessLevel,
+  useSharedAgentPins,
+  type PinnedAskAgent,
+  type TeammateAccessLevel,
+} from '../../products/work/sharedAgentPins'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { ownerShortName } from '../chat/chatTabName'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -15,7 +28,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
-import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
+import { closeTerminalConversation, openTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useProjectWorkflowPage } from '../../products/work/projectWorkflowOpen'
 import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
@@ -151,9 +164,15 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   const unifiedShare = isUnifiedShareEnabled(team)
   const pinViewer = team?.people?.find(person => person.you)?.user_id || authUserId || preferences.account || ''
   const pinServer = teamState?.target?.connection || connectionId || preferences.connection || 'local'
-  const pinScope = resolveSharedPinScope({ viewer: pinViewer, server: pinServer, project: projectId })
-  const { pins: pinnedAskAgents, unpin: unpinAskAgent, reconcile: reconcilePins } = useSharedAgentPins(unifiedShare ? pinScope : undefined)
-  // Refresh countdown pills and drop expired temporary full-chat rows live (#8903).
+  const pinScope = resolveSharedPinScope({
+    viewer: pinViewer,
+    server: pinServer,
+    project: projectId,
+    machine: teamState?.target?.sshConnection,
+    folder: teamState?.target?.folderId,
+  })
+  const { pins: pinnedSharedAgents, unpin: unpinSharedAgent, reconcile: reconcilePins } = useSharedAgentPins(unifiedShare ? pinScope : undefined)
+  // Refresh countdown pills and reconcile expired temporary full-chat pins live (#8903, #9006).
   const [now, setNow] = useState(() => Date.now())
   const soonestExpiry = useMemo(() => {
     if (!unifiedShare || !team?.agents?.length) return 0
@@ -185,47 +204,269 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }, delay)
     return () => window.clearTimeout(timer)
   }, [soonestExpiry, projectId])
-  // Keep project-scoped pinned Ask-only agents in sync with live server access (live removal on revocation).
-  const liveAskableSummary = useMemo(() => {
-    if (!unifiedShare || !team || teamState?.error) return ''
-    return (team.agents || [])
-      .filter(item => !item.mine && !(item.id && teamIndex.reachable.get(item.id)?.worker) && item.id && item.can_message && item.address && (item.shared || !!item.chat_private_line))
-      .map(item => `${item.id}|${item.address}|${item.name}|${item.owner_name}|${item.online ? 1 : 0}|${item.purpose || ''}|${item.questions_only ? 1 : 0}`)
-      .sort()
-      .join('\n')
-  }, [unifiedShare, team, teamState?.error])
-  useEffect(() => {
-    if (!unifiedShare || !team || teamState?.error) return
-    const liveIds = new Set<string>()
+
+  type LivePinnedEntry = {
+    id: string
+    name: string
+    access: TeammateAccessLevel
+    address: string
+    watchKey?: string
+    projectTab?: string
+    terminal?: boolean
+    pairExpiresAt?: string
+    coOwnerRead?: boolean
+    ownerId?: string
+    ownerName: string
+    avatarUrl?: string
+    avatarColor?: string
+    avatarIcon?: string
+    purpose?: string
+    examples?: string[]
+    questionsOnly?: boolean
+    online?: boolean
+    place?: string
+    machineName?: string
+    machineKind?: string
+    connection?: string
+    pinPayload: PinnedAskAgent
+  }
+
+  // Build live lookup of every currently accessible teammate agent (Ask, View only, Read & reply,
+  // including full-chat-only, dual-access, named AskPeople, non-builder project agents, and inherited Co-owner rows).
+  const livePinEntries = useMemo(() => {
+    const byKey = new Map<string, LivePinnedEntry>()
+    const allLiveIds = new Set<string>()
     const updates = new Map<string, Partial<PinnedAskAgent>>()
+    if (!unifiedShare || !team || teamState?.error) return { byKey, allLiveIds, updates }
+    const conn = teamState?.target?.connection || connectionId
+    const folderIdentity = teamState?.target?.folderId
+    const register = (entry: LivePinnedEntry) => {
+      const keys = [entry.id, entry.watchKey, entry.address, entry.projectTab].filter((k): k is string => Boolean(k))
+      for (const k of keys) {
+        allLiveIds.add(k)
+        if (!byKey.has(k)) byKey.set(k, entry)
+        updates.set(k, entry.pinPayload)
+      }
+    }
     for (const item of team.agents || []) {
-      if (item.mine || !item.id || teamIndex.reachable.get(item.id)?.worker || !item.can_message || !item.address) continue
-      if (!item.shared && !item.chat_private_line) continue
-      const person = team.people?.find(p => p.user_id === item.owner_id)
-      liveIds.add(item.id)
-      liveIds.add(item.address)
-      updates.set(item.id, {
-        id: item.id,
-        address: item.address,
-        name: item.name,
+      if (item.mine) continue
+      const id = item.id || item.key
+      if (!id) continue
+      const reach = teamIndex.reachable.get(id)
+      if (reach?.worker) continue
+      const watchKey = item.watch_key || item.key
+      const coOwnerRead = isOnlineProjectBuilderRead({
+        view: team,
+        projectId,
+        key: watchKey,
         ownerId: item.owner_id,
-        ownerName: person?.name || item.owner_name,
+        place: item.place,
+        onlineProject: item.online_project,
+      })
+      const access = teammateAccessLevel(
+        {
+          ...item,
+          address: reach?.address || item.address,
+          projectTab: reach?.project_tab,
+          chat_readable: reach?.chat_readable || item.chat_invited || item.can_pair_write || coOwnerRead,
+          co_owner_read: coOwnerRead || undefined,
+        },
+        now,
+      )
+      if (!access) continue
+      const person = team.people?.find(p => p.user_id === item.owner_id)
+      const ownerName = ownerShortName(person?.name || item.owner_name || reach?.person || 'Teammate')
+      const expiresAt = access !== 'ask' ? pairExpiresAtFor(item) : undefined
+      const activeExpiry = expiresAt && !isPairExpired(expiresAt, now) ? expiresAt : undefined
+      const address = reach?.address || item.address || ''
+      const resolvedWatchKey = watchKey || (!address && !reach?.project_tab && item.kind !== 'terminal' ? id : undefined)
+      const pinPayload: PinnedAskAgent = {
+        id,
+        address,
+        name: item.name,
+        ...(resolvedWatchKey ? { watchKey: resolvedWatchKey } : {}),
+        ...(reach?.project_tab ? { projectTab: reach.project_tab } : {}),
+        ...(item.kind === 'terminal' ? { terminal: true } : {}),
+        access,
+        pairExpiresAt: activeExpiry,
+        ...(coOwnerRead ? { coOwnerRead: true } : {}),
+        ownerId: item.owner_id,
+        ownerName,
         avatarUrl: person?.avatar_url || item.avatar_url,
         avatarColor: person?.avatar_color || item.avatar_color,
         avatarIcon: person?.avatar_icon || item.avatar_icon,
         purpose: item.purpose,
         examples: item.examples,
         questionsOnly: item.questions_only,
-        online: item.online,
-        place: item.place,
+        online: reach?.online ?? item.online,
+        place: item.place || reach?.place,
+        machineName: reach?.machine_name || item.machine_name,
+        machineKind: reach?.machine_kind || item.machine_kind,
+        folderIdentity,
         projectId,
-        connection: teamState?.target?.connection || connectionId,
+        connection: conn,
         source: 'team',
+      }
+      register({
+        id,
+        name: item.name,
+        access,
+        address,
+        watchKey: resolvedWatchKey,
+        projectTab: reach?.project_tab,
+        terminal: item.kind === 'terminal',
+        pairExpiresAt: activeExpiry,
+        coOwnerRead: coOwnerRead || undefined,
+        ownerId: item.owner_id,
+        ownerName,
+        avatarUrl: pinPayload.avatarUrl,
+        avatarColor: pinPayload.avatarColor,
+        avatarIcon: pinPayload.avatarIcon,
+        purpose: item.purpose,
+        examples: item.examples,
+        questionsOnly: item.questions_only,
+        online: pinPayload.online,
+        place: pinPayload.place,
+        machineName: pinPayload.machineName,
+        machineKind: pinPayload.machineKind,
+        connection: conn,
+        pinPayload,
       })
     }
-    reconcilePins(liveIds, { updates, source: 'team' })
+    // Reachable rows not yet mirrored in team.agents (e.g., non-builder online project agents with project_tab).
+    for (const reach of teamIndex.reachable.values()) {
+      if (reach.worker || !reach.agent_id || byKey.has(reach.agent_id)) continue
+      const access = teammateAccessLevel(
+        {
+          mine: false,
+          address: reach.address,
+          projectTab: reach.project_tab,
+          chat_readable: reach.chat_readable,
+        },
+        now,
+      )
+      if (!access) continue
+      const person = reach.person_id ? team.people?.find(p => p.user_id === reach.person_id) : undefined
+      const ownerName = ownerShortName(person?.name || reach.person || 'Teammate')
+      const pinPayload: PinnedAskAgent = {
+        id: reach.agent_id,
+        address: reach.address || '',
+        name: reach.name,
+        ...(reach.project_tab ? { projectTab: reach.project_tab } : {}),
+        ...(reach.terminal ? { terminal: true } : {}),
+        access,
+        ownerId: reach.person_id,
+        ownerName,
+        avatarUrl: person?.avatar_url || reach.avatar_url,
+        avatarColor: person?.avatar_color || reach.avatar_color,
+        avatarIcon: person?.avatar_icon || reach.avatar_icon,
+        purpose: reach.purpose,
+        examples: reach.examples,
+        online: reach.online,
+        place: reach.place,
+        machineName: reach.machine_name,
+        machineKind: reach.machine_kind,
+        folderIdentity,
+        projectId,
+        connection: conn,
+        source: 'team',
+      }
+      register({
+        id: reach.agent_id,
+        name: reach.name,
+        access,
+        address: reach.address || '',
+        projectTab: reach.project_tab,
+        terminal: reach.terminal,
+        ownerId: reach.person_id,
+        ownerName,
+        avatarUrl: pinPayload.avatarUrl,
+        avatarColor: pinPayload.avatarColor,
+        avatarIcon: pinPayload.avatarIcon,
+        purpose: reach.purpose,
+        examples: reach.examples,
+        online: reach.online,
+        place: reach.place,
+        machineName: reach.machine_name,
+        machineKind: reach.machine_kind,
+        connection: conn,
+        pinPayload,
+      })
+    }
+    // Inherited online project Co-owner readable chats from live/loaded store (strictly gated on isOnlineProjectBuilderRead).
+    const addInherited = (item: { key?: string; name: string; ownerId?: string; owner?: string; place?: string; coOwnerRead?: boolean; purpose?: string }) => {
+      if (!item.ownerId || !item.key || byKey.has(item.key)) return
+      if (!isOnlineProjectBuilderRead({ view: team, projectId, key: item.key, ownerId: item.ownerId, place: item.place, rowCoOwnerRead: item.coOwnerRead })) return
+      const person = team.people?.find(p => p.user_id === item.ownerId)
+      const ownerName = ownerShortName(person?.name || item.owner || 'Teammate')
+      const pinPayload: PinnedAskAgent = {
+        id: item.key,
+        address: '',
+        watchKey: item.key,
+        name: item.name,
+        access: 'view',
+        coOwnerRead: true,
+        ownerId: item.ownerId,
+        ownerName,
+        avatarUrl: person?.avatar_url,
+        avatarColor: person?.avatar_color,
+        avatarIcon: person?.avatar_icon,
+        purpose: item.purpose,
+        online: true,
+        place: item.place || 'server',
+        folderIdentity,
+        projectId,
+        connection: conn,
+        source: 'team',
+      }
+      register({
+        id: item.key,
+        name: item.name,
+        access: 'view',
+        address: '',
+        watchKey: item.key,
+        coOwnerRead: true,
+        ownerId: item.ownerId,
+        ownerName,
+        avatarUrl: person?.avatar_url,
+        avatarColor: person?.avatar_color,
+        avatarIcon: person?.avatar_icon,
+        purpose: item.purpose,
+        online: true,
+        place: item.place || 'server',
+        connection: conn,
+        pinPayload,
+      })
+    }
+    for (const a of rawAgents) addInherited({ ...a, purpose: a.info?.purpose })
+    for (const c of closedSource) addInherited(c)
+    return { byKey, allLiveIds, updates }
+  }, [unifiedShare, team, teamState?.error, teamState?.target?.connection, teamState?.target?.folderId, connectionId, projectId, teamIndex, rawAgents, closedSource, now])
+
+  // Keep project-scoped pinned agents reconciled with live server access, expiry fallback, and revocations (#9006).
+  const liveReconcileSummary = useMemo(() => {
+    if (!unifiedShare || !team || teamState?.error) return ''
+    return Array.from(new Map(Array.from(livePinEntries.byKey.values()).map(e => [e.id, e])).values())
+      .map(e => `${e.id}|${e.watchKey || ''}|${e.address}|${e.projectTab || ''}|${e.access}|${e.pairExpiresAt || ''}|${e.name}|${e.ownerName}|${e.online ? 1 : 0}|${e.purpose || ''}|${e.coOwnerRead ? 1 : 0}`)
+      .sort()
+      .join('\n')
+  }, [unifiedShare, team, teamState?.error, livePinEntries])
+
+  const keepUnloadedInheritedPin = (pin: PinnedAskAgent): boolean => {
+    if (!pin.coOwnerRead || !team) return false
+    const admitted = Boolean(pin.ownerId && team.co_owner_read_ids?.includes(pin.ownerId))
+    return admitted && editable && crew.projectId !== projectId
+  }
+
+  useEffect(() => {
+    if (!unifiedShare || !team || teamState?.error) return
+    reconcilePins(livePinEntries.allLiveIds, {
+      updates: livePinEntries.updates,
+      source: 'team',
+      keep: keepUnloadedInheritedPin,
+    })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unifiedShare, Boolean(team), Boolean(teamState?.error), pinScope.viewer, pinScope.server, pinScope.project, liveAskableSummary, reconcilePins])
+  }, [unifiedShare, Boolean(team), Boolean(teamState?.error), pinScope.viewer, pinScope.server, pinScope.project, pinScope.machine, pinScope.folder, liveReconcileSummary, crew.projectId, editable, reconcilePins])
   // Active Slack/Gmail/Google/GitHub watches & pending held reply drafts per chat tab (#5723, #7102): one project-level read each.
   const activeWatches = useProjectActiveWatches(local ? projectId : '')
   const pendingDraftsBySession = useProjectPendingDrafts(local ? projectId : '')
@@ -246,14 +487,25 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     }
     return keys
   }))
-  const hasDayOneSharedWithYou = unifiedShare && (
-    teamIndex.paired.some(item => !isPairExpired(pairExpiresAtFor(item), now)) ||
-    pinnedAskAgents.length > 0
-  )
+  const resolveLivePin = (pin: PinnedAskAgent): LivePinnedEntry | undefined =>
+    livePinEntries.byKey.get(pin.id) ??
+    (pin.watchKey ? livePinEntries.byKey.get(pin.watchKey) : undefined) ??
+    (pin.address ? livePinEntries.byKey.get(pin.address) : undefined) ??
+    (pin.projectTab ? livePinEntries.byKey.get(pin.projectTab) : undefined)
+
+  // Under unifiedShare (#9006), only explicitly pinned teammate rows appear in the left menu.
+  // Filter against live access synchronously so revoked/expired pins never flash before reconcile runs.
+  const visiblePinnedRows = unifiedShare
+    ? pinnedSharedAgents.filter(pin => {
+        if (!team || Boolean(teamState?.error) || pin.source === 'org') return true
+        return Boolean(resolveLivePin(pin)) || keepUnloadedInheritedPin(pin)
+      })
+    : []
+  const hasPinnedTeammates = unifiedShare && visiblePinnedRows.length > 0
   // The roster can be incomplete. An absent row does not tell us that sharing
   // changed; keep the saved group so the row can reappear with the next list.
-  // Under unifiedShare, still render Shared with you for Day-1 newcomers with 0 own chats (#8903).
-  if (editable && (crew.projectId !== projectId || !crew.agents.length) && !hasDayOneSharedWithYou) return <><OwnTerminalAgents projectId={projectId} />{sharedRows}{beforeArchive}</>
+  // Under unifiedShare (#9006), receiving a share never populates the left menu; render only when own chats or explicit pins exist.
+  if (editable && (crew.projectId !== projectId || !crew.agents.length) && !hasPinnedTeammates) return <><OwnTerminalAgents projectId={projectId} />{!unifiedShare && sharedRows}{beforeArchive}</>
   const teamRowFor = (agent: CrewAgentRow) => {
     const key = (agent.ownerId ? teammateKeys[agent.tabId] : undefined) || agent.key || ''
     if (agent.ownerId) return teamAgentFor(team?.agents, key)
@@ -449,54 +701,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   })
   const pairedTheirClosed = theirClosed.filter(agent => Boolean(pairJoinForClosed(agent)))
   const ungroupedPairTeammates = unifiedShare ? [] : pairedTeammates.filter(agent => !groupOf(agent))
-  // Under unifiedShare (#8903), full-chat shares and pinned Ask-only agents live in a dedicated
-  // Shared with you subsection separated from My chats, with strict dedup against full-chat rows.
-  const fullChatDedupeIds = new Set<string>()
-  if (unifiedShare) {
-    for (const agent of pairedTeammates) {
-      const row = teamRowFor(agent)
-      if (agent.key) fullChatDedupeIds.add(agent.key)
-      if (row?.id) fullChatDedupeIds.add(row.id)
-      if (row?.address) fullChatDedupeIds.add(row.address)
-      if (row?.key) fullChatDedupeIds.add(row.key)
-      if (row?.watch_key) fullChatDedupeIds.add(row.watch_key)
-    }
-    for (const agent of pairedTheirClosed) {
-      const row = teamAgentFor(team?.agents, agent.key)
-      fullChatDedupeIds.add(agent.key)
-      if (row?.id) fullChatDedupeIds.add(row.id)
-      if (row?.address) fullChatDedupeIds.add(row.address)
-    }
-    for (const item of teamIndex.paired) {
-      if (isPairExpired(pairExpiresAtFor(item), now)) continue
-      if (item.id) fullChatDedupeIds.add(item.id)
-      if (item.address) fullChatDedupeIds.add(item.address)
-      if (item.key) fullChatDedupeIds.add(item.key)
-      if (item.watch_key) fullChatDedupeIds.add(item.watch_key)
-    }
-  }
-  const liveAskableIds = new Set<string>()
-  if (unifiedShare && team && !teamState?.error) {
-    for (const item of team.agents || []) {
-      if (item.mine || !item.id || teamIndex.reachable.get(item.id)?.worker || !item.can_message || !item.address) continue
-      if (!item.shared && !item.chat_private_line) continue
-      liveAskableIds.add(item.id)
-      liveAskableIds.add(item.address)
-    }
-  }
-  const visiblePinnedAsk = unifiedShare
-    ? pinnedAskAgents.filter(pin =>
-        !fullChatDedupeIds.has(pin.id) &&
-        !fullChatDedupeIds.has(pin.address) &&
-        (!team || Boolean(teamState?.error) || pin.source === 'org' || liveAskableIds.has(pin.id)),
-      )
-    : []
-  const sharedFullChats = unifiedShare ? pairedTeammates : []
-  const sharedClosedFullChats = unifiedShare
-    ? pairedTheirClosed.filter(agent => !pairedTeammates.some(liveRow => liveRow.key === agent.key))
-    : []
-  const sharedWithYouCount = sharedFullChats.length + sharedClosedFullChats.length + visiblePinnedAsk.length
-  const hasSharedWithYou = unifiedShare && sharedWithYouCount > 0
   const ownerAvatarFor = (ownerId?: string, teamRow?: ReturnType<typeof teamRowFor>): (AvatarFields & { connection?: string }) | undefined => {
     const person = ownerId ? team?.people?.find(p => p.user_id === ownerId) : undefined
     const avatarUrl = person?.avatar_url || teamRow?.avatar_url
@@ -969,9 +1173,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     onDragLeave={event => { if (!listRef.current?.contains(event.relatedTarget as Node | null)) { setTopDrop(null); setDropOn('') } }}>
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
-      {hasSharedWithYou && (top.length > 0 || toolTabs.length > 0) && (
-        <div data-testid="sidebar-my-chats-heading" className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">My chats</div>
-      )}
       {toolTabs.filter(tab => !tab.group || !names.includes(tab.group)).map(toolRow)}
       {top.map(({ id, value }, index) => {
         const prevIsGroup = index > 0 && typeof top[index - 1]?.value === 'string'
@@ -980,53 +1181,95 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       })}
       {editable && between(null, true)}
     </>}
-    {hasSharedWithYou && (
-      <div role="group" aria-label="Shared with you" data-testid="sidebar-shared-with-you" className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5">
-        <div className="flex items-center justify-between px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-          <span>Shared with you</span>
-          <span className="font-normal tabular-nums">{sharedWithYouCount}</span>
-        </div>
-        {sharedFullChats.map(agent => <div key={agent.tabId}>{row(agent, false)}</div>)}
-        {sharedClosedFullChats.map(closedRow)}
-        {visiblePinnedAsk.map(pin => {
-          const active = isDirectAskAgentShown(shownTerminal, pin.id)
-          const ownerLabel = pin.ownerName || 'Teammate'
-          const pinTarget = teamState?.target || { project: pin.projectId || projectId, connection: pin.connection || connectionId }
-          return <div key={`pin:${pin.id}`} data-testid="sidebar-pinned-ask" data-id={pin.id} className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
-            <button
-              type="button"
-              role="listitem"
-              aria-current={active ? 'page' : undefined}
-              title={[`${pin.name} · ${ownerLabel}`, 'Ask only · Chat history is private', pin.purpose].filter(Boolean).join('\n')}
-              onClick={() => {
-                closeSidebarToolTab()
-                if (useProjectDashboardPage.getState().page) useProjectDashboardPage.getState().close()
-                if (useProjectWorkflowPage.getState().page) useProjectWorkflowPage.getState().close()
-                launchDirectAskAgent(projectId, pinTarget, pin)
-                closeDrawer()
-              }}
-              className={`min-w-0 flex-1 ${sidebarAgentRowClass} gap-2 pr-7 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'font-medium text-foreground' : 'text-foreground/90 group-hover:text-foreground'}`}
-            >
-              <Avatar name={ownerLabel} avatar_url={pin.avatarUrl} avatar_color={pin.avatarColor} avatar_icon={pin.avatarIcon} connection={pin.connection || connectionId} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />
-              <span className="block min-w-0 truncate">{pin.name}</span>
-              <span className="flex-1" />
-              <span className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Ask</span>
-              {pin.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
-            </button>
-            <button
-              type="button"
-              aria-label={`Unpin ${pin.name}`}
-              title="Unpin from Shared with you"
-              onClick={event => { event.stopPropagation(); unpinAskAgent(pin.id) }}
-              className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:grid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:grid group-focus-within:grid max-md:grid"
-            >
-              <PinOff aria-hidden="true" className="h-3 w-3" />
-            </button>
-          </div>
-        })}
+    {/* Under unifiedShare (#9006), explicit pins sit in the same normal list without a Shared with you heading. */}
+    {visiblePinnedRows.map(pin => {
+      const live = resolveLivePin(pin)
+      const access: TeammateAccessLevel = live?.access || pin.access || 'ask'
+      const accessLabel = TEAMMATE_ACCESS_LABEL[access]
+      const name = live?.name || pin.name
+      const ownerLabel = live?.ownerName || pin.ownerName || 'Teammate'
+      const watchKey = live?.watchKey || pin.watchKey
+      const projectTab = live?.projectTab || pin.projectTab
+      const isTerminal = Boolean(live?.terminal || pin.terminal)
+      const expiresAt = access !== 'ask' ? (live?.pairExpiresAt ?? pin.pairExpiresAt) : undefined
+      const timer = formatRemainingMinutes(expiresAt, now)
+      const matchedLive = watchKey
+        ? pairedTeammates.find(a => a.key === watchKey || (a.ownerId && teammateKeys[a.tabId] === watchKey))
+        : undefined
+      const matchedClosed = watchKey ? pairedTheirClosed.find(a => a.key === watchKey) : undefined
+      const active =
+        access === 'ask'
+          ? isDirectAskAgentShown(shownTerminal, live?.id || pin.id)
+          : projectTab
+            ? Boolean(shownTerminal?.kind === 'project' && shownTerminal.agent.id === projectTab)
+            : isTerminal
+              ? Boolean(shownTerminal?.kind === 'terminal' && shownTerminal.agent.id === (live?.id || pin.id))
+              : matchedLive
+                ? isAgentActive(matchedLive)
+                : Boolean(isSelectedProject && !nativeShown && !shownToolTab && !workflowPageOpen && !appPageOpen && watchKey && activeTab.key === watchKey)
+      const pinTarget = teamState?.target || { project: pin.projectId || projectId, connection: pin.connection || connectionId }
+      const avatarUrl = live?.avatarUrl || pin.avatarUrl
+      const avatarColor = live?.avatarColor || pin.avatarColor
+      const avatarIcon = live?.avatarIcon || pin.avatarIcon
+      const avatarConn = live?.connection || pin.connection || connectionId
+      const online = live?.online ?? pin.online
+      const purpose = live?.purpose ?? pin.purpose
+      const title = [
+        `${name} · ${ownerLabel}`,
+        access === 'ask' ? 'Ask only · Chat history is private' : accessLabel,
+        timer ? `${timer} left` : '',
+        purpose,
+      ].filter(Boolean).join('\n')
+      return <div key={`pin:${pin.id}`} data-testid="sidebar-pinned-agent" data-id={pin.id} data-access={access} className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+        <button
+          type="button"
+          role="listitem"
+          aria-current={active ? 'page' : undefined}
+          title={title}
+          onClick={() => {
+            closeSidebarToolTab()
+            if (useProjectDashboardPage.getState().page) useProjectDashboardPage.getState().close()
+            if (useProjectWorkflowPage.getState().page) useProjectWorkflowPage.getState().close()
+            if (access === 'ask') {
+              launchDirectAskAgent(projectId, pinTarget, live?.pinPayload || pin)
+            } else if (projectTab) {
+              openTerminalConversation(projectId, pinTarget, { id: projectTab, name }, false, 'project')
+            } else if (isTerminal) {
+              openTerminalConversation(projectId, pinTarget, { id: live?.id || pin.id, name }, false)
+            } else {
+              closeTerminalConversation()
+              if (matchedLive?.onOpen) {
+                matchedLive.onOpen()
+              } else if (matchedClosed) {
+                void matchedClosed.open()
+                onClosedOpened?.()
+              } else if (watchKey) {
+                openTeammateAgent(projectId, watchKey, live?.ownerId || pin.ownerId)
+              }
+            }
+            closeDrawer()
+          }}
+          className={`min-w-0 flex-1 ${sidebarAgentRowClass} gap-2 pr-7 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'font-medium text-foreground' : 'text-foreground/90 group-hover:text-foreground'}`}
+        >
+          <Avatar name={ownerLabel} avatar_url={avatarUrl} avatar_color={avatarColor} avatar_icon={avatarIcon} connection={avatarConn} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />
+          <span className="block min-w-0 truncate">{name}</span>
+          <span className="flex-1" />
+          <span className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">{accessLabel}</span>
+          {timer && <span data-testid="sidebar-pair-timer" className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-muted-foreground">⏱ {timer}</span>}
+          {online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
+        </button>
+        <button
+          type="button"
+          aria-label={`Unpin ${name}`}
+          title="Unpin from left menu"
+          onClick={event => { event.stopPropagation(); unpinSharedAgent(pin.id) }}
+          className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:grid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:grid group-focus-within:grid max-md:grid"
+        >
+          <PinOff aria-hidden="true" className="h-3 w-3" />
+        </button>
       </div>
-    )}
-    {sharedRows}
+    })}
+    {!unifiedShare && sharedRows}
     {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
       {...dropZone('out', key => { void edit({ op: 'move', key, group: '' }) })}>Drop here to take it out of the group</div>}
     {editable && draggedParent && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'fork-out' ? 'border-primary bg-primary/10' : 'border-border'}`}
