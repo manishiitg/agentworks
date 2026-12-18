@@ -13,9 +13,10 @@ import (
 )
 
 type appReceipt struct {
-	IDs      map[string]string
-	Revision string
-	file     string
+	Confirmed *appPublishConfirmation `json:",omitempty"`
+	IDs       map[string]string
+	Revision  string
+	file      string
 }
 
 func openAppReceipt(key string) (*appReceipt, error) {

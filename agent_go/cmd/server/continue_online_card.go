@@ -103,6 +103,9 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		out["destination_check"] = api.agentDestinationCheck(ctx, userID, plan.conn, plan.macRoot, plan.macProject, plan.sourceKey, plan.requirements)
 	}
 	out["next"] = continueModelAdvice + " Use the task, actual tools used, dependency files and destination checks. Compare GitHub revision and edits, read-only inputs, Vault key names, Slack, Google, other apps, MCPs, skills and plugins. On propose pass unused_setup with omit_id values ONLY for clearly unrelated review items. Keep dependencies and uncertain items selected. Never omit an app or key required by a selected tool. For a required item missing from both the transfer and destination pass missing_setup categories and describe the check in handoff_note. A missing destination item already being carried is not a gap. Leave schedules and Watchers to the person. also_used lists logins and .env files this chat's commands used; pass also_used in continue_online_propose with anything else this chat used here that the online agent needs (another .env, a login file or folder in the home folder, or an exported variable as $NAME), names and paths only, never values. also_used only adds: every item starts ticked and only the person unticks, so never drop an also line or tell the person to untick one. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. Use auto_started in the proposal result to tell whether the move started or needs review."
+	if plan.App != "" {
+		out["next"] = out["next"].(string) + " The plan card is the only choice. Do not ask another question or add a next card."
+	}
 	if plan.Machine {
 		out["next"] = "Review the proposed files, setup and branches. Use continue_online_propose with the same destination and a handoff note. The dev box uses its own AI account. The person reviews setup and optional schedules on the card. Never include secret values."
 	}
@@ -209,6 +212,17 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		plan.Status = "proposed"
 	}
 	continueOnlineCards.Lock()
+	if existing := continueOnlineCards.plans[key]; existing != nil && existing.Status == "moving" {
+		continueOnlineCards.Unlock()
+		return nil, fmt.Errorf("This move is in progress. Check the existing card")
+	}
+	if plan.App != "" && plan.access == nil {
+		pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
+		if pick == nil || !continuePicks.CompareAndDelete(continueSource{userID, macProject, chatKey}, pick) {
+			continueOnlineCards.Unlock()
+			return nil, fmt.Errorf("This app request has already been used or changed. Check the existing move card")
+		}
+	}
 	if plan.access != nil {
 		pick, _ := ctx.Value(continuePickKey{}).(*continuePick)
 		src := continueSource{userID, macProject, chatKey}
@@ -385,6 +399,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		onlineProject := plan.ProjectID
 		delete(continueOnlineCards.plans, key)
 		continueOnlineCards.Unlock()
+		api.settleAppChoice(in.Key, plan)
 		log.Printf("[CONTINUE_ONLINE] event=cancelled project=%s online_project=%s", project, onlineProject)
 		externalJSON(w, map[string]any{})
 	case "stop":
@@ -432,6 +447,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		plan.Status, plan.Steps, plan.Done = "moving", nil, nil
 		onlineProject, newProject, serverName := plan.ProjectID, plan.NewProject, plan.Server
 		continueOnlineCards.Unlock()
+		api.settleAppChoice(in.Key, plan)
 		// The card's Move click is the only way a reviewed plan starts; origin and agent say where the click came from.
 		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s auto=false overrides=%d origin=%q agent=%q", project, onlineProject, newProject, serverName, len(in.Send), r.Header.Get("Origin"), truncateRunes(r.UserAgent(), 80))
 		go api.continueOnlineMove(claims.UserID, key)
@@ -910,7 +926,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			if plan.Machine {
 				route += " with placement=machine"
 			}
-			done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the review's revision and review_key. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
+			done.FollowUp += fmt.Sprintf(" Then move the app %q into the same project: call publish_dashboard_online with dashboard_id=%q, mode=review and online_project=%s. Keep its linked workflows, tables and schedules plus anything else it needs that you found, and route this agent to the new online agent %q (agent_routes, online_agent). Check the review, then call it again with mode=publish and the same selections, review_key, revision and target_revision as expected_revision (empty for a new app). If target_revision exists, omit tables; never re-import data. If the same move is already confirmed, do not publish again. Then tell the online agent the app is there so it can run its workflows once and check the page, and answer what it asks.", plan.App, plan.App, route, reply.ChatID)
 			log.Printf("[CONTINUE_ONLINE] event=app_follows project=%s app=%s online_project=%s chat=%s", plan.macProject, plan.App, plan.ProjectID, reply.ChatID)
 		}
 		if len(plan.agentChecks) > 0 {
@@ -931,6 +947,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	plan.accessReceipt = reply.AccessReceipt
 	plan.Done, plan.Status = done, "moved"
 	continueOnlineCards.Unlock()
+	api.settleAppChoice(strings.TrimPrefix(key, userID+"\x00"), plan)
 	log.Printf("[CONTINUE_ONLINE] event=move_finished project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d still_working=%t follow_up=%t", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems), reply.StillWorking, done.FollowUp != "")
 }
 
