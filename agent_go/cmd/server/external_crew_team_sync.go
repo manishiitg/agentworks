@@ -113,9 +113,38 @@ func externalAgentRuleArgs(args map[string]any, enabled bool) (map[string]any, b
 	return in, true
 }
 
+func externalCrewTeamSyncReadOnlyAction(action string, args map[string]any) bool {
+	switch action {
+	case "invites", "native_sync_manifest", "agents", "search", "overview", "clashes", "directory", "way", "dashboards", "forks",
+		"context", "catch_up_get", "work_brief", "onboarding", "onboarding_bundle",
+		"setup_kit", "setup_plugins", "setup_list", "setup_get", "setup_targets",
+		"company_team_list", "company_team_get", "company_team_catch_up":
+		return true
+	case "people":
+		return externalArg(args, "level") == "" && externalArg(args, "person") == "" && externalArg(args, "team_id") == ""
+	case "digest":
+		op := strings.ToLower(strings.TrimSpace(externalArg(args, "digest_op")))
+		return op == "" || op == "status"
+	case "online_schedules":
+		op := strings.ToLower(strings.TrimSpace(externalArg(args, "schedule_op")))
+		return op == "" || op == "list"
+	default:
+		return false
+	}
+}
+
 func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
 	claims := GetUserFromContext(r.Context())
 	project, action := externalArg(args, "crew_id"), externalArg(args, "action")
+	if personalMCPConnectionMode(claims) == "read_only" && !externalCrewTeamSyncReadOnlyAction(action, args) {
+		viewer := ""
+		if claims != nil {
+			viewer = claims.UserID
+		}
+		log.Printf("[EXTERNAL_MCP_CATCHUP] event=scope_refused viewer=%s tool=%s:%s mode=read_only reason=read_only_connection", logUsernameForUserID(viewer), externalCrewTeamSyncTool, action)
+		externalError(w, http.StatusForbidden, "read_only_connection", "Strict Read-only connections allow zero writes, including crew_team_sync action="+action+". Switch to Read & Act mode in Organization › MCP endpoint to make changes.")
+		return
+	}
 	if action == "accept" {
 		var finish func()
 		w, r, finish = startCrewTeamJoin(w, r, project)

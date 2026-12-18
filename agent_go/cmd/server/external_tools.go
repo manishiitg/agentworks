@@ -313,6 +313,10 @@ func externalTools() ([]externalTool, error) {
 		personalMCPCatchUpDefinition(add)
 		personalMCPMarkSeenDefinition(add)
 		personalMCPReadChatDefinition(add)
+		personalMCPWorkspaceMapDefinition(add)
+		personalMCPSearchWorkDefinition(add)
+		personalMCPReadArtifactDefinition(add)
+		personalMCPAskAgentDefinition(add)
 		if err := externalCrewExecutionDefinition(add); err != nil {
 			externalCatalogErr = err
 			return

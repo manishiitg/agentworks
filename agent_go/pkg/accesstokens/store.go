@@ -35,7 +35,7 @@ var ErrInvalid = errors.New("access token is invalid, expired, or revoked")
 const MaxLocalPresets = 32
 
 var ErrLocalPresetLimit = errors.New("maximum 32 active local access tokens; revoke an unused local token before creating another")
-var Scopes = []string{"llm:use", "dashboards:read", "workflows:read", "files:read", "runs:execute", "builder:chat", "crews:read", "crews:run", "crews:write", "crews:review", "vault:read", "vault:manage", "users:manage", "knowledgebase:read", "knowledgebase:write", "devices:connect", "messages:read", "messages:send"}
+var Scopes = []string{"llm:use", "dashboards:read", "workflows:read", "files:read", "runs:execute", "builder:chat", "crews:read", "crews:run", "crews:write", "crews:review", "vault:read", "vault:manage", "users:manage", "knowledgebase:read", "knowledgebase:write", "devices:connect", "messages:read", "messages:send", "mcp:read_only"}
 
 // workflowScopes is the complete workflow permission set; FullBuilderAccess
 // means all of these, independent of any Crew permissions.
