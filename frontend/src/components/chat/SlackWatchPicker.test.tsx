@@ -524,3 +524,19 @@ it('ActiveSlackWatchList offers 1-click Fix with agent on failing watchers and E
   expect(onSendWatchPrompt).toHaveBeenLastCalledWith(buildEditWatcherPrompt(failing[0]))
   expect(onClose).toHaveBeenCalledTimes(2)
 })
+
+it('ActiveSlackWatchList offers Reconnect only when the server says the error is a sign-in problem (#8890)', async () => {
+  const failing = (reconnect: boolean): ConditionTrigger[] => [{
+    id: 'cond-1', name: 'Watch Slack: #incidents', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-1',
+    target: { kind: 'agent', chat_id: 'abc' }, last_status: 'error', last_error: reconnect ? 'token_revoked' : 'ratelimited', last_error_reconnect: reconnect,
+    reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'C0CHAN0001', label: '#incidents', ongoing: true },
+  }]
+  const hasReconnect = () => Array.from(host!.querySelectorAll('button')).some(b => b.textContent?.includes('Reconnect'))
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => { root.render(<ActiveSlackWatchList projectId="project-1" activeWaits={failing(false)} />) })
+  expect(hasReconnect()).toBe(false)
+  await act(async () => { root.render(<ActiveSlackWatchList projectId="project-1" activeWaits={failing(true)} />) })
+  expect(hasReconnect()).toBe(true)
+})

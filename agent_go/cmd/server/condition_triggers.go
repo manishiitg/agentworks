@@ -178,7 +178,7 @@ func (c *conditionService) current(ctx context.Context, job productScheduleJob, 
 		return conditiontrigger.ErrPaused
 	}
 	if fresh.Schedule.Condition.Revision() != cfg.Revision() {
-		return conditiontrigger.PermanentError{Err: errors.New("watcher changed")}
+		return conditiontrigger.ErrSuperseded
 	}
 	return c.authorize(ctx, fresh, cfg)
 }
@@ -235,16 +235,32 @@ func (c *conditionService) poll(ctx context.Context, job productScheduleJob, sou
 	}
 	status, errText := "success", ""
 	backpressure := errors.Is(err, conditiontrigger.ErrBacklog) || errors.Is(err, conditiontrigger.ErrChecking)
+	// A check overtaken by an edit or a pause is not a failure of the watcher (#8890): it must not replace the
+	// watcher's health shown in the chat, count toward the automatic pause, or say "reconnect".
+	superseded := watcherCheckSuperseded(err)
 	if err != nil {
 		status, errText = "error", err.Error()
 	}
-	if backpressure {
+	if backpressure || superseded {
 		status = "skipped"
+	}
+	reconnect := !superseded && !backpressure && watcherErrorNeedsReconnect(err)
+	if superseded {
+		scheduleLogf("[CONDITION] event=check_superseded watcher=%s source=%s reason=%s", job.ID(), source, watcherSupersededReason(err))
+	} else if err != nil && !backpressure {
+		scheduleLogf("[CONDITION] event=check_failed watcher=%s source=%s reconnect=%t", job.ID(), source, reconnect)
 	}
 	duration := time.Since(started).Milliseconds()
 	resultErr := UpdateScheduleRunResult(context.Background(), runs, runID, ScheduleRunCompletion{Status: status, Error: errText, DurationMs: &duration, FinalResponse: fmt.Sprintf("%d new matching events queued", n)})
+	prevStatus, prevError, prevReconnect := job.State.LastStatus, job.State.LastError, job.State.LastErrorReconnect
 	stateErr := c.s.updateStateByKey(context.Background(), job.UserID, scheduleStateKey(job), func(st *productScheduleUserState) {
+		if superseded {
+			// Put back what the chat showed before this check started ("running" was only this check's).
+			st.LastStatus, st.LastError, st.LastErrorReconnect = prevStatus, prevError, prevReconnect
+			return
+		}
 		st.LastStatus, st.LastError, st.LastDurationMs = status, errText, &duration
+		st.LastErrorReconnect = reconnect
 		st.RunCount++
 		if err == nil {
 			st.LastRunAt = time.Now().UTC().Format(time.RFC3339)
@@ -253,6 +269,9 @@ func (c *conditionService) poll(ctx context.Context, job productScheduleJob, sou
 			st.ConsecutiveFailures++
 		}
 	})
+	if superseded {
+		err = nil
+	}
 	if stateErr == nil && !backpressure && err != nil {
 		// Five failures in a row pause it through SetEnabled: a Crew watcher's
 		// on/off lives in the project manifest or caller definition, and the
@@ -292,7 +311,7 @@ func (c *conditionService) recordBusySkip(ctx context.Context, job productSchedu
 	}
 	_ = c.s.updateStateByKey(ctx, job.UserID, scheduleStateKey(job), func(st *productScheduleUserState) {
 		st.LastAttemptAt = now.Format(time.RFC3339)
-		st.LastStatus, st.LastError = "skipped", "watcher checks were busy"
+		st.LastStatus, st.LastError, st.LastErrorReconnect = "skipped", "watcher checks were busy", false
 	})
 }
 

@@ -457,3 +457,51 @@ func TestConditionReadDoesNotBlockDuringPollAndPreservesConcurrentDrain(t *testi
 		t.Fatalf("new Poll row unexpected: %+v", final.Rows[1])
 	}
 }
+
+// An edit while an event was being dispatched used to mark that event failed (#8890). It stays pending, the next drain
+// under the new settings takes the changed-settings path, and later events with the new settings are delivered.
+func TestConditionSupersededDispatchKeepsEventAndRecovers(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	store := &diskStore{path: filepath.Join(t.TempDir(), "ledger.json")}
+	event := "first"
+	runner := func(context.Context, Config, json.RawMessage) ([]byte, error) {
+		return []byte(fmt.Sprintf(`{"events":[{"id":%q,"payload":{}}],"state":{}}`, event)), nil
+	}
+	superseded := true
+	dispatcher := func(context.Context, Config, Event, string) (string, error) {
+		if superseded {
+			return "", ErrSuperseded
+		}
+		return "accepted", nil
+	}
+	old := Config{Script: "watchers/check.py", SHA256: Hash("old"), Target: Target{Kind: "agent", Message: "report"}}
+	e := &Engine{Store: store, Run: runner, Dispatch: dispatcher}
+	if _, err := e.Poll(ctx, "w", old, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Drain(ctx, "w", old, now); !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("drain err = %v, want ErrSuperseded", err)
+	}
+	ledger, _ := e.Read(ctx, "w")
+	if len(ledger.Rows) != 1 || ledger.Rows[0].Status == "failed" || ledger.Rows[0].Status == "dispatching" {
+		t.Fatalf("superseded event must stay pending, got %+v", ledger.Rows)
+	}
+	// Recovery: the edited watcher keeps working.
+	superseded, event = false, "second"
+	edited := Config{Script: "watchers/check.py", SHA256: Hash("new"), Target: Target{Kind: "agent", Message: "report"}}
+	if _, err := e.Poll(ctx, "w", edited, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Drain(ctx, "w", edited, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	ledger, _ = e.Read(ctx, "w")
+	statuses := map[string]string{}
+	for _, r := range ledger.Rows {
+		statuses[r.Event.ID] = r.Status
+	}
+	if statuses["first"] != "needs_reconciliation" || statuses["second"] != "dispatched" {
+		t.Fatalf("statuses = %v", statuses)
+	}
+}

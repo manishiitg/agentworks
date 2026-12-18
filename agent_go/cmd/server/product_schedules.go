@@ -51,9 +51,11 @@ type productScheduleUserState struct {
 	// LastAttemptAt is when a run last started, successful or not; with
 	// ConsecutiveFailures it feeds the retry backoff (a failed check-in must
 	// not re-fire on every tick because only success moves LastRunAt).
-	LastAttemptAt       string `json:"last_attempt_at,omitempty"`
-	LastStatus          string `json:"last_status,omitempty"`
-	LastError           string `json:"last_error,omitempty"`
+	LastAttemptAt string `json:"last_attempt_at,omitempty"`
+	LastStatus    string `json:"last_status,omitempty"`
+	LastError     string `json:"last_error,omitempty"`
+	// LastErrorReconnect: the last error is a sign-in or permission problem that a reconnect fixes (#8890).
+	LastErrorReconnect  bool   `json:"last_error_reconnect,omitempty"`
 	LastSessionID       string `json:"last_session_id,omitempty"`
 	LastDurationMs      *int64 `json:"last_duration_ms,omitempty"`
 	RunCount            int    `json:"run_count,omitempty"`

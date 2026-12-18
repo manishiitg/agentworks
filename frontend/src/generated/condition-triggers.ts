@@ -185,6 +185,7 @@ export interface ConditionTrigger {
   gmail_of?: string;
   id: string;
   last_error?: string;
+  last_error_reconnect?: boolean;
   last_run_at?: string;
   last_status?: string;
   made_by?: string;
